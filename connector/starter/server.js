@@ -218,8 +218,10 @@ async function file(res, path) {
   res.end(body);
 }
 
+// no-cache, not no-store: answers stay as fresh, and Keep Warm can keep the list in the
+// copy it shows while this computer is asleep.
 function send(res, status, body) {
-  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-cache" });
   res.end(JSON.stringify(body));
 }
 
