@@ -124,10 +124,10 @@ does reach it gets 403 `owner_only`, "This app is private to its owner."
 
 ### `GET /__ovenlight/copy`
 
-The caller's Keep Warm copy: what the app answered the GET requests this person's
-devices made through the connector, asked again now as this person, or the copy made
-within the last minute. The owner gets one, and the app's guests do once the owner runs
-`ovenlight publish --slug <slug> --keep-warm everyone`:
+The caller's Keep Warm copy: the app's answers to the GET requests this person's devices
+made through the connector, asked again now as this person. A copy made within the last
+minute is handed out again instead. The owner gets one, and the app's guests do once the
+owner runs `ovenlight publish --slug <slug> --keep-warm everyone`:
 
 ```json
 {"version": 1, "made": "2026-10-11T14:02:07Z", "whoami": {"role": "guest", "user": "Sam", "userId": "guest:7c2e91a4d0", "app": "interview-coach", "appName": "Interview Coach", "owner": "Riley"},
@@ -137,13 +137,16 @@ within the last minute. The owner gets one, and the app's guests do once the own
 `whoami` is what `whoami` answers this person. Each entry is a path with its query, the
 status (a 2xx or a redirect), the headers a copy keeps
 ([app-contract.md](app-contract.md#keep-warm-copies)), and the body's SHA-256 and size.
+A path the app fails to answer this time (a server error, or no answer) keeps its last
+answer. One it now refuses with a 4xx drops out of the copy.
 
 | Status | Code | Meaning |
 | --- | --- | --- |
 | 200 | | the manifest |
 | 404 | `not_found` | the app keeps no copy for this person, or the connector predates Keep Warm |
-| 405 | `bad_request` | not a GET |
-| 503 | `unavailable` | the app didn't answer at all |
+| 405 | `bad_request` | neither GET nor HEAD |
+| 500 | `internal` | the connector couldn't make the copy |
+| 503 | `unavailable` | the app gave nothing new: no answer, or only server errors |
 
 ### `GET /__ovenlight/copy/<sha256>`
 
@@ -278,16 +281,20 @@ interrupted join.
 Ovenlight keeps a copy of an app it found on the owner's tailnet, or one someone shared,
 when its host is a `ts.net` name:
 
-- After the app's page loads live, it asks for the copy unless the one it has, or its
-  last try, is under 10 minutes old. It fetches the bodies it lacks, checks each against
-  its hash, and swaps the new manifest in only once it has them all. A 404 deletes the
-  copy it had, and any other failure keeps it.
-- When the app is opened and its node is still connecting, or failed, after 5 seconds,
-  or the node's network lists the app's computer as offline, or the app doesn't answer
-  within the load gate's 10 seconds, it shows the copy. The copy is served from the
-  iPhone at the app's own address, with "Copy from 2:14 PM" over the page. Reload, or Try
-  Again from that label, tries the computer again, and so does opening the app again.
-  Once the computer answers, the app goes live.
+- It asks for the copy 10 seconds after the app's page loads live, so the page's own
+  requests are in it, and again when the live page comes back on screen, unless the copy
+  it has, or its last try, is under 10 minutes old. It fetches the bodies it lacks,
+  checks each against its hash, and swaps the new manifest in only once it has them all.
+  An entry it can't read costs only that entry. A 404 `not_found` deletes the copy it
+  had, and any other failure keeps it.
+- When the app opens, it shows the copy if its node is still connecting or has failed
+  after 5 seconds. It shows it at once if the node's network lists the computer as
+  offline, and after the load gate's 10 seconds if the computer doesn't answer. A copy
+  without the app's start page isn't shown. The copy is served from the iPhone at the
+  app's own address, with "Copy from 2:14 PM" over the page.
+- For a minute after the copy opens, and whenever the app comes back on screen, it looks
+  for the computer, and the app goes live once the computer answers. Reload, or Try Again
+  from the label, tries at once, and restarts a node that failed.
 - The copy is part of the app's data on the iPhone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one.
 

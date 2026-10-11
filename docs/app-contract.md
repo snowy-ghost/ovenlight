@@ -51,8 +51,8 @@ viewport, the icon and the color.
 The connector refuses most requests another website makes on a visitor's behalf (see
 [Cross-site requests](#cross-site-requests)), but a plain link from another site still
 reaches the app as a top-level GET or HEAD navigation. So a GET or HEAD must never
-change state: no "delete on GET", no one-click actions behind a link. Keep Warm also asks
-again for the pages a person opened, as that person, to make their copy
+change state: no "delete on GET", no one-click actions behind a link. Keep Warm also
+repeats a person's GET requests, as that person, each time it makes their copy
 ([Keep Warm copies](#keep-warm-copies)).
 
 ### Key user data by Ovenlight-User-Id
@@ -167,14 +167,15 @@ None of this is required: an app without it is still listed, by name.
 
 While an app's computer can't be reached, Ovenlight opens a read-only copy of the app at
 its own address, so the page finds the storage it left on the iPhone. The connector makes
-each person's copy from the GET requests their devices made through it, asked again as
-that person, so a copy shows what that person saw. Guests get copies only once the
-owner turns them on ([connector.md](connector.md#keep-warm)).
+each person's copy by sending the GET requests their devices made through it again, as
+that person, so each copy is that person's own view. The owner gets one, and guests get
+theirs once the owner turns them on ([connector.md](connector.md#keep-warm)).
 
 What a copy keeps:
 
 - **Answers to GET requests:** any 2xx but 206, and redirects that stay on the app's own
-  address.
+  address. A path the app fails to answer, with a server error or no answer, keeps its
+  last answer. A path it now refuses with a 4xx drops out.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, and paths whose query has a parameter that may hold
   a secret (`code`, `state`, `token`, `key` and the like).
@@ -182,9 +183,14 @@ What a copy keeps:
   headers (`Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`, `Permissions-Policy` and the `Cross-Origin-*` three). No cookie is
   sent or kept.
+- **Limits:** each person's 256 most recently used paths, at most 8 queries of one path,
+  dropped after 30 days unused, up to 8 MB an answer and 32 MB a copy. A copy answers only
+  the exact path and query it holds.
 
-The connector's requests for a copy carry `Ovenlight-Copy: 1` besides the usual identity
-headers, so the app can leave them out of anything that counts visits.
+The connector's requests for a copy carry the usual identity headers, the `Accept` the
+person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that
+counts visits. They carry none of the person's cookies, user agent or `Accept-Language`,
+and no `X-Forwarded-For`.
 
 In a copy, every answer carries `Ovenlight-Copy` with when the copy was made and
 `Cache-Control: no-store`. A write (POST, PUT, PATCH, DELETE) gets 503 with the code

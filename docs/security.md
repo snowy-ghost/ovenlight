@@ -275,8 +275,8 @@ kept as carefully as the app's own:
 - **What stays out.** Answers marked `Cache-Control: no-store`, and every path whose query
   has a parameter that may hold a secret, are never kept. No cookie is sent or kept.
 - **On the computer**, copies are in the state directory, as private as the rest of it
-  ([On the computer](#on-the-computer)). A removed guest's copy, every copy of an app
-  whose setting no longer covers them, and an unpublished app's are deleted.
+  ([On the computer](#on-the-computer)). A removed guest's copy, any copy the app's
+  setting no longer covers, and every copy of an unpublished app are deleted.
 - **On the iPhone**, a copy lives with its app's data: readable only while the iPhone is
   unlocked, kept out of backups, and deleted with the app, when its data is cleared, when
   sharing ends, when the connector says there's none, and after 30 days without a new
@@ -284,29 +284,31 @@ kept as carefully as the app's own:
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
-- **A front proxy.** Each node's web views reach it through a SOCKS5 proxy of
-  Ovenlight's own, on loopback, with a random credential, so no other program on the
-  iPhone can use it. It sends each connection to the node, or to the app's copy server
-  while the copy shows, and closes the app's open connections as it switches, because
-  WebKit keeps using a connection after its proxy changes. It refuses port 80, so no page
-  reaches a tailnet host in plain HTTP.
+- **A front proxy.** Each node's web views reach the node through a SOCKS5 proxy of
+  Ovenlight's own. It listens on loopback with a random credential, so no other program
+  on the iPhone can use it. It sends each connection to the node, or to the app's copy
+  server while the copy shows, and closes the app's open connections as it switches,
+  because WebKit keeps using a connection after its proxy changes. It passes only TLS, so
+  no page reaches a tailnet host in plain HTTP, on any port.
 - **A copy server.** While the copy shows, a TLS server on a loopback port answers for the
   app's address. It serves only connections the front proxy opened and announced, and
   only that app's host.
 - **A certificate made on the iPhone.** The copy server presents a certificate for the
   app's host, made when the copy opens and signed by a key that never leaves the
-  iPhone's Keychain (this device only, never in a backup). The web view accepts it only
+  iPhone's Keychain (this device only, so no backup can bring it to another iPhone). The
+  web view accepts it only
   for the app's own host on port 443, only while that view shows the copy, and only those
   exact bytes. Any other certificate gets WebKit's usual check. WebKit remembers a
   certificate it accepted for the rest of its session, so the route is what keeps it
   away from the live app: the app's address reaches the copy server only while the copy
   shows.
 
-WebKit takes that certificate only because the app's Info.plist excepts `ts.net` from
+WebKit takes that certificate only because Ovenlight's Info.plist excepts `ts.net` from
 App Transport Security with `NSExceptionAllowsInsecureHTTPLoads`, Apple's documented key
 for overriding a server's trust. The exception lets a web view's own trust handler decide
-for `ts.net`, which only Keep Warm's does, and lets plain HTTP through, which the front
-proxy refuses on port 80. Apps on other domains get no copies.
+for `ts.net` (only Keep Warm's does). It would also let plain HTTP through, so Ovenlight
+refuses any `http` load of a `ts.net` name, and the front proxy passes only TLS. Apps on
+other domains get no copies.
 
 ## Feedback
 
