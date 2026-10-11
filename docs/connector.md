@@ -234,6 +234,25 @@ own tailnet; apps on other people's computers come by invite.
 `doctor` and `check` also take `--json`. `publish` edits the app list (see the
 [table](#what-it-installs)) and reloads the connector.
 
+### Keep Warm
+
+Ovenlight keeps a copy of each of your apps on your iPhone, and opens it, read-only, while
+this computer is asleep or offline. The copy holds the pages and data you opened, as the
+app answered them for you, and [app-contract.md](app-contract.md#keep-warm-copies) says
+what goes in it. `--keep-warm` says whose iPhones keep one:
+
+```sh
+ovenlight publish --slug recipe-box --keep-warm everyone
+```
+
+- `owner`: yours, the default.
+- `everyone`: your guests' too, each with their own view. Only a terminal can set it.
+- `off`: none.
+
+`status` shows any app that isn't on the default. The connector keeps each person's copy
+in the `copies` folder of its state directory, and deletes it when the person is removed,
+when the setting no longer covers them, or when you unpublish the app.
+
 ### Keep an app running
 
 An app started in a terminal stops with that terminal, and doesn't come back after a

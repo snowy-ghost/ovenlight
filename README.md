@@ -200,9 +200,9 @@ and unpublishing a shareable app, and
 
 Any web app that serves plain HTTP on `127.0.0.1` works, and it needs no login of its own:
 the connector tells it who is calling with headers such as `Ovenlight-User-Id` and
-`Ovenlight-Role`. A web manifest gives the app its icon and color in Ovenlight. Apps get
-no service workers or offline copies, so an app loads only while its computer can be
-reached ([details](docs/app-contract.md#in-the-iphone-app)).
+`Ovenlight-Role`. A web manifest gives the app its icon and color in Ovenlight. While the
+app's computer is asleep or offline, Ovenlight opens a read-only copy of what each person
+last saw ([Keep Warm](docs/app-contract.md#keep-warm-copies)).
 
 The starter app from `ovenlight new` already suits Ovenlight.
 [docs/building-apps.md](docs/building-apps.md) is the guide to building an app that feels

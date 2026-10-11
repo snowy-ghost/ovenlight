@@ -28,8 +28,8 @@ directions. So:
   its answers with them, and Ovenlight's tests decode every one. They cover `apps`,
   `guests`, `invite-created`, `invite-canceled`, `guest-removed`,
   `guest-removed-with-errors`, `feedback`, `feedback-sent`, `claim`,
-  `whoami-owner`, `whoami-guest`, `site-manifest` (`/.well-known/ovenlight.json`) and an
-  `error-<code>` file for each code the phone reads.
+  `whoami-owner`, `whoami-guest`, `site-manifest` (`/.well-known/ovenlight.json`), `copy`
+  and an `error-<code>` file for each code the phone reads.
   `go -C connector test -run TestWireFiles -update` rewrites them, but refuses to drop a
   key a file already has unless `-allow-drop` is added, which is only for a key no
   shipped build of Ovenlight needs.
@@ -121,6 +121,35 @@ removed it) gets 403 `not_invited`, "You're not invited to this app." The phone 
 this path to learn that a share has ended. Once the device loses the tag, the policy
 stops it reaching the node at all. A tagged device without this app's guest tag that
 does reach it gets 403 `owner_only`, "This app is private to its owner."
+
+### `GET /__ovenlight/copy`
+
+The caller's Keep Warm copy: what the app answered the GET requests this person's
+devices made through the connector, asked again now as this person, or the copy made
+within the last minute. The owner gets one, and the app's guests do once the owner runs
+`ovenlight publish --slug <slug> --keep-warm everyone`:
+
+```json
+{"version": 1, "made": "2026-10-11T14:02:07Z", "whoami": {"role": "guest", "user": "Sam", "userId": "guest:7c2e91a4d0", "app": "interview-coach", "appName": "Interview Coach", "owner": "Riley"},
+ "entries": [{"path": "/", "status": 200, "headers": {"Content-Type": "text/html; charset=utf-8"}, "body": "<sha256>", "size": 5120}]}
+```
+
+`whoami` is what `whoami` answers this person. Each entry is a path with its query, the
+status (a 2xx or a redirect), the headers a copy keeps
+([app-contract.md](app-contract.md#keep-warm-copies)), and the body's SHA-256 and size.
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 200 | | the manifest |
+| 404 | `not_found` | the app keeps no copy for this person, or the connector predates Keep Warm |
+| 405 | `bad_request` | not a GET |
+| 503 | `unavailable` | the app didn't answer at all |
+
+### `GET /__ovenlight/copy/<sha256>`
+
+One body of the caller's current copy, as `application/octet-stream` with
+`Cache-Control: no-store`. A hash the caller's copy doesn't name gets 404 `not_found`, so
+nobody reads another person's copy by guessing a hash.
 
 ### `POST /__ovenlight/feedback`
 
@@ -243,6 +272,24 @@ Review invite).
 A second invite from the same owner (same control server and network) reuses the node
 and only claims. Accepted invites are saved until claimed, so a relaunch finishes an
 interrupted join.
+
+## Keep Warm, on the phone
+
+Ovenlight keeps a copy of an app it found on the owner's tailnet, or one someone shared,
+when its host is a `ts.net` name:
+
+- After the app's page loads live, it asks for the copy unless the one it has, or its
+  last try, is under 10 minutes old. It fetches the bodies it lacks, checks each against
+  its hash, and swaps the new manifest in only once it has them all. A 404 deletes the
+  copy it had, and any other failure keeps it.
+- When the app is opened and its node is still connecting, or failed, after 5 seconds,
+  or the node's network lists the app's computer as offline, or the app doesn't answer
+  within the load gate's 10 seconds, it shows the copy. The copy is served from the
+  iPhone at the app's own address, with "Copy from 2:14 PM" over the page. Reload, or Try
+  Again from that label, tries the computer again, and so does opening the app again.
+  Once the computer answers, the app goes live.
+- The copy is part of the app's data on the iPhone: it goes when the app does, when its
+  data is cleared, when sharing ends, and after 30 days without a new one.
 
 ## When sharing ends, on the phone
 

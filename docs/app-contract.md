@@ -51,7 +51,9 @@ viewport, the icon and the color.
 The connector refuses most requests another website makes on a visitor's behalf (see
 [Cross-site requests](#cross-site-requests)), but a plain link from another site still
 reaches the app as a top-level GET or HEAD navigation. So a GET or HEAD must never
-change state: no "delete on GET", no one-click actions behind a link.
+change state: no "delete on GET", no one-click actions behind a link. Keep Warm also asks
+again for the pages a person opened, as that person, to make their copy
+([Keep Warm copies](#keep-warm-copies)).
 
 ### Key user data by Ovenlight-User-Id
 
@@ -143,9 +145,10 @@ None of this is required: an app without it is still listed, by name.
   host. In a frame, an attachment or a type WebKit can't show loads as WebKit would, never
   raising the share sheet. Downloads come only from the app's own host, and are refused
   while Ovenlight is locked.
-- **No service workers or offline copies.** WebKit runs service workers in an app like
-  Ovenlight only on domains it lists when it's built, and an owner's tailnet can't be known
-  in advance. An app loads only while its computer can be reached.
+- **No service workers.** WebKit runs service workers in an app like Ovenlight only on
+  domains it lists when it's built, and an owner's tailnet can't be known in advance.
+  While the app's computer can't be reached, Ovenlight shows its Keep Warm copy instead,
+  if it has one ([Keep Warm copies](#keep-warm-copies)).
 - **Microphone**: the owner's own apps (discovered, or on one of the owner's machines),
   on their own origin, get it without a second prompt (iOS still asks once). The
   camera, shared apps and any other app get WebKit's prompt. While
@@ -159,6 +162,36 @@ None of this is required: an app without it is still listed, by name.
   from a link activated in the page's main frame, and Ovenlight first asks "Open in
   another app?" naming the link, except for `tel:`, `facetime:` and `facetime-audio:`,
   where iOS asks.
+
+## Keep Warm copies
+
+While an app's computer can't be reached, Ovenlight opens a read-only copy of the app at
+its own address, so the page finds the storage it left on the iPhone. The connector makes
+each person's copy from the GET requests their devices made through it, asked again as
+that person, so a copy shows what that person saw. Guests get copies only once the
+owner turns them on ([connector.md](connector.md#keep-warm)).
+
+What a copy keeps:
+
+- **Answers to GET requests:** any 2xx but 206, and redirects that stay on the app's own
+  address.
+- **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
+  range requests, WebSocket upgrades, and paths whose query has a parameter that may hold
+  a secret (`code`, `state`, `token`, `key` and the like).
+- **Headers:** only `Content-Type`, `Content-Language`, `Location` and the security
+  headers (`Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`,
+  `Referrer-Policy`, `Permissions-Policy` and the `Cross-Origin-*` three). No cookie is
+  sent or kept.
+
+The connector's requests for a copy carry `Ovenlight-Copy: 1` besides the usual identity
+headers, so the app can leave them out of anything that counts visits.
+
+In a copy, every answer carries `Ovenlight-Copy` with when the copy was made and
+`Cache-Control: no-store`. A write (POST, PUT, PATCH, DELETE) gets 503 with the code
+`read_only` in `Ovenlight-Error` and the JSON body, a WebSocket gets 503 `unavailable`,
+and a path the copy doesn't hold gets 404 `not_in_copy`, as a short page for a
+navigation. `GET /__ovenlight/whoami` answers as the connector did, with
+`"copy": {"at": "<when it was made>"}` added.
 
 ## Feedback
 

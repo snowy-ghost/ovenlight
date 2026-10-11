@@ -355,8 +355,8 @@ only to adjust presentation: anyone can send that string.
 - **Notifications.** No Web Push and no Notification API.
 - **Popups and `window.opener`.** `window.open` and `target="_blank"` to the app's own
   address load in the same view; any other site opens in a Safari sheet.
-- **Service workers and offline copies.** Ovenlight doesn't run them: assume the app is
-  online.
+- **Service workers.** Ovenlight doesn't run them. While the computer is away, Ovenlight
+  shows its own read-only copy instead ([below](#when-the-computer-is-away)).
 - **WebRTC.** Its traffic doesn't go through Ovenlight's connection to the computer; don't
   build calls or peer-to-peer features on it.
 - **Location.** Ovenlight doesn't ask iOS for location, so `navigator.geolocation`
@@ -365,6 +365,26 @@ only to adjust presentation: anyone can send that string.
 The microphone and camera work. iOS asks once; the owner's own apps then get the
 microphone without a second prompt, while the camera and shared apps get WebKit's
 prompt. Nothing gets either while Ovenlight is locked.
+
+## When the computer is away
+
+Ovenlight keeps a copy of what each person opened, made by the connector, and shows it
+read-only while the computer is asleep or offline, at the app's own address, with the
+page's storage as the person left it ([app-contract.md](app-contract.md#keep-warm-copies)).
+To work well in one:
+
+- Decide what a page shows from the identity headers, never a cookie: the connector
+  makes the copy without cookies.
+- Mark answers that must never be kept, such as one-time links or secrets, with
+  `Cache-Control: no-store`.
+- Fetch data with GET from the app's own address, so it lands in the copy. A page that
+  builds what it shows from a WebSocket shows nothing there.
+- Let the page notice it's a copy: writes get 503 with `Ovenlight-Error: read_only`,
+  every answer carries `Ovenlight-Copy` with when the copy was made, and
+  `/__ovenlight/whoami` adds a `copy` field. Show the time and turn editing off, rather
+  than an error.
+- The connector's requests for a copy carry `Ovenlight-Copy: 1`, so leave them out of
+  anything that counts visits.
 
 ## The loop
 
