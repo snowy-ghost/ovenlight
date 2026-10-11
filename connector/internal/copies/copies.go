@@ -45,6 +45,8 @@ const (
 	fetchTimeout = 10 * time.Second
 	buildTimeout = 30 * time.Second
 	saveDelay    = 30 * time.Second // recorded paths are saved this long after the first change
+	maxPath      = 2048             // longer paths, queries included, aren't recorded
+	maxAccept    = 256
 )
 
 // ErrUnavailable is a build that got no answer worth keeping: the app didn't answer, or
@@ -112,21 +114,43 @@ type Store struct {
 	deleted bool
 }
 
-// Open returns the store in dir. Nothing is read or written until it's used.
+// stores is the one store for each folder in this process: two on one folder would each
+// delete the bodies the other's builds wrote.
+var stores = struct {
+	sync.Mutex
+	open map[string]*Store
+}{open: map[string]*Store{}}
+
+// Open returns the store in dir, the same one each time until it's deleted. Nothing is
+// read or written until it's used.
 func Open(dir string) *Store {
+	dir = filepath.Clean(dir)
+	stores.Lock()
+	defer stores.Unlock()
+	if s := stores.open[dir]; s != nil {
+		return s
+	}
+	s := newStore(dir)
+	stores.open[dir] = s
+	return s
+}
+
+func newStore(dir string) *Store {
 	return &Store{dir: dir, Now: time.Now, members: map[string]*member{}}
 }
 
 // Worth reports whether a GET the connector passed to the app belongs in the member's
 // copy: one the app answered in full (any 2xx but a partial one, or a redirect), or
 // confirmed with a 304, which the member's cache then holds. Not a stream or an upgrade,
-// not one the app marked no-store, and not one whose query may carry a secret, since the
-// paths are kept on disk to replay.
+// not one the app marked no-store, not one too long to keep, and not one whose query may
+// carry a secret, since the paths are kept on disk to replay.
 func Worth(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
 	switch {
 	case method != http.MethodGet, req.Get("Range") != "", req.Get("Upgrade") != "":
 		return false
 	case !ownPath(u.Path), strings.HasPrefix(u.Path, "/__ovenlight/"):
+		return false
+	case len(u.RequestURI()) > maxPath, len(req.Get("Accept")) > maxAccept:
 		return false
 	case !keptStatus(status) && status != http.StatusNotModified, noStore(resp), isStream(resp):
 		return false
@@ -189,10 +213,14 @@ func secretQuery(raw string) bool {
 	return false
 }
 
-// Record notes that the member got path (its query included) with the Accept they sent.
-func (s *Store) Record(userID, path, accept string) {
+// Record notes that the member got path (its query included) with the Accept they sent,
+// unless their request has ended meanwhile (see Build).
+func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	m := s.memberLocked(userID)
 	if m == nil {
 		return
@@ -242,6 +270,12 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		return nil, err
 	}
 	s.mu.Lock()
+	// A caller already gone starts nothing. Removing a guest ends their requests before it
+	// deletes their copies, so a request that outlived them can't make the copies again.
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
 	m := s.memberLocked(userID)
 	for {
 		now := s.Now()
@@ -354,7 +388,7 @@ const (
 
 type result struct {
 	outcome outcome
-	entry   *Entry // when kept
+	entry   *Entry // when kept, or a failed path's last answer
 }
 
 // replay asks the app for every path, a few at a time, within maxCopy. A path that failed
@@ -365,10 +399,35 @@ type result struct {
 // longer worth asking.
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests []Request, host string, whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, err error) {
 	b := &budget{left: maxCopy}
+	last := map[string]Entry{}
+	if prev != nil {
+		for _, e := range prev.Entries {
+			last[e.Path] = e
+		}
+	}
+	// keepLast is a failed path's last answer, if the budget still holds it.
+	keepLast := func(path string) *Entry {
+		if e, ok := last[path]; ok && b.take(e.Size) {
+			return &e
+		}
+		return nil
+	}
 	results := make([]result, len(requests))
+	// The start page goes first, alone, answer or last answer, so the budget never runs out
+	// on it: a copy without its start page is never shown.
+	start := slices.IndexFunc(requests, func(r Request) bool { return r.Path == "/" })
+	if start >= 0 {
+		results[start] = s.fetchOne(ctx, m, requests[start], host, fetch, b)
+		if results[start].outcome == failed {
+			results[start].entry = keepLast("/")
+		}
+	}
 	slots := make(chan struct{}, parallel)
 	var wg sync.WaitGroup
 	for i, r := range requests {
+		if i == start {
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -381,12 +440,6 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests 
 	}
 	wg.Wait()
 
-	last := map[string]Entry{}
-	if prev != nil {
-		for _, e := range prev.Entries {
-			last[e.Path] = e
-		}
-	}
 	man = &Manifest{Version: Version, Made: s.Now().UTC().Truncate(time.Second), Whoami: whoami, Entries: []Entry{}}
 	missed := false
 	for i, res := range results {
@@ -399,8 +452,11 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests 
 			dropped = append(dropped, path)
 		case failed:
 			missed = true
-			if e, ok := last[path]; ok && b.take(e.Size) {
-				man.Entries = append(man.Entries, e)
+			if i != start {
+				res.entry = keepLast(path)
+			}
+			if res.entry != nil {
+				man.Entries = append(man.Entries, *res.entry)
 			}
 		}
 	}
@@ -470,10 +526,10 @@ func keptHeaders(resp *http.Response, host string) (map[string]string, bool) {
 }
 
 // sameOrigin reports whether a Location stays on https://host: a path, or a full URL
-// with that host.
+// with that host. A browser reads a backslash as a slash, so one is never same-origin.
 func sameOrigin(loc, host string) bool {
 	u, err := url.Parse(loc)
-	if err != nil || loc == "" {
+	if err != nil || loc == "" || strings.Contains(loc, `\`) {
 		return false
 	}
 	if u.Scheme == "" && u.Host == "" {
@@ -552,6 +608,11 @@ func (s *Store) Keep(keep func(userID string) bool) {
 
 // Delete removes every copy of the app, for good: the app was unpublished.
 func (s *Store) Delete() error {
+	stores.Lock()
+	if stores.open[s.dir] == s {
+		delete(stores.open, s.dir)
+	}
+	stores.Unlock()
 	s.files.Lock()
 	defer s.files.Unlock()
 	s.mu.Lock()

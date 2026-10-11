@@ -53,6 +53,8 @@ func TestWorth(t *testing.T) {
 		{"a password", "GET", "/login?userPassword=abc", nil, 200, nil, false},
 		{"a query that can't be read", "GET", "/x?a=%zz", nil, 200, nil, false},
 		{"an ordinary query", "GET", "/search?q=soup&page=2", nil, 200, html, true},
+		{"a path too long to keep", "GET", "/search?q=" + strings.Repeat("a", maxPath), nil, 200, html, false},
+		{"an Accept too long to keep", "GET", "/", http.Header{"Accept": {strings.Repeat("a", maxAccept+1)}}, 200, html, false},
 	}
 	for _, c := range cases {
 		u, err := url.ParseRequestURI(c.target) // as a server reads a request's target
@@ -90,20 +92,20 @@ func storeIn(t *testing.T) (*Store, *clock) {
 
 func TestRecordKeepsRecentPathsAndSavesThem(t *testing.T) {
 	s, c := storeIn(t)
-	s.Record("alex@example.com", "/a", "text/html")
+	s.Record(t.Context(), "alex@example.com", "/a", "text/html")
 	c.add(time.Minute)
-	s.Record("alex@example.com", "/a", "text/html") // seen again soon: nothing changes
+	s.Record(t.Context(), "alex@example.com", "/a", "text/html") // seen again soon: nothing changes
 	if r := s.members["alex@example.com"].Requests; len(r) != 1 || !r[0].Seen.Equal(c.Now().Add(-time.Minute)) {
 		t.Fatalf("requests = %+v", r)
 	}
 	c.add(2 * time.Hour)
-	s.Record("alex@example.com", "/a", "application/json") // a new Accept is taken at once
+	s.Record(t.Context(), "alex@example.com", "/a", "application/json") // a new Accept is taken at once
 	if r := s.members["alex@example.com"].Requests[0]; r.Accept != "application/json" || !r.Seen.Equal(c.Now()) {
 		t.Fatalf("request = %+v", r)
 	}
 	for i := range maxRequests + 10 {
 		c.add(time.Second)
-		s.Record("alex@example.com", "/p"+strings.Repeat("x", i), "")
+		s.Record(t.Context(), "alex@example.com", "/p"+strings.Repeat("x", i), "")
 	}
 	r := s.members["alex@example.com"].Requests
 	if len(r) != maxRequests || r[0].Path != "/p"+strings.Repeat("x", maxRequests+9) {
@@ -116,15 +118,15 @@ func TestRecordKeepsRecentPathsAndSavesThem(t *testing.T) {
 	}
 	// Paths not seen for a month go when the next one is recorded.
 	c.add(requestTTL + time.Minute)
-	s.Record("alex@example.com", "/fresh", "")
+	s.Record(t.Context(), "alex@example.com", "/fresh", "")
 	if r := s.members["alex@example.com"].Requests; len(r) != 1 {
 		t.Errorf("%d requests after a month", len(r))
 	}
 
 	s.Flush()
-	again := Open(s.dir)
+	again := newStore(s.dir)
 	t.Cleanup(again.Flush)
-	again.Record("sam", "/b", "")
+	again.Record(t.Context(), "sam", "/b", "")
 	if r := again.members["alex@example.com"].Requests; len(r) != 1 || r[0].Path != "/fresh" {
 		t.Errorf("reopened: %+v", again.members["alex@example.com"])
 	}
@@ -191,7 +193,7 @@ func TestBuildReplaysAsTheMember(t *testing.T) {
 	s, _ := storeIn(t)
 	a := newApp(t, recipes)
 	for _, p := range []string{"/app.js", "/old", "/away", "/me", "/broken", "/deleted"} {
-		s.Record("sam", p, "")
+		s.Record(t.Context(), "sam", p, "")
 	}
 	man, err := s.Build(t.Context(), "sam", host, map[string]string{"role": "guest"}, a.fetchAs("guest:sam"))
 	if err != nil {
@@ -340,8 +342,8 @@ func TestFailuresKeepTheLastAnswer(t *testing.T) {
 		w.Write([]byte("page " + r.URL.Path))
 	})
 	set := func(path string, code int) { mu.Lock(); status[path] = code; mu.Unlock() }
-	s.Record("sam", "/app.js", "")
-	s.Record("sam", "/about", "")
+	s.Record(t.Context(), "sam", "/app.js", "")
+	s.Record(t.Context(), "sam", "/about", "")
 	first, _ := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 
 	c.add(Fresh)
@@ -382,7 +384,7 @@ func TestTheLimitHoldsOnDisk(t *testing.T) {
 		w.Write(bytes.Repeat([]byte(r.URL.Path), (7<<20)/len(r.URL.Path)))
 	})
 	for i := range 6 {
-		s.Record("sam", "/photo"+strconv.Itoa(i), "")
+		s.Record(t.Context(), "sam", "/photo"+strconv.Itoa(i), "")
 	}
 	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 	if err != nil {
@@ -405,10 +407,10 @@ func TestTheLimitHoldsOnDisk(t *testing.T) {
 // A poll with a changing query keeps only its latest few, not pushing the rest out.
 func TestQueriesOfOnePathAreCapped(t *testing.T) {
 	s, c := storeIn(t)
-	s.Record("sam", "/app.js", "")
+	s.Record(t.Context(), "sam", "/app.js", "")
 	for i := range 40 {
 		c.add(5 * time.Second)
-		s.Record("sam", "/api/messages?since="+strconv.Itoa(i), "")
+		s.Record(t.Context(), "sam", "/api/messages?since="+strconv.Itoa(i), "")
 	}
 	got := paths(s, "sam")
 	if !strings.Contains(got, "/app.js") || strings.Count(got, "/api/messages") != maxVariants || !strings.HasPrefix(got, "/api/messages?since=39") {
@@ -448,7 +450,7 @@ func buildUnderWay(t *testing.T, s *Store) <-chan error {
 		w.Write([]byte("page " + r.URL.Path))
 	})
 	t.Cleanup(func() { close(release) }) // before the app closes, which waits for /slow
-	s.Record("sam", "/slow", "")
+	s.Record(t.Context(), "sam", "/slow", "")
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
@@ -519,7 +521,7 @@ func TestAFailingPathGoesAfterAMonth(t *testing.T) {
 		}
 		w.Write([]byte("page " + r.URL.Path))
 	})
-	s.Record("sam", "/x", "")
+	s.Record(t.Context(), "sam", "/x", "")
 	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 	if err != nil {
 		t.Fatal(err)
@@ -552,7 +554,7 @@ func TestAFailingPathGoesAfterAMonth(t *testing.T) {
 func TestOldPathsAreNotAskedAgain(t *testing.T) {
 	s, c := storeIn(t)
 	a := newApp(t, recipes)
-	s.Record("sam", "/app.js", "")
+	s.Record(t.Context(), "sam", "/app.js", "")
 	c.add(requestTTL + time.Hour)
 	a.Close() // the month the app was away
 	b := newApp(t, recipes)
@@ -574,7 +576,7 @@ func TestOversizedBodiesAreLeftOut(t *testing.T) {
 		}
 		w.Write([]byte("small"))
 	})
-	s.Record("sam", "/big", "")
+	s.Record(t.Context(), "sam", "/big", "")
 	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 	if err != nil || len(man.Entries) != 1 || man.Entries[0].Path != "/" {
 		t.Errorf("man = %+v, err = %v", man, err)
@@ -586,6 +588,7 @@ func TestSameOrigin(t *testing.T) {
 		"/new": true, "new": true, "?page=2": true, "https://coach.tail1.ts.net/x": true, "HTTPS://Coach.Tail1.ts.net/x": true,
 		"//evil.example.com/x": false, "https://evil.example.com/": false, "http://coach.tail1.ts.net/x": false,
 		"https://coach.tail1.ts.net:8443/x": false, "": false, "javascript:alert(1)": false,
+		`/\evil.example.com/`: false, `\\evil.example.com/`: false, `\/evil.example.com/`: false,
 	} {
 		if got := sameOrigin(loc, host); got != want {
 			t.Errorf("%q: %v, want %v", loc, got, want)
@@ -596,8 +599,8 @@ func TestSameOrigin(t *testing.T) {
 func TestKeepDeletesOthersAndCollectsTheirBodies(t *testing.T) {
 	s, _ := storeIn(t)
 	a := newApp(t, recipes)
-	s.Record("alex@example.com", "/app.js", "")
-	s.Record("sam", "/app.js", "")
+	s.Record(t.Context(), "alex@example.com", "/app.js", "")
+	s.Record(t.Context(), "sam", "/app.js", "")
 	alex, _ := s.Build(t.Context(), "alex@example.com", host, nil, a.fetchAs("alex@example.com"))
 	sam, _ := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 	samBody := filepath.Join(s.dir, "bodies", sam.Entries[0].Body)
@@ -621,8 +624,72 @@ func TestKeepDeletesOthersAndCollectsTheirBodies(t *testing.T) {
 	if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
 		t.Errorf("after Delete: %v", err)
 	}
-	s.Record("alex@example.com", "/x", "") // a late request records nothing
+	s.Record(t.Context(), "alex@example.com", "/x", "") // a late request records nothing
 	if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
 		t.Errorf("a late request brought the folder back: %v", err)
+	}
+}
+
+// The start page is asked for first, alone, and keeps its last answer before anything
+// else spends the copy's limit: a copy without its start page is never shown.
+func TestTheStartPageComesFirst(t *testing.T) {
+	s, c := storeIn(t)
+	var broken atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			w.Write(bytes.Repeat([]byte("p"), maxBody)) // four of these fill the copy
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+		if broken.Load() {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		w.Write([]byte("<h1>Photos</h1>"))
+	})
+	for i := range 4 {
+		s.Record(t.Context(), "sam", "/photo"+strconv.Itoa(i), "")
+	}
+	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(first, "/") == nil {
+		t.Fatalf("first copy: %+v, %v", first, err)
+	}
+	c.add(Fresh)
+	broken.Store(true)
+	second, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(second, "/") == nil || entry(second, "/").Body != entry(first, "/").Body {
+		t.Errorf("second copy: %+v, %v", second, err)
+	}
+}
+
+// A request that ended before its copy was asked for, or before what it got was noted,
+// leaves nothing behind: removing a guest ends their requests before deleting their copies.
+func TestACallerAlreadyGoneStartsNothing(t *testing.T) {
+	s, _ := storeIn(t)
+	a := newApp(t, recipes)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.Record(ctx, "sam", "/app.js", "")
+	if _, err := s.Build(ctx, "sam", host, nil, a.fetchAs("guest:sam")); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if s.members["sam"] != nil || a.asked.Load() != 0 {
+		t.Errorf("member %+v, asked %d times", s.members["sam"], a.asked.Load())
+	}
+}
+
+// One folder has one store, until it's deleted: two would each delete the bodies the
+// other's builds wrote.
+func TestOneStorePerFolder(t *testing.T) {
+	dir := t.TempDir()
+	s := Open(dir)
+	if Open(dir+string(filepath.Separator)) != s {
+		t.Fatal("a second store for the same folder")
+	}
+	if err := s.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if Open(dir) == s {
+		t.Error("a deleted store was handed out again")
 	}
 }

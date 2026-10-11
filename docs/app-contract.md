@@ -178,18 +178,19 @@ What a copy keeps:
   its last answer, for 30 days at most. A path it now refuses with any other 4xx drops
   out.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
-  range requests, WebSocket upgrades, and paths whose query has a parameter that may hold
-  a secret (`code`, `state`, `token`, `key` and the like).
+  range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
+  whose query has a parameter that may hold a secret (`code`, `state`, `token`, `key` and
+  the like).
 - **Headers:** only `Content-Type`, `Content-Language`, `Location` and the security
   headers (`Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`, `Permissions-Policy` and the `Cross-Origin-*` three). No cookie is
   sent or kept.
 - **Limits:** each person's 256 most recently used paths, at most 8 queries of one path,
-  up to 8 MB an answer and 32 MB a copy. A path counts as used each time the person's
-  devices ask for it, and each time the app answers it for a new copy, since a browser
-  takes cached answers without asking. So a path stays while the person keeps opening the
-  app and the app keeps answering it, and drops out 30 days after either stops. A copy
-  answers only the exact path and query it holds.
+  up to 8 MB an answer and 32 MB a copy, with the start page (`/`) kept first. A path
+  counts as used each time the person's devices ask for it, and each time the app answers
+  it for a new copy, since a browser takes cached answers without asking. So a path stays
+  while the person keeps opening the app and the app keeps answering it, and drops out 30
+  days after either stops. A copy answers only the exact path and query it holds.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that

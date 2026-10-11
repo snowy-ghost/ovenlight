@@ -68,7 +68,7 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 	req := resp.Request
 	c, _ := req.Context().Value(callerKey{}).(caller)
 	if n.App().keepsCopiesFor(c.Role) && copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) {
-		n.copies.Record(c.userID(), req.URL.RequestURI(), req.Header.Get("Accept"))
+		n.copies.Record(req.Context(), c.userID(), req.URL.RequestURI(), req.Header.Get("Accept"))
 	}
 	return nil
 }
