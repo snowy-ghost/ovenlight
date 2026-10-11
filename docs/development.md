@@ -244,7 +244,7 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   (`AppLoadGate`). When the computer can't be reached, the app shows its Keep Warm copy if
   it has one ([protocol.md](protocol.md#keep-warm-on-the-phone)), and otherwise, after
   about 10 seconds, "Can't Reach \<App>" with Try Again. Launcher tiles dim with a badge
-  while their machine isn't answering.
+  while their computer isn't answering.
 - **The open app** has one piece of native chrome: a small capsule at the top with the
   way home and the app's menu, which tucks up under the status bar. Tapping its handle,
   scrolling up or pulling down at the top of the page brings it back. Tapping the status
