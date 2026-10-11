@@ -1,0 +1,167 @@
+import CryptoKit
+import Foundation
+
+/// A member's copy of an app, as the connector answers `GET /__ovenlight/copy`: what the
+/// app answered each path this person's devices used. Bodies are fetched by their SHA-256
+/// from `/__ovenlight/copy/<sha256>`.
+struct CopyManifest: Decodable, Equatable {
+    struct Entry: Decodable, Equatable {
+        var path: String
+        var status: Int
+        var headers: [String: String]
+        var body: String
+        var size: Int
+    }
+
+    var version: Int
+    var made: Date
+    var entries: [Entry]
+
+    /// The format this build reads. A newer one is ignored, and the copy on hand kept.
+    static let version = 1
+    /// What a copy may hold, on top of the connector's own limits.
+    static let maxBody = 8 << 20
+    static let maxTotal = 64 << 20
+
+    enum CodingKeys: String, CodingKey { case version, made, entries }
+
+    /// Decodes and checks a manifest: a known version, paths on the app's own origin,
+    /// statuses a copy keeps, hashes, sizes within bounds, and each path once.
+    static func decode(_ data: Data) -> CopyManifest? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            guard let date = parseDate(text) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a date: \(text)"))
+            }
+            return date
+        }
+        guard let manifest = try? decoder.decode(CopyManifest.self, from: data), manifest.version == version else { return nil }
+        var paths = Set<String>()
+        var total = 0
+        for entry in manifest.entries {
+            guard entry.path.hasPrefix("/"), !entry.path.hasPrefix("//"), paths.insert(entry.path).inserted,
+                  (200..<400).contains(entry.status), isHash(entry.body), (0...maxBody).contains(entry.size) else { return nil }
+            total += entry.size
+        }
+        return total <= maxTotal ? manifest : nil
+    }
+
+    /// RFC 3339, with or without fractional seconds.
+    static func parseDate(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        if let date = formatter.date(from: text) { return date }
+        formatter.formatOptions.insert(.withFractionalSeconds)
+        return formatter.date(from: text)
+    }
+
+    static func isHash(_ text: String) -> Bool {
+        text.utf8.count == 64 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    func entry(for target: String) -> Entry? {
+        entries.first { $0.path == target }
+    }
+}
+
+/// The copies on this iPhone, one per app's data store: a copy is part of what the app
+/// keeps here, so it lives and dies with the store. Each is a folder in Application
+/// Support named after the store, holding `copy.json` (the manifest as fetched, and when)
+/// and its bodies by hash. Copies stay out of backups and are readable only while the
+/// iPhone is unlocked.
+struct CopyStore: Sendable {
+    let root: URL
+
+    static let shared = CopyStore(root: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Ovenlight/copies", isDirectory: true))
+
+    /// A copy not refreshed for this long is deleted: a guest removed while away loses it
+    /// even if their iPhone never hears of it.
+    static let maxAge: TimeInterval = 30 * 24 * 60 * 60
+
+    struct Copy {
+        let manifest: CopyManifest
+        /// The manifest's whoami answer, to answer `whoami` from.
+        let whoami: [String: Any]
+        let fetched: Date
+        let directory: URL
+
+        func body(of entry: CopyManifest.Entry) -> Data? {
+            try? Data(contentsOf: directory.appendingPathComponent(entry.body))
+        }
+    }
+
+    func directory(for storeID: UUID) -> URL {
+        root.appendingPathComponent(storeID.uuidString, isDirectory: true)
+    }
+
+    private func copyFile(_ storeID: UUID) -> URL {
+        directory(for: storeID).appendingPathComponent("copy.json")
+    }
+
+    /// The store's copy, unless there's none or it's too old, which is then deleted.
+    func copy(for storeID: UUID, now: Date = .now) -> Copy? {
+        guard let data = try? Data(contentsOf: copyFile(storeID)),
+              let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let fetchedText = file["fetched"] as? String, let fetched = CopyManifest.parseDate(fetchedText),
+              let raw = file["manifest"], let manifestData = try? JSONSerialization.data(withJSONObject: raw),
+              let manifest = CopyManifest.decode(manifestData) else { return nil }
+        guard now.timeIntervalSince(fetched) < Self.maxAge else {
+            remove(storeID)
+            return nil
+        }
+        let whoami = (raw as? [String: Any])?["whoami"] as? [String: Any] ?? [:]
+        return Copy(manifest: manifest, whoami: whoami, fetched: fetched, directory: directory(for: storeID))
+    }
+
+    func hasBody(_ hash: String, in storeID: UUID) -> Bool {
+        FileManager.default.fileExists(atPath: directory(for: storeID).appendingPathComponent(hash).path)
+    }
+
+    /// Keeps a body, after checking it is what its hash names.
+    func writeBody(_ data: Data, hash: String, in storeID: UUID) throws {
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard digest == hash, data.count <= CopyManifest.maxBody else { throw CocoaError(.fileWriteInvalidFileName) }
+        try prepare(storeID)
+        try data.write(to: directory(for: storeID).appendingPathComponent(hash), options: [.atomic, .completeFileProtection])
+    }
+
+    /// Makes `manifest` the store's copy, fetched at `fetched`: its bodies must all be
+    /// here. Bodies it doesn't name then go.
+    func commit(manifest raw: Data, fetched: Date, for storeID: UUID) throws {
+        guard let manifest = CopyManifest.decode(raw),
+              manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }) else { throw CocoaError(.fileWriteUnknown) }
+        let stamp = ISO8601DateFormatter().string(from: fetched)
+        let file = Data(#"{"fetched":"\#(stamp)","manifest":"#.utf8) + raw + Data("}".utf8)
+        try prepare(storeID)
+        try file.write(to: copyFile(storeID), options: [.atomic, .completeFileProtection])
+        let named = Set(manifest.entries.map(\.body))
+        let folder = directory(for: storeID)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            where name != "copy.json" && !named.contains(name) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
+
+    func remove(_ storeID: UUID) {
+        try? FileManager.default.removeItem(at: directory(for: storeID))
+    }
+
+    /// Deletes the copies of stores no app uses any more.
+    func sweep(keeping storeIDs: Set<UUID>) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
+            guard let id = UUID(uuidString: name), storeIDs.contains(id) else {
+                try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
+                continue
+            }
+        }
+    }
+
+    /// Creates the store's folder, keeping every copy out of backups: they belong to this
+    /// iPhone, and a fresh one comes from the computer.
+    private func prepare(_ storeID: UUID) throws {
+        try FileManager.default.createDirectory(at: directory(for: storeID), withIntermediateDirectories: true)
+        var root = root
+        root.excludeFromBackup()
+    }
+}

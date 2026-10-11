@@ -162,6 +162,7 @@ final class AppRegistry: ObservableObject {
     /// use fails. So the data is cleared at once, and the store itself is removed once
     /// it's free: retried here, and swept at the next launch.
     private static func removeDataStore(_ id: UUID) async {
+        CopyStore.shared.remove(id) // a Keep Warm copy is part of what the store keeps
         _ = WKWebsiteDataStore.default()
         await clearData(inStore: id)
         for delay in [0.0, 1, 2, 4, 8] {
@@ -178,6 +179,7 @@ final class AppRegistry: ObservableObject {
     /// Removes data stores no app uses: ones a removal couldn't delete while a web view
     /// still held them. Runs once WebKit is up, after launch.
     func sweepUnusedDataStores() async {
+        if !loadFailed { CopyStore.shared.sweep(keeping: Set(apps.map(\.dataStoreID))) }
         _ = WKWebsiteDataStore.default()
         let all: [UUID] = await withCheckedContinuation { continuation in
             WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }

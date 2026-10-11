@@ -528,6 +528,12 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(manifest.icon, json["icon"] as? String)
                 XCTAssertEqual(manifest.themeColor, json["themeColor"] as? String)
                 XCTAssertNotNil(DiscoveredApp(host: "coach.tail1.ts.net", manifest: manifest).iconURL, "the icon is on the app's own host")
+            case "copy":
+                let manifest = try XCTUnwrap(CopyManifest.decode(data), "a Keep Warm copy's manifest")
+                XCTAssertEqual(manifest.entries.map(\.path), ["/", "/app.js"])
+                XCTAssertEqual(manifest.entries.first?.headers["Content-Type"], "text/html; charset=utf-8")
+                let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                XCTAssertEqual((json["whoami"] as? [String: Any])?["role"] as? String, "owner")
             case _ where name.hasPrefix("error-"):
                 XCTAssertEqual(ConnectorError(header: nil, body: data)?.rawValue, String(name.dropFirst("error-".count)))
                 XCTAssertNotNil(AdminAPI.errorMessage(data))

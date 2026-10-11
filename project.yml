@@ -62,6 +62,15 @@ targets:
         NSMicrophoneUsageDescription: Apps you open in Ovenlight can record audio when you ask them to, for example to record a voice note.
         # WebKit's long-press Save to Photos on a page's image.
         NSPhotoLibraryAddUsageDescription: Ovenlight saves images you choose from your apps to your photo library.
+        # Keep Warm serves an app's copy at the app's own ts.net address, from this iPhone,
+        # with a certificate made here that the app's web view accepts only while it shows
+        # the copy (KeepWarmTrust). Without this exception WebKit refuses that override.
+        # The front proxy refuses port 80, so no page reaches a tailnet host in plain HTTP.
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
   OvenlightTests:
     type: bundle.unit-test
     platform: iOS

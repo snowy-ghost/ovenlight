@@ -45,6 +45,7 @@ private struct AppPage: View {
     @State private var feedback: FeedbackCapture?
     @State private var mail: MailDraft?
     @State private var leaving: Membership?
+    @State private var aboutCopy = false
 
     init(app: WebApp, onClose: @escaping () -> Void, webView: WKWebView, coordinator: WebCoordinator) {
         self.app = app
@@ -62,7 +63,10 @@ private struct AppPage: View {
             // is in a window to present over (it isn't yet as the view appears). The page
             // stays visible under the opaque placeholder, which fades out over it, and takes
             // no touches until it has loaded.
-            WebViewContainer(webView: webView, onWindow: { coordinator.presentWaitingDownloads() })
+            WebViewContainer(webView: webView, onWindow: {
+                coordinator.presentWaitingDownloads()
+                coordinator.lookForLive()
+            })
                 .ignoresSafeArea()
                 .allowsHitTesting(coordinator.hasLoadedOnce)
             // A zIndex keeps each of these over the page as it fades out: without one, SwiftUI
@@ -92,6 +96,18 @@ private struct AppPage: View {
                     .transition(.opacity)
                     .zIndex(1)
             }
+            if let made = coordinator.copyMade, coordinator.hasLoadedOnce {
+                CopyBadge(made: made) { aboutCopy = true }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .transition(.opacity)
+                    .zIndex(1)
+                    .alert(ConnectionCopy.copyTitle, isPresented: $aboutCopy) {
+                        Button("Try Again") { coordinator.reload() }
+                        Button("OK", role: .cancel) {}
+                    } message: {
+                        Text(ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: made))
+                    }
+            }
             AppChrome(
                 app: app,
                 icon: icon,
@@ -113,6 +129,7 @@ private struct AppPage: View {
         .animation(.easeOut(duration: 0.25), value: coordinator.hasLoadedOnce)
         .animation(.easeOut(duration: 0.25), value: coordinator.loadError)
         .animation(.easeOut(duration: 0.25), value: coordinator.gate)
+        .animation(.easeOut(duration: 0.25), value: coordinator.copyMade)
         .onChange(of: coordinator.hasLoadedOnce, initial: true) { _, loaded in
             if loaded { StatusBarTint.remember(webView.themeColor ?? webView.underPageBackgroundColor, for: app, in: colorScheme) }
         }

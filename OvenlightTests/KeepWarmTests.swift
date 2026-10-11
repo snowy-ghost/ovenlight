@@ -1,0 +1,541 @@
+import CryptoKit
+import Network
+import WebKit
+import XCTest
+@testable import Ovenlight
+
+private let appHost = "recipes.tailabc123.ts.net"
+
+private func sha(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
+/// A temporary copy store, deleted after the test.
+private func temporaryStore(_ test: XCTestCase) -> CopyStore {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("copies-\(UUID().uuidString)", isDirectory: true)
+    test.addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    return CopyStore(root: root)
+}
+
+private struct Answer {
+    var path: String
+    var status = 200
+    var headers: [String: String] = [:]
+    var body: String
+}
+
+/// A manifest as the connector writes it, for `answers`.
+private func manifest(_ answers: [Answer], made: String = "2026-10-11T14:02:07Z") throws -> Data {
+    let entries: [[String: Any]] = answers.map {
+        let body = Data($0.body.utf8)
+        return ["path": $0.path, "status": $0.status, "headers": $0.headers, "body": sha(body), "size": body.count]
+    }
+    let whoami: [String: Any] = ["role": "guest", "user": "Sam", "userId": "guest:p-sam", "app": "recipes", "appName": "Recipe Box", "owner": "Riley"]
+    return try JSONSerialization.data(withJSONObject: ["version": 1, "made": made, "whoami": whoami, "entries": entries])
+}
+
+/// Saves a copy of `answers` in `store`, as the fetcher would.
+@discardableResult
+private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(), fetched: Date = .now) throws -> UUID {
+    for answer in answers {
+        let body = Data(answer.body.utf8)
+        try store.writeBody(body, hash: sha(body), in: id)
+    }
+    try store.commit(manifest: try manifest(answers), fetched: fetched, for: id)
+    return id
+}
+
+private let recipeBox = [
+    Answer(path: "/", headers: ["Content-Type": "text/html; charset=utf-8"],
+           body: #"<!doctype html><link rel="stylesheet" href="/style.css"><h1>Recipe Box</h1>"#),
+    Answer(path: "/style.css", headers: ["Content-Type": "text/css"], body: "h1 { color: rgb(1, 2, 3) }"),
+    Answer(path: "/api/recipes?sort=new", headers: ["Content-Type": "application/json", "Content-Security-Policy": "default-src 'self'"],
+           body: #"[{"name":"Soup"}]"#),
+    Answer(path: "/old", status: 302, headers: ["Location": "/"], body: ""),
+]
+
+final class CopyManifestTests: XCTestCase {
+    func testChecksEveryEntry() throws {
+        XCTAssertNotNil(CopyManifest.decode(try manifest(recipeBox)))
+        let good = Answer(path: "/", body: "x")
+        for (bad, why) in [(Answer(path: "x", body: "x"), "a relative path"), (Answer(path: "//evil.example.com/", body: "x"), "another origin"),
+                           (Answer(path: "/", status: 404, body: "x"), "an error")] {
+            XCTAssertNil(CopyManifest.decode(try manifest([bad])), why)
+        }
+        XCTAssertNil(CopyManifest.decode(try manifest([good, good])), "a path twice")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: try manifest([good])) as? [String: Any])
+        json["version"] = 2
+        XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), "a newer format")
+        var entry = try XCTUnwrap((json["entries"] as? [[String: Any]])?.first)
+        for (key, value) in [("body", "ABCD"), ("size", CopyManifest.maxBody + 1)] as [(String, Any)] {
+            var bad = entry
+            bad[key] = value
+            json["version"] = 1
+            json["entries"] = [bad]
+            XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), key)
+        }
+        entry["size"] = CopyManifest.maxBody
+        json["entries"] = (0..<9).map { var e = entry; e["path"] = "/\($0)"; return e }
+        XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), "more than a copy may hold")
+    }
+
+    func testReadsTimesWithOrWithoutFractions() {
+        XCTAssertEqual(CopyManifest.parseDate("2026-10-11T14:02:07Z")?.timeIntervalSince1970, 1_791_727_327)
+        XCTAssertEqual(CopyManifest.parseDate("2026-10-11T14:02:07.250Z")?.timeIntervalSince1970, 1_791_727_327.25)
+        XCTAssertNil(CopyManifest.parseDate("yesterday"))
+    }
+}
+
+final class CopyStoreTests: XCTestCase {
+    func testBodiesMustMatchTheirHash() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        XCTAssertThrowsError(try store.writeBody(Data("soup".utf8), hash: sha(Data("stew".utf8)), in: id))
+        XCTAssertNoThrow(try store.writeBody(Data("soup".utf8), hash: sha(Data("soup".utf8)), in: id))
+        XCTAssertTrue(store.hasBody(sha(Data("soup".utf8)), in: id))
+    }
+
+    func testACopyNeedsEveryBodyAndKeepsOnlyItsOwn() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        XCTAssertThrowsError(try store.commit(manifest: try manifest(recipeBox), fetched: .now, for: id), "no bodies yet")
+        try store.writeBody(Data("left over".utf8), hash: sha(Data("left over".utf8)), in: id)
+        try saveCopy(recipeBox, in: store, id: id)
+        let copy = try XCTUnwrap(store.copy(for: id))
+        XCTAssertEqual(copy.manifest.entries.count, 4)
+        XCTAssertEqual(copy.whoami["user"] as? String, "Sam")
+        XCTAssertEqual(copy.body(of: copy.manifest.entries[1]).map { String(decoding: $0, as: UTF8.self) }, "h1 { color: rgb(1, 2, 3) }")
+        XCTAssertFalse(store.hasBody(sha(Data("left over".utf8)), in: id), "a body no entry names")
+    }
+
+    func testOldCopiesGo() throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store, fetched: Date(timeIntervalSinceNow: -CopyStore.maxAge - 60))
+        XCTAssertNil(store.copy(for: id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path))
+    }
+
+    func testSweepKeepsTheStoresStillInUse() throws {
+        let store = temporaryStore(self)
+        let kept = try saveCopy(recipeBox, in: store), gone = try saveCopy(recipeBox, in: store)
+        store.sweep(keeping: [kept])
+        XCTAssertNotNil(store.copy(for: kept))
+        XCTAssertNil(store.copy(for: gone))
+        store.remove(kept)
+        XCTAssertNil(store.copy(for: kept))
+    }
+}
+
+final class CopyResponderTests: XCTestCase {
+    private func responder() throws -> CopyResponder {
+        let store = temporaryStore(self)
+        let copy = try XCTUnwrap(store.copy(for: try saveCopy(recipeBox, in: store)))
+        return CopyResponder(host: appHost, appName: "Recipe Box", copy: copy)
+    }
+
+    private func request(_ target: String, _ headers: [String: String] = [:], method: String = "GET") -> HTTPHead {
+        HTTPHead(method: method, target: target, version: "HTTP/1.1", headers: ["host": appHost].merging(headers) { $1 })
+    }
+
+    func testReadsComeFromTheCopy() throws {
+        let r = try responder()
+        let page = r.reply(to: request("/api/recipes?sort=new"))
+        XCTAssertEqual(page.status, 200)
+        XCTAssertEqual(String(decoding: page.body, as: UTF8.self), #"[{"name":"Soup"}]"#)
+        XCTAssertEqual(page.header("Content-Security-Policy"), "default-src 'self'")
+        XCTAssertEqual(page.header("Cache-Control"), "no-store")
+        XCTAssertEqual(page.header("Ovenlight-Copy"), "2026-10-11T14:02:07Z")
+        let redirect = r.reply(to: request("/old"))
+        XCTAssertEqual(redirect.status, 302)
+        XCTAssertEqual(redirect.header("Location"), "/")
+        let headOnly = r.reply(to: request("/", method: "HEAD")).encoded(head: true)
+        XCTAssertTrue(String(decoding: headOnly, as: UTF8.self).hasSuffix("\r\n\r\n"), "a HEAD gets no body")
+        XCTAssertTrue(String(decoding: headOnly, as: UTF8.self).contains("Content-Length: \(recipeBox[0].body.utf8.count)\r\n"))
+    }
+
+    func testWritesAndConnectionsAreRefused() throws {
+        let r = try responder()
+        for method in ["POST", "PUT", "PATCH", "DELETE"] {
+            let reply = r.reply(to: request("/api/recipes", method: method))
+            XCTAssertEqual(reply.status, 503, method)
+            XCTAssertEqual(reply.header("Ovenlight-Error"), "read_only")
+        }
+        let socket = r.reply(to: request("/ws", ["upgrade": "websocket"]))
+        XCTAssertEqual(socket.status, 503)
+        XCTAssertEqual(socket.header("Ovenlight-Error"), "unavailable")
+    }
+
+    func testWhoamiSaysItIsACopy() throws {
+        let reply = try responder().reply(to: request("/__ovenlight/whoami"))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: reply.body) as? [String: Any])
+        XCTAssertEqual(json["role"] as? String, "guest")
+        XCTAssertEqual((json["copy"] as? [String: Any])?["at"] as? String, "2026-10-11T14:02:07Z")
+        XCTAssertEqual(try responder().reply(to: request("/__ovenlight/copy")).status, 404)
+    }
+
+    func testWhatIsMissingSaysSo() throws {
+        let r = try responder()
+        let page = r.reply(to: request("/recipes/42", ["sec-fetch-dest": "document", "accept": "text/html"]))
+        XCTAssertEqual(page.status, 404)
+        XCTAssertEqual(page.header("Content-Type"), "text/html; charset=utf-8")
+        XCTAssertTrue(String(decoding: page.body, as: UTF8.self).contains("Not in the Copy"))
+        let api = r.reply(to: request("/api/recipes?sort=old", ["accept": "application/json"]))
+        XCTAssertEqual(api.status, 404)
+        XCTAssertEqual(api.header("Ovenlight-Error"), "not_in_copy")
+    }
+
+    func testOnlyTheAppsOwnHost() throws {
+        let r = try responder()
+        XCTAssertEqual(r.reply(to: request("/", ["host": "RECIPES.tailabc123.ts.net.:443"])).status, 200)
+        XCTAssertEqual(r.reply(to: request("/", ["host": "notes.tailabc123.ts.net"])).status, 421)
+    }
+}
+
+final class HTTPHeadTests: XCTestCase {
+    func testParsesARequestHead() throws {
+        let head = try XCTUnwrap(HTTPHead.parse(Data("GET /a?b=1 HTTP/1.1\r\nHost: x\r\nAccept: a\r\naccept: b\r\nConnection: keep-alive, close".utf8)))
+        XCTAssertEqual(head.target, "/a?b=1")
+        XCTAssertEqual(head.headers["accept"], "a, b")
+        XCTAssertTrue(head.closes)
+        XCTAssertFalse(try XCTUnwrap(HTTPHead.parse(Data("GET / HTTP/1.1\r\nHost: x".utf8))).closes)
+        XCTAssertTrue(try XCTUnwrap(HTTPHead.parse(Data("GET / HTTP/1.0".utf8))).closes)
+        for bad in ["GET /", "GET http://x/ HTTP/1.1", "GET / HTTP/2", "GET / HTTP/1.1\r\nno colon"] {
+            XCTAssertNil(HTTPHead.parse(Data(bad.utf8)), bad)
+        }
+    }
+}
+
+final class CopyCertificateTests: XCTestCase {
+    /// A key that stays in memory.
+    private func key() throws -> SecKey {
+        try XCTUnwrap(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256] as CFDictionary, nil))
+    }
+
+    private func trust(_ der: Data, host: String) throws -> Bool {
+        let certificate = try XCTUnwrap(SecCertificateCreateWithData(nil, der as CFData))
+        var trust: SecTrust?
+        XCTAssertEqual(SecTrustCreateWithCertificates(certificate, SecPolicyCreateSSL(true, host as CFString), &trust), errSecSuccess)
+        SecTrustSetAnchorCertificates(trust!, [certificate] as CFArray)
+        return SecTrustEvaluateWithError(trust!, nil)
+    }
+
+    func testACertificateForTheHostOnly() throws {
+        let key = try key()
+        let point = try XCTUnwrap(SecKeyCopyExternalRepresentation(SecKeyCopyPublicKey(key)!, nil) as Data?)
+        let der = try CopyCertificate.certificate(for: appHost, publicKey: point, serial: Data([0x80, 1, 2]), now: .now) {
+            try XCTUnwrap(SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, $0 as CFData, nil) as Data?)
+        }
+        let certificate = try XCTUnwrap(SecCertificateCreateWithData(nil, der as CFData))
+        XCTAssertEqual(SecCertificateCopySubjectSummary(certificate) as String?, appHost)
+        XCTAssertTrue(try trust(der, host: appHost), "valid for TLS to its host, signed by its key")
+        XCTAssertFalse(try trust(der, host: "notes.tailabc123.ts.net"))
+    }
+
+    func testTheKeychainServesIt() throws {
+        let first = try CopyCertificate.identity(for: appHost)
+        let second = try CopyCertificate.identity(for: appHost)
+        var certificate: SecCertificate?
+        SecIdentityCopyCertificate(second.identity, &certificate)
+        XCTAssertEqual(certificate.map { SecCertificateCopyData($0) as Data }, second.certificate, "the identity serves the new certificate")
+        XCTAssertNotEqual(first.certificate, second.certificate, "a new one each time")
+        func publicKey(_ der: Data) -> Data? {
+            SecCertificateCreateWithData(nil, der as CFData).flatMap(SecCertificateCopyKey).flatMap { SecKeyCopyExternalRepresentation($0, nil) as Data? }
+        }
+        XCTAssertEqual(publicKey(first.certificate), publicKey(second.certificate), "from the one key")
+    }
+}
+
+final class KeepWarmTrustTests: XCTestCase {
+    func testOnlyTheCopyServersCertificateForTheAppsHost() throws {
+        let ours = try CopyCertificate.identity(for: appHost).certificate
+        let other = try CopyCertificate.identity(for: "notes.tailabc123.ts.net").certificate
+        var trust: SecTrust?
+        SecTrustCreateWithCertificates(SecCertificateCreateWithData(nil, ours as CFData)!, SecPolicyCreateSSL(true, appHost as CFString), &trust)
+        XCTAssertTrue(KeepWarmTrust.accepts(trust!, host: "Recipes.tailabc123.ts.net.", port: 443, appHost: appHost, certificate: ours))
+        XCTAssertFalse(KeepWarmTrust.accepts(trust!, host: appHost, port: 8443, appHost: appHost, certificate: ours))
+        XCTAssertFalse(KeepWarmTrust.accepts(trust!, host: "notes.tailabc123.ts.net", port: 443, appHost: appHost, certificate: ours))
+        XCTAssertFalse(KeepWarmTrust.accepts(trust!, host: appHost, port: 443, appHost: appHost, certificate: other))
+    }
+
+    func testOnlyAppsWithAConnectorOnTsNet() {
+        var app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!)
+        app.discovered = true
+        XCTAssertTrue(KeepWarm.isAvailable(for: app))
+        app.discovered = false
+        XCTAssertFalse(KeepWarm.isAvailable(for: app), "added by address: no connector to copy from")
+        app = WebApp(name: "Elsewhere", startURL: URL(string: "https://recipes.example.com/")!)
+        app.discovered = true
+        XCTAssertFalse(KeepWarm.isAvailable(for: app))
+    }
+
+    func testTheLabelSaysWhen() {
+        let now = Date(timeIntervalSince1970: 1_791_727_327)
+        XCTAssertEqual(ConnectionCopy.copyFrom(now.addingTimeInterval(-60), now: now),
+                       "Copy from " + now.addingTimeInterval(-60).formatted(date: .omitted, time: .shortened))
+        XCTAssertFalse(ConnectionCopy.copyFrom(now.addingTimeInterval(-3 * 86_400), now: now).contains(":"), "an older copy gives its day")
+        XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now).hasPrefix("Riley's computer can't be reached"))
+        XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now).hasPrefix("Your computer"))
+    }
+}
+
+/// A SOCKS5 server standing in for TailscaleKit's: it checks its credential, notes each
+/// CONNECT, and refuses it, as a node does when the computer is away.
+final class FakeNodeProxy: @unchecked Sendable {
+    let username = "tsnet", password = "node-secret"
+    private let queue = DispatchQueue(label: "fake-node-proxy")
+    private let lock = NSLock()
+    private var listener: NWListener?
+    private var _connects: [String] = []
+    var connects: [String] { lock.withLock { _connects } }
+    private(set) var port: UInt16 = 0
+
+    func start() async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = { [weak self] connection in Task { await self?.serve(connection) } }
+        let once = Once()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            listener.stateUpdateHandler = { state in
+                if case .ready = state { once.run { continuation.resume() } }
+                if case .failed(let error) = state { once.run { continuation.resume(throwing: error) } }
+            }
+            listener.start(queue: queue)
+        }
+        self.listener = listener
+        port = listener.port!.rawValue
+    }
+
+    func stop() { listener?.cancel() }
+
+    private func serve(_ connection: NWConnection) async {
+        defer { connection.cancel() }
+        do {
+            try await connection.start(on: queue, timeout: 5)
+            let greeting = try await connection.receive(exactly: 2)
+            _ = try await connection.receive(exactly: Int(greeting[1]))
+            try await connection.send(Data([5, 2]))
+            let head = try await connection.receive(exactly: 2)
+            let user = try await connection.receive(exactly: Int(head[1]))
+            let length = try await connection.receive(exactly: 1)
+            let pass = try await connection.receive(exactly: Int(length[0]))
+            guard String(decoding: user, as: UTF8.self) == username, String(decoding: pass, as: UTF8.self) == password else {
+                return try await connection.send(Data([1, 1]))
+            }
+            try await connection.send(Data([1, 0]))
+            _ = try await connection.receive(exactly: 3)
+            let target = try await SOCKS5.readTarget(from: connection)
+            lock.withLock { _connects.append("\(target.host):\(target.port)") }
+            try await connection.send(SOCKS5.reply(.hostUnreachable))
+        } catch {}
+    }
+}
+
+/// Loads pages in a web view routed through a front proxy, trusting a copy server as an
+/// app's coordinator does. The view is in a window of its own, as an app's page is:
+/// WebKit holds back a web view that isn't.
+@MainActor
+private final class Browser: NSObject, WKNavigationDelegate {
+    let webView: WKWebView
+    var certificate: Data?
+    private let window: UIWindow
+    private var finished: CheckedContinuation<Error?, Never>?
+
+    struct TimedOut: Error {}
+
+    init(proxy: ProxyConfiguration) {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore.proxyConfigurations = [proxy]
+        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
+        let controller = UIViewController()
+        controller.view.addSubview(webView)
+        window.rootViewController = controller
+        window.isHidden = false
+        super.init()
+        webView.navigationDelegate = self
+    }
+
+    func close() {
+        window.isHidden = true
+        webView.removeFromSuperview()
+    }
+
+    /// Loads `url`: nil once it finished, else what failed, or TimedOut.
+    func load(_ url: String, within seconds: Double = 20) async -> Error? {
+        await withCheckedContinuation { continuation in
+            finished = continuation
+            webView.load(URLRequest(url: URL(string: url)!))
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                self?.end(TimedOut())
+            }
+        }
+    }
+
+    func run(_ script: String) async throws -> String {
+        try await webView.callAsyncJavaScript(script, contentWorld: .page) as? String ?? ""
+    }
+
+    private func end(_ error: Error?) {
+        finished?.resume(returning: error)
+        finished = nil
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { end(nil) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { end(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { end(error) }
+
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if let certificate, let credential = KeepWarmTrust.credential(for: challenge, appHost: appHost, certificate: certificate) {
+            completionHandler(.useCredential, credential)
+        } else {
+            completionHandler(.performDefaultHandling, nil)
+        }
+    }
+}
+
+/// The front proxy and copy server with a real web view, as an app shows its copy.
+@MainActor
+final class KeepWarmWebTests: XCTestCase {
+    private var front: FrontProxy!
+    private var node: FakeNodeProxy!
+    private var server: CopyServer?
+    private var browsers: [Browser] = []
+
+    private func makeBrowser() throws -> Browser {
+        let browser = Browser(proxy: try XCTUnwrap(front.configuration))
+        browsers.append(browser)
+        return browser
+    }
+
+    override func setUp() async throws {
+        front = FrontProxy()
+        let started = await front.ensureRunning()
+        XCTAssertTrue(started)
+        node = FakeNodeProxy()
+        try await node.start()
+        front.setUpstream(.init(host: "127.0.0.1", port: node.port, username: node.username, password: node.password))
+    }
+
+    override func tearDown() async throws {
+        browsers.forEach { $0.close() }
+        server?.stop()
+        front.stop()
+        node.stop()
+    }
+
+    private func showCopy() async throws -> CopyServer {
+        let store = temporaryStore(self)
+        let copy = try XCTUnwrap(store.copy(for: try saveCopy(recipeBox, in: store)))
+        let server = try await CopyServer.start(host: appHost, appName: "Recipe Box", copy: copy)
+        self.server = server
+        front.route(appHost, to: server)
+        return server
+    }
+
+    func testTheCopyOpensAtTheAppsOwnAddress() async throws {
+        let server = try await showCopy()
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let error = await browser.load("https://\(appHost)/")
+        XCTAssertNil(error)
+        let result = try await browser.run("""
+            const recipes = await (await fetch('/api/recipes?sort=new')).text();
+            const save = await fetch('/api/recipes', { method: 'POST', body: '{}' });
+            const whoami = await (await fetch('/__ovenlight/whoami')).json();
+            localStorage.setItem('kept', 'yes');
+            return JSON.stringify({ origin: location.origin, secure: isSecureContext, uuid: typeof crypto.randomUUID,
+                color: getComputedStyle(document.querySelector('h1')).color, recipes, save: save.status,
+                saveCode: save.headers.get('Ovenlight-Error'), copyAt: whoami.copy.at, kept: localStorage.getItem('kept') });
+            """)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
+        XCTAssertEqual(json["origin"] as? String, "https://\(appHost)")
+        XCTAssertEqual(json["secure"] as? Bool, true)
+        XCTAssertEqual(json["uuid"] as? String, "function")
+        XCTAssertEqual(json["color"] as? String, "rgb(1, 2, 3)", "the stylesheet came from the copy")
+        XCTAssertEqual(json["recipes"] as? String, #"[{"name":"Soup"}]"#)
+        XCTAssertEqual(json["save"] as? Int, 503)
+        XCTAssertEqual(json["saveCode"] as? String, "read_only")
+        XCTAssertEqual(json["copyAt"] as? String, "2026-10-11T14:02:07Z")
+        XCTAssertEqual(json["kept"] as? String, "yes")
+        XCTAssertTrue(node.connects.isEmpty, "nothing went to the node: \(node.connects)")
+    }
+
+    /// Without the trust the coordinator gives it, the copy server's certificate is refused.
+    func testTheCopyIsRefusedWithoutItsTrust() async throws {
+        _ = try await showCopy()
+        let browser = try makeBrowser()
+        let started = Date.now
+        let error = await browser.load("https://\(appHost)/")
+        print("keep-warm: untrusted copy failed after \(Date.now.timeIntervalSince(started))s: \(String(describing: error))")
+        XCTAssertEqual((error as NSError?)?.code, NSURLErrorServerCertificateUntrusted)
+    }
+
+    /// Back to the computer: the app's next load goes through the node, not the copy.
+    func testLeavingTheCopyClosesItsConnections() async throws {
+        let server = try await showCopy()
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let first = await browser.load("https://\(appHost)/")
+        XCTAssertNil(first)
+        front.route(appHost, to: nil)
+        let started = Date.now
+        let live = await browser.load("https://\(appHost)/")
+        print("keep-warm: live load failed after \(Date.now.timeIntervalSince(started))s: \(String(describing: live))")
+        XCTAssertNotNil(live, "the node refuses, as when the computer is away")
+        XCTAssertEqual(node.connects, ["\(appHost):443"])
+    }
+
+    /// No page reaches a tailnet host in plain HTTP, copy or not.
+    func testPort80IsRefused() async throws {
+        _ = try await showCopy()
+        let browser = try makeBrowser()
+        let started = Date.now
+        let error = await browser.load("http://\(appHost)/")
+        print("keep-warm: port 80 failed after \(Date.now.timeIntervalSince(started))s: \(String(describing: error))")
+        XCTAssertNotNil(error)
+        XCTAssertFalse(error is Browser.TimedOut)
+        XCTAssertTrue(node.connects.isEmpty, "\(node.connects)")
+    }
+
+    /// Without the front proxy's credential nothing goes through it.
+    func testTheFrontProxyWantsItsCredential() async throws {
+        let port = try XCTUnwrap(front.listeningPort.flatMap { NWEndpoint.Port(rawValue: $0) })
+        let queue = DispatchQueue(label: "credential-test")
+        let anonymous = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        defer { anonymous.cancel() }
+        try await anonymous.start(on: queue, timeout: 5)
+        try await anonymous.send(Data([5, 1, 0]))
+        let refused = try await anonymous.receive(exactly: 2)
+        XCTAssertEqual(refused, Data([5, 0xFF]), "no way in without a password")
+
+        let guessing = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        defer { guessing.cancel() }
+        try await guessing.start(on: queue, timeout: 5)
+        try await guessing.send(Data([5, 1, 2]))
+        _ = try await guessing.receive(exactly: 2)
+        try await guessing.send(SOCKS5.credentials(username: front.username, password: "guess"))
+        let wrong = try await guessing.receive(exactly: 2)
+        XCTAssertEqual(wrong, Data([1, 1]))
+    }
+
+    /// A connection the front proxy didn't open gets nothing from the copy server.
+    func testTheCopyServerServesOnlyItsFrontProxy() async throws {
+        let server = try await showCopy()
+        let tls = NWProtocolTLS.Options()
+        let queue = DispatchQueue(label: "copy-server-test")
+        sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, _, complete in complete(true) }, queue)
+        let connection = NWConnection(to: server.endpoint, using: NWParameters(tls: tls))
+        defer { connection.cancel() }
+        do {
+            try await connection.start(on: queue, timeout: CopyServer.rendezvous + 3)
+            try await connection.send(Data("GET / HTTP/1.1\r\nHost: \(appHost)\r\n\r\n".utf8))
+            let answer = try? await connection.receive(atMost: 4096)
+            XCTAssertNil(answer, "answered a stranger")
+        } catch {
+            // Closed before the handshake: as it should be.
+        }
+    }
+}

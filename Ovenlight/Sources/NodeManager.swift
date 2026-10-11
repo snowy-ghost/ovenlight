@@ -221,6 +221,10 @@ final class MembershipNode: ObservableObject {
     /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`).
     var onPeersGone: (Set<String>) -> Void = { _ in }
 
+    /// What the node's web views go through (see `FrontProxy`): to the node, or to an
+    /// app's Keep Warm copy.
+    let front = FrontProxy()
+
     /// Nil once the membership is gone, so a late start can't bring back a node for it.
     private let settings: () -> Settings?
     private var node: TailscaleNode?
@@ -255,6 +259,7 @@ final class MembershipNode: ObservableObject {
     /// died while Ovenlight was suspended. Face ID prompts make the app briefly inactive
     /// without backgrounding it; a live node survives those and every other foreground.
     func ensureRunning() async {
+        if await front.ensureRunning() { routeStores() }
         if node != nil {
             guard !isCheckingHealth else { return }
             isCheckingHealth = true
@@ -296,6 +301,7 @@ final class MembershipNode: ObservableObject {
     /// Starts the node unless it is running, after any start or stop under way.
     func start() async {
         await inOrder { [self] in
+            if await front.ensureRunning() { routeStores() }
             guard node == nil, let settings = settings() else { return }
             generation += 1
             send(.start)
@@ -313,7 +319,8 @@ final class MembershipNode: ObservableObject {
             cachedSession = nil
             proxy = nil
             loopback = nil
-            for store in stores.values { store.proxyConfigurations = [Self.closedProxy] }
+            front.setUpstream(nil)
+            routeStores()
             send(.stop)
             guard let node else { return }
             // close(), not down(): TailscaleKit's down() calls tailscale_up.
@@ -354,8 +361,10 @@ final class MembershipNode: ObservableObject {
             cachedSession = nil
             loginLostPolls = 0
             absence = PeerAbsence()
-            // Live data stores pick up the new proxy without recreating their web views.
-            for store in stores.values { store.proxyConfigurations = [proxy] }
+            // The front proxy goes on to the new node, closing what went through the old one,
+            // and live data stores pick up the route without recreating their web views.
+            front.setUpstream(.init(host: ip, port: port.rawValue, username: "tsnet", password: loopback.proxyCredential))
+            routeStores()
             log.info("\(self.id, privacy: .public): node started, loopback \(loopback.address, privacy: .public), proxy applied to \(self.stores.count) stores")
             pollTask = Task { [weak self] in await self?.poll(generation: current) }
         } catch {
@@ -581,7 +590,22 @@ final class MembershipNode: ObservableObject {
     /// Routes this data store through the node, now and after every restart.
     func attach(_ store: WKWebsiteDataStore, for appID: UUID) {
         stores[appID] = store
-        store.proxyConfigurations = [proxy ?? Self.closedProxy]
+        store.proxyConfigurations = [route]
+    }
+
+    /// The front proxy once it runs. Before then, the node's own proxy, or one that refuses
+    /// every connection while there's no node.
+    private var route: ProxyConfiguration { front.configuration ?? proxy ?? Self.closedProxy }
+
+    private func routeStores() {
+        for store in stores.values { store.proxyConfigurations = [route] }
+    }
+
+    /// Whether the node's network says the computer serving `app` is offline, not merely
+    /// slow to answer.
+    func appIsOffline(_ app: WebApp) -> Bool {
+        let host = Discovery.normalizedHost(app.host)
+        return status?.peers.first { Discovery.normalizedHost($0.dnsName) == host }?.online == false
     }
 
     func detach(_ appID: UUID) {

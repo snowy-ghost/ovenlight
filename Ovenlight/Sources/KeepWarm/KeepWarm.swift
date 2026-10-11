@@ -1,0 +1,124 @@
+import Foundation
+import Network
+import Security
+
+/// Keep Warm: while an app's computer can't be reached, Ovenlight opens a read-only copy
+/// of the app at its own address, so the page finds the storage it left there. The copy
+/// comes from the app's connector while the app is live (`CopyFetcher`), is kept with the
+/// app's data store (`CopyStore`), and is served from this iPhone (`CopyServer`), through
+/// the node's front proxy (`FrontProxy`).
+enum KeepWarm {
+    /// Only apps with a connector, on `ts.net`: App Transport Security lets the copy
+    /// server's certificate stand in for the app's own only there (`NSExceptionDomains` in
+    /// project.yml).
+    static func isAvailable(for app: WebApp) -> Bool {
+        app.hasConnector && Discovery.normalizedHost(app.host).hasSuffix(".ts.net")
+    }
+
+    /// How long an app waits for its node before showing its copy instead.
+    static let nodeWait: TimeInterval = 5
+    /// How often a live app brings a new copy from its computer.
+    static let refreshInterval: TimeInterval = 10 * 60
+}
+
+/// Which certificate an app's web view takes in place of the app's own: the copy
+/// server's, by its exact bytes, for the app's own host on port 443, and only while that
+/// view shows the copy.
+enum KeepWarmTrust {
+    static func credential(for challenge: URLAuthenticationChallenge, appHost: String, certificate: Data) -> URLCredential? {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
+              accepts(trust, host: space.host, port: space.port, appHost: appHost, certificate: certificate) else { return nil }
+        return URLCredential(trust: trust)
+    }
+
+    static func accepts(_ trust: SecTrust, host: String, port: Int, appHost: String, certificate: Data) -> Bool {
+        guard Discovery.normalizedHost(host) == Discovery.normalizedHost(appHost), port == 443,
+              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else { return false }
+        return SecCertificateCopyData(leaf) as Data == certificate
+    }
+}
+
+/// Keep Warm for one app's web view: opening and closing its copy, and bringing a fresh
+/// one while the app is live.
+@MainActor
+final class KeepWarmSession {
+    let app: WebApp
+    let node: MembershipNode
+    private var server: CopyServer?
+    /// When each store last asked its computer for a copy, this launch.
+    private static var asked: [UUID: Date] = [:]
+
+    /// Nil for an app Keep Warm can't serve, or one loaded without a node.
+    init?(app: WebApp, node: MembershipNode?) {
+        guard let node, KeepWarm.isAvailable(for: app) else { return nil }
+        self.app = app
+        self.node = node
+    }
+
+    var isOpen: Bool { server != nil }
+
+    /// Serves the copy at the app's address, closing the app's open connections, and
+    /// returns when the copy was made, or nil when there's none to show.
+    func open() async -> Date? {
+        guard server == nil, node.front.isRunning, let copy = CopyStore.shared.copy(for: app.dataStoreID),
+              let server = try? await CopyServer.start(host: app.host, appName: app.name, copy: copy) else { return nil }
+        guard self.server == nil else {
+            server.stop()
+            return nil
+        }
+        self.server = server
+        node.front.route(app.host, to: server)
+        return copy.manifest.made
+    }
+
+    /// Sends the app's address back to its computer.
+    func close() {
+        guard let server else { return }
+        self.server = nil
+        node.front.route(app.host, to: nil)
+        server.stop()
+    }
+
+    func credential(for challenge: URLAuthenticationChallenge) -> URLCredential? {
+        guard let server else { return nil }
+        return KeepWarmTrust.credential(for: challenge, appHost: app.host, certificate: server.certificate)
+    }
+
+    /// Brings a new copy unless the one here, or the last try, is recent.
+    func refreshIfDue(now: Date = .now) {
+        let id = app.dataStoreID
+        if let last = Self.asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
+        if let copy = CopyStore.shared.copy(for: id, now: now), now.timeIntervalSince(copy.fetched) < KeepWarm.refreshInterval { return }
+        // The connector may take half a minute to make the copy.
+        guard let session = node.makeSession(timeout: 45, resource: 120) else { return }
+        Self.asked[id] = now
+        let host = app.host
+        Task.detached {
+            defer { session.invalidateAndCancel() }
+            _ = await CopyFetcher.refresh(host: host, storeID: id, session: session)
+        }
+    }
+}
+
+extension ConnectionCopy {
+    /// The label over a page that shows a copy.
+    static func copyFrom(_ made: Date, now: Date = .now) -> String {
+        "Copy from \(copyTime(made, now: now))"
+    }
+
+    static func copyTime(_ made: Date, now: Date = .now) -> String {
+        let calendar = Calendar.current
+        if calendar.isDate(made, inSameDayAs: now) { return made.formatted(date: .omitted, time: .shortened) }
+        if calendar.isDate(made, equalTo: now, toGranularity: .year) { return made.formatted(.dateTime.month(.abbreviated).day()) }
+        return made.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    static let copyTitle = "This Is a Copy"
+
+    static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now) -> String {
+        let computer = owner.map { "\($0)'s computer" } ?? "Your computer"
+        let when = Calendar.current.isDate(made, inSameDayAs: now) ? "at" : "on"
+        return "\(computer) can't be reached, so this is \(app) as it was \(when) \(copyTime(made, now: now)). Changes are off until the computer is back."
+    }
+}

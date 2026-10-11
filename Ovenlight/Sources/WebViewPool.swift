@@ -174,6 +174,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published var loadError: String?
     @Published var hasLoadedOnce = false
     @Published private(set) var gate: AppLoadGate = .waiting
+    /// While the page shows the app's Keep Warm copy: when the copy was made.
+    @Published private(set) var copyMade: Date?
+    /// Nil for an app Keep Warm can't serve.
+    private lazy var keepWarm: KeepWarmSession? = KeepWarmSession(app: app, node: node)
 
     private static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "node")
     /// First navigations that failed at the connection level after the probe answered.
@@ -213,6 +217,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         gateTask?.cancel()
         gateTask = nil
         watcher?.cancel()
+        keepWarm?.close()
         for (download, file) in downloads.values {
             download.cancel { _ in
                 if let file { DownloadPolicy.removeFolder(of: file) }
@@ -254,6 +259,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 case .reached:
                     guard !Task.isCancelled else { return }
                     gate = gate.next(.reached)
+                    if copyMade != nil { leaveCopy() }
                     load()
                     return
                 case .notInvited:
@@ -261,15 +267,19 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     GuestManager.shared.accessEnded(for: [app])
                     return
                 case .unreachable:
-                    break
+                    // A computer its network calls offline won't answer: its copy, at once.
+                    if let node, node.appIsOffline(app), await showCopy() { return }
                 }
-                if Date.now.timeIntervalSince(since) >= AppLoadGate.reachTimeout { return giveUp() }
+                if Date.now.timeIntervalSince(since) >= AppLoadGate.reachTimeout { return await giveUp() }
                 try? await Task.sleep(for: .seconds(1))
             } else {
                 gate = gate.next(.nodeNotReady)
                 probingSince = nil
-                // Sign-in and node failures have their own screens and wait for the owner.
-                if node?.state.isBusy == true, Date.now.timeIntervalSince(opened) >= AppLoadGate.nodeTimeout { return giveUp() }
+                // A node still connecting, or failed, shows the app's copy after a moment.
+                // Sign-in and approval have their own screens and wait for the owner.
+                if let node, node.state.isBusy || { if case .failed = node.state { true } else { false } }(),
+                   Date.now.timeIntervalSince(opened) >= KeepWarm.nodeWait, await showCopy() { return }
+                if node?.state.isBusy == true, Date.now.timeIntervalSince(opened) >= AppLoadGate.nodeTimeout { return await giveUp() }
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
@@ -288,9 +298,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return (try? await directProbe.data(from: url)) != nil
     }
 
-    private func giveUp() {
+    private func giveUp() async {
         guard !Task.isCancelled else { return }
         Self.log.info("\(self.app.host, privacy: .public): unreachable")
+        if !hasLoadedOnce, await showCopy() { return }
         gate = gate.next(.gaveUp)
         // A page already on screen keeps it. Once a page has loaded, only the person's Reload
         // checks the path again, so an alert tells them it couldn't reach the computer.
@@ -308,6 +319,54 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             webView.reload()
         } else {
             webView.load(URLRequest(url: app.startURL))
+        }
+    }
+
+    // MARK: Keep Warm
+
+    /// Shows the app's Keep Warm copy in place of the live page, when it has one, and
+    /// reports whether it does.
+    private func showCopy() async -> Bool {
+        guard copyMade == nil, let keepWarm, let made = await keepWarm.open() else { return false }
+        guard !Task.isCancelled, !stopped, let webView else {
+            keepWarm.close()
+            return false
+        }
+        Self.log.info("\(self.app.host, privacy: .public): showing its copy")
+        copyMade = made
+        loadError = nil
+        failedLoads = 0
+        gate = .ready
+        webView.load(URLRequest(url: app.startURL))
+        return true
+    }
+
+    /// Back to the live app: its address goes to its computer again.
+    private func leaveCopy() {
+        keepWarm?.close()
+        copyMade = nil
+    }
+
+    /// Opening an app that shows its copy looks for its computer, and goes live if it
+    /// answers.
+    func lookForLive() {
+        guard copyMade != nil, gate == .ready, let node, node.state == .ready, nodeMayCarry else { return }
+        Task { [weak self] in
+            guard let self, await node.canReach(app) == .reached, copyMade != nil, !stopped, gate == .ready else { return }
+            Self.log.info("\(self.app.host, privacy: .public): its computer is back")
+            leaveCopy()
+            load()
+        }
+    }
+
+    /// The app's own certificate as usual, and while the page shows its copy, also the
+    /// copy server's for the app's own host (see `KeepWarmTrust`).
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if let credential = keepWarm?.credential(for: challenge) {
+            completionHandler(.useCredential, credential)
+        } else {
+            completionHandler(.performDefaultHandling, nil)
         }
     }
 
@@ -385,6 +444,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         hasLoadedOnce = true
         loadError = nil
         failedLoads = 0
+        if copyMade == nil { keepWarm?.refreshIfDue() }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -429,7 +489,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 return
             }
             failedLoads = 0
-            loadError = ConnectionCopy.cantReachDetail
+            Task { [weak self] in
+                if await self?.showCopy() == false { self?.loadError = ConnectionCopy.cantReachDetail }
+            }
             return
         }
         if ns.domain == NSURLErrorDomain && Self.unreachable.contains(ns.code) {
