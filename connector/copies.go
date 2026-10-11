@@ -1,0 +1,191 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
+	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
+)
+
+// Keep Warm: copies of an app that Ovenlight opens, read-only, while the app's computer
+// can't be reached. The proxy notes which GET requests each member's devices made (see
+// internal/copies), and Ovenlight fetches its member's copy over the tailnet while the
+// computer is up:
+//
+//	GET /__ovenlight/copy           the caller's copy, made now or within copies.Fresh
+//	GET /__ovenlight/copy/<sha256>  one body the caller's copy names
+const (
+	copyPath       = "/__ovenlight/copy"
+	copyBodyPrefix = copyPath + "/"
+	// copyHeader marks the connector's own requests for a copy, so an app can tell them
+	// from a visit. Like every Ovenlight-* header, a client can't send it.
+	copyHeader = "Ovenlight-Copy"
+)
+
+// Who an app keeps copies for, its App.KeepWarm.
+const (
+	keepWarmOwner    = "owner" // the owner's devices; also what an unset KeepWarm means
+	keepWarmEveryone = "everyone"
+	keepWarmOff      = "off"
+)
+
+func copiesDir(stateDir, slug string) string { return filepath.Join(stateDir, "copies", slug) }
+
+// keepsCopiesFor reports whether the app keeps copies for a caller with this role.
+func (a App) keepsCopiesFor(r Role) bool {
+	switch a.KeepWarm {
+	case keepWarmOff:
+		return false
+	case keepWarmEveryone:
+		return r == RoleOwner || r == RoleGuest
+	}
+	return r == RoleOwner
+}
+
+// keepWarmLine says who keeps copies of the app, for publish and status.
+func keepWarmLine(name, setting string) string {
+	switch setting {
+	case keepWarmOff:
+		return fmt.Sprintf("Keep Warm is off for %s: no iPhone keeps a copy of it.", name)
+	case keepWarmEveryone:
+		return fmt.Sprintf("Keep Warm: your iPhone and your guests' keep a copy of %s for when this computer can't be reached.", name)
+	}
+	return fmt.Sprintf("Keep Warm: your iPhone keeps a copy of %s for when this computer can't be reached.", name)
+}
+
+// recordForCopy is the proxy's ModifyResponse: it notes a GET the caller's copy should
+// keep.
+func (n *appNode) recordForCopy(resp *http.Response) error {
+	req := resp.Request
+	c, _ := req.Context().Value(callerKey{}).(caller)
+	if n.App().keepsCopiesFor(c.Role) && copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) {
+		n.copies.Record(c.userID(), req.URL.RequestURI(), req.Header.Get("Accept"))
+	}
+	return nil
+}
+
+// handleCopy answers GET /__ovenlight/copy with the caller's copy, and
+// /__ovenlight/copy/<sha256> with one body it names.
+func (n *appNode) handleCopy(w http.ResponseWriter, r *http.Request, c caller) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeError(w, http.StatusMethodNotAllowed, codeBadRequest, "GET only")
+		return
+	}
+	// An older connector answers 404 not_found too: either way the phone has no copy.
+	if !n.App().keepsCopiesFor(c.Role) {
+		writeError(w, http.StatusNotFound, codeNotFound, "Keep Warm keeps no copies of this app for you")
+		return
+	}
+	if hash, ok := strings.CutPrefix(r.URL.Path, copyBodyPrefix); ok {
+		n.serveCopyBody(w, r, c, hash)
+		return
+	}
+	man, err := n.copies.Build(r.Context(), c.userID(), n.DNSName(), n.whoami(c), n.replayAs(c))
+	switch {
+	case errors.Is(err, copies.ErrUnavailable):
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, fmt.Sprintf("%s isn't responding on its computer right now", n.App().Name))
+	case err != nil:
+		if r.Context().Err() == nil {
+			n.logf("making a copy: %v", err)
+		}
+		writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't make the copy")
+	default:
+		writeJSON(w, http.StatusOK, man)
+	}
+}
+
+func (n *appNode) serveCopyBody(w http.ResponseWriter, r *http.Request, c caller, hash string) {
+	path, ok := n.copies.Body(c.userID(), hash)
+	var f *os.File
+	var err error
+	if ok {
+		f, err = os.Open(path)
+	}
+	if !ok || err != nil {
+		writeError(w, http.StatusNotFound, codeNotFound, "not in your copy")
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, "", time.Time{}, f)
+}
+
+// copyClient asks the app for a copy's paths on 127.0.0.1. It keeps a redirect as the
+// answer and sends no cookies.
+var copyClient = &http.Client{
+	Transport: &http.Transport{
+		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     30 * time.Second,
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// replayAs asks the app for a path as the caller would: with their identity headers, the
+// node's name as Host and the Accept they sent, marked with copyHeader.
+func (n *appNode) replayAs(c caller) copies.Fetch {
+	return func(ctx context.Context, path, accept string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, n.upstream().String()+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		name := n.DNSName()
+		req.Host = name
+		applyIdentity(req.Header, c)
+		req.Header.Set(copyHeader, "1")
+		req.Header.Set("X-Forwarded-Host", name)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		return copyClient.Do(req)
+	}
+}
+
+// sweepCopies deletes the copies the config and the guest list no longer allow: those of
+// unpublished apps, of apps whose Keep Warm is off, and of guests removed or no longer
+// kept. With no config file read, it deletes nothing.
+func (d *daemon) sweepCopies() {
+	d.mu.Lock()
+	cfg, loaded := d.cfg, d.loaded
+	nodes := make([]*appNode, 0, len(d.nodes))
+	for _, n := range d.nodes {
+		nodes = append(nodes, n)
+	}
+	d.mu.Unlock()
+	if !loaded {
+		return
+	}
+	dirs, _ := os.ReadDir(filepath.Join(d.stateDir, "copies"))
+	for _, e := range dirs {
+		if _, ok := cfg.Find(e.Name()); !ok {
+			os.RemoveAll(copiesDir(d.stateDir, e.Name()))
+		}
+	}
+	d.sh.mu.Lock()
+	guests := slices.Clone(d.sh.st.Guests)
+	d.sh.mu.Unlock()
+	for _, n := range nodes {
+		app, owner := n.App(), n.ownerLogin()
+		n.copies.Keep(func(userID string) bool {
+			if strings.HasPrefix(userID, "guest:") {
+				return app.keepsCopiesFor(RoleGuest) && slices.ContainsFunc(guests, func(g Guest) bool {
+					return g.App == app.Slug && g.Active() && g.UserID() == userID
+				})
+			}
+			// An owner not known yet (the node's status not read) can't be told apart.
+			return app.keepsCopiesFor(RoleOwner) && (owner == "" || policy.EqualFoldASCII(userID, owner))
+		})
+	}
+}

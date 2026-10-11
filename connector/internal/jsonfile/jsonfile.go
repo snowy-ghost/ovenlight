@@ -8,13 +8,18 @@ import (
 	"path/filepath"
 )
 
-// Save writes v as indented JSON to path, readable only by the owner: a temporary file
-// in the same directory is written, flushed to disk and renamed over path.
+// Save writes v as indented JSON to path, as WriteFile does.
 func Save(path string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
+	return WriteFile(path, append(data, '\n'))
+}
+
+// WriteFile writes data to path, readable only by the owner: a temporary file in the
+// same directory is written, flushed to disk and renamed over path.
+func WriteFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := MkdirPrivate(dir); err != nil {
 		return err
@@ -24,7 +29,7 @@ func Save(path string, v any) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(append(data, '\n'))
+	_, err = tmp.Write(data)
 	if err == nil {
 		err = tmp.Sync() // F_FULLFSYNC on macOS
 	}

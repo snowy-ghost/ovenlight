@@ -23,6 +23,9 @@ type App struct {
 	Slug      string `json:"slug"`
 	Port      int    `json:"port"`
 	Shareable bool   `json:"shareable,omitempty"`
+	// KeepWarm says whose devices keep a copy of the app for when this computer can't be
+	// reached: the owner's (unset, or "owner"), "everyone" invited too, or "off".
+	KeepWarm string `json:"keepWarm,omitempty"`
 	// Run is a shell command the connector keeps running in Dir, with PORT and HOST set
 	// (see supervise.go). An app without one is started some other way. They are kept in
 	// the commands file beside the config (see commandsPath), not in it.
@@ -274,12 +277,13 @@ type appInfo struct {
 	Slug      string `json:"slug"`
 	Port      int    `json:"port"`
 	Shareable bool   `json:"shareable,omitempty"`
+	KeepWarm  string `json:"keepWarm,omitempty"`
 	Run       string `json:"run,omitempty"`
 	Dir       string `json:"dir,omitempty"`
 }
 
 func (a App) view() appInfo {
-	return appInfo{Name: a.Name, Slug: a.Slug, Port: a.Port, Shareable: a.Shareable, Run: a.Run, Dir: a.Dir}
+	return appInfo{Name: a.Name, Slug: a.Slug, Port: a.Port, Shareable: a.Shareable, KeepWarm: a.KeepWarm, Run: a.Run, Dir: a.Dir}
 }
 
 func (c *Config) Find(slug string) (App, bool) {
@@ -339,6 +343,11 @@ func (a App) Validate() error {
 	}
 	if a.Run == "" && a.Dir != "" {
 		return fmt.Errorf("%s has a directory but no command to run in it", a.Slug)
+	}
+	switch a.KeepWarm {
+	case "", keepWarmOwner, keepWarmEveryone, keepWarmOff:
+	default:
+		return fmt.Errorf("--keep-warm is %s, %s or %s, not %q", keepWarmOwner, keepWarmEveryone, keepWarmOff, a.KeepWarm)
 	}
 	return nil
 }

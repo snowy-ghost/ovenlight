@@ -356,6 +356,13 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool) (*publishRe
 			return err
 		}
 		hadRun, changedRun = existing.Run != "", existing.Run != app.Run || existing.Dir != app.Dir
+		switch {
+		case app.KeepWarm == "":
+			app.KeepWarm = existing.KeepWarm // republishing keeps it
+		case app.KeepWarm == keepWarmEveryone && existing.KeepWarm != keepWarmEveryone && !fromTerminal():
+			// Like a guest's invite, a copy on a guest's iPhone is the owner's call.
+			return fmt.Errorf("copies on your guests' iPhones can only be turned on in a terminal: ovenlight publish --slug %s --keep-warm everyone", app.Slug)
+		}
 		if !ok {
 			if err := checkRetired(p, app.Slug); err != nil {
 				return err
@@ -559,6 +566,7 @@ func cmdPublish(args []string) error {
 	labelFlag := fs.String("owner-label", "", `with no owner recorded: how guests see you, for example "Sam"`)
 	runFlag := fs.String("run", "", `shell command that serves the app on $PORT, which the connector keeps running (--run= stops that)`)
 	dirFlag := fs.String("dir", "", "directory to run the command in (default: the one it runs in now, or for an app's first command the current one)")
+	keepWarm := fs.String("keep-warm", "", "whose iPhones keep a copy of the app for when this computer can't be reached: owner (yours, the default), everyone (your guests' too) or off")
 	if _, err := parseArgs(fs, args, 0); err != nil {
 		return err
 	}
@@ -599,7 +607,7 @@ func cmdPublish(args []string) error {
 		}
 		return errors.New(msg)
 	}
-	app := App{Name: strings.TrimSpace(*name), Slug: *slug, Port: *port}
+	app := App{Name: strings.TrimSpace(*name), Slug: *slug, Port: *port, KeepWarm: *keepWarm}
 	// For what the owner is shown; publishApp applies --run and --dir again, under the lock.
 	if app.Run, app.Dir, err = resolveRun(existing, run, dir); err != nil {
 		return err
@@ -650,6 +658,9 @@ func cmdPublish(args []string) error {
 		fmt.Printf("%s %s as %q -> 127.0.0.1:%d\n", verb, res.App.Name, res.App.Slug, res.App.Port)
 		if res.App.Run != "" && findID(res.Problems, "connector-version") == nil {
 			fmt.Printf("The connector runs `%s` in %s and starts it again when it stops; its output: ovenlight logs %s\n", res.App.Run, res.App.Dir, res.App.Slug)
+		}
+		if *keepWarm != "" {
+			fmt.Println(keepWarmLine(res.App.Name, res.App.KeepWarm))
 		}
 		printChecks(res.Problems, true)
 		if res.Shareable != "" {
@@ -1007,6 +1018,13 @@ func cmdStatus(args []string) error {
 		for _, a := range out.Apps {
 			if a.Run != "" {
 				fmt.Printf("%s%s runs `%s`: %s (ovenlight logs %s)\n", sep, a.Name, a.Run, processLine(a), a.Slug)
+				sep = ""
+			}
+		}
+		sep = "\n"
+		for _, a := range out.Apps {
+			if a.KeepWarm == keepWarmEveryone || a.KeepWarm == keepWarmOff {
+				fmt.Printf("%s%s\n", sep, keepWarmLine(a.Name, a.KeepWarm))
 				sep = ""
 			}
 		}

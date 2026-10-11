@@ -215,6 +215,9 @@ func (d *daemon) reload() error {
 	}
 	for _, n := range gone {
 		n.close()
+		if found {
+			n.copies.Delete()
+		}
 		log.Printf("[%s] unpublished", n.App().Slug)
 		go n.dropUnusedKey()
 	}
@@ -237,6 +240,7 @@ func (d *daemon) reload() error {
 		d.mu.Unlock()
 		log.Printf("[%s] published %q -> 127.0.0.1:%d", app.Slug, app.Name, app.Port)
 	}
+	d.sweepCopies()
 	return nil
 }
 

@@ -563,6 +563,7 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 		}
 		log.Printf("[%s] removed guest %s (%s)", g.App, g.Name, g.DeviceID)
 	}
+	d.sweepCopies()
 	api, err := d.api()
 	if err != nil {
 		res.Errors = append(res.Errors, "blocked here, but can't change the devices in the tailnet: "+err.Error())
@@ -846,6 +847,7 @@ func (d *daemon) syncOnce() string {
 		log.Printf("guest sync: invite %s expired unused", e)
 	}
 	d.dropRemovedGuests()
+	d.sweepCopies()
 	_, _, errs := d.retag(ctx, api, res.Devices)
 	for _, e := range errs {
 		log.Printf("guest sync: %s", e)

@@ -150,6 +150,7 @@ func TestWireFiles(t *testing.T) {
 	got["whoami-owner"] = whoami(wireOwner)
 	got["whoami-guest"] = whoami(Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nSamPhone", DeviceName: "sam-iphone"})
 	got["site-manifest"] = siteManifestAnswer(t, n)
+	got["copy"] = copyAnswer(t, d)
 
 	for name, rec := range wireErrors(t) {
 		got[name] = rec

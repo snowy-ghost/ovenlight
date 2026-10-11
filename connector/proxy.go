@@ -181,15 +181,17 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n.host.handleFeedback(rec, r, c, n.App())
 		return
 	case whoamiPath:
-		ownerLabel := ""
-		if n.host != nil {
-			ownerLabel = n.host.config().OwnerLabel
-		}
 		if c.Role == RoleOwner {
 			rec.Header().Set(versionHeader, version()) // guests don't learn the build
 		}
-		writeJSON(rec, http.StatusOK, whoamiView{Role: c.Role, User: c.displayName(), UserID: c.userID(),
-			App: n.App().Slug, AppName: n.App().Name, Owner: ownerLabel})
+		writeJSON(rec, http.StatusOK, n.whoami(c))
+		return
+	case copyPath:
+		n.handleCopy(rec, r, c)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, copyBodyPrefix) {
+		n.handleCopy(rec, r, c)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/__ovenlight/") {
@@ -209,6 +211,15 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
+}
+
+// whoami is who the caller is to this app.
+func (n *appNode) whoami(c caller) whoamiView {
+	ownerLabel := ""
+	if n.host != nil {
+		ownerLabel = n.host.config().OwnerLabel
+	}
+	return whoamiView{Role: c.Role, User: c.displayName(), UserID: c.userID(), App: n.App().Slug, AppName: n.App().Name, Owner: ownerLabel}
 }
 
 // rewrite routes the request to the app on 127.0.0.1, keeps the tailnet Host (as

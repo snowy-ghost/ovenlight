@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "made": "2026-09-28T19:04:05.123456789Z",
+  "whoami": {
+    "role": "owner",
+    "user": "Alex",
+    "userId": "alex@example.com",
+    "app": "coach",
+    "appName": "Interview Coach",
+    "owner": "Alex"
+  },
+  "entries": [
+    {
+      "path": "/",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/html; charset=utf-8"
+      },
+      "body": "1e267b4461bf9d589fd3ba3a56b764b27f9d5be71fb29ab06eb26a31a5be8a72",
+      "size": 20
+    },
+    {
+      "path": "/app.js",
+      "status": 200,
+      "headers": {
+        "Content-Type": "text/javascript"
+      },
+      "body": "0c89bb5894ba64a0d87b9a852cfcbe87824523d068979426602e7b9addc56f4d",
+      "size": 7
+    }
+  ]
+}

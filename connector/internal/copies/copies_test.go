@@ -1,0 +1,364 @@
+package copies
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const host = "coach.tail1.ts.net"
+
+func TestWorth(t *testing.T) {
+	html := http.Header{"Content-Type": {"text/html"}}
+	cases := []struct {
+		name    string
+		method  string
+		target  string
+		req     http.Header
+		status  int
+		resp    http.Header
+		worthIt bool
+	}{
+		{"a page", "GET", "/recipes?sort=new", nil, 200, html, true},
+		{"a redirect", "GET", "/old", nil, 302, http.Header{"Location": {"/new"}}, true},
+		{"no content", "GET", "/ping", nil, 204, nil, true},
+		{"a write", "POST", "/recipes", nil, 200, html, false},
+		{"HEAD", "HEAD", "/", nil, 200, html, false},
+		{"a range", "GET", "/video.mp4", http.Header{"Range": {"bytes=0-"}}, 206, nil, false},
+		{"a partial answer", "GET", "/video.mp4", nil, 206, nil, false},
+		{"an upgrade", "GET", "/ws", http.Header{"Upgrade": {"websocket"}}, 200, nil, false},
+		{"an error", "GET", "/missing", nil, 404, html, false},
+		{"a server error", "GET", "/", nil, 500, html, false},
+		{"not modified", "GET", "/", nil, 304, nil, false},
+		{"no-store", "GET", "/me", nil, 200, http.Header{"Cache-Control": {"private, No-Store"}}, false},
+		{"no-store in a second header", "GET", "/me", nil, 200, http.Header{"Cache-Control": {"private", "no-store"}}, false},
+		{"no-cache is fine", "GET", "/feed", nil, 200, http.Header{"Cache-Control": {"no-cache"}}, true},
+		{"a stream", "GET", "/events", nil, 200, http.Header{"Content-Type": {"text/event-stream; charset=utf-8"}}, false},
+		{"the connector's own", "GET", "/__ovenlight/whoami", nil, 200, nil, false},
+		{"an OAuth callback", "GET", "/callback?code=abc&state=xyz", nil, 302, http.Header{"Location": {"/"}}, false},
+		{"a token", "GET", "/api?Access_Token=abc", nil, 200, nil, false},
+		{"a key", "GET", "/share?key=abc", nil, 200, nil, false},
+		{"a password", "GET", "/login?userPassword=abc", nil, 200, nil, false},
+		{"a query that can't be read", "GET", "/x?a=%zz", nil, 200, nil, false},
+		{"an ordinary query", "GET", "/search?q=soup&page=2", nil, 200, html, true},
+	}
+	for _, c := range cases {
+		u, err := url.Parse(c.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.req == nil {
+			c.req = http.Header{}
+		}
+		if c.resp == nil {
+			c.resp = http.Header{}
+		}
+		if got := Worth(c.method, u, c.req, c.status, c.resp); got != c.worthIt {
+			t.Errorf("%s: %v, want %v", c.name, got, c.worthIt)
+		}
+	}
+}
+
+// clock is a settable time for a store.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *clock) add(d time.Duration) { c.mu.Lock(); c.now = c.now.Add(d); c.mu.Unlock() }
+func newClock() *clock               { return &clock{now: time.Date(2026, 10, 11, 14, 2, 7, 0, time.UTC)} }
+func storeIn(t *testing.T) (*Store, *clock) {
+	t.Helper()
+	s, c := Open(t.TempDir()), newClock()
+	s.Now = c.Now
+	t.Cleanup(s.Flush) // stops the save timer before the folder goes
+	return s, c
+}
+
+func TestRecordKeepsRecentPathsAndSavesThem(t *testing.T) {
+	s, c := storeIn(t)
+	s.Record("alex@example.com", "/a", "text/html")
+	c.add(time.Minute)
+	s.Record("alex@example.com", "/a", "text/html") // seen again soon: nothing changes
+	if r := s.members["alex@example.com"].Requests; len(r) != 1 || !r[0].Seen.Equal(c.Now().Add(-time.Minute)) {
+		t.Fatalf("requests = %+v", r)
+	}
+	c.add(2 * time.Hour)
+	s.Record("alex@example.com", "/a", "application/json") // a new Accept is taken at once
+	if r := s.members["alex@example.com"].Requests[0]; r.Accept != "application/json" || !r.Seen.Equal(c.Now()) {
+		t.Fatalf("request = %+v", r)
+	}
+	for i := range maxRequests + 10 {
+		c.add(time.Second)
+		s.Record("alex@example.com", "/p"+strings.Repeat("x", i), "")
+	}
+	r := s.members["alex@example.com"].Requests
+	if len(r) != maxRequests || r[0].Path != "/p"+strings.Repeat("x", maxRequests+9) {
+		t.Fatalf("%d requests, first %q", len(r), r[0].Path)
+	}
+	for _, req := range r {
+		if req.Path == "/a" || req.Path == "/p" {
+			t.Errorf("the least recently seen %q was kept", req.Path)
+		}
+	}
+	// Paths not seen for a month go when the next one is recorded.
+	c.add(requestTTL + time.Minute)
+	s.Record("alex@example.com", "/fresh", "")
+	if r := s.members["alex@example.com"].Requests; len(r) != 1 {
+		t.Errorf("%d requests after a month", len(r))
+	}
+
+	s.Flush()
+	again := Open(s.dir)
+	t.Cleanup(again.Flush)
+	again.Record("sam", "/b", "")
+	if r := again.members["alex@example.com"].Requests; len(r) != 1 || r[0].Path != "/fresh" {
+		t.Errorf("reopened: %+v", again.members["alex@example.com"])
+	}
+}
+
+// app answers as the identity headers say, and counts what it was asked.
+type app struct {
+	*httptest.Server
+	asked atomic.Int32
+}
+
+func newApp(t *testing.T, handler http.HandlerFunc) *app {
+	a := &app{}
+	a.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.asked.Add(1)
+		handler(w, r)
+	}))
+	t.Cleanup(a.Close)
+	return a
+}
+
+// fetchAs asks the app as userID, as the connector would.
+func (a *app) fetchAs(userID string) Fetch {
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return func(ctx context.Context, path, accept string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.URL+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Ovenlight-User-Id", userID)
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		return client.Do(req)
+	}
+}
+
+func recipes(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/":
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Set-Cookie", "session=1")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'")
+		w.Header().Set("Cache-Control", "max-age=60")
+		w.Write([]byte("<h1>Recipes for " + r.Header.Get("Ovenlight-User-Id") + "</h1>"))
+	case "/app.js":
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Write([]byte("start()"))
+	case "/old":
+		http.Redirect(w, r, "/", http.StatusFound)
+	case "/away":
+		http.Redirect(w, r, "https://example.com/", http.StatusFound)
+	case "/me":
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write([]byte("private"))
+	case "/broken":
+		http.Error(w, "boom", http.StatusInternalServerError)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func TestBuildReplaysAsTheMember(t *testing.T) {
+	s, _ := storeIn(t)
+	a := newApp(t, recipes)
+	for _, p := range []string{"/app.js", "/old", "/away", "/me", "/broken", "/deleted"} {
+		s.Record("sam", p, "")
+	}
+	man, err := s.Build(t.Context(), "sam", host, map[string]string{"role": "guest"}, a.fetchAs("guest:sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if man.Version != Version || string(man.Whoami) != `{"role":"guest"}` || !man.Made.Equal(newClock().Now()) {
+		t.Errorf("manifest = %+v", man)
+	}
+	var paths []string
+	for _, e := range man.Entries {
+		paths = append(paths, e.Path)
+	}
+	if strings.Join(paths, " ") != "/ /app.js /old" {
+		t.Fatalf("paths = %v", paths)
+	}
+	home, old := man.Entries[0], man.Entries[2]
+	if home.Status != 200 || home.Headers["Content-Type"] != "text/html" || home.Headers["Content-Security-Policy"] != "default-src 'self'" ||
+		len(home.Headers) != 2 {
+		t.Errorf("home = %+v", home)
+	}
+	if old.Status != 302 || old.Headers["Location"] != "/" {
+		t.Errorf("redirect = %+v", old)
+	}
+	path, ok := s.Body("sam", home.Body)
+	if !ok {
+		t.Fatal("sam can't read their own body")
+	}
+	if body, _ := os.ReadFile(path); string(body) != "<h1>Recipes for guest:sam</h1>" || home.Size != int64(len(body)) {
+		t.Errorf("body = %q", body)
+	}
+	// Paths that are gone, or became no-store, aren't asked again; a server error is.
+	var kept []string
+	for _, r := range s.members["sam"].Requests {
+		kept = append(kept, r.Path)
+	}
+	if strings.Join(kept, " ") != "/app.js /old /away /broken" {
+		t.Errorf("kept = %v", kept)
+	}
+}
+
+// Each member gets only the bodies their own copy names.
+func TestBodiesAreOnlyTheMembersOwn(t *testing.T) {
+	s, _ := storeIn(t)
+	a := newApp(t, recipes)
+	alex, _ := s.Build(t.Context(), "alex@example.com", host, nil, a.fetchAs("alex@example.com"))
+	sam, _ := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if alex.Entries[0].Body == sam.Entries[0].Body {
+		t.Fatal("two people's pages share a body")
+	}
+	if _, ok := s.Body("sam", alex.Entries[0].Body); ok {
+		t.Error("sam read alex's page")
+	}
+	for _, bad := range []string{"", "../members", strings.ToUpper(sam.Entries[0].Body), sam.Entries[0].Body + "0"} {
+		if _, ok := s.Body("sam", bad); ok {
+			t.Errorf("%q served", bad)
+		}
+	}
+}
+
+func TestBuildIsReusedWhileFreshAndRunsOnce(t *testing.T) {
+	s, c := storeIn(t)
+	release := make(chan struct{})
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		w.Write([]byte("hi"))
+	})
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if n := a.asked.Load(); n != 1 {
+		t.Errorf("three callers asked the app %d times", n)
+	}
+	c.add(Fresh - time.Second)
+	s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	c.add(2 * time.Second)
+	s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if n := a.asked.Load(); n != 2 {
+		t.Errorf("asked %d times, want a second build once the copy was a minute old", n)
+	}
+}
+
+func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
+	s, _ := storeIn(t)
+	down := func(context.Context, string, string) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	}
+	if _, err := s.Build(t.Context(), "sam", host, nil, down); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("err = %v", err)
+	}
+	// Any answer at all, even an error, means the app is up.
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", http.StatusServiceUnavailable) })
+	if man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil || len(man.Entries) != 0 {
+		t.Errorf("man = %+v, err = %v", man, err)
+	}
+}
+
+func TestOversizedBodiesAreLeftOut(t *testing.T) {
+	s, _ := storeIn(t)
+	big := bytes.Repeat([]byte("x"), maxBody+1)
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/big" {
+			w.Write(big)
+			return
+		}
+		w.Write([]byte("small"))
+	})
+	s.Record("sam", "/big", "")
+	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || len(man.Entries) != 1 || man.Entries[0].Path != "/" {
+		t.Errorf("man = %+v, err = %v", man, err)
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	for loc, want := range map[string]bool{
+		"/new": true, "new": true, "?page=2": true, "https://coach.tail1.ts.net/x": true, "HTTPS://Coach.Tail1.ts.net/x": true,
+		"//evil.example.com/x": false, "https://evil.example.com/": false, "http://coach.tail1.ts.net/x": false,
+		"https://coach.tail1.ts.net:8443/x": false, "": false, "javascript:alert(1)": false,
+	} {
+		if got := sameOrigin(loc, host); got != want {
+			t.Errorf("%q: %v, want %v", loc, got, want)
+		}
+	}
+}
+
+func TestKeepDeletesOthersAndCollectsTheirBodies(t *testing.T) {
+	s, _ := storeIn(t)
+	a := newApp(t, recipes)
+	s.Record("alex@example.com", "/app.js", "")
+	s.Record("sam", "/app.js", "")
+	alex, _ := s.Build(t.Context(), "alex@example.com", host, nil, a.fetchAs("alex@example.com"))
+	sam, _ := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	samBody := filepath.Join(s.dir, "bodies", sam.Entries[0].Body)
+	// Old enough for the cleanup, which spares bodies a build may be about to name.
+	old := time.Now().Add(-2 * bodyGrace)
+	os.Chtimes(samBody, old, old)
+
+	s.Keep(func(id string) bool { return id == "alex@example.com" })
+	if _, err := os.Stat(s.memberPath("sam")); !os.IsNotExist(err) {
+		t.Errorf("sam's file: %v", err)
+	}
+	if _, err := os.Stat(samBody); !os.IsNotExist(err) {
+		t.Errorf("sam's page: %v", err)
+	}
+	if _, ok := s.Body("alex@example.com", alex.Entries[0].Body); !ok {
+		t.Error("alex's page went too")
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, "bodies", alex.Entries[1].Body)); err != nil {
+		t.Errorf("a body both had: %v", err)
+	}
+
+	if err := s.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
+		t.Errorf("after Delete: %v", err)
+	}
+	s.Record("alex@example.com", "/x", "") // a late request records nothing
+	if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
+		t.Errorf("a late request brought the folder back: %v", err)
+	}
+}

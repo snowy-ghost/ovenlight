@@ -26,6 +26,7 @@ import (
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 )
@@ -59,6 +60,7 @@ type appNode struct {
 	lc     *local.Client
 	whoIs  func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error) // lc.WhoIs; tests stub it
 	proxy  *httputil.ReverseProxy
+	copies *copies.Store // Keep Warm copies of the app (see copies.go)
 	ctx    context.Context
 	cancel context.CancelFunc
 	logf   func(format string, args ...any)
@@ -112,6 +114,7 @@ func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode
 		dir:        nodeDir(stateDir, app.Slug),
 		dev:        dev,
 		host:       host,
+		copies:     copies.Open(copiesDir(stateDir, app.Slug)),
 		ctx:        ctx,
 		cancel:     cancel,
 		guestConns: map[string]map[*http.Request]context.CancelFunc{},
@@ -119,8 +122,9 @@ func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode
 	prefix := "[" + app.Slug + "] "
 	n.logf = func(format string, args ...any) { log.Printf(prefix+format, args...) }
 	n.proxy = &httputil.ReverseProxy{
-		Rewrite:       n.rewrite,
-		FlushInterval: -1, // stream: server-sent events and long polls must not buffer
+		Rewrite:        n.rewrite,
+		ModifyResponse: n.recordForCopy,
+		FlushInterval:  -1, // stream: server-sent events and long polls must not buffer
 		Transport: &http.Transport{
 			DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 			MaxIdleConnsPerHost: 16,
@@ -224,6 +228,7 @@ func (n *appNode) close() {
 	if n.srv != nil {
 		n.srv.Close()
 	}
+	n.copies.Flush()
 }
 
 // watch polls the node's status: quickly while it starts or waits for login, slowly

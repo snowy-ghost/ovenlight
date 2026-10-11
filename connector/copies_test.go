@@ -1,0 +1,295 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
+)
+
+// copyApp is an app on 127.0.0.1 that greets whoever the identity headers name, and
+// remembers the copy requests it was sent.
+type copyApp struct {
+	mu     sync.Mutex
+	copied []http.Header // the headers of each request marked as a copy's
+	live   []http.Header // and of every other
+}
+
+func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	if r.Header.Get(copyHeader) != "" {
+		a.copied = append(a.copied, r.Header.Clone())
+	} else {
+		a.live = append(a.live, r.Header.Clone())
+	}
+	a.mu.Unlock()
+	switch r.URL.Path {
+	case "/":
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + "</h1>"))
+	case "/app.js":
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Write([]byte("start()"))
+	case "/api/me":
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write([]byte(r.Header.Get("Ovenlight-User-Id")))
+	case "/api/recipes":
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`[{"name":"Soup","by":"` + r.Header.Get("Ovenlight-User-Id") + `"}]`))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// serveCopyApp points the coach app of d at a copyApp, and its copies at a fixed clock.
+func serveCopyApp(t *testing.T, d *daemon) (*appNode, *copyApp) {
+	t.Helper()
+	a := &copyApp{}
+	srv := httptest.NewServer(a)
+	t.Cleanup(srv.Close)
+	n := d.nodes["coach"]
+	app := n.App()
+	app.Port = srv.Listener.Addr().(*net.TCPAddr).Port
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	n.setOwner(d.cfg.Owner)
+	n.copies.Now = func() time.Time { return wireT0 }
+	t.Cleanup(n.copies.Flush)
+	return n, a
+}
+
+// get sends a GET to the node as who, as a phone would.
+func get(n *appNode, who Identity, path string) *httptest.ResponseRecorder {
+	whoIsAs(n, who)
+	rec := httptest.NewRecorder()
+	n.ServeHTTP(rec, httptest.NewRequest("GET", "https://coach.tail1.ts.net"+path, nil))
+	return rec
+}
+
+func manifestOf(t *testing.T, rec *httptest.ResponseRecorder) copies.Manifest {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("copy: %d %s", rec.Code, rec.Body)
+	}
+	var man copies.Manifest
+	if err := json.Unmarshal(rec.Body.Bytes(), &man); err != nil {
+		t.Fatal(err)
+	}
+	return man
+}
+
+func entry(man copies.Manifest, path string) *copies.Entry {
+	for i := range man.Entries {
+		if man.Entries[i].Path == path {
+			return &man.Entries[i]
+		}
+	}
+	return nil
+}
+
+// The owner's visits through the proxy become their copy: replayed as them, marked as a
+// copy, and readable body by body.
+func TestCopyOfWhatTheOwnerOpened(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, a := serveCopyApp(t, d)
+	for _, p := range []string{"/", "/app.js", "/api/recipes", "/api/me", "/missing"} {
+		get(n, ownerID, p)
+	}
+	man := manifestOf(t, get(n, ownerID, copyPath))
+	var paths []string
+	for _, e := range man.Entries {
+		paths = append(paths, e.Path)
+	}
+	if strings.Join(paths, " ") != "/ /api/recipes /app.js" {
+		t.Errorf("paths = %v", paths)
+	}
+	if !strings.Contains(string(man.Whoami), `"role":"owner"`) || !man.Made.Equal(wireT0) {
+		t.Errorf("manifest = %+v", man)
+	}
+	recipes := entry(man, "/api/recipes")
+	rec := get(n, ownerID, copyBodyPrefix+recipes.Body)
+	if rec.Code != 200 || rec.Body.String() != `[{"name":"Soup","by":"alex@example.com"}]` ||
+		rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Errorf("body: %d %q %v", rec.Code, rec.Body, rec.Header())
+	}
+	sum := sha256.Sum256(rec.Body.Bytes())
+	if hex.EncodeToString(sum[:]) != recipes.Body {
+		t.Error("the body doesn't match its hash")
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.copied) != 3 {
+		t.Fatalf("%d copy requests", len(a.copied))
+	}
+	for _, h := range a.copied {
+		if h.Get("Ovenlight-User-Id") != "alex@example.com" || h.Get("Ovenlight-Role") != "owner" || h.Get("Cookie") != "" ||
+			h.Get("X-Forwarded-Host") != "coach.tail1.ts.net" {
+			t.Errorf("copy request headers: %v", h)
+		}
+	}
+}
+
+// A phone can't pass a request off as the connector's copy: the header is the
+// connector's.
+func TestCopyHeaderCantBeSent(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, a := serveCopyApp(t, d)
+	whoIsAs(n, ownerID)
+	req := httptest.NewRequest("GET", "https://coach.tail1.ts.net/", nil)
+	req.Header.Set(copyHeader, "1")
+	n.ServeHTTP(httptest.NewRecorder(), req)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.copied) != 0 || len(a.live) == 0 { // the connector reads / for ovenlight.json too
+		t.Errorf("copied %d, live %d", len(a.copied), len(a.live))
+	}
+}
+
+// By default only the owner keeps copies. With everyone, each guest gets their own view,
+// and no one reads another's bodies.
+func TestGuestCopies(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, _ := serveCopyApp(t, d)
+	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
+	get(n, samDev, "/api/recipes")
+	if rec := get(n, samDev, copyPath); rec.Code != http.StatusNotFound || rec.Header().Get(errorHeader) != codeNotFound {
+		t.Fatalf("guest copy while only the owner keeps one: %d %s", rec.Code, rec.Body)
+	}
+
+	app := n.App()
+	app.KeepWarm = keepWarmEveryone
+	n.setApp(app)
+	get(n, samDev, "/api/recipes") // recorded only now
+	sam := manifestOf(t, get(n, samDev, copyPath))
+	if e := entry(sam, "/api/recipes"); e == nil {
+		t.Fatalf("sam's copy: %+v", sam)
+	} else if rec := get(n, samDev, copyBodyPrefix+e.Body); rec.Body.String() != `[{"name":"Soup","by":"guest:p-sam"}]` {
+		t.Errorf("sam's recipes: %s", rec.Body)
+	}
+	get(n, ownerID, "/api/recipes")
+	alex := manifestOf(t, get(n, ownerID, copyPath))
+	if rec := get(n, samDev, copyBodyPrefix+entry(alex, "/api/recipes").Body); rec.Code != http.StatusNotFound {
+		t.Errorf("sam read alex's recipes: %d %s", rec.Code, rec.Body)
+	}
+	// Someone who isn't a guest of the app is refused before any of this.
+	if rec := get(n, kimDev, copyPath); rec.Code != http.StatusForbidden {
+		t.Errorf("kim: %d", rec.Code)
+	}
+}
+
+func TestCopyWhileTheAppIsDown(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, _ := serveCopyApp(t, d)
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	app := n.App()
+	app.Port = ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	n.setApp(app)
+	rec := get(n, ownerID, copyPath)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get(errorHeader) != codeUnavailable {
+		t.Errorf("app down: %d %s", rec.Code, rec.Body)
+	}
+	whoIsAs(n, ownerID)
+	rec = httptest.NewRecorder()
+	n.ServeHTTP(rec, httptest.NewRequest("POST", "https://coach.tail1.ts.net"+copyPath, nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST: %d", rec.Code)
+	}
+}
+
+// Copies go with the guests, the setting and the apps that had them.
+func TestSweepCopies(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, _ := serveCopyApp(t, d)
+	d.loaded = true
+	app := n.App()
+	app.KeepWarm = keepWarmEveryone
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
+	manifestOf(t, get(n, samDev, copyPath))
+	manifestOf(t, get(n, ownerID, copyPath))
+	members := func() int {
+		files, _ := filepath.Glob(filepath.Join(copiesDir(d.stateDir, "coach"), "members", "*.json"))
+		return len(files)
+	}
+	if members() != 2 {
+		t.Fatalf("%d members", members())
+	}
+
+	now := time.Now()
+	d.sh.st.Guests[0].RemovedAt = &now
+	d.sweepCopies()
+	if members() != 1 || get(n, ownerID, copyPath).Code != http.StatusOK {
+		t.Errorf("after removing sam: %d members", members())
+	}
+
+	app.KeepWarm = keepWarmOff
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	d.sweepCopies()
+	if members() != 0 {
+		t.Errorf("after turning it off: %d members", members())
+	}
+	bodies, _ := os.ReadDir(filepath.Join(copiesDir(d.stateDir, "coach"), "bodies"))
+	if len(bodies) != 0 {
+		t.Errorf("%d bodies left", len(bodies))
+	}
+
+	os.MkdirAll(copiesDir(d.stateDir, "gone"), 0o700)
+	d.sweepCopies()
+	if _, err := os.Stat(copiesDir(d.stateDir, "gone")); !os.IsNotExist(err) {
+		t.Errorf("an unpublished app's copies: %v", err)
+	}
+	d.loaded = false // no config file read: nothing is deleted
+	os.MkdirAll(copiesDir(d.stateDir, "gone"), 0o700)
+	d.sweepCopies()
+	if _, err := os.Stat(copiesDir(d.stateDir, "gone")); err != nil {
+		t.Errorf("deleted without a config: %v", err)
+	}
+}
+
+// Republishing keeps the setting, and turning on guests' copies takes a terminal.
+func TestPublishKeepWarm(t *testing.T) {
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
+	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	keep := func() string {
+		cfg, _ := LoadConfig(p.config)
+		app, _ := cfg.Find("coach")
+		return app.KeepWarm
+	}
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: keepWarmOff}, nil, nil, false); err != nil || keep() != keepWarmOff {
+		t.Fatalf("off: %v, %q", err, keep())
+	}
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317}, nil, nil, false); err != nil || keep() != keepWarmOff {
+		t.Errorf("republished: %v, %q", err, keep())
+	}
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: keepWarmEveryone}, nil, nil, false); err == nil ||
+		!strings.Contains(err.Error(), "terminal") || keep() != keepWarmOff {
+		t.Errorf("everyone without a terminal: %v, %q", err, keep())
+	}
+	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4317, KeepWarm: "always"}, nil, nil, false); err == nil {
+		t.Error("an unknown setting was saved")
+	}
+}
+
+// copyAnswer is the manifest the wire file pins: the owner's copy of a page and a script.
+func copyAnswer(t *testing.T, d *daemon) *httptest.ResponseRecorder {
+	n, _ := serveCopyApp(t, d)
+	get(n, wireOwner, "/app.js")
+	return get(n, wireOwner, copyPath)
+}
