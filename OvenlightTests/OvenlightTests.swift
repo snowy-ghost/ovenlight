@@ -47,6 +47,12 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(decide("https://alex-mac.example.ts.net:8443/cards"), .allow)
     }
 
+    func testPlainHTTPToATailnetNameIsRefused() {
+        XCTAssertEqual(decide("http://alex-mac.example.ts.net/"), .refuse)
+        XCTAssertEqual(decide("http://Alex-Mac.example.ts.net.:8080/", mainFrame: false), .refuse)
+        XCTAssertEqual(decide("http://127.0.0.1:4317/", mainFrame: false), .allow)
+    }
+
     func testOnlyTheAppsOwnPagesPopUpAPost() {
         var post = URLRequest(url: URL(string: "https://alex-mac.example.ts.net/api/notes")!)
         post.httpMethod = "POST"

@@ -15,8 +15,6 @@ final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
 
-    var isDone: Bool { lock.withLock { done } }
-
     /// Runs `block` unless something already ran, and reports whether it did.
     @discardableResult
     func run(_ block: () -> Void) -> Bool {
@@ -106,16 +104,19 @@ extension NWConnection {
 
 /// Copies bytes both ways between two ready connections. Each side's end is passed on to
 /// the other, and both are cancelled once both directions have ended, or at once on an
-/// error.
+/// error. Then `ended` runs, once.
 final class Splice: @unchecked Sendable {
     private let a: NWConnection
     private let b: NWConnection
+    private let ended: @Sendable () -> Void
     private let lock = NSLock()
+    private let once = Once()
     private var open = 2
 
-    init(_ a: NWConnection, _ b: NWConnection) {
+    init(_ a: NWConnection, _ b: NWConnection, ended: @escaping @Sendable () -> Void = {}) {
         self.a = a
         self.b = b
+        self.ended = ended
     }
 
     func start() {
@@ -126,6 +127,7 @@ final class Splice: @unchecked Sendable {
     func cancel() {
         a.cancel()
         b.cancel()
+        once.run(ended)
     }
 
     private func pump(from source: NWConnection, to sink: NWConnection) {
@@ -158,7 +160,6 @@ final class Splice: @unchecked Sendable {
 /// SOCKS5, as far as a front proxy needs it: username and password auth, and CONNECT.
 enum SOCKS5 {
     static let version: UInt8 = 5
-    static let methodNone: UInt8 = 0
     static let methodPassword: UInt8 = 2
     static let methodRefused: UInt8 = 0xFF
     static let commandConnect: UInt8 = 1

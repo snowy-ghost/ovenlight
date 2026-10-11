@@ -65,7 +65,7 @@ private struct AppPage: View {
             // no touches until it has loaded.
             WebViewContainer(webView: webView, onWindow: {
                 coordinator.presentWaitingDownloads()
-                coordinator.lookForLive()
+                coordinator.pageAppeared()
             })
                 .ignoresSafeArea()
                 .allowsHitTesting(coordinator.hasLoadedOnce)

@@ -9,7 +9,7 @@ import os
 /// changes, so changing the store's proxy alone would leave the page on the old path.
 ///
 /// It listens on loopback with a credential of its own, so no other program on the iPhone
-/// can use it to reach the tailnet, and refuses port 80, so no page reaches a tailnet host
+/// can use it to reach the tailnet, and passes only TLS, so no page reaches a tailnet host
 /// in plain HTTP. With no node running it refuses everything but copies.
 final class FrontProxy: @unchecked Sendable {
     /// The node's own SOCKS5 proxy.
@@ -123,6 +123,11 @@ final class FrontProxy: @unchecked Sendable {
         cutAll()
     }
 
+    deinit {
+        listener?.cancel()
+        tunnels.values.flatMap(\.connections).forEach { $0.cancel() }
+    }
+
     /// Where live connections go: the node's proxy, or nowhere while no node runs. Every
     /// open connection through the old one closes.
     func setUpstream(_ upstream: Upstream?) {
@@ -159,56 +164,60 @@ final class FrontProxy: @unchecked Sendable {
 
     // MARK: Serving
 
-    /// Holds a connection, and its upstream once made, so a cut can close them.
-    private func track(_ id: UUID, host: String, _ connections: NWConnection...) -> Bool {
+    /// Holds a tunnel's connections, the client's from the start and the next leg once
+    /// made, so that a cut, the watchdog or the tunnel's end closes them all.
+    private func track(_ id: UUID, host: String? = nil, _ connections: NWConnection...) -> Bool {
         lock.withLock {
             guard listener != nil else { return false }
-            var tunnel = tunnels[id] ?? Tunnel(host: host, connections: [])
-            tunnel.host = host
+            var tunnel = tunnels[id] ?? Tunnel(host: "", connections: [])
+            if let host { tunnel.host = host }
             tunnel.connections += connections
             tunnels[id] = tunnel
             return true
         }
     }
 
+    /// Closes a tunnel's connections and forgets it.
     private func untrack(_ id: UUID) {
-        _ = lock.withLock { tunnels.removeValue(forKey: id) }
+        let connections = lock.withLock { tunnels.removeValue(forKey: id)?.connections ?? [] }
+        connections.forEach { $0.cancel() }
     }
 
     private func serve(_ client: NWConnection) async {
         let id = UUID()
-        let watchdog = DispatchWorkItem { client.cancel() }
+        guard track(id, client) else { return client.cancel() }
+        // A tunnel not spliced in time goes whole: the handshake, the next leg's connect and
+        // the client's first bytes all wait under this.
+        let watchdog = DispatchWorkItem { [weak self] in self?.untrack(id) }
         queue.asyncAfter(deadline: .now() + Self.handshakeTimeout, execute: watchdog)
+        defer { watchdog.cancel() }
         do {
             try await client.start(on: queue, timeout: Self.handshakeTimeout)
             let target = try await handshake(client)
-            guard track(id, host: target.host, client) else { throw KeepWarmNetError.closed }
+            guard track(id, host: target.host) else { throw KeepWarmNetError.closed }
             let next: NWConnection
-            if target.port == 80 {
-                try await client.send(SOCKS5.reply(.notAllowed))
-                throw KeepWarmNetError.socks(SOCKS5.Reply.notAllowed.rawValue)
-            } else if let server = lock.withLock({ copies[target.host] }), target.port == 443 {
-                next = try await connectToCopy(server, id: id, host: target.host)
+            if let server = lock.withLock({ copies[target.host] }), target.port == 443 {
+                next = try await connectToCopy(server, id: id)
             } else if let upstream = lock.withLock({ self.upstream }) {
                 next = try await connectThrough(upstream, to: target, id: id)
             } else {
-                try await client.send(SOCKS5.reply(.connectionRefused))
                 throw KeepWarmNetError.socks(SOCKS5.Reply.connectionRefused.rawValue)
             }
             try await client.send(SOCKS5.reply(.succeeded))
-            watchdog.cancel()
-            // A cut that came while connecting already closed both, so there's nothing to splice.
+            // Only TLS goes through, which starts with a handshake record, so no page reaches
+            // a tailnet host in plain HTTP, on any port.
+            let first = try await client.receive(atMost: 64 * 1024)
+            guard first.first == 0x16 else { throw KeepWarmNetError.malformed("not TLS") }
+            try await next.send(first)
+            // A cut that came meanwhile already closed both, so there's nothing to splice.
             guard lock.withLock({ tunnels[id] != nil }) else { throw KeepWarmNetError.closed }
-            let splice = Splice(client, next)
-            splice.start()
-        } catch {
             watchdog.cancel()
-            untrack(id)
-            if case .socks(let code) = error as? KeepWarmNetError, code != SOCKS5.Reply.notAllowed.rawValue,
-               code != SOCKS5.Reply.connectionRefused.rawValue {
+            Splice(client, next) { [weak self] in self?.untrack(id) }.start()
+        } catch {
+            if case .socks(let code) = error as? KeepWarmNetError {
                 try? await client.send(SOCKS5.reply(SOCKS5.Reply(rawValue: code) ?? .generalFailure))
             }
-            client.cancel()
+            untrack(id)
         }
     }
 
@@ -239,9 +248,9 @@ final class FrontProxy: @unchecked Sendable {
         return try await SOCKS5.readTarget(from: client)
     }
 
-    private func connectToCopy(_ server: CopyServer, id: UUID, host: String) async throws -> NWConnection {
+    private func connectToCopy(_ server: CopyServer, id: UUID) async throws -> NWConnection {
         let connection = NWConnection(to: server.endpoint, using: .tcp)
-        guard track(id, host: host, connection) else { throw KeepWarmNetError.closed }
+        guard track(id, connection) else { throw KeepWarmNetError.closed }
         try await connection.start(on: queue, timeout: 5)
         guard let port = connection.localPort else { throw KeepWarmNetError.closed }
         server.expect(port: port)
@@ -251,7 +260,7 @@ final class FrontProxy: @unchecked Sendable {
     private func connectThrough(_ upstream: Upstream, to target: SOCKS5.Target, id: UUID) async throws -> NWConnection {
         guard let port = NWEndpoint.Port(rawValue: upstream.port) else { throw KeepWarmNetError.closed }
         let connection = NWConnection(to: .hostPort(host: NWEndpoint.Host(upstream.host), port: port), using: .tcp)
-        guard track(id, host: target.host, connection) else { throw KeepWarmNetError.closed }
+        guard track(id, connection) else { throw KeepWarmNetError.closed }
         try await connection.start(on: queue, timeout: 5)
         try await SOCKS5.connect(through: connection, to: target, username: upstream.username, password: upstream.password)
         return connection

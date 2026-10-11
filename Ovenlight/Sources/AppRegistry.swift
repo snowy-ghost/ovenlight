@@ -162,7 +162,9 @@ final class AppRegistry: ObservableObject {
     /// use fails. So the data is cleared at once, and the store itself is removed once
     /// it's free: retried here, and swept at the next launch.
     private static func removeDataStore(_ id: UUID) async {
-        CopyStore.shared.remove(id) // a Keep Warm copy is part of what the store keeps
+        // A Keep Warm copy is part of what the store keeps: a fetch under way ends first.
+        await KeepWarmSession.stopFetching(id)
+        CopyStore.shared.remove(id)
         _ = WKWebsiteDataStore.default()
         await clearData(inStore: id)
         for delay in [0.0, 1, 2, 4, 8] {

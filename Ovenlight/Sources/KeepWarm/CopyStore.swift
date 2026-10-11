@@ -25,8 +25,17 @@ struct CopyManifest: Decodable, Equatable {
 
     enum CodingKeys: String, CodingKey { case version, made, entries }
 
-    /// Decodes and checks a manifest: a known version, paths on the app's own origin,
-    /// statuses a copy keeps, hashes, sizes within bounds, and each path once.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        made = try c.decode(Date.self, forKey: .made)
+        entries = try c.decode(EachDecoded<Entry>.self, forKey: .entries).elements
+    }
+
+    /// Decodes and checks a manifest: a known version, and a copy no larger than a copy may
+    /// be. An entry this build can't use (a path off the app's own origin, a status a copy
+    /// doesn't keep, a body that isn't a hash or is too large, a path seen before) is left
+    /// out, and costs only itself.
     static func decode(_ data: Data) -> CopyManifest? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
@@ -36,15 +45,13 @@ struct CopyManifest: Decodable, Equatable {
             }
             return date
         }
-        guard let manifest = try? decoder.decode(CopyManifest.self, from: data), manifest.version == version else { return nil }
+        guard var manifest = try? decoder.decode(CopyManifest.self, from: data), manifest.version == version else { return nil }
         var paths = Set<String>()
-        var total = 0
-        for entry in manifest.entries {
-            guard entry.path.hasPrefix("/"), !entry.path.hasPrefix("//"), paths.insert(entry.path).inserted,
-                  (200..<400).contains(entry.status), isHash(entry.body), (0...maxBody).contains(entry.size) else { return nil }
-            total += entry.size
+        manifest.entries = manifest.entries.filter { entry in
+            entry.path.hasPrefix("/") && !entry.path.hasPrefix("//") && (200..<400).contains(entry.status)
+                && isHash(entry.body) && (0...maxBody).contains(entry.size) && paths.insert(entry.path).inserted
         }
-        return total <= maxTotal ? manifest : nil
+        return manifest.entries.reduce(0) { $0 + $1.size } <= maxTotal ? manifest : nil
     }
 
     /// RFC 3339, with or without fractional seconds.

@@ -36,14 +36,10 @@ struct HTTPHead: Equatable {
     }
 }
 
-struct HTTPReply: Equatable {
+struct HTTPReply {
     var status: Int
     var headers: [(String, String)]
     var body: Data
-
-    static func == (a: HTTPReply, b: HTTPReply) -> Bool {
-        a.status == b.status && a.body == b.body && a.headers.map { "\($0.0): \($0.1)" } == b.headers.map { "\($0.0): \($0.1)" }
-    }
 
     func header(_ name: String) -> String? {
         headers.first { $0.0.caseInsensitiveCompare(name) == .orderedSame }?.1

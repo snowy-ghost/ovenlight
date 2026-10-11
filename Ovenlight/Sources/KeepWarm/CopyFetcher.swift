@@ -7,7 +7,7 @@ enum CopyFetcher {
     enum Outcome: Equatable {
         case updated
         /// The connector keeps no copy for this person (Keep Warm off, or a connector
-        /// without it): the one here was deleted.
+        /// without it), and said so with 404 `not_found`: the one here was deleted.
         case removed
         case failed
     }
@@ -17,12 +17,14 @@ enum CopyFetcher {
     static func refresh(host: String, storeID: UUID, session: URLSession, store: CopyStore = .shared, now: Date = .now) async -> Outcome {
         guard let url = URL(string: "https://\(host)/__ovenlight/copy"),
               let (data, response) = try? await session.data(from: url),
-              let status = (response as? HTTPURLResponse)?.statusCode else { return .failed }
-        if status == 404 {
+              let http = response as? HTTPURLResponse, !Task.isCancelled else { return .failed }
+        // Only the connector's own 404 says there's no copy: an answer without its code
+        // never deletes anything (protocol.md, Compatibility).
+        if http.statusCode == 404, ConnectorError(header: http.value(forHTTPHeaderField: ConnectorError.header), body: data) == .notFound {
             store.remove(storeID)
             return .removed
         }
-        guard status == 200, let manifest = CopyManifest.decode(data) else { return .failed }
+        guard http.statusCode == 200, let manifest = CopyManifest.decode(data) else { return .failed }
         var missing = Set(manifest.entries.map(\.body)).filter { !store.hasBody($0, in: storeID) }.makeIterator()
         let complete = await withTaskGroup(of: Bool.self) { group in
             func next() -> Bool {
@@ -38,14 +40,15 @@ enum CopyFetcher {
             }
             return complete
         }
-        guard complete, (try? store.commit(manifest: data, fetched: now, for: storeID)) != nil else { return .failed }
+        // Cancelled: the store is going, and nothing may bring its copy back.
+        guard complete, !Task.isCancelled, (try? store.commit(manifest: data, fetched: now, for: storeID)) != nil else { return .failed }
         return .updated
     }
 
     private static func fetchBody(_ hash: String, host: String, storeID: UUID, session: URLSession, store: CopyStore) async -> Bool {
         guard let url = URL(string: "https://\(host)/__ovenlight/copy/\(hash)"),
               let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+              (response as? HTTPURLResponse)?.statusCode == 200, !Task.isCancelled else { return false }
         return (try? store.writeBody(data, hash: hash, in: storeID)) != nil
     }
 }

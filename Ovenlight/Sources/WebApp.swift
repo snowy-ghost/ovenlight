@@ -206,6 +206,10 @@ enum NavigationPolicy {
     static func decide(url: URL, appHost: String, isMainFrame: Bool, tapped: Bool) -> Decision {
         let scheme = url.scheme?.lowercased() ?? ""
         switch scheme {
+        case "http" where Discovery.normalizedHost(url.host ?? "").hasSuffix(".ts.net"):
+            // Plain HTTP to a tailnet name never leaves: the exception Keep Warm needs from
+            // App Transport Security for ts.net would let it through.
+            return .refuse
         case "http", "https":
             if !isMainFrame { return .allow }
             return Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(appHost) ? .allow : .openExternally(url)

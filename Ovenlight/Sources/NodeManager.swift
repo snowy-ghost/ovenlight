@@ -433,6 +433,7 @@ final class MembershipNode: ObservableObject {
     /// carried go with it.
     func logOutAndForget() async {
         WebViewPool.shared.discard(attachedTo: self)
+        front.stop()
         if let request = localAPIRequest("logout", method: "POST", timeout: 5) {
             _ = try? await URLSession.shared.data(for: request)
         }

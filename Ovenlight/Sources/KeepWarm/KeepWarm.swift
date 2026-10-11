@@ -19,6 +19,11 @@ enum KeepWarm {
     static let nodeWait: TimeInterval = 5
     /// How often a live app brings a new copy from its computer.
     static let refreshInterval: TimeInterval = 10 * 60
+    /// How long a page that just loaded gets to fetch what it shows, before the copy is
+    /// asked for: the connector records those requests as they pass.
+    static let settle: Duration = .seconds(10)
+    /// How long after a copy opens Ovenlight keeps looking for the computer by itself.
+    static let liveWatch: Duration = .seconds(60)
 }
 
 /// Which certificate an app's web view takes in place of the app's own: the copy
@@ -48,6 +53,8 @@ final class KeepWarmSession {
     private var server: CopyServer?
     /// When each store last asked its computer for a copy, this launch.
     private static var asked: [UUID: Date] = [:]
+    /// The fetch under way for each store.
+    private static var fetches: [UUID: Task<Void, Never>] = [:]
 
     /// Nil for an app Keep Warm can't serve, or one loaded without a node.
     init?(app: WebApp, node: MembershipNode?) {
@@ -56,12 +63,12 @@ final class KeepWarmSession {
         self.node = node
     }
 
-    var isOpen: Bool { server != nil }
-
     /// Serves the copy at the app's address, closing the app's open connections, and
-    /// returns when the copy was made, or nil when there's none to show.
+    /// returns when the copy was made, or nil when there's none to show: no copy, or one
+    /// without the app's start page.
     func open() async -> Date? {
         guard server == nil, node.front.isRunning, let copy = CopyStore.shared.copy(for: app.dataStoreID),
+              copy.manifest.entry(for: startTarget) != nil,
               let server = try? await CopyServer.start(host: app.host, appName: app.name, copy: copy) else { return nil }
         guard self.server == nil else {
             server.stop()
@@ -85,19 +92,38 @@ final class KeepWarmSession {
         return KeepWarmTrust.credential(for: challenge, appHost: app.host, certificate: server.certificate)
     }
 
-    /// Brings a new copy unless the one here, or the last try, is recent.
+    /// The start page's request target, which a copy must hold to be worth opening.
+    private var startTarget: String {
+        let url = app.startURL
+        let path = url.path(percentEncoded: true).isEmpty ? "/" : url.path(percentEncoded: true)
+        return url.query(percentEncoded: true).map { path + "?" + $0 } ?? path
+    }
+
+    /// Brings a new copy unless the one here, or the last try, is recent, once the page has
+    /// had a moment to settle.
     func refreshIfDue(now: Date = .now) {
         let id = app.dataStoreID
         if let last = Self.asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
         if let copy = CopyStore.shared.copy(for: id, now: now), now.timeIntervalSince(copy.fetched) < KeepWarm.refreshInterval { return }
         // The connector may take half a minute to make the copy.
-        guard let session = node.makeSession(timeout: 45, resource: 120) else { return }
+        guard Self.fetches[id] == nil, let session = node.makeSession(timeout: 45, resource: 120) else { return }
         Self.asked[id] = now
         let host = app.host
-        Task.detached {
+        Self.fetches[id] = Task.detached {
             defer { session.invalidateAndCancel() }
-            _ = await CopyFetcher.refresh(host: host, storeID: id, session: session)
+            if (try? await Task.sleep(for: KeepWarm.settle)) != nil {
+                _ = await CopyFetcher.refresh(host: host, storeID: id, session: session)
+            }
+            await MainActor.run { _ = Self.fetches.removeValue(forKey: id) }
         }
+    }
+
+    /// Ends the fetch under way for a store whose data is going, and waits for it, so that
+    /// no copy comes back after the store's is deleted.
+    static func stopFetching(_ storeID: UUID) async {
+        guard let fetch = fetches.removeValue(forKey: storeID) else { return }
+        fetch.cancel()
+        await fetch.value
     }
 }
 

@@ -53,25 +53,27 @@ private let recipeBox = [
 ]
 
 final class CopyManifestTests: XCTestCase {
-    func testChecksEveryEntry() throws {
-        XCTAssertNotNil(CopyManifest.decode(try manifest(recipeBox)))
+    /// An entry this build can't use costs only itself. A newer format, or more than a copy
+    /// may hold, costs the whole manifest.
+    func testLeavesOutWhatItCantUse() throws {
+        XCTAssertEqual(CopyManifest.decode(try manifest(recipeBox))?.entries.count, recipeBox.count)
         let good = Answer(path: "/", body: "x")
-        for (bad, why) in [(Answer(path: "x", body: "x"), "a relative path"), (Answer(path: "//evil.example.com/", body: "x"), "another origin"),
-                           (Answer(path: "/", status: 404, body: "x"), "an error")] {
-            XCTAssertNil(CopyManifest.decode(try manifest([bad])), why)
+        for (bad, why) in [(Answer(path: "x", body: "y"), "a relative path"), (Answer(path: "//evil.example.com/", body: "y"), "another origin"),
+                           (Answer(path: "/missing", status: 404, body: "y"), "an error"), (Answer(path: "/", body: "y"), "a path again")] {
+            XCTAssertEqual(CopyManifest.decode(try manifest([good, bad]))?.entries.map(\.path), ["/"], why)
         }
-        XCTAssertNil(CopyManifest.decode(try manifest([good, good])), "a path twice")
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: try manifest([good])) as? [String: Any])
-        json["version"] = 2
-        XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), "a newer format")
         var entry = try XCTUnwrap((json["entries"] as? [[String: Any]])?.first)
-        for (key, value) in [("body", "ABCD"), ("size", CopyManifest.maxBody + 1)] as [(String, Any)] {
+        for (key, value) in [("body", "ABCD"), ("size", CopyManifest.maxBody + 1), ("status", "fine")] as [(String, Any)] {
             var bad = entry
             bad[key] = value
-            json["version"] = 1
-            json["entries"] = [bad]
-            XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), key)
+            bad["path"] = "/bad"
+            json["entries"] = [entry, bad]
+            XCTAssertEqual(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json))?.entries.map(\.path), ["/"], key)
         }
+        json["version"] = 2
+        XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), "a newer format")
+        json["version"] = 1
         entry["size"] = CopyManifest.maxBody
         json["entries"] = (0..<9).map { var e = entry; e["path"] = "/\($0)"; return e }
         XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), "more than a copy may hold")
@@ -121,6 +123,72 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertNil(store.copy(for: gone))
         store.remove(kept)
         XCTAssertNil(store.copy(for: kept))
+    }
+}
+
+/// Answers every request from a table, keyed by path, for the fetcher's tests.
+final class StubProtocol: URLProtocol {
+    static var answers: [String: (status: Int, headers: [String: String], body: Data)] = [:]
+
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        let answer = Self.answers[url.path] ?? (404, [:], Data())
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
+                                                              headerFields: answer.headers)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: answer.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+final class CopyFetcherTests: XCTestCase {
+    private func serve(_ answers: [Answer]) throws {
+        StubProtocol.answers = ["/__ovenlight/copy": (200, [:], try manifest(answers))]
+        for answer in answers {
+            let body = Data(answer.body.utf8)
+            StubProtocol.answers["/__ovenlight/copy/" + sha(body)] = (200, [:], body)
+        }
+    }
+
+    func testBringsTheCopyAndChecksEachBody() async throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        try serve(recipeBox)
+        let fetched = await CopyFetcher.refresh(host: appHost, storeID: id, session: StubProtocol.session(), store: store)
+        XCTAssertEqual(fetched, .updated)
+        XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count)
+
+        // A body that isn't what its hash names leaves the copy as it was.
+        let changed = recipeBox.map { var a = $0; a.body += " (new)"; return a }
+        try serve(changed)
+        StubProtocol.answers["/__ovenlight/copy/" + sha(Data(changed[1].body.utf8))]?.body = Data("tampered".utf8)
+        let tampered = await CopyFetcher.refresh(host: appHost, storeID: id, session: StubProtocol.session(), store: store)
+        XCTAssertEqual(tampered, .failed)
+        let kept = try XCTUnwrap(store.copy(for: id))
+        XCTAssertEqual(kept.body(of: kept.manifest.entries[0]).map { String(decoding: $0, as: UTF8.self) }, recipeBox[0].body)
+    }
+
+    /// Only the connector's own 404 says there's no copy: any other 404 deletes nothing.
+    func testOnlyTheConnectorsNotFoundDeletes() async throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store)
+        StubProtocol.answers = ["/__ovenlight/copy": (404, [:], Data("Not Found".utf8))]
+        let stray = await CopyFetcher.refresh(host: appHost, storeID: id, session: StubProtocol.session(), store: store)
+        XCTAssertEqual(stray, .failed)
+        XCTAssertNotNil(store.copy(for: id))
+        StubProtocol.answers["/__ovenlight/copy"] = (404, ["Ovenlight-Error": "not_found"], Data(#"{"error":"none","code":"not_found"}"#.utf8))
+        let none = await CopyFetcher.refresh(host: appHost, storeID: id, session: StubProtocol.session(), store: store)
+        XCTAssertEqual(none, .removed)
+        XCTAssertNil(store.copy(for: id))
     }
 }
 
@@ -276,15 +344,23 @@ final class KeepWarmTrustTests: XCTestCase {
     }
 }
 
-/// A SOCKS5 server standing in for TailscaleKit's: it checks its credential, notes each
-/// CONNECT, and refuses it, as a node does when the computer is away.
+/// A SOCKS5 server standing in for TailscaleKit's: it checks its credential and notes each
+/// CONNECT. It refuses them, as a node does when the computer is away, or with `accepts`
+/// lets them through and counts the bytes each brings.
 final class FakeNodeProxy: @unchecked Sendable {
     let username = "tsnet", password = "node-secret"
     private let queue = DispatchQueue(label: "fake-node-proxy")
     private let lock = NSLock()
     private var listener: NWListener?
     private var _connects: [String] = []
+    private var _received: [String: Int] = [:]
+    private var _accepts = false
     var connects: [String] { lock.withLock { _connects } }
+    var received: [String: Int] { lock.withLock { _received } }
+    var accepts: Bool {
+        get { lock.withLock { _accepts } }
+        set { lock.withLock { _accepts = newValue } }
+    }
     private(set) var port: UInt16 = 0
 
     func start() async throws {
@@ -323,8 +399,13 @@ final class FakeNodeProxy: @unchecked Sendable {
             try await connection.send(Data([1, 0]))
             _ = try await connection.receive(exactly: 3)
             let target = try await SOCKS5.readTarget(from: connection)
-            lock.withLock { _connects.append("\(target.host):\(target.port)") }
-            try await connection.send(SOCKS5.reply(.hostUnreachable))
+            let name = "\(target.host):\(target.port)"
+            lock.withLock { _connects.append(name) }
+            guard accepts else { return try await connection.send(SOCKS5.reply(.hostUnreachable)) }
+            try await connection.send(SOCKS5.reply(.succeeded))
+            var count = 0
+            while let data = try? await connection.receive(atMost: 64 * 1024) { count += data.count }
+            lock.withLock { _received[name] = count }
         } catch {}
     }
 }
@@ -489,15 +570,19 @@ final class KeepWarmWebTests: XCTestCase {
     }
 
     /// No page reaches a tailnet host in plain HTTP, copy or not.
-    func testPort80IsRefused() async throws {
-        _ = try await showCopy()
+    /// No page reaches a tailnet host in plain HTTP, on any port: the front proxy passes only
+    /// TLS, so the node gets the connection but not one byte of it.
+    func testOnlyTLSGoesThrough() async throws {
+        node.accepts = true
         let browser = try makeBrowser()
-        let started = Date.now
-        let error = await browser.load("http://\(appHost)/")
-        print("keep-warm: port 80 failed after \(Date.now.timeIntervalSince(started))s: \(String(describing: error))")
-        XCTAssertNotNil(error)
-        XCTAssertFalse(error is Browser.TimedOut)
-        XCTAssertTrue(node.connects.isEmpty, "\(node.connects)")
+        for port in [80, 8080] {
+            let error = await browser.load("http://\(appHost):\(port)/")
+            XCTAssertNotNil(error)
+            XCTAssertFalse(error is Browser.TimedOut)
+            let name = "\(appHost):\(port)"
+            for _ in 0..<40 where node.received[name] == nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(node.received[name], 0, "\(name): \(node.connects)")
+        }
     }
 
     /// Without the front proxy's credential nothing goes through it.
