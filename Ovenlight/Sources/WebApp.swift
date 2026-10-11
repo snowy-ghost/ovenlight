@@ -81,6 +81,8 @@ enum DiscoveryMerge {
             guard !host.isEmpty, !dismissedHosts.contains(host), seen.insert(host).inserted else { continue }
             // Only the owner's own apps; a shared app belongs to its owner's network.
             if let index = apps.firstIndex(where: { !$0.isShared && Discovery.normalizedHost($0.host) == host }) {
+                // One added by address is a connector's app too, now that its connector answered.
+                apps[index].discovered = true
                 if apps[index].hasDefaultName { apps[index].name = item.manifest.name }
                 apps[index].manifestName = item.manifest.name
                 if let theme = item.manifest.themeColor { apps[index].themeColorHex = theme }
