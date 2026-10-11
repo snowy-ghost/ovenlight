@@ -555,6 +555,50 @@ func TestSharingEndToEnd(t *testing.T) {
 		t.Fatalf("whoami: %s", out)
 	}
 
+	// 4b. Keep Warm. The owner's copy holds what the owner opened, asked again as the
+	// owner and marked as a copy. A guest gets none until the owner turns copies on for
+	// guests, from a terminal, and then gets their own, never the owner's.
+	type copyManifest struct {
+		Entries []struct{ Path, Body string } `json:"entries"`
+	}
+	copyBody := func(p *probe, man copyManifest, path string, wantCode int) string {
+		t.Helper()
+		for _, e := range man.Entries {
+			if e.Path == path {
+				return p.must(t, "GET", appURL+"/__ovenlight/copy/"+e.Body, "", nil, wantCode)
+			}
+		}
+		t.Fatalf("%s isn't in the copy: %+v", path, man)
+		return ""
+	}
+	var ownerCopy copyManifest
+	json.Unmarshal([]byte(owner.must(t, "GET", appURL+"/__ovenlight/copy", "", nil, 200)), &ownerCopy)
+	h = headersOf(t, copyBody(owner, ownerCopy, "/", 200))
+	if h.Get("Ovenlight-Copy") != "1" || h.Get("Ovenlight-Role") != "owner" || h.Get("Ovenlight-User-Id") != nodeUser {
+		t.Fatalf("the owner's copy was asked as: %v", h)
+	}
+	if out := sam.must(t, "GET", appURL+"/__ovenlight/copy", "", nil, 404); !strings.Contains(out, `"code":"not_found"`) {
+		t.Fatalf("a guest's copy while only the owner keeps one: %s", out)
+	}
+	if out, err := r.sv(false, "", "publish", "--slug", "echo", "--keep-warm", "everyone"); err == nil || !strings.Contains(out, "terminal") {
+		t.Fatalf("guests' copies turned on without a terminal: %v\n%s", err, out)
+	}
+	if out, err := r.sv(true, "", "publish", "--slug", "echo", "--keep-warm", "everyone"); err != nil || !strings.Contains(out, "your guests' keep a copy") {
+		t.Fatalf("publish --keep-warm everyone: %v\n%s", err, out)
+	}
+	var samCopy copyManifest
+	eventually(t, 10*time.Second, "sam's copy", func() (bool, string) {
+		code, out, err := sam.do("GET", appURL+"/__ovenlight/copy", "", nil)
+		json.Unmarshal([]byte(out), &samCopy)
+		return err == nil && code == 200, out
+	})
+	h = headersOf(t, copyBody(sam, samCopy, "/", 200))
+	if h.Get("Ovenlight-Role") != "guest" || h.Get("Ovenlight-User-Id") != samID || h.Get("Ovenlight-Copy") != "1" {
+		t.Fatalf("sam's copy was asked as: %v", h)
+	}
+	copyBody(sam, ownerCopy, "/", 404) // the owner's page, by its hash
+	t.Log("Keep Warm: each person's copy is their own")
+
 	// The admin port is closed to guests by the policy: the connection never opens.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	if c, err := sam.srv.Dial(ctx, "tcp", "echo."+baseDomain+":8443"); err == nil {
