@@ -33,7 +33,7 @@ const (
 
 // Who an app keeps copies for, its App.KeepWarm.
 const (
-	keepWarmOwner    = "owner" // the owner's devices; also what an unset KeepWarm means
+	keepWarmOwner    = "owner" // the owner's devices, which an unset KeepWarm also means
 	keepWarmEveryone = "everyone"
 	keepWarmOff      = "off"
 )

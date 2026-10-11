@@ -113,7 +113,7 @@ func TestCopyOfWhatTheOwnerOpened(t *testing.T) {
 	if strings.Join(paths, " ") != "/ /api/recipes /app.js" {
 		t.Errorf("paths = %v", paths)
 	}
-	if !strings.Contains(string(man.Whoami), `"role":"owner"`) || !man.Made.Equal(wireT0) {
+	if !strings.Contains(string(man.Whoami), `"role":"owner"`) || !man.Made.Equal(wireT0.Truncate(time.Second)) {
 		t.Errorf("manifest = %+v", man)
 	}
 	recipes := entry(man, "/api/recipes")

@@ -220,7 +220,7 @@ func TestBuildReplaysAsTheMember(t *testing.T) {
 	if body, _ := os.ReadFile(path); string(body) != "<h1>Recipes for guest:sam</h1>" || home.Size != int64(len(body)) {
 		t.Errorf("body = %q", body)
 	}
-	// Paths that are gone, or became no-store, aren't asked again; a server error is.
+	// Paths that are gone, or became no-store, aren't asked again, but one that failed is.
 	var kept []string
 	for _, r := range s.members["sam"].Requests {
 		kept = append(kept, r.Path)

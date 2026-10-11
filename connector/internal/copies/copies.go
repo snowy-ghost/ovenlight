@@ -91,7 +91,7 @@ type member struct {
 // bodies every member's copy shares in bodies/<SHA-256 of the body>.
 type Store struct {
 	dir string
-	// Now is the clock; tests set it.
+	// Now is the clock, which tests set.
 	Now func() time.Time
 
 	mu      sync.Mutex
@@ -211,7 +211,7 @@ func trim(rs []Request, now time.Time) []Request {
 
 // Build returns the member's copy: the last one if it was made within Fresh, else one
 // made now by asking the app, through fetch, for each path the member used. host is the
-// app's name, which a redirect must stay on; whoami is what the member's whoami answers.
+// app's name, which a redirect must stay on, and whoami is what the member's whoami answers.
 // One member's builds run one at a time, and a caller that finds one under way waits for
 // it.
 func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetch Fetch) (*Manifest, error) {
@@ -301,7 +301,8 @@ func (s *Store) replay(ctx context.Context, requests []Request, host string, who
 	}
 	wg.Wait()
 
-	man := &Manifest{Version: Version, Made: s.Now().UTC(), Whoami: whoami, Entries: []Entry{}}
+	// Whole seconds: every RFC 3339 reader takes them.
+	man := &Manifest{Version: Version, Made: s.Now().UTC().Truncate(time.Second), Whoami: whoami, Entries: []Entry{}}
 	var total int64
 	var gone []string
 	answered := false
@@ -507,7 +508,7 @@ func (s *Store) memberPath(userID string) string {
 	return filepath.Join(s.dir, "members", hex.EncodeToString(sum[:])+".json")
 }
 
-// memberLocked is the member's record, made if new; nil once the store is deleted.
+// memberLocked is the member's record, made if new, or nil once the store is deleted.
 func (s *Store) memberLocked(userID string) *member {
 	if s.deleted {
 		return nil
