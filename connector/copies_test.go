@@ -221,6 +221,7 @@ func TestSweepCopies(t *testing.T) {
 	manifestOf(t, get(n, samDev, copyPath))
 	manifestOf(t, get(n, ownerID, copyPath))
 	members := func() int {
+		n.copies.Flush() // a build saves its copy after it answers
 		files, _ := filepath.Glob(filepath.Join(copiesDir(d.stateDir, "coach"), "members", "*.json"))
 		return len(files)
 	}
