@@ -240,6 +240,7 @@ func (d *daemon) reload() error {
 		d.mu.Unlock()
 		log.Printf("[%s] published %q -> 127.0.0.1:%d", app.Slug, app.Name, app.Port)
 	}
+	d.deleteUnpublishedCopies()
 	d.sweepCopies()
 	return nil
 }

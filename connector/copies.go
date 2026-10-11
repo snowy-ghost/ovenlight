@@ -91,6 +91,8 @@ func (n *appNode) handleCopy(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	man, err := n.copies.Build(r.Context(), c.userID(), n.DNSName(), n.whoami(c), n.replayAs(c))
 	switch {
+	case errors.Is(err, copies.ErrNoCopy):
+		writeError(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("%s keeps no copy for you: it refuses you its start page", n.App().Name))
 	case errors.Is(err, copies.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, fmt.Sprintf("%s isn't responding on its computer right now", n.App().Name))
 	case err != nil:
@@ -153,16 +155,13 @@ func (n *appNode) replayAs(c caller) copies.Fetch {
 	}
 }
 
-// sweepCopies deletes the copies the config and the guest list no longer allow: those of
-// unpublished apps, of apps whose Keep Warm is off, and of guests removed or no longer
-// kept. With no config file read, it deletes nothing.
-func (d *daemon) sweepCopies() {
+// deleteUnpublishedCopies deletes, through their stores, the copies of every app the
+// config no longer has, the connector running or not when it went. Only reload calls it,
+// under opMu, so no node is opening a store it deletes. With no config file read, it
+// deletes nothing.
+func (d *daemon) deleteUnpublishedCopies() {
 	d.mu.Lock()
 	cfg, loaded := d.cfg, d.loaded
-	nodes := make([]*appNode, 0, len(d.nodes))
-	for _, n := range d.nodes {
-		nodes = append(nodes, n)
-	}
 	d.mu.Unlock()
 	if !loaded {
 		return
@@ -170,8 +169,24 @@ func (d *daemon) sweepCopies() {
 	dirs, _ := os.ReadDir(filepath.Join(d.stateDir, "copies"))
 	for _, e := range dirs {
 		if _, ok := cfg.Find(e.Name()); !ok {
-			os.RemoveAll(copiesDir(d.stateDir, e.Name()))
+			copies.Open(copiesDir(d.stateDir, e.Name())).Delete()
 		}
+	}
+}
+
+// sweepCopies deletes the copies the apps' settings and the guest list no longer allow:
+// those of apps whose Keep Warm is off, and of guests removed or no longer kept. With no
+// config file read, it deletes nothing.
+func (d *daemon) sweepCopies() {
+	d.mu.Lock()
+	loaded := d.loaded
+	nodes := make([]*appNode, 0, len(d.nodes))
+	for _, n := range d.nodes {
+		nodes = append(nodes, n)
+	}
+	d.mu.Unlock()
+	if !loaded {
+		return
 	}
 	d.sh.mu.Lock()
 	guests := slices.Clone(d.sh.st.Guests)

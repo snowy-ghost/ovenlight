@@ -249,6 +249,12 @@ final class MembershipNode: ObservableObject {
         self.id = id
         self.settings = settings
         log = Logger(subsystem: "com.snowyghost.ovenlight", category: id == Membership.ownerID ? "node" : "node.guest")
+        front.listenerFailed = { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if await self.front.ensureRunning() { self.routeStores() }
+            }
+        }
     }
 
     var isRunning: Bool { node != nil }

@@ -248,14 +248,21 @@ func TestSweepCopies(t *testing.T) {
 		t.Errorf("%d bodies left", len(bodies))
 	}
 
-	os.MkdirAll(copiesDir(d.stateDir, "gone"), 0o700)
-	d.sweepCopies()
+	// An unpublished app's copies go through its store, so publishing it again starts
+	// afresh rather than with what the store still held.
+	old := copies.Open(copiesDir(d.stateDir, "gone"))
+	old.Record(t.Context(), "riley@example.com", "/notes", "")
+	old.Flush()
+	d.deleteUnpublishedCopies()
 	if _, err := os.Stat(copiesDir(d.stateDir, "gone")); !os.IsNotExist(err) {
 		t.Errorf("an unpublished app's copies: %v", err)
 	}
+	if copies.Open(copiesDir(d.stateDir, "gone")) == old {
+		t.Error("an unpublished app's store was handed out again")
+	}
 	d.loaded = false // no config file read: nothing is deleted
 	os.MkdirAll(copiesDir(d.stateDir, "gone"), 0o700)
-	d.sweepCopies()
+	d.deleteUnpublishedCopies()
 	if _, err := os.Stat(copiesDir(d.stateDir, "gone")); err != nil {
 		t.Errorf("deleted without a config: %v", err)
 	}

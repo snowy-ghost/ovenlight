@@ -383,6 +383,8 @@ finds its storage as the person left it
   `no-cache` is enough, and it still goes in the copy.
 - Fetch data with GET from the app's own address, so it lands in the copy. A page that
   builds what it shows from a WebSocket shows nothing there.
+- Give a page and its data different URLs rather than one URL that answers by `Accept`:
+  a copy keeps one answer for each path and query.
 - Let the page notice it's a copy: writes get 503 with `Ovenlight-Error: read_only`,
   every answer carries `Ovenlight-Copy` with when the copy was made, and
   `/__ovenlight/whoami` adds a `copy` field. Ovenlight already shows when the copy was

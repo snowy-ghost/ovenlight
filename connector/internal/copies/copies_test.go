@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -225,8 +226,8 @@ func TestBuildReplaysAsTheMember(t *testing.T) {
 		t.Errorf("body = %q", body)
 	}
 	// Paths that are gone, became no-store or redirect away aren't asked again, but one
-	// that failed is.
-	if got := paths(s, "sam"); got != "/app.js /old /broken" {
+	// that failed is, and the start page, once answered, is kept like the rest.
+	if got := paths(s, "sam"); got != "/app.js /old /broken /" {
 		t.Errorf("kept = %v", got)
 	}
 }
@@ -315,13 +316,42 @@ func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 	}
 }
 
-// An app that answers every path with a 4xx has nothing to show this person: an empty
-// copy, which replaces the last one.
-func TestEveryPathGoneIsAnEmptyCopy(t *testing.T) {
-	s, _ := storeIn(t)
-	a := newApp(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", http.StatusForbidden) })
-	if man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil || len(man.Entries) != 0 {
-		t.Errorf("man = %+v, err = %v", man, err)
+// An app that refuses this person its start page has no copy for them: the last one goes
+// with its bodies, and their iPhone, told so, deletes its own.
+func TestARefusedStartPageIsNoCopy(t *testing.T) {
+	s, c := storeIn(t)
+	var refused atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if refused.Load() {
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.add(Fresh)
+	refused.Store(true)
+	if man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); !errors.Is(err, ErrNoCopy) {
+		t.Fatalf("man = %+v, err = %v", man, err)
+	}
+	if _, ok := s.Body("sam", first.Entries[0].Body); ok {
+		t.Error("the last copy's page is still served")
+	}
+	removedSoon(t, filepath.Join(s.dir, "bodies", first.Entries[0].Body))
+}
+
+// removedSoon waits for a file the build deletes after its caller has the copy.
+func removedSoon(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("%s: %v", path, err)
+		}
 	}
 }
 
@@ -363,7 +393,7 @@ func TestFailuresKeepTheLastAnswer(t *testing.T) {
 	set("/", 0)
 	set("/app.js", http.StatusForbidden)
 	third, _ := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
-	if entry(third, "/app.js") != nil || paths(s, "sam") != "/about" {
+	if entry(third, "/app.js") != nil || paths(s, "sam") != "/about /" {
 		t.Errorf("a refused path was kept: %+v, paths %q", third, paths(s, "sam"))
 	}
 }
@@ -404,17 +434,20 @@ func TestTheLimitHoldsOnDisk(t *testing.T) {
 	}
 }
 
-// A poll with a changing query keeps only its latest few, not pushing the rest out.
+// A poll with a changing query keeps only its latest few, not pushing the rest out, nor
+// the path without a query, which isn't one of them.
 func TestQueriesOfOnePathAreCapped(t *testing.T) {
 	s, c := storeIn(t)
 	s.Record(t.Context(), "sam", "/app.js", "")
+	s.Record(t.Context(), "sam", "/api/messages", "")
 	for i := range 40 {
 		c.add(5 * time.Second)
 		s.Record(t.Context(), "sam", "/api/messages?since="+strconv.Itoa(i), "")
 	}
-	got := paths(s, "sam")
-	if !strings.Contains(got, "/app.js") || strings.Count(got, "/api/messages") != maxVariants || !strings.HasPrefix(got, "/api/messages?since=39") {
-		t.Errorf("paths = %s", got)
+	got := strings.Fields(paths(s, "sam"))
+	if !slices.Contains(got, "/app.js") || !slices.Contains(got, "/api/messages") || len(got) != maxVariants+2 ||
+		got[0] != "/api/messages?since=39" {
+		t.Errorf("paths = %v", got)
 	}
 }
 
@@ -536,16 +569,37 @@ func TestAFailingPathGoesAfterAMonth(t *testing.T) {
 	}
 	c.add(requestTTL - 20*24*time.Hour + time.Hour)
 	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
-	if err != nil || entry(man, "/x") != nil || paths(s, "sam") != "" {
+	if err != nil || entry(man, "/x") != nil || paths(s, "sam") != "/" {
 		t.Errorf("after a month: %+v, %v, paths %q", man, err, paths(s, "sam"))
 	}
-	// The build cleans up after its caller has the copy.
-	body := filepath.Join(s.dir, "bodies", entry(first, "/x").Body)
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(body); os.IsNotExist(err) {
-			break
-		} else if time.Now().After(deadline) {
-			t.Fatalf("its body: %v", err)
+	removedSoon(t, filepath.Join(s.dir, "bodies", entry(first, "/x").Body))
+}
+
+// A last answer stands in for a month at most, even for a path the person keeps opening.
+func TestALastAnswerLastsAMonth(t *testing.T) {
+	s, c := storeIn(t)
+	var busy atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/feed" && busy.Load() {
+			http.Error(w, "slow down", http.StatusTooManyRequests)
+			return
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	s.Record(t.Context(), "sam", "/feed", "")
+	if _, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil {
+		t.Fatal(err)
+	}
+	busy.Store(true)
+	for day := 1; day <= 31; day++ {
+		c.add(24 * time.Hour)
+		s.Record(t.Context(), "sam", "/feed", "") // opened every day
+		man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kept := entry(man, "/feed") != nil; kept != (day <= 30) {
+			t.Fatalf("day %d: last answer kept %v", day, kept)
 		}
 	}
 }
@@ -561,7 +615,7 @@ func TestOldPathsAreNotAskedAgain(t *testing.T) {
 	if _, err := s.Build(t.Context(), "sam", host, nil, b.fetchAs("guest:sam")); err != nil {
 		t.Fatal(err)
 	}
-	if n := b.asked.Load(); n != 1 || paths(s, "sam") != "" {
+	if n := b.asked.Load(); n != 1 || paths(s, "sam") != "/" {
 		t.Errorf("asked %d times, paths %q", n, paths(s, "sam"))
 	}
 }

@@ -62,6 +62,14 @@ final class FrontProxy: @unchecked Sendable {
 
     private var starting: Task<Bool, Never>?
 
+    /// Runs when the listener fails after it started, as when iOS reclaims it, for the node
+    /// to start it again and hand the stores the new configuration.
+    var listenerFailed: (@Sendable () -> Void)? {
+        get { lock.withLock { _listenerFailed } }
+        set { lock.withLock { _listenerFailed = newValue } }
+    }
+    private var _listenerFailed: (@Sendable () -> Void)?
+
     /// Starts listening, unless it already is. iOS can reclaim a suspended app's listener:
     /// one that failed is replaced, on a new port with a new credential, and the result says
     /// so, for the caller to hand the stores the new configuration. Callers at the same time
@@ -93,10 +101,11 @@ final class FrontProxy: @unchecked Sendable {
             let listener = try NWListener(using: parameters)
             let once = Once()
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                listener.stateUpdateHandler = { state in
+                listener.stateUpdateHandler = { [weak self] state in
                     switch state {
                     case .ready: once.run { continuation.resume() }
-                    case .failed(let error): once.run { continuation.resume(throwing: error) }
+                    case .failed(let error):
+                        if !once.run({ continuation.resume(throwing: error) }) { self?.listenerFailed?() }
                     case .cancelled: once.run { continuation.resume(throwing: KeepWarmNetError.closed) }
                     default: break
                     }

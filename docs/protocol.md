@@ -139,12 +139,13 @@ status (a 2xx or a redirect), the headers a copy keeps
 ([app-contract.md](app-contract.md#keep-warm-copies)), and the body's SHA-256 and size.
 A path the app fails to answer this time (a server error, 408, 429, or no answer) keeps
 its last answer, for 30 days at most. One it now refuses with any other 4xx drops out of
-the copy.
+the copy. A start page the app refuses, or answers with something a copy can't keep,
+leaves this person no copy: 404 `not_found`.
 
 | Status | Code | Meaning |
 | --- | --- | --- |
 | 200 | | the manifest |
-| 404 | `not_found` | the app keeps no copy for this person, or the connector predates Keep Warm |
+| 404 | `not_found` | no copy for this person (Keep Warm is off for them, or the app refuses them its start page), or the connector predates Keep Warm |
 | 405 | `bad_request` | neither GET nor HEAD |
 | 500 | `internal` | the connector couldn't make the copy |
 | 503 | `unavailable` | the app gave nothing new: no answer, or only server errors, 408s and 429s |
@@ -293,11 +294,12 @@ when its host is a `ts.net` name:
   offline, and after the load gate's 10 seconds if the computer doesn't answer. A copy
   without the app's start page isn't shown. The copy is served from the iPhone at the
   app's own address, with "Copy from 2:14 PM" over the page.
-- For a minute after the copy opens because the computer can't be reached, and for a
-  minute each time the app comes back on screen, it looks for the computer. The app goes
-  live once the computer answers, back on the page the copy replaced unless the person
-  moved on in the copy. Reload, or Try Again from the label, tries at once, and restarts
-  a node that failed. A copy that can't load gives way to Can't Reach.
+- While the copy shows because the computer can't be reached, it looks for the computer
+  for a minute after the copy opens and for a minute each time the app comes back on
+  screen. The app goes live once the computer answers, back on the page the copy
+  replaced unless the person moved on in the copy. Reload, or Try Again from the label,
+  tries at once, and restarts a node that failed. A copy that can't load gives way to an
+  error with Try Again.
 - The copy is part of the app's data on the iPhone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one.
 

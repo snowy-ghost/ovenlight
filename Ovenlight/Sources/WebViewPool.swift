@@ -204,6 +204,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// until a live page has, and the page the copy opened on.
     private var returnTo: URL?
     private var copyLanding: URL?
+    /// Whether the copy showing looks for the computer by itself (see `showCopy`).
+    private var copyLooksForLive = true
+    /// The navigation Ovenlight started last, until it ends (see `isCurrent`).
+    private var ownLoad: WKNavigation?
     private var activation: NSObjectProtocol?
 
     init(app: WebApp, node: MembershipNode?) {
@@ -338,12 +342,22 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         loadError = nil
         guard let webView else { return }
         if let page = returnTo {
-            webView.load(URLRequest(url: page))
+            ownLoad = webView.load(URLRequest(url: page))
         } else if webView.url != nil {
-            webView.reload()
+            ownLoad = webView.reload()
         } else {
-            webView.load(URLRequest(url: app.startURL))
+            ownLoad = webView.load(URLRequest(url: app.startURL))
         }
+    }
+
+    /// Whether a navigation's callback is about the page now loading. One for a navigation
+    /// that Ovenlight's own later load replaced can arrive after that load began, and would
+    /// otherwise pass for it. Ovenlight's own load counts until its first callback.
+    private func isCurrent(_ navigation: WKNavigation?) -> Bool {
+        guard let ownLoad else { return true }
+        guard navigation === ownLoad else { return false }
+        self.ownLoad = nil
+        return true
     }
 
     // MARK: Keep Warm
@@ -375,11 +389,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             returnTo = returnTo ?? webView?.backForwardList.currentItem?.url
             copyLanding = nil
             failedLoads = 0
+            copyLooksForLive = lookingForLive
             if lookingForLive { watchForLive(atOnce: false) }
         }
         loadError = nil
         gate = .ready
-        if opening || !hasLoadedOnce { webView?.load(URLRequest(url: app.startURL)) }
+        if opening || !hasLoadedOnce { ownLoad = webView?.load(URLRequest(url: app.startURL)) }
         return true
     }
 
@@ -416,10 +431,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// The page came on screen, from the launcher or back from another app: one that shows
-    /// its copy looks for its computer, and a live one brings a new copy when it's due.
+    /// its copy looks for its computer, unless the copy shows because the computer answers
+    /// but its pages don't load, and a live one brings a new copy when it's due.
     func pageAppeared() {
         if copyMade != nil {
-            watchForLive(atOnce: true)
+            if copyLooksForLive { watchForLive(atOnce: true) }
         } else if hasLoadedOnce {
             keepWarm?.refreshIfDue()
         }
@@ -517,6 +533,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard isCurrent(navigation) else { return }
         hasLoadedOnce = true
         loadError = nil
         failedLoads = 0
@@ -529,10 +546,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard isCurrent(navigation) else { return }
         handle(error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard isCurrent(navigation) else { return }
         handle(error)
     }
 

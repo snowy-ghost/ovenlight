@@ -176,7 +176,9 @@ What a copy keeps:
 - **Answers to GET requests:** any 2xx but 206, and redirects that stay on the app's own
   address. A path the app fails to answer (a server error, 408, 429 or no answer) keeps
   its last answer, for 30 days at most. A path it now refuses with any other 4xx drops
-  out.
+  out, except the start page (`/`): when the app refuses it, or answers it with
+  something a copy can't keep, the person has no copy, and their iPhone deletes the one
+  it has.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
   whose query has a parameter that may hold a secret (`code`, `state`, `token`, `key` and
@@ -190,7 +192,8 @@ What a copy keeps:
   counts as used each time the person's devices ask for it, and each time the app answers
   it for a new copy, since a browser takes cached answers without asking. So a path stays
   while the person keeps opening the app and the app keeps answering it, and drops out 30
-  days after either stops. A copy answers only the exact path and query it holds.
+  days after either stops. A copy holds one answer for each path and query, asked with
+  the `Accept` the person sent last, and answers only those.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that

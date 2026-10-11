@@ -53,15 +53,20 @@ const (
 // answered only with errors. The member's last copy stays as it was.
 var ErrUnavailable = errors.New("the app isn't answering")
 
+// ErrNoCopy is a build whose start page the app refused, or answered with something a
+// copy can't keep: the member has no copy, and their last one goes.
+var ErrNoCopy = errors.New("the app's start page can't be kept for this person")
+
 // errDeleted is a build, or a write for one, after its member or the whole store was
 // deleted.
 var errDeleted = errors.New("the copies were deleted")
 
 // Request is one recorded GET.
 type Request struct {
-	Path   string    `json:"path"` // the path and query, as sent
-	Accept string    `json:"accept,omitempty"`
-	Seen   time.Time `json:"seen"`
+	Path     string    `json:"path"` // the path and query, as sent
+	Accept   string    `json:"accept,omitempty"`
+	Seen     time.Time `json:"seen"`
+	Answered time.Time `json:"answered,omitzero"` // by the app, to the last build that got an answer
 }
 
 // Manifest is a member's copy, as Ovenlight fetches it.
@@ -242,13 +247,17 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 }
 
 // trim drops paths not seen for requestTTL, then, most recently seen first, every query of
-// a path past maxVariants and every path past maxRequests.
+// a path past maxVariants (the path without one isn't a query) and every path past
+// maxRequests.
 func trim(rs []Request, now time.Time) []Request {
 	rs = slices.DeleteFunc(rs, func(r Request) bool { return now.Sub(r.Seen) > requestTTL })
 	slices.SortStableFunc(rs, func(a, b Request) int { return b.Seen.Compare(a.Seen) })
 	variants := map[string]int{}
 	rs = slices.DeleteFunc(rs, func(r Request) bool {
-		base, _, _ := strings.Cut(r.Path, "?")
+		base, _, query := strings.Cut(r.Path, "?")
+		if !query {
+			return false
+		}
 		variants[base]++
 		return variants[base] > maxVariants
 	})
@@ -311,7 +320,8 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 // build makes the member's copy and keeps it, unless the member was deleted meanwhile.
 // The paths the app answered count as seen: the member's devices may take those answers
 // from their cache, which never reaches the connector. A path kept from an earlier copy
-// doesn't, so one that keeps failing drops out after requestTTL.
+// doesn't, so one that keeps failing drops out after requestTTL. A start page the app
+// refuses takes the member's copy with it.
 func (s *Store) build(ctx context.Context, m *member, prev *Manifest, requests []Request, host string, who json.RawMessage, fetch Fetch) {
 	man, answered, dropped, err := s.replay(ctx, m, prev, requests, host, who, fetch)
 	s.mu.Lock()
@@ -324,17 +334,27 @@ func (s *Store) build(ctx context.Context, m *member, prev *Manifest, requests [
 		return
 	}
 	now := s.Now()
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrNoCopy):
+		m.Manifest = nil
+		m.failed, m.failedAt = err, now
+	case err != nil:
 		m.failed, m.failedAt = err, now
 		s.mu.Unlock()
 		return
+	default:
+		m.Manifest = man
 	}
-	m.Manifest = man
 	m.Requests = slices.DeleteFunc(m.Requests, func(r Request) bool { return slices.Contains(dropped, r.Path) })
 	for i, r := range m.Requests {
 		if slices.Contains(answered, r.Path) {
-			m.Requests[i].Seen = now
+			m.Requests[i].Seen, m.Requests[i].Answered = now, now
 		}
+	}
+	// The start page, always asked, is kept like a path the member used once answered, so
+	// its last answer ages as any other does.
+	if slices.Contains(answered, "/") && !slices.ContainsFunc(m.Requests, func(r Request) bool { return r.Path == "/" }) {
+		m.Requests = append(m.Requests, Request{Path: "/", Accept: "text/html", Seen: now, Answered: now})
 	}
 	m.Requests = trim(m.Requests, now)
 	s.changedLocked(m)
@@ -392,11 +412,11 @@ type result struct {
 }
 
 // replay asks the app for every path, a few at a time, within maxCopy. A path that failed
-// this time keeps its last answer, when the copy had one. A path that's gone doesn't,
-// since the member may no longer be allowed it. A build with nothing new and something
-// failed is ErrUnavailable, so the member's last copy stays, and one where every path is
-// gone is an empty copy. It also returns the paths the app answered, and the ones no
-// longer worth asking.
+// this time keeps its last answer, when the copy had one from the last requestTTL. A path
+// that's gone doesn't, since the member may no longer be allowed it, and a start page
+// that's gone is ErrNoCopy. A build with nothing new and something failed is
+// ErrUnavailable, so the member's last copy stays. It also returns the paths the app
+// answered, and the ones no longer worth asking.
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests []Request, host string, whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, err error) {
 	b := &budget{left: maxCopy}
 	last := map[string]Entry{}
@@ -405,12 +425,15 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests 
 			last[e.Path] = e
 		}
 	}
-	// keepLast is a failed path's last answer, if the budget still holds it.
-	keepLast := func(path string) *Entry {
-		if e, ok := last[path]; ok && b.take(e.Size) {
-			return &e
+	// keepLast is a failed request's last answer, if it's recent enough and the budget
+	// still holds it.
+	now := s.Now()
+	keepLast := func(i int) *Entry {
+		e, ok := last[requests[i].Path]
+		if !ok || now.Sub(requests[i].Answered) > requestTTL || !b.take(e.Size) {
+			return nil
 		}
-		return nil
+		return &e
 	}
 	results := make([]result, len(requests))
 	// The start page goes first, alone, answer or last answer, so the budget never runs out
@@ -418,8 +441,11 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests 
 	start := slices.IndexFunc(requests, func(r Request) bool { return r.Path == "/" })
 	if start >= 0 {
 		results[start] = s.fetchOne(ctx, m, requests[start], host, fetch, b)
-		if results[start].outcome == failed {
-			results[start].entry = keepLast("/")
+		switch results[start].outcome {
+		case gone:
+			return nil, nil, nil, ErrNoCopy
+		case failed:
+			results[start].entry = keepLast(start)
 		}
 	}
 	slots := make(chan struct{}, parallel)
@@ -440,7 +466,7 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests 
 	}
 	wg.Wait()
 
-	man = &Manifest{Version: Version, Made: s.Now().UTC().Truncate(time.Second), Whoami: whoami, Entries: []Entry{}}
+	man = &Manifest{Version: Version, Made: now.UTC().Truncate(time.Second), Whoami: whoami, Entries: []Entry{}}
 	missed := false
 	for i, res := range results {
 		path := requests[i].Path
@@ -453,7 +479,7 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests 
 		case failed:
 			missed = true
 			if i != start {
-				res.entry = keepLast(path)
+				res.entry = keepLast(i)
 			}
 			if res.entry != nil {
 				man.Entries = append(man.Entries, *res.entry)
