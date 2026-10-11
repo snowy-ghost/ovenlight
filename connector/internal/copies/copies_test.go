@@ -323,8 +323,8 @@ func TestEveryPathGoneIsAnEmptyCopy(t *testing.T) {
 	}
 }
 
-// A path the app fails to answer keeps its last answer. One it refuses doesn't, and isn't
-// asked again.
+// A path the app fails to answer, or is too busy to, keeps its last answer. One it refuses
+// doesn't, and isn't asked again.
 func TestFailuresKeepTheLastAnswer(t *testing.T) {
 	s, c := storeIn(t)
 	var mu sync.Mutex
@@ -341,23 +341,27 @@ func TestFailuresKeepTheLastAnswer(t *testing.T) {
 	})
 	set := func(path string, code int) { mu.Lock(); status[path] = code; mu.Unlock() }
 	s.Record("sam", "/app.js", "")
+	s.Record("sam", "/about", "")
 	first, _ := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 
 	c.add(Fresh)
 	set("/", http.StatusInternalServerError)
+	set("/app.js", http.StatusTooManyRequests)
 	second, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
-	if err != nil || entry(second, "/") == nil || entry(second, "/").Body != entry(first, "/").Body {
-		t.Fatalf("a failed page wasn't kept: %+v, %v", second, err)
-	}
-	if _, ok := s.Body("sam", entry(first, "/").Body); !ok {
-		t.Error("the kept page can't be read")
+	for _, p := range []string{"/", "/app.js"} {
+		if err != nil || entry(second, p) == nil || entry(second, p).Body != entry(first, p).Body {
+			t.Fatalf("%s wasn't kept: %+v, %v", p, second, err)
+		}
+		if _, ok := s.Body("sam", entry(first, p).Body); !ok {
+			t.Errorf("the kept %s can't be read", p)
+		}
 	}
 
 	c.add(Fresh)
 	set("/", 0)
 	set("/app.js", http.StatusForbidden)
 	third, _ := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
-	if entry(third, "/app.js") != nil || paths(s, "sam") != "" {
+	if entry(third, "/app.js") != nil || paths(s, "sam") != "/about" {
 		t.Errorf("a refused path was kept: %+v, paths %q", third, paths(s, "sam"))
 	}
 }
@@ -432,31 +436,115 @@ func TestABuildOutlivesItsCaller(t *testing.T) {
 	}
 }
 
-// Deleting a member during their build wins: the build keeps nothing, and its caller
-// doesn't make the copy again.
-func TestDeletingDuringABuildWins(t *testing.T) {
-	s, _ := storeIn(t)
+// buildUnderWay starts a build of sam's copy that has written the start page and waits on
+// /slow, which the app answers only once the test ends. The channel gets what the
+// build's caller got.
+func buildUnderWay(t *testing.T, s *Store) <-chan error {
 	release := make(chan struct{})
 	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
-		<-release
-		w.Write([]byte("hi"))
+		if r.URL.Path == "/slow" {
+			<-release
+		}
+		w.Write([]byte("page " + r.URL.Path))
 	})
-	done := make(chan error)
+	t.Cleanup(func() { close(release) }) // before the app closes, which waits for /slow
+	s.Record("sam", "/slow", "")
+	done := make(chan error, 1)
 	go func() {
 		_, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 		done <- err
 	}()
-	for a.asked.Load() == 0 {
+	for {
+		if bodies, _ := os.ReadDir(filepath.Join(s.dir, "bodies")); len(bodies) > 0 && a.asked.Load() == 2 {
+			return done
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// ended is what a build's caller got, once the build stopped without the app answering.
+func ended(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("the build went on")
+		return nil
+	}
+}
+
+// Deleting a member during their build stops it: it keeps nothing, leaves none of their
+// bodies behind, and its caller doesn't make the copy again.
+func TestDeletingAMemberStopsTheirBuild(t *testing.T) {
+	s, _ := storeIn(t)
+	done := buildUnderWay(t, s)
 	s.Keep(func(string) bool { return false })
-	close(release)
-	if err := <-done; err == nil {
+	if bodies, _ := os.ReadDir(filepath.Join(s.dir, "bodies")); len(bodies) != 0 {
+		t.Errorf("%d bodies left", len(bodies))
+	}
+	if err := ended(t, done); err == nil {
 		t.Error("the build's caller got a copy")
 	}
 	s.Flush()
 	if _, err := os.Stat(s.memberPath("sam")); !os.IsNotExist(err) {
 		t.Errorf("sam's file: %v", err)
+	}
+}
+
+// Unpublishing during a build stops it, and nothing it was writing brings the folder back.
+func TestDeletingTheCopiesStopsTheirBuilds(t *testing.T) {
+	s, _ := storeIn(t)
+	done := buildUnderWay(t, s)
+	if err := s.Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ended(t, done); err == nil {
+		t.Error("the build's caller got a copy")
+	}
+	if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
+		t.Errorf("the folder came back: %v", err)
+	}
+}
+
+// A path that keeps failing keeps its last answer for a month, not for good: only an
+// answer counts as a visit.
+func TestAFailingPathGoesAfterAMonth(t *testing.T) {
+	s, c := storeIn(t)
+	var broken atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/x" && broken.Load() {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	s.Record("sam", "/x", "")
+	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken.Store(true)
+	for range 2 {
+		c.add(10 * 24 * time.Hour)
+		man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+		if err != nil || entry(man, "/x") == nil || entry(man, "/x").Body != entry(first, "/x").Body {
+			t.Fatalf("the last answer wasn't kept: %+v, %v", man, err)
+		}
+	}
+	c.add(requestTTL - 20*24*time.Hour + time.Hour)
+	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(man, "/x") != nil || paths(s, "sam") != "" {
+		t.Errorf("after a month: %+v, %v, paths %q", man, err, paths(s, "sam"))
+	}
+	// The build cleans up after its caller has the copy.
+	body := filepath.Join(s.dir, "bodies", entry(first, "/x").Body)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(body); os.IsNotExist(err) {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("its body: %v", err)
+		}
 	}
 }
 
@@ -513,10 +601,6 @@ func TestKeepDeletesOthersAndCollectsTheirBodies(t *testing.T) {
 	alex, _ := s.Build(t.Context(), "alex@example.com", host, nil, a.fetchAs("alex@example.com"))
 	sam, _ := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 	samBody := filepath.Join(s.dir, "bodies", sam.Entries[0].Body)
-	// Old enough for the cleanup, which spares bodies a build may be about to name.
-	old := time.Now().Add(-2 * bodyGrace)
-	os.Chtimes(samBody, old, old)
-
 	s.Keep(func(id string) bool { return id == "alex@example.com" })
 	if _, err := os.Stat(s.memberPath("sam")); !os.IsNotExist(err) {
 		t.Errorf("sam's file: %v", err)

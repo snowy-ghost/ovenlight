@@ -174,8 +174,9 @@ theirs once the owner allows it ([connector.md](connector.md#keep-warm)).
 What a copy keeps:
 
 - **Answers to GET requests:** any 2xx but 206, and redirects that stay on the app's own
-  address. A path the app fails to answer, with a server error or no answer, keeps its
-  last answer. A path it now refuses with a 4xx drops out.
+  address. A path the app fails to answer (a server error, 408, 429 or no answer) keeps
+  its last answer, for 30 days at most. A path it now refuses with any other 4xx drops
+  out.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, and paths whose query has a parameter that may hold
   a secret (`code`, `state`, `token`, `key` and the like).
@@ -185,7 +186,9 @@ What a copy keeps:
   sent or kept.
 - **Limits:** each person's 256 most recently used paths, at most 8 queries of one path,
   up to 8 MB an answer and 32 MB a copy. A path counts as used each time the person's
-  devices ask for it or a new copy keeps it, and drops out after 30 days unused. A copy
+  devices ask for it, and each time the app answers it for a new copy, since a browser
+  takes cached answers without asking. So a path stays while the person keeps opening the
+  app and the app keeps answering it, and drops out 30 days after either stops. A copy
   answers only the exact path and query it holds.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the

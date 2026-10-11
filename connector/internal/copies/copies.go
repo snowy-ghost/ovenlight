@@ -37,7 +37,7 @@ const Fresh = time.Minute
 const (
 	maxRequests  = 256                 // paths kept per member, the least recently seen dropped first
 	maxVariants  = 8                   // queries kept per path, so a poll with a changing query can't push the rest out
-	requestTTL   = 30 * 24 * time.Hour // a path not seen, and not kept by a build, for this long is dropped
+	requestTTL   = 30 * 24 * time.Hour // a path neither seen nor answered to a build for this long is dropped
 	seenEvery    = time.Hour           // a path seen again moves up at most this often
 	maxBody      = 8 << 20
 	maxCopy      = 32 << 20
@@ -45,12 +45,15 @@ const (
 	fetchTimeout = 10 * time.Second
 	buildTimeout = 30 * time.Second
 	saveDelay    = 30 * time.Second // recorded paths are saved this long after the first change
-	bodyGrace    = 5 * time.Minute  // longer than a build, whose new bodies no copy names until it ends
 )
 
 // ErrUnavailable is a build that got no answer worth keeping: the app didn't answer, or
 // answered only with errors. The member's last copy stays as it was.
 var ErrUnavailable = errors.New("the app isn't answering")
+
+// errDeleted is a build, or a write for one, after its member or the whole store was
+// deleted.
+var errDeleted = errors.New("the copies were deleted")
 
 // Request is one recorded GET.
 type Request struct {
@@ -86,8 +89,10 @@ type member struct {
 	Manifest *Manifest `json:"manifest,omitempty"`
 
 	dirty    bool
-	building chan struct{} // closed when the build under way ends
-	failed   error         // the last build's error, while it is recent (failedAt)
+	building chan struct{}      // closed when the build under way ends
+	stop     context.CancelFunc // ends the build under way early
+	pending  []string           // bodies the build under way wrote or found, which no copy names yet
+	failed   error              // the last build's error, while it is recent (failedAt)
 	failedAt time.Time
 }
 
@@ -98,10 +103,10 @@ type Store struct {
 	// Now is the clock, which tests set.
 	Now func() time.Time
 
-	files   sync.Mutex // taken before mu: writing and deleting member files never interleave
+	files   sync.Mutex   // taken first: writing and deleting member files never interleave
+	bodies  sync.RWMutex // taken next: shared to write a body, alone to collect or delete them
 	mu      sync.Mutex
 	members map[string]*member
-	builds  int // under way
 	loaded  bool
 	save    *time.Timer
 	deleted bool
@@ -229,7 +234,7 @@ func trim(rs []Request, now time.Time) []Request {
 // made by asking the app, through fetch, for each path the member used. host is the
 // app's name, which a redirect must stay on, and whoami is what the member's whoami
 // answers. A build runs on its own, so one whose caller gives up still finishes for the
-// next; one member's builds run one at a time, and a build that failed in the last
+// next. One member's builds run one at a time, and a build that failed in the last
 // minute answers with its error rather than asking the app again.
 func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetch Fetch) (*Manifest, error) {
 	who, err := json.Marshal(whoami)
@@ -244,7 +249,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case m == nil || s.members[userID] != m:
 			// Deleted, maybe while this waited: never made again from here.
 			s.mu.Unlock()
-			return nil, errors.New("the copies were deleted")
+			return nil, errDeleted
 		case m.Manifest != nil && now.Sub(m.Manifest.Made) < Fresh:
 			man := m.Manifest
 			s.mu.Unlock()
@@ -254,10 +259,9 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 			s.mu.Unlock()
 			return nil, err
 		case m.building == nil:
-			m.building = make(chan struct{})
-			m.failed = nil
-			s.builds++
-			go s.build(m, m.Manifest, wanted(m.Requests, now), host, who, fetch)
+			run, stop := context.WithTimeout(context.Background(), buildTimeout)
+			m.building, m.stop, m.failed = make(chan struct{}), stop, nil
+			go s.build(run, m, m.Manifest, wanted(m.Requests, now), host, who, fetch)
 		}
 		wait := m.building
 		s.mu.Unlock()
@@ -271,15 +275,17 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 }
 
 // build makes the member's copy and keeps it, unless the member was deleted meanwhile.
-// The paths it kept count as seen: their answers may come from the member's cache, which
-// never reaches the connector.
-func (s *Store) build(m *member, prev *Manifest, requests []Request, host string, who json.RawMessage, fetch Fetch) {
-	man, dropped, err := s.replay(prev, requests, host, who, fetch)
+// The paths the app answered count as seen: the member's devices may take those answers
+// from their cache, which never reaches the connector. A path kept from an earlier copy
+// doesn't, so one that keeps failing drops out after requestTTL.
+func (s *Store) build(ctx context.Context, m *member, prev *Manifest, requests []Request, host string, who json.RawMessage, fetch Fetch) {
+	man, answered, dropped, err := s.replay(ctx, m, prev, requests, host, who, fetch)
 	s.mu.Lock()
-	s.builds--
+	m.stop()
 	close(m.building)
-	m.building = nil
-	if s.deleted || s.members[m.UserID] != m {
+	m.building, m.stop, m.pending = nil, nil, nil
+	if s.members[m.UserID] != m {
+		// Deleted meanwhile, and what the build wrote went with them (writeBody).
 		s.mu.Unlock()
 		return
 	}
@@ -290,13 +296,9 @@ func (s *Store) build(m *member, prev *Manifest, requests []Request, host string
 		return
 	}
 	m.Manifest = man
-	kept := map[string]bool{}
-	for _, e := range man.Entries {
-		kept[e.Path] = true
-	}
 	m.Requests = slices.DeleteFunc(m.Requests, func(r Request) bool { return slices.Contains(dropped, r.Path) })
 	for i, r := range m.Requests {
-		if kept[r.Path] {
+		if slices.Contains(answered, r.Path) {
 			m.Requests[i].Seen = now
 		}
 	}
@@ -345,9 +347,9 @@ func (b *budget) spent() bool {
 type outcome int
 
 const (
-	failed outcome = iota // no answer this time: a server error, none at all, or past the budget
+	failed outcome = iota // no answer this time: a server error, a 408 or 429, none at all, or past the budget
 	kept                  // an answer to keep
-	gone                  // an answer a copy can't keep (a 4xx, no-store, a stream...): no longer worth asking
+	gone                  // an answer a copy can't keep (another 4xx, no-store, a stream...): no longer worth asking
 )
 
 type result struct {
@@ -356,13 +358,12 @@ type result struct {
 }
 
 // replay asks the app for every path, a few at a time, within maxCopy. A path that failed
-// this time keeps its last answer, when the copy had one; a path that's gone doesn't,
+// this time keeps its last answer, when the copy had one. A path that's gone doesn't,
 // since the member may no longer be allowed it. A build with nothing new and something
-// failed is ErrUnavailable, so the member's last copy stays; one where every path is
-// gone is an empty copy. It also returns the paths no longer worth asking.
-func (s *Store) replay(prev *Manifest, requests []Request, host string, whoami json.RawMessage, fetch Fetch) (*Manifest, []string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), buildTimeout)
-	defer cancel()
+// failed is ErrUnavailable, so the member's last copy stays, and one where every path is
+// gone is an empty copy. It also returns the paths the app answered, and the ones no
+// longer worth asking.
+func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests []Request, host string, whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, err error) {
 	b := &budget{left: maxCopy}
 	results := make([]result, len(requests))
 	slots := make(chan struct{}, parallel)
@@ -374,7 +375,7 @@ func (s *Store) replay(prev *Manifest, requests []Request, host string, whoami j
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			if !b.spent() {
-				results[i] = s.fetchOne(ctx, r, host, fetch, b)
+				results[i] = s.fetchOne(ctx, m, r, host, fetch, b)
 			}
 		}()
 	}
@@ -386,14 +387,13 @@ func (s *Store) replay(prev *Manifest, requests []Request, host string, whoami j
 			last[e.Path] = e
 		}
 	}
-	man := &Manifest{Version: Version, Made: s.Now().UTC().Truncate(time.Second), Whoami: whoami, Entries: []Entry{}}
-	var dropped []string
-	fresh, missed := false, false
+	man = &Manifest{Version: Version, Made: s.Now().UTC().Truncate(time.Second), Whoami: whoami, Entries: []Entry{}}
+	missed := false
 	for i, res := range results {
 		path := requests[i].Path
 		switch res.outcome {
 		case kept:
-			fresh = true
+			answered = append(answered, path)
 			man.Entries = append(man.Entries, *res.entry)
 		case gone:
 			dropped = append(dropped, path)
@@ -404,14 +404,14 @@ func (s *Store) replay(prev *Manifest, requests []Request, host string, whoami j
 			}
 		}
 	}
-	if !fresh && missed {
-		return nil, nil, ErrUnavailable
+	if len(answered) == 0 && missed {
+		return nil, nil, nil, ErrUnavailable
 	}
 	slices.SortFunc(man.Entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
-	return man, dropped, nil
+	return man, answered, dropped, nil
 }
 
-func (s *Store) fetchOne(ctx context.Context, r Request, host string, fetch Fetch, b *budget) result {
+func (s *Store) fetchOne(ctx context.Context, m *member, r Request, host string, fetch Fetch, b *budget) result {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	resp, err := fetch(ctx, r.Path, r.Accept)
@@ -419,7 +419,8 @@ func (s *Store) fetchOne(ctx context.Context, r Request, host string, fetch Fetc
 		return result{outcome: failed}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 500 {
+	// A 408 or 429 is the app busy, not refusing: a build asks for many paths at once.
+	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests {
 		return result{outcome: failed}
 	}
 	headers, ok := keptHeaders(resp, host)
@@ -437,7 +438,7 @@ func (s *Store) fetchOne(ctx context.Context, r Request, host string, fetch Fetc
 	}
 	sum := sha256.Sum256(body)
 	hash := hex.EncodeToString(sum[:])
-	if s.writeBody(hash, body) != nil {
+	if s.writeBody(m, hash, body) != nil {
 		return result{outcome: failed}
 	}
 	return result{outcome: kept, entry: &Entry{Path: r.Path, Status: resp.StatusCode, Headers: headers, Body: hash, Size: int64(len(body))}}
@@ -481,13 +482,21 @@ func sameOrigin(loc, host string) bool {
 	return strings.EqualFold(u.Scheme, "https") && strings.EqualFold(u.Host, host)
 }
 
-// writeBody keeps a body under its hash. One already there is kept, and its time is
-// renewed, so the cleanup after another build doesn't take it from this one.
-func (s *Store) writeBody(hash string, body []byte) error {
+// writeBody keeps a body under its hash for the member's build under way, which collect
+// spares until the build ends. One already there is kept as it is.
+func (s *Store) writeBody(m *member, hash string, body []byte) error {
+	s.bodies.RLock()
+	defer s.bodies.RUnlock()
+	s.mu.Lock()
+	if s.members[m.UserID] != m {
+		s.mu.Unlock()
+		return errDeleted
+	}
+	m.pending = append(m.pending, hash)
+	s.mu.Unlock()
 	path := filepath.Join(s.dir, "bodies", hash)
 	if _, err := os.Stat(path); err == nil {
-		now := time.Now()
-		return os.Chtimes(path, now, now)
+		return nil
 	}
 	return jsonfile.WriteFile(path, body)
 }
@@ -515,18 +524,21 @@ func isHash(s string) bool {
 	return err == nil && strings.ToLower(s) == s
 }
 
-// Keep deletes the copies of every member keep doesn't name, a build under way included:
-// it ends without keeping anything.
+// Keep deletes the copies of every member keep doesn't name. A build under way for one
+// stops, and keeps nothing.
 func (s *Store) Keep(keep func(userID string) bool) {
 	s.files.Lock()
 	defer s.files.Unlock()
 	s.mu.Lock()
 	s.loadLocked()
 	var gone []string
-	for id := range s.members {
+	for id, m := range s.members {
 		if !keep(id) {
 			gone = append(gone, id)
 			delete(s.members, id)
+			if m.stop != nil {
+				m.stop()
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -544,12 +556,19 @@ func (s *Store) Delete() error {
 	defer s.files.Unlock()
 	s.mu.Lock()
 	s.deleted = true
+	for _, m := range s.members {
+		if m.stop != nil {
+			m.stop()
+		}
+	}
 	s.members = map[string]*member{}
 	if s.save != nil {
 		s.save.Stop()
 		s.save = nil
 	}
 	s.mu.Unlock()
+	s.bodies.Lock()
+	defer s.bodies.Unlock()
 	return os.RemoveAll(s.dir)
 }
 
@@ -628,21 +647,22 @@ func (s *Store) loadLocked() {
 	}
 }
 
-// collect deletes the bodies no member's copy names. While a build is under way it spares
-// recent ones, which that build may be about to name.
+// collect deletes the bodies no member's copy names and no member's build under way
+// wrote. No body is written meanwhile.
 func (s *Store) collect() {
+	s.bodies.Lock()
+	defer s.bodies.Unlock()
 	s.mu.Lock()
 	if s.deleted {
 		s.mu.Unlock()
 		return
 	}
 	s.loadLocked()
-	grace := time.Duration(0)
-	if s.builds > 0 {
-		grace = bodyGrace
-	}
 	named := map[string]bool{}
 	for _, m := range s.members {
+		for _, hash := range m.pending {
+			named[hash] = true
+		}
 		if m.Manifest == nil {
 			continue
 		}
@@ -653,10 +673,8 @@ func (s *Store) collect() {
 	s.mu.Unlock()
 	entries, _ := os.ReadDir(filepath.Join(s.dir, "bodies"))
 	for _, e := range entries {
-		info, err := e.Info()
-		if err != nil || named[e.Name()] || time.Since(info.ModTime()) < grace {
-			continue
+		if !named[e.Name()] {
+			jsonfile.Remove(filepath.Join(s.dir, "bodies", e.Name()))
 		}
-		jsonfile.Remove(filepath.Join(s.dir, "bodies", e.Name()))
 	}
 }
