@@ -296,12 +296,11 @@ Showing a copy at the app's own address takes three things on the iPhone:
 - **A certificate made on the iPhone.** The copy server presents a certificate for the
   app's host, made when the copy opens and signed by a key that never leaves the
   iPhone's Keychain (this device only, so no backup can bring it to another iPhone). The
-  web view accepts it only
-  for the app's own host on port 443, only while that view shows the copy, and only those
-  exact bytes. Any other certificate gets WebKit's usual check. WebKit remembers a
-  certificate it accepted for the rest of its session, so the route is what keeps it
-  away from the live app: the app's address reaches the copy server only while the copy
-  shows.
+  web view accepts it only for the app's own host on port 443, only while that view
+  shows the copy, and only those exact bytes. Any other certificate gets WebKit's usual
+  check. WebKit remembers a certificate it accepted for the rest of its session, so the
+  route is what keeps it away from the live app: the app's address reaches the copy
+  server only while the copy shows.
 
 WebKit takes that certificate only because Ovenlight's Info.plist excepts `ts.net` from
 App Transport Security with `NSExceptionAllowsInsecureHTTPLoads`, Apple's documented key

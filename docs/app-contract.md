@@ -169,7 +169,7 @@ While an app's computer can't be reached, Ovenlight opens a read-only copy of th
 its own address, so the page finds the storage it left on the iPhone. The connector makes
 each person's copy by sending the GET requests their devices made through it again, as
 that person, so each copy is that person's own view. The owner gets one, and guests get
-theirs once the owner turns them on ([connector.md](connector.md#keep-warm)).
+theirs once the owner allows it ([connector.md](connector.md#keep-warm)).
 
 What a copy keeps:
 
@@ -184,8 +184,9 @@ What a copy keeps:
   `Referrer-Policy`, `Permissions-Policy` and the `Cross-Origin-*` three). No cookie is
   sent or kept.
 - **Limits:** each person's 256 most recently used paths, at most 8 queries of one path,
-  dropped after 30 days unused, up to 8 MB an answer and 32 MB a copy. A copy answers only
-  the exact path and query it holds.
+  up to 8 MB an answer and 32 MB a copy. A path counts as used each time the person's
+  devices ask for it or a new copy keeps it, and drops out after 30 days unused. A copy
+  answers only the exact path and query it holds.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that

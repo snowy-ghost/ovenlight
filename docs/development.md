@@ -236,13 +236,15 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   probe and load, and `WebViewPool.discardStaleRoutes` closes the views whose route
   changed.
 - **Lifecycle.** Nodes stay up in the background. Every return to the foreground checks
-  each node's loopback listener (iOS can reclaim it while Ovenlight is suspended) and
-  starts a new node only for a dead one; that membership's data stores get the new SOCKS5
-  proxy in place.
+  each node's loopback listener and its front proxy (iOS can reclaim either while
+  Ovenlight is suspended) and replaces only a dead one. That membership's data stores stay
+  on the front proxy, which moves on to a new node without recreating their views.
 - **Opening an app** shows its icon and "Connecting…" at once, but the page loads only
   after the node is ready and the app's host answers a probe through the current proxy
-  (`AppLoadGate`). After about 10 seconds the app shows "Can't Reach \<App>" with Try
-  Again. Launcher tiles dim with a badge while their machine isn't answering.
+  (`AppLoadGate`). When the computer can't be reached, the app shows its Keep Warm copy if
+  it has one ([protocol.md](protocol.md#keep-warm-on-the-phone)), and otherwise, after
+  about 10 seconds, "Can't Reach \<App>" with Try Again. Launcher tiles dim with a badge
+  while their machine isn't answering.
 - **The open app** has one piece of native chrome: a small capsule at the top with the
   way home and the app's menu, which tucks up under the status bar. Tapping its handle,
   scrolling up or pulling down at the top of the page brings it back. Tapping the status

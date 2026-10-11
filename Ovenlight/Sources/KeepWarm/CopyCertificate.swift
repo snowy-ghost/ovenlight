@@ -3,9 +3,8 @@ import Security
 
 /// The certificates a copy server answers with: one per app host, made on this iPhone and
 /// signed by a key kept in its Keychain for this device only, so no backup can bring it to
-/// another iPhone. Only
-/// Ovenlight's own web views accept one, for that host, while it shows the copy (see
-/// `KeepWarmTrust`).
+/// another iPhone. Only Ovenlight's own web views accept one, for that host, while it shows
+/// the copy (see `KeepWarmTrust`).
 enum CopyCertificate {
     static let keyTag = Data("com.snowyghost.ovenlight.keep-warm".utf8)
     static let issuer = "Ovenlight Keep Warm"

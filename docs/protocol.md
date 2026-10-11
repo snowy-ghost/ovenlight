@@ -287,8 +287,8 @@ when its host is a `ts.net` name:
   checks each against its hash, and swaps the new manifest in only once it has them all.
   An entry it can't read costs only that entry. A 404 `not_found` deletes the copy it
   had, and any other failure keeps it.
-- When the app opens, it shows the copy if its node is still connecting or has failed
-  after 5 seconds. It shows it at once if the node's network lists the computer as
+- When the app opens, it shows the copy after 5 seconds if its node is still connecting
+  or has failed. It shows it at once if the node's network lists the computer as
   offline, and after the load gate's 10 seconds if the computer doesn't answer. A copy
   without the app's start page isn't shown. The copy is served from the iPhone at the
   app's own address, with "Copy from 2:14 PM" over the page.

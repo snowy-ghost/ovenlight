@@ -368,17 +368,19 @@ prompt. Nothing gets either while Ovenlight is locked.
 
 ## When the computer is away
 
-While the computer is asleep or offline, Ovenlight shows a read-only copy of the app that
-the connector made from what each person opened. The owner gets one, and guests do once
-the owner allows it. The copy opens at the app's own address, so the page finds its
-storage as the person left it ([app-contract.md](app-contract.md#keep-warm-copies)). For
-an app to work well in a copy:
+While the computer is asleep or offline, Ovenlight shows each person a read-only copy of
+the app, made by the connector from what that person opened. The owner gets one, and
+guests do once the owner allows it. The copy opens at the app's own address, so the page
+finds its storage as the person left it
+([app-contract.md](app-contract.md#keep-warm-copies)). For an app to work well in a copy:
 
 - Decide what a page shows from the identity headers alone: the connector asks for a
   copy without the person's cookies, user agent or language. Tell Ovenlight's user agent
   apart in the page's script, not on the server.
 - Mark answers that must never be kept, such as one-time links or secrets, with
-  `Cache-Control: no-store`.
+  `Cache-Control: no-store`, and only those: a copy keeps no `no-store` answer, and one
+  without its start page isn't shown. For an answer that must always be fresh,
+  `no-cache` is enough, and it still goes in the copy.
 - Fetch data with GET from the app's own address, so it lands in the copy. A page that
   builds what it shows from a WebSocket shows nothing there.
 - Let the page notice it's a copy: writes get 503 with `Ovenlight-Error: read_only`,
