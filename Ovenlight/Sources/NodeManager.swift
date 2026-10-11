@@ -594,9 +594,9 @@ final class MembershipNode: ObservableObject {
         store.proxyConfigurations = [route]
     }
 
-    /// The front proxy once it runs. Before then, the node's own proxy, or one that refuses
-    /// every connection while there's no node.
-    private var route: ProxyConfiguration { front.configuration ?? proxy ?? Self.closedProxy }
+    /// The front proxy once it runs, and until then one that refuses every connection: a web
+    /// view never reaches the node but through the front proxy, which passes only TLS.
+    private var route: ProxyConfiguration { front.configuration ?? Self.closedProxy }
 
     private func routeStores() {
         for store in stores.values { store.proxyConfigurations = [route] }

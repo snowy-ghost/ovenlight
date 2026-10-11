@@ -285,19 +285,19 @@ when its host is a `ts.net` name:
 - It asks for the copy 10 seconds after the app's page loads live, so the page's own
   requests are in it, and again when the live page comes back on screen, unless the copy
   it has, or its last try, is under 10 minutes old. It fetches the bodies it lacks,
-  checks each against its hash, and swaps the new manifest in only once it has them all.
-  An entry it can't read costs only that entry. A 404 `not_found` deletes the copy it
-  had, and any other failure keeps it.
+  checks each against its hash, and swaps the new manifest in only once it has them all
+  and it holds the app's start page. An entry it can't read costs only that entry. A 404
+  `not_found` deletes the copy it had, and any other failure keeps it.
 - When the app opens, it shows the copy after 5 seconds if its node is still connecting
   or has failed. It shows it at once if the node's network lists the computer as
   offline, and after the load gate's 10 seconds if the computer doesn't answer. A copy
   without the app's start page isn't shown. The copy is served from the iPhone at the
   app's own address, with "Copy from 2:14 PM" over the page.
-- For a minute after the copy opens, and for a minute each time the app comes back on
-  screen, it looks for the computer. The app goes live once the computer answers, back on
-  the page the copy replaced unless the person moved on in the copy. Reload, or Try Again
-  from the label, tries at once, and restarts a node that failed. A copy that can't load
-  gives way to Can't Reach.
+- For a minute after the copy opens because the computer can't be reached, and for a
+  minute each time the app comes back on screen, it looks for the computer. The app goes
+  live once the computer answers, back on the page the copy replaced unless the person
+  moved on in the copy. Reload, or Try Again from the label, tries at once, and restarts
+  a node that failed. A copy that can't load gives way to Can't Reach.
 - The copy is part of the app's data on the iPhone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one.
 

@@ -163,7 +163,7 @@ final class CopyFetcherTests: XCTestCase {
         let store = temporaryStore(self)
         let id = UUID()
         try serve(recipeBox)
-        let fetched = await CopyFetcher.refresh(host: appHost, storeID: id, session: StubProtocol.session(), store: store)
+        let fetched = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
         XCTAssertEqual(fetched, .updated)
         XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count)
 
@@ -171,10 +171,20 @@ final class CopyFetcherTests: XCTestCase {
         let changed = recipeBox.map { var a = $0; a.body += " (new)"; return a }
         try serve(changed)
         StubProtocol.answers["/__ovenlight/copy/" + sha(Data(changed[1].body.utf8))]?.body = Data("tampered".utf8)
-        let tampered = await CopyFetcher.refresh(host: appHost, storeID: id, session: StubProtocol.session(), store: store)
+        let tampered = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
         XCTAssertEqual(tampered, .failed)
         let kept = try XCTUnwrap(store.copy(for: id))
         XCTAssertEqual(kept.body(of: kept.manifest.entries[0]).map { String(decoding: $0, as: UTF8.self) }, recipeBox[0].body)
+    }
+
+    /// A copy without its start page is never shown, so it never replaces one.
+    func testACopyWithoutItsStartPageIsLeftOut() async throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store)
+        try serve(Array(recipeBox.dropFirst()))
+        let fetched = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
+        XCTAssertEqual(fetched, .failed)
+        XCTAssertEqual(store.copy(for: id)?.manifest.entries.count, recipeBox.count)
     }
 
     /// Only the connector's own 404 says there's no copy: any other 404 deletes nothing.
@@ -182,11 +192,11 @@ final class CopyFetcherTests: XCTestCase {
         let store = temporaryStore(self)
         let id = try saveCopy(recipeBox, in: store)
         StubProtocol.answers = ["/__ovenlight/copy": (404, [:], Data("Not Found".utf8))]
-        let stray = await CopyFetcher.refresh(host: appHost, storeID: id, session: StubProtocol.session(), store: store)
+        let stray = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
         XCTAssertEqual(stray, .failed)
         XCTAssertNotNil(store.copy(for: id))
         StubProtocol.answers["/__ovenlight/copy"] = (404, ["Ovenlight-Error": "not_found"], Data(#"{"error":"none","code":"not_found"}"#.utf8))
-        let none = await CopyFetcher.refresh(host: appHost, storeID: id, session: StubProtocol.session(), store: store)
+        let none = await CopyFetcher.refresh(host: appHost, start: "/", storeID: id, session: StubProtocol.session(), store: store)
         XCTAssertEqual(none, .removed)
         XCTAssertNil(store.copy(for: id))
     }

@@ -106,10 +106,10 @@ final class KeepWarmSession {
         if let last = Self.asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
         if let copy = CopyStore.shared.copy(for: id, now: now), now.timeIntervalSince(copy.fetched) < KeepWarm.refreshInterval { return }
         guard Self.fetches[id] == nil else { return }
-        let host = app.host, node = node
+        let host = app.host, start = startTarget, node = node
         Self.fetches[id] = Task.detached {
             if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await Self.fetchSession(through: node, for: id) {
-                _ = await CopyFetcher.refresh(host: host, storeID: id, session: session)
+                _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
                 session.invalidateAndCancel()
             }
             await MainActor.run { _ = Self.fetches.removeValue(forKey: id) }

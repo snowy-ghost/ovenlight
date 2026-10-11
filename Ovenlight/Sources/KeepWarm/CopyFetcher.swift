@@ -14,7 +14,10 @@ enum CopyFetcher {
 
     static let parallel = 4
 
-    static func refresh(host: String, storeID: UUID, session: URLSession, store: CopyStore = .shared, now: Date = .now) async -> Outcome {
+    /// `start` is the app's start page, as a request target: a copy without it is never
+    /// shown, so it never replaces one.
+    static func refresh(host: String, start: String, storeID: UUID, session: URLSession, store: CopyStore = .shared,
+                        now: Date = .now) async -> Outcome {
         guard let url = URL(string: "https://\(host)/__ovenlight/copy"),
               let (data, response) = try? await session.data(from: url),
               let http = response as? HTTPURLResponse, !Task.isCancelled else { return .failed }
@@ -24,7 +27,7 @@ enum CopyFetcher {
             store.remove(storeID)
             return .removed
         }
-        guard http.statusCode == 200, let manifest = CopyManifest.decode(data) else { return .failed }
+        guard http.statusCode == 200, let manifest = CopyManifest.decode(data), manifest.entry(for: start) != nil else { return .failed }
         var missing = Set(manifest.entries.map(\.body)).filter { !store.hasBody($0, in: storeID) }.makeIterator()
         let complete = await withTaskGroup(of: Bool.self) { group in
             func next() -> Bool {
