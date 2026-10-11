@@ -569,7 +569,6 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertEqual(node.connects, ["\(appHost):443"])
     }
 
-    /// No page reaches a tailnet host in plain HTTP, copy or not.
     /// No page reaches a tailnet host in plain HTTP, on any port: the front proxy passes only
     /// TLS, so the node gets the connection but not one byte of it.
     func testOnlyTLSGoesThrough() async throws {
@@ -588,22 +587,42 @@ final class KeepWarmWebTests: XCTestCase {
     /// Without the front proxy's credential nothing goes through it.
     func testTheFrontProxyWantsItsCredential() async throws {
         let port = try XCTUnwrap(front.listeningPort.flatMap { NWEndpoint.Port(rawValue: $0) })
-        let queue = DispatchQueue(label: "credential-test")
         let anonymous = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
         defer { anonymous.cancel() }
-        try await anonymous.start(on: queue, timeout: 5)
+        try await anonymous.start(on: DispatchQueue(label: "credential-test"), timeout: 5)
         try await anonymous.send(Data([5, 1, 0]))
         let refused = try await anonymous.receive(exactly: 2)
         XCTAssertEqual(refused, Data([5, 0xFF]), "no way in without a password")
 
-        let guessing = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
-        defer { guessing.cancel() }
-        try await guessing.start(on: queue, timeout: 5)
-        try await guessing.send(Data([5, 1, 2]))
-        _ = try await guessing.receive(exactly: 2)
-        try await guessing.send(SOCKS5.credentials(username: front.username, password: "guess"))
-        let wrong = try await guessing.receive(exactly: 2)
+        let wrong = try await frontProxyAnswer(username: front.credential.username, password: "guess")
         XCTAssertEqual(wrong, Data([1, 1]))
+        let right = try await frontProxyAnswer(username: front.credential.username, password: front.credential.password)
+        XCTAssertEqual(right, Data([1, 0]))
+    }
+
+    /// A listener iOS reclaimed is replaced with a new credential, which the old one doesn't
+    /// pass for: a data store still set to the old port could have handed it to anyone.
+    func testANewListenerTakesANewCredential() async throws {
+        let old = front.credential
+        front.stop()
+        let started = await front.ensureRunning()
+        XCTAssertTrue(started)
+        XCTAssertNotEqual(front.credential.password, old.password)
+        let refused = try await frontProxyAnswer(username: old.username, password: old.password)
+        XCTAssertEqual(refused, Data([1, 1]))
+        XCTAssertNotNil(front.configuration)
+    }
+
+    /// What the front proxy answers a credential: [1, 0] lets it in.
+    private func frontProxyAnswer(username: String, password: String) async throws -> Data {
+        let port = try XCTUnwrap(front.listeningPort.flatMap { NWEndpoint.Port(rawValue: $0) })
+        let connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        defer { connection.cancel() }
+        try await connection.start(on: DispatchQueue(label: "credential-test"), timeout: 5)
+        try await connection.send(Data([5, 1, 2]))
+        _ = try await connection.receive(exactly: 2)
+        try await connection.send(SOCKS5.credentials(username: username, password: password))
+        return try await connection.receive(exactly: 2)
     }
 
     /// A connection the front proxy didn't open gets nothing from the copy server.

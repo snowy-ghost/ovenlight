@@ -285,11 +285,12 @@ kept as carefully as the app's own:
 Showing a copy at the app's own address takes three things on the iPhone:
 
 - **A front proxy.** Each node's web views reach the node through a SOCKS5 proxy of
-  Ovenlight's own. It listens on loopback with a random credential, so no other program
-  on the iPhone can use it. It sends each connection to the node, or to the app's copy
-  server while the copy shows, and closes the app's open connections as it switches,
-  because WebKit keeps using a connection after its proxy changes. It passes only TLS, so
-  no page reaches a tailnet host in plain HTTP, on any port.
+  Ovenlight's own. It listens on loopback with a random credential, a new one each time
+  it starts listening, so no other program on the iPhone can use it. It sends each
+  connection to the node, or to the app's copy server while the copy shows, and closes
+  the app's open connections as it switches, because WebKit keeps using a connection
+  after its proxy changes. It passes only TLS, so no page reaches a tailnet host in plain
+  HTTP, on any port.
 - **A copy server.** While the copy shows, a TLS server on a loopback port answers for the
   app's address. It serves only connections the front proxy opened and announced, and
   only that app's host.

@@ -21,17 +21,16 @@ final class FrontProxy: @unchecked Sendable {
     }
 
     private struct Tunnel {
-        var host: String
-        var connections: [NWConnection]
+        var host = ""
+        var toCopy = false
+        var connections: [NWConnection] = []
     }
-
-    let username = UUID().uuidString
-    let password = UUID().uuidString
 
     private let queue = DispatchQueue(label: "com.snowyghost.ovenlight.front-proxy")
     private let lock = NSLock()
     private var listener: NWListener?
     private var port: UInt16?
+    private var secret = (username: "", password: "")
     private var upstream: Upstream?
     private var copies: [String: CopyServer] = [:]
     private var tunnels: [UUID: Tunnel] = [:]
@@ -41,11 +40,15 @@ final class FrontProxy: @unchecked Sendable {
 
     /// The proxy for a data store, or nil until the proxy runs.
     var configuration: ProxyConfiguration? {
-        guard let port = lock.withLock({ self.port }), let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
+        guard let (port, credential) = lock.withLock({ port.map { ($0, secret) } }), let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
         let configuration = ProxyConfiguration(socksv5Proxy: .hostPort(host: .ipv4(.loopback), port: nwPort))
-        configuration.applyCredential(username: username, password: password)
+        configuration.applyCredential(username: credential.username, password: credential.password)
         return configuration
     }
+
+    /// What web views present to it, made anew with each listener: a store still set to the
+    /// port of one iOS reclaimed can only hand a spent credential to whoever took that port.
+    var credential: (username: String, password: String) { lock.withLock { secret } }
 
     /// The loopback port it listens on, while it does.
     var listeningPort: UInt16? { lock.withLock { port } }
@@ -60,9 +63,9 @@ final class FrontProxy: @unchecked Sendable {
     private var starting: Task<Bool, Never>?
 
     /// Starts listening, unless it already is. iOS can reclaim a suspended app's listener:
-    /// one that failed is replaced on a new port, and the result says the port changed, so
-    /// the caller hands the stores the new configuration. Callers at the same time share
-    /// one start.
+    /// one that failed is replaced, on a new port with a new credential, and the result says
+    /// so, for the caller to hand the stores the new configuration. Callers at the same time
+    /// share one start.
     @discardableResult
     func ensureRunning() async -> Bool {
         let task: Task<Bool, Never> = lock.withLock {
@@ -106,6 +109,7 @@ final class FrontProxy: @unchecked Sendable {
             lock.withLock {
                 self.listener = listener
                 port = listener.port?.rawValue
+                secret = (UUID().uuidString, UUID().uuidString)
             }
             return true
         } catch {
@@ -129,13 +133,13 @@ final class FrontProxy: @unchecked Sendable {
     }
 
     /// Where live connections go: the node's proxy, or nowhere while no node runs. Every
-    /// open connection through the old one closes.
+    /// open connection but those to a copy closes.
     func setUpstream(_ upstream: Upstream?) {
         let changed = lock.withLock {
             defer { self.upstream = upstream }
             return self.upstream != upstream
         }
-        if changed { cutAll() }
+        if changed { cut { !$0.toCopy } }
     }
 
     /// Sends `host` to its copy server, or back to the node with nil, and closes every
@@ -143,34 +147,29 @@ final class FrontProxy: @unchecked Sendable {
     func route(_ host: String, to server: CopyServer?) {
         let host = Discovery.normalizedHost(host)
         lock.withLock { copies[host] = server }
-        cut(host)
+        cut { $0.host == host }
     }
 
-    private func cut(_ host: String) {
-        let doomed: [NWConnection] = lock.withLock {
-            let ids = tunnels.filter { $0.value.host == host }.map(\.key)
+    private func cut(where doomed: (Tunnel) -> Bool) {
+        let connections: [NWConnection] = lock.withLock {
+            let ids = tunnels.filter { doomed($0.value) }.map(\.key)
             return ids.flatMap { tunnels.removeValue(forKey: $0)?.connections ?? [] }
         }
-        doomed.forEach { $0.cancel() }
+        connections.forEach { $0.cancel() }
     }
 
-    private func cutAll() {
-        let doomed: [NWConnection] = lock.withLock {
-            defer { tunnels = [:] }
-            return tunnels.values.flatMap(\.connections)
-        }
-        doomed.forEach { $0.cancel() }
-    }
+    private func cutAll() { cut { _ in true } }
 
     // MARK: Serving
 
     /// Holds a tunnel's connections, the client's from the start and the next leg once
     /// made, so that a cut, the watchdog or the tunnel's end closes them all.
-    private func track(_ id: UUID, host: String? = nil, _ connections: NWConnection...) -> Bool {
+    private func track(_ id: UUID, host: String? = nil, toCopy: Bool = false, _ connections: NWConnection...) -> Bool {
         lock.withLock {
             guard listener != nil else { return false }
-            var tunnel = tunnels[id] ?? Tunnel(host: "", connections: [])
+            var tunnel = tunnels[id] ?? Tunnel()
             if let host { tunnel.host = host }
+            if toCopy { tunnel.toCopy = true }
             tunnel.connections += connections
             tunnels[id] = tunnel
             return true
@@ -236,7 +235,8 @@ final class FrontProxy: @unchecked Sendable {
         let user = try await client.receive(exactly: Int(authVersion[1]))
         let passwordLength = try await client.receive(exactly: 1)
         let pass = try await client.receive(exactly: Int(passwordLength[0]))
-        guard authVersion[0] == 1, constantTimeEqual(user, Data(username.utf8)), constantTimeEqual(pass, Data(password.utf8)) else {
+        let expected = credential
+        guard authVersion[0] == 1, constantTimeEqual(user, Data(expected.username.utf8)), constantTimeEqual(pass, Data(expected.password.utf8)) else {
             try await client.send(Data([1, 1]))
             throw KeepWarmNetError.malformed("credential")
         }
@@ -250,7 +250,7 @@ final class FrontProxy: @unchecked Sendable {
 
     private func connectToCopy(_ server: CopyServer, id: UUID) async throws -> NWConnection {
         let connection = NWConnection(to: server.endpoint, using: .tcp)
-        guard track(id, connection) else { throw KeepWarmNetError.closed }
+        guard track(id, toCopy: true, connection) else { throw KeepWarmNetError.closed }
         try await connection.start(on: queue, timeout: 5)
         guard let port = connection.localPort else { throw KeepWarmNetError.closed }
         server.expect(port: port)

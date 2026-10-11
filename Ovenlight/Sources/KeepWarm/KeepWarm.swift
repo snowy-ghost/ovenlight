@@ -105,17 +105,24 @@ final class KeepWarmSession {
         let id = app.dataStoreID
         if let last = Self.asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
         if let copy = CopyStore.shared.copy(for: id, now: now), now.timeIntervalSince(copy.fetched) < KeepWarm.refreshInterval { return }
-        // The connector may take half a minute to make the copy.
-        guard Self.fetches[id] == nil, let session = node.makeSession(timeout: 45, resource: 120) else { return }
-        Self.asked[id] = now
-        let host = app.host
+        guard Self.fetches[id] == nil else { return }
+        let host = app.host, node = node
         Self.fetches[id] = Task.detached {
-            defer { session.invalidateAndCancel() }
-            if (try? await Task.sleep(for: KeepWarm.settle)) != nil {
+            if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await Self.fetchSession(through: node, for: id) {
                 _ = await CopyFetcher.refresh(host: host, storeID: id, session: session)
+                session.invalidateAndCancel()
             }
             await MainActor.run { _ = Self.fetches.removeValue(forKey: id) }
         }
+    }
+
+    /// A session through the node as it is once the page has settled, so a node that iOS
+    /// stopped during a suspension is running again, and the try counts from here.
+    private static func fetchSession(through node: MembershipNode, for id: UUID) -> URLSession? {
+        // The connector may take half a minute to make the copy.
+        guard let session = node.makeSession(timeout: 45, resource: 120) else { return nil }
+        asked[id] = .now
+        return session
     }
 
     /// Ends the fetch under way for a store whose data is going, and waits for it, so that

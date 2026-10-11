@@ -200,6 +200,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var stopped = false
     /// Looks for the computer for a while after a copy opens (see `watchForLive`).
     private var liveWatch: Task<Void, Never>?
+    /// The live page a copy replaced, and the page the copy opened on: going live returns
+    /// to the first unless the person has moved on in the copy.
+    private var pageBeforeCopy: URL?
+    private var copyLanding: URL?
     private var activation: NSObjectProtocol?
 
     init(app: WebApp, node: MembershipNode?) {
@@ -332,7 +336,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard routeIsCurrent(), nodeMayCarry else { return }
         loadError = nil
         guard let webView else { return }
-        if webView.url != nil {
+        if let page = pageBeforeCopy {
+            pageBeforeCopy = nil
+            webView.load(URLRequest(url: page))
+        } else if webView.url != nil {
             webView.reload()
         } else {
             webView.load(URLRequest(url: app.startURL))
@@ -364,10 +371,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
             Self.log.info("\(self.app.host, privacy: .public): showing its copy")
             copyMade = made
+            pageBeforeCopy = webView?.url
+            copyLanding = nil
+            failedLoads = 0
             watchForLive()
         }
         loadError = nil
-        failedLoads = 0
         gate = .ready
         if opening || !hasLoadedOnce { webView?.load(URLRequest(url: app.startURL)) }
         return true
@@ -378,17 +387,20 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         liveWatch?.cancel()
         keepWarm?.close()
         copyMade = nil
+        // Moved on in the copy: the live app picks up there instead.
+        if let copyLanding, webView?.url != copyLanding { pageBeforeCopy = nil }
+        copyLanding = nil
     }
 
-    /// For a while after a copy opens, Ovenlight looks for the computer by itself: a node
-    /// that was only slow to connect, or a computer that has just woken, takes the app live.
+    /// For a minute after a copy opens, and each time it comes back on screen, Ovenlight
+    /// looks for the computer by itself: a node that was only slow to connect or is starting
+    /// again, or a computer that has just woken, takes the app live.
     private func watchForLive() {
         liveWatch?.cancel()
         liveWatch = Task { [weak self] in
             let until = ContinuousClock.now + KeepWarm.liveWatch
-            while ContinuousClock.now < until {
-                guard (try? await Task.sleep(for: .seconds(5))) != nil, let self else { return }
-                if await self.goLiveIfReachable() { return }
+            while await self?.goLiveIfReachable() == false, ContinuousClock.now < until {
+                guard (try? await Task.sleep(for: .seconds(5))) != nil else { return }
             }
         }
     }
@@ -397,7 +409,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// its copy looks for its computer, and a live one brings a new copy when it's due.
     func pageAppeared() {
         if copyMade != nil {
-            Task { [weak self] in _ = await self?.goLiveIfReachable() }
+            watchForLive()
         } else if hasLoadedOnce {
             keepWarm?.refreshIfDue()
         }
@@ -498,7 +510,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         hasLoadedOnce = true
         loadError = nil
         failedLoads = 0
-        if copyMade == nil { keepWarm?.refreshIfDue() }
+        if copyMade == nil {
+            keepWarm?.refreshIfDue()
+        } else if copyLanding == nil {
+            copyLanding = webView.url
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -530,6 +546,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                Self.unreachable.contains(ns.code) || usesNode && Self.retryableThroughNode.contains(ns.code) {
                 alertCantReach()
             }
+            return
+        }
+        // A copy that can't load (its server stopped) has nothing to show: Can't Reach, whose
+        // Try Again looks for the computer, then the copy, again.
+        if copyMade != nil {
+            leaveCopy()
+            loadError = ConnectionCopy.cantReachDetail
             return
         }
         if usesNode && ns.domain == NSURLErrorDomain && Self.retryableThroughNode.contains(ns.code) {
