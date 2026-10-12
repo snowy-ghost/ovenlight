@@ -583,7 +583,7 @@ func TestSharingEndToEnd(t *testing.T) {
 	if out, err := r.sv(false, "", "publish", "--slug", "echo", "--keep-warm", "everyone"); err == nil || !strings.Contains(out, "terminal") {
 		t.Fatalf("guests' copies turned on without a terminal: %v\n%s", err, out)
 	}
-	if out, err := r.sv(true, "", "publish", "--slug", "echo", "--keep-warm", "everyone"); err != nil || !strings.Contains(out, "your guests' keep a copy") {
+	if out, err := r.sv(true, "", "publish", "--slug", "echo", "--keep-warm", "everyone"); err != nil || !strings.Contains(out, "your guests' iPhones keep a copy") {
 		t.Fatalf("publish --keep-warm everyone: %v\n%s", err, out)
 	}
 	var samCopy copyManifest
