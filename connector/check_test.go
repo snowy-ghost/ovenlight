@@ -49,6 +49,22 @@ func pngIcon(t *testing.T, size int) []byte {
 	return b.Bytes()
 }
 
+// A start page marked no-store keeps every iPhone from keeping a copy, and check says so,
+// unless Keep Warm is off for the app.
+func TestCheckWarnsOfANoStoreStartPage(t *testing.T) {
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Write([]byte("<h1>Hi</h1>"))
+	})
+	if c := findCheck(t, appChecks(app, ""), "keep-warm"); c.Status != statusWarn || !strings.Contains(c.Fix, "no-cache") {
+		t.Errorf("check = %+v", c)
+	}
+	app.KeepWarm = keepWarmOff
+	if slices.ContainsFunc(appChecks(app, ""), func(c Check) bool { return c.ID == "keep-warm" }) {
+		t.Error("warned with Keep Warm off")
+	}
+}
+
 // The upstream check asks the app as the phone's requests reach it: with the node's
 // tailnet Host and the proxy's forwarding headers.
 func TestUpstreamCheckSendsTailnetHost(t *testing.T) {

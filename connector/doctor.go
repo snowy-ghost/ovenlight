@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 )
@@ -31,7 +32,8 @@ type Check struct {
 	Actor   string `json:"actor,omitempty"`
 	URL     string `json:"url,omitempty"`
 
-	unanswered string // the request the app didn't answer, for checkApp
+	unanswered   string // the request the app didn't answer, for checkApp
+	startNoStore bool   // the start page answered with no-store, for keepWarmChecks
 }
 
 const (
@@ -208,8 +210,18 @@ func appChecks(app App, host string) []Check {
 		return append(checks, *c)
 	}
 	checks = append(checks, Check{ID: "port-listening", App: app.Slug, Status: statusOK, Message: addr + " accepts connections"})
-	return append(checks, bindCheck(app), upstreamCheck(app, host))
+	up := upstreamCheck(app, host)
+	checks = append(checks, bindCheck(app), up)
+	if up.startNoStore && app.KeepWarm != keepWarmOff {
+		checks = append(checks, Check{ID: "keep-warm", App: app.Slug, Status: statusWarn, Actor: actorAgent,
+			Message: fmt.Sprintf("%s's start page answers with Cache-Control: no-store, so no iPhone keeps a copy of it for when this computer can't be reached", app.Name),
+			Fix:     noCacheFix})
+	}
+	return checks
 }
+
+// noCacheFix is what to send instead of no-store, so Keep Warm can keep an answer.
+const noCacheFix = "Send Cache-Control: no-cache instead of no-store for pages and data that hold no secret: they stay as fresh, and each iPhone's copy keeps them."
 
 // accepts reports whether something accepts a connection on the port at host.
 func accepts(host string, port int) bool {
@@ -338,6 +350,7 @@ func upstreamCheck(app App, host string) Check {
 	status := clip(resp.Status, 80) // the app chose its words
 	if resp.StatusCode >= 200 && resp.StatusCode < 400 {
 		c.Status, c.Message = statusOK, "GET / returned "+status
+		c.startNoStore = copies.NoStore(resp.Header)
 		return c
 	}
 	c.Status, c.Message, c.Actor = statusFail, "GET / returned "+status, actorAgent
@@ -663,6 +676,11 @@ func nodeChecks(app App, reply *controlReply, p *paths) []Check {
 		login.Status, login.Message = statusWarn, "the node is "+st.State+" ("+st.Backend+")"
 	}
 	checks := []Check{login}
+	if len(st.NoStore) > 0 && app.KeepWarm != keepWarmOff {
+		checks = append(checks, Check{ID: "keep-warm-data", App: app.Slug, Status: statusWarn, Actor: actorAgent,
+			Message: fmt.Sprintf("%s answered %s with Cache-Control: no-store, so its copies show those pages without it", app.Name, strings.Join(st.NoStore, ", ")),
+			Fix:     noCacheFix})
+	}
 	if st.KeyExpiry != nil && time.Until(*st.KeyExpiry) < keyExpiryWarning {
 		checks = append(checks, keyExpiryCheck(app.Slug, st.DNSName, *st.KeyExpiry))
 	}

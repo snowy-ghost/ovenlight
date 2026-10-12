@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -27,7 +28,8 @@ type appView struct {
 	State     string `json:"state"`
 	Online    bool   `json:"online"` // the app answers on its local port
 	Shareable bool   `json:"shareable"`
-	Guests    int    `json:"guests"` // people, however many devices each
+	Guests    int    `json:"guests"`   // people, however many devices each
+	KeepWarm  string `json:"keepWarm"` // whose iPhones keep a copy: owner, everyone or off
 }
 
 // adminHandler serves the owner's admin API on :8443 of every app node: JSON, owner
@@ -159,7 +161,8 @@ func (d *daemon) appViews() []appView {
 	d.sh.mu.Unlock()
 	out := []appView{}
 	for _, app := range cfg.Apps {
-		v := appView{Slug: app.Slug, Name: app.Name, State: "not running", Shareable: app.Shareable, Guests: guests[app.Slug]}
+		v := appView{Slug: app.Slug, Name: app.Name, State: "not running", Shareable: app.Shareable, Guests: guests[app.Slug],
+			KeepWarm: cmp.Or(app.KeepWarm, keepWarmOwner)}
 		if n := d.node(app.Slug); n != nil {
 			st := n.status()
 			v.State, v.URL = st.State, st.URL

@@ -57,7 +57,8 @@ func keepWarmLine(name, setting string) string {
 	case keepWarmOff:
 		return fmt.Sprintf("Keep Warm is off for %s: no iPhone keeps a copy of it.", name)
 	case keepWarmEveryone:
-		return fmt.Sprintf("Keep Warm: your iPhone and your guests' keep a copy of %s for when this computer can't be reached.", name)
+		return fmt.Sprintf("Keep Warm: your iPhone and your guests' iPhones keep a copy of %s for when this computer can't be reached. "+
+			"A guest you remove keeps theirs, read-only, until Ovenlight on their iPhone learns of it, 30 days at most.", name)
 	}
 	return fmt.Sprintf("Keep Warm: your iPhone keeps a copy of %s for when this computer can't be reached.", name)
 }
@@ -71,8 +72,17 @@ func keepWarmShareLine(app App) string {
 	case keepWarmEveryone:
 		return fmt.Sprintf("Keep Warm: their iPhone keeps a copy of %s, as they see it, for when this computer can't be reached.", app.Name)
 	}
-	return fmt.Sprintf("Keep Warm: only your iPhone keeps a copy of %s for when this computer can't be reached. To let your guests' keep one too:\n  ovenlight publish --slug %s --keep-warm everyone",
+	return fmt.Sprintf("Keep Warm: only your iPhone keeps a copy of %s for when this computer can't be reached. To let your guests keep one too:\n  ovenlight publish --slug %s --keep-warm everyone",
 		app.Name, app.Slug)
+}
+
+// guestCopiesGoLine says what becomes of guests' copies once the setting no longer
+// covers them.
+const guestCopiesGoLine = "Your guests' iPhones delete their copies when they next reach this computer, or after 30 days."
+
+// removedGuestCopyLine says what becomes of a removed guest's copy.
+func removedGuestCopyLine(name, app string) string {
+	return fmt.Sprintf("%s's iPhone deletes its copy of %s when Ovenlight there learns of it, 30 days at most.", name, app)
 }
 
 // recordForCopy is the proxy's ModifyResponse: it notes a GET the caller's copy should
@@ -80,10 +90,29 @@ func keepWarmShareLine(app App) string {
 func (n *appNode) recordForCopy(resp *http.Response) error {
 	req := resp.Request
 	c, _ := req.Context().Value(callerKey{}).(caller)
-	if n.App().keepsCopiesFor(c.Role) && copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) {
+	if !n.App().keepsCopiesFor(c.Role) {
+		return nil
+	}
+	if copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) {
 		n.copies.Record(req.Context(), c.userID(), req.URL.RequestURI(), req.Header.Get("Accept"))
+	} else if req.Method == http.MethodGet && resp.StatusCode == http.StatusOK && copies.NoStore(resp.Header) {
+		n.sawNoStore(req.URL.Path)
 	}
 	return nil
+}
+
+// maxNoStore is how many paths answered with no-store a node remembers, for check.
+const maxNoStore = 3
+
+// sawNoStore notes a path the app answered with no-store, which copies leave out, most
+// recent first.
+func (n *appNode) sawNoStore(path string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.noStore = slices.Insert(slices.DeleteFunc(n.noStore, func(p string) bool { return p == path }), 0, path)
+	if len(n.noStore) > maxNoStore {
+		n.noStore = n.noStore[:maxNoStore]
+	}
 }
 
 // handleCopy answers GET /__ovenlight/copy with the caller's copy, and

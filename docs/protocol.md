@@ -139,8 +139,9 @@ status (a 2xx or a redirect), the headers a copy keeps
 ([app-contract.md](app-contract.md#keep-warm-copies)), and the body's SHA-256 and size.
 A path the app fails to answer this time (a server error, 408, 429, or no answer) keeps
 its last answer, for 30 days at most. One it now refuses with any other 4xx drops out of
-the copy. A start page the app refuses, or answers with something a copy can't keep,
-leaves this person no copy: 404 `not_found`.
+the copy. A start page this person opened that the app refuses, or answers with something
+a copy can't keep, and still does 10 minutes later, leaves this person no copy: 404
+`not_found`. Until then it keeps its last answer.
 
 | Status | Code | Meaning |
 | --- | --- | --- |
@@ -196,7 +197,7 @@ CORS preflight the API never grants.
 
 | Route | Does |
 | --- | --- |
-| `GET /v1/apps` | this connector's apps: `slug`, `name`, `url`, `state`, `online`, `shareable`, `guests` |
+| `GET /v1/apps` | this connector's apps: `slug`, `name`, `url`, `state`, `online`, `shareable`, `guests`, `keepWarm` (`owner`, `everyone` or `off`) |
 | `POST /v1/invites` | `{"to": "Sam", "app": "<slug>"}` for someone new; for someone already shared with, `{"person": "<ID>", "app": "<slug>"}`, or `{"to": "Sam", "existing": true, "app": "<slug>"}` by name |
 | `DELETE /v1/invites/{id}` | cancel an unused invite |
 | `GET /v1/guests` | `guests` (removed ones too, with `removedAt`), `invites`, `unclaimed`, `lastSync`, `syncError`; `ovenlight guests --json` prints the same |
@@ -285,9 +286,10 @@ when its host is a `ts.net` name:
 
 - It asks for the copy 10 seconds after the app's page loads live, so the page's own
   requests are in it, and again when the live page comes back on screen, unless the copy
-  it has, or its last try, is under 10 minutes old. Each time Ovenlight comes to the
-  front, it does the same for every app it has a copy of whose computer answers, so a
-  copy is as fresh as the last time Ovenlight was open. It fetches the bodies it lacks,
+  it has, or its last try, is under 10 minutes old. Whenever Ovenlight looks at a
+  network's computers (as it starts, and each time it comes to the front), it does the
+  same for every app it has a copy of whose computer answers, unless that copy is on
+  screen, so a copy is as fresh as the last time Ovenlight was open. It fetches the bodies it lacks,
   checks each against its hash, and swaps the new manifest in only once it has them all
   and it holds the app's start page. An entry it can't read costs only that entry. A 404
   `not_found` deletes the copy it had, and any other failure keeps it.

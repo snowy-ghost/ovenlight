@@ -284,6 +284,19 @@ func TestKeepWarmShareLine(t *testing.T) {
 	}
 }
 
+// What the app answers with no-store stays out of copies, and check names it.
+func TestCheckNamesWhatCopiesLeaveOut(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, _ := serveCopyApp(t, d)
+	get(n, ownerID, "/api/me")
+	get(n, ownerID, "/api/recipes")
+	reply := &controlReply{Apps: []NodeStatus{n.status()}}
+	c := findCheck(t, nodeChecks(n.App(), reply, &paths{}), "keep-warm-data")
+	if c.Status != statusWarn || !strings.Contains(c.Message, "/api/me") || strings.Contains(c.Message, "/api/recipes") {
+		t.Errorf("check = %+v", c)
+	}
+}
+
 // Republishing keeps the setting, and turning on guests' copies takes a terminal.
 func TestPublishKeepWarm(t *testing.T) {
 	dir := t.TempDir()

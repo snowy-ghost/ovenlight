@@ -6,7 +6,8 @@
     "state": "serving",
     "online": true,
     "shareable": true,
-    "guests": 1
+    "guests": 1,
+    "keepWarm": "owner"
   },
   {
     "slug": "notes",
@@ -14,6 +15,7 @@
     "state": "needs-login",
     "online": false,
     "shareable": false,
-    "guests": 0
+    "guests": 0,
+    "keepWarm": "owner"
   }
 ]

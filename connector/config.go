@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -245,6 +246,14 @@ func lockConfig(path string, f func() error) error {
 // fromTerminal reports whether a person runs this command: an agent's shell has no
 // terminal on standard input.
 func fromTerminal() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+
+// askYes asks the person at the terminal for the word yes. Anything else, or the end of
+// the input, is a no.
+func askYes(prompt string) bool {
+	fmt.Print(prompt)
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	return strings.EqualFold(strings.TrimSpace(line), "yes")
+}
 
 // Upsert adds the app, or replaces the one with the same slug. It reports whether an
 // existing app was replaced.

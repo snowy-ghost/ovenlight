@@ -332,8 +332,15 @@ func cmdRevoke(args []string) error {
 	if err != nil {
 		return daemonRequired(p, err)
 	}
+	cfg, _ := LoadConfig(p.config)
 	for _, g := range reply.Revoke.Removed {
 		fmt.Printf("Removed %s from %s (device %s). The connector refuses them from now on.\n", g.Name, g.App, orDash(g.DeviceName))
+		if cfg == nil {
+			continue
+		}
+		if app, ok := cfg.Find(g.App); ok && app.keepsCopiesFor(RoleGuest) {
+			fmt.Println(removedGuestCopyLine(g.Name, app.Name))
+		}
 	}
 	for _, inv := range reply.Revoke.Canceled {
 		fmt.Printf("Canceled invite %s for %s to %s%s.\n", inv.ID, inv.To, inv.App, keyFate(inv))

@@ -644,6 +644,16 @@ func cmdPublish(args []string) error {
 		if err != nil {
 			return err
 		}
+		// Becoming shareable is when guests' copies are worth deciding: like an invite, the
+		// owner's call, in a terminal.
+		if !(found && existing.Shareable) && *keepWarm == "" && existing.KeepWarm == "" && fromTerminal() {
+			fmt.Printf("\nKeep Warm: your iPhone keeps a copy of %s for when this computer can't be reached. Your guests' iPhones can keep "+
+				"one too, read-only, of what each of them opened. A guest you remove keeps theirs until Ovenlight on their iPhone "+
+				"learns of it, 30 days at most.\n", app.Name)
+			if askYes("Type yes to let your guests' iPhones keep one: ") {
+				app.KeepWarm, *keepWarm = keepWarmEveryone, keepWarmEveryone
+			}
+		}
 		if !runsTagged(p, app.Slug) {
 			fmt.Printf("\nMaking %s shareable: replacing its node with one tagged %s (same name) and logging it in, which can take up to %s.\n",
 				app.Slug, policy.AppTag(app.Slug), humanDuration(tagWait))
@@ -661,6 +671,9 @@ func cmdPublish(args []string) error {
 		}
 		if *keepWarm != "" {
 			fmt.Println(keepWarmLine(res.App.Name, res.App.KeepWarm))
+			if existing.KeepWarm == keepWarmEveryone && res.App.KeepWarm != keepWarmEveryone {
+				fmt.Println(guestCopiesGoLine)
+			}
 		}
 		printChecks(res.Problems, true)
 		if res.Shareable != "" {
