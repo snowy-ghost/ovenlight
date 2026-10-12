@@ -45,6 +45,7 @@ const (
 	fetchTimeout = 10 * time.Second
 	buildTimeout = 30 * time.Second
 	saveDelay    = 30 * time.Second // recorded paths are saved this long after the first change
+	refusalGrace = 10 * time.Minute // a start page refused this long apart ends the copy, not a moment's refusal
 	maxPath      = 2048             // longer paths, queries included, aren't recorded
 	maxAccept    = 256
 )
@@ -91,9 +92,10 @@ type Fetch func(ctx context.Context, path, accept string) (*http.Response, error
 
 // member is one person's file: who they are, the paths they used and their last copy.
 type member struct {
-	UserID   string    `json:"userId"`
-	Requests []Request `json:"requests"`
-	Manifest *Manifest `json:"manifest,omitempty"`
+	UserID       string    `json:"userId"`
+	Requests     []Request `json:"requests"`
+	Manifest     *Manifest `json:"manifest,omitempty"`
+	RefusedSince time.Time `json:"refusedSince,omitzero"` // since the app first refused the start page, of late
 
 	dirty    bool
 	building chan struct{}      // closed when the build under way ends
@@ -176,6 +178,10 @@ func keptStatus(status int) bool {
 }
 
 func isRedirect(status int) bool { return status >= 300 && status < 400 }
+
+// NoStore reports whether an answer says it must never be stored, which keeps it out of
+// every copy.
+func NoStore(h http.Header) bool { return noStore(h) }
 
 func noStore(h http.Header) bool {
 	for _, v := range h.Values("Cache-Control") {
@@ -304,7 +310,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case m.building == nil:
 			run, stop := context.WithTimeout(context.Background(), buildTimeout)
 			m.building, m.stop, m.failed = make(chan struct{}), stop, nil
-			go s.build(run, m, m.Manifest, wanted(m.Requests, now), host, who, fetch)
+			go s.build(run, m, m.Manifest, m.RefusedSince, wanted(m.Requests, now), host, who, fetch)
 		}
 		wait := m.building
 		s.mu.Unlock()
@@ -322,8 +328,8 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 // from their cache, which never reaches the connector. A path kept from an earlier copy
 // doesn't, so one that keeps failing drops out after requestTTL. A start page the app
 // refuses takes the member's copy with it.
-func (s *Store) build(ctx context.Context, m *member, prev *Manifest, requests []Request, host string, who json.RawMessage, fetch Fetch) {
-	man, answered, dropped, err := s.replay(ctx, m, prev, requests, host, who, fetch)
+func (s *Store) build(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string, who json.RawMessage, fetch Fetch) {
+	man, answered, dropped, refused, err := s.replay(ctx, m, prev, refusedSince, requests, host, who, fetch)
 	s.mu.Lock()
 	m.stop()
 	close(m.building)
@@ -334,6 +340,14 @@ func (s *Store) build(ctx context.Context, m *member, prev *Manifest, requests [
 		return
 	}
 	now := s.Now()
+	switch {
+	case refused && m.RefusedSince.IsZero():
+		m.RefusedSince = now
+		s.changedLocked(m)
+	case slices.Contains(answered, "/") && !m.RefusedSince.IsZero():
+		m.RefusedSince = time.Time{}
+		s.changedLocked(m)
+	}
 	switch {
 	case errors.Is(err, ErrNoCopy):
 		m.Manifest = nil
@@ -413,11 +427,14 @@ type result struct {
 
 // replay asks the app for every path, a few at a time, within maxCopy. A path that failed
 // this time keeps its last answer, when the copy had one from the last requestTTL. A path
-// that's gone doesn't, since the member may no longer be allowed it, and a start page
-// that's gone is ErrNoCopy. A build with nothing new and something failed is
-// ErrUnavailable, so the member's last copy stays. It also returns the paths the app
-// answered, and the ones no longer worth asking.
-func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests []Request, host string, whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, err error) {
+// that's gone doesn't, since the member may no longer be allowed it. The start page, once
+// the member has opened it, is ErrNoCopy when it's gone and was already refusedSince
+// refusalGrace ago, and otherwise keeps its last answer as if it had failed, which it
+// reports as refused. A build with nothing new and something failed is ErrUnavailable,
+// so the member's last copy stays. It also returns the paths the app answered, and the
+// ones no longer worth asking.
+func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string,
+	whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
 	b := &budget{left: maxCopy}
 	last := map[string]Entry{}
 	if prev != nil {
@@ -441,10 +458,16 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests 
 	start := slices.IndexFunc(requests, func(r Request) bool { return r.Path == "/" })
 	if start >= 0 {
 		results[start] = s.fetchOne(ctx, m, requests[start], host, fetch, b)
-		switch results[start].outcome {
-		case gone:
-			return nil, nil, nil, ErrNoCopy
-		case failed:
+		switch {
+		case results[start].outcome == gone && requests[start].Seen.IsZero():
+			// Never opened: this member's start page is elsewhere, and / goes like any path.
+		case results[start].outcome == gone && !refusedSince.IsZero() && s.Now().Sub(refusedSince) >= refusalGrace:
+			return nil, nil, nil, true, ErrNoCopy
+		case results[start].outcome == gone:
+			// Refused only now, perhaps for a moment, as while a build tool empties its folder.
+			refused = true
+			results[start] = result{outcome: failed, entry: keepLast(start)}
+		case results[start].outcome == failed:
 			results[start].entry = keepLast(start)
 		}
 	}
@@ -487,10 +510,10 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, requests 
 		}
 	}
 	if len(answered) == 0 && missed {
-		return nil, nil, nil, ErrUnavailable
+		return nil, nil, nil, refused, ErrUnavailable
 	}
 	slices.SortFunc(man.Entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
-	return man, answered, dropped, nil
+	return man, answered, dropped, refused, nil
 }
 
 func (s *Store) fetchOne(ctx context.Context, m *member, r Request, host string, fetch Fetch, b *budget) result {

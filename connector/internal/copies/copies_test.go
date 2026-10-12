@@ -316,8 +316,10 @@ func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 	}
 }
 
-// An app that refuses this person its start page has no copy for them: the last one goes
-// with its bodies, and their iPhone, told so, deletes its own.
+// An app that refuses this person its start page, and still does a while later, has no
+// copy for them: the last one goes with its bodies, and their iPhone, told so, deletes its
+// own. A refusal that doesn't last, as while a build tool empties its folder, costs
+// nothing.
 func TestARefusedStartPageIsNoCopy(t *testing.T) {
 	s, c := storeIn(t)
 	var refused atomic.Bool
@@ -328,19 +330,50 @@ func TestARefusedStartPageIsNoCopy(t *testing.T) {
 		}
 		w.Write([]byte("page " + r.URL.Path))
 	})
-	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	first, err := build()
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.add(Fresh)
-	refused.Store(true)
-	if man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); !errors.Is(err, ErrNoCopy) {
-		t.Fatalf("man = %+v, err = %v", man, err)
+	for _, step := range []struct {
+		after   time.Duration
+		refused bool
+		noCopy  bool
+	}{
+		{Fresh, true, false},                // a moment's refusal: the app gives nothing new, so the last copy stays
+		{Fresh, false, false},               // answering again forgets it
+		{Fresh, true, false},                // so this one starts over
+		{refusalGrace - Fresh, true, false}, // still within the grace
+		{Fresh, true, true},                 // refused all that while: no copy
+	} {
+		c.add(step.after)
+		refused.Store(step.refused)
+		man, err := build()
+		if got := errors.Is(err, ErrNoCopy); got != step.noCopy {
+			t.Fatalf("%+v: man = %+v, err = %v", step, man, err)
+		}
 	}
 	if _, ok := s.Body("sam", first.Entries[0].Body); ok {
 		t.Error("the last copy's page is still served")
 	}
 	removedSoon(t, filepath.Join(s.dir, "bodies", first.Entries[0].Body))
+}
+
+// A member who never opened / starts somewhere else, and / refused costs them nothing.
+func TestAStartPageElsewhere(t *testing.T) {
+	s, _ := storeIn(t)
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	s.Record(t.Context(), "sam", "/ui", "text/html")
+	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(man, "/ui") == nil || entry(man, "/") != nil {
+		t.Errorf("man = %+v, err = %v", man, err)
+	}
 }
 
 // removedSoon waits for a file the build deletes after its caller has the copy.

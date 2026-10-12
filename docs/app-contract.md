@@ -176,9 +176,10 @@ What a copy keeps:
 - **Answers to GET requests:** any 2xx but 206, and redirects that stay on the app's own
   address. A path the app fails to answer (a server error, 408, 429 or no answer) keeps
   its last answer, for 30 days at most. A path it now refuses with any other 4xx drops
-  out, except the start page (`/`): when the app refuses it, or answers it with
-  something a copy can't keep, the person has no copy, and their iPhone deletes the one
-  it has.
+  out. The start page (`/`), once the person has opened it, is the exception: when the
+  app refuses it, or answers it with something a copy can't keep, and still does 10
+  minutes later, the person has no copy, and their iPhone deletes the one it has. Until
+  then it keeps its last answer.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
   whose query has a parameter that may hold a secret (`code`, `state`, `token`, `key` and
