@@ -1,0 +1,52 @@
+import SwiftUI
+
+/// What the chrome says while a page shows its app's Keep Warm copy: when the copy was
+/// made, or that Ovenlight is looking for the computer, or that a change wasn't saved. The
+/// capsule says it in full, and its handle in short, so the copy shows as one whether the
+/// capsule is out or tucked away, and nothing covers the app's own controls.
+struct CopyLabel: Equatable {
+    var text: String
+    var tag: String
+
+    init(made: Date, owner: String?, looking: Bool, notSaved: Bool, now: Date = .now) {
+        switch true {
+        case looking: (text, tag) = (ConnectionCopy.lookingFor(owner: owner), ConnectionCopy.lookingTag)
+        case notSaved: (text, tag) = (ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
+        default: (text, tag) = (ConnectionCopy.copyFrom(made, now: now), ConnectionCopy.copyTag(made, now: now))
+        }
+    }
+}
+
+/// The capsule's part for a copy. Tapping it says what the copy is and offers Try Again.
+struct CopyLabelButton: View {
+    let label: CopyLabel
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(label.text, systemImage: "clock.arrow.circlepath")
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .padding(.leading, 10)
+                .padding(.trailing, 14)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .layoutPriority(1)
+        .accessibilityHint("Explains the copy, and tries the computer again.")
+    }
+}
+
+/// The handle's tag for a copy, in the strip the handle already takes.
+struct CopyTag: View {
+    let tag: String
+
+    var body: some View {
+        Label(tag, systemImage: "clock.arrow.circlepath")
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .ovenlightGlass(in: Capsule())
+    }
+}

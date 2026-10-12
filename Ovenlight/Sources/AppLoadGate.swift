@@ -65,6 +65,8 @@ enum ConnectionCopy {
     static func connecting(to app: String) -> String { "Connecting to \(app)…" }
     static func cantReach(_ app: String) -> String { "Can't Reach \(app)" }
     static let cantReachDetail = "Its computer may be asleep or offline. Try again in a moment."
+    /// In place of `cantReachDetail` while this iPhone has no network at all.
+    static let offlineDetail = "This iPhone is offline. Try again once it's connected."
     static func signIn(toOpen app: String) -> String { "Sign In to Open \(app)" }
 
     // Apps someone shared, and joining them. Guests see all of these.

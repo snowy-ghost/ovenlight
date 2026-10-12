@@ -13,11 +13,15 @@ struct AppChromeActions {
     var share: (() -> Void)?
     /// Apps served by an Ovenlight connector: a note and a screenshot to whoever runs it.
     var sendFeedback: (() -> Void)?
+    /// Why Send Feedback can't be sent now, shown in its place, as over a copy.
+    var sendFeedbackUnavailable: String? = nil
     /// Every app: an email to the team behind Ovenlight.
     var reportProblem: () -> Void
     /// Apps someone shared: leave all of that person's apps.
     var leave: (owner: String, action: () -> Void)?
     var lock: () -> Void
+    /// While a copy shows: what it is, and Try Again.
+    var aboutCopy: () -> Void = {}
 }
 
 /// The open app's only native chrome: a small glass capsule at the top with the way home
@@ -31,6 +35,8 @@ struct AppChrome: View {
     let webView: WKWebView
     let isLoaded: Bool
     let actions: AppChromeActions
+    /// What the chrome says of a copy on screen, if one is.
+    var copy: CopyLabel?
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -55,7 +61,7 @@ struct AppChrome: View {
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) {
             if !isShown && !voiceOver {
-                ChromeHandle { reveal() }
+                ChromeHandle(copyTag: copy?.tag) { reveal() }
                     .transition(.opacity)
             }
         }
@@ -103,11 +109,15 @@ struct AppChrome: View {
                     if let share = actions.share {
                         Button(action: share) { Label("Share…", systemImage: "square.and.arrow.up") }
                     }
+                    let feedback = app.sharedBy.map { "Send Feedback to \($0)" } ?? "Send Feedback"
                     if let sendFeedback = actions.sendFeedback {
                         // A guest's feedback goes to the owner; Report a Problem goes to Ovenlight.
-                        Button(action: sendFeedback) {
-                            Label(app.sharedBy.map { "Send Feedback to \($0)" } ?? "Send Feedback", systemImage: "exclamationmark.bubble")
+                        Button(action: sendFeedback) { Label(feedback, systemImage: "exclamationmark.bubble") }
+                    } else if let why = actions.sendFeedbackUnavailable {
+                        Button {} label: {
+                            Label { Text(feedback); Text(why) } icon: { Image(systemName: "exclamationmark.bubble") }
                         }
+                        .disabled(true)
                     }
                     Button(action: actions.reportProblem) { Label(ConnectionCopy.reportProblem, systemImage: "flag") }
                     if let leave = actions.leave {
@@ -120,23 +130,25 @@ struct AppChrome: View {
                     Button(action: actions.lock) { Label("Lock Ovenlight", systemImage: "lock") }
                 }
             } label: {
-                HStack(spacing: 7) {
-                    AppIconView(app: app, image: icon, size: 22)
-                    Text(app.name)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.secondary)
+                if copy == nil {
+                    menuLabel(name: .truncating)
+                } else {
+                    // Beside a copy's label, a name too long for the capsule gives way to the
+                    // icon alone rather than shrinking to a letter or two.
+                    ViewThatFits(in: .horizontal) {
+                        menuLabel(name: .whole)
+                        menuLabel(name: .none)
+                    }
                 }
-                .padding(.leading, 10)
-                .padding(.trailing, 14)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
             }
             .accessibilityLabel("\(app.name) options")
             // The name alone: the viewer would draw the app's icon as a flat silhouette.
             .accessibilityShowsLargeContentViewer { Text(app.name) }
+
+            if let copy {
+                Divider().frame(height: 18)
+                CopyLabelButton(label: copy, action: actions.aboutCopy)
+            }
         }
         .foregroundStyle(.primary)
         .ovenlightGlass(in: Capsule(), interactive: true)
@@ -146,6 +158,27 @@ struct AppChrome: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .popoverTip(tip, arrowEdge: .top)
         .frame(maxWidth: 320)
+    }
+
+    private enum MenuName { case truncating, whole, none }
+
+    private func menuLabel(name: MenuName) -> some View {
+        HStack(spacing: 7) {
+            AppIconView(app: app, image: icon, size: 22)
+            if name != .none {
+                Text(app.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: name == .whole, vertical: false)
+            }
+            Image(systemName: "chevron.down")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 14)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     private func reveal(haptic: Bool = true) {
@@ -180,20 +213,28 @@ struct ChromeTip: Tip {
 /// What stays of the chrome while it's tucked away: a small handle at the top center, just
 /// below the top safe area, since the status bar takes the taps inside that area (to
 /// scroll the page to the top). It works on any page, however the page scrolls. A phone on
-/// its side has no top safe area, so there the handle sits on the page's top edge.
+/// its side has no top safe area, so there the handle sits on the page's top edge. Over a
+/// copy, the handle is the copy's tag.
 private struct ChromeHandle: View {
+    let copyTag: String?
     let reveal: () -> Void
 
     var body: some View {
         Button(action: reveal) {
-            Capsule()
-                .fill(Color.primary.opacity(0.3))
-                .frame(width: 36, height: 5)
-                .frame(width: 120, height: 20)
-                .contentShape(Rectangle())
+            Group {
+                if let copyTag {
+                    CopyTag(tag: copyTag)
+                } else {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.3))
+                        .frame(width: 36, height: 5)
+                }
+            }
+            .frame(minWidth: 120, minHeight: 20)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Show App Menu")
+        .accessibilityLabel(copyTag.map { "\($0). Show App Menu" } ?? "Show App Menu")
     }
 }
 

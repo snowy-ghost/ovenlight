@@ -16,8 +16,12 @@ struct AdminApp: Decodable, Equatable, Identifiable {
     var online: Bool
     var shareable: Bool
     var guests: Int
+    /// Whose iPhones keep a Keep Warm copy: owner, everyone or off. Nil from a connector
+    /// that predates Keep Warm.
+    var keepWarm: String? = nil
 
     var id: String { slug }
+    var guestsKeepCopies: Bool { keepWarm == "everyone" }
     var host: String? { url.flatMap { URL(string: $0)?.host }.map(Discovery.normalizedHost) }
 }
 
@@ -30,9 +34,10 @@ extension AdminApp {
         online = (try? c.decodeIfPresent(Bool.self, forKey: .online)) ?? false
         shareable = (try? c.decodeIfPresent(Bool.self, forKey: .shareable)) ?? false
         guests = (try? c.decodeIfPresent(Int.self, forKey: .guests)) ?? 0
+        keepWarm = try? c.decodeIfPresent(String.self, forKey: .keepWarm)
     }
 
-    private enum CodingKeys: String, CodingKey { case slug, name, url, online, shareable, guests }
+    private enum CodingKeys: String, CodingKey { case slug, name, url, online, shareable, guests, keepWarm }
 }
 
 struct AdminInvite: Decodable, Equatable, Identifiable {

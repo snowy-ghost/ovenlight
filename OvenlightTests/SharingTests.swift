@@ -476,6 +476,7 @@ final class AdminAPITests: XCTestCase {
                 let apps = try AdminAPI.decoder.decode(EachDecoded<AdminApp>.self, from: data).elements
                 XCTAssertEqual(apps.count, try count(data))
                 XCTAssertEqual(apps.map(\.host), ["coach.tail1.ts.net", nil])
+                XCTAssertEqual(apps.map(\.keepWarm), ["owner", "owner"])
             case "guests":
                 let list = try AdminAPI.decoder.decode(AdminGuestList.self, from: data)
                 XCTAssertEqual(list.guests.count, try count(data, "guests"))

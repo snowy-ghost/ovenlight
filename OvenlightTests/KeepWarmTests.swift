@@ -274,6 +274,14 @@ final class CopyResponderTests: XCTestCase {
         let socket = r.reply(to: request("/ws", ["upgrade": "websocket"]))
         XCTAssertEqual(socket.status, 503)
         XCTAssertEqual(socket.header("Ovenlight-Error"), "unavailable")
+        // A script reads why, and a plain form gets a page that says so, both naming whose
+        // computer the copy waits for.
+        let fetched = r.reply(to: request("/api/recipes", ["accept": "application/json"], method: "POST"))
+        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("until Riley's computer is back"))
+        let form = r.reply(to: request("/recipes", ["sec-fetch-dest": "document", "accept": "text/html"], method: "POST"))
+        XCTAssertEqual(form.status, 503)
+        XCTAssertEqual(form.header("Content-Type"), "text/html; charset=utf-8")
+        XCTAssertTrue(String(decoding: form.body, as: UTF8.self).contains("Changes Are Off"))
     }
 
     func testWhoamiSaysItIsACopy() throws {
@@ -290,6 +298,7 @@ final class CopyResponderTests: XCTestCase {
         XCTAssertEqual(page.status, 404)
         XCTAssertEqual(page.header("Content-Type"), "text/html; charset=utf-8")
         XCTAssertTrue(String(decoding: page.body, as: UTF8.self).contains("Not in the Copy"))
+        XCTAssertTrue(String(decoding: page.body, as: UTF8.self).contains("once Riley's computer is back"))
         let api = r.reply(to: request("/api/recipes?sort=old", ["accept": "application/json"]))
         XCTAssertEqual(api.status, 404)
         XCTAssertEqual(api.header("Ovenlight-Error"), "not_in_copy")
@@ -386,6 +395,14 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertFalse(ConnectionCopy.copyFrom(now.addingTimeInterval(-3 * 86_400), now: now).contains(":"), "an older copy gives its day")
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now).hasPrefix("Riley's computer can't be reached"))
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now).hasPrefix("Your computer"))
+        XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now, offline: true)
+            .hasPrefix("This iPhone is offline"), "an offline iPhone doesn't blame the computer")
+        // The chrome says it in full, and its handle in short.
+        let copy = CopyLabel(made: now, owner: "Riley", looking: false, notSaved: false, now: now)
+        XCTAssertEqual(copy.text, ConnectionCopy.copyFrom(now, now: now))
+        XCTAssertTrue(copy.tag.hasPrefix("Copy "))
+        XCTAssertEqual(CopyLabel(made: now, owner: "Riley", looking: true, notSaved: false, now: now).text, "Looking for Riley's computer…")
+        XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: false, notSaved: true, now: now).tag, ConnectionCopy.notSavedTag)
     }
 }
 

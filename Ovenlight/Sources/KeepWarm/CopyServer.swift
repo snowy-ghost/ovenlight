@@ -66,13 +66,21 @@ struct CopyResponder {
     /// The `Ovenlight-Copy` header on every answer: when the copy was made.
     var made: String { ISO8601DateFormatter().string(from: copy.manifest.made) }
 
+    /// Whose computer the copy waits for, as the person reading it says it.
+    var computer: String {
+        if copy.whoami["role"] as? String == "owner" { return "your computer" }
+        return ConnectionCopy.computer(of: (copy.whoami["owner"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? appName)
+    }
+
     func reply(to head: HTTPHead) -> HTTPReply {
         let host = Discovery.normalizedHost(head.headers["host"].map { $0.hasSuffix(":443") ? String($0.dropLast(4)) : $0 } ?? "")
         guard host == self.host else {
             return text(421, code: "bad_request", "Use this app's address.")
         }
+        let navigation = head.headers["sec-fetch-dest"] == "document" || head.headers["accept"]?.contains("text/html") == true
         guard head.method == "GET" || head.method == "HEAD" else {
-            return json(503, code: "read_only", "This is a copy of \(appName), so changes are off until its computer is back.")
+            return navigation ? changesAreOffPage()
+                : json(503, code: "read_only", "This is a copy of \(appName), so changes are off until \(computer) is back.")
         }
         if head.headers["upgrade"] != nil {
             return json(503, code: "unavailable", "\(appName)'s computer can't be reached, and a copy can't keep a connection open.")
@@ -91,7 +99,6 @@ struct CopyResponder {
         if head.target.hasPrefix("/__ovenlight/") {
             return json(404, code: "not_found", "404 page not found")
         }
-        let navigation = head.headers["sec-fetch-dest"] == "document" || head.headers["accept"]?.contains("text/html") == true
         return navigation ? notInCopyPage() : json(404, code: "not_in_copy", "This isn't in the copy of \(appName).")
     }
 
@@ -111,18 +118,32 @@ struct CopyResponder {
     }
 
     private func notInCopyPage() -> HTTPReply {
-        let name = appName.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        page(404, code: "not_in_copy", title: "Not in the Copy",
+             text: "This page of \(appName) isn't in the copy on this iPhone. It opens once \(computer) is back.",
+             link: #"<a href="/">Go to the Start Page</a>"#)
+    }
+
+    /// A change sent by a navigation, as a plain form does: a page, not the JSON a script gets.
+    private func changesAreOffPage() -> HTTPReply {
+        page(503, code: "read_only", title: "Changes Are Off",
+             text: "This is a copy of \(appName), so it can't save changes. They work again once \(computer) is back.",
+             link: ##"<a href="#" onclick="history.back(); return false">Go Back</a>"##)
+    }
+
+    /// A short page in the copy's own words, for a navigation it can't serve.
+    private func page(_ status: Int, code: String, title: String, text: String, link: String) -> HTTPReply {
+        let text = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
         let page = """
         <!doctype html>
         <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="color-scheme" content="light dark"><title>Not in the Copy</title>
+        <meta name="color-scheme" content="light dark"><title>\(title)</title>
         <style>body{font:17px -apple-system,system-ui;margin:0;min-height:100vh;display:grid;place-items:center;text-align:center;padding:0 24px}
         h1{font-size:22px;margin:0 0 8px}p{margin:0 0 20px;color:GrayText}a{color:LinkText}</style></head>
-        <body><main><h1>Not in the Copy</h1><p>This page of \(name) isn't in the copy on this iPhone. It opens once \(name)'s computer is back.</p>
-        <a href="/">Go to the Start Page</a></main></body></html>
+        <body><main><h1>\(title)</h1><p>\(text)</p>
+        \(link)</main></body></html>
         """
-        return HTTPReply(status: 404, headers: common(type: "text/html; charset=utf-8", code: "not_in_copy"), body: Data(page.utf8))
+        return HTTPReply(status: status, headers: common(type: "text/html; charset=utf-8", code: code), body: Data(page.utf8))
     }
 }
 
@@ -135,6 +156,8 @@ final class CopyServer: @unchecked Sendable {
     /// The certificate it presents, which the app's web view accepts while showing the copy.
     let certificate: Data
     let responder: CopyResponder
+    /// Runs for each change the copy turns down, so the page's label can say so.
+    private let refused: @Sendable () -> Void
 
     private let queue = DispatchQueue(label: "com.snowyghost.ovenlight.copy-server")
     private let lock = NSLock()
@@ -155,10 +178,11 @@ final class CopyServer: @unchecked Sendable {
     static let idle: TimeInterval = 30
     static let maxRequestBody = 1 << 20
 
-    private init(responder: CopyResponder, identity: SecIdentity, certificate: Data) throws {
+    private init(responder: CopyResponder, identity: SecIdentity, certificate: Data, refused: @escaping @Sendable () -> Void) throws {
         self.host = responder.host
         self.responder = responder
         self.certificate = certificate
+        self.refused = refused
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
         guard let secIdentity = sec_identity_create(identity) else { throw CopyCertificate.Failure.identity }
@@ -170,10 +194,11 @@ final class CopyServer: @unchecked Sendable {
     }
 
     /// Starts serving `copy` for `host`, with a new certificate.
-    static func start(host: String, appName: String, copy: CopyStore.Copy) async throws -> CopyServer {
+    static func start(host: String, appName: String, copy: CopyStore.Copy, refused: @escaping @Sendable () -> Void = {}) async throws -> CopyServer {
         let host = Discovery.normalizedHost(host)
         let (identity, certificate) = try CopyCertificate.identity(for: host)
-        let server = try CopyServer(responder: CopyResponder(host: host, appName: appName, copy: copy), identity: identity, certificate: certificate)
+        let server = try CopyServer(responder: CopyResponder(host: host, appName: appName, copy: copy), identity: identity,
+                                    certificate: certificate, refused: refused)
         try await server.listen()
         return server
     }
@@ -294,6 +319,7 @@ final class CopyServer: @unchecked Sendable {
                     mustClose = true
                 }
                 let reply = responder.reply(to: head)
+                if reply.header("Ovenlight-Error") == "read_only" { refused() }
                 try await connection.send(reply.encoded(head: head.method == "HEAD"))
                 if mustClose { return }
             }

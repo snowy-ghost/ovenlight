@@ -297,7 +297,9 @@ clear.
 top center, just below the status bar, with the way home and the app's menu (Reload and
 Send Feedback among them). It shows while the app opens, then tucks up under the status
 bar, leaving a small handle just below it. Scrolling up, pulling down at the top, or
-tapping the handle brings it back. So:
+tapping the handle brings it back. While Ovenlight shows a copy of the app
+([below](#when-the-computer-is-away)), the pill also says when the copy was made, and the
+handle becomes a small tag that says so, in the same strip. So:
 
 - Put no controls in the strip at the top center just below the status bar, where the
   handle lives (120 by 20 points), and none needed the moment the app opens anywhere
@@ -387,8 +389,8 @@ finds its storage as the person left it
   a copy keeps one answer for each path and query.
 - Let the page notice it's a copy: writes get 503 with `Ovenlight-Error: read_only`,
   every answer carries `Ovenlight-Copy` with when the copy was made, and
-  `/__ovenlight/whoami` adds a `copy` field. Ovenlight already shows when the copy was
-  made over the page, so turn editing off rather than show an error.
+  `/__ovenlight/whoami` adds a `copy` field. Ovenlight already says when the copy was
+  made, in its pill at the top, so turn editing off rather than show an error.
 - The connector's requests for a copy carry `Ovenlight-Copy: 1`, so leave them out of
   anything that counts visits.
 

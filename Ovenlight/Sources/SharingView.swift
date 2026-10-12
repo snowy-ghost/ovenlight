@@ -168,7 +168,14 @@ struct SharingAppView: View {
                     }
                 } footer: {
                     if app.shareable {
-                        Text("Each invite is a link that works once, on one iPhone, for 24 hours. Guests reach only this app.")
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Each invite is a link that works once, on one iPhone, for 24 hours. Guests reach only this app.")
+                            if app.guestsKeepCopies {
+                                Text("Guests' iPhones keep a read-only copy of \(app.name), with what each of them opened, for when your computer is asleep.")
+                            } else if app.keepWarm != nil {
+                                Text("Guests' iPhones don't keep a copy of \(app.name) for when your computer is asleep. To let them, run this on its computer: ovenlight publish --slug \(app.slug) --keep-warm everyone")
+                            }
+                        }
                     } else {
                         Text("To share it, run this on its computer: ovenlight publish --slug \(app.slug) --shareable")
                     }
@@ -246,8 +253,17 @@ struct SharingAppView: View {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { Task { await remove(person) } }
         } message: { person in
-            Text("\(person.name) can't open \(app?.name ?? "the app") anymore, on any device. Each of their devices is also removed from your Tailscale network unless it has another of your apps.")
+            Text(removal(of: person))
         }
+    }
+
+    /// What removing someone does, which with guests' copies on includes a copy kept on an
+    /// iPhone that's offline.
+    private func removal(of person: GuestPerson) -> String {
+        let name = app?.name ?? "the app"
+        let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
+        guard app?.guestsKeepCopies == true else { return "\(person.name) can't open \(name) anymore, on any device. \(devices)" }
+        return "\(person.name) can't open \(name) anymore. An iPhone of theirs that's offline keeps its read-only copy until it next connects, 30 days at most. \(devices)"
     }
 
     private func remove(_ person: GuestPerson) async {

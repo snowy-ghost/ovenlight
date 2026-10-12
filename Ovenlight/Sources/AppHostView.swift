@@ -46,6 +46,9 @@ private struct AppPage: View {
     @State private var mail: MailDraft?
     @State private var leaving: Membership?
     @State private var aboutCopy = false
+    /// For a moment after the copy turns a change down, its label says so.
+    @State private var notSaved = false
+    @ObservedObject private var network = NetworkPath.shared
 
     init(app: WebApp, onClose: @escaping () -> Void, webView: WKWebView, coordinator: WebCoordinator) {
         self.app = app
@@ -80,7 +83,8 @@ private struct AppPage: View {
                     }
                     .zIndex(1)
                 } else if coordinator.gate == .unreachable {
-                    LoadErrorView(title: ConnectionCopy.cantReach(app.name), message: ConnectionCopy.cantReachDetail,
+                    LoadErrorView(title: ConnectionCopy.cantReach(app.name),
+                                  message: network.isOffline ? ConnectionCopy.offlineDetail : ConnectionCopy.cantReachDetail,
                                   retry: { coordinator.reload() }, close: onClose)
                         .transition(.opacity)
                         .zIndex(1)
@@ -96,18 +100,6 @@ private struct AppPage: View {
                     .transition(.opacity)
                     .zIndex(1)
             }
-            if let made = coordinator.copyMade, coordinator.hasLoadedOnce {
-                CopyBadge(made: made) { aboutCopy = true }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .transition(.opacity)
-                    .zIndex(1)
-                    .alert(ConnectionCopy.copyTitle, isPresented: $aboutCopy) {
-                        Button("Try Again") { coordinator.reload() }
-                        Button("OK", role: .cancel) {}
-                    } message: {
-                        Text(ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: made))
-                    }
-            }
             AppChrome(
                 app: app,
                 icon: icon,
@@ -118,13 +110,40 @@ private struct AppPage: View {
                     reload: { coordinator.reload() },
                     openInSafari: coordinator.usesNode ? nil : { coordinator.openExternally(webView.url ?? app.startURL) },
                     share: shareAction,
-                    sendFeedback: app.hasConnector && coordinator.hasLoadedOnce ? { Task { await captureFeedback() } } : nil,
+                    sendFeedback: app.hasConnector && coordinator.hasLoadedOnce && coordinator.copyMade == nil
+                        ? { Task { await captureFeedback() } } : nil,
+                    // A copy can't reach the computer that would take the note.
+                    sendFeedbackUnavailable: app.hasConnector && coordinator.copyMade != nil
+                        ? ConnectionCopy.feedbackWhenBack(owner: app.sharedBy) : nil,
                     reportProblem: { mail = .problemReport(for: app) },
                     leave: leaveAction,
-                    lock: { lock.lock() }
-                )
+                    lock: { lock.lock() },
+                    aboutCopy: { aboutCopy = true }
+                ),
+                copy: copyLabel
             )
             .zIndex(2)
+            .alert(ConnectionCopy.copyTitle, isPresented: $aboutCopy, presenting: coordinator.copyMade) { _ in
+                Button("Try Again") { coordinator.reload() }
+                Button("OK", role: .cancel) {}
+            } message: { made in
+                Text(ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: made, offline: network.isOffline))
+            }
+        }
+        .sensoryFeedback(.warning, trigger: coordinator.refusedWrites)
+        .task(id: coordinator.refusedWrites) {
+            guard coordinator.refusedWrites > 0 else { return }
+            notSaved = true
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { notSaved = false }
+        }
+        // VoiceOver hears the switch, as a reader sees the label.
+        .onChange(of: coordinator.copyMade) { old, new in
+            if let new, old == nil {
+                AccessibilityNotification.Announcement(ConnectionCopy.showingCopy(new)).post()
+            } else if new == nil, old != nil {
+                AccessibilityNotification.Announcement(ConnectionCopy.liveAgain(app.name)).post()
+            }
         }
         .animation(.easeOut(duration: 0.25), value: coordinator.hasLoadedOnce)
         .animation(.easeOut(duration: 0.25), value: coordinator.loadError)
@@ -159,6 +178,12 @@ private struct AppPage: View {
     }
 
     /// Share, for the owner's own apps the connector says are shareable.
+    /// What the chrome says of the copy on screen, if one is.
+    private var copyLabel: CopyLabel? {
+        guard let made = coordinator.copyMade, coordinator.hasLoadedOnce else { return nil }
+        return CopyLabel(made: made, owner: app.sharedBy, looking: coordinator.lookingForLive, notSaved: notSaved)
+    }
+
     private var shareAction: (() -> Void)? {
         guard let info = sharing.info(for: app), info.app.shareable else { return nil }
         return { sheet = .invite(info.machine, info.app) }

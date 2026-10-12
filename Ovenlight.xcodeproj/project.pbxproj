@@ -38,8 +38,8 @@
 		9CF1FD9B873DEB4AC3B1F674 /* OvenlightTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5DB557362572DEB4DCE4C54 /* OvenlightTests.swift */; };
 		A1EB749823834CB3B7AFDF0A /* JoinViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A8A8A6A1207B1BB7E6EA7B3 /* JoinViews.swift */; };
 		A558B2382D8C97DCAAA12520 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0EC8FC82953D2DED0255C82F /* Assets.xcassets */; };
+		AA337A7346DE4F18987B4557 /* CopyLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20259884FACFC6923CAA8D24 /* CopyLabel.swift */; };
 		ADA817FA1E749291866DBAF6 /* Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6E06B8F26C9FD9FCCB51519 /* Support.swift */; };
-		B434980A7448DD8CDE80B799 /* CopyBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF4E8BB01369349C0F28AC93 /* CopyBadge.swift */; };
 		B63D1C0CDB0446329F1B593F /* AppLoadGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 963067FAE28F9BF6529BFC25 /* AppLoadGate.swift */; };
 		C495B79ABA410E7B889A8E0C /* OvenlightApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5A517BD84018B2828BC72D4 /* OvenlightApp.swift */; };
 		C8A9A462FF0F85509985374C /* CopyCertificate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29D40E4A1B50AA64AA5C32CF /* CopyCertificate.swift */; };
@@ -80,6 +80,7 @@
 		0630702A6BF3B684036B15C7 /* AppHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppHostView.swift; sourceTree = "<group>"; };
 		0EC8FC82953D2DED0255C82F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		15ED7BC60E9BCC2FD1E6A60C /* WebViewPool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebViewPool.swift; sourceTree = "<group>"; };
+		20259884FACFC6923CAA8D24 /* CopyLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyLabel.swift; sourceTree = "<group>"; };
 		25A4A76D4DAFC3DCBB3AFC6E /* InviteLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InviteLink.swift; sourceTree = "<group>"; };
 		25CC6DD33E19561CA854D831 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		29D40E4A1B50AA64AA5C32CF /* CopyCertificate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyCertificate.swift; sourceTree = "<group>"; };
@@ -110,7 +111,6 @@
 		C5DB557362572DEB4DCE4C54 /* OvenlightTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvenlightTests.swift; sourceTree = "<group>"; };
 		C9D9B92F98F696FF2AFC664F /* SharingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingView.swift; sourceTree = "<group>"; };
 		CCD003021F3B905D5E0E8FA2 /* TailscaleKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = TailscaleKit.xcframework; path = Frameworks/TailscaleKit.xcframework; sourceTree = "<group>"; };
-		CF4E8BB01369349C0F28AC93 /* CopyBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyBadge.swift; sourceTree = "<group>"; };
 		D3A2054FAACA91FA0D082F5D /* HomeScreenGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeScreenGrid.swift; sourceTree = "<group>"; };
 		D7370F0801FE71A968F43D74 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		E13DB469F540832BB8687E61 /* AdminAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminAPI.swift; sourceTree = "<group>"; };
@@ -229,9 +229,9 @@
 		FB6CD66B5241CA2C96D1413D /* KeepWarm */ = {
 			isa = PBXGroup;
 			children = (
-				CF4E8BB01369349C0F28AC93 /* CopyBadge.swift */,
 				29D40E4A1B50AA64AA5C32CF /* CopyCertificate.swift */,
 				9CEE1F121CFF8606D93FFE7C /* CopyFetcher.swift */,
+				20259884FACFC6923CAA8D24 /* CopyLabel.swift */,
 				9CB013C597E32315066C6338 /* CopyServer.swift */,
 				8FBA03625ECDD3E89335DDB9 /* CopyStore.swift */,
 				670692F19B09F5AE54FDB54F /* FrontProxy.swift */,
@@ -356,9 +356,9 @@
 				B63D1C0CDB0446329F1B593F /* AppLoadGate.swift in Sources */,
 				1B27C8FD27DC2C614F441FDB /* AppRegistry.swift in Sources */,
 				849E3BEE42A4FA76B6F8239B /* AppSharing.swift in Sources */,
-				B434980A7448DD8CDE80B799 /* CopyBadge.swift in Sources */,
 				C8A9A462FF0F85509985374C /* CopyCertificate.swift in Sources */,
 				5462F24081E1B4467B65EFA0 /* CopyFetcher.swift in Sources */,
+				AA337A7346DE4F18987B4557 /* CopyLabel.swift in Sources */,
 				7C73A3DEF0F94829DA664A96 /* CopyServer.swift in Sources */,
 				72C9CEFC1CDB41327A52B429 /* CopyStore.swift in Sources */,
 				01F8491F26AECC91A887FCEF /* DesignSystem.swift in Sources */,

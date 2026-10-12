@@ -267,6 +267,7 @@ struct RootView: View {
             guests.registry = registry
             guests.router = router
             node.appsForCopies = { registry.apps }
+            _ = NetworkPath.shared // watching from launch, so a copy knows at once whose side is offline
             // Leftovers from apps removed while their web view was still closing.
             try? await Task.sleep(for: .seconds(5))
             await registry.sweepUnusedDataStores()

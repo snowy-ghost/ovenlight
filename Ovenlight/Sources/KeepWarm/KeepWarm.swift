@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Network
 import Security
@@ -24,6 +25,31 @@ enum KeepWarm {
     static let settle: Duration = .seconds(10)
     /// How long after a copy opens Ovenlight keeps looking for the computer by itself.
     static let liveWatch: Duration = .seconds(60)
+    /// How long Try Again over a copy looks for the computer before the copy stays.
+    static let lookAgain: Duration = .seconds(15)
+
+    /// A page's request target, as a copy names it: the path and query.
+    static func target(of url: URL) -> String {
+        let path = url.path(percentEncoded: true).isEmpty ? "/" : url.path(percentEncoded: true)
+        return url.query(percentEncoded: true).map { path + "?" + $0 } ?? path
+    }
+}
+
+/// Whether this iPhone has a network at all, so that a copy says whose side is offline and
+/// opens at once.
+@MainActor
+final class NetworkPath: ObservableObject {
+    static let shared = NetworkPath()
+    @Published private(set) var isOffline = false
+    private let monitor = NWPathMonitor()
+
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let offline = path.status != .satisfied
+            Task { @MainActor in self?.isOffline = offline }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.snowyghost.ovenlight.network-path"))
+    }
 }
 
 /// Which certificate an app's web view takes in place of the app's own: the copy
@@ -67,11 +93,11 @@ final class KeepWarmSession {
 
     /// Serves the copy at the app's address, closing the app's open connections, and
     /// returns when the copy was made, or nil when there's none to show: no copy, or one
-    /// without the app's start page.
-    func open() async -> Date? {
+    /// without the app's start page. `refused` runs for each change the copy turns down.
+    func open(refused: @escaping @Sendable () -> Void = {}) async -> Date? {
         guard server == nil, node.front.isRunning, let copy = CopyStore.shared.copy(for: app.dataStoreID),
               copy.manifest.entry(for: app.copyStartTarget) != nil,
-              let server = try? await CopyServer.start(host: app.host, appName: app.name, copy: copy) else { return nil }
+              let server = try? await CopyServer.start(host: app.host, appName: app.name, copy: copy, refused: refused) else { return nil }
         guard self.server == nil else {
             server.stop()
             return nil
@@ -89,6 +115,15 @@ final class KeepWarmSession {
         Self.showing.remove(app.dataStoreID)
         node.front.route(app.host, to: nil)
         server.stop()
+    }
+
+    /// Whether this iPhone has a copy of the app to show.
+    var hasCopy: Bool { CopyStore.shared.stamp(for: app.dataStoreID) != nil }
+
+    /// Whether the copy on screen holds `url`'s page, so it can open there.
+    func holds(_ url: URL) -> Bool {
+        guard let server, Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(app.host) else { return false }
+        return server.responder.copy.manifest.entry(for: KeepWarm.target(of: url)) != nil
     }
 
     func credential(for challenge: URLAuthenticationChallenge) -> URLCredential? {
@@ -140,17 +175,37 @@ final class KeepWarmSession {
 
 extension WebApp {
     /// The start page's request target, which a copy must hold to be shown.
-    var copyStartTarget: String {
-        let path = startURL.path(percentEncoded: true).isEmpty ? "/" : startURL.path(percentEncoded: true)
-        return startURL.query(percentEncoded: true).map { path + "?" + $0 } ?? path
-    }
+    var copyStartTarget: String { KeepWarm.target(of: startURL) }
 }
 
 extension ConnectionCopy {
-    /// The label over a page that shows a copy.
+    /// The label over a page that shows a copy, in the chrome's capsule.
     static func copyFrom(_ made: Date, now: Date = .now) -> String {
         "Copy from \(copyTime(made, now: now))"
     }
+
+    /// The same, short enough for the chrome's handle.
+    static func copyTag(_ made: Date, now: Date = .now) -> String {
+        "Copy \(copyTime(made, now: now))"
+    }
+
+    /// Whose computer a copy waits for, as the person reading it says it: nil for their own.
+    static func computer(of owner: String?) -> String {
+        owner.map { "\($0)'s computer" } ?? "your computer"
+    }
+
+    static func lookingFor(owner: String?) -> String { "Looking for \(computer(of: owner))…" }
+    static let lookingTag = "Looking…"
+    static let notSaved = "Not saved: this is a copy"
+    static let notSavedTag = "Not saved"
+
+    static func showingCopy(_ made: Date, now: Date = .now) -> String {
+        "Showing a copy from \(copyTime(made, now: now))"
+    }
+
+    static func liveAgain(_ app: String) -> String { "\(app) is live again" }
+
+    static func feedbackWhenBack(owner: String?) -> String { "When \(computer(of: owner)) is back" }
 
     static func copyTime(_ made: Date, now: Date = .now) -> String {
         let calendar = Calendar.current
@@ -161,9 +216,13 @@ extension ConnectionCopy {
 
     static let copyTitle = "This Is a Copy"
 
-    static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now) -> String {
-        let computer = owner.map { "\($0)'s computer" } ?? "Your computer"
+    static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now, offline: Bool = false) -> String {
         let when = Calendar.current.isDate(made, inSameDayAs: now) ? "at" : "on"
-        return "\(computer) can't be reached, so this is \(app) as it was \(when) \(copyTime(made, now: now)). Changes are off until the computer is back."
+        let copy = "this is \(app) as it was \(when) \(copyTime(made, now: now))"
+        if offline {
+            return "This iPhone is offline, so \(copy). Changes are off until you're back online."
+        }
+        let computer = owner.map { "\($0)'s computer" } ?? "Your computer"
+        return "\(computer) can't be reached, so \(copy). Changes are off until the computer is back."
     }
 }
