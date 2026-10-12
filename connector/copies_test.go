@@ -268,6 +268,22 @@ func TestSweepCopies(t *testing.T) {
 	}
 }
 
+// An invite says whose iPhones keep a copy, and how to let guests' keep one.
+func TestKeepWarmShareLine(t *testing.T) {
+	app := App{Name: "Coach", Slug: "coach"}
+	if line := keepWarmShareLine(app); !strings.Contains(line, "only your iPhone") || !strings.Contains(line, "ovenlight publish --slug coach --keep-warm everyone") {
+		t.Errorf("owner only: %q", line)
+	}
+	app.KeepWarm = keepWarmEveryone
+	if line := keepWarmShareLine(app); !strings.Contains(line, "their iPhone keeps a copy of Coach") {
+		t.Errorf("everyone: %q", line)
+	}
+	app.KeepWarm = keepWarmOff
+	if line := keepWarmShareLine(app); line != "" {
+		t.Errorf("off: %q", line)
+	}
+}
+
 // Republishing keeps the setting, and turning on guests' copies takes a terminal.
 func TestPublishKeepWarm(t *testing.T) {
 	dir := t.TempDir()

@@ -131,8 +131,15 @@ func cmdShare(args []string) error {
 	}
 	if *review {
 		printReviewInvite(reply.Share)
-	} else {
-		printInvite(reply.Share)
+		return nil
+	}
+	printInvite(reply.Share)
+	if cfg, err := LoadConfig(p.config); err == nil {
+		if app, ok := cfg.Find(pos[0]); ok {
+			if line := keepWarmShareLine(app); line != "" {
+				fmt.Printf("\n%s\n", line)
+			}
+		}
 	}
 	return nil
 }

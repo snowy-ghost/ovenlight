@@ -249,9 +249,10 @@ ovenlight publish --slug recipe-box --keep-warm everyone
 - `everyone`: your guests' too, each with their own view. Only a terminal can set it.
 - `off`: none.
 
-`status` shows any app that isn't on the default. The connector keeps each person's copy
-in the `copies` folder of its state directory, and deletes it when the person is removed,
-when the setting no longer covers them, or when you unpublish the app.
+`status` shows any app that isn't on the default, and `share` says with each invite whose
+iPhones keep a copy. The connector keeps each person's copy in the `copies` folder of its
+state directory, and deletes it when the person is removed, when the setting no longer
+covers them, or when you unpublish the app.
 
 ### Keep an app running
 

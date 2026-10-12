@@ -62,6 +62,19 @@ func keepWarmLine(name, setting string) string {
 	return fmt.Sprintf("Keep Warm: your iPhone keeps a copy of %s for when this computer can't be reached.", name)
 }
 
+// keepWarmShareLine says, after an invite, whose iPhones keep a copy of the app, and how
+// to let guests' keep one when only the owner's do. Nothing while Keep Warm is off.
+func keepWarmShareLine(app App) string {
+	switch app.KeepWarm {
+	case keepWarmOff:
+		return ""
+	case keepWarmEveryone:
+		return fmt.Sprintf("Keep Warm: their iPhone keeps a copy of %s, as they see it, for when this computer can't be reached.", app.Name)
+	}
+	return fmt.Sprintf("Keep Warm: only your iPhone keeps a copy of %s for when this computer can't be reached. To let your guests' keep one too:\n  ovenlight publish --slug %s --keep-warm everyone",
+		app.Name, app.Slug)
+}
+
 // recordForCopy is the proxy's ModifyResponse: it notes a GET the caller's copy should
 // keep.
 func (n *appNode) recordForCopy(resp *http.Response) error {

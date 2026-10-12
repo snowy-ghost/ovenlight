@@ -3,6 +3,11 @@
 const screen = document.getElementById("screen");
 const screens = { "/": listScreen, "/people": peopleScreen };
 let refresh = () => {};
+// While this computer is asleep, Ovenlight shows a copy of the app made from what each
+// person last opened. Every answer then carries Ovenlight-Copy and changes are refused, so
+// the app leaves its editing out rather than let it fail. Ovenlight already says when the
+// copy was made.
+let readOnly = false;
 
 // Moving between screens changes the real URL with history.pushState, so Ovenlight's edge
 // swipe back and a reload work as they do on any website. Don't add a pull-to-refresh of
@@ -65,6 +70,7 @@ async function listScreen() {
           { class: "row" },
           h("div", { class: "text" }, h("span", {}, item.text), h("small", {}, item.by)),
           item.removable &&
+            !readOnly &&
             h("button", { class: "icon", "aria-label": `Remove ${item.text}`, onclick: () => change("DELETE", `/api/items/${item.id}`) }, "×"),
         ),
       ),
@@ -73,7 +79,7 @@ async function listScreen() {
     footer.replaceChildren(
       h("a", { href: "/people", class: "row link" }, "People"),
       me.owner
-        ? items.length > 0 && h("button", { class: "button danger", onclick: clear }, "Clear the List")
+        ? items.length > 0 && !readOnly && h("button", { class: "button danger", onclick: clear }, "Clear the List")
         : h("p", { class: "note" }, "Only the owner can clear the list."),
     );
   }
@@ -98,7 +104,7 @@ async function listScreen() {
   }
 
   fill(await api("GET", "/api/items"));
-  render(h("header", {}, h("h1", {}, document.title), greeting), form, list, footer);
+  render(h("header", {}, h("h1", {}, document.title), greeting), !readOnly && form, list, footer);
   return async () => fill(await api("GET", "/api/items"));
 }
 
@@ -134,6 +140,7 @@ async function api(method, path, body) {
     headers: body ? { "content-type": "application/json" } : {},
     body: body && JSON.stringify(body),
   });
+  readOnly = res.headers.has("ovenlight-copy");
   const out = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(out.error || `The server answered ${res.status}`);
   return out;

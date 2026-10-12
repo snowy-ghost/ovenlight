@@ -16,6 +16,10 @@ is, and `ovenlight guide` prints the full guide to building for Ovenlight.
 - `public/manifest.webmanifest`, `public/icon-512.png`, `public/apple-touch-icon.png`: the
   icon and color Ovenlight shows (the name comes from `ovenlight publish --name`).
 
+While this computer is asleep or offline, Ovenlight shows each person a read-only copy of
+the app, made from what they last opened. `public/app.js` leaves its editing out then,
+since changes are refused.
+
 ## Run it on this computer
 
 This is for a person in a terminal; a coding agent publishes the app instead (see below).
