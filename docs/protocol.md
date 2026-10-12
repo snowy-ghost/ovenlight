@@ -285,7 +285,9 @@ when its host is a `ts.net` name:
 
 - It asks for the copy 10 seconds after the app's page loads live, so the page's own
   requests are in it, and again when the live page comes back on screen, unless the copy
-  it has, or its last try, is under 10 minutes old. It fetches the bodies it lacks,
+  it has, or its last try, is under 10 minutes old. Each time Ovenlight comes to the
+  front, it does the same for every app it has a copy of whose computer answers, so a
+  copy is as fresh as the last time Ovenlight was open. It fetches the bodies it lacks,
   checks each against its hash, and swaps the new manifest in only once it has them all
   and it holds the app's start page. An entry it can't read costs only that entry. A 404
   `not_found` deletes the copy it had, and any other failure keeps it.
@@ -293,7 +295,9 @@ when its host is a `ts.net` name:
   or has failed. It shows it at once if the node's network lists the computer as
   offline, and after the load gate's 10 seconds if the computer doesn't answer. A copy
   without the app's start page isn't shown. The copy is served from the iPhone at the
-  app's own address, with "Copy from 2:14 PM" over the page.
+  app's own address, with "Copy from 2:14 PM" over the page. On the Home Screen, an app
+  whose computer doesn't answer shows the copy's clock on its icon, where one without a
+  copy dims.
 - While the copy shows because the computer can't be reached, it looks for the computer
   for a minute after the copy opens and for a minute each time the app comes back on
   screen. The app goes live once the computer answers, back on the page the copy

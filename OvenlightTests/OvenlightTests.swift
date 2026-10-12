@@ -875,8 +875,8 @@ final class ConnectionStateTests: XCTestCase {
     func testTilesFlagOnlyTailnetAppsThatDidNotAnswer() {
         let coach = "interview-coach.tailabc123.ts.net"
         func tile(_ host: String = coach, route: Routing.Route = .tailnetNode, node: NodeState = .ready,
-                  answers: [String: Bool]? = [coach: true]) -> AppReachability? {
-            AppReachability.forTile(host: host, route: route, nodeState: node, answers: answers)
+                  answers: [String: Bool]? = [coach: true], copyMade: Date? = nil) -> AppReachability? {
+            AppReachability.forTile(host: host, route: route, nodeState: node, answers: answers, copyMade: copyMade)
         }
         XCTAssertNil(tile())
         XCTAssertNil(tile("Interview-Coach.tailabc123.ts.net"), "hosts compare normalized")
@@ -885,6 +885,10 @@ final class ConnectionStateTests: XCTestCase {
         XCTAssertNil(tile(answers: nil), "nothing before the first probe")
         XCTAssertNil(tile(node: .connecting, answers: [coach: false]), "the launcher shows the connection itself")
         XCTAssertNil(tile("example.com", route: .direct, answers: [:]))
+        let made = Date(timeIntervalSince1970: 1_791_727_327)
+        XCTAssertEqual(tile(answers: [coach: false], copyMade: made), .copy(made: made), "one with a copy opens as it")
+        XCTAssertNil(tile(copyMade: made), "a live app says nothing of its copy")
+        XCTAssertEqual(AppReachability.copy(made: made).label, ConnectionCopy.copyFrom(made))
     }
 
     func testSharedCopyNeverNamesTailscale() {

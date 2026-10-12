@@ -68,7 +68,7 @@ final class KeepWarmSession {
     /// without the app's start page.
     func open() async -> Date? {
         guard server == nil, node.front.isRunning, let copy = CopyStore.shared.copy(for: app.dataStoreID),
-              copy.manifest.entry(for: startTarget) != nil,
+              copy.manifest.entry(for: app.copyStartTarget) != nil,
               let server = try? await CopyServer.start(host: app.host, appName: app.name, copy: copy) else { return nil }
         guard self.server == nil else {
             server.stop()
@@ -92,31 +92,30 @@ final class KeepWarmSession {
         return KeepWarmTrust.credential(for: challenge, appHost: app.host, certificate: server.certificate)
     }
 
-    /// The start page's request target, which a copy must hold to be worth opening.
-    private var startTarget: String {
-        let url = app.startURL
-        let path = url.path(percentEncoded: true).isEmpty ? "/" : url.path(percentEncoded: true)
-        return url.query(percentEncoded: true).map { path + "?" + $0 } ?? path
+    /// Brings a new copy unless the one here, or the last try, is recent, once the page has
+    /// had a moment to settle: the connector records the page's own requests as they pass.
+    func refreshIfDue(now: Date = .now) {
+        Self.refreshIfDue(app: app, node: node, after: KeepWarm.settle, now: now)
     }
 
-    /// Brings a new copy unless the one here, or the last try, is recent, once the page has
-    /// had a moment to settle.
-    func refreshIfDue(now: Date = .now) {
+    /// Brings a new copy of `app` through `node` unless the one here, or the last try, is
+    /// recent.
+    static func refreshIfDue(app: WebApp, node: MembershipNode, after settle: Duration = .zero, now: Date = .now) {
         let id = app.dataStoreID
-        if let last = Self.asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
-        if let copy = CopyStore.shared.copy(for: id, now: now), now.timeIntervalSince(copy.fetched) < KeepWarm.refreshInterval { return }
-        guard Self.fetches[id] == nil else { return }
-        let host = app.host, start = startTarget, node = node
-        Self.fetches[id] = Task.detached {
-            if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await Self.fetchSession(through: node, for: id) {
+        if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
+        if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
+        guard fetches[id] == nil else { return }
+        let host = app.host, start = app.copyStartTarget
+        fetches[id] = Task.detached {
+            if (try? await Task.sleep(for: settle)) != nil, let session = await fetchSession(through: node, for: id) {
                 _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
                 session.invalidateAndCancel()
             }
-            await MainActor.run { _ = Self.fetches.removeValue(forKey: id) }
+            await MainActor.run { _ = fetches.removeValue(forKey: id) }
         }
     }
 
-    /// A session through the node as it is once the page has settled, so a node that iOS
+    /// A session through the node as it is once the wait is over, so a node that iOS
     /// stopped during a suspension is running again, and the try counts from here.
     private static func fetchSession(through node: MembershipNode, for id: UUID) -> URLSession? {
         // The connector may take half a minute to make the copy.
@@ -131,6 +130,14 @@ final class KeepWarmSession {
         guard let fetch = fetches.removeValue(forKey: storeID) else { return }
         fetch.cancel()
         await fetch.value
+    }
+}
+
+extension WebApp {
+    /// The start page's request target, which a copy must hold to be shown.
+    var copyStartTarget: String {
+        let path = startURL.path(percentEncoded: true).isEmpty ? "/" : startURL.path(percentEncoded: true)
+        return startURL.query(percentEncoded: true).map { path + "?" + $0 } ?? path
     }
 }
 

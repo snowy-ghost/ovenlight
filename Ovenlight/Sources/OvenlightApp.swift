@@ -231,8 +231,10 @@ struct RootView: View {
                     await node.didBecomeActive()
                     await guests.resumePending()
                     // The Home Screen has no pull to refresh; Ovenlight looks for new apps
-                    // each time it comes to the front instead.
+                    // each time it comes to the front instead, and brings new copies of the
+                    // apps whose computers answer.
                     await node.rediscover()
+                    node.refreshCopies(of: registry.apps)
                     await registry.refreshAllMissingIcons()
                 }
             default: break

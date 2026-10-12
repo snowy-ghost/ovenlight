@@ -23,32 +23,51 @@ extension Font {
 /// Whether an app's machine is reachable, for its launcher tile.
 enum AppReachability: Equatable {
     case offline
+    /// Its computer isn't answering, and the app opens as its Keep Warm copy, made then.
+    case copy(made: Date)
 
     /// Tiles only speak up when something is wrong: an app reached through Ovenlight's node
     /// whose machine didn't answer the last probe, or wasn't online to be probed. Nothing
-    /// before the node is ready (the launcher shows that) or before the first probe.
+    /// before the node is ready (the launcher shows that) or before the first probe. One
+    /// with a copy to open says so instead (`copyMade`, asked only then).
     static func forTile(host: String, route: Routing.Route, nodeState: NodeState,
-                        answers: [String: Bool]?) -> AppReachability? {
+                        answers: [String: Bool]?, copyMade: @autoclosure () -> Date? = nil) -> AppReachability? {
         guard route == .tailnetNode, nodeState == .ready, let answers else { return nil }
-        return answers[Discovery.normalizedHost(host)] == true ? nil : .offline
+        guard answers[Discovery.normalizedHost(host)] != true else { return nil }
+        return copyMade().map { .copy(made: $0) } ?? .offline
     }
 
-    var label: String { "Offline" }
-
-    var color: Color { Color(.systemGray) }
+    var label: String {
+        switch self {
+        case .offline: "Offline"
+        case .copy(let made): ConnectionCopy.copyFrom(made)
+        }
+    }
 }
 
-/// A small dot that sits on an icon's corner, ringed so it reads on any icon.
+/// A small badge on an icon's corner, ringed so it reads on any icon: a dot for an app
+/// that won't open, the copy's clock for one that opens as its copy.
 struct ReachabilityBadge: View {
     let status: AppReachability
 
     var body: some View {
-        Circle()
-            .fill(status.color)
-            .frame(width: 11, height: 11)
-            .padding(2.5)
-            .background(Circle().fill(Color(.systemBackground)))
-            .accessibilityHidden(true)
+        Group {
+            switch status {
+            case .offline:
+                Circle()
+                    .fill(Color(.systemGray))
+                    .frame(width: 11, height: 11)
+            case .copy:
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 17, height: 17)
+                    .background(Circle().fill(Color(.systemGray)))
+            }
+        }
+        .padding(2.5)
+        .background(Circle().fill(Color(.systemBackground)))
+        .accessibilityHidden(true)
     }
 }
 

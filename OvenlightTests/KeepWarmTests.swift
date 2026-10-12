@@ -115,6 +115,20 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path))
     }
 
+    /// The launcher's view of a copy: read once, then kept as copies come and go.
+    func testStampFollowsTheCopy() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        XCTAssertNil(store.stamp(for: id))
+        let fetched = Date(timeIntervalSince1970: 1_791_727_400)
+        try saveCopy(recipeBox, in: store, id: id, fetched: fetched)
+        XCTAssertEqual(store.stamp(for: id, now: fetched), CopyStore.Stamp(made: Date(timeIntervalSince1970: 1_791_727_327), fetched: fetched))
+        XCTAssertEqual(CopyStore(root: store.root).stamp(for: id, now: fetched)?.fetched, fetched, "read from the copy on disk")
+        XCTAssertNil(store.stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")
+        store.remove(id)
+        XCTAssertNil(store.stamp(for: id, now: fetched))
+    }
+
     func testSweepKeepsTheStoresStillInUse() throws {
         let store = temporaryStore(self)
         let kept = try saveCopy(recipeBox, in: store), gone = try saveCopy(recipeBox, in: store)

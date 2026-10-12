@@ -906,7 +906,19 @@ final class NodeManager: ObservableObject {
     /// What an app's launcher tile shows about its machine.
     func reachability(of app: WebApp) -> AppReachability? {
         guard let node = node(for: app) else { return nil }
-        return AppReachability.forTile(host: app.host, route: .tailnetNode, nodeState: node.state, answers: node.answers)
+        return AppReachability.forTile(host: app.host, route: .tailnetNode, nodeState: node.state, answers: node.answers,
+                                       copyMade: KeepWarm.isAvailable(for: app) ? CopyStore.shared.stamp(for: app.dataStoreID)?.made : nil)
+    }
+
+    /// Brings new copies of the apps whose computers answered the last look, when due, so a
+    /// copy is as fresh as the last time Ovenlight came to the front, not only as the last
+    /// time its app was open. Only apps that have a copy: the first comes from opening one.
+    func refreshCopies(of apps: [WebApp]) {
+        for app in apps where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
+            guard let node = node(for: app), node.state == .ready,
+                  node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
+            KeepWarmSession.refreshIfDue(app: app, node: node)
+        }
     }
 
     // MARK: Configuration

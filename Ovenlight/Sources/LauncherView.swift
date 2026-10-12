@@ -263,7 +263,8 @@ struct AppTile: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let app: WebApp
     var namespace: Namespace.ID?
-    /// Set when the app's machine isn't answering; the icon dims and gets a badge.
+    /// Set when the app's machine isn't answering: the icon dims and gets a badge, or only
+    /// gets one when the app opens as its copy.
     var reachability: AppReachability?
     /// Editing the Home Screen: a tap doesn't open the app.
     var isEditing = false

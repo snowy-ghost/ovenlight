@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 /// A member's copy of an app, as the connector answers `GET /__ovenlight/copy`: what the
 /// app answered each path this person's devices used. Bodies are fetched by their SHA-256
@@ -78,6 +79,8 @@ struct CopyManifest: Decodable, Equatable {
 /// iPhone is unlocked.
 struct CopyStore: Sendable {
     let root: URL
+    /// What `stamp` has read, by store, so the launcher doesn't read whole copies each time.
+    private let stamps = OSAllocatedUnfairLock<[UUID: Known]>(initialState: [:])
 
     static let shared = CopyStore(root: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Ovenlight/copies", isDirectory: true))
@@ -85,6 +88,17 @@ struct CopyStore: Sendable {
     /// A copy not refreshed for this long is deleted: a guest removed while away loses it
     /// even if their iPhone never hears of it.
     static let maxAge: TimeInterval = 30 * 24 * 60 * 60
+
+    /// When a copy was made, and when this iPhone brought it.
+    struct Stamp: Equatable, Sendable {
+        let made: Date
+        let fetched: Date
+    }
+
+    private enum Known: Sendable {
+        case copy(Stamp)
+        case none
+    }
 
     struct Copy {
         let manifest: CopyManifest
@@ -121,6 +135,26 @@ struct CopyStore: Sendable {
         return Copy(manifest: manifest, whoami: whoami, fetched: fetched, directory: directory(for: storeID))
     }
 
+    /// When the store's copy was made and fetched, if it has one young enough to show,
+    /// reading the whole copy only the first time. A copy that can't be read yet (its files
+    /// open only once the iPhone is unlocked) is read again next time.
+    func stamp(for storeID: UUID, now: Date = .now) -> Stamp? {
+        var known = stamps.withLock { $0[storeID] }
+        if known == nil {
+            if !FileManager.default.fileExists(atPath: copyFile(storeID).path) {
+                known = Known.none
+            } else if let copy = copy(for: storeID, now: now) {
+                known = .copy(Stamp(made: copy.manifest.made, fetched: copy.fetched))
+            } else {
+                return nil
+            }
+            // A commit or removal meanwhile knows better.
+            stamps.withLock { if $0[storeID] == nil { $0[storeID] = known } }
+        }
+        guard case .copy(let stamp) = known, now.timeIntervalSince(stamp.fetched) < Self.maxAge else { return nil }
+        return stamp
+    }
+
     func hasBody(_ hash: String, in storeID: UUID) -> Bool {
         FileManager.default.fileExists(atPath: directory(for: storeID).appendingPathComponent(hash).path)
     }
@@ -142,6 +176,7 @@ struct CopyStore: Sendable {
         let file = Data(#"{"fetched":"\#(stamp)","manifest":"#.utf8) + raw + Data("}".utf8)
         try prepare(storeID)
         try file.write(to: copyFile(storeID), options: [.atomic, .completeFileProtection])
+        stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched)) }
         let named = Set(manifest.entries.map(\.body))
         let folder = directory(for: storeID)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
@@ -152,6 +187,7 @@ struct CopyStore: Sendable {
 
     func remove(_ storeID: UUID) {
         try? FileManager.default.removeItem(at: directory(for: storeID))
+        stamps.withLock { $0[storeID] = Known.none }
     }
 
     /// Deletes the copies of stores no app uses any more.
@@ -162,6 +198,7 @@ struct CopyStore: Sendable {
                 continue
             }
         }
+        stamps.withLock { $0.removeAll() }
     }
 
     /// Creates the store's folder, keeping every copy out of backups: they belong to this
