@@ -86,17 +86,19 @@ func removedGuestCopyLine(name, app string) string {
 }
 
 // recordForCopy is the proxy's ModifyResponse: it notes a GET the caller's copy should
-// keep.
+// keep, and one it leaves out only for its no-store.
 func (n *appNode) recordForCopy(resp *http.Response) error {
 	req := resp.Request
 	c, _ := req.Context().Value(callerKey{}).(caller)
 	if !n.App().keepsCopiesFor(c.Role) {
 		return nil
 	}
-	if copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) {
+	switch {
+	case copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header):
 		n.copies.Record(req.Context(), c.userID(), req.URL.RequestURI(), req.Header.Get("Accept"))
-	} else if req.Method == http.MethodGet && resp.StatusCode == http.StatusOK && copies.NoStore(resp.Header) {
-		n.sawNoStore(req.URL.Path)
+		n.sawNoStore(req.URL.Path, false)
+	case copies.LeftOut(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header):
+		n.sawNoStore(req.URL.Path, true)
 	}
 	return nil
 }
@@ -104,14 +106,19 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 // maxNoStore is how many paths answered with no-store a node remembers, for check.
 const maxNoStore = 3
 
-// sawNoStore notes a path the app answered with no-store, which copies leave out, most
-// recent first.
-func (n *appNode) sawNoStore(path string) {
+// sawNoStore notes whether the app last answered path with no-store, which copies leave
+// out: the paths it did, most recent first. Whoever sent the request chose the path, so
+// it's kept as the proxy's log prints one.
+func (n *appNode) sawNoStore(path string, noStore bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.noStore = slices.Insert(slices.DeleteFunc(n.noStore, func(p string) bool { return p == path }), 0, path)
-	if len(n.noStore) > maxNoStore {
-		n.noStore = n.noStore[:maxNoStore]
+	if !noStore && len(n.noStore) == 0 {
+		return
+	}
+	path = logPath(path)
+	n.noStore = slices.DeleteFunc(n.noStore, func(p string) bool { return p == path })
+	if noStore {
+		n.noStore = slices.Insert(n.noStore, 0, path)[:min(len(n.noStore)+1, maxNoStore)]
 	}
 }
 

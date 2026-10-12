@@ -141,7 +141,8 @@ A path the app fails to answer this time (a server error, 408, 429, or no answer
 its last answer, for 30 days at most. One it now refuses with any other 4xx drops out of
 the copy. A start page this person opened that the app refuses, or answers with something
 a copy can't keep, and still does 10 minutes later, leaves this person no copy: 404
-`not_found`. Until then it keeps its last answer.
+`not_found`. Until then it keeps its last answer, and so does every path the app refuses
+meanwhile.
 
 | Status | Code | Meaning |
 | --- | --- | --- |

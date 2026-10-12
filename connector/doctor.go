@@ -32,8 +32,9 @@ type Check struct {
 	Actor   string `json:"actor,omitempty"`
 	URL     string `json:"url,omitempty"`
 
-	unanswered   string // the request the app didn't answer, for checkApp
-	startNoStore bool   // the start page answered with no-store, for keepWarmChecks
+	unanswered   string   // the request the app didn't answer, for checkApp
+	startNoStore bool     // the start page answered with no-store, for keepWarmChecks
+	noStore      []string // the paths Message names, which whoever sent the requests chose, for fenceNoStore
 }
 
 const (
@@ -534,15 +535,37 @@ func connectorDownFix(checks []Check, app App) {
 // nodeHost is the app node's tailnet name as the connector reports it, "" when it
 // doesn't know one.
 func nodeHost(app App, reply *controlReply) string {
-	if reply == nil {
-		return ""
-	}
-	for _, st := range reply.Apps {
-		if st.Slug == app.Slug {
-			return st.DNSName
-		}
+	if st := nodeStatus(app, reply); st != nil {
+		return st.DNSName
 	}
 	return ""
+}
+
+// nodeStatus is the app's node in the connector's status reply, nil without one.
+func nodeStatus(app App, reply *controlReply) *NodeStatus {
+	if reply == nil {
+		return nil
+	}
+	for i := range reply.Apps {
+		if reply.Apps[i].Slug == app.Slug {
+			return &reply.Apps[i]
+		}
+	}
+	return nil
+}
+
+// keepWarmDataCheck warns about the answers the proxy saw the app mark no-store, which
+// copies leave out, while it keeps copies. Nil when there are none.
+func keepWarmDataCheck(app App, st *NodeStatus) *Check {
+	if st == nil || len(st.NoStore) == 0 || app.KeepWarm == keepWarmOff {
+		return nil
+	}
+	return &Check{ID: "keep-warm-data", App: app.Slug, Status: statusWarn, Actor: actorAgent,
+		Message: keepWarmDataMessage(app.Name, st.NoStore), Fix: noCacheFix, noStore: st.NoStore}
+}
+
+func keepWarmDataMessage(name string, paths []string) string {
+	return fmt.Sprintf("%s answered %s with Cache-Control: no-store, so its copies show those pages without it", name, strings.Join(paths, ", "))
 }
 
 // sharingChecks covers what invites need: the owner recorded, an API credential, and
@@ -639,12 +662,7 @@ func noLinkCheck(st NodeStatus, p *paths) *Check {
 }
 
 func nodeChecks(app App, reply *controlReply, p *paths) []Check {
-	var st *NodeStatus
-	for i := range reply.Apps {
-		if reply.Apps[i].Slug == app.Slug {
-			st = &reply.Apps[i]
-		}
-	}
+	st := nodeStatus(app, reply)
 	if st == nil {
 		return []Check{{ID: "node", App: app.Slug, Status: statusFail, Message: "the connector has no node for this app",
 			Fix: "Reload the connector: ovenlight publish --slug " + app.Slug + ", or restart it", Actor: actorAgent}}
@@ -676,10 +694,8 @@ func nodeChecks(app App, reply *controlReply, p *paths) []Check {
 		login.Status, login.Message = statusWarn, "the node is "+st.State+" ("+st.Backend+")"
 	}
 	checks := []Check{login}
-	if len(st.NoStore) > 0 && app.KeepWarm != keepWarmOff {
-		checks = append(checks, Check{ID: "keep-warm-data", App: app.Slug, Status: statusWarn, Actor: actorAgent,
-			Message: fmt.Sprintf("%s answered %s with Cache-Control: no-store, so its copies show those pages without it", app.Name, strings.Join(st.NoStore, ", ")),
-			Fix:     noCacheFix})
+	if c := keepWarmDataCheck(app, st); c != nil {
+		checks = append(checks, *c)
 	}
 	if st.KeyExpiry != nil && time.Until(*st.KeyExpiry) < keyExpiryWarning {
 		checks = append(checks, keyExpiryCheck(app.Slug, st.DNSName, *st.KeyExpiry))

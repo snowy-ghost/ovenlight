@@ -179,7 +179,7 @@ What a copy keeps:
   out. The start page (`/`), once the person has opened it, is the exception: when the
   app refuses it, or answers it with something a copy can't keep, and still does 10
   minutes later, the person has no copy, and their iPhone deletes the one it has. Until
-  then it keeps its last answer.
+  then it keeps its last answer, and so does every path the app refuses meanwhile.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
   whose query has a parameter that may hold a secret (`code`, `state`, `token`, `key` and

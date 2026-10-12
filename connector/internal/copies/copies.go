@@ -68,6 +68,7 @@ type Request struct {
 	Accept   string    `json:"accept,omitempty"`
 	Seen     time.Time `json:"seen"`
 	Answered time.Time `json:"answered,omitzero"` // by the app, to the last build that got an answer
+	Opened   bool      `json:"opened,omitempty"`  // asked for by the member, not only by builds, which always ask for the start page
 }
 
 // Manifest is a member's copy, as Ovenlight fetches it.
@@ -152,6 +153,17 @@ func newStore(dir string) *Store {
 // not one the app marked no-store, not one too long to keep, and not one whose query may
 // carry a secret, since the paths are kept on disk to replay.
 func Worth(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
+	return !noStore(resp) && keepable(method, u, req, status, resp)
+}
+
+// LeftOut reports whether a GET would belong in the member's copy but for the no-store
+// the app marked it with.
+func LeftOut(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
+	return noStore(resp) && keepable(method, u, req, status, resp)
+}
+
+// keepable is Worth, no-store aside.
+func keepable(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
 	switch {
 	case method != http.MethodGet, req.Get("Range") != "", req.Get("Upgrade") != "":
 		return false
@@ -159,7 +171,7 @@ func Worth(method string, u *url.URL, req http.Header, status int, resp http.Hea
 		return false
 	case len(u.RequestURI()) > maxPath, len(req.Get("Accept")) > maxAccept:
 		return false
-	case !keptStatus(status) && status != http.StatusNotModified, noStore(resp), isStream(resp):
+	case !keptStatus(status) && status != http.StatusNotModified, isStream(resp):
 		return false
 	}
 	return !secretQuery(u.RawQuery)
@@ -241,14 +253,14 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 		if r.Path != path {
 			continue
 		}
-		if r.Accept == accept && now.Sub(r.Seen) < seenEvery {
+		if r.Accept == accept && r.Opened && now.Sub(r.Seen) < seenEvery {
 			return
 		}
-		m.Requests[i].Accept, m.Requests[i].Seen = accept, now
+		m.Requests[i].Accept, m.Requests[i].Seen, m.Requests[i].Opened = accept, now, true
 		s.changedLocked(m)
 		return
 	}
-	m.Requests = trim(append(m.Requests, Request{Path: path, Accept: accept, Seen: now}), now)
+	m.Requests = trim(append(m.Requests, Request{Path: path, Accept: accept, Seen: now, Opened: true}), now)
 	s.changedLocked(m)
 }
 
@@ -430,9 +442,10 @@ type result struct {
 // that's gone doesn't, since the member may no longer be allowed it. The start page, once
 // the member has opened it, is ErrNoCopy when it's gone and was already refusedSince
 // refusalGrace ago, and otherwise keeps its last answer as if it had failed, which it
-// reports as refused. A build with nothing new and something failed is ErrUnavailable,
-// so the member's last copy stays. It also returns the paths the app answered, and the
-// ones no longer worth asking.
+// reports as refused, as do the paths gone with it, since the refusal may be a moment's.
+// A build with nothing new and something failed is ErrUnavailable, so the member's last
+// copy stays. It also returns the paths the app answered, and the ones no longer worth
+// asking.
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string,
 	whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
 	b := &budget{left: maxCopy}
@@ -459,7 +472,7 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	if start >= 0 {
 		results[start] = s.fetchOne(ctx, m, requests[start], host, fetch, b)
 		switch {
-		case results[start].outcome == gone && requests[start].Seen.IsZero():
+		case results[start].outcome == gone && !requests[start].Opened:
 			// Never opened: this member's start page is elsewhere, and / goes like any path.
 		case results[start].outcome == gone && !refusedSince.IsZero() && s.Now().Sub(refusedSince) >= refusalGrace:
 			return nil, nil, nil, true, ErrNoCopy
@@ -493,6 +506,9 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	missed := false
 	for i, res := range results {
 		path := requests[i].Path
+		if res.outcome == gone && refused {
+			res.outcome = failed
+		}
 		switch res.outcome {
 		case kept:
 			answered = append(answered, path)

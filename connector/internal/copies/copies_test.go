@@ -331,6 +331,7 @@ func TestARefusedStartPageIsNoCopy(t *testing.T) {
 		w.Write([]byte("page " + r.URL.Path))
 	})
 	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	s.Record(t.Context(), "sam", "/", "text/html")
 	first, err := build()
 	if err != nil {
 		t.Fatal(err)
@@ -359,20 +360,64 @@ func TestARefusedStartPageIsNoCopy(t *testing.T) {
 	removedSoon(t, filepath.Join(s.dir, "bodies", first.Entries[0].Body))
 }
 
-// A member who never opened / starts somewhere else, and / refused costs them nothing.
+// A member who never opened / starts somewhere else, and / refused costs them nothing,
+// even after builds got answers for it.
 func TestAStartPageElsewhere(t *testing.T) {
-	s, _ := storeIn(t)
+	s, c := storeIn(t)
+	var refused atomic.Bool
 	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
+		if r.URL.Path == "/" && refused.Load() {
 			http.NotFound(w, r)
 			return
 		}
 		w.Write([]byte("page " + r.URL.Path))
 	})
 	s.Record(t.Context(), "sam", "/ui", "text/html")
-	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
-	if err != nil || entry(man, "/ui") == nil || entry(man, "/") != nil {
-		t.Errorf("man = %+v, err = %v", man, err)
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	if man, err := build(); err != nil || entry(man, "/") == nil {
+		t.Fatalf("man = %+v, err = %v", man, err)
+	}
+	refused.Store(true)
+	for _, after := range []time.Duration{Fresh, refusalGrace} {
+		c.add(after)
+		if man, err := build(); err != nil || entry(man, "/ui") == nil || entry(man, "/") != nil {
+			t.Errorf("after %v: man = %+v, err = %v", after, man, err)
+		}
+	}
+}
+
+// What the app refuses along with the start page keeps its last answer while the
+// refusal may be a moment's, and is asked for again.
+func TestPathsRefusedWithTheStartPage(t *testing.T) {
+	s, c := storeIn(t)
+	var emptied atomic.Bool
+	var version atomic.Int32
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/items" && emptied.Load() {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(r.URL.Path + " " + strconv.Itoa(int(version.Load()))))
+	})
+	for _, path := range []string{"/", "/app.js", "/api/items"} {
+		s.Record(t.Context(), "sam", path, "")
+	}
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	first, err := build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptied.Store(true)
+	version.Store(1)
+	c.add(Fresh)
+	man, err := build()
+	if err != nil || len(man.Entries) != 3 || entry(man, "/app.js").Body != entry(first, "/app.js").Body || entry(man, "/api/items").Body == entry(first, "/api/items").Body {
+		t.Fatalf("while refused: man = %+v, err = %v", man, err)
+	}
+	emptied.Store(false)
+	c.add(Fresh)
+	if man, err := build(); err != nil || entry(man, "/app.js").Body == entry(first, "/app.js").Body {
+		t.Errorf("answered again: man = %+v, err = %v", man, err)
 	}
 }
 

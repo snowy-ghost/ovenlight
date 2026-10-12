@@ -456,9 +456,10 @@ one macOS protects, and for an app without a folder they ask only `/.env` and
 `127.0.0.1` as a page in this computer's browser would. They read `/` a second time, and
 the web manifest, from `127.0.0.1` without identity headers too, as the connector reads
 them for the app's icon and color. The agent chooses none of them. What guests wrote in
-feedback, and the output of the apps the connector runs, reach the agent fenced as
-untrusted data: that output holds what requests sent the app, which a guest, or any
-website open in this computer's browser, can choose.
+feedback, the output of the apps the connector runs, and the paths Keep Warm saw answered
+with `no-store` reach the agent fenced as untrusted data: that output holds what requests
+sent the app, which a guest, or any website open in this computer's browser, can choose,
+and a guest chooses the paths they open.
 
 ## On the iPhone
 

@@ -69,6 +69,9 @@ func checkPublished(p *paths, slug string) ([]Check, error) {
 	}
 	host, status, problem := tailnetHost(p, app)
 	checks := withPortChoice(checkApp(withOwner(app, cfg, status), host), app)
+	if c := keepWarmDataCheck(app, nodeStatus(app, status)); c != nil {
+		checks = append(checks, *c)
+	}
 	if c := heldByOther(app, status, problem != nil && problem.ID == "daemon"); c != nil {
 		checks = append([]Check{*c}, checks...)
 	}
