@@ -206,8 +206,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var copyLanding: URL?
     /// Whether the copy showing looks for the computer by itself (see `showCopy`).
     private var copyLooksForLive = true
-    /// The navigation Ovenlight started last, until it ends (see `isCurrent`).
-    private var ownLoad: WKNavigation?
+    /// Navigations started and not yet ended, and those that were under way when Ovenlight
+    /// began a load of its own (see `isCurrent`). Held, not named, so an ended navigation's
+    /// identity can't pass to a new one.
+    private var underWay: [WKNavigation] = []
+    private var superseded: [WKNavigation] = []
+    /// Where the live page moves once it has loaded, when the page to return to differs from
+    /// the copy's only by its fragment (see `load`).
+    private var fragmentAfterLoad: URL?
     private var activation: NSObjectProtocol?
 
     init(app: WebApp, node: MembershipNode?) {
@@ -341,23 +347,46 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard routeIsCurrent(), nodeMayCarry else { return }
         loadError = nil
         guard let webView else { return }
-        if let page = returnTo {
-            ownLoad = webView.load(URLRequest(url: page))
-        } else if webView.url != nil {
-            ownLoad = webView.reload()
+        beginOwnLoad()
+        let current = webView.backForwardList.currentItem?.url
+        if let page = returnTo, let current, Self.sameDocument(page, current) {
+            // Loading it would only move to its fragment in the document on screen, the
+            // copy's: load that document again, live, then move.
+            fragmentAfterLoad = page
+            webView.reload()
+        } else if let page = returnTo {
+            webView.load(URLRequest(url: page))
+        } else if current != nil {
+            webView.reload()
         } else {
-            ownLoad = webView.load(URLRequest(url: app.startURL))
+            // WebKit ignores a reload before anything has committed.
+            webView.load(URLRequest(url: app.startURL))
         }
     }
 
-    /// Whether a navigation's callback is about the page now loading. One for a navigation
-    /// that Ovenlight's own later load replaced can arrive after that load began, and would
-    /// otherwise pass for it. Ovenlight's own load counts until its first callback.
+    /// Ovenlight starts a load of its own: the navigations under way are superseded.
+    private func beginOwnLoad() {
+        superseded = Array((superseded + underWay).suffix(20))
+        underWay = []
+    }
+
+    /// Whether a navigation's callback is about the page now loading: not one that
+    /// Ovenlight's own later load superseded, whose callbacks can come after that load
+    /// began and would otherwise pass for it.
     private func isCurrent(_ navigation: WKNavigation?) -> Bool {
-        guard let ownLoad else { return true }
-        guard navigation === ownLoad else { return false }
-        self.ownLoad = nil
-        return true
+        guard let navigation else { return true }
+        underWay.removeAll { $0 === navigation }
+        guard let index = superseded.firstIndex(where: { $0 === navigation }) else { return true }
+        superseded.remove(at: index)
+        return false
+    }
+
+    /// Whether two addresses name one document: only their fragments may differ.
+    static func sameDocument(_ a: URL, _ b: URL) -> Bool {
+        var a = URLComponents(url: a, resolvingAgainstBaseURL: false), b = URLComponents(url: b, resolvingAgainstBaseURL: false)
+        a?.fragment = nil
+        b?.fragment = nil
+        return a?.url != nil && a?.url == b?.url
     }
 
     // MARK: Keep Warm
@@ -394,7 +423,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         loadError = nil
         gate = .ready
-        if opening || !hasLoadedOnce { ownLoad = webView?.load(URLRequest(url: app.startURL)) }
+        if opening || !hasLoadedOnce {
+            beginOwnLoad()
+            webView?.load(URLRequest(url: app.startURL))
+        }
         return true
     }
 
@@ -539,10 +571,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         failedLoads = 0
         if copyMade == nil {
             returnTo = nil
+            if let page = fragmentAfterLoad {
+                fragmentAfterLoad = nil
+                webView.load(URLRequest(url: page))
+            }
             keepWarm?.refreshIfDue()
         } else if copyLanding == nil {
             copyLanding = webView.url
         }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if let navigation { underWay.append(navigation) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

@@ -220,6 +220,8 @@ final class MembershipNode: ObservableObject {
     var onLoginLost: () -> Void = {}
     /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`).
     var onPeersGone: (Set<String>) -> Void = { _ in }
+    /// Runs each time the node's look at its machines has answers (see `record`).
+    var onAnswers: () -> Void = {}
 
     /// What the node's web views go through (see `FrontProxy`): to the node, or to an
     /// app's Keep Warm copy.
@@ -565,6 +567,7 @@ final class MembershipNode: ObservableObject {
         probedHosts = hosts
         let answers = Dictionary(uniqueKeysWithValues: hosts.map { ($0, outcome.answered[$0] ?? false) })
         if answers != self.answers { self.answers = answers }
+        onAnswers()
     }
 
     /// Checks that this app's host answers through the node's current proxy. Any HTTP
@@ -749,7 +752,11 @@ final class NodeManager: ObservableObject {
 
     private func observe(_ node: MembershipNode) {
         observers[node.id] = node.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        node.onAnswers = { [weak self] in self?.refreshCopies() }
     }
+
+    /// The apps whose copies `refreshCopies` keeps fresh, which the app hands over.
+    var appsForCopies: () -> [WebApp] = { [] }
 
     // MARK: The owner's own tailnet (what the launcher and Settings show)
 
@@ -911,10 +918,11 @@ final class NodeManager: ObservableObject {
     }
 
     /// Brings new copies of the apps whose computers answered the last look, when due, so a
-    /// copy is as fresh as the last time Ovenlight came to the front, not only as the last
-    /// time its app was open. Only apps that have a copy: the first comes from opening one.
-    func refreshCopies(of apps: [WebApp]) {
-        for app in apps where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
+    /// copy is as fresh as the last time Ovenlight was open, not only as the last time its
+    /// app was. Each node's look runs as it starts and whenever Ovenlight comes to the
+    /// front. Only apps that have a copy: the first comes from opening one.
+    func refreshCopies() {
+        for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
             guard let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
             KeepWarmSession.refreshIfDue(app: app, node: node)

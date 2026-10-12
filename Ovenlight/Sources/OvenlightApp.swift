@@ -232,9 +232,8 @@ struct RootView: View {
                     await guests.resumePending()
                     // The Home Screen has no pull to refresh; Ovenlight looks for new apps
                     // each time it comes to the front instead, and brings new copies of the
-                    // apps whose computers answer.
+                    // apps whose computers answer (NodeManager.refreshCopies).
                     await node.rediscover()
-                    node.refreshCopies(of: registry.apps)
                     await registry.refreshAllMissingIcons()
                 }
             default: break
@@ -267,6 +266,7 @@ struct RootView: View {
         .task {
             guests.registry = registry
             guests.router = router
+            node.appsForCopies = { registry.apps }
             // Leftovers from apps removed while their web view was still closing.
             try? await Task.sleep(for: .seconds(5))
             await registry.sweepUnusedDataStores()

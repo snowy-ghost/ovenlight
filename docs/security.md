@@ -280,7 +280,8 @@ kept as carefully as the app's own:
 - **On the iPhone**, a copy lives with its app's data: readable only while the iPhone is
   unlocked, kept out of backups, and deleted with the app, when its data is cleared, when
   sharing ends, when the connector says there's none, and after 30 days without a new
-  one. A guest removed while away keeps their copy until one of those happens.
+  one. A guest whose iPhone is offline when you remove them keeps their copy until
+  Ovenlight there next connects and learns of it, 30 days at most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
@@ -295,10 +296,10 @@ Showing a copy at the app's own address takes three things on the iPhone:
   app's address. It serves only connections the front proxy opened and announced, and
   only that app's host.
 - **A certificate made on the iPhone.** The copy server presents a certificate for the
-  app's host, made when the copy opens and signed by a key that never leaves the
-  iPhone's Keychain (this device only, so no backup can bring it to another iPhone). The
-  web view accepts it only for the app's own host on port 443, only while that view
-  shows the copy, and only those exact bytes. Any other certificate gets WebKit's usual
+  app's host, made when the copy opens and signed by a key kept in the iPhone's Keychain
+  for this device only, so no backup can bring it to another iPhone. Ovenlight's trust
+  check accepts it only for the app's own host on port 443, only while that view shows
+  the copy, and only those exact bytes. Any other certificate gets WebKit's usual
   check. WebKit remembers a certificate it accepted for the rest of its session, so the
   route is what keeps it away from the live app: the app's address reaches the copy
   server only while the copy shows.
@@ -307,8 +308,9 @@ WebKit takes that certificate only because Ovenlight's Info.plist excepts `ts.ne
 App Transport Security with `NSExceptionAllowsInsecureHTTPLoads`, Apple's documented key
 for overriding a server's trust. The exception lets a web view's own trust handler decide
 for `ts.net` (only Keep Warm's does). It would also let plain HTTP through, so Ovenlight
-refuses any `http` load of a `ts.net` name, and the front proxy passes only TLS. Apps on
-other domains get no copies.
+refuses any `http` load of a `ts.net` name, in its web views and in its own fetches of an
+app's name and icon, and the front proxy passes only TLS. Apps on other domains get no
+copies.
 
 ## Feedback
 

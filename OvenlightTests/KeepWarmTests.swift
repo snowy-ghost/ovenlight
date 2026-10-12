@@ -140,6 +140,27 @@ final class CopyStoreTests: XCTestCase {
     }
 }
 
+/// With App Transport Security's exception for ts.net, plain HTTP to a tailnet name would
+/// go out: an app's name and icon come over HTTPS only, redirects included.
+final class HTTPSOnlyTests: XCTestCase {
+    func testAppMetadataStaysOnHTTPS() async throws {
+        let plain = try XCTUnwrap(URL(string: "http://\(appHost)/icon.png"))
+        let secure = try XCTUnwrap(URL(string: "https://\(appHost)/icon.png"))
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        do {
+            _ = try await HTTPSOnly.data(from: plain, session: session)
+            XCTFail("plain HTTP went out")
+        } catch {}
+        let redirect = try XCTUnwrap(HTTPURLResponse(url: secure, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: nil))
+        let task = session.dataTask(with: secure)
+        let toPlain = await HTTPSOnly().urlSession(session, task: task, willPerformHTTPRedirection: redirect, newRequest: URLRequest(url: plain))
+        XCTAssertNil(toPlain, "a redirect to plain HTTP was followed")
+        let toSecure = await HTTPSOnly().urlSession(session, task: task, willPerformHTTPRedirection: redirect, newRequest: URLRequest(url: secure))
+        XCTAssertEqual(toSecure?.url, secure)
+    }
+}
+
 /// Answers every request from a table, keyed by path, for the fetcher's tests.
 final class StubProtocol: URLProtocol {
     static var answers: [String: (status: Int, headers: [String: String], body: Data)] = [:]
@@ -665,5 +686,113 @@ final class KeepWarmWebTests: XCTestCase {
         } catch {
             // Closed before the handshake: as it should be.
         }
+    }
+}
+
+/// A plain HTTP server on loopback for driving an app's coordinator: each path's page,
+/// after a delay. Anything else is a 404, which the load gate's probe takes as an answer.
+final class PageServer: @unchecked Sendable {
+    struct Page {
+        var delay: TimeInterval = 0
+        var body: String
+    }
+
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "page-server")
+    private let pages: [String: Page]
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+    init(_ pages: [String: Page]) async throws {
+        self.pages = pages
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = { [weak self] in self?.serve($0) }
+        let once = Once()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            listener.stateUpdateHandler = { state in
+                if case .ready = state { once.run { continuation.resume() } }
+                if case .failed(let error) = state { once.run { continuation.resume(throwing: error) } }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() { listener.cancel() }
+
+    private func serve(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: HTTPHead.maxSize) { [queue, pages] data, _, _, _ in
+            let path = data.flatMap(HTTPHead.parse).map { String($0.target.split(separator: "?")[0]) } ?? ""
+            let page = pages[path]
+            queue.asyncAfter(deadline: .now() + (page?.delay ?? 0)) {
+                let body = Data((page?.body ?? "not found").utf8)
+                let head = "HTTP/1.1 \(page == nil ? "404 Not Found" : "200 OK")\r\nContent-Type: text/html\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+    }
+}
+
+/// An app's coordinator, driving a real web view, ends its first load whatever WebKit
+/// reports about the loads it replaced.
+@MainActor
+final class CoordinatorLoadTests: XCTestCase {
+    private var windows: [UIWindow] = []
+
+    override func tearDown() async throws {
+        windows.forEach { $0.isHidden = true }
+    }
+
+    /// The coordinator of a page at `server`, in a window, with its first load started.
+    private func open(_ server: PageServer) -> (WebCoordinator, WKWebView) {
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://127.0.0.1:\(server.port)/")!)
+        let coordinator = WebCoordinator(app: app, node: nil)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
+        webView.navigationDelegate = coordinator
+        coordinator.webView = webView
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
+        let controller = UIViewController()
+        controller.view.addSubview(webView)
+        window.rootViewController = controller
+        window.isHidden = false
+        windows.append(window)
+        coordinator.start()
+        return (coordinator, webView)
+    }
+
+    private func loaded(_ coordinator: WebCoordinator, within seconds: Double = 15) async -> Bool {
+        let deadline = Date.now.addingTimeInterval(seconds)
+        while !coordinator.hasLoadedOnce, Date.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        return coordinator.hasLoadedOnce
+    }
+
+    /// A start page that sends itself on while one of its images still loads: the load
+    /// that took its place counts.
+    func testAStartPageThatSendsItselfOn() async throws {
+        let server = try await PageServer([
+            "/": .init(body: #"<img src="/slow.png"><script>setTimeout(() => location.href = "/next", 50)</script>"#),
+            "/slow.png": .init(delay: 3, body: ""),
+            "/next": .init(body: "<h1>Next</h1>"),
+        ])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        let done = await loaded(coordinator)
+        XCTAssertTrue(done, "still loading at \(webView.url?.absoluteString ?? "nil")")
+    }
+
+    /// Reload while the first page is still on its way: WebKit ignores a reload before a
+    /// page has committed, so it loads the start page instead.
+    func testReloadBeforeTheFirstPage() async throws {
+        let server = try await PageServer(["/": .init(delay: 1.5, body: "<h1>Slow</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        try await Task.sleep(for: .milliseconds(700))
+        coordinator.reload()
+        let done = await loaded(coordinator)
+        XCTAssertTrue(done, "still loading at \(webView.url?.absoluteString ?? "nil")")
     }
 }

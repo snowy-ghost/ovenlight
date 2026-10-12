@@ -55,6 +55,8 @@ final class KeepWarmSession {
     private static var asked: [UUID: Date] = [:]
     /// The fetch under way for each store.
     private static var fetches: [UUID: Task<Void, Never>] = [:]
+    /// The stores whose copy a page shows, which no new copy may replace under it.
+    private static var showing: Set<UUID> = []
 
     /// Nil for an app Keep Warm can't serve, or one loaded without a node.
     init?(app: WebApp, node: MembershipNode?) {
@@ -75,6 +77,7 @@ final class KeepWarmSession {
             return nil
         }
         self.server = server
+        Self.showing.insert(app.dataStoreID)
         node.front.route(app.host, to: server)
         return copy.manifest.made
     }
@@ -83,6 +86,7 @@ final class KeepWarmSession {
     func close() {
         guard let server else { return }
         self.server = nil
+        Self.showing.remove(app.dataStoreID)
         node.front.route(app.host, to: nil)
         server.stop()
     }
@@ -102,6 +106,7 @@ final class KeepWarmSession {
     /// recent.
     static func refreshIfDue(app: WebApp, node: MembershipNode, after settle: Duration = .zero, now: Date = .now) {
         let id = app.dataStoreID
+        guard !showing.contains(id) else { return }
         if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
         if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
         guard fetches[id] == nil else { return }

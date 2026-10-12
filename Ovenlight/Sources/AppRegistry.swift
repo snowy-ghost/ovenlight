@@ -227,7 +227,7 @@ final class AppRegistry: ObservableObject {
     func refreshMetadata(for id: UUID) async {
         guard let app = apps.first(where: { $0.id == id }), let session = session(app) else { return }
         if app.hasConnector, let url = URL(string: "https://\(app.host)\(OvenlightManifest.path)"),
-           let (data, _) = try? await session.data(from: url), let manifest = OvenlightManifest.parse(data),
+           let (data, _) = try? await HTTPSOnly.data(from: url, session: session), let manifest = OvenlightManifest.parse(data),
            let index = apps.firstIndex(where: { $0.id == id }) {
             if apps[index].hasDefaultName { apps[index].name = manifest.name }
             apps[index].manifestName = manifest.name
@@ -243,7 +243,7 @@ final class AppRegistry: ObservableObject {
         let links = ManifestParser.links(inHTML: html, baseURL: app.startURL)
         var meta = ManifestParser.Metadata(name: ManifestParser.title(inHTML: html))
         if let manifestURL = links.manifest,
-           let (data, _) = try? await session.data(from: manifestURL) {
+           let (data, _) = try? await HTTPSOnly.data(from: manifestURL, session: session) {
             let fromManifest = ManifestParser.metadata(fromManifest: data, manifestURL: manifestURL)
             meta.name = fromManifest.name ?? meta.name
             meta.themeColorHex = fromManifest.themeColorHex
@@ -263,7 +263,7 @@ final class AppRegistry: ObservableObject {
 
     private func saveIcon(from url: URL, for id: UUID) async {
         guard let app = apps.first(where: { $0.id == id }), let session = session(app),
-              let (data, _) = try? await session.data(from: url),
+              let (data, _) = try? await HTTPSOnly.data(from: url, session: session),
               let image = await Task.detached(operation: { Self.iconImage(from: data) }).value, let png = image.pngData(),
               let index = apps.firstIndex(where: { $0.id == id }) else { return }
         let file = "\(id.uuidString).png"
@@ -282,8 +282,25 @@ final class AppRegistry: ObservableObject {
     }
 
     private func fetchString(_ url: URL, session: URLSession) async throws -> (String, URLResponse) {
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await HTTPSOnly.data(from: url, session: session)
         return (String(decoding: data, as: UTF8.self), response)
+    }
+}
+
+/// Fetches for an app's name and icon, which go where its pages and manifest say, over
+/// HTTPS only, redirects included. App Transport Security's exception for ts.net (Keep
+/// Warm's copies) would otherwise let a page send them to a tailnet name in plain HTTP.
+final class HTTPSOnly: NSObject, URLSessionTaskDelegate, Sendable {
+    private static let delegate = HTTPSOnly()
+
+    static func data(from url: URL, session: URLSession) async throws -> (Data, URLResponse) {
+        guard url.scheme?.lowercased() == "https" else { throw URLError(.appTransportSecurityRequiresSecureConnection) }
+        return try await session.data(from: url, delegate: delegate)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        request.url?.scheme?.lowercased() == "https" ? request : nil
     }
 }
 
