@@ -49,15 +49,17 @@ struct HTTPReply {
     func encoded(head: Bool) -> Data {
         var text = "HTTP/1.1 \(status) \(HTTPURLResponse.localizedString(forStatusCode: status).capitalized)\r\n"
         for (name, value) in headers { text += "\(name): \(value)\r\n" }
-        text += "Content-Length: \(body.count)\r\n\r\n"
-        return Data(text.utf8) + (head ? Data() : body)
+        // A 204 has no body, and gives no length.
+        if status != 204 { text += "Content-Length: \(body.count)\r\n" }
+        return Data((text + "\r\n").utf8) + (head ? Data() : body)
     }
 }
 
-/// What a copy answers. Reads come from the copy. A write or a WebSocket gets a 503 that
-/// says the app is a copy. `whoami` answers as the connector did, with when the copy was
-/// made. Anything not in the copy gets a 404, a short page for a navigation. Every answer
-/// says `no-store`, so nothing from a copy stays in WebKit's cache for the live app.
+/// What a copy answers. Reads come from the copy. A script's write or a WebSocket gets a
+/// 503 that says the app is a copy, and a form's write a 204, which leaves the page as it
+/// was. `whoami` answers as the connector did, with when the copy was made. Anything not
+/// in the copy gets a 404, a short page for a navigation. Every answer says `no-store`, so
+/// nothing from a copy stays in WebKit's cache for the live app.
 struct CopyResponder {
     let host: String
     let appName: String
@@ -79,7 +81,7 @@ struct CopyResponder {
         }
         let navigation = head.headers["sec-fetch-dest"] == "document" || head.headers["accept"]?.contains("text/html") == true
         guard head.method == "GET" || head.method == "HEAD" else {
-            return navigation ? changesAreOffPage()
+            return navigation ? notSaved()
                 : json(503, code: "read_only", "This is a copy of \(appName), so changes are off until \(computer) is back.")
         }
         if head.headers["upgrade"] != nil {
@@ -117,33 +119,28 @@ struct CopyResponder {
         HTTPReply(status: status, headers: common(type: "text/plain; charset=utf-8", code: code), body: Data((message + "\n").utf8))
     }
 
+    /// A short page in the copy's own words, for a navigation to a page it doesn't hold.
     private func notInCopyPage() -> HTTPReply {
-        page(404, code: "not_in_copy", title: "Not in the Copy",
-             text: "This page of \(appName) isn't in the copy on this iPhone. It opens once \(computer) is back.",
-             link: #"<a href="/">Go to the Start Page</a>"#)
-    }
-
-    /// A change sent by a navigation, as a plain form does: a page, not the JSON a script gets.
-    private func changesAreOffPage() -> HTTPReply {
-        page(503, code: "read_only", title: "Changes Are Off",
-             text: "This is a copy of \(appName), so it can't save changes. They work again once \(computer) is back.",
-             link: ##"<a href="#" onclick="history.back(); return false">Go Back</a>"##)
-    }
-
-    /// A short page in the copy's own words, for a navigation it can't serve.
-    private func page(_ status: Int, code: String, title: String, text: String, link: String) -> HTTPReply {
-        let text = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        let text = "This page of \(appName) isn't in the copy on this iPhone. It opens once \(computer) is back."
+            .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
         let page = """
         <!doctype html>
         <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="color-scheme" content="light dark"><title>\(title)</title>
+        <meta name="color-scheme" content="light dark"><title>Not in the Copy</title>
         <style>body{font:17px -apple-system,system-ui;margin:0;min-height:100vh;display:grid;place-items:center;text-align:center;padding:0 24px}
         h1{font-size:22px;margin:0 0 8px}p{margin:0 0 20px;color:GrayText}a{color:LinkText}</style></head>
-        <body><main><h1>\(title)</h1><p>\(text)</p>
-        \(link)</main></body></html>
+        <body><main><h1>Not in the Copy</h1><p>\(text)</p>
+        <a href="/">Go to the Start Page</a></main></body></html>
         """
-        return HTTPReply(status: status, headers: common(type: "text/html; charset=utf-8", code: code), body: Data(page.utf8))
+        return HTTPReply(status: 404, headers: common(type: "text/html; charset=utf-8", code: "not_in_copy"), body: Data(page.utf8))
+    }
+
+    /// A change sent by a navigation, as a plain form sends one: no page, so the person stays
+    /// on theirs with what they typed, nothing waits in history to be sent again, and the
+    /// copy's label says it wasn't saved.
+    private func notSaved() -> HTTPReply {
+        HTTPReply(status: 204, headers: [("Cache-Control", "no-store"), ("Ovenlight-Copy", made), ("Ovenlight-Error", "read_only")], body: Data())
     }
 }
 

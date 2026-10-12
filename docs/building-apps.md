@@ -387,8 +387,9 @@ finds its storage as the person left it
   builds what it shows from a WebSocket shows nothing there.
 - Give a page and its data different URLs rather than one URL that answers by `Accept`:
   a copy keeps one answer for each path and query.
-- Let the page notice it's a copy: writes get 503 with `Ovenlight-Error: read_only`,
-  every answer carries `Ovenlight-Copy` with when the copy was made, and
+- Let the page notice it's a copy: a script's writes get 503 with
+  `Ovenlight-Error: read_only` (a form's leave the page as it was), every answer carries
+  `Ovenlight-Copy` with when the copy was made, and
   `/__ovenlight/whoami` adds a `copy` field. Ovenlight already says when the copy was
   made, in its pill at the top, so turn editing off rather than show an error.
 - The connector's requests for a copy carry `Ovenlight-Copy: 1`, so leave them out of

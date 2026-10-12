@@ -8,6 +8,8 @@ struct CopyLabel: Equatable {
     var text: String
     var tag: String
 
+    static let symbol = "clock.arrow.circlepath"
+
     init(made: Date, owner: String?, looking: Bool, notSaved: Bool, now: Date = .now) {
         switch true {
         case looking: (text, tag) = (ConnectionCopy.lookingFor(owner: owner), ConnectionCopy.lookingTag)
@@ -24,29 +26,38 @@ struct CopyLabelButton: View {
 
     var body: some View {
         Button(action: action) {
-            Label(label.text, systemImage: "clock.arrow.circlepath")
-                .font(.footnote.weight(.semibold))
-                .lineLimit(1)
-                .padding(.leading, 10)
-                .padding(.trailing, 14)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+            // In full when the capsule has room, else as the handle says it.
+            ViewThatFits(in: .horizontal) {
+                Label(label.text, systemImage: CopyLabel.symbol)
+                Label(label.tag, systemImage: CopyLabel.symbol)
+            }
+            .font(.footnote.weight(.semibold))
+            .lineLimit(1)
+            .padding(.leading, 10)
+            .padding(.trailing, 14)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .layoutPriority(1)
+        .accessibilityLabel(label.text)
         .accessibilityHint("Explains the copy, and tries the computer again.")
+        .accessibilityShowsLargeContentViewer { Label(label.text, systemImage: CopyLabel.symbol) }
     }
 }
 
-/// The handle's tag for a copy, in the strip the handle already takes.
+/// The handle's tag for a copy, in the strip the handle already takes. It keeps to the
+/// strip at any text size, out of the way of the app's own controls: at the largest sizes,
+/// holding it shows it larger.
 struct CopyTag: View {
     let tag: String
 
     var body: some View {
-        Label(tag, systemImage: "clock.arrow.circlepath")
+        Label(tag, systemImage: CopyLabel.symbol)
             .font(.caption2.weight(.semibold))
             .lineLimit(1)
             .padding(.horizontal, 8)
             .frame(height: 20)
             .ovenlightGlass(in: Capsule())
+            .dynamicTypeSize(...DynamicTypeSize.large)
     }
 }

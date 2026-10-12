@@ -130,16 +130,8 @@ struct AppChrome: View {
                     Button(action: actions.lock) { Label("Lock Ovenlight", systemImage: "lock") }
                 }
             } label: {
-                if copy == nil {
-                    menuLabel(name: .truncating)
-                } else {
-                    // Beside a copy's label, a name too long for the capsule gives way to the
-                    // icon alone rather than shrinking to a letter or two.
-                    ViewThatFits(in: .horizontal) {
-                        menuLabel(name: .whole)
-                        menuLabel(name: .none)
-                    }
-                }
+                // Beside a copy's label, the icon alone: the capsule has no room for the name.
+                menuLabel(named: copy == nil)
             }
             .accessibilityLabel("\(app.name) options")
             // The name alone: the viewer would draw the app's icon as a flat silhouette.
@@ -160,16 +152,13 @@ struct AppChrome: View {
         .frame(maxWidth: 320)
     }
 
-    private enum MenuName { case truncating, whole, none }
-
-    private func menuLabel(name: MenuName) -> some View {
+    private func menuLabel(named: Bool) -> some View {
         HStack(spacing: 7) {
             AppIconView(app: app, image: icon, size: 22)
-            if name != .none {
+            if named {
                 Text(app.name)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
-                    .fixedSize(horizontal: name == .whole, vertical: false)
             }
             Image(systemName: "chevron.down")
                 .font(.system(size: 11, weight: .bold))
@@ -235,6 +224,9 @@ private struct ChromeHandle: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(copyTag.map { "\($0). Show App Menu" } ?? "Show App Menu")
+        .accessibilityShowsLargeContentViewer {
+            if let copyTag { Label(copyTag, systemImage: CopyLabel.symbol) } else { Text("Show App Menu") }
+        }
     }
 }
 

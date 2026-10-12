@@ -133,17 +133,19 @@ private struct AppPage: View {
         .sensoryFeedback(.warning, trigger: coordinator.refusedWrites)
         .task(id: coordinator.refusedWrites) {
             guard coordinator.refusedWrites > 0 else { return }
+            // VoiceOver hears it once for changes turned down one after another.
+            if !notSaved { AccessibilityNotification.Announcement(ConnectionCopy.notSaved).post() }
             notSaved = true
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { notSaved = false }
         }
-        // VoiceOver hears the switch, as a reader sees the label.
+        // VoiceOver hears the switch, as a reader sees the label: to the copy as it opens,
+        // and back once a live page has loaded.
         .onChange(of: coordinator.copyMade) { old, new in
-            if let new, old == nil {
-                AccessibilityNotification.Announcement(ConnectionCopy.showingCopy(new)).post()
-            } else if new == nil, old != nil {
-                AccessibilityNotification.Announcement(ConnectionCopy.liveAgain(app.name)).post()
-            }
+            if let new, old == nil { AccessibilityNotification.Announcement(ConnectionCopy.showingCopy(new)).post() }
+        }
+        .onChange(of: coordinator.liveAfterCopy) {
+            AccessibilityNotification.Announcement(ConnectionCopy.liveAgain(app.name)).post()
         }
         .animation(.easeOut(duration: 0.25), value: coordinator.hasLoadedOnce)
         .animation(.easeOut(duration: 0.25), value: coordinator.loadError)

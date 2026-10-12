@@ -120,6 +120,9 @@ final class KeepWarmSession {
     /// Whether this iPhone has a copy of the app to show.
     var hasCopy: Bool { CopyStore.shared.stamp(for: app.dataStoreID) != nil }
 
+    /// Whether the copy is open, at the app's address.
+    var isOpen: Bool { server != nil }
+
     /// Whether the copy on screen holds `url`'s page, so it can open there.
     func holds(_ url: URL) -> Bool {
         guard let server, Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(app.host) else { return false }
@@ -184,9 +187,11 @@ extension ConnectionCopy {
         "Copy from \(copyTime(made, now: now))"
     }
 
-    /// The same, short enough for the chrome's handle.
+    /// The same, short enough for the chrome's handle: the time, or the day without its year.
     static func copyTag(_ made: Date, now: Date = .now) -> String {
-        "Copy \(copyTime(made, now: now))"
+        let when = Calendar.current.isDate(made, inSameDayAs: now)
+            ? made.formatted(date: .omitted, time: .shortened) : made.formatted(.dateTime.month(.abbreviated).day())
+        return "Copy \(when)"
     }
 
     /// Whose computer a copy waits for, as the person reading it says it: nil for their own.

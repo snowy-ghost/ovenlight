@@ -1,5 +1,7 @@
 import CryptoKit
 import Network
+import os
+import SwiftUI
 import WebKit
 import XCTest
 @testable import Ovenlight
@@ -274,14 +276,15 @@ final class CopyResponderTests: XCTestCase {
         let socket = r.reply(to: request("/ws", ["upgrade": "websocket"]))
         XCTAssertEqual(socket.status, 503)
         XCTAssertEqual(socket.header("Ovenlight-Error"), "unavailable")
-        // A script reads why, and a plain form gets a page that says so, both naming whose
-        // computer the copy waits for.
+        // A script reads why, naming whose computer the copy waits for. A plain form gets no
+        // page, so the person stays on theirs.
         let fetched = r.reply(to: request("/api/recipes", ["accept": "application/json"], method: "POST"))
         XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("until Riley's computer is back"))
         let form = r.reply(to: request("/recipes", ["sec-fetch-dest": "document", "accept": "text/html"], method: "POST"))
-        XCTAssertEqual(form.status, 503)
-        XCTAssertEqual(form.header("Content-Type"), "text/html; charset=utf-8")
-        XCTAssertTrue(String(decoding: form.body, as: UTF8.self).contains("Changes Are Off"))
+        XCTAssertEqual(form.status, 204)
+        XCTAssertEqual(form.header("Ovenlight-Error"), "read_only")
+        XCTAssertTrue(form.body.isEmpty)
+        XCTAssertFalse(String(decoding: form.encoded(head: false), as: UTF8.self).contains("Content-Length"))
     }
 
     func testWhoamiSaysItIsACopy() throws {
@@ -403,6 +406,20 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertTrue(copy.tag.hasPrefix("Copy "))
         XCTAssertEqual(CopyLabel(made: now, owner: "Riley", looking: true, notSaved: false, now: now).text, "Looking for Riley's computer…")
         XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: false, notSaved: true, now: now).tag, ConnectionCopy.notSavedTag)
+        let lastYear = now.addingTimeInterval(-400 * 86_400)
+        XCTAssertEqual(ConnectionCopy.copyTag(lastYear, now: now), "Copy " + lastYear.formatted(.dateTime.month(.abbreviated).day()),
+                       "the handle gives an older copy's day without its year")
+    }
+
+    /// The handle's tag keeps to the strip the docs leave it, at any text size.
+    @MainActor
+    func testTheTagKeepsToTheHandlesStrip() {
+        for tag in ["Copy 12:59 PM", "Copy Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag] {
+            let view = CopyTag(tag: tag).environment(\.dynamicTypeSize, .accessibility5)
+            let size = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1000, height: 1000))
+            XCTAssertLessThanOrEqual(size.width, 120, tag)
+            XCTAssertLessThanOrEqual(size.height, 20, tag)
+        }
     }
 }
 
@@ -569,10 +586,10 @@ final class KeepWarmWebTests: XCTestCase {
         node.stop()
     }
 
-    private func showCopy() async throws -> CopyServer {
+    private func showCopy(refused: @escaping @Sendable () -> Void = {}) async throws -> CopyServer {
         let store = temporaryStore(self)
         let copy = try XCTUnwrap(store.copy(for: try saveCopy(recipeBox, in: store)))
-        let server = try await CopyServer.start(host: appHost, appName: "Recipe Box", copy: copy)
+        let server = try await CopyServer.start(host: appHost, appName: "Recipe Box", copy: copy, refused: refused)
         self.server = server
         front.route(appHost, to: server)
         return server
@@ -604,6 +621,29 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertEqual(json["copyAt"] as? String, "2026-10-11T14:02:07Z")
         XCTAssertEqual(json["kept"] as? String, "yes")
         XCTAssertTrue(node.connects.isEmpty, "nothing went to the node: \(node.connects)")
+    }
+
+    /// A form's change leaves the page as it was, with what was typed, and nothing in history
+    /// to send again, and the copy says it turned one down.
+    func testAFormsChangeStaysOnItsPage() async throws {
+        let refusals = OSAllocatedUnfairLock(initialState: 0)
+        let server = try await showCopy(refused: { refusals.withLock { $0 += 1 } })
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let error = await browser.load("https://\(appHost)/")
+        XCTAssertNil(error)
+        _ = try await browser.run("""
+            document.body.insertAdjacentHTML('beforeend', '<form method="post" action="/recipes"><input name="name" value="Stew"></form>');
+            window.stayed = 'yes';
+            document.querySelector('form').submit();
+            return '';
+            """)
+        for _ in 0..<60 where refusals.withLock({ $0 }) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .milliseconds(500))
+        let page = try await browser.run("return JSON.stringify({ stayed: window.stayed ?? null, name: document.querySelector('input').value, path: location.pathname })")
+        XCTAssertEqual(refusals.withLock { $0 }, 1)
+        XCTAssertEqual(page, #"{"stayed":"yes","name":"Stew","path":"/"}"#)
+        XCTAssertTrue(browser.webView.backForwardList.backList.isEmpty, "nothing waits in history")
     }
 
     /// Without the trust the coordinator gives it, the copy server's certificate is refused.

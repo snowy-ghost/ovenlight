@@ -292,28 +292,32 @@ when its host is a `ts.net` name:
   same for every app it has a copy of whose computer answers, unless that copy is on
   screen, so a copy is as fresh as the last time Ovenlight was open. It fetches the
   bodies it lacks, checks each against its hash, and swaps the new manifest in only once
-  it has them all and it holds the app's start page. An entry it can't read costs only that entry. A 404
-  `not_found` deletes the copy it had, and any other failure keeps it.
+  it has them all and it holds the app's start page. An entry it can't read costs only
+  that entry. A 404 `not_found` deletes the copy it had, and any other failure keeps it.
 - When the app opens, it shows the copy at once if this iPhone has no network or the
   node's network lists the computer as offline, after 5 seconds if its node is still
   connecting or has failed, and after the load gate's 10 seconds if the computer doesn't
-  answer. A page already open gives way to its copy the same way when it comes back on
-  screen, and when a tapped link or Reload can't reach the computer. The copy opens on
+  answer. A page already open gives way to its copy when a tapped link or Reload can't
+  reach the computer, and when it comes back on screen, from the Home Screen or another
+  app, and the computer hasn't answered 10 seconds of probes, or its node or the iPhone
+  hasn't been online for 30 seconds. One the person is typing in stays. The copy opens on
   the page the person was on, or was going to, when it holds that page, and otherwise on
   the start page. A copy without the app's start page isn't shown. The copy is served
   from the iPhone at the app's own address, and Ovenlight's capsule at the top says
   "Copy from 2:14 PM", its handle "Copy 2:14 PM". VoiceOver hears when a copy opens and
-  when the app is live again. On the Home Screen, an app whose computer doesn't answer
-  shows the copy's clock on its icon, where one without a copy dims.
+  when a live page has loaded again. On the Home Screen, an app whose computer doesn't
+  answer shows the copy's clock on its icon, where one without a copy dims.
 - While the copy shows because the computer can't be reached, it looks for the computer
   for a minute after the copy opens and for a minute each time the app comes back on
   screen. The app goes live once the computer answers, back on the page the copy
-  replaced unless the person moved on in the copy. Reload, or Try Again from the copy's
+  replaced, or the one it opened on for a tapped link, unless the person moved on in the
+  copy. Reload, or Try Again from the copy's
   label, looks for 15 seconds, saying so on the label, and restarts a node that failed.
   If the computer still doesn't answer, the copy stays as it was. A change the copy turns
-  down makes the label say "Not saved" for a moment, and a form that sends one gets a
-  "Changes Are Off" page. Send Feedback waits for the computer. A copy that can't load
-  gives way to an error with Try Again.
+  down makes the label say "Not saved" for a moment, as VoiceOver does, and a form that
+  sends one stays as it was, with what the person typed. Send Feedback waits for the
+  computer. A copy whose page ends shows again at once, and one that can't load gives
+  way to an error with Try Again.
 - The copy is part of the app's data on the iPhone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one.
 

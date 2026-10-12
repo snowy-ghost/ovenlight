@@ -220,7 +220,8 @@ final class MembershipNode: ObservableObject {
     var onLoginLost: () -> Void = {}
     /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`).
     var onPeersGone: (Set<String>) -> Void = { _ in }
-    /// Runs each time the node's look at its machines has answers (see `record`).
+    /// Runs each time the node's look at its machines has answers (see `record`), once the
+    /// look has made the node ready.
     var onAnswers: () -> Void = {}
 
     /// What the node's web views go through (see `FrontProxy`): to the node, or to an
@@ -541,6 +542,7 @@ final class MembershipNode: ObservableObject {
         if outcome.reachable || hosts.isEmpty {
             if isOwner, discovered != outcome.apps { discovered = outcome.apps }
             send(.reachable)
+            onAnswers()
         } else {
             send(.unreachable)
             if case .retrying(let attempt) = state {
@@ -559,6 +561,7 @@ final class MembershipNode: ObservableObject {
         let outcome = await probe(hosts)
         record(outcome, probed: hosts)
         if outcome.reachable, isOwner, discovered != outcome.apps { discovered = outcome.apps }
+        if outcome.reachable || hosts.isEmpty { onAnswers() }
     }
 
     private func record(_ outcome: Discovery.Outcome, probed hosts: [String]) {
@@ -567,7 +570,6 @@ final class MembershipNode: ObservableObject {
         probedHosts = hosts
         let answers = Dictionary(uniqueKeysWithValues: hosts.map { ($0, outcome.answered[$0] ?? false) })
         if answers != self.answers { self.answers = answers }
-        onAnswers()
     }
 
     /// Checks that this app's host answers through the node's current proxy. Any HTTP

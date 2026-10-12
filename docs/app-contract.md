@@ -203,9 +203,10 @@ and no `X-Forwarded-For`.
 
 In a copy, every answer carries `Ovenlight-Copy` with when the copy was made and
 `Cache-Control: no-store`. A write (POST, PUT, PATCH, DELETE) gets 503 with the code
-`read_only` in `Ovenlight-Error` and the JSON body, a WebSocket gets 503 `unavailable`,
-and a path the copy doesn't hold gets 404 `not_in_copy`, as a short page for a
-navigation. `GET /__ovenlight/whoami` answers as the connector did, with
+`read_only` in `Ovenlight-Error` and the JSON body, or, sent by a form, 204 with that
+header, which leaves the page as it was. A WebSocket gets 503 `unavailable`, and a path
+the copy doesn't hold gets 404 `not_in_copy`, as a short page for a navigation.
+`GET /__ovenlight/whoami` answers as the connector did, with
 `"copy": {"at": "<when it was made>"}` added.
 
 ## Feedback
