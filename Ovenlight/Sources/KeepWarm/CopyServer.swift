@@ -79,7 +79,10 @@ struct CopyResponder {
         guard host == self.host else {
             return text(421, code: "bad_request", "Use this app's address.")
         }
-        let navigation = head.headers["sec-fetch-dest"] == "document" || head.headers["accept"]?.contains("text/html") == true
+        // A navigation, as the browser says, not a script that asks for HTML, as Turbo and
+        // Inertia do: a script must see its write fail.
+        let navigation = head.headers["sec-fetch-mode"].map { $0 == "navigate" }
+            ?? (head.headers["sec-fetch-dest"] == "document" || head.headers["accept"]?.contains("text/html") == true)
         guard head.method == "GET" || head.method == "HEAD" else {
             return navigation ? notSaved()
                 : json(503, code: "read_only", "This is a copy of \(appName), so changes are off until \(computer) is back.")

@@ -223,6 +223,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// the copy's only by its fragment (see `load`).
     private var fragmentAfterLoad: URL?
     private var activation: NSObjectProtocol?
+    private var online: AnyCancellable?
 
     init(app: WebApp, node: MembershipNode?) {
         self.app = app
@@ -234,6 +235,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                                                             object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if let self, self.webView?.window != nil { self.pageAppeared() }
+            }
+        }
+        // A copy on screen looks for its computer as soon as the iPhone is back online, as
+        // after Airplane Mode goes off in Control Center, which leaves Ovenlight on screen.
+        online = NetworkPath.shared.$isOffline.removeDuplicates().dropFirst().filter { !$0 }.sink { [weak self] _ in
+            MainActor.assumeIsolated {
+                if let self, self.copyMade != nil, self.copyLooksForLive, self.webView?.window != nil { self.watchForLive(atOnce: true) }
             }
         }
     }
@@ -253,6 +261,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         watcher?.cancel()
         liveWatch?.cancel()
         liveCheck?.cancel()
+        online?.cancel()
         keepWarm?.close()
         if let activation { NotificationCenter.default.removeObserver(activation) }
         for (download, file) in downloads.values {
@@ -523,19 +532,21 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         liveCheck = Task { [weak self] in
             let start = ContinuousClock.now
             var probingSince: ContinuousClock.Instant?
-            while true {
+            checking: while true {
                 guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped else { return }
-                if node.state == .ready, !NetworkPath.shared.isOffline {
+                switch node.state {
+                case .needsLogin, .awaitingApproval:
+                    // Sign-in and approval have their own screens.
+                    return
+                case .ready where !NetworkPath.shared.isOffline:
                     let since = probingSince ?? .now
                     probingSince = since
                     if await node.canReach(app) != .unreachable { return }
-                    if ContinuousClock.now - since >= .seconds(AppLoadGate.reachTimeout) { break }
-                } else if NetworkPath.shared.isOffline || nodeIsConnectingOrFailed {
+                    if ContinuousClock.now - since >= .seconds(AppLoadGate.reachTimeout) { break checking }
+                default:
+                    // Connecting, starting again, failed, or the iPhone offline.
                     probingSince = nil
-                    if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break }
-                } else {
-                    // Sign-in and approval have their own screens.
-                    return
+                    if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }
                 }
             }
             guard let self, copyMade == nil, gate == .ready, !stopped, !Task.isCancelled, await !isTyping() else { return }
@@ -543,15 +554,25 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    /// Whether the person is typing in the page: a field that takes text has focus.
+    /// Whether the person is typing in the page (see `typingScript`).
     private func isTyping() async -> Bool {
-        let script = """
-            const e = document.activeElement;
+        (try? await webView?.callAsyncJavaScript(Self.typingScript, contentWorld: .defaultClient)) as? Bool ?? false
+    }
+
+    /// Whether a field that takes text has focus, in the page, a web component or a frame
+    /// of its own. A frame from elsewhere with focus may hold one too.
+    static let typingScript = """
+            let e = document.activeElement;
+            while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') {
+                if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; }
+                let inner = null;
+                try { inner = e.contentDocument?.activeElement; } catch {}
+                if (!inner) return true;
+                e = inner;
+            }
             return !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
                 !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type));
             """
-        return (try? await webView?.callAsyncJavaScript(script, contentWorld: .defaultClient)) as? Bool ?? false
-    }
 
     /// Try Again or Reload over a copy: looks for the computer for a while, as the copy's
     /// label says, and goes live once it answers. If it doesn't, the copy stays as it was,

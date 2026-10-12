@@ -48,6 +48,8 @@ private struct AppPage: View {
     @State private var aboutCopy = false
     /// For a moment after the copy turns a change down, its label says so.
     @State private var notSaved = false
+    /// Changes the copy turned down while this screen is up, so reopening the app says nothing.
+    @State private var refusals = 0
     @ObservedObject private var network = NetworkPath.shared
 
     init(app: WebApp, onClose: @escaping () -> Void, webView: WKWebView, coordinator: WebCoordinator) {
@@ -131,8 +133,9 @@ private struct AppPage: View {
             }
         }
         .sensoryFeedback(.warning, trigger: coordinator.refusedWrites)
-        .task(id: coordinator.refusedWrites) {
-            guard coordinator.refusedWrites > 0 else { return }
+        .onChange(of: coordinator.refusedWrites) { refusals += 1 }
+        .task(id: refusals) {
+            guard refusals > 0 else { return }
             // VoiceOver hears it once for changes turned down one after another.
             if !notSaved { AccessibilityNotification.Announcement(ConnectionCopy.notSaved).post() }
             notSaved = true

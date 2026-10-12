@@ -280,11 +280,15 @@ final class CopyResponderTests: XCTestCase {
         // page, so the person stays on theirs.
         let fetched = r.reply(to: request("/api/recipes", ["accept": "application/json"], method: "POST"))
         XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("until Riley's computer is back"))
-        let form = r.reply(to: request("/recipes", ["sec-fetch-dest": "document", "accept": "text/html"], method: "POST"))
+        let form = r.reply(to: request("/recipes", ["sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "accept": "text/html"], method: "POST"))
         XCTAssertEqual(form.status, 204)
         XCTAssertEqual(form.header("Ovenlight-Error"), "read_only")
         XCTAssertTrue(form.body.isEmpty)
         XCTAssertFalse(String(decoding: form.encoded(head: false), as: UTF8.self).contains("Content-Length"))
+        // A script that asks for HTML, as Turbo and Inertia do, still sees its write fail.
+        let turbo = r.reply(to: request("/recipes", ["sec-fetch-mode": "cors", "accept": "text/vnd.turbo-stream.html, text/html"], method: "POST"))
+        XCTAssertEqual(turbo.status, 503)
+        XCTAssertEqual(turbo.header("Ovenlight-Error"), "read_only")
     }
 
     func testWhoamiSaysItIsACopy() throws {
@@ -788,6 +792,41 @@ final class PageServer: @unchecked Sendable {
                 connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
             }
         }
+    }
+}
+
+/// A page someone is typing in keeps its place over a copy: the check sees a field with
+/// focus in the page, in a web component, and in a frame.
+@MainActor
+final class TypingTests: XCTestCase {
+    func testSeesFieldsInComponentsAndFrames() async throws {
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        webView.loadHTMLString("""
+            <input id="text"><button id="button">Go</button><div id="host"></div>
+            <iframe id="frame" srcdoc="<textarea id='inner'></textarea>"></iframe>
+            <script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input id="shadowed">'</script>
+            """, baseURL: URL(string: "https://example.com/"))
+        for _ in 0..<100 where webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        func typing(after focus: String) async throws -> Bool {
+            _ = try await webView.callAsyncJavaScript(focus, contentWorld: .page)
+            return try await webView.callAsyncJavaScript(WebCoordinator.typingScript, contentWorld: .defaultClient) as? Bool ?? false
+        }
+        let nothing = try await typing(after: "document.activeElement?.blur()")
+        XCTAssertFalse(nothing)
+        let field = try await typing(after: "document.getElementById('text').focus()")
+        XCTAssertTrue(field)
+        let button = try await typing(after: "document.getElementById('button').focus()")
+        XCTAssertFalse(button)
+        let component = try await typing(after: "document.getElementById('host').shadowRoot.getElementById('shadowed').focus()")
+        XCTAssertTrue(component)
+        let frame = try await typing(after: "document.getElementById('frame').contentDocument.getElementById('inner').focus()")
+        XCTAssertTrue(frame)
     }
 }
 
