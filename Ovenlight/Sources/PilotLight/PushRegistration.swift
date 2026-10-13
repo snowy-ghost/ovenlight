@@ -35,6 +35,11 @@ final class PushRegistration: NSObject, ObservableObject {
     #endif
     static let offKey = "pilotLight.off"
     static let pendingKey = "pilotLight.pendingOff"
+    /// The last APNs token iOS gave, kept for removals: one made before iOS answers this
+    /// launch still finds a registration another tailnet device of this iPhone made.
+    static let lastTokenKey = "pilotLight.lastToken"
+    /// How long a removal waits for its computer before giving up on it.
+    static let pendingFor: TimeInterval = 30 * 24 * 3600
 
     private let defaults: UserDefaults
     /// What each connector took this launch. Each launch sends every registration once
@@ -93,6 +98,7 @@ final class PushRegistration: NSObject, ObservableObject {
         if UserDefaults.standard.string(forKey: "pushToken") != nil { return }
         #endif
         token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        defaults.set(token, forKey: Self.lastTokenKey)
         NodeManager.shared.registerForNotifications()
     }
 
@@ -108,30 +114,32 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// An app removed from Ovenlight. Its key goes, so nothing its connector still sends
-    /// opens, and its connector is told to stop, now or each time Ovenlight looks until it
-    /// can be: a computer asleep when the app goes would otherwise keep notifying.
+    /// opens, and its connector is told to forget this iPhone for it, now or each time
+    /// Ovenlight looks until it can be: a computer asleep when the app goes would otherwise
+    /// keep notifying, and would seal the sleep alert for the key that's gone.
     func forget(_ app: WebApp) {
         let host = PushKeys.normalized(app.host)
         sent[host] = nil
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
         defer { PushKeys.delete(host: host) }
-        guard app.hasConnector, let token, let key = PushKeys.key(for: host, owner: !app.isShared, create: false) else { return }
+        guard app.hasConnector, PushKeys.key(for: host, owner: !app.isShared, create: false) != nil else { return }
         var all = pending
-        all[host] = Pending(body: Self.body(token: token, key: PushKeys.publicKey(of: key), enabled: false), membershipID: app.membershipID)
+        all[host] = Pending(body: Self.removal(token: token ?? defaults.string(forKey: Self.lastTokenKey)),
+                            membershipID: app.membershipID, since: .now)
         pending = all
         retryPending()
     }
 
-    /// Sends each unregistration still owed, through the node that reaches its computer.
+    /// Sends each removal still owed, through the node that reaches its computer. One is
+    /// done once the connector answers, but for its own failure (5xx), and given up on
+    /// after 30 days, or when its share has ended, since the owner's connector then forgot
+    /// this iPhone with it.
     func retryPending() {
         let nodes = NodeManager.shared
         for (host, owed) in pending where !sending.contains(host) {
             let node = owed.membershipID == nil ? nodes.owner : owed.membershipID.flatMap(nodes.guestNode)
-            guard let node else {
-                // The share ended, and its owner's connector forgot this iPhone with it.
-                var all = pending
-                all[host] = nil
-                pending = all
+            guard let node, Date.now.timeIntervalSince(owed.since) < Self.pendingFor else {
+                drop(host)
                 continue
             }
             guard node.state == .ready, let session = node.makeSession(timeout: 20) else { continue }
@@ -140,13 +148,20 @@ final class PushRegistration: NSObject, ObservableObject {
                 let outcome = await Self.post(owed.body, to: host, session: session)
                 session.finishTasksAndInvalidate()
                 sending.remove(host)
-                if outcome != nil {
-                    var all = pending
-                    all[host] = nil
-                    pending = all
+                switch outcome {
+                case nil, .refused(500...):
+                    break
+                default:
+                    drop(host)
                 }
             }
         }
+    }
+
+    private func drop(_ host: String) {
+        var all = pending
+        all[host] = nil
+        pending = all
     }
 
     /// Sends this iPhone's registration to the app's connector, once each launch and again
@@ -203,11 +218,20 @@ final class PushRegistration: NSObject, ObservableObject {
         return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
     }
 
-    /// An unregistration owed to a removed app's connector, and the guest membership whose
-    /// node reaches it (nil for the owner's own).
+    /// A removed app's: forget this iPhone, by the device the request comes from and, when
+    /// known, by its token.
+    nonisolated static func removal(token: String?) -> Data {
+        var fields: [String: Any] = ["remove": true]
+        if let token { fields["token"] = token }
+        return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
+    }
+
+    /// A removal owed to a removed app's connector, the guest membership whose node reaches
+    /// it (nil for the owner's own), and when the app was removed.
     struct Pending: Codable, Equatable {
         var body: Data
         var membershipID: String?
+        var since: Date
     }
 
     private var pending: [String: Pending] {

@@ -407,17 +407,27 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// Opens a page of the app, as a notification's tap asks: at once over a live page, or
     /// as the first load when none has loaded. Over a copy, the copy shows the page when it
-    /// holds it, and the live app picks up there.
+    /// holds it, and the live app picks up there, unless the person moves on from there.
     func open(_ url: URL) {
-        firstPage = url
-        guard let webView, hasLoadedOnce else { return }
+        guard let webView, hasLoadedOnce else {
+            firstPage = url
+            return
+        }
         if copyMade != nil {
+            firstPage = url
+            // Moving on is measured from the tap, not from where the copy first opened.
             if keepWarm?.holds(url) == true {
+                copyLanding = nil
                 beginOwnLoad()
                 webView.load(URLRequest(url: url))
+            } else {
+                copyLanding = webView.backForwardList.currentItem?.url
             }
             return
         }
+        // A live load needs no page kept: if it can't reach the computer, the copy that
+        // steps in is told where it was going (see `handle`).
+        firstPage = nil
         guard routeIsCurrent(), nodeMayCarry else { return }
         loadError = nil
         beginOwnLoad()

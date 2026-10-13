@@ -169,13 +169,15 @@ notifications (Pilot Light):
 ```
 
 With `"enabled": false` the device gets none of the app's notifications, but stays for the
-computer's sleep alert. Answers `{}`, 400 `bad_request` for a malformed body, token or key
+computer's sleep alert. `{"remove": true}`, with the token when the iPhone knows it, is
+for an app removed from Ovenlight, which deletes its key there: the connector forgets the
+calling device's registration for the app, and the same person's with that token. Answers `{}`, 400 `bad_request` for a malformed body, token or key
 (one nothing can be sealed for included), and 405 `bad_request` for a method other than
 POST. Ovenlight sends it when
 the app's computer answers, once each launch and again whenever it changes (a new token,
 key or switch), at once when the person turns the app's notifications on or off in its
-menu, and with `enabled: false` when they remove the app, at each look until the
-connector takes it. `key` is the iPhone's key for this app alone. The connector keeps one
+menu, and with `remove: true` when they remove the app, at each look until the connector
+takes it, for 30 days at most. `key` is the iPhone's key for this app alone. The connector keeps one
 registration for each app and device, and for each app and person's APNs token, since one
 iPhone can reach it as two tailnet devices. It forgets one once the device no longer
 reaches the app or Apple's push service no longer takes the token. How messages are

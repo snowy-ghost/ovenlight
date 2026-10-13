@@ -182,6 +182,12 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(json["enabled"] as? Bool, false)
         XCTAssertEqual(json["sandbox"] as? Bool, PushRegistration.sandbox)
         XCTAssertEqual(body, PushRegistration.body(token: "ab12", key: "k", enabled: false), "the same registration, byte for byte")
+
+        let removal = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.removal(token: "ab12")) as? [String: Any])
+        XCTAssertEqual(removal["remove"] as? Bool, true)
+        XCTAssertEqual(removal["token"] as? String, "ab12")
+        let removalWithoutToken = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.removal(token: nil)) as? [String: Any])
+        XCTAssertNil(removalWithoutToken["token"], "the connector finds the device's own registration without one")
     }
 
     func testPostingReadsTheConnectorsAnswer() async throws {
