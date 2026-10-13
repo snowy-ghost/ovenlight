@@ -156,6 +156,16 @@ func TestRegistryKeepsOnePerAppAndDevice(t *testing.T) {
 	if got := r.Owners(); len(got) != 1 || got[0].App != "guide" {
 		t.Fatalf("owners = %+v", got)
 	}
+	// The same iPhone through the Tailscale app: another device, the same token.
+	if err := r.Set(reg("chores", "phone-vpn", "t2", true, t0.Add(3*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.For("chores", func(x Registration) bool { return x.Owner }); len(got) != 1 || got[0].Device != "phone-vpn" {
+		t.Fatalf("one iPhone, two devices: %+v", got)
+	}
+	if got := r.Owners(); len(got) != 1 || got[0].Device != "phone-vpn" {
+		t.Fatalf("owners after the second device = %+v", got)
+	}
 
 	again, err := OpenRegistry(path)
 	if err != nil || len(again.For("chores", func(Registration) bool { return true })) != 2 {

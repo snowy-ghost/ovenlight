@@ -55,11 +55,15 @@ func OpenRegistry(path string) (*Registry, error) {
 	return r, nil
 }
 
-// Set records reg, in place of the device's earlier registration for the app.
+// Set records reg, in place of the device's earlier registration for the app and of any
+// with the same token: one iPhone can reach a connector as two tailnet devices (Ovenlight's
+// own node, and the Tailscale app's), and would otherwise get everything twice.
 func (r *Registry) Set(reg Registration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	regs := slices.DeleteFunc(slices.Clone(r.regs), func(old Registration) bool { return old.App == reg.App && old.Device == reg.Device })
+	regs := slices.DeleteFunc(slices.Clone(r.regs), func(old Registration) bool {
+		return old.App == reg.App && (old.Device == reg.Device || old.Token == reg.Token)
+	})
 	return r.save(append(regs, reg))
 }
 
@@ -105,8 +109,8 @@ func (r *Registry) All() []Registration {
 	return slices.Clone(r.regs)
 }
 
-// Owners is the owner's devices, one registration each, whichever app they came from:
-// the most recent.
+// Owners is the owner's iPhones, one registration each, whichever app it came from: the
+// most recent.
 func (r *Registry) Owners() []Registration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -115,7 +119,7 @@ func (r *Registry) Owners() []Registration {
 		if !reg.Owner {
 			continue
 		}
-		i := slices.IndexFunc(out, func(o Registration) bool { return o.Device == reg.Device })
+		i := slices.IndexFunc(out, func(o Registration) bool { return o.Token == reg.Token })
 		switch {
 		case i < 0:
 			out = append(out, reg)
