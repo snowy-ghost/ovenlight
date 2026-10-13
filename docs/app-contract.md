@@ -209,6 +209,35 @@ the copy doesn't hold gets 404 `not_in_copy`, as a short page for a navigation.
 `GET /__ovenlight/whoami` answers as the connector did, with
 `"copy": {"at": "<when it was made>"}` added.
 
+## Notifications
+
+With the owner's Pilot Light, an app can notify the people who use it. The connector seals
+each message for each of their iPhones, so the relay that carries it to Apple's push
+service reads none of it ([security.md](security.md#pilot-light)).
+
+- **From an app the connector runs** (`--run`): `POST $OVENLIGHT_NOTIFY_URL` with
+  `Authorization: Bearer $OVENLIGHT_NOTIFY_TOKEN` and
+
+  ```json
+  {"to": ["guest:7c2e91a4d0"], "title": "Bins tonight", "body": "Green bin out by 8", "path": "/today"}
+  ```
+
+  `to` is a list of user IDs as `Ovenlight-User-Id` gives them, or `"everyone"`: the
+  owner and every guest. The URL is on `127.0.0.1`, and the token is the app's own, new
+  each time the connector starts it.
+- **From anything else:** `ovenlight notify <slug> --to <person> --title <text>`
+  ([connector.md](connector.md#notifications)).
+- **Answers:** 200 `{"devices": n}`, the iPhones it went to, which is 0 while nobody it's
+  for has a device that takes the app's notifications. 400 `bad_request`, 401 for another
+  token, 402 `not_subscribed` without the owner's Pilot Light, 429 `rate_limited` with
+  `Retry-After`, and 503 `unavailable` while Pilot Light's relay can't be reached.
+- **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
+  that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most 60
+  messages an hour to one person and 600 an hour in all.
+- **On the iPhone,** a notification shows under the app's name, and a tap opens the app at
+  `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the connector of
+  each app it has, and a person turns one app's notifications off in its menu.
+
 ## Feedback
 
 The app needs to do nothing. Send Feedback in Ovenlight takes a snapshot of the page,

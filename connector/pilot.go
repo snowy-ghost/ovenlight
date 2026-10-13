@@ -1,0 +1,602 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+)
+
+// Pilot Light: notifications from apps, sealed for each device and carried by Pilot
+// Light's relay (see internal/push), and the sleep alert. Ovenlight registers each
+// device with each app's connector:
+//
+//	POST /__ovenlight/push  {"token", "sandbox", "key", "enabled"}
+//
+// and gives the owner's purchase, as StoreKit signed it, to the admin API
+// (/v1/pilot-light). Apps notify through `ovenlight notify`, or through
+// OVENLIGHT_NOTIFY_URL when the connector runs them (see pilot_notify.go).
+const (
+	pushPath = "/__ovenlight/push"
+	// heartbeatEvery is how often the connector checks in with the relay while the
+	// sleep alert is on. The relay sends the alert after two missed check-ins.
+	heartbeatEvery = 5 * time.Minute
+)
+
+const codeNotSubscribed = "not_subscribed"
+
+// errNotSubscribed is a notify without an active Pilot Light purchase.
+var errNotSubscribed = errors.New("notifications need Pilot Light, which the owner subscribes to in Ovenlight on their iPhone (Settings, Pilot Light)")
+
+// pilotState is <state>/pilot-light.json.
+type pilotState struct {
+	// Transaction is the owner's purchase as StoreKit signed it: the newest the
+	// owner's Ovenlight sent.
+	Transaction string `json:"transaction,omitempty"`
+	// Connector is this connector's ID with the relay, made once.
+	Connector string `json:"connector"`
+	AlertsOff bool   `json:"alertsOff,omitempty"`
+}
+
+// pilot is the daemon's Pilot Light.
+type pilot struct {
+	path  string
+	reg   *push.Registry
+	relay *push.Relay
+	limit *push.Limiter
+	now   func() time.Time
+	// poke asks the heartbeat loop to check in now, after something it depends on
+	// changed, which dirty records until a check-in carries it.
+	poke  chan struct{}
+	dirty atomic.Bool
+
+	mu        sync.Mutex
+	st        pilotState
+	tokens    map[string]string // notify token -> slug, for the apps the connector runs, new each run
+	notifyURL string
+	watching  bool      // the relay is watching this connector for the sleep alert
+	lastBeat  time.Time // the last check-in the relay took, on the wall clock
+}
+
+func openPilot(stateDir string) (*pilot, error) {
+	reg, err := push.OpenRegistry(filepath.Join(stateDir, "push.json"))
+	if err != nil {
+		return nil, err
+	}
+	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now,
+		poke: make(chan struct{}, 1), tokens: map[string]string{},
+		relay: &push.Relay{Base: relayURL(), HTTP: &http.Client{Timeout: 20 * time.Second}, UserAgent: "ovenlight-connector/" + version()}}
+	data, err := jsonfile.ReadFile(p.path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		if err := json.Unmarshal(data, &p.st); err != nil {
+			return nil, fmt.Errorf("%s is damaged (%v); move it aside and restart, then open Ovenlight on your iPhone so it sends your Pilot Light purchase again", p.path, err)
+		}
+	}
+	if p.st.Connector == "" {
+		b := make([]byte, 16)
+		rand.Read(b)
+		p.st.Connector = base64.RawURLEncoding.EncodeToString(b)
+		if err := jsonfile.Save(p.path, p.st); err != nil {
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
+// relayURL is Pilot Light's relay, or OVENLIGHT_RELAY_URL's, for development.
+func relayURL() string {
+	if u := os.Getenv("OVENLIGHT_RELAY_URL"); u != "" {
+		return strings.TrimSuffix(u, "/")
+	}
+	return push.DefaultRelay
+}
+
+// pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
+// show it.
+type pilotView struct {
+	Active  bool       `json:"active"`
+	Product string     `json:"product,omitempty"`
+	Expires *time.Time `json:"expires,omitempty"`
+	Alerts  bool       `json:"alerts"`  // this computer's sleep alert
+	Devices int        `json:"devices"` // devices registered for any app's notifications
+}
+
+func (p *pilot) view() pilotView {
+	p.mu.Lock()
+	jws, alertsOff := p.st.Transaction, p.st.AlertsOff
+	p.mu.Unlock()
+	v := pilotView{Alerts: !alertsOff}
+	if tx, err := push.ReadTransaction(jws); err == nil {
+		v.Active, v.Product, v.Expires = tx.Active(p.now()), tx.Product, &tx.Expires
+	}
+	seen := map[string]bool{}
+	for _, reg := range p.reg.All() {
+		seen[reg.Device] = true
+	}
+	v.Devices = len(seen)
+	return v
+}
+
+// current is the stored purchase and whether it covers now.
+func (p *pilot) current() (jws string, active bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	tx, err := push.ReadTransaction(p.st.Transaction)
+	return p.st.Transaction, err == nil && tx.Active(p.now())
+}
+
+// setTransaction keeps jws if it runs later than the one stored.
+func (p *pilot) setTransaction(jws string) error {
+	tx, err := push.ReadTransaction(jws)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if old, err := push.ReadTransaction(p.st.Transaction); err == nil && !tx.Expires.After(old.Expires) && !(old.Revoked && !tx.Revoked) {
+		return nil
+	}
+	st := p.st
+	st.Transaction = jws
+	if err := jsonfile.Save(p.path, st); err != nil {
+		return err
+	}
+	p.st = st
+	p.pokeHeartbeat()
+	return nil
+}
+
+func (p *pilot) forgetTransaction() error {
+	return p.update(func(st *pilotState) { st.Transaction = "" })
+}
+
+func (p *pilot) setAlerts(on bool) error {
+	return p.update(func(st *pilotState) { st.AlertsOff = !on })
+}
+
+func (p *pilot) update(change func(*pilotState)) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.st
+	change(&st)
+	if err := jsonfile.Save(p.path, st); err != nil {
+		return err
+	}
+	p.st = st
+	p.pokeHeartbeat()
+	return nil
+}
+
+func (p *pilot) pokeHeartbeat() {
+	p.dirty.Store(true)
+	select {
+	case p.poke <- struct{}{}:
+	default:
+	}
+}
+
+// handlePush registers the calling device for this app's notifications, or with
+// "enabled": false forgets it.
+func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
+	if n.host == nil || n.host.pilot == nil {
+		writeError(w, http.StatusNotFound, codeNotFound, "404 page not found")
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, codeBadRequest, "POST only")
+		return
+	}
+	var body struct {
+		Token   string `json:"token"`
+		Sandbox bool   `json:"sandbox"`
+		Key     string `json:"key"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, codeBadRequest, `send {"token", "sandbox", "key", "enabled"}`)
+		return
+	}
+	p, slug := n.host.pilot, n.App().Slug
+	if body.Enabled != nil && !*body.Enabled {
+		if err := p.reg.Delete(slug, c.DeviceID); err != nil {
+			n.logf("notifications: forgetting a device: %v", err)
+			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
+			return
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
+	}
+	if !push.ValidToken(body.Token) {
+		writeError(w, http.StatusBadRequest, codeBadRequest, "the token must be an APNs device token in lowercase hex")
+		return
+	}
+	if _, err := push.ParseKey(body.Key); err != nil {
+		writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
+		return
+	}
+	reg := push.Registration{App: slug, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner,
+		Token: body.Token, Sandbox: body.Sandbox, Key: body.Key, Updated: p.now()}
+	// A device registers again each time Ovenlight starts: an unchanged registration
+	// written in the last day isn't written again.
+	if same := p.reg.For(slug, func(old push.Registration) bool {
+		return old.Device == reg.Device && old.UserID == reg.UserID && old.Owner == reg.Owner && old.Token == reg.Token &&
+			old.Sandbox == reg.Sandbox && old.Key == reg.Key && reg.Updated.Sub(old.Updated) < 24*time.Hour
+	}); len(same) == 0 {
+		if err := p.reg.Set(reg); err != nil {
+			n.logf("notifications: registering a device: %v", err)
+			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
+			return
+		}
+		if reg.Owner {
+			p.pokeHeartbeat()
+		}
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+// pilotRoutes are Pilot Light's routes in the owner's admin API.
+func (d *daemon) pilotRoutes(mux *http.ServeMux) {
+	answer := func(w http.ResponseWriter, err error) {
+		if err != nil {
+			log.Printf("Pilot Light: %v", err)
+			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
+			return
+		}
+		writeJSON(w, http.StatusOK, d.pilot.view())
+	}
+	mux.HandleFunc("GET /v1/pilot-light", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, d.pilot.view())
+	})
+	mux.HandleFunc("PUT /v1/pilot-light", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Transaction string `json:"transaction"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 32<<10)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, codeBadRequest, `send {"transaction": "<signed transaction>"}`)
+			return
+		}
+		if err := d.pilot.setTransaction(body.Transaction); errors.Is(err, push.ErrTransaction) {
+			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
+			return
+		} else {
+			answer(w, err)
+		}
+	})
+	mux.HandleFunc("DELETE /v1/pilot-light", func(w http.ResponseWriter, r *http.Request) {
+		answer(w, d.pilot.forgetTransaction())
+	})
+	mux.HandleFunc("PUT /v1/pilot-light/alerts", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			On *bool `json:"on"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil || body.On == nil {
+			writeError(w, http.StatusBadRequest, codeBadRequest, `send {"on": true} or {"on": false}`)
+			return
+		}
+		answer(w, d.pilot.setAlerts(*body.On))
+	})
+}
+
+// notifyError is a notify the connector refuses, with what to answer an app.
+type notifyError struct {
+	status int
+	code   string
+	msg    string
+	wait   time.Duration
+}
+
+func (e *notifyError) Error() string { return e.msg }
+
+// notify seals a message for every device of the people it's for that takes the app's
+// notifications, and hands them to the relay. It returns how many devices it went to.
+func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone bool, title, body, path string) (int, error) {
+	p := d.pilot
+	n := d.node(slug)
+	if p == nil || n == nil {
+		return 0, &notifyError{http.StatusNotFound, codeNotFound, fmt.Sprintf("no app %q is published here", slug), 0}
+	}
+	title, body = push.Cut(push.Clean(title, false), push.MaxTitle), push.Cut(push.Clean(body, true), push.MaxBody)
+	switch {
+	case title == "":
+		return 0, &notifyError{http.StatusBadRequest, codeBadRequest, "a notification needs a title", 0}
+	case !push.ValidPath(path):
+		return 0, &notifyError{http.StatusBadRequest, codeBadRequest, "path must be a path on the app's own site, starting with /", 0}
+	case !everyone && len(to) == 0:
+		return 0, &notifyError{http.StatusBadRequest, codeBadRequest, "say who it's for, or everyone", 0}
+	}
+	jws, active := p.current()
+	if !active {
+		return 0, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
+	}
+	app, owner := n.App(), n.ownerLogin()
+	devices := p.reg.For(slug, func(reg push.Registration) bool {
+		if !everyone && !slices.ContainsFunc(to, func(id string) bool { return sameUser(id, reg.UserID) }) {
+			return false
+		}
+		return d.stillReaches(reg, app, owner)
+	})
+	if len(devices) == 0 {
+		return 0, nil
+	}
+	var people []string
+	for _, reg := range devices {
+		if !slices.Contains(people, reg.UserID) {
+			people = append(people, reg.UserID)
+		}
+	}
+	if ok, wait := p.limit.Allow(slug, people, p.now()); !ok {
+		return 0, &notifyError{http.StatusTooManyRequests, codeRateLimited,
+			fmt.Sprintf("%s has sent as many notifications as it may for now; try again in %s", app.Name, humanDuration(wholeMinutes(wait))), wait}
+	}
+	msg := push.AppMessage{V: 1, Kind: "app", Host: n.DNSName(), App: push.Cut(app.Name, push.MaxAppName), Title: title, Body: body,
+		Path: path, ID: push.NewID(), At: p.now().Unix()}
+	outs, sentTo := make([]push.Outgoing, 0, len(devices)), make([]push.Registration, 0, len(devices))
+	for _, reg := range devices {
+		key, err := push.ParseKey(reg.Key)
+		if err != nil {
+			continue
+		}
+		sealed, err := push.Seal(key, msg)
+		if err != nil {
+			return 0, &notifyError{http.StatusBadRequest, codeBadRequest, err.Error(), 0}
+		}
+		outs, sentTo = append(outs, push.Outgoing{Token: reg.Token, Sandbox: reg.Sandbox, Sealed: sealed}), append(sentTo, reg)
+	}
+	results, err := p.relay.Send(ctx, jws, p.connectorID(), outs)
+	sent := p.settle(sentTo, results)
+	if err != nil {
+		return sent, relayRefusal(err)
+	}
+	return sent, nil
+}
+
+// settle drops the registrations APNs no longer takes and counts the messages sent.
+func (p *pilot) settle(regs []push.Registration, results []push.Result) int {
+	sent, gone := 0, []string{}
+	for i, res := range results {
+		switch res.Status {
+		case push.StatusSent:
+			sent++
+		case push.StatusGone:
+			gone = append(gone, regs[i].Token)
+		}
+	}
+	if len(gone) > 0 {
+		if err := p.reg.DropTokens(gone); err != nil {
+			log.Printf("notifications: forgetting devices APNs no longer takes: %v", err)
+		}
+	}
+	return sent
+}
+
+// relayRefusal says what the relay's refusal means for whoever asked to notify.
+func relayRefusal(err error) error {
+	var e *push.Error
+	switch {
+	case !errors.As(err, &e):
+		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "Pilot Light's relay can't be reached right now: " + err.Error(), 0}
+	case e.Code == push.CodeNotSubscribed:
+		return &notifyError{http.StatusPaymentRequired, codeNotSubscribed,
+			"Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's iPhone sends it the latest one.", 0}
+	case e.Code == push.CodeRateLimited:
+		return &notifyError{http.StatusTooManyRequests, codeRateLimited, "Pilot Light's relay asks for a pause: " + e.Error(), e.RetryAfter}
+	case e.Code == push.CodeTooManyConnectors:
+		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this Pilot Light purchase is in use on as many computers as it allows", 0}
+	}
+	return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "Pilot Light's relay: " + e.Error(), 0}
+}
+
+func (p *pilot) connectorID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.st.Connector
+}
+
+// sameUser compares user IDs as apps see them: an owner's login without regard to ASCII
+// case, a guest's ID exactly.
+func sameUser(a, b string) bool {
+	if strings.HasPrefix(a, "guest:") || strings.HasPrefix(b, "guest:") {
+		return a == b
+	}
+	return policy.EqualFoldASCII(a, b)
+}
+
+// stillReaches reports whether a registration's device may still have the app's
+// notifications: the owner's, while they own it, or a guest's, while they're a guest.
+func (d *daemon) stillReaches(reg push.Registration, app App, owner string) bool {
+	if reg.Owner {
+		return owner == "" || sameUser(reg.UserID, owner)
+	}
+	if !app.Shareable {
+		return false
+	}
+	g := d.sh.guestFor(reg.Device, app.Slug)
+	return g != nil && g.UserID() == reg.UserID
+}
+
+// sweepPush forgets the registrations of apps no longer published and of devices that
+// no longer reach their app. With no config file read, it forgets none.
+func (d *daemon) sweepPush() {
+	if d.pilot == nil {
+		return
+	}
+	d.mu.Lock()
+	cfg, loaded := d.cfg, d.loaded
+	d.mu.Unlock()
+	if !loaded {
+		return
+	}
+	owners := map[string]string{}
+	for _, n := range d.snapshot() {
+		owners[n.App().Slug] = n.ownerLogin()
+	}
+	err := d.pilot.reg.Keep(func(reg push.Registration) bool {
+		app, ok := cfg.Find(reg.App)
+		return ok && d.stillReaches(reg, app, owners[reg.App])
+	})
+	if err != nil {
+		log.Printf("notifications: forgetting devices that no longer reach their apps: %v", err)
+	}
+}
+
+// heartbeatLoop keeps the relay watching for the sleep alert while Pilot Light covers
+// it, the alert is on and an owner's device takes it. It checks every 30 seconds on the
+// wall clock, so after the computer wakes it checks in within half a minute.
+func (d *daemon) heartbeatLoop() {
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+	for {
+		d.heartbeat()
+		select {
+		case <-d.stopping():
+			return
+		case <-tick.C:
+		case <-d.pilot.poke:
+		}
+	}
+}
+
+func (d *daemon) heartbeat() {
+	p := d.pilot
+	jws, active := p.current()
+	p.mu.Lock()
+	alertsOff, watching, last := p.st.AlertsOff, p.watching, p.lastBeat
+	p.mu.Unlock()
+	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
+	since := now.Sub(last)
+	owners := d.ownerDevices()
+	want := active && !alertsOff && len(owners) > 0
+	switch {
+	case !want && !watching:
+		return
+	case since < time.Minute:
+		return // the relay takes one check-in a minute
+	case want && watching && since < heartbeatEvery && !p.dirty.Load():
+		return
+	}
+	var down []push.Outgoing
+	if want {
+		msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), Apps: d.publishedNames(10), ID: push.NewID(), At: now.Unix()}
+		for _, reg := range owners {
+			key, err := push.ParseKey(reg.Key)
+			if err != nil {
+				continue
+			}
+			sealed, err := push.Seal(key, msg)
+			if err != nil {
+				log.Printf("Pilot Light: sealing the sleep alert: %v", err)
+				return
+			}
+			down = append(down, push.Outgoing{Token: reg.Token, Sandbox: reg.Sandbox, Sealed: sealed})
+		}
+	}
+	p.dirty.Store(false)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	got, err := p.relay.Heartbeat(ctx, jws, p.connectorID(), heartbeatEvery, down)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.lastBeat = now
+	var refused *push.Error
+	switch {
+	case err == nil:
+		p.watching = got
+	case errors.As(err, &refused) && refused.Code != push.CodeRateLimited:
+		// A relay that refuses the purchase sends no alert for it either.
+		log.Printf("Pilot Light: the relay refused a check-in: %v", err)
+		p.watching = false
+	default:
+		log.Printf("Pilot Light: checking in with the relay: %v", err)
+		p.dirty.Store(true) // try again in a minute
+	}
+}
+
+// stopHeartbeat tells the relay the connector is stopping on purpose, so no sleep alert
+// follows.
+func (d *daemon) stopHeartbeat() {
+	if d.pilot == nil {
+		return
+	}
+	p := d.pilot
+	p.mu.Lock()
+	watching := p.watching
+	p.mu.Unlock()
+	jws, _ := p.current()
+	if !watching || jws == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.relay.Stop(ctx, jws, p.connectorID()); err != nil {
+		log.Printf("Pilot Light: telling the relay this connector is stopping: %v", err)
+	}
+}
+
+// ownerDevices is the owner's devices that take notifications from any app here.
+func (d *daemon) ownerDevices() []push.Registration {
+	cfg := d.config()
+	owners := map[string]string{}
+	for _, n := range d.snapshot() {
+		owners[n.App().Slug] = n.ownerLogin()
+	}
+	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool {
+		app, ok := cfg.Find(reg.App)
+		return !ok || !d.stillReaches(reg, app, owners[reg.App])
+	})
+}
+
+// publishedNames is the names of up to max published apps, for the sleep alert.
+func (d *daemon) publishedNames(max int) []string {
+	var names []string
+	for _, app := range d.config().Apps {
+		if len(names) == max {
+			break
+		}
+		names = append(names, push.Cut(app.Name, push.MaxAppName))
+	}
+	return names
+}
+
+// wholeMinutes rounds a wait up to whole minutes, at least one, to say it.
+func wholeMinutes(d time.Duration) time.Duration {
+	return max(time.Minute, (d + time.Minute - 1).Truncate(time.Minute))
+}
+
+// computerName is what the sleep alert calls this computer: its name in macOS's
+// Sharing settings, else its host name.
+var computerName = sync.OnceValue(func() string {
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "scutil", "--get", "ComputerName").Output(); err == nil {
+			if name := push.Clean(string(out), false); name != "" {
+				return push.Cut(name, 80)
+			}
+		}
+	}
+	name, _ := os.Hostname()
+	return push.Cut(push.Clean(strings.TrimSuffix(name, ".local"), false), 80)
+})

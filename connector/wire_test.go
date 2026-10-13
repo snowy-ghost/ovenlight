@@ -151,6 +151,8 @@ func TestWireFiles(t *testing.T) {
 	got["whoami-guest"] = whoami(Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nSamPhone", DeviceName: "sam-iphone"})
 	got["site-manifest"] = siteManifestAnswer(t, n)
 	got["copy"] = copyAnswer(t, d)
+	expires := wireT0.Add(30 * 24 * time.Hour).Truncate(time.Millisecond)
+	got["pilot-light"] = encoded(pilotView{Active: true, Product: "com.snowyghost.ovenlight.pilotlight.monthly", Expires: &expires, Alerts: true, Devices: 2})
 
 	for name, rec := range wireErrors(t) {
 		got[name] = rec

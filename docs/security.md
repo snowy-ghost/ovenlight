@@ -312,6 +312,40 @@ refuses any `http` load of a `ts.net` name, in its web views and in its own fetc
 app's name and icon, and the front proxy passes only TLS. Apps on other domains get no
 copies.
 
+## Pilot Light
+
+Pilot Light's notifications and sleep alert pass through two services that aren't the
+owner's: Snowy Ghost's relay, a Cloudflare Worker, and Apple's push service. Neither can
+read them.
+
+- **Sealed on the computer.** Each iPhone makes a key pair for notifications, keeps the
+  private key in its Keychain for this device only, and gives the public key only to the
+  connectors of its apps, over the tailnet. The connector seals each message for each
+  device with HPKE (RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and
+  ChaCha20-Poly1305), and only that device's key opens it. No public key reaches the
+  relay, so it can't make a message of its own either.
+- **What the relay and Apple see:** device tokens, sizes and times, and a generic alert
+  ("Ovenlight", "New notification") that the iPhone replaces once it opens the message.
+  Never an app's name, the text or who it's from.
+- **The purchase.** The owner's iPhone gives each of the owner's connectors its Pilot
+  Light purchase as the App Store signed it, over the tailnet, and the connector keeps it
+  in its state directory. The relay checks Apple's signature on every request, so no
+  account is needed. Whoever holds the transaction can use the relay as that purchase, so
+  it travels only between the owner's own devices, and the relay limits each purchase to
+  ten connectors, 100 messages a minute and 2,000 a day.
+- **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
+  relay an alert sealed for each of the owner's iPhones, and the relay sends it once when
+  two check-ins go missing. An iPhone shows a sleep alert older than 30 minutes, an app's
+  message older than a day, or any message it has already shown, quietly, with no sound
+  or banner, so a replay interrupts nobody.
+- **Apps on the computer** notify through a server on `127.0.0.1` with a token of their
+  own, which the connector puts in the environment of each app it runs, new each time it
+  starts. A token reaches only its own app's people. The server checks `Host` and answers
+  no CORS preflight, so a web page can't use it. `ovenlight notify` goes through the
+  control socket, like every other command.
+- **Removal.** A device's registration goes once it no longer reaches the app: when a
+  guest is removed, and for every device of an unpublished app.
+
 ## Feedback
 
 Owner and guests can post feedback to `/__ovenlight/feedback`:

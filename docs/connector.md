@@ -389,6 +389,33 @@ tags and guest rule out of your policy. When any of that fails or has to wait, `
 says what's left and what to run, and [security.md](security.md#later-changes) has the
 details.
 
+## Notifications
+
+With Pilot Light, a subscription you buy in Ovenlight on your iPhone (Settings, Pilot
+Light), your apps can notify the people who use them, and this computer tells your
+iPhone when it can't be reached.
+
+```sh
+ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --path /tonight
+```
+
+`--to` takes a guest's name or ID, or your login, and again for each other person.
+`--everyone` is you and every guest. An app the connector runs sends its own
+([app-contract.md](app-contract.md#notifications)).
+
+```sh
+ovenlight pilot-light
+```
+
+says whether Pilot Light covers this computer. While it does, the connector checks in
+with Pilot Light's relay every five minutes, and when two check-ins go missing (the
+computer asleep, off or offline), your iPhone gets an alert. For a computer that sleeps
+every night, turn it off:
+
+```sh
+ovenlight pilot-light alerts off
+```
+
 ## Move to a new computer
 
 The connector keeps everything in two folders: its config (the app list, the commands it

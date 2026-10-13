@@ -189,6 +189,9 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case copyPath:
 		n.handleCopy(rec, r, c)
 		return
+	case pushPath:
+		n.handlePush(rec, r, c)
+		return
 	}
 	if strings.HasPrefix(r.URL.Path, copyBodyPrefix) {
 		n.handleCopy(rec, r, c)

@@ -98,6 +98,7 @@ type supervisors struct {
 	startCmd func(*exec.Cmd) error      // (*exec.Cmd).Start
 	probe    func(dir string)           // probeFolder; tests hold it up
 	findEnv  func() ([]string, error)   // the login shell's environment, from the connector's
+	appEnv   func(slug string) []string // what the connector adds for one app (notifyEnv), or nil
 
 	orphans sync.Once // endOrphans, before the first apply starts anything
 
@@ -376,7 +377,9 @@ type supervisor struct {
 	probe   func(dir string)
 	out     io.Writer // the app's log
 	record  string    // <slug>.pid, which names the running process group
-	logf    func(format string, args ...any)
+	// extraEnv is what the connector adds to the app's environment, after the rest.
+	extraEnv []string
+	logf     func(format string, args ...any)
 
 	quit chan struct{}
 	done chan struct{}
@@ -393,6 +396,9 @@ type supervisor struct {
 func (s *supervisors) start(app App) *supervisor {
 	p := &supervisor{app: app, t: s.timings, env: s.commandEnv, again: s.readEnvAgain, command: s.command, start: s.startCmd, probe: s.probe, out: io.Discard, record: filepath.Join(s.logDir, app.Slug+".pid"),
 		quit: make(chan struct{}), done: make(chan struct{})}
+	if s.appEnv != nil {
+		p.extraEnv = s.appEnv(app.Slug)
+	}
 	prefix := "[" + app.Slug + "] "
 	p.logf = func(format string, args ...any) { log.Printf(prefix+format, args...) }
 	var closeLog func() error
@@ -491,6 +497,7 @@ func (p *supervisor) runOnce() (why string, served, stopped bool) {
 	env, failed := p.env()
 	cmd.Env = append(env, "PWD="+p.app.Dir, "PORT="+strconv.Itoa(p.app.Port), "HOST=127.0.0.1", // the last of a name wins
 		"NPM_CONFIG_UPDATE_NOTIFIER=false") // keeps npm's update notice out of the app's log
+	cmd.Env = append(cmd.Env, p.extraEnv...)
 	cmd.Stdout, cmd.Stderr = p.out, p.out
 	cmd.WaitDelay = time.Second // what it started may hold the output pipe after it exits
 	newProcessGroup(cmd)

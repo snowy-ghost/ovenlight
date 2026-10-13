@@ -29,6 +29,7 @@ type daemon struct {
 	dev        devOptions
 	sh         *sharing
 	procs      *supervisors // the apps' own processes, for apps published with --run
+	pilot      *pilot       // Pilot Light: notifications and the sleep alert (pilot.go)
 
 	opMu  sync.Mutex // serializes reloads and node conversions
 	tagMu sync.Mutex // serializes guest device tag changes; see retag
@@ -83,14 +84,24 @@ func runDaemon(configPath, stateDir string, dev devOptions) error {
 		ln.Close()
 		return err
 	}
+	pl, err := openPilot(stateDir)
+	if err != nil {
+		ln.Close()
+		return err
+	}
 	d := &daemon{configPath: configPath, stateDir: stateDir, dev: dev, sh: sh, nodes: map[string]*appNode{},
-		procs: newSupervisors(appLogDir(stateDir))}
+		procs: newSupervisors(appLogDir(stateDir)), pilot: pl}
+	if err := d.serveNotify(); err != nil {
+		log.Printf("notifications: apps the connector runs can't notify, since the local server can't start: %v", err)
+	}
+	d.procs.appEnv = d.notifyEnv
 	log.Printf("Ovenlight connector starting (config %s, state %s)", configPath, stateDir)
 	if dev.ControlURL != "" {
 		log.Printf("DEV MODE: control server %s", dev.ControlURL)
 	}
 	go d.serveControl(ln)
 	go d.syncLoop()
+	go d.heartbeatLoop()
 	// Reloads run beside the signal loop, so SIGTERM never waits for one to finish
 	// starting every node; opMu keeps them in order.
 	reload := func(what string) {
@@ -136,6 +147,7 @@ func lockStateDir(stateDir string) (*os.File, error) {
 // other mutators do, so it waits for a reload or conversion that is still starting a node.
 func (d *daemon) shutdown() {
 	close(d.stopping())
+	d.stopHeartbeat()
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
 	var procs sync.WaitGroup
@@ -242,6 +254,7 @@ func (d *daemon) reload() error {
 	}
 	d.deleteUnpublishedCopies()
 	d.sweepCopies()
+	d.sweepPush()
 	return nil
 }
 
@@ -344,6 +357,10 @@ type controlRequest struct {
 	App      string `json:"app,omitempty"`
 	// Review asks share for a review invite (terminal only).
 	Review bool `json:"review,omitempty"`
+	// Notify is the notify command's message (cmd_pilot.go).
+	Notify *notifyRequest `json:"notify,omitempty"`
+	// Alerts turns this computer's sleep alert on or off, for pilot-light; nil only reads.
+	Alerts *bool `json:"alerts,omitempty"`
 }
 
 type controlReply struct {
@@ -369,6 +386,10 @@ type controlReply struct {
 	// EnvError is why the login shell's environment can't be read for the apps' commands,
 	// while it never has been, so they run with the connector's own.
 	EnvError string `json:"envError,omitempty"`
+	// PilotLight is in the status, notify and pilot-light replies. A connector from before
+	// Pilot Light sends none.
+	PilotLight *pilotView `json:"pilotLight,omitempty"`
+	Notified   *int       `json:"notified,omitempty"` // devices a notify went to
 }
 
 // listenControl clears a stale socket and listens. The caller holds lockStateDir, so no
@@ -424,6 +445,12 @@ func (d *daemon) handleControl(conn net.Conn) {
 		d.sh.mu.Unlock()
 		reply.Processes = d.procs.status()
 		reply.EnvError = d.procs.envError()
+		if d.pilot != nil {
+			v := d.pilot.view()
+			reply.PilotLight = &v
+		}
+	case "notify", "pilot-light":
+		reply = d.handlePilotControl(req, reply)
 	case "share", "share-cancel", "guests", "revoke", "make-shareable", "health", "sync":
 		reply = d.handleSharingControl(req, reply)
 	case "certs":

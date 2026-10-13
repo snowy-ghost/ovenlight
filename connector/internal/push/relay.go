@@ -1,0 +1,164 @@
+package push
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+)
+
+// DefaultRelay is Pilot Light's relay. OVENLIGHT_RELAY_URL replaces it, for development.
+const DefaultRelay = "https://relay.ovenlight.app"
+
+// MaxBatch is the most messages one send carries.
+const MaxBatch = 100
+
+// Outgoing is one sealed message for one device, as the relay takes it.
+type Outgoing struct {
+	Token   string `json:"token"`
+	Sandbox bool   `json:"sandbox"`
+	Sealed  string `json:"sealed"`
+}
+
+// Result is what became of one Outgoing: StatusSent, StatusGone (APNs no longer takes
+// the token, so its registration goes) or StatusFailed.
+type Result struct {
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+}
+
+const (
+	StatusSent   = "sent"
+	StatusGone   = "gone"
+	StatusFailed = "failed"
+)
+
+// Relay codes the connector acts on.
+const (
+	CodeNotSubscribed     = "not_subscribed"
+	CodeTooManyConnectors = "too_many_connectors"
+	CodeRateLimited       = "rate_limited"
+)
+
+// Error is the relay's refusal.
+type Error struct {
+	Status     int
+	Code       string
+	Message    string
+	RetryAfter time.Duration
+}
+
+func (e *Error) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return fmt.Sprintf("the relay answered %d %s", e.Status, e.Code)
+}
+
+// Relay talks to Pilot Light's relay. Every request carries the owner's purchase, as
+// StoreKit signed it, and the connector's ID.
+type Relay struct {
+	Base      string
+	HTTP      *http.Client
+	UserAgent string
+}
+
+// Send hands the relay sealed messages, MaxBatch at a time, and returns what became of
+// each, in order. It stops at the first batch the relay refuses.
+func (r *Relay) Send(ctx context.Context, transaction, connector string, msgs []Outgoing) ([]Result, error) {
+	var results []Result
+	for start := 0; start < len(msgs); start += MaxBatch {
+		batch := msgs[start:min(start+MaxBatch, len(msgs))]
+		var reply struct {
+			Results []Result `json:"results"`
+		}
+		err := r.post(ctx, "/v1/send", map[string]any{"transaction": transaction, "connector": connector, "messages": batch}, &reply)
+		if err != nil {
+			return results, err
+		}
+		if len(reply.Results) != len(batch) {
+			return results, fmt.Errorf("the relay answered %d results for %d messages", len(reply.Results), len(batch))
+		}
+		results = append(results, reply.Results...)
+	}
+	return results, nil
+}
+
+// Heartbeat checks in for the next every, with the sleep alert the relay sends if no
+// check-in follows in time. With no down messages the relay stops watching.
+func (r *Relay) Heartbeat(ctx context.Context, transaction, connector string, every time.Duration, down []Outgoing) (watching bool, err error) {
+	if down == nil {
+		down = []Outgoing{}
+	}
+	var reply struct {
+		Watching bool `json:"watching"`
+	}
+	err = r.post(ctx, "/v1/heartbeat", map[string]any{"transaction": transaction, "connector": connector,
+		"every": int(every / time.Second), "down": down}, &reply)
+	return reply.Watching, err
+}
+
+// Stop tells the relay the connector is stopping on purpose, so no sleep alert follows.
+func (r *Relay) Stop(ctx context.Context, transaction, connector string) error {
+	return r.post(ctx, "/v1/heartbeat/stop", map[string]any{"transaction": transaction, "connector": connector}, nil)
+}
+
+func (r *Relay) post(ctx context.Context, path string, body, reply any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.Base+path, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if r.UserAgent != "" {
+		req.Header.Set("User-Agent", r.UserAgent)
+	}
+	client := r.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		e := &Error{Status: resp.StatusCode}
+		var fields struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		if json.Unmarshal(answer, &fields) == nil {
+			e.Code, e.Message = fields.Code, fields.Error
+		}
+		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
+			e.RetryAfter = time.Duration(s) * time.Second
+		}
+		return e
+	}
+	if reply == nil {
+		return nil
+	}
+	if err := json.Unmarshal(answer, reply); err != nil {
+		return fmt.Errorf("the relay's answer: %w", err)
+	}
+	return nil
+}
+
+// IsCode reports whether err is the relay's refusal with this code.
+func IsCode(err error, code string) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == code
+}

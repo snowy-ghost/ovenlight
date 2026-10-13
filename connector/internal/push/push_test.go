@@ -1,0 +1,356 @@
+package push
+
+import (
+	"context"
+	"crypto/ecdh"
+	"crypto/hpke"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testKey(t *testing.T) (hpke.PrivateKey, []byte) {
+	t.Helper()
+	priv, err := kem.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return priv, priv.PublicKey().Bytes()
+}
+
+func open(t *testing.T, priv hpke.PrivateKey, sealed string) []byte {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := hpke.Open(priv, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(info), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plain
+}
+
+func TestSealOpensOnlyForItsDevice(t *testing.T) {
+	priv, pub := testKey(t)
+	msg := AppMessage{V: 1, Kind: "app", Host: "chores.example.ts.net", App: "Chores", Title: "Bins", Body: "Take them out", Path: "/today", ID: NewID(), At: 1}
+	sealed, err := Seal(pub, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got AppMessage
+	if err := json.Unmarshal(open(t, priv, sealed), &got); err != nil || got != msg {
+		t.Fatalf("opened %+v (%v), want %+v", got, err, msg)
+	}
+	other, _ := testKey(t)
+	raw, _ := base64.StdEncoding.DecodeString(sealed)
+	if _, err := hpke.Open(other, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(info), raw); err == nil {
+		t.Fatal("another device's key opened it")
+	}
+	if _, err := hpke.Open(priv, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte("another use"), raw); err == nil {
+		t.Fatal("it opened for another use")
+	}
+}
+
+func TestSealCutsALongBodyToFit(t *testing.T) {
+	priv, pub := testKey(t)
+	body := strings.Repeat("😀", MaxBody) // four bytes each: far past MaxSealed
+	sealed, err := Seal(pub, AppMessage{V: 1, Kind: "app", Title: "Hi", Body: body, ID: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sealed) > MaxSealed {
+		t.Fatalf("sealed is %d characters", len(sealed))
+	}
+	var got AppMessage
+	json.Unmarshal(open(t, priv, sealed), &got)
+	if !strings.HasSuffix(got.Body, "…") || !strings.HasPrefix(body, strings.TrimSuffix(got.Body, "…")) {
+		t.Fatalf("body %q isn't the start of the original", got.Body)
+	}
+	if _, err := Seal(pub, DownMessage{V: 1, Kind: "down", Computer: strings.Repeat("x", 3000)}); err == nil {
+		t.Fatal("a sleep alert too long to send sealed")
+	}
+}
+
+func TestParseKey(t *testing.T) {
+	_, pub := testKey(t)
+	if got, err := ParseKey(base64.StdEncoding.EncodeToString(pub)); err != nil || !slices.Equal(got, pub) {
+		t.Fatalf("ParseKey = %x, %v", got, err)
+	}
+	p256, _ := ecdh.P256().GenerateKey(nil)
+	for _, bad := range []string{"", "not base64!", base64.StdEncoding.EncodeToString(pub[:31]),
+		base64.RawURLEncoding.EncodeToString(pub), base64.StdEncoding.EncodeToString(p256.PublicKey().Bytes())} {
+		if _, err := ParseKey(bad); !errors.Is(err, ErrKey) {
+			t.Errorf("ParseKey(%q) = %v", bad, err)
+		}
+	}
+}
+
+func TestValidToken(t *testing.T) {
+	good := strings.Repeat("ab", 32)
+	for tok, want := range map[string]bool{
+		good: true, strings.Repeat("0f", 100): true,
+		"": false, good[:62]: false, good + "a": false, strings.ToUpper(good): false,
+		strings.Repeat("zz", 32): false, strings.Repeat("ab", 101): false,
+	} {
+		if ValidToken(tok) != want {
+			t.Errorf("ValidToken(%q) = %v", tok, !want)
+		}
+	}
+}
+
+func TestCleanCutAndPaths(t *testing.T) {
+	if got := Clean(" a\x00b\nc\td\x1b ", false); got != "abcd" {
+		t.Errorf("Clean = %q", got)
+	}
+	if got := Clean("a\nb\tc\x07", true); got != "a\nb\tc" {
+		t.Errorf("Clean multiline = %q", got)
+	}
+	if got := Cut("abcdef", 4); got != "abc…" {
+		t.Errorf("Cut = %q", got)
+	}
+	if got := Cut("abc", 3); got != "abc" {
+		t.Errorf("Cut = %q", got)
+	}
+	for p, want := range map[string]bool{
+		"": true, "/": true, "/today?x=1#y": true, "/" + strings.Repeat("a", MaxPath-1): true,
+		"today": false, "//evil.example/": false, "/\\evil.example": false, "/a\nb": false,
+		"/" + strings.Repeat("a", MaxPath): false, "https://evil.example/": false,
+	} {
+		if ValidPath(p) != want {
+			t.Errorf("ValidPath(%q) = %v", p, !want)
+		}
+	}
+}
+
+func TestRegistryKeepsOnePerAppAndDevice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "push.json")
+	r, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Unix(1000, 0)
+	reg := func(app, device, token string, owner bool, at time.Time) Registration {
+		return Registration{App: app, Device: device, UserID: "u-" + device, Owner: owner, Token: token, Key: "k", Updated: at}
+	}
+	for _, x := range []Registration{
+		reg("chores", "phone", "t1", true, t0), reg("chores", "phone", "t2", true, t0.Add(time.Hour)),
+		reg("guide", "phone", "t2", true, t0.Add(2*time.Hour)), reg("chores", "sam", "t3", false, t0),
+	} {
+		if err := r.Set(x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.For("chores", func(Registration) bool { return true }); len(got) != 2 || got[0].Token != "t2" {
+		t.Fatalf("chores = %+v", got)
+	}
+	if got := r.Owners(); len(got) != 1 || got[0].App != "guide" {
+		t.Fatalf("owners = %+v", got)
+	}
+
+	again, err := OpenRegistry(path)
+	if err != nil || len(again.For("chores", func(Registration) bool { return true })) != 2 {
+		t.Fatalf("reopened: %v", err)
+	}
+	if err := again.DropTokens([]string{"t2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Owners(); len(got) != 0 {
+		t.Fatalf("owners after the token went = %+v", got)
+	}
+	if err := again.Delete("chores", "sam"); err != nil {
+		t.Fatal(err)
+	}
+	if got := again.For("chores", func(Registration) bool { return true }); len(got) != 0 {
+		t.Fatalf("chores after delete = %+v", got)
+	}
+
+	os.WriteFile(path, []byte("{"), 0o600)
+	if _, err := OpenRegistry(path); err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Fatalf("a damaged file opened: %v", err)
+	}
+}
+
+func TestLimiter(t *testing.T) {
+	l := &Limiter{PerPerson: 2, PerApp: 3, Window: time.Hour}
+	t0 := time.Unix(10000, 0)
+	if ok, _ := l.Allow("a", []string{"sam", "riley"}, t0); !ok {
+		t.Fatal("first send refused")
+	}
+	if ok, _ := l.Allow("a", []string{"sam"}, t0.Add(time.Minute)); !ok {
+		t.Fatal("second to sam refused")
+	}
+	// The app is now at 3: one more anyone waits for the first to age out.
+	if ok, wait := l.Allow("a", []string{"riley"}, t0.Add(2*time.Minute)); ok || wait != 58*time.Minute {
+		t.Fatalf("over the app's limit: ok %v, wait %v", ok, wait)
+	}
+	if ok, _ := l.Allow("b", []string{"sam"}, t0.Add(2*time.Minute)); !ok {
+		t.Fatal("another app is limited by this one")
+	}
+	if ok, _ := l.Allow("a", []string{"riley"}, t0.Add(61*time.Minute)); !ok {
+		t.Fatal("refused once the oldest aged out")
+	}
+	// Sam had 2 at t0 and t0+1m: a third waits for the first of them.
+	if ok, wait := l.Allow("a", []string{"sam"}, t0.Add(30*time.Minute)); ok || wait <= 0 {
+		t.Fatalf("over sam's limit: ok %v, wait %v", ok, wait)
+	}
+	l.Forget("a")
+	if ok, _ := l.Allow("a", []string{"sam"}, t0.Add(30*time.Minute)); !ok {
+		t.Fatal("refused after Forget")
+	}
+}
+
+func TestRelayClient(t *testing.T) {
+	var got []map[string]any
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		got, paths = append(got, body), append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/v1/send":
+			msgs := body["messages"].([]any)
+			res := make([]Result, len(msgs))
+			for i, m := range msgs {
+				res[i] = Result{Status: StatusSent}
+				if m.(map[string]any)["token"] == "gone" {
+					res[i] = Result{Status: StatusGone}
+				}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": res})
+		case "/v1/heartbeat":
+			json.NewEncoder(w).Encode(map[string]any{"watching": len(body["down"].([]any)) > 0})
+		case "/v1/heartbeat/stop":
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+			w.Write([]byte(`{"error": "slow down", "code": "rate_limited"}`))
+		}
+	}))
+	defer srv.Close()
+	r := &Relay{Base: srv.URL}
+	ctx := context.Background()
+
+	msgs := make([]Outgoing, MaxBatch+1)
+	for i := range msgs {
+		msgs[i] = Outgoing{Token: "t", Sealed: "s"}
+	}
+	msgs[MaxBatch].Token = "gone"
+	res, err := r.Send(ctx, "jws", "conn", msgs)
+	if err != nil || len(res) != len(msgs) || res[MaxBatch].Status != StatusGone || res[0].Status != StatusSent {
+		t.Fatalf("Send = %+v, %v", res, err)
+	}
+	if len(got) != 2 || got[0]["transaction"] != "jws" || got[0]["connector"] != "conn" || len(got[1]["messages"].([]any)) != 1 {
+		t.Fatalf("batches = %v", got)
+	}
+
+	if watching, err := r.Heartbeat(ctx, "jws", "conn", 5*time.Minute, nil); err != nil || watching {
+		t.Fatalf("empty heartbeat: watching %v, %v", watching, err)
+	}
+	if hb := got[len(got)-1]; hb["every"] != float64(300) || hb["down"] == nil {
+		t.Fatalf("heartbeat body = %v", hb)
+	}
+	if watching, err := r.Heartbeat(ctx, "jws", "conn", time.Minute, []Outgoing{{Token: "t", Sealed: "s"}}); err != nil || !watching {
+		t.Fatalf("heartbeat: watching %v, %v", watching, err)
+	}
+
+	err = r.Stop(ctx, "jws", "conn")
+	var e *Error
+	if !errors.As(err, &e) || e.Status != 429 || e.RetryAfter != 30*time.Second || !IsCode(err, CodeRateLimited) || e.Error() != "slow down" {
+		t.Fatalf("Stop = %#v", err)
+	}
+}
+
+func TestReadTransaction(t *testing.T) {
+	jws := func(payload string) string {
+		return "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig"
+	}
+	exp := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	tx, err := ReadTransaction(jws(`{"productId": "com.snowyghost.ovenlight.pilotlight.monthly", "originalTransactionId": "2000000001",
+		"environment": "Sandbox", "expiresDate": ` + jsonInt(exp.UnixMilli()) + `}`))
+	if err != nil || tx.Product != "com.snowyghost.ovenlight.pilotlight.monthly" || tx.Original != "2000000001" || !tx.Expires.Equal(exp) || tx.Revoked {
+		t.Fatalf("ReadTransaction = %+v, %v", tx, err)
+	}
+	if !tx.Active(exp.Add(-time.Second)) || tx.Active(exp) {
+		t.Fatal("Active is wrong around the expiry")
+	}
+	revoked, _ := ReadTransaction(jws(`{"productId": "p", "originalTransactionId": "1", "expiresDate": 9999999999999, "revocationDate": 1}`))
+	if revoked.Active(exp) {
+		t.Fatal("a revoked purchase is active")
+	}
+	for _, bad := range []string{"", "a.b", jws(`{}`), jws(`{"productId": "p"}`), "a.!!.c", jws("not json")} {
+		if _, err := ReadTransaction(bad); !errors.Is(err, ErrTransaction) {
+			t.Errorf("ReadTransaction(%q) = %v", bad, err)
+		}
+	}
+}
+
+func jsonInt(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+var update = flag.Bool("update", false, "rewrite testdata/push/vectors.json")
+
+// The phone's tests open these with CryptoKit (OvenlightTests/PushTests.swift), so a
+// change on either side that breaks the other fails a test. The key is a test key,
+// derived from a fixed seed, and opens nothing else.
+func TestVectorsForThePhone(t *testing.T) {
+	path := filepath.Join("..", "..", "testdata", "push", "vectors.json")
+	type vector struct {
+		Plain  string `json:"plain"` // the exact JSON the device opens
+		Sealed string `json:"sealed"`
+	}
+	type file struct {
+		Comment    string   `json:"comment"`
+		PrivateKey string   `json:"privateKey"`
+		PublicKey  string   `json:"publicKey"`
+		Vectors    []vector `json:"vectors"`
+	}
+	priv, err := kem.DeriveKeyPair([]byte("ovenlight push test vectors, not a real key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *update {
+		privBytes, _ := priv.Bytes()
+		f := file{Comment: "Test vectors for Pilot Light's sealed notifications. The private key is a test key and opens nothing real.",
+			PrivateKey: base64.StdEncoding.EncodeToString(privBytes), PublicKey: base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())}
+		for _, msg := range []any{
+			AppMessage{V: 1, Kind: "app", Host: "chores.tailabc123.ts.net", App: "Chores", Title: "Bins tonight", Body: "Green bin out by 8. Thanks!", Path: "/today", ID: "AAECAwQFBgcICQoLDA0ODw", At: 1760300000},
+			DownMessage{V: 1, Kind: "down", Computer: "Riley's MacBook Pro", Apps: []string{"Chores", "House Guide"}, ID: "EBESExQVFhcYGRobHB0eHw", At: 1760300300},
+		} {
+			sealed, err := Seal(priv.PublicKey().Bytes(), msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plain, _ := json.Marshal(msg)
+			f.Vectors = append(f.Vectors, vector{Plain: string(plain), Sealed: sealed})
+		}
+		data, _ := json.MarshalIndent(f, "", "  ")
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (go test ./internal/push -run TestVectorsForThePhone -update writes it)", err)
+	}
+	var f file
+	if err := json.Unmarshal(data, &f); err != nil || len(f.Vectors) == 0 {
+		t.Fatalf("vectors: %v", err)
+	}
+	if f.PublicKey != base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()) {
+		t.Fatal("the vectors' key isn't the one derived from the seed")
+	}
+	for i, v := range f.Vectors {
+		if got := open(t, priv, v.Sealed); string(got) != v.Plain {
+			t.Errorf("vector %d opened as %s, want %s", i, got, v.Plain)
+		}
+	}
+}

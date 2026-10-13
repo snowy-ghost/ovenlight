@@ -1,0 +1,15 @@
+{
+  "comment": "Test vectors for Pilot Light's sealed notifications. The private key is a test key and opens nothing real.",
+  "privateKey": "yK4i5KBsUMtFUKsCuMKsUaaoq6gD9MYdKW1tu+YI/lk=",
+  "publicKey": "JDVo6wWM5QTS/2xts85mFCo494WLJWL3ucYJeNNrvgA=",
+  "vectors": [
+    {
+      "plain": "{\"v\":1,\"kind\":\"app\",\"host\":\"chores.tailabc123.ts.net\",\"app\":\"Chores\",\"title\":\"Bins tonight\",\"body\":\"Green bin out by 8. Thanks!\",\"path\":\"/today\",\"id\":\"AAECAwQFBgcICQoLDA0ODw\",\"at\":1760300000}",
+      "sealed": "0esY4XrT5vNmOnYvJPiKht1t3UKkypCiH54Nqlc8ti7y4aVV00SZnUxiuMCO2R4AXgakVN6y/fEGKjcGuLYDN87qJsjXLE0LhTJ5PJ6d0qOc24i2TN7H5EUXgzv9guo9M7QSmiP7TwJRLVNsrS290PFM4WlspaVeemSJfKeSB6dqDnGZ9JExV+/Vw1GZBUsRpsov50mI5qFPrmjKS4PPlPh78j3CUEz3eJb3Odh/OxkOVi4CnAJo4aQXC6CT4vo/MNnPTanxMvbFqKtz2BIi7aRCNfs1Nm5ZjI37b+02Ibb0uDXncNSUb6YpgNNDB/Q="
+    },
+    {
+      "plain": "{\"v\":1,\"kind\":\"down\",\"computer\":\"Riley's MacBook Pro\",\"apps\":[\"Chores\",\"House Guide\"],\"id\":\"EBESExQVFhcYGRobHB0eHw\",\"at\":1760300300}",
+      "sealed": "Gn1dwYWdtytiLwXN3DGz9pdJXt5V+NjcCRfSpDL8sQK3QEY2acKr2kI4/lAeXPNodv9YWNxs3n0jS7QrxaV9DTuPoCxuYmUuJioiSD7G9hz78GMyVHN2idsrRHKPEMu5uB8xGpwgEjj7pM4Kwtt6HOAUhY0l4kXIXh/AJ4OOUJ/dJqYXm9Ueyy9zK59KPj7aVbstyHPvFVNDbpK613Dd5qsXLqoSWYy7kmukMFW2UtAIdMeS"
+    }
+  ]
+}

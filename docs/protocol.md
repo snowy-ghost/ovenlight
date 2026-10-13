@@ -28,8 +28,8 @@ directions. So:
   its answers with them, and Ovenlight's tests decode every one. They cover `apps`,
   `guests`, `invite-created`, `invite-canceled`, `guest-removed`,
   `guest-removed-with-errors`, `feedback`, `feedback-sent`, `claim`,
-  `whoami-owner`, `whoami-guest`, `site-manifest` (`/.well-known/ovenlight.json`), `copy`
-  and an `error-<code>` file for each code the phone reads.
+  `whoami-owner`, `whoami-guest`, `site-manifest` (`/.well-known/ovenlight.json`), `copy`,
+  `pilot-light` and an `error-<code>` file for each code the phone reads.
   `go -C connector test -run TestWireFiles -update` rewrites them, but refuses to drop a
   key a file already has unless `-allow-drop` is added, which is only for a key no
   shipped build of Ovenlight needs.
@@ -158,6 +158,22 @@ One body of the caller's current copy, as `application/octet-stream` with
 `Cache-Control: no-store`. A hash the caller's copy doesn't name gets 404 `not_found`, so
 nobody reads another person's copy by guessing a hash.
 
+### `POST /__ovenlight/push`
+
+The owner and guests. Registers the calling device for this app's notifications (Pilot
+Light):
+
+```json
+{"token": "<APNs device token, lowercase hex>", "sandbox": false, "key": "<the device's X25519 public key, base64>", "enabled": true}
+```
+
+`{"enabled": false}` unregisters it. Answers `{}`, 400 `bad_request` for a malformed body,
+token or key, and 405 `bad_request` for a method other than POST. Ovenlight sends it when
+it opens the app, when the device's token or key changes, and when the person turns the
+app's notifications on or off. The connector keeps one registration for each app and
+device, and forgets it once the device no longer reaches the app or Apple's push service
+no longer takes the token. How messages are sealed: [security.md](security.md#pilot-light).
+
 ### `POST /__ovenlight/feedback`
 
 Owner and guests. Body:
@@ -205,6 +221,10 @@ CORS preflight the API never grants.
 | `DELETE /v1/guests/{ref}` | a device ID or invite ID removes that one device; a person ID or name removes every device and open invite of that person. `?app=<slug>` limits it to one app; `?by=person` reads `ref` only as a person ID |
 | `GET /v1/feedback` | the inbox, newest first; `?app=<slug>`, `?limit=<n>`. `ovenlight feedback --json`, the MCP server's `feedback_list` and `status --json` (`sharing.latestFeedback`) use the same view |
 | `GET /v1/feedback/{id}/screenshot` | the PNG |
+| `GET /v1/pilot-light` | `active`, `product`, `expires`, `alerts` (this computer's sleep alert) and `devices` (devices that take any app's notifications), read from the stored purchase without checking its signature: the relay checks it |
+| `PUT /v1/pilot-light` | `{"transaction": "<StoreKit signed transaction>"}` keeps whichever of it and the stored one expires later, and answers as `GET` does |
+| `PUT /v1/pilot-light/alerts` | `{"on": false}` turns this computer's sleep alert off, and `true` on |
+| `DELETE /v1/pilot-light` | forgets the purchase |
 
 Open invites are the `invites` of `GET /v1/guests`. Any other route or method gets a
 JSON 404 `not_found`.

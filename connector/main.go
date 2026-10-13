@@ -60,6 +60,11 @@ Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which
   ovenlight feedback [--app <slug>] [-n <count>] [--json]
   ovenlight mcp                                   MCP server on stdio, for coding agents
 
+Pilot Light (the owner subscribes in Ovenlight on their iPhone):
+  ovenlight notify <slug> (--to <person> ... | --everyone) --title <text> [--body <text>] [--path </p>]
+  ovenlight pilot-light [--json]                  whether Pilot Light covers this computer
+  ovenlight pilot-light alerts on|off             the alert when this computer can't be reached
+
 Every command also takes --config <file> and --state <dir>.
 `
 
@@ -120,7 +125,7 @@ func main() {
 		"run": cmdRun, "publish": cmdPublish, "unpublish": cmdUnpublish, "status": cmdStatus, "doctor": cmdDoctor, "check": cmdCheck,
 		"auth": cmdAuth, "setup-sharing": cmdSetupSharing, "share": cmdShare, "guests": cmdGuests,
 		"revoke": cmdRevoke, "feedback": cmdFeedback, "mcp": cmdMCP, "logs": cmdLogs,
-		"new": cmdNew, "guide": cmdGuide, "restart": cmdRestart,
+		"new": cmdNew, "guide": cmdGuide, "restart": cmdRestart, "notify": cmdNotify, "pilot-light": cmdPilotLight,
 		"version": func([]string) error { fmt.Println(version()); return nil },
 	}
 	cmd, args := os.Args[1], os.Args[2:]
@@ -890,6 +895,7 @@ type statusOut struct {
 	LoginEnvError string         `json:"loginEnvError,omitempty"` // see controlReply.EnvError
 	Apps          []appStatus    `json:"apps"`
 	Sharing       sharingSummary `json:"sharing"`
+	PilotLight    *pilotView     `json:"pilotLight,omitempty"` // the running connector's
 }
 
 func collectStatus(p *paths) (*statusOut, error) {
@@ -909,6 +915,7 @@ func collectStatus(p *paths) (*statusOut, error) {
 		out.PID, out.Dev, out.DaemonVersion, out.LoginEnvError = reply.PID, reply.Dev, reply.Version, reply.EnvError
 		out.PredatesRun = predatesRun(reply)
 		out.Sharing.SyncError = reply.SyncError
+		out.PilotLight = reply.PilotLight
 		for _, st := range reply.Apps {
 			live[st.Slug] = st
 		}
@@ -993,6 +1000,9 @@ func cmdStatus(args []string) error {
 			mode = " (DEV control server)"
 		}
 		fmt.Printf("Connector: running, pid %d, version %s%s\n", out.PID, orDash(out.DaemonVersion), mode)
+		if v := out.PilotLight; v != nil && v.Expires != nil { // only once the owner has had it: status never sells
+			fmt.Println(pilotLine(v))
+		}
 		if out.PredatesRun && len(runSlugs(out.Apps)) > 0 {
 			fmt.Printf("  The running connector predates --run and doesn't run commands; restart it.\n  Fix (the person): %s\n", restartFix(p))
 		}

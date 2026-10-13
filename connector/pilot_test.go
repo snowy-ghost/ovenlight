@@ -1,0 +1,629 @@
+package main
+
+import (
+	"crypto/hpke"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+)
+
+// fakeRelay stands in for Pilot Light's relay: it records what it's sent, answers
+// "gone" for the tokens in gone, and refuses everything while refuse is set.
+type fakeRelay struct {
+	*httptest.Server
+	mu       sync.Mutex
+	requests []relayCall
+	gone     map[string]bool
+	refuse   *push.Error
+}
+
+type relayCall struct {
+	Path string
+	Body map[string]any
+}
+
+func newFakeRelay(t *testing.T) *fakeRelay {
+	f := &fakeRelay{gone: map[string]bool{}}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.requests = append(f.requests, relayCall{r.URL.Path, body})
+		if e := f.refuse; e != nil {
+			if e.RetryAfter > 0 {
+				w.Header().Set("Retry-After", fmt.Sprint(int(e.RetryAfter/time.Second)))
+			}
+			w.WriteHeader(e.Status)
+			json.NewEncoder(w).Encode(map[string]string{"error": e.Message, "code": e.Code})
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/send":
+			var results []push.Result
+			for _, m := range body["messages"].([]any) {
+				res := push.Result{Status: push.StatusSent}
+				if f.gone[m.(map[string]any)["token"].(string)] {
+					res = push.Result{Status: push.StatusGone}
+				}
+				results = append(results, res)
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": results})
+		case "/v1/heartbeat":
+			json.NewEncoder(w).Encode(map[string]bool{"watching": len(body["down"].([]any)) > 0})
+		default:
+			w.Write([]byte("{}"))
+		}
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fakeRelay) setGone(token string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gone[token] = true
+}
+
+func (f *fakeRelay) setRefuse(e *push.Error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refuse = e
+}
+
+func (f *fakeRelay) calls(path string) []relayCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []relayCall
+	for _, c := range f.requests {
+		if c.Path == path {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// testClock is the clock the daemon's Pilot Light reads.
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *testClock) now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *testClock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
+
+// pilotDaemon is testDaemon with Pilot Light, against a fake relay, on a fixed clock.
+func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
+	t.Helper()
+	d, _ := testDaemon(t)
+	d.nodes["coach"].setOwner(d.cfg.Owner)
+	d.loaded = true
+	p, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay := newFakeRelay(t)
+	clock := &testClock{t: wireT0}
+	p.relay.Base, p.now = relay.URL, clock.now
+	d.pilot = p
+	return d, relay, clock
+}
+
+// device is a phone's notification key and APNs token.
+type device struct {
+	priv  hpke.PrivateKey
+	key   string
+	token string
+}
+
+func newDevice(t *testing.T, token string) device {
+	t.Helper()
+	priv, err := push.NewDeviceKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return device{priv, base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()), strings.Repeat(token, 64/len(token))}
+}
+
+// register posts a device's registration to the node as who.
+func register(n *appNode, who Identity, body string) *httptest.ResponseRecorder {
+	whoIsAs(n, who)
+	rec := httptest.NewRecorder()
+	n.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://coach.tail1.ts.net"+pushPath, strings.NewReader(body)))
+	return rec
+}
+
+func (dv device) body(enabled bool) string {
+	return fmt.Sprintf(`{"token": %q, "sandbox": true, "key": %q, "enabled": %v}`, dv.token, dv.key, enabled)
+}
+
+// signedTransaction is a StoreKit signed transaction as the connector reads it. Only the
+// relay checks the signature, so this one has none worth the name.
+func signedTransaction(product string, expires time.Time) string {
+	payload := fmt.Sprintf(`{"productId": %q, "originalTransactionId": "2000000001", "environment": "Sandbox", "expiresDate": %d}`,
+		product, expires.UnixMilli())
+	return "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".c2ln"
+}
+
+const monthly = "com.snowyghost.ovenlight.pilotlight.monthly"
+
+// claimSam invites Sam to coach and claims the invite from Sam's phone.
+func claimSam(t *testing.T, d *daemon) string {
+	t.Helper()
+	res, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	if code, out := claim(t, d, samDev, link.Key); code != 200 {
+		t.Fatalf("claim: %d %v", code, out)
+	}
+	waitFor(t, func() bool { return keyDeleted(d, res.Invite.ID) }, "the spent key to be deleted")
+	return "guest:" + res.Invite.Person
+}
+
+func TestPushRegistration(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+
+	if rec := register(n, ownerID, phone.body(true)); rec.Code != 200 {
+		t.Fatalf("owner: %d %s", rec.Code, rec.Body)
+	}
+	regs := d.pilot.reg.All()
+	if len(regs) != 1 || !regs[0].Owner || regs[0].UserID != "alex@example.com" || regs[0].Device != "nMBP" || !regs[0].Sandbox ||
+		regs[0].Token != phone.token || regs[0].App != "coach" {
+		t.Fatalf("registrations = %+v", regs)
+	}
+	// Ovenlight registers again each time it starts: the same registration isn't rewritten
+	// within the day.
+	clock.add(time.Hour)
+	register(n, ownerID, phone.body(true))
+	if got := d.pilot.reg.All(); !got[0].Updated.Equal(wireT0) {
+		t.Fatalf("an unchanged registration was rewritten: %v", got[0].Updated)
+	}
+
+	sam := claimSam(t, d)
+	tablet := newDevice(t, "b2")
+	if rec := register(n, samDev, tablet.body(true)); rec.Code != 200 {
+		t.Fatalf("guest: %d %s", rec.Code, rec.Body)
+	}
+	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return !r.Owner }); len(got) != 1 || got[0].UserID != sam || got[0].Device != "nSam" {
+		t.Fatalf("guest registrations = %+v", got)
+	}
+
+	for body, want := range map[string]int{
+		`{"token": "nothex", "key": "` + phone.key + `"}`:                               400,
+		`{"token": "` + phone.token + `", "key": "short"}`:                              400,
+		`{"token": "` + strings.ToUpper(phone.token) + `", "key": "` + phone.key + `"}`: 400,
+		`not json`: 400,
+	} {
+		if rec := register(n, ownerID, body); rec.Code != want || rec.Header().Get("Ovenlight-Error") != codeBadRequest {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	whoIsAs(n, ownerID)
+	rec := httptest.NewRecorder()
+	n.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://coach.tail1.ts.net"+pushPath, nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET: %d", rec.Code)
+	}
+	// A device that isn't a guest of the app never gets this far.
+	if rec := register(n, kimDev, newDevice(t, "c3").body(true)); rec.Code != http.StatusForbidden {
+		t.Errorf("a stranger registered: %d", rec.Code)
+	}
+
+	if rec := register(n, samDev, tablet.body(false)); rec.Code != 200 {
+		t.Fatalf("turning off: %d", rec.Code)
+	}
+	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return !r.Owner }); len(got) != 0 {
+		t.Fatalf("still registered after turning off: %+v", got)
+	}
+}
+
+func TestPilotLightAdminRoutes(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	whoIsAs(n, ownerID)
+	view := func(rec *httptest.ResponseRecorder) pilotView {
+		t.Helper()
+		if rec.Code != 200 {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		var v pilotView
+		json.Unmarshal(rec.Body.Bytes(), &v)
+		return v
+	}
+	if v := view(adminCall(n, "GET", "/v1/pilot-light", "")); v.Active || v.Expires != nil || !v.Alerts {
+		t.Fatalf("before a purchase: %+v", v)
+	}
+	later := wireT0.Add(30 * 24 * time.Hour).Truncate(time.Millisecond) // StoreKit's dates are in milliseconds
+	put := func(jws string) *httptest.ResponseRecorder {
+		return adminCall(n, "PUT", "/v1/pilot-light", fmt.Sprintf(`{"transaction": %q}`, jws))
+	}
+	if v := view(put(signedTransaction(monthly, later))); !v.Active || v.Product != monthly || !v.Expires.Equal(later) {
+		t.Fatalf("after a purchase: %+v", v)
+	}
+	// An older one, as from a second iPhone that hasn't seen the renewal, changes nothing.
+	if v := view(put(signedTransaction(monthly, wireT0.Add(time.Hour)))); !v.Expires.Equal(later) {
+		t.Fatalf("an older transaction replaced a newer one: %+v", v)
+	}
+	if rec := put("not a transaction"); rec.Code != 400 {
+		t.Fatalf("garbage: %d", rec.Code)
+	}
+	if v := view(adminCall(n, "PUT", "/v1/pilot-light/alerts", `{"on": false}`)); v.Alerts {
+		t.Fatalf("alerts off: %+v", v)
+	}
+	if rec := adminCall(n, "PUT", "/v1/pilot-light/alerts", `{}`); rec.Code != 400 {
+		t.Fatalf("alerts without on: %d", rec.Code)
+	}
+	again, _ := openPilot(d.stateDir)
+	if v := again.view(); v.Alerts || v.Expires == nil || again.st.Connector != d.pilot.st.Connector {
+		t.Fatalf("not saved: %+v", again.st)
+	}
+	if v := view(adminCall(n, "DELETE", "/v1/pilot-light", "")); v.Active || v.Expires != nil {
+		t.Fatalf("after forgetting: %+v", v)
+	}
+	whoIsAs(n, samDev)
+	if rec := adminCall(n, "GET", "/v1/pilot-light", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("a guest read Pilot Light: %d", rec.Code)
+	}
+}
+
+// openMessage opens what the relay was given for a device.
+func openMessage(t *testing.T, dv device, sealed string, into any) {
+	t.Helper()
+	plain, err := push.OpenSealed(dv.priv, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(plain, into); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNotify(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	ctx := t.Context()
+	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
+	register(n, ownerID, phone.body(true))
+	sam := claimSam(t, d)
+	register(n, samDev, tablet.body(true))
+
+	if _, err := d.notify(ctx, "coach", nil, true, "Bins", "", ""); !isNotify(err, 402, codeNotSubscribed) {
+		t.Fatalf("without Pilot Light: %v", err)
+	}
+	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+
+	sent, err := d.notify(ctx, "coach", nil, true, " Bins\x07 tonight ", "Green bin\nout by 8", "/today")
+	if err != nil || sent != 2 {
+		t.Fatalf("everyone: %d, %v", sent, err)
+	}
+	call := relay.calls("/v1/send")[0]
+	if call.Body["transaction"] != d.pilot.st.Transaction || call.Body["connector"] != d.pilot.st.Connector {
+		t.Fatalf("send carried %v", call.Body)
+	}
+	byToken := map[string]string{}
+	for _, m := range call.Body["messages"].([]any) {
+		m := m.(map[string]any)
+		if m["sandbox"] != true {
+			t.Errorf("message %v lost its sandbox", m)
+		}
+		byToken[m["token"].(string)] = m["sealed"].(string)
+	}
+	var got push.AppMessage
+	openMessage(t, tablet, byToken[tablet.token], &got)
+	if got.Kind != "app" || got.Host != "coach.tail1.ts.net" || got.App != "Interview Coach" || got.Title != "Bins tonight" ||
+		got.Body != "Green bin\nout by 8" || got.Path != "/today" || got.At != wireT0.Unix() || got.ID == "" {
+		t.Fatalf("opened %+v", got)
+	}
+	if _, err := push.OpenSealed(phone.priv, byToken[tablet.token]); err == nil {
+		t.Fatal("the owner's key opened Sam's message")
+	}
+
+	if sent, err := d.notify(ctx, "coach", []string{sam}, false, "Just you", "", ""); err != nil || sent != 1 {
+		t.Fatalf("to Sam: %d, %v", sent, err)
+	}
+	if sent, err := d.notify(ctx, "coach", []string{"ALEX@example.com"}, false, "Just me", "", ""); err != nil || sent != 1 {
+		t.Fatalf("to the owner, in another case: %d, %v", sent, err)
+	}
+	if sent, err := d.notify(ctx, "coach", []string{"guest:nobody"}, false, "Nobody", "", ""); err != nil || sent != 0 {
+		t.Fatalf("to nobody registered: %d, %v", sent, err)
+	}
+	for _, bad := range []struct{ title, path string }{{"", ""}, {"Hi", "today"}, {"Hi", "//evil.example/"}} {
+		if _, err := d.notify(ctx, "coach", nil, true, bad.title, "", bad.path); !isNotify(err, 400, codeBadRequest) {
+			t.Errorf("title %q path %q: %v", bad.title, bad.path, err)
+		}
+	}
+	if _, err := d.notify(ctx, "nope", nil, true, "Hi", "", ""); !isNotify(err, 404, codeNotFound) {
+		t.Errorf("another app: %v", err)
+	}
+
+	// APNs no longer takes the tablet's token: its registration goes.
+	relay.setGone(tablet.token)
+	if sent, err := d.notify(ctx, "coach", nil, true, "Again", "", ""); err != nil || sent != 1 {
+		t.Fatalf("with a gone token: %d, %v", sent, err)
+	}
+	if regs := d.pilot.reg.All(); len(regs) != 1 || regs[0].Token != phone.token {
+		t.Fatalf("after gone: %+v", regs)
+	}
+
+	// The relay refuses: each refusal says what to do.
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed, Message: "no"})
+	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) || !strings.Contains(err.Error(), "Opening Ovenlight") {
+		t.Errorf("refused purchase: %v", err)
+	}
+	relay.setRefuse(&push.Error{Status: 429, Code: push.CodeRateLimited, Message: "slow", RetryAfter: 90 * time.Second})
+	var ne *notifyError
+	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 429, codeRateLimited) || !asNotify(err, &ne) || ne.wait != 90*time.Second {
+		t.Errorf("relay rate limit: %v", err)
+	}
+	relay.setRefuse(nil)
+	relay.Close()
+	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 503, codeUnavailable) {
+		t.Errorf("relay down: %v", err)
+	}
+
+	// An expired purchase stops it.
+	clock.add(31 * 24 * time.Hour)
+	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) {
+		t.Errorf("expired: %v", err)
+	}
+}
+
+func isNotify(err error, status int, code string) bool {
+	var ne *notifyError
+	return asNotify(err, &ne) && ne.status == status && ne.code == code
+}
+
+func asNotify(err error, ne **notifyError) bool {
+	e, ok := err.(*notifyError)
+	*ne = e
+	return ok
+}
+
+func TestNotifyLimits(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.limit = &push.Limiter{PerPerson: 2, PerApp: 10, Window: time.Hour}
+	for range 2 {
+		if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+	var ne *notifyError
+	if !isNotify(err, 429, codeRateLimited) || !asNotify(err, &ne) || ne.wait != time.Hour || !strings.Contains(err.Error(), "1 hour") {
+		t.Fatalf("over the limit: %v", err)
+	}
+	clock.add(time.Hour + time.Second)
+	if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil {
+		t.Fatalf("an hour later: %v", err)
+	}
+}
+
+// Removing a guest, or unpublishing their app, forgets their devices' registrations.
+func TestSweepPush(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	sam := claimSam(t, d)
+	register(n, samDev, newDevice(t, "b2").body(true))
+	if len(d.pilot.reg.All()) != 2 {
+		t.Fatal("not registered")
+	}
+	if _, err := d.revoke(strings.TrimPrefix(sam, "guest:"), "", true); err != nil {
+		t.Fatal(err)
+	}
+	if regs := d.pilot.reg.All(); len(regs) != 1 || !regs[0].Owner {
+		t.Fatalf("after removing Sam: %+v", regs)
+	}
+	d.cfg.Apps = nil
+	d.sweepPush()
+	if regs := d.pilot.reg.All(); len(regs) != 0 {
+		t.Fatalf("after unpublishing: %+v", regs)
+	}
+}
+
+func TestSleepAlertHeartbeats(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+
+	d.heartbeat()
+	if len(relay.calls("/v1/heartbeat")) != 0 {
+		t.Fatal("checked in without Pilot Light or an owner's device")
+	}
+	register(n, ownerID, phone.body(true))
+	register(n, samDevAfterClaim(t, d), newDevice(t, "b2").body(true)) // a guest's device takes no sleep alert
+	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	if len(beats) != 1 || beats[0].Body["every"] != float64(300) || beats[0].Body["connector"] != d.pilot.st.Connector {
+		t.Fatalf("heartbeats = %+v", beats)
+	}
+	down := beats[0].Body["down"].([]any)
+	if len(down) != 1 || down[0].(map[string]any)["token"] != phone.token {
+		t.Fatalf("down = %v", down)
+	}
+	var msg push.DownMessage
+	openMessage(t, phone, down[0].(map[string]any)["sealed"].(string), &msg)
+	if msg.Kind != "down" || msg.Computer != computerName() || len(msg.Apps) != 1 || msg.Apps[0] != "Interview Coach" || msg.At != wireT0.Unix() {
+		t.Fatalf("the sleep alert = %+v", msg)
+	}
+
+	// Paced: nothing new until the next five minutes, then a fresh alert.
+	clock.add(2 * time.Minute)
+	d.heartbeat()
+	if len(relay.calls("/v1/heartbeat")) != 1 {
+		t.Fatal("checked in early")
+	}
+	clock.add(3 * time.Minute)
+	d.heartbeat()
+	if len(relay.calls("/v1/heartbeat")) != 2 {
+		t.Fatal("missed a check-in")
+	}
+
+	// Turning the alert off tells the relay to stop watching, a minute after the last.
+	d.pilot.setAlerts(false)
+	d.heartbeat()
+	if len(relay.calls("/v1/heartbeat")) != 2 {
+		t.Fatal("checked in within the minute")
+	}
+	clock.add(time.Minute)
+	d.heartbeat()
+	beats = relay.calls("/v1/heartbeat")
+	if len(beats) != 3 || len(beats[2].Body["down"].([]any)) != 0 || d.pilot.watching {
+		t.Fatalf("stopping: %+v, watching %v", beats, d.pilot.watching)
+	}
+	clock.add(10 * time.Minute)
+	d.heartbeat()
+	if len(relay.calls("/v1/heartbeat")) != 3 {
+		t.Fatal("checked in with the alert off")
+	}
+
+	// On again, and a connector stopping on purpose says so.
+	d.pilot.setAlerts(true)
+	d.heartbeat()
+	if !d.pilot.watching {
+		t.Fatal("not watching after turning the alert on")
+	}
+	d.stopHeartbeat()
+	if stops := relay.calls("/v1/heartbeat/stop"); len(stops) != 1 || stops[0].Body["connector"] != d.pilot.st.Connector {
+		t.Fatalf("stops = %+v", stops)
+	}
+
+	// A relay that refuses the purchase isn't watching.
+	clock.add(heartbeatEvery)
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	d.heartbeat()
+	if d.pilot.watching {
+		t.Fatal("watching after the relay refused")
+	}
+}
+
+func samDevAfterClaim(t *testing.T, d *daemon) Identity {
+	claimSam(t, d)
+	return samDev
+}
+
+func TestNotifyServer(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	if err := d.serveNotify(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { close(d.stopping()) })
+	env := d.notifyEnv("coach")
+	if len(env) != 2 || !strings.HasPrefix(env[0], "OVENLIGHT_NOTIFY_URL=http://127.0.0.1:") || !strings.HasPrefix(env[1], "OVENLIGHT_NOTIFY_TOKEN=") {
+		t.Fatalf("env = %v", env)
+	}
+	if again := d.notifyEnv("coach"); again[1] != env[1] {
+		t.Fatal("a second start of the app got another token")
+	}
+	if other := d.notifyEnv("other"); other[1] == env[1] {
+		t.Fatal("two apps share a token")
+	}
+	url, token := strings.TrimPrefix(env[0], "OVENLIGHT_NOTIFY_URL="), strings.TrimPrefix(env[1], "OVENLIGHT_NOTIFY_TOKEN=")
+	post := func(token, body string, edit func(*http.Request)) (*http.Response, string) {
+		req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		if edit != nil {
+			edit(req)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+	if resp, body := post(token, `{"to": "everyone", "title": "Hi"}`, nil); resp.StatusCode != 402 || !strings.Contains(body, codeNotSubscribed) {
+		t.Fatalf("without Pilot Light: %d %s", resp.StatusCode, body)
+	}
+	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	if resp, body := post(token, `{"to": "everyone", "title": "Hi", "path": "/x"}`, nil); resp.StatusCode != 200 || body != "{\"devices\":1}\n" {
+		t.Fatalf("everyone: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := post(token, `{"to": ["alex@example.com"], "title": "Hi"}`, nil); resp.StatusCode != 200 || body != "{\"devices\":1}\n" {
+		t.Fatalf("by ID: %d %s", resp.StatusCode, body)
+	}
+	if len(relay.calls("/v1/send")) != 2 {
+		t.Fatal("the relay wasn't sent both")
+	}
+	for name, c := range map[string]struct {
+		token, body string
+		edit        func(*http.Request)
+		want        int
+	}{
+		"wrong token":   {"nope", `{"to": "everyone", "title": "Hi"}`, nil, 401},
+		"another app":   {strings.TrimPrefix(d.notifyEnv("other")[1], "OVENLIGHT_NOTIFY_TOKEN="), `{"to": "everyone", "title": "Hi"}`, nil, 404},
+		"bad to":        {token, `{"to": "Sam", "title": "Hi"}`, nil, 400},
+		"no title":      {token, `{"to": "everyone"}`, nil, 400},
+		"another Host":  {token, `{"to": "everyone", "title": "Hi"}`, func(r *http.Request) { r.Host = "evil.example" }, 421},
+		"GET":           {token, ``, func(r *http.Request) { r.Method = http.MethodGet }, 405},
+		"another route": {token, ``, func(r *http.Request) { r.URL.Path = "/v1/other" }, 404},
+	} {
+		if resp, body := post(c.token, c.body, c.edit); resp.StatusCode != c.want {
+			t.Errorf("%s: %d %s", name, resp.StatusCode, body)
+		}
+	}
+	d.pilot.limit = &push.Limiter{PerPerson: 0, PerApp: 0, Window: time.Hour}
+	if resp, _ := post(token, `{"to": "everyone", "title": "Hi"}`, nil); resp.StatusCode != 429 || resp.Header.Get("Retry-After") != "3600" {
+		t.Fatalf("limited: %d, Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+}
+
+func TestResolvePeople(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	app, owner := d.nodes["coach"].App(), d.nodes["coach"].ownerLogin()
+	sam := claimSam(t, d)
+	got, err := d.resolvePeople(app, owner, []string{"sam", "Alex", "ALEX@example.com", sam, "guest:other"})
+	if err != nil || strings.Join(got, ",") != strings.Join([]string{sam, owner, owner, sam, "guest:other"}, ",") {
+		t.Fatalf("resolvePeople = %v, %v", got, err)
+	}
+	if _, err := d.resolvePeople(app, owner, []string{"Kim"}); err == nil || !strings.Contains(err.Error(), "nobody called") {
+		t.Fatalf("unknown: %v", err)
+	}
+	d.sh.mu.Lock()
+	d.sh.st.Guests = append(d.sh.st.Guests, Guest{DeviceID: "nOther", Person: "other", Name: "Sam", App: "coach"})
+	d.sh.mu.Unlock()
+	if _, err := d.resolvePeople(app, owner, []string{"Sam"}); err == nil || !strings.Contains(err.Error(), "more than one") {
+		t.Fatalf("ambiguous: %v", err)
+	}
+}
+
+func TestPilotLine(t *testing.T) {
+	exp := time.Date(2026, 11, 12, 10, 0, 0, 0, time.Local)
+	for v, want := range map[*pilotView]string{
+		nil: "predates it",
+		{}:  "Pilot Light: off.",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}: "on until 12 Nov 2026, the sleep alert is on, 1 device takes notifications.",
+		{Active: true, Expires: &exp, Devices: 2}:               "the sleep alert is off (ovenlight pilot-light alerts on), 2 devices",
+		{Expires: &exp, Devices: 2}:                             "ended 12 Nov 2026. Opening Ovenlight on the iPhone that bought it sends a renewal. 2 devices take notifications.",
+	} {
+		if got := pilotLine(v); !strings.Contains(got, want) {
+			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)
+		}
+	}
+}
+
+func TestComputerName(t *testing.T) {
+	if name := computerName(); name == "" || strings.ContainsAny(name, "\n\r") {
+		t.Fatalf("computerName = %q", name)
+	}
+}

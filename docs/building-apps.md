@@ -354,7 +354,8 @@ only to adjust presentation: anyone can send that string.
 
 ## What doesn't work
 
-- **Notifications.** No Web Push and no Notification API.
+- **Web Push and the Notification API.** Neither works in Ovenlight: an app notifies
+  through the connector instead ([below](#notifications)).
 - **Popups and `window.opener`.** `window.open` and `target="_blank"` to the app's own
   address load in the same view; any other site opens in a Safari sheet.
 - **Service workers.** Ovenlight doesn't run them. While the computer is away, Ovenlight
@@ -394,6 +395,39 @@ finds its storage as the person left it
   made, in its pill at the top, so turn editing off rather than show an error.
 - The connector's requests for a copy carry `Ovenlight-Copy: 1`, so leave them out of
   anything that counts visits.
+
+## Notifications
+
+When the owner has Pilot Light, a subscription in Ovenlight on their iPhone, an app can
+notify the people who use it. Without it, the connector answers 402 with
+`not_subscribed`, so build nothing that only works with notifications.
+
+An app the connector runs (`--run`) finds `OVENLIGHT_NOTIFY_URL` and
+`OVENLIGHT_NOTIFY_TOKEN` in its environment. `to` is a list of `Ovenlight-User-Id` values,
+or `"everyone"`, and `path` is where a tap opens the app:
+
+```js
+async function notify(to, title, body, path) {
+  const url = process.env.OVENLIGHT_NOTIFY_URL;
+  if (!url) return 0;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.OVENLIGHT_NOTIFY_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ to, title, body, path }),
+  });
+  return res.ok ? (await res.json()).devices : 0;
+}
+```
+
+Any other app runs `ovenlight notify <slug> --to <person> --title <text>`, with `--body`
+and `--path`, or `--everyone`.
+
+- Notify from something that happened (a chore given to someone, a timer done), only the
+  people it concerns, and never on a visit. Each app may send 60 an hour to one person.
+- Keep the title short: the iPhone already shows the app's name above it.
+- To try it, `ovenlight notify <slug> --to <the owner's login> --title Test`. "Sent to no
+  device" means the owner's iPhone hasn't registered yet: ask them to open the app in
+  Ovenlight once.
 
 ## The loop
 
