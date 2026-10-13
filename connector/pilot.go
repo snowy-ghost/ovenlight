@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,6 +65,7 @@ type pilot struct {
 	relay *push.Relay
 	limit *push.Limiter
 	now   func() time.Time
+	every time.Duration // between check-ins: heartbeatEvery, but for development
 	// poke asks the heartbeat loop to check in now, after something it depends on
 	// changed, which dirty records until a check-in carries it.
 	poke  chan struct{}
@@ -82,7 +84,7 @@ func openPilot(stateDir string) (*pilot, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now,
+	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(),
 		poke: make(chan struct{}, 1), tokens: map[string]string{},
 		relay: &push.Relay{Base: relayURL(), HTTP: &http.Client{Timeout: 20 * time.Second}, UserAgent: "ovenlight-connector/" + version()}}
 	data, err := jsonfile.ReadFile(p.path)
@@ -106,12 +108,22 @@ func openPilot(stateDir string) (*pilot, error) {
 	return p, nil
 }
 
-// relayURL is Pilot Light's relay, or OVENLIGHT_RELAY_URL's, for development.
+// relayURL is Pilot Light's relay, or with OVENLIGHT_DEV=1 OVENLIGHT_RELAY_URL's: the
+// purchase goes wherever this points.
 func relayURL() string {
-	if u := os.Getenv("OVENLIGHT_RELAY_URL"); u != "" {
+	if u := os.Getenv("OVENLIGHT_RELAY_URL"); u != "" && os.Getenv("OVENLIGHT_DEV") == "1" {
 		return strings.TrimSuffix(u, "/")
 	}
 	return push.DefaultRelay
+}
+
+// checkInEvery is heartbeatEvery, or with OVENLIGHT_DEV=1 OVENLIGHT_HEARTBEAT_SECONDS (60
+// to 600, the relay's range), so a test sees the sleep alert in minutes.
+func checkInEvery() time.Duration {
+	if s, err := strconv.Atoi(os.Getenv("OVENLIGHT_HEARTBEAT_SECONDS")); err == nil && os.Getenv("OVENLIGHT_DEV") == "1" {
+		return time.Duration(min(max(s, 60), 600)) * time.Second
+	}
+	return heartbeatEvery
 }
 
 // pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
@@ -494,7 +506,7 @@ func (d *daemon) heartbeat() {
 		return
 	case since < time.Minute:
 		return // the relay takes one check-in a minute
-	case want && watching && since < heartbeatEvery && !p.dirty.Load():
+	case want && watching && since < p.every && !p.dirty.Load():
 		return
 	}
 	var down []push.Outgoing
@@ -516,7 +528,7 @@ func (d *daemon) heartbeat() {
 	p.dirty.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	got, err := p.relay.Heartbeat(ctx, jws, p.connectorID(), heartbeatEvery, down)
+	got, err := p.relay.Heartbeat(ctx, jws, p.connectorID(), p.every, down)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastBeat = now
