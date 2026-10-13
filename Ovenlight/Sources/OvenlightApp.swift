@@ -149,9 +149,12 @@ final class Router: ObservableObject {
         appsChanged(apps)
     }
 
-    /// A tapped notification: its app, at its page.
+    /// A tapped notification: its app, at its page. One for an app no longer listed opens
+    /// nothing, then or if the app comes back.
     func openNotification(host: String, path: String?, apps: [WebApp]) {
-        pendingPage = (Discovery.normalizedHost(host), path)
+        let host = Discovery.normalizedHost(host)
+        guard apps.contains(where: { Discovery.normalizedHost($0.host) == host }) else { return }
+        pendingPage = (host, path)
         pendingName = nil
         appsChanged(apps)
     }
@@ -248,6 +251,7 @@ struct RootView: View {
                 lock.didEnterBackground()
             case .active:
                 lock.willBecomeActive()
+                Task { await PushRegistration.shared.readAuthorization() }
                 // A prewarmed launch before the first unlock couldn't read the saved lists.
                 registry.reloadIfFailed()
                 node.memberships.reloadIfFailed()
@@ -285,6 +289,9 @@ struct RootView: View {
         .onChange(of: registry.apps) { _, apps in
             router.appsChanged(apps)
             Task { await guests.collectOrphans() }
+            // An app discovered or shared after its computer answered registers now, not at
+            // the next look (registrations already sent aren't sent again).
+            node.registerForNotifications()
         }
         .onReceive(node.owner.$discovered) { found in
             Task { await registry.mergeDiscovered(found) }

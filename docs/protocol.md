@@ -172,9 +172,10 @@ With `"enabled": false` the device gets none of the app's notifications, but sta
 computer's sleep alert. Answers `{}`, 400 `bad_request` for a malformed body, token or key
 (one nothing can be sealed for included), and 405 `bad_request` for a method other than
 POST. Ovenlight sends it when
-the app's computer answers and the registration has changed (a new token, key or switch)
-or is a week old, at once when the person turns the app's notifications on or off in its
-menu, and with `enabled: false` when they remove the app. The connector keeps one
+the app's computer answers, once each launch and again whenever it changes (a new token,
+key or switch), at once when the person turns the app's notifications on or off in its
+menu, and with `enabled: false` when they remove the app, at each look until the
+connector takes it. `key` is the iPhone's key for this app alone. The connector keeps one
 registration for each app and device, and for each app and person's APNs token, since one
 iPhone can reach it as two tailnet devices. It forgets one once the device no longer
 reaches the app or Apple's push service no longer takes the token. How messages are
@@ -352,17 +353,20 @@ when its host is a `ts.net` name:
 - **Asking:** at launch Ovenlight takes provisional authorization, which asks nothing, so
   the first notifications arrive quietly in Notification Center, with Keep and Turn Off.
   The owner is asked for full authorization after buying Pilot Light.
-- **The key:** made on first use and kept in the Keychain in a group the notification
-  extension shares, readable after the first unlock, on this device only.
-- **Opening:** the notification extension opens each message with that key and shows an
-  app's under the app's name, grouped by its host. A message it can't open keeps Apple's
-  generic text. One it has shown already, an app's older than a day, and a sleep alert
-  older than 30 minutes come quietly, with no sound or banner.
+- **The keys:** one for each app, made on first use and kept in the Keychain in a group
+  the notification extension shares, readable after the first unlock, on this device only.
+  Each app's connector gets only that app's public key, and removing the app deletes it.
+- **Opening:** the notification extension tries each app's key. It shows an app's message,
+  under the app's name and grouped by its host, only when the key that opened it is that
+  host's, and a sleep alert only when that key is one of the owner's own apps'. So a
+  connector can't pass a message off as another app's. A message it can't open keeps
+  Apple's generic text and comes quietly, as do one it has shown already, an app's older
+  than a day, and a sleep alert older than 30 minutes: no sound or banner.
 - **A tap** opens the app at the message's `path`, once Ovenlight is unlocked. A path that
   isn't on the app's own origin opens the app where it was.
 - **The purchase:** Ovenlight sends the transaction to each of the owner's computers
-  (`PUT /v1/pilot-light`) after a purchase, on StoreKit's updates, and each time it comes
-  to the front.
+  (`PUT /v1/pilot-light`) after a purchase, on StoreKit's updates, whenever the owner's
+  computers answer, and each time it comes to the front.
 
 ## When sharing ends, on the phone
 

@@ -318,12 +318,14 @@ Pilot Light's notifications and sleep alert pass through two services that aren'
 owner's: Snowy Ghost's relay, a Cloudflare Worker, and Apple's push service. Neither can
 read them.
 
-- **Sealed on the computer.** Each iPhone makes a key pair for notifications, keeps the
-  private key in its Keychain for this device only, and gives the public key only to the
-  connectors of its apps, over the tailnet. The connector seals each message for each
-  device with HPKE (RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and
-  ChaCha20-Poly1305), and only that device's key opens it. No public key reaches the
-  relay, so it can't make a message of its own either.
+- **Sealed on the computer.** Each iPhone makes a key pair for each app, keeps the private
+  keys in its Keychain for this device only, and gives each app's connector only that
+  app's public key, over the tailnet. The connector seals each message for each device
+  with HPKE (RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305),
+  and only that device's key for that app opens it. The iPhone shows a message only as the
+  app whose key opened it, and a sleep alert only from one of the owner's own apps, so
+  someone who shares one app with you can't send a message that passes for another. No
+  public key reaches the relay, so it can't make a message of its own either.
 - **What the relay and Apple see:** device tokens, sizes and times, and a generic alert
   ("Ovenlight", "New notification") that the iPhone replaces once it opens the message.
   Never an app's name, the text or who it's from.

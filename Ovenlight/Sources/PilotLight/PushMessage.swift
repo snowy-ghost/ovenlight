@@ -17,11 +17,12 @@ struct PushMessage: Decodable, Equatable {
     var title: String?
     var body: String?
     var path: String?
-    // The sleep alert.
+    // The sleep alert: the apps it names, and how many more there are.
     var computer: String?
     var apps: [String]?
+    var more: Int?
 
-    private enum CodingKeys: String, CodingKey { case v, kind, id, at, host, app, title, body, path, computer, apps }
+    private enum CodingKeys: String, CodingKey { case v, kind, id, at, host, app, title, body, path, computer, apps, more }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -36,6 +37,7 @@ struct PushMessage: Decodable, Equatable {
         path = try c.decodeIfPresent(String.self, forKey: .path)
         computer = try c.decodeIfPresent(String.self, forKey: .computer)
         apps = try c.decodeIfPresent([String].self, forKey: .apps)
+        more = try c.decodeIfPresent(Int.self, forKey: .more)
     }
 }
 
@@ -87,7 +89,7 @@ struct PushPresentation: Equatable {
         case "down":
             let computer = message.computer.flatMap { $0.isEmpty ? nil : $0 } ?? "Your computer"
             return PushPresentation(title: PushCopy.unreachableTitle(computer),
-                                    subtitle: "", body: PushCopy.unreachableBody(apps: message.apps ?? []),
+                                    subtitle: "", body: PushCopy.unreachableBody(apps: message.apps ?? [], more: message.more ?? 0),
                                     thread: "computers", host: nil, path: nil, quiet: seenBefore || age > alertNews)
         default:
             return nil
@@ -114,15 +116,35 @@ struct PushSeen {
 }
 
 enum PushRendering {
+    /// The message a sealed notification holds, from the app whose key opens it: an app's
+    /// message only when it names that app's host, and the sleep alert only when that app
+    /// is the owner's own. A connector holds only its own apps' keys, so it can't pass a
+    /// message off as another app's.
+    static func open(_ sealed: String, keys: [PushKeys.AppKey]) -> PushMessage? {
+        for appKey in keys {
+            guard let message = try? PushSeal.open(sealed, with: appKey.key) else { continue }
+            switch message.kind {
+            case "app": return message.host.map(PushKeys.normalized) == appKey.host ? message : nil
+            case "down": return appKey.owner ? message : nil
+            default: return message
+            }
+        }
+        return nil
+    }
+
     /// The notification as it shows: the sealed message opened and laid out, or what Apple
     /// delivered when it can't be (no key yet, before the first unlock, or a message from
-    /// a newer connector).
-    static func content(for delivered: UNNotificationContent, key: Curve25519.KeyAgreement.PrivateKey?, seen: PushSeen,
+    /// a newer connector). That one comes quietly: anyone holding this iPhone's token, a
+    /// subscriber it once took notifications from among them, could send it.
+    static func content(for delivered: UNNotificationContent, keys: [PushKeys.AppKey], seen: PushSeen,
                         now: Date) -> UNNotificationContent {
         let content = (delivered.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
-        guard let sealed = delivered.userInfo["s"] as? String, let key,
-              let message = try? PushSeal.open(sealed, with: key),
-              let shown = PushPresentation.of(message, now: now, seenBefore: seen.note(message.id, now: now)) else { return content }
+        guard let sealed = delivered.userInfo["s"] as? String, let message = open(sealed, keys: keys),
+              let shown = PushPresentation.of(message, now: now, seenBefore: seen.note(message.id, now: now)) else {
+            content.sound = nil
+            content.interruptionLevel = .passive
+            return content
+        }
         content.title = shown.title
         content.subtitle = shown.subtitle
         content.body = shown.body
@@ -144,14 +166,12 @@ enum PushRendering {
 enum PushCopy {
     static func unreachableTitle(_ computer: String) -> String { "\(computer) can't be reached" }
 
-    static func unreachableBody(apps: [String]) -> String {
-        let named = apps.prefix(3).map { $0 }
-        let list: String
-        switch apps.count {
-        case 0: return "It may be asleep or offline. Your apps on it aren't live until it's back."
-        case 1...3: list = named.formatted(.list(type: .and))
-        default: list = (named + ["\(apps.count - 3) more"]).formatted(.list(type: .and))
-        }
-        return "It may be asleep or offline. \(list) \(apps.count == 1 ? "isn't" : "aren't") live until it's back."
+    /// The connector names three apps at most and counts the rest (`more`).
+    static func unreachableBody(apps: [String], more: Int) -> String {
+        let named = Array(apps.prefix(3))
+        let others = more + apps.count - named.count
+        guard !named.isEmpty else { return "It may be asleep or offline. Your apps on it aren't live until it's back." }
+        let list = (others > 0 ? named + ["\(others) more"] : named).formatted(.list(type: .and))
+        return "It may be asleep or offline. \(list) \(named.count + others == 1 ? "isn't" : "aren't") live until it's back."
     }
 }

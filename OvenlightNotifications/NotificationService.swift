@@ -5,7 +5,7 @@ import UserNotifications
 /// alert, which stays if the message can't be opened (see PushRendering).
 final class NotificationService: UNNotificationServiceExtension {
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
-        contentHandler(PushRendering.content(for: request.content, key: PushKeys.key(create: false),
+        contentHandler(PushRendering.content(for: request.content, keys: PushKeys.all(),
                                              seen: PushSeen(defaults: .standard), now: .now))
     }
 }

@@ -3,13 +3,13 @@ import UIKit
 import UserNotifications
 
 /// Pilot Light's notifications on this iPhone: it asks iOS for an APNs token, registers the
-/// token and this iPhone's key (PushKeys) with the connector of each app it has, and opens
+/// token and the app's own key (PushKeys) with the connector of each app it has, and opens
 /// the app a notification is about when it's tapped.
 ///
 /// Nobody is asked anything up front: Ovenlight takes provisional authorization, so the
 /// first notifications arrive quietly in Notification Center, with Keep and Turn Off there.
-/// Each app's menu turns its notifications off, which unregisters this iPhone with its
-/// connector, and the owner is asked for full authorization after buying Pilot Light.
+/// Each app's menu turns its notifications off, which tells its connector, and the owner is
+/// asked for full authorization after buying Pilot Light.
 @MainActor
 final class PushRegistration: NSObject, ObservableObject {
     static let shared = PushRegistration()
@@ -18,6 +18,9 @@ final class PushRegistration: NSObject, ObservableObject {
     @Published private(set) var token: String?
     /// The hosts whose notifications this iPhone turned off.
     @Published private(set) var off: Set<String>
+    /// Notifications turned off for Ovenlight in iOS Settings: every app registers as off,
+    /// so connectors send nothing that would only be dropped.
+    private var denied = false
 
     private weak var router: Router?
     private var apps: () -> [WebApp] = { [] }
@@ -30,12 +33,14 @@ final class PushRegistration: NSObject, ObservableObject {
     #else
     nonisolated static let sandbox = false
     #endif
-    /// How often a registration is sent again unchanged, so a connector that lost it gets it back.
-    nonisolated static let renewEvery: TimeInterval = 7 * 24 * 3600
     static let offKey = "pilotLight.off"
-    static let sentKey = "pilotLight.registered"
+    static let pendingKey = "pilotLight.pendingOff"
 
     private let defaults: UserDefaults
+    /// What each connector took this launch. Each launch sends every registration once
+    /// more, so a connector that lost them, or was updated to take them, gets them; a
+    /// connector doesn't rewrite one that hasn't changed.
+    private var sent: [String: Data] = [:]
     private var sending: Set<String> = []
     private let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "notifications")
 
@@ -63,13 +68,24 @@ final class PushRegistration: NSObject, ObservableObject {
         #endif
         Task {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge, .provisional])
+            await readAuthorization()
             UIApplication.shared.registerForRemoteNotifications()
         }
+    }
+
+    /// Whether iOS lets Ovenlight notify at all, read at launch and each time Ovenlight
+    /// comes to the front, since the person may have changed it in Settings.
+    func readAuthorization() async {
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        let wasDenied = denied
+        denied = status == .denied
+        if denied != wasDenied { NodeManager.shared.registerForNotifications() }
     }
 
     /// After buying Pilot Light, the owner is asked for notifications that interrupt.
     func askForFullAuthorization() async {
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        await readAuthorization()
     }
 
     func didRegister(_ deviceToken: Data) {
@@ -80,57 +96,82 @@ final class PushRegistration: NSObject, ObservableObject {
         NodeManager.shared.registerForNotifications()
     }
 
-    func isOn(_ app: WebApp) -> Bool { !off.contains(Discovery.normalizedHost(app.host)) }
+    func isOn(_ app: WebApp) -> Bool { !off.contains(PushKeys.normalized(app.host)) }
 
     /// The app's menu: turns its notifications on or off for this iPhone, and tells its
     /// connector now if it can, else the next time it answers.
     func setOn(_ on: Bool, for app: WebApp) {
-        let host = Discovery.normalizedHost(app.host)
+        let host = PushKeys.normalized(app.host)
         if on { off.remove(host) } else { off.insert(host) }
         defaults.set(off.sorted(), forKey: Self.offKey)
         if let node = NodeManager.shared.node(for: app) { registerIfDue(app, node: node) }
     }
 
-    /// An app removed from Ovenlight: its connector stops notifying this iPhone, if it can be
-    /// told now. A shared app's owner forgets the device anyway once the person leaves.
+    /// An app removed from Ovenlight. Its key goes, so nothing its connector still sends
+    /// opens, and its connector is told to stop, now or each time Ovenlight looks until it
+    /// can be: a computer asleep when the app goes would otherwise keep notifying.
     func forget(_ app: WebApp) {
-        let host = Discovery.normalizedHost(app.host)
-        var all = sent
-        all[host] = nil
-        sent = all
+        let host = PushKeys.normalized(app.host)
+        sent[host] = nil
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
-        guard app.hasConnector, let token, let key = PushKeys.key(create: false),
-              let session = NodeManager.shared.node(for: app)?.makeSession(timeout: 20) else { return }
-        let body = Self.body(token: token, key: PushKeys.publicKey(of: key), enabled: false)
-        Task {
-            _ = await Self.post(body, to: host, session: session)
-            session.finishTasksAndInvalidate()
+        defer { PushKeys.delete(host: host) }
+        guard app.hasConnector, let token, let key = PushKeys.key(for: host, owner: !app.isShared, create: false) else { return }
+        var all = pending
+        all[host] = Pending(body: Self.body(token: token, key: PushKeys.publicKey(of: key), enabled: false), membershipID: app.membershipID)
+        pending = all
+        retryPending()
+    }
+
+    /// Sends each unregistration still owed, through the node that reaches its computer.
+    func retryPending() {
+        let nodes = NodeManager.shared
+        for (host, owed) in pending where !sending.contains(host) {
+            let node = owed.membershipID == nil ? nodes.owner : owed.membershipID.flatMap(nodes.guestNode)
+            guard let node else {
+                // The share ended, and its owner's connector forgot this iPhone with it.
+                var all = pending
+                all[host] = nil
+                pending = all
+                continue
+            }
+            guard node.state == .ready, let session = node.makeSession(timeout: 20) else { continue }
+            sending.insert(host)
+            Task {
+                let outcome = await Self.post(owed.body, to: host, session: session)
+                session.finishTasksAndInvalidate()
+                sending.remove(host)
+                if outcome != nil {
+                    var all = pending
+                    all[host] = nil
+                    pending = all
+                }
+            }
         }
     }
 
-    /// Sends this iPhone's registration to the app's connector when it changed, or a week
-    /// after the last.
+    /// Sends this iPhone's registration to the app's connector, once each launch and again
+    /// whenever it changes.
     func registerIfDue(_ app: WebApp, node: MembershipNode) {
-        let host = Discovery.normalizedHost(app.host)
-        guard let token, !sending.contains(host), let key = PushKeys.key(create: true) else { return }
-        let body = Self.body(token: token, key: PushKeys.publicKey(of: key), enabled: !off.contains(host))
-        guard Self.isDue(body, sent: sent[host], now: .now), let session = node.makeSession(timeout: 20) else { return }
+        let host = PushKeys.normalized(app.host)
+        guard let token, !sending.contains(host), pending[host] == nil,
+              let key = PushKeys.key(for: host, owner: !app.isShared, create: true) else { return }
+        let body = Self.body(token: token, key: PushKeys.publicKey(of: key), enabled: !denied && !off.contains(host))
+        guard sent[host] != body, let session = node.makeSession(timeout: 20) else { return }
         sending.insert(host)
         Task {
-            defer {
-                sending.remove(host)
-                session.finishTasksAndInvalidate()
-            }
-            guard let outcome = await Self.post(body, to: host, session: session) else { return }
+            let outcome = await Self.post(body, to: host, session: session)
+            session.finishTasksAndInvalidate()
+            sending.remove(host)
             switch outcome {
-            case .registered, .unsupported:
-                // A connector without Pilot Light (404) is asked again in a week, or once
-                // anything changes.
-                var all = sent
-                all[host] = Sent(body: body, at: .now)
-                sent = all
+            case .registered:
+                sent[host] = body
+                // A switch flipped while this was on its way goes now.
+                registerIfDue(app, node: node)
             case .refused(let status):
                 log.info("notifications: \(host, privacy: .public) refused the registration with \(status)")
+            case .unsupported, nil:
+                // A connector without Pilot Light, or not reached: asked again at the next look.
+                break
             }
         }
     }
@@ -162,20 +203,16 @@ final class PushRegistration: NSObject, ObservableObject {
         return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
     }
 
-    /// Whether a registration is due: never sent, changed since, or sent over a week ago.
-    nonisolated static func isDue(_ body: Data, sent: Sent?, now: Date) -> Bool {
-        guard let sent else { return true }
-        return sent.body != body || now.timeIntervalSince(sent.at) > renewEvery
-    }
-
-    struct Sent: Codable, Equatable {
+    /// An unregistration owed to a removed app's connector, and the guest membership whose
+    /// node reaches it (nil for the owner's own).
+    struct Pending: Codable, Equatable {
         var body: Data
-        var at: Date
+        var membershipID: String?
     }
 
-    private var sent: [String: Sent] {
-        get { defaults.data(forKey: Self.sentKey).flatMap { try? JSONDecoder().decode([String: Sent].self, from: $0) } ?? [:] }
-        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.sentKey) }
+    private var pending: [String: Pending] {
+        get { defaults.data(forKey: Self.pendingKey).flatMap { try? JSONDecoder().decode([String: Pending].self, from: $0) } ?? [:] }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.pendingKey) }
     }
 }
 
@@ -187,7 +224,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
         // Simulator testing: `-pushLog YES` writes what each notification opens as to
         // Documents/push-log.txt, since a simulated push skips the notification extension.
         if UserDefaults.standard.bool(forKey: "pushLog") {
-            let shown = PushRendering.content(for: notification.request.content, key: PushKeys.key(create: false),
+            let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all(),
                                               seen: PushSeen(defaults: .standard), now: .now)
             let line = [shown.title, shown.subtitle, shown.body, shown.userInfo["path"] as? String ?? ""].joined(separator: "\t") + "\n"
             let log = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("push-log.txt")

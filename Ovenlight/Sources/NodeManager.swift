@@ -754,9 +754,14 @@ final class NodeManager: ObservableObject {
 
     private func observe(_ node: MembershipNode) {
         observers[node.id] = node.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
-        node.onAnswers = { [weak self] in
+        node.onAnswers = { [weak self, weak node] in
             self?.refreshCopies()
             self?.registerForNotifications()
+            // The owner's computers answer: the Pilot Light purchase, a renewal included, goes
+            // to each that doesn't have it, even when Ovenlight was launched cold.
+            if node?.isOwner == true, let apps = self?.appsForCopies() {
+                Task { await PilotLightStore.shared.forward(apps: apps) }
+            }
         }
     }
 
@@ -938,6 +943,7 @@ final class NodeManager: ObservableObject {
     /// Registers this iPhone for the notifications of each app whose computer answered the
     /// last look, when due (see PushRegistration).
     func registerForNotifications() {
+        PushRegistration.shared.retryPending()
         for app in appsForCopies() where app.hasConnector {
             guard let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }

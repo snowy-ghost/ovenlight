@@ -227,9 +227,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Where the live page moves once it has loaded, when the page to return to differs from
     /// the copy's only by its fragment (see `load`).
     private var fragmentAfterLoad: URL?
-    /// A page a notification's tap asked for (see `open`), which the first load opens in
-    /// place of the start page.
+    /// A page a notification's tap asked for (see `open`): the first load opens it in place
+    /// of the start page, a copy opens there when it holds it, and the live app picks up
+    /// there after a copy unless the person moved on in it.
     private var firstPage: URL?
+    /// That page as its live load starts, so the load counts as the person's own (`tapped`):
+    /// one that can't reach the computer says so, or brings the copy.
+    private var opening: URL?
     private var activation: NSObjectProtocol?
     private var online: AnyCancellable?
 
@@ -402,14 +406,22 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// Opens a page of the app, as a notification's tap asks: at once over a live page, or
-    /// as the first load when none has loaded. Over a copy it waits for the live app.
+    /// as the first load when none has loaded. Over a copy, the copy shows the page when it
+    /// holds it, and the live app picks up there.
     func open(_ url: URL) {
-        guard let webView, hasLoadedOnce, copyMade == nil, routeIsCurrent(), nodeMayCarry else {
-            firstPage = url
+        firstPage = url
+        guard let webView, hasLoadedOnce else { return }
+        if copyMade != nil {
+            if keepWarm?.holds(url) == true {
+                beginOwnLoad()
+                webView.load(URLRequest(url: url))
+            }
             return
         }
+        guard routeIsCurrent(), nodeMayCarry else { return }
         loadError = nil
         beginOwnLoad()
+        opening = url
         webView.load(URLRequest(url: url))
     }
 
@@ -485,6 +497,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // Where the person was going, or was, in the copy if it was open, when the copy
             // holds that page.
             let inCopy = opening ? nil : webView?.backForwardList.currentItem?.url
+            // A link the copy opens for, else a notification's page.
+            let landing = landing ?? firstPage
             let page = [landing, inCopy, returnTo].compactMap { $0 }.first { keepWarm.holds($0) } ?? app.startURL
             // Opened where a link was going, the live app picks up there too.
             if opening, page == landing { returnTo = landing }
@@ -505,7 +519,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         lookingForLive = false
         let current = webView?.backForwardList.currentItem?.url
         let movedOn = copyLanding != nil && current != copyLanding
-        returnTo = (movedOn ? current : returnTo ?? current) ?? app.startURL
+        returnTo = (movedOn ? current : firstPage ?? returnTo ?? current) ?? app.startURL
+        firstPage = nil
         copyLanding = nil
         hasLoadedOnce = false
     }
@@ -655,7 +670,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.allow) }
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
-        if isMainFrame { tapped = Self.isTap(action) }
+        if isMainFrame {
+            tapped = Self.isTap(action) || (opening != nil && url == opening)
+            opening = nil
+        }
         switch NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action)) {
         case .allow where action.shouldPerformDownload:
             // `<a download>`, of the app's own pages or of a blob or data URL.

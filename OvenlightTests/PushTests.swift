@@ -43,6 +43,12 @@ final class PushMessageTests: XCTestCase {
         let down = try PushSeal.open(vectors.vectors[1].sealed, with: key)
         XCTAssertEqual(down.computer, "Riley's MacBook Pro")
         XCTAssertEqual(down.apps, ["Chores", "House Guide"])
+        XCTAssertNil(down.more)
+        let more = try PushSeal.open(vectors.vectors[2].sealed, with: key)
+        XCTAssertEqual(more.apps, ["A", "B", "C"])
+        XCTAssertEqual(more.more, 2)
+        XCTAssertEqual(try XCTUnwrap(PushPresentation.of(more, now: more.at, seenBefore: false)).body,
+                       "It may be asleep or offline. A, B, C, and 2 more aren't live until it's back.")
 
         // Another key opens nothing, and neither does a cut message.
         XCTAssertThrowsError(try PushSeal.open(vectors.vectors[0].sealed, with: Curve25519.KeyAgreement.PrivateKey()))
@@ -71,9 +77,9 @@ final class PushMessageTests: XCTestCase {
 
     func testTheSleepAlertNamesTheComputerAndItsApps() throws {
         let sealedAt = Date(timeIntervalSince1970: 1_760_300_000)
-        func alert(_ apps: [String]) throws -> PushPresentation {
+        func alert(_ apps: [String], more: Int = 0) throws -> PushPresentation {
             let json = try String(decoding: JSONSerialization.data(withJSONObject: ["v": 1, "kind": "down", "computer": "Riley's Mac", "apps": apps,
-                                                                                     "id": "d", "at": 1_760_300_000]), as: UTF8.self)
+                                                                                     "more": more, "id": "d", "at": 1_760_300_000]), as: UTF8.self)
             return try XCTUnwrap(PushPresentation.of(try message(json), now: sealedAt.addingTimeInterval(11 * 60), seenBefore: false))
         }
         let one = try alert(["Chores"])
@@ -83,6 +89,7 @@ final class PushMessageTests: XCTestCase {
         XCTAssertFalse(one.quiet)
         XCTAssertEqual(try alert(["Chores", "House Guide"]).body, "It may be asleep or offline. Chores and House Guide aren't live until it's back.")
         XCTAssertEqual(try alert(["A", "B", "C", "D", "E"]).body, "It may be asleep or offline. A, B, C, and 2 more aren't live until it's back.")
+        XCTAssertEqual(try alert(["A"], more: 1).body, "It may be asleep or offline. A and 1 more aren't live until it's back.")
         XCTAssertEqual(try alert([]).body, "It may be asleep or offline. Your apps on it aren't live until it's back.")
 
         let old = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
@@ -103,7 +110,8 @@ final class PushMessageTests: XCTestCase {
         delivered.userInfo = ["s": vectors.vectors[0].sealed, "aps": ["mutable-content": 1]]
         let now = Date(timeIntervalSince1970: 1_760_300_060)
 
-        let shown = PushRendering.content(for: delivered, key: key, seen: seen, now: now)
+        let keys = [PushKeys.AppKey(host: "chores.tailabc123.ts.net", owner: true, key: key)]
+        let shown = PushRendering.content(for: delivered, keys: keys, seen: seen, now: now)
         XCTAssertEqual(shown.title, "Bins tonight")
         XCTAssertEqual(shown.subtitle, "Chores")
         XCTAssertEqual(shown.body, "Green bin out by 8. Thanks!")
@@ -114,17 +122,36 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(shown.interruptionLevel, .active)
         XCTAssertNotNil(shown.sound)
 
-        let again = PushRendering.content(for: delivered, key: key, seen: seen, now: now.addingTimeInterval(5))
+        let again = PushRendering.content(for: delivered, keys: keys, seen: seen, now: now.addingTimeInterval(5))
         XCTAssertEqual(again.title, "Bins tonight")
         XCTAssertEqual(again.interruptionLevel, .passive, "the same message again comes quietly")
         XCTAssertNil(again.sound)
 
-        // Without the key, or with a message it can't open, Apple's generic text stays.
-        for (content, key) in [(delivered, nil), (with(delivered, sealed: "AAAA"), key)] as [(UNNotificationContent, Curve25519.KeyAgreement.PrivateKey?)] {
-            let kept = PushRendering.content(for: content, key: key, seen: seen, now: now)
+        // Without the key, or with a message it can't open, Apple's generic text stays, and
+        // comes quietly: anyone holding the token could send it.
+        for (content, keys) in [(delivered, []), (with(delivered, sealed: "AAAA"), keys)] as [(UNNotificationContent, [PushKeys.AppKey])] {
+            let kept = PushRendering.content(for: content, keys: keys, seen: seen, now: now)
             XCTAssertEqual(kept.title, "Ovenlight")
             XCTAssertEqual(kept.body, "New notification")
+            XCTAssertEqual(kept.interruptionLevel, .passive)
+            XCTAssertNil(kept.sound)
         }
+    }
+
+    /// A connector holds only its own apps' keys: a message that opens with one app's key
+    /// but names another app's host is refused, as is a sleep alert from a shared app's.
+    func testAMessageOpensOnlyAsTheAppWhoseKeyOpensIt() throws {
+        let vectors = try PushVectors.load()
+        let key = try vectors.key()
+        let app = vectors.vectors[0].sealed, down = vectors.vectors[1].sealed
+        func keys(_ host: String, owner: Bool) -> [PushKeys.AppKey] { [PushKeys.AppKey(host: host, owner: owner, key: key)] }
+        XCTAssertEqual(PushRendering.open(app, keys: keys("chores.tailabc123.ts.net", owner: false))?.title, "Bins tonight")
+        XCTAssertNil(PushRendering.open(app, keys: keys("bank.tailother.ts.net", owner: true)), "another app's key")
+        XCTAssertEqual(PushRendering.open(down, keys: keys("chores.tailabc123.ts.net", owner: true))?.kind, "down")
+        XCTAssertNil(PushRendering.open(down, keys: keys("chores.tailabc123.ts.net", owner: false)), "a shared app's computer sends no sleep alert")
+        // Of several keys, the one that opens the message decides.
+        let others = [PushKeys.AppKey(host: "bank.tailother.ts.net", owner: true, key: Curve25519.KeyAgreement.PrivateKey())]
+        XCTAssertEqual(PushRendering.open(app, keys: others + keys("chores.tailabc123.ts.net", owner: false))?.host, "chores.tailabc123.ts.net")
     }
 
     private func with(_ content: UNMutableNotificationContent, sealed: String) -> UNMutableNotificationContent {
@@ -147,21 +174,14 @@ final class PushMessageTests: XCTestCase {
 
 @MainActor
 final class PushRegistrationTests: XCTestCase {
-    func testTheBodyAndWhenItsDue() throws {
+    func testTheBody() throws {
         let body = PushRegistration.body(token: "ab12", key: "k", enabled: false)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(json["token"] as? String, "ab12")
         XCTAssertEqual(json["key"] as? String, "k")
         XCTAssertEqual(json["enabled"] as? Bool, false)
         XCTAssertEqual(json["sandbox"] as? Bool, PushRegistration.sandbox)
-
-        let now = Date.now
-        XCTAssertTrue(PushRegistration.isDue(body, sent: nil, now: now))
-        XCTAssertFalse(PushRegistration.isDue(body, sent: .init(body: body, at: now.addingTimeInterval(-3600)), now: now))
-        XCTAssertTrue(PushRegistration.isDue(body, sent: .init(body: body, at: now.addingTimeInterval(-PushRegistration.renewEvery - 1)), now: now),
-                      "a week on, it's sent again")
-        XCTAssertTrue(PushRegistration.isDue(PushRegistration.body(token: "ab12", key: "k", enabled: true),
-                                             sent: .init(body: body, at: now), now: now), "a change is sent at once")
+        XCTAssertEqual(body, PushRegistration.body(token: "ab12", key: "k", enabled: false), "the same registration, byte for byte")
     }
 
     func testPostingReadsTheConnectorsAnswer() async throws {
@@ -175,14 +195,21 @@ final class PushRegistrationTests: XCTestCase {
         }
     }
 
-    func testTheKeyIsMadeOnceAndKept() throws {
-        PushKeys.delete()
-        defer { PushKeys.delete() }
-        XCTAssertNil(PushKeys.key(create: false), "the extension never makes one")
-        let made = try XCTUnwrap(PushKeys.key(create: true))
-        XCTAssertEqual(try XCTUnwrap(PushKeys.key(create: false)).rawRepresentation, made.rawRepresentation)
-        XCTAssertEqual(try XCTUnwrap(PushKeys.key(create: true)).rawRepresentation, made.rawRepresentation)
-        XCTAssertEqual(Data(base64Encoded: PushKeys.publicKey(of: made))?.count, 32)
+    func testEachAppGetsAKeyOfItsOwn() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        XCTAssertNil(PushKeys.key(for: "chores.example.ts.net", owner: true, create: false), "the extension never makes one")
+        let chores = try XCTUnwrap(PushKeys.key(for: "Chores.Example.ts.net.", owner: true, create: true))
+        XCTAssertEqual(try XCTUnwrap(PushKeys.key(for: "chores.example.ts.net", owner: true, create: true)).rawRepresentation,
+                       chores.rawRepresentation, "made once, under the normalized host")
+        let guide = try XCTUnwrap(PushKeys.key(for: "guide.other.ts.net", owner: false, create: true))
+        XCTAssertNotEqual(guide.rawRepresentation, chores.rawRepresentation)
+        XCTAssertEqual(Data(base64Encoded: PushKeys.publicKey(of: chores))?.count, 32)
+        let all = PushKeys.all().sorted { $0.host < $1.host }
+        XCTAssertEqual(all.map(\.host), ["chores.example.ts.net", "guide.other.ts.net"])
+        XCTAssertEqual(all.map(\.owner), [true, false])
+        PushKeys.delete(host: "chores.example.ts.net")
+        XCTAssertEqual(PushKeys.all().map(\.host), ["guide.other.ts.net"])
         XCTAssertNotNil(PushKeys.accessGroup, "the group the extension shares")
     }
 

@@ -29,6 +29,7 @@
 		45EC12E3794D35428D7194B1 /* Discovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FE88A85B94696DC1403483B /* Discovery.swift */; };
 		45F52B5F93F56B5B46C92E3E /* SharingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 365A3823981615069CDCDB4A /* SharingTests.swift */; };
 		48A764890D068775FC21A634 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F345A4265BE4AA546DB255C6 /* PrivacyInfo.xcprivacy */; };
+		4BE295C0FBC841EC3FB30160 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BBA92F174513237E65FE96B2 /* PrivacyInfo.xcprivacy */; };
 		52F345172DB92D2849BE3E52 /* KeepWarmTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8DF601D5BAB91D35502E9A1 /* KeepWarmTests.swift */; };
 		5462F24081E1B4467B65EFA0 /* CopyFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CEE1F121CFF8606D93FFE7C /* CopyFetcher.swift */; };
 		570D6B5F4B946D0F82BF8702 /* OvenlightNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D2355D18CB2D82DFF4815045 /* OvenlightNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -140,6 +141,7 @@
 		A0F4F398AA0D6DE3D31F61F5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A8DF601D5BAB91D35502E9A1 /* KeepWarmTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepWarmTests.swift; sourceTree = "<group>"; };
 		B96BB1748A3DBA5A82E350C7 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		BBA92F174513237E65FE96B2 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		C1D64CC931CBAD3297687E67 /* OvenlightNotifications.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OvenlightNotifications.entitlements; sourceTree = "<group>"; };
 		C5DB557362572DEB4DCE4C54 /* OvenlightTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvenlightTests.swift; sourceTree = "<group>"; };
 		C9D9B92F98F696FF2AFC664F /* SharingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingView.swift; sourceTree = "<group>"; };
@@ -203,6 +205,7 @@
 				A0F4F398AA0D6DE3D31F61F5 /* Info.plist */,
 				B96BB1748A3DBA5A82E350C7 /* NotificationService.swift */,
 				C1D64CC931CBAD3297687E67 /* OvenlightNotifications.entitlements */,
+				BBA92F174513237E65FE96B2 /* PrivacyInfo.xcprivacy */,
 			);
 			path = OvenlightNotifications;
 			sourceTree = "<group>";
@@ -313,6 +316,7 @@
 			buildConfigurationList = 2C6C7D5EDDBF0340B2F17E4C /* Build configuration list for PBXNativeTarget "OvenlightNotifications" */;
 			buildPhases = (
 				B02E5D0664F1F9A406092260 /* Sources */,
+				C4B053374DF2C3E1786196B4 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -426,6 +430,14 @@
 				99BEA87EE2858C372C08A9B1 /* AppIcon.icon in Resources */,
 				A558B2382D8C97DCAAA12520 /* Assets.xcassets in Resources */,
 				48A764890D068775FC21A634 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C4B053374DF2C3E1786196B4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4BE295C0FBC841EC3FB30160 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

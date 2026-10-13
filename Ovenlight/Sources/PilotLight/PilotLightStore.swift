@@ -45,13 +45,17 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Sends the purchase to each of the owner's computers that doesn't have this one: on
-    /// purchase, on renewal, and each time Ovenlight comes to the front.
+    /// purchase, on renewal, as the owner's computers answer and each time Ovenlight comes
+    /// to the front.
     func forward(apps: [WebApp]? = nil) async {
         guard let transaction else { return }
         let sharing = OwnerSharing.shared
         if let apps { await sharing.refreshIfStale(apps: apps) }
-        for machine in sharing.machines where sent[machine.adminHost] != transaction {
-            guard let client = sharing.client(for: machine) else { continue }
+        let waiting = sharing.machines.filter { sent[$0.adminHost] != transaction }
+        guard !waiting.isEmpty, let session = NodeManager.shared.ownerSession(timeout: 30) else { return }
+        defer { session.finishTasksAndInvalidate() }
+        for machine in waiting {
+            let client = AdminClient(host: machine.adminHost, session: session)
             if (try? await client.send("PUT", "/v1/pilot-light", body: ["transaction": transaction], as: PilotLightStatus.self)) != nil {
                 sent[machine.adminHost] = transaction
             }
@@ -86,6 +90,8 @@ struct PilotLightStatus: Decodable, Equatable {
 struct PilotLightView: View {
     @EnvironmentObject private var registry: AppRegistry
     @ObservedObject private var store = PilotLightStore.shared
+    /// A purchase that failed: with a completion action set, StoreKit shows no alert of its own.
+    @State private var failure: String?
 
     static let privacyPolicy = URL(string: "https://ovenlight.app/privacy")!
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
@@ -99,10 +105,24 @@ struct PilotLightView: View {
         .subscriptionStorePolicyDestination(url: Self.privacyPolicy, for: .privacyPolicy)
         .subscriptionStorePolicyDestination(url: Self.terms, for: .termsOfService)
         .onInAppPurchaseCompletion { _, result in
-            guard case .success(.success) = result else { return }
-            await store.refresh()
-            await store.forward(apps: registry.apps)
-            await PushRegistration.shared.askForFullAuthorization()
+            switch result {
+            case .success(.success(.verified(let transaction))):
+                await transaction.finish()
+                await store.refresh()
+                await store.forward(apps: registry.apps)
+                await PushRegistration.shared.askForFullAuthorization()
+            case .success(.success(.unverified(_, let error))):
+                failure = error.localizedDescription
+            case .failure(let error):
+                failure = error.localizedDescription
+            default:
+                break // cancelled, or waiting for approval (Ask to Buy)
+            }
+        }
+        .alert("Couldn't Subscribe", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failure ?? "")
         }
         .navigationTitle("Pilot Light")
         .navigationBarTitleDisplayMode(.inline)
