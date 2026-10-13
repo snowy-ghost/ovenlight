@@ -80,8 +80,8 @@ type pilot struct {
 	tokens    map[string]string // notify token -> slug, for the apps the connector runs, new each run
 	notifyURL string
 	lastBeat  time.Time // the last check-in tried, on the wall clock
-	// refused is a purchase the relay turned down for good (403 or 402, say): no check-in
-	// under it until it changes or the owner's devices do.
+	// refused is a purchase the relay turned down (403 or 402, say): asked again only
+	// hourly, or once it changes or the owner's devices do.
 	refused string
 	// loopDone closes once the heartbeat loop has sent its last check-in or stop.
 	loopDone chan struct{}
@@ -244,12 +244,29 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		Sandbox bool   `json:"sandbox"`
 		Key     string `json:"key"`
 		Enabled *bool  `json:"enabled"`
+		Remove  bool   `json:"remove"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, codeBadRequest, `send {"token", "sandbox", "key", "enabled"}`)
 		return
 	}
 	p, slug := n.host.pilot, n.App().Slug
+	// The app was removed from Ovenlight on this iPhone, which deleted its key: nothing
+	// sealed for that key, the sleep alert included, would open.
+	if body.Remove {
+		token := body.Token
+		if !push.ValidToken(token) {
+			token = ""
+		}
+		if err := p.reg.Remove(slug, c.DeviceID, token, c.userID()); err != nil {
+			n.logf("notifications: forgetting a device: %v", err)
+			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
+			return
+		}
+		p.pokeHeartbeat()
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
+	}
 	if !push.ValidToken(body.Token) {
 		writeError(w, http.StatusBadRequest, codeBadRequest, "the token must be an APNs device token in lowercase hex")
 		return
@@ -351,6 +368,10 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	jws, active := p.current()
 	if !active {
 		return 0, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
+	}
+	if n.DNSName() == "" {
+		// The iPhone shows a message only as the app whose host it names.
+		return 0, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "the app's node is still starting; try again in a moment", 0}
 	}
 	app, owner := n.App(), n.ownerLogin()
 	devices := p.reg.For(slug, func(reg push.Registration) bool {
@@ -542,8 +563,8 @@ func (d *daemon) heartbeat() {
 		return
 	case since < time.Minute:
 		return // the relay takes one check-in a minute
-	case want && jws == refused && !dirty:
-		return
+	case want && jws == refused && !dirty && since < time.Hour:
+		return // asked again hourly: a place can free up, as when another connector stops
 	case want && watched == jws && since < p.every && !dirty:
 		return
 	}

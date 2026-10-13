@@ -195,6 +195,20 @@ func TestRegistryKeepsOnePerAppAndDevice(t *testing.T) {
 	}
 }
 
+// The sleep alert is sealed for an app whose notifications are on, when the iPhone has one.
+func TestOwnersPreferARegistrationThatsOn(t *testing.T) {
+	r, err := OpenRegistry(filepath.Join(t.TempDir(), "push.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Unix(1000, 0)
+	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, Token: "t1", Key: "k1", Updated: t0})
+	r.Set(Registration{App: "notes", Device: "phone", UserID: "me", Owner: true, Token: "t1", Key: "k2", Off: true, Updated: t0.Add(time.Hour)})
+	if got := r.Owners(); len(got) != 1 || got[0].App != "chores" {
+		t.Fatalf("owners = %+v", got)
+	}
+}
+
 // One person's registration never replaces another's, whatever token it claims.
 func TestRegistryKeepsPeopleApart(t *testing.T) {
 	r, err := OpenRegistry(filepath.Join(t.TempDir(), "push.json"))

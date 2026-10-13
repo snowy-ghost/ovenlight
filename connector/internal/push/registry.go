@@ -76,6 +76,14 @@ func (r *Registry) Delete(app, device string) error {
 	return r.Keep(func(reg Registration) bool { return reg.App != app || reg.Device != device })
 }
 
+// Remove forgets an iPhone's registration for an app it removed: the device's, and the
+// same person's with the same token (from another tailnet device), when token is set.
+func (r *Registry) Remove(app, device, token, userID string) error {
+	return r.Keep(func(reg Registration) bool {
+		return reg.App != app || reg.Device != device && (token == "" || reg.Token != token || reg.UserID != userID)
+	})
+}
+
 // DropTokens forgets every registration with one of these tokens, which APNs no longer
 // takes.
 func (r *Registry) DropTokens(tokens []string) error {
@@ -113,8 +121,9 @@ func (r *Registry) All() []Registration {
 	return slices.Clone(r.regs)
 }
 
-// Owners is the owner's iPhones, one registration each, whichever app it came from: the
-// most recent.
+// Owners is the owner's iPhones, one registration each, whichever app it came from: one
+// of an app whose notifications are on before one that's off, then the most recent. The
+// sleep alert is sealed for that registration's key.
 func (r *Registry) Owners() []Registration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -127,7 +136,7 @@ func (r *Registry) Owners() []Registration {
 		switch {
 		case i < 0:
 			out = append(out, reg)
-		case reg.Updated.After(out[i].Updated):
+		case out[i].Off && !reg.Off, out[i].Off == reg.Off && reg.Updated.After(out[i].Updated):
 			out[i] = reg
 		}
 	}

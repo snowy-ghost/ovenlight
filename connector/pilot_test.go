@@ -569,10 +569,16 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	if d.pilot.st.Watched != "" || len(relay.calls("/v1/heartbeat")) != n0 {
 		t.Fatal("asked again under a purchase the relay refused")
 	}
+	clock.add(time.Hour)
+	d.heartbeat()
+	if len(relay.calls("/v1/heartbeat")) != n0+1 {
+		t.Fatal("not asked again an hour on: a place can free up")
+	}
 	relay.setRefuse(nil)
+	clock.add(time.Minute)
 	register(n, ownerID, newDevice(t, "f6").body(true))
 	d.heartbeat()
-	if len(relay.calls("/v1/heartbeat")) != n0+1 || d.pilot.st.Watched == "" {
+	if len(relay.calls("/v1/heartbeat")) != n0+2 || d.pilot.st.Watched == "" {
 		t.Fatal("a change of devices didn't try again")
 	}
 }
@@ -783,5 +789,56 @@ func TestPilotLine(t *testing.T) {
 func TestComputerName(t *testing.T) {
 	if name := computerName(); name == "" || strings.ContainsAny(name, "\n\r") {
 		t.Fatalf("computerName = %q", name)
+	}
+}
+
+// Removing an app from Ovenlight deletes the app's key on the iPhone, so its
+// registrations go, whichever tailnet device made them: the sleep alert, sealed for the
+// newest owner registration, would otherwise be sealed for a key that's gone.
+func TestRemovingAnAppForgetsItsRegistrations(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	viaVPN := ownerID
+	viaVPN.DeviceID = "nVPN"
+	register(n, viaVPN, phone.body(true))
+	sam := claimSam(t, d)
+	register(n, samDev, newDevice(t, "b2").body(true))
+	remove := func(who Identity, token string) {
+		whoIsAs(n, who)
+		rec := httptest.NewRecorder()
+		n.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://coach.tail1.ts.net"+pushPath,
+			strings.NewReader(fmt.Sprintf(`{"token": %q, "remove": true}`, token))))
+		if rec.Code != 200 {
+			t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+		}
+	}
+	remove(ownerID, phone.token) // through Ovenlight's own node: the token finds the VPN device's
+	regs := d.pilot.reg.All()
+	if len(regs) != 1 || regs[0].UserID != sam {
+		t.Fatalf("after the owner removed the app: %+v", regs)
+	}
+	remove(ownerID, newDevice(t, "b2").token) // another person's token removes nothing
+	if len(d.pilot.reg.All()) != 1 {
+		t.Fatal("the owner's removal took Sam's registration")
+	}
+	remove(samDev, "")
+	if len(d.pilot.reg.All()) != 0 {
+		t.Fatal("Sam's removal, without a token, missed his device")
+	}
+}
+
+// An app whose computer hasn't told its node its name yet can't notify: the iPhone shows
+// a message only as the app whose host it names.
+func TestNotifyWaitsForTheNodesName(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	n.mu.Lock()
+	n.dnsName = ""
+	n.mu.Unlock()
+	if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); !isNotify(err, 503, codeUnavailable) {
+		t.Fatalf("before the node's name: %v", err)
 	}
 }
