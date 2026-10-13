@@ -160,19 +160,23 @@ nobody reads another person's copy by guessing a hash.
 
 ### `POST /__ovenlight/push`
 
-The owner and guests. Registers the calling device for this app's notifications (Pilot
-Light):
+The owner and guests, from Ovenlight itself: a request with `Origin` or `Sec-Fetch-Site`,
+which a web page sends, gets 403 `bad_request`. Registers the calling device for this app's
+notifications (Pilot Light):
 
 ```json
 {"token": "<APNs device token, lowercase hex>", "sandbox": false, "key": "<the device's X25519 public key, base64>", "enabled": true}
 ```
 
-`{"enabled": false}` unregisters it. Answers `{}`, 400 `bad_request` for a malformed body,
-token or key, and 405 `bad_request` for a method other than POST. Ovenlight sends it when
+With `"enabled": false` the device gets none of the app's notifications, but stays for the
+computer's sleep alert. Answers `{}`, 400 `bad_request` for a malformed body, token or key
+(one nothing can be sealed for included), and 405 `bad_request` for a method other than
+POST. Ovenlight sends it when
 the app's computer answers and the registration has changed (a new token, key or switch)
 or is a week old, at once when the person turns the app's notifications on or off in its
 menu, and with `enabled: false` when they remove the app. The connector keeps one
-registration for each app and APNs token, and forgets it once the device no longer
+registration for each app and device, and for each app and person's APNs token, since one
+iPhone can reach it as two tailnet devices. It forgets one once the device no longer
 reaches the app or Apple's push service no longer takes the token. How messages are
 sealed: [security.md](security.md#pilot-light).
 

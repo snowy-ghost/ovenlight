@@ -87,8 +87,10 @@ func TestParseKey(t *testing.T) {
 		t.Fatalf("ParseKey = %x, %v", got, err)
 	}
 	p256, _ := ecdh.P256().GenerateKey(nil)
+	lowOrder := make([]byte, 32) // the all-zero point: nothing can be sealed for it
 	for _, bad := range []string{"", "not base64!", base64.StdEncoding.EncodeToString(pub[:31]),
-		base64.RawURLEncoding.EncodeToString(pub), base64.StdEncoding.EncodeToString(p256.PublicKey().Bytes())} {
+		base64.RawURLEncoding.EncodeToString(pub), base64.StdEncoding.EncodeToString(p256.PublicKey().Bytes()),
+		base64.StdEncoding.EncodeToString(lowOrder)} {
 		if _, err := ParseKey(bad); !errors.Is(err, ErrKey) {
 			t.Errorf("ParseKey(%q) = %v", bad, err)
 		}
@@ -142,6 +144,7 @@ func TestRegistryKeepsOnePerAppAndDevice(t *testing.T) {
 	reg := func(app, device, token string, owner bool, at time.Time) Registration {
 		return Registration{App: app, Device: device, UserID: "u-" + device, Owner: owner, Token: token, Key: "k", Updated: at}
 	}
+
 	for _, x := range []Registration{
 		reg("chores", "phone", "t1", true, t0), reg("chores", "phone", "t2", true, t0.Add(time.Hour)),
 		reg("guide", "phone", "t2", true, t0.Add(2*time.Hour)), reg("chores", "sam", "t3", false, t0),
@@ -157,7 +160,9 @@ func TestRegistryKeepsOnePerAppAndDevice(t *testing.T) {
 		t.Fatalf("owners = %+v", got)
 	}
 	// The same iPhone through the Tailscale app: another device, the same token.
-	if err := r.Set(reg("chores", "phone-vpn", "t2", true, t0.Add(3*time.Hour))); err != nil {
+	vpn := reg("chores", "phone-vpn", "t2", true, t0.Add(3*time.Hour))
+	vpn.UserID = "u-phone"
+	if err := r.Set(vpn); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.For("chores", func(x Registration) bool { return x.Owner }); len(got) != 1 || got[0].Device != "phone-vpn" {
@@ -190,6 +195,19 @@ func TestRegistryKeepsOnePerAppAndDevice(t *testing.T) {
 	}
 }
 
+// One person's registration never replaces another's, whatever token it claims.
+func TestRegistryKeepsPeopleApart(t *testing.T) {
+	r, err := OpenRegistry(filepath.Join(t.TempDir(), "push.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Set(Registration{App: "chores", Device: "sam-phone", UserID: "guest:sam", Token: "t1", Key: "k"})
+	r.Set(Registration{App: "chores", Device: "kim-phone", UserID: "guest:kim", Token: "t1", Key: "k2"})
+	if got := r.For("chores", func(Registration) bool { return true }); len(got) != 2 {
+		t.Fatalf("Kim's claim on Sam's token replaced Sam's registration: %+v", got)
+	}
+}
+
 func TestLimiter(t *testing.T) {
 	l := &Limiter{PerPerson: 2, PerApp: 3, Window: time.Hour}
 	t0 := time.Unix(10000, 0)
@@ -212,10 +230,6 @@ func TestLimiter(t *testing.T) {
 	// Sam had 2 at t0 and t0+1m: a third waits for the first of them.
 	if ok, wait := l.Allow("a", []string{"sam"}, t0.Add(30*time.Minute)); ok || wait <= 0 {
 		t.Fatalf("over sam's limit: ok %v, wait %v", ok, wait)
-	}
-	l.Forget("a")
-	if ok, _ := l.Allow("a", []string{"sam"}, t0.Add(30*time.Minute)); !ok {
-		t.Fatal("refused after Forget")
 	}
 }
 
@@ -274,7 +288,7 @@ func TestRelayClient(t *testing.T) {
 
 	err = r.Stop(ctx, "jws", "conn")
 	var e *Error
-	if !errors.As(err, &e) || e.Status != 429 || e.RetryAfter != 30*time.Second || !IsCode(err, CodeRateLimited) || e.Error() != "slow down" {
+	if !errors.As(err, &e) || e.Status != 429 || e.RetryAfter != 30*time.Second || e.Code != CodeRateLimited || e.Error() != "slow down" {
 		t.Fatalf("Stop = %#v", err)
 	}
 }
@@ -291,6 +305,9 @@ func TestReadTransaction(t *testing.T) {
 	}
 	if !tx.Active(exp.Add(-time.Second)) || tx.Active(exp) {
 		t.Fatal("Active is wrong around the expiry")
+	}
+	if !tx.Usable(exp.Add(Grace-time.Second)) || tx.Usable(exp.Add(Grace)) {
+		t.Fatal("Usable is wrong around the end of the grace")
 	}
 	revoked, _ := ReadTransaction(jws(`{"productId": "p", "originalTransactionId": "1", "expiresDate": 9999999999999, "revocationDate": 1}`))
 	if revoked.Active(exp) {
@@ -333,6 +350,7 @@ func TestVectorsForThePhone(t *testing.T) {
 		for _, msg := range []any{
 			AppMessage{V: 1, Kind: "app", Host: "chores.tailabc123.ts.net", App: "Chores", Title: "Bins tonight", Body: "Green bin out by 8. Thanks!", Path: "/today", ID: "AAECAwQFBgcICQoLDA0ODw", At: 1760300000},
 			DownMessage{V: 1, Kind: "down", Computer: "Riley's MacBook Pro", Apps: []string{"Chores", "House Guide"}, ID: "EBESExQVFhcYGRobHB0eHw", At: 1760300300},
+			DownMessage{V: 1, Kind: "down", Computer: "Studio Mac", Apps: []string{"A", "B", "C"}, More: 2, ID: "ICEiIyQlJicoKSorLC0uLw", At: 1760300600},
 		} {
 			sealed, err := Seal(priv.PublicKey().Bytes(), msg)
 			if err != nil {

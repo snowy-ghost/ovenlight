@@ -192,12 +192,15 @@ func pilotLine(v *pilotView) string {
 	if v.Devices == 1 {
 		devices = "1 device takes notifications"
 	}
+	alert := "the sleep alert is on"
+	if !v.Alerts {
+		alert = "the sleep alert is off (ovenlight pilot-light alerts on)"
+	}
 	switch {
+	case v.Active && v.Grace:
+		return fmt.Sprintf("Pilot Light: on for now, though its renewal hasn't arrived since %s. Opening Ovenlight on the iPhone that bought it sends it. %s, %s.",
+			v.Expires.Local().Format("2 Jan 2006"), upperFirst(alert), devices)
 	case v.Active:
-		alert := "the sleep alert is on"
-		if !v.Alerts {
-			alert = "the sleep alert is off (ovenlight pilot-light alerts on)"
-		}
 		return fmt.Sprintf("Pilot Light: on until %s, %s, %s.", v.Expires.Local().Format("2 Jan 2006"), alert, devices)
 	case v.Expires != nil:
 		return fmt.Sprintf("Pilot Light: ended %s. Opening Ovenlight on the iPhone that bought it sends a renewal. %s.",

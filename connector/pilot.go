@@ -56,6 +56,10 @@ type pilotState struct {
 	// Connector is this connector's ID with the relay, made once.
 	Connector string `json:"connector"`
 	AlertsOff bool   `json:"alertsOff,omitempty"`
+	// Watched is the purchase the relay last took a watch for the sleep alert under, until
+	// it stops watching: a stop must name the same purchase, even after the stored one is
+	// forgotten or replaced, and one a crash left watching is stopped at the next start.
+	Watched string `json:"watched,omitempty"`
 }
 
 // pilot is the daemon's Pilot Light.
@@ -75,8 +79,12 @@ type pilot struct {
 	st        pilotState
 	tokens    map[string]string // notify token -> slug, for the apps the connector runs, new each run
 	notifyURL string
-	watching  bool      // the relay is watching this connector for the sleep alert
-	lastBeat  time.Time // the last check-in the relay took, on the wall clock
+	lastBeat  time.Time // the last check-in tried, on the wall clock
+	// refused is a purchase the relay turned down for good (403 or 402, say): no check-in
+	// under it until it changes or the owner's devices do.
+	refused string
+	// loopDone closes once the heartbeat loop has sent its last check-in or stop.
+	loopDone chan struct{}
 }
 
 func openPilot(stateDir string) (*pilot, error) {
@@ -129,7 +137,10 @@ func checkInEvery() time.Duration {
 // pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
 // show it.
 type pilotView struct {
+	// Active is whether the connector sends: the purchase covers now, or it's in the three
+	// days' grace the relay gives a renewal the owner's iPhone hasn't sent on yet (Grace).
 	Active  bool       `json:"active"`
+	Grace   bool       `json:"grace,omitempty"`
 	Product string     `json:"product,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
 	Alerts  bool       `json:"alerts"`  // this computer's sleep alert
@@ -142,7 +153,8 @@ func (p *pilot) view() pilotView {
 	p.mu.Unlock()
 	v := pilotView{Alerts: !alertsOff}
 	if tx, err := push.ReadTransaction(jws); err == nil {
-		v.Active, v.Product, v.Expires = tx.Active(p.now()), tx.Product, &tx.Expires
+		now := p.now()
+		v.Active, v.Grace, v.Product, v.Expires = tx.Usable(now), tx.Usable(now) && !tx.Active(now), tx.Product, &tx.Expires
 	}
 	seen := map[string]bool{}
 	for _, reg := range p.reg.All() {
@@ -152,12 +164,12 @@ func (p *pilot) view() pilotView {
 	return v
 }
 
-// current is the stored purchase and whether it covers now.
-func (p *pilot) current() (jws string, active bool) {
+// current is the stored purchase and whether the relay takes it now, its grace included.
+func (p *pilot) current() (jws string, usable bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	tx, err := push.ReadTransaction(p.st.Transaction)
-	return p.st.Transaction, err == nil && tx.Active(p.now())
+	return p.st.Transaction, err == nil && tx.Usable(p.now())
 }
 
 // setTransaction keeps jws if it runs later than the one stored.
@@ -211,7 +223,9 @@ func (p *pilot) pokeHeartbeat() {
 }
 
 // handlePush registers the calling device for this app's notifications, or with
-// "enabled": false forgets it.
+// "enabled": false keeps it only for the sleep alert. Only Ovenlight itself registers: a
+// web page, even the app's own, sends Origin or Sec-Fetch-Site, and one that could
+// register a device could send someone's notifications to it.
 func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	if n.host == nil || n.host.pilot == nil {
 		writeError(w, http.StatusNotFound, codeNotFound, "404 page not found")
@@ -219,6 +233,10 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, codeBadRequest, "POST only")
+		return
+	}
+	if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
+		writeError(w, http.StatusForbidden, codeBadRequest, "only Ovenlight registers devices")
 		return
 	}
 	var body struct {
@@ -232,15 +250,6 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	p, slug := n.host.pilot, n.App().Slug
-	if body.Enabled != nil && !*body.Enabled {
-		if err := p.reg.Delete(slug, c.DeviceID); err != nil {
-			n.logf("notifications: forgetting a device: %v", err)
-			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
-			return
-		}
-		writeJSON(w, http.StatusOK, struct{}{})
-		return
-	}
 	if !push.ValidToken(body.Token) {
 		writeError(w, http.StatusBadRequest, codeBadRequest, "the token must be an APNs device token in lowercase hex")
 		return
@@ -250,12 +259,12 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	reg := push.Registration{App: slug, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner,
-		Token: body.Token, Sandbox: body.Sandbox, Key: body.Key, Updated: p.now()}
+		Token: body.Token, Sandbox: body.Sandbox, Key: body.Key, Off: body.Enabled != nil && !*body.Enabled, Updated: p.now()}
 	// A device registers again each time Ovenlight starts: an unchanged registration
 	// written in the last day isn't written again.
 	if same := p.reg.For(slug, func(old push.Registration) bool {
 		return old.Device == reg.Device && old.UserID == reg.UserID && old.Owner == reg.Owner && old.Token == reg.Token &&
-			old.Sandbox == reg.Sandbox && old.Key == reg.Key && reg.Updated.Sub(old.Updated) < 24*time.Hour
+			old.Sandbox == reg.Sandbox && old.Key == reg.Key && old.Off == reg.Off && reg.Updated.Sub(old.Updated) < 24*time.Hour
 	}); len(same) == 0 {
 		if err := p.reg.Set(reg); err != nil {
 			n.logf("notifications: registering a device: %v", err)
@@ -345,7 +354,7 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	}
 	app, owner := n.App(), n.ownerLogin()
 	devices := p.reg.For(slug, func(reg push.Registration) bool {
-		if !everyone && !slices.ContainsFunc(to, func(id string) bool { return sameUser(id, reg.UserID) }) {
+		if reg.Off || !everyone && !slices.ContainsFunc(to, func(id string) bool { return sameUser(id, reg.UserID) }) {
 			return false
 		}
 		return d.stillReaches(reg, app, owner)
@@ -366,16 +375,16 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	msg := push.AppMessage{V: 1, Kind: "app", Host: n.DNSName(), App: push.Cut(app.Name, push.MaxAppName), Title: title, Body: body,
 		Path: path, ID: push.NewID(), At: p.now().Unix()}
 	outs, sentTo := make([]push.Outgoing, 0, len(devices)), make([]push.Registration, 0, len(devices))
-	for _, reg := range devices {
-		key, err := push.ParseKey(reg.Key)
+	for _, reg := range sealable(devices) {
+		sealed, err := push.Seal(reg.key, msg)
 		if err != nil {
+			log.Printf("[%s] notifications: sealing for a device: %v", slug, err)
 			continue
 		}
-		sealed, err := push.Seal(key, msg)
-		if err != nil {
-			return 0, &notifyError{http.StatusBadRequest, codeBadRequest, err.Error(), 0}
-		}
-		outs, sentTo = append(outs, push.Outgoing{Token: reg.Token, Sandbox: reg.Sandbox, Sealed: sealed}), append(sentTo, reg)
+		outs, sentTo = append(outs, push.Outgoing{Token: reg.Token, Sandbox: reg.Sandbox, Sealed: sealed}), append(sentTo, reg.Registration)
+	}
+	if len(outs) == 0 {
+		return 0, nil
 	}
 	results, err := p.relay.Send(ctx, jws, p.connectorID(), outs)
 	sent := p.settle(sentTo, results)
@@ -383,6 +392,24 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		return sent, relayRefusal(err)
 	}
 	return sent, nil
+}
+
+// keyed is a registration with its key read.
+type keyed struct {
+	push.Registration
+	key []byte
+}
+
+// sealable is the registrations whose key can be sealed for: one stored before keys were
+// checked as they are now can't stop a send to everyone else.
+func sealable(regs []push.Registration) []keyed {
+	var out []keyed
+	for _, reg := range regs {
+		if key, err := push.ParseKey(reg.Key); err == nil {
+			out = append(out, keyed{reg, key})
+		}
+	}
+	return out
 }
 
 // settle drops the registrations APNs no longer takes and counts the messages sent.
@@ -476,94 +503,176 @@ func (d *daemon) sweepPush() {
 
 // heartbeatLoop keeps the relay watching for the sleep alert while Pilot Light covers
 // it, the alert is on and an owner's device takes it. It checks every 30 seconds on the
-// wall clock, so after the computer wakes it checks in within half a minute.
+// wall clock, so after the computer wakes it checks in within half a minute. As the
+// connector stops, the loop sends the stop itself, after any check-in under way, so none
+// can land after it and arm the alarm again.
 func (d *daemon) heartbeatLoop() {
+	p := d.pilot
+	p.mu.Lock()
+	p.loopDone = make(chan struct{})
+	p.mu.Unlock()
+	defer close(p.loopDone)
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for {
 		d.heartbeat()
 		select {
 		case <-d.stopping():
+			d.stopHeartbeat()
 			return
 		case <-tick.C:
-		case <-d.pilot.poke:
+		case <-p.poke:
 		}
 	}
 }
 
 func (d *daemon) heartbeat() {
 	p := d.pilot
-	jws, active := p.current()
+	jws, usable := p.current()
 	p.mu.Lock()
-	alertsOff, watching, last := p.st.AlertsOff, p.watching, p.lastBeat
+	alertsOff, watched, last, refused := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused
 	p.mu.Unlock()
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
 	since := now.Sub(last)
 	owners := d.ownerDevices()
-	want := active && !alertsOff && len(owners) > 0
+	want := usable && !alertsOff && len(owners) > 0
+	dirty := p.dirty.Load()
 	switch {
-	case !want && !watching:
+	case !want && watched == "":
 		return
 	case since < time.Minute:
 		return // the relay takes one check-in a minute
-	case want && watching && since < p.every && !p.dirty.Load():
+	case want && jws == refused && !dirty:
 		return
-	}
-	var down []push.Outgoing
-	if want {
-		msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), Apps: d.publishedNames(10), ID: push.NewID(), At: now.Unix()}
-		for _, reg := range owners {
-			key, err := push.ParseKey(reg.Key)
-			if err != nil {
-				continue
-			}
-			sealed, err := push.Seal(key, msg)
-			if err != nil {
-				log.Printf("Pilot Light: sealing the sleep alert: %v", err)
-				return
-			}
-			down = append(down, push.Outgoing{Token: reg.Token, Sandbox: reg.Sandbox, Sealed: sealed})
-		}
+	case want && watched == jws && since < p.every && !dirty:
+		return
 	}
 	p.dirty.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	got, err := p.relay.Heartbeat(ctx, jws, p.connectorID(), p.every, down)
+	// A watch under another purchase (a new subscription, or the stored one forgotten)
+	// stops first: the relay keeps a watch for each purchase.
+	if watched != "" && (!want || !samePurchase(watched, jws)) {
+		if !p.checkIn(ctx, watched, nil, now) || !want {
+			return
+		}
+	}
+	msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), ID: push.NewID(), At: now.Unix()}
+	msg.Apps, msg.More = d.publishedNames(push.MaxDownApps)
+	var down []push.Outgoing
+	for _, reg := range sealable(owners) {
+		sealed, err := push.Seal(reg.key, msg)
+		if err != nil {
+			log.Printf("Pilot Light: sealing the sleep alert for a device: %v", err)
+			continue
+		}
+		down = append(down, push.Outgoing{Token: reg.Token, Sandbox: reg.Sandbox, Sealed: sealed})
+	}
+	if len(down) == 0 {
+		return
+	}
+	p.checkIn(ctx, jws, down, now)
+}
+
+// checkIn sends one check-in, or with no down messages asks the relay to stop watching,
+// and records the outcome. It reports whether the relay took it.
+func (p *pilot) checkIn(ctx context.Context, jws string, down []push.Outgoing, now time.Time) bool {
+	watching, err := p.relay.Heartbeat(ctx, jws, p.connectorID(), p.every, down)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastBeat = now
-	var refused *push.Error
+	st := p.st
 	switch {
 	case err == nil:
-		p.watching = got
-	case errors.As(err, &refused) && refused.Code != push.CodeRateLimited:
-		// A relay that refuses the purchase sends no alert for it either.
+		p.refused = ""
+		st.Watched = ""
+		if watching {
+			st.Watched = jws
+		}
+	case refusedForGood(err):
 		log.Printf("Pilot Light: the relay refused a check-in: %v", err)
-		p.watching = false
+		if len(down) == 0 {
+			// A purchase the relay no longer takes has no alert to stop: it sends none
+			// for one past its grace.
+			st.Watched = ""
+		} else {
+			p.refused = jws
+		}
 	default:
 		log.Printf("Pilot Light: checking in with the relay: %v", err)
-		p.dirty.Store(true) // try again in a minute
+		p.dirty.Store(true) // again in a minute
+		return false
 	}
+	if st != p.st {
+		if err := jsonfile.Save(p.path, st); err != nil {
+			log.Printf("Pilot Light: %v", err)
+		}
+		p.st = st
+	}
+	return err == nil
+}
+
+// refusedForGood reports whether the relay turned a request down for a reason another
+// try won't change: a bad request, or a purchase it doesn't take. Anything else, its own
+// 503, Cloudflare's 5xx or a rate limit, is worth another try.
+func refusedForGood(err error) bool {
+	var e *push.Error
+	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Status == http.StatusPaymentRequired || e.Status == http.StatusForbidden)
+}
+
+// samePurchase reports whether two transactions are renewals of one purchase.
+func samePurchase(a, b string) bool {
+	ta, errA := push.ReadTransaction(a)
+	tb, errB := push.ReadTransaction(b)
+	return errA == nil && errB == nil && ta.Original == tb.Original
 }
 
 // stopHeartbeat tells the relay the connector is stopping on purpose, so no sleep alert
-// follows.
+// follows. The heartbeat loop calls it as it ends.
 func (d *daemon) stopHeartbeat() {
 	if d.pilot == nil {
 		return
 	}
 	p := d.pilot
 	p.mu.Lock()
-	watching := p.watching
+	watched := p.st.Watched
 	p.mu.Unlock()
-	jws, _ := p.current()
-	if !watching || jws == "" {
+	if watched == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := p.relay.Stop(ctx, jws, p.connectorID()); err != nil {
+	err := p.relay.Stop(ctx, watched, p.connectorID())
+	if err != nil && !refusedForGood(err) {
 		log.Printf("Pilot Light: telling the relay this connector is stopping: %v", err)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.st
+	st.Watched = ""
+	if err := jsonfile.Save(p.path, st); err != nil {
+		log.Printf("Pilot Light: %v", err)
+	}
+	p.st = st
+}
+
+// awaitHeartbeatStop waits, a few seconds at most, for the heartbeat loop's stop, or
+// sends it here when no loop runs.
+func (d *daemon) awaitHeartbeatStop() {
+	if d.pilot == nil {
+		return
+	}
+	d.pilot.mu.Lock()
+	done := d.pilot.loopDone
+	d.pilot.mu.Unlock()
+	if done == nil {
+		d.stopHeartbeat()
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
 	}
 }
 
@@ -580,16 +689,17 @@ func (d *daemon) ownerDevices() []push.Registration {
 	})
 }
 
-// publishedNames is the names of up to max published apps, for the sleep alert.
-func (d *daemon) publishedNames(max int) []string {
-	var names []string
+// publishedNames is the names of up to max published apps, for the sleep alert, and how
+// many more there are.
+func (d *daemon) publishedNames(max int) (names []string, more int) {
 	for _, app := range d.config().Apps {
 		if len(names) == max {
-			break
+			more++
+			continue
 		}
 		names = append(names, push.Cut(app.Name, push.MaxAppName))
 	}
-	return names
+	return names, more
 }
 
 // wholeMinutes rounds a wait up to whole minutes, at least one, to say it.

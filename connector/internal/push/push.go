@@ -40,13 +40,18 @@ var kem = hpke.DHKEM(ecdh.X25519())
 var ErrKey = errors.New("the key must be a 32-byte X25519 public key in base64")
 
 // ParseKey reads a device's public key as the phone sends it: CryptoKit's
-// rawRepresentation in standard base64.
+// rawRepresentation in standard base64. A key nothing can be sealed for, such as one of
+// X25519's low-order points, is refused here rather than failing every later seal.
 func ParseKey(b64 string) ([]byte, error) {
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil || len(raw) != 32 {
 		return nil, ErrKey
 	}
-	if _, err := kem.NewPublicKey(raw); err != nil {
+	pk, err := kem.NewPublicKey(raw)
+	if err != nil {
+		return nil, ErrKey
+	}
+	if _, err := hpke.Seal(pk, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(info), nil); err != nil {
 		return nil, ErrKey
 	}
 	return raw, nil
@@ -76,15 +81,20 @@ type AppMessage struct {
 }
 
 // DownMessage is the sleep alert, sealed ahead of time and sent by the relay when the
-// connector stops checking in.
+// connector stops checking in. It names at most MaxDownApps apps and counts the rest, so
+// it always fits MaxSealed.
 type DownMessage struct {
 	V        int      `json:"v"`
 	Kind     string   `json:"kind"` // "down"
 	Computer string   `json:"computer"`
 	Apps     []string `json:"apps"`
+	More     int      `json:"more,omitempty"` // apps beyond those named
 	ID       string   `json:"id"`
 	At       int64    `json:"at"`
 }
+
+// MaxDownApps is how many apps the sleep alert names, as many as the iPhone shows.
+const MaxDownApps = 3
 
 // NewID is a message's ID, which lets the device drop one it has already shown.
 func NewID() string {

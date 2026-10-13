@@ -225,8 +225,40 @@ func TestPushRegistration(t *testing.T) {
 	if rec := register(n, samDev, tablet.body(false)); rec.Code != 200 {
 		t.Fatalf("turning off: %d", rec.Code)
 	}
-	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return !r.Owner }); len(got) != 0 {
-		t.Fatalf("still registered after turning off: %+v", got)
+	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return !r.Owner }); len(got) != 1 || !got[0].Off {
+		t.Fatalf("after turning off, the device stays, off: %+v", got)
+	}
+
+	// A web page, even the app's own, can't register a device: its script could send
+	// someone's notifications to a device of its choosing.
+	for _, header := range []string{"Origin", "Sec-Fetch-Site"} {
+		whoIsAs(n, ownerID)
+		req := httptest.NewRequest(http.MethodPost, "https://coach.tail1.ts.net"+pushPath, strings.NewReader(newDevice(t, "d4").body(true)))
+		req.Header.Set(header, map[string]string{"Origin": "https://coach.tail1.ts.net", "Sec-Fetch-Site": "same-origin"}[header])
+		rec := httptest.NewRecorder()
+		n.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("a page's request with %s registered: %d", header, rec.Code)
+		}
+	}
+	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return r.Token == newDevice(t, "d4").token }); len(got) != 0 {
+		t.Fatalf("a page's registration was kept: %+v", got)
+	}
+}
+
+// Turning an app's notifications off reaches the registration whichever tailnet device
+// made it: an iPhone reaches a connector as Ovenlight's node or the Tailscale app's.
+func TestTurningOffReachesTheRegistrationByToken(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	viaVPN := ownerID
+	viaVPN.DeviceID = "nVPN"
+	register(n, viaVPN, phone.body(true))
+	register(n, ownerID, phone.body(false))
+	regs := d.pilot.reg.All()
+	if len(regs) != 1 || !regs[0].Off || regs[0].Device != "nMBP" {
+		t.Fatalf("registrations = %+v", regs)
 	}
 }
 
@@ -349,6 +381,17 @@ func TestNotify(t *testing.T) {
 		t.Errorf("another app: %v", err)
 	}
 
+	// A device stored with a key nothing seals for (before keys were checked) doesn't stop
+	// the others, and a device that turned the app off gets nothing.
+	d.pilot.reg.Set(push.Registration{App: "coach", Device: "nOld", UserID: "alex@example.com", Owner: true,
+		Token: strings.Repeat("e5", 32), Key: base64.StdEncoding.EncodeToString(make([]byte, 32)), Updated: wireT0})
+	register(n, samDev, tablet.body(false))
+	if sent, err := d.notify(ctx, "coach", nil, true, "Still", "", ""); err != nil || sent != 1 {
+		t.Fatalf("with a bad key and an off device: %d, %v", sent, err)
+	}
+	d.pilot.reg.Delete("coach", "nOld")
+	register(n, samDev, tablet.body(true))
+
 	// APNs no longer takes the tablet's token: its registration goes.
 	relay.setGone(tablet.token)
 	if sent, err := d.notify(ctx, "coach", nil, true, "Again", "", ""); err != nil || sent != 1 {
@@ -374,10 +417,16 @@ func TestNotify(t *testing.T) {
 		t.Errorf("relay down: %v", err)
 	}
 
-	// An expired purchase stops it.
+	// A purchase a day past its expiry still sends, in the relay's grace for a renewal the
+	// iPhone hasn't sent on (here it reaches for the relay, which is down), and three days
+	// past it stops.
 	clock.add(31 * 24 * time.Hour)
+	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 503, codeUnavailable) {
+		t.Errorf("in the grace: %v", err)
+	}
+	clock.add(3 * 24 * time.Hour)
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) {
-		t.Errorf("expired: %v", err)
+		t.Errorf("past the grace: %v", err)
 	}
 }
 
@@ -460,7 +509,7 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	}
 	var msg push.DownMessage
 	openMessage(t, phone, down[0].(map[string]any)["sealed"].(string), &msg)
-	if msg.Kind != "down" || msg.Computer != computerName() || len(msg.Apps) != 1 || msg.Apps[0] != "Interview Coach" || msg.At != wireT0.Unix() {
+	if msg.Kind != "down" || msg.Computer != computerName() || len(msg.Apps) != 1 || msg.Apps[0] != "Interview Coach" || msg.More != 0 || msg.At != wireT0.Unix() {
 		t.Fatalf("the sleep alert = %+v", msg)
 	}
 
@@ -485,8 +534,8 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	clock.add(time.Minute)
 	d.heartbeat()
 	beats = relay.calls("/v1/heartbeat")
-	if len(beats) != 3 || len(beats[2].Body["down"].([]any)) != 0 || d.pilot.watching {
-		t.Fatalf("stopping: %+v, watching %v", beats, d.pilot.watching)
+	if len(beats) != 3 || len(beats[2].Body["down"].([]any)) != 0 || d.pilot.st.Watched != "" {
+		t.Fatalf("stopping: %+v, watched %q", beats, d.pilot.st.Watched)
 	}
 	clock.add(10 * time.Minute)
 	d.heartbeat()
@@ -497,7 +546,7 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	// On again, and a connector stopping on purpose says so.
 	d.pilot.setAlerts(true)
 	d.heartbeat()
-	if !d.pilot.watching {
+	if d.pilot.st.Watched != d.pilot.st.Transaction {
 		t.Fatal("not watching after turning the alert on")
 	}
 	d.stopHeartbeat()
@@ -505,12 +554,120 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 		t.Fatalf("stops = %+v", stops)
 	}
 
-	// A relay that refuses the purchase isn't watching.
+	if d.pilot.st.Watched != "" {
+		t.Fatal("still watched after the stop")
+	}
+
+	// A relay that refuses the purchase isn't asked again each minute: only once the
+	// purchase or the owner's devices change.
 	clock.add(heartbeatEvery)
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
 	d.heartbeat()
-	if d.pilot.watching {
-		t.Fatal("watching after the relay refused")
+	n0 := len(relay.calls("/v1/heartbeat"))
+	clock.add(2 * time.Minute)
+	d.heartbeat()
+	if d.pilot.st.Watched != "" || len(relay.calls("/v1/heartbeat")) != n0 {
+		t.Fatal("asked again under a purchase the relay refused")
+	}
+	relay.setRefuse(nil)
+	register(n, ownerID, newDevice(t, "f6").body(true))
+	d.heartbeat()
+	if len(relay.calls("/v1/heartbeat")) != n0+1 || d.pilot.st.Watched == "" {
+		t.Fatal("a change of devices didn't try again")
+	}
+}
+
+// The relay keeps a watch until told otherwise, under the purchase it took it under, so
+// every way of ending it reaches the relay: forgetting the purchase, a new one, a stop
+// the relay couldn't take the first time, and a crash.
+func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	first := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+	d.pilot.setTransaction(first)
+	d.heartbeat()
+	if d.pilot.st.Watched != first {
+		t.Fatal("not watching")
+	}
+
+	// Forgetting the purchase stops the watch under it, not under "".
+	d.pilot.forgetTransaction()
+	clock.add(time.Minute)
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	if last := beats[len(beats)-1]; last.Body["transaction"] != first || len(last.Body["down"].([]any)) != 0 || d.pilot.st.Watched != "" {
+		t.Fatalf("forgetting: %+v, watched %q", last.Body, d.pilot.st.Watched)
+	}
+
+	// A new purchase, another originalTransactionId: the old watch stops before the new one starts.
+	d.pilot.setTransaction(first)
+	clock.add(time.Minute)
+	d.heartbeat()
+	payload := fmt.Sprintf(`{"productId": %q, "originalTransactionId": "3000000002", "environment": "Production", "expiresDate": %d}`,
+		monthly, wireT0.Add(60*24*time.Hour).UnixMilli())
+	second := "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".c2ln"
+	d.pilot.setTransaction(second)
+	clock.add(time.Minute)
+	before := len(relay.calls("/v1/heartbeat"))
+	d.heartbeat()
+	beats = relay.calls("/v1/heartbeat")[before:]
+	if len(beats) != 2 || beats[0].Body["transaction"] != first || len(beats[0].Body["down"].([]any)) != 0 ||
+		beats[1].Body["transaction"] != second || d.pilot.st.Watched != second {
+		t.Fatalf("a new purchase: %+v", beats)
+	}
+
+	// Turning the alert off while the relay answers 503: the stop goes again a minute on.
+	d.pilot.setAlerts(false)
+	clock.add(time.Minute)
+	relay.setRefuse(&push.Error{Status: 503, Code: "unavailable"})
+	d.heartbeat()
+	if d.pilot.st.Watched != second {
+		t.Fatal("a stop the relay couldn't take counted as done")
+	}
+	relay.setRefuse(nil)
+	clock.add(time.Minute)
+	d.heartbeat()
+	if d.pilot.st.Watched != "" {
+		t.Fatal("the stop wasn't sent again")
+	}
+
+	// A connector that crashed while watching stops the watch when it starts with the alert off.
+	d.pilot.setAlerts(true)
+	clock.add(time.Minute)
+	d.heartbeat()
+	if d.pilot.st.Watched != second {
+		t.Fatal("not watching again")
+	}
+	d.pilot.setAlerts(false) // saved, as a connector's state is at a crash
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now = relay.URL, clock.now
+	d.pilot = again
+	clock.add(time.Minute)
+	before = len(relay.calls("/v1/heartbeat"))
+	d.heartbeat()
+	if beats := relay.calls("/v1/heartbeat")[before:]; len(beats) != 1 || len(beats[0].Body["down"].([]any)) != 0 || d.pilot.st.Watched != "" {
+		t.Fatalf("after a crash: %+v", beats)
+	}
+}
+
+// The heartbeat loop sends the stop itself, after its last check-in, so a check-in can't
+// land after the stop and arm the alarm again.
+func TestTheLoopStopsLast(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	go d.heartbeatLoop()
+	waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) > 0 }, "a check-in")
+	close(d.stopping())
+	d.awaitHeartbeatStop()
+	relay.mu.Lock()
+	last := relay.requests[len(relay.requests)-1]
+	relay.mu.Unlock()
+	if last.Path != "/v1/heartbeat/stop" || d.pilot.st.Watched != "" {
+		t.Fatalf("the last request was %s, watched %q", last.Path, d.pilot.st.Watched)
 	}
 }
 
@@ -612,9 +769,10 @@ func TestPilotLine(t *testing.T) {
 	for v, want := range map[*pilotView]string{
 		nil: "predates it",
 		{}:  "Pilot Light: off.",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}: "on until 12 Nov 2026, the sleep alert is on, 1 device takes notifications.",
-		{Active: true, Expires: &exp, Devices: 2}:               "the sleep alert is off (ovenlight pilot-light alerts on), 2 devices",
-		{Expires: &exp, Devices: 2}:                             "ended 12 Nov 2026. Opening Ovenlight on the iPhone that bought it sends a renewal. 2 devices take notifications.",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:              "on until 12 Nov 2026, the sleep alert is on, 1 device takes notifications.",
+		{Active: true, Expires: &exp, Devices: 2}:                            "the sleep alert is off (ovenlight pilot-light alerts on), 2 devices",
+		{Expires: &exp, Devices: 2}:                                          "ended 12 Nov 2026. Opening Ovenlight on the iPhone that bought it sends a renewal. 2 devices take notifications.",
+		{Active: true, Grace: true, Expires: &exp, Alerts: true, Devices: 1}: "renewal hasn't arrived since 12 Nov 2026. Opening Ovenlight on the iPhone that bought it sends it. The sleep alert is on, 1 device",
 	} {
 		if got := pilotLine(v); !strings.Contains(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)

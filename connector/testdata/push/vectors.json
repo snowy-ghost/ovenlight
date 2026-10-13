@@ -5,11 +5,15 @@
   "vectors": [
     {
       "plain": "{\"v\":1,\"kind\":\"app\",\"host\":\"chores.tailabc123.ts.net\",\"app\":\"Chores\",\"title\":\"Bins tonight\",\"body\":\"Green bin out by 8. Thanks!\",\"path\":\"/today\",\"id\":\"AAECAwQFBgcICQoLDA0ODw\",\"at\":1760300000}",
-      "sealed": "0esY4XrT5vNmOnYvJPiKht1t3UKkypCiH54Nqlc8ti7y4aVV00SZnUxiuMCO2R4AXgakVN6y/fEGKjcGuLYDN87qJsjXLE0LhTJ5PJ6d0qOc24i2TN7H5EUXgzv9guo9M7QSmiP7TwJRLVNsrS290PFM4WlspaVeemSJfKeSB6dqDnGZ9JExV+/Vw1GZBUsRpsov50mI5qFPrmjKS4PPlPh78j3CUEz3eJb3Odh/OxkOVi4CnAJo4aQXC6CT4vo/MNnPTanxMvbFqKtz2BIi7aRCNfs1Nm5ZjI37b+02Ibb0uDXncNSUb6YpgNNDB/Q="
+      "sealed": "/Q05YqBP2ykLyKEbdnyhaK5Bv6EohSXh/mc0poUq6RKoUAuhxyOS+ayi/J68uxne7Qowf0Ry+uDZ6zUTzsiOmYf08hF2d+T8jUnDGKmAVnmXHsqCGqoDLhK2jnc2IJjoIvz/JC81OUFg1X+2GE55UcsSo2s9x4qw2ax9PLDawlznMPnmLERgP3ZP8IuIQjrSL8EUfmBQqCHkjwQxeSy45Z11U42Tb91VnYbx92t/stJ4GCwjzmT9ADR/uXXk13pzX5ck7YOOi002hNLujAze/WGxLFbw8DrbcJ/t2+OuOZ41FhNpDFl2XziFq5j/bh8="
     },
     {
       "plain": "{\"v\":1,\"kind\":\"down\",\"computer\":\"Riley's MacBook Pro\",\"apps\":[\"Chores\",\"House Guide\"],\"id\":\"EBESExQVFhcYGRobHB0eHw\",\"at\":1760300300}",
-      "sealed": "Gn1dwYWdtytiLwXN3DGz9pdJXt5V+NjcCRfSpDL8sQK3QEY2acKr2kI4/lAeXPNodv9YWNxs3n0jS7QrxaV9DTuPoCxuYmUuJioiSD7G9hz78GMyVHN2idsrRHKPEMu5uB8xGpwgEjj7pM4Kwtt6HOAUhY0l4kXIXh/AJ4OOUJ/dJqYXm9Ueyy9zK59KPj7aVbstyHPvFVNDbpK613Dd5qsXLqoSWYy7kmukMFW2UtAIdMeS"
+      "sealed": "3hsMutkBZDAshYB/EmaQREgEVVoUo7Px4bXSnPyT2TsnoldO0zwLidfU+uq5+9O0XYbzmSegAh4JzNqJN1pflGAq6qep/SswdMI4FN/NaqbFNX93PDshu1oGzKATsMgzi9f9FP0NU2ptDpvcTNkXTcdaGGaFsIW0L4LJGprClPeKgJi9lhDF4bsh7iFNQOh3O+EdeCigQwNva4KWEePNyn2c+pjIvkRf9ZLzbc9qS/13y9+t"
+    },
+    {
+      "plain": "{\"v\":1,\"kind\":\"down\",\"computer\":\"Studio Mac\",\"apps\":[\"A\",\"B\",\"C\"],\"more\":2,\"id\":\"ICEiIyQlJicoKSorLC0uLw\",\"at\":1760300600}",
+      "sealed": "euW7olvqVOX1z6AqwDN6ynF89AsjfEdaIWwZOC0Sy2+ydAOKdolsUG0vbfRkHeaBhirJx6FQtafkmmREjNGpcJD8KVEkoilGg0escAwNr+QaBLyuQWQXcF0h7t1u+61udrbXku37axJEBZtiLchlRs+WetBuayaW3+8FstJGilj9l5uLh2WMvZ3atEG36L8MtXvOVYiUfidxjjiM2pnFKs1xhzEMIthpHQ=="
     }
   ]
 }

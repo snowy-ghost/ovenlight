@@ -63,14 +63,3 @@ func (l *Limiter) Allow(app string, people []string, now time.Time) (ok bool, wa
 	}
 	return true, 0
 }
-
-// Forget drops what the app sent, so a republished app starts afresh.
-func (l *Limiter) Forget(app string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for key := range l.sent {
-		if key == app || len(key) > len(app) && key[:len(app)+1] == app+"\x00" {
-			delete(l.sent, key)
-		}
-	}
-}

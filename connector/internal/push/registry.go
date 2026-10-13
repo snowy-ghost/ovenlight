@@ -15,13 +15,16 @@ import (
 // Registration is one device that takes one app's notifications: the owner's, or a
 // guest's while they're a guest.
 type Registration struct {
-	App     string    `json:"app"`
-	Device  string    `json:"device"` // the tailnet's stable ID for the device
-	UserID  string    `json:"userId"` // as the app sees the person in Ovenlight-User-Id
-	Owner   bool      `json:"owner,omitempty"`
-	Token   string    `json:"token"` // APNs device token, hex
-	Sandbox bool      `json:"sandbox,omitempty"`
-	Key     string    `json:"key"` // the device's public key, base64
+	App     string `json:"app"`
+	Device  string `json:"device"` // the tailnet's stable ID for the device
+	UserID  string `json:"userId"` // as the app sees the person in Ovenlight-User-Id
+	Owner   bool   `json:"owner,omitempty"`
+	Token   string `json:"token"` // APNs device token, hex
+	Sandbox bool   `json:"sandbox,omitempty"`
+	Key     string `json:"key"` // the device's public key, base64
+	// Off is a device that turned the app's notifications off. It still takes the sleep
+	// alert, which is about the computer, not the app.
+	Off     bool      `json:"off,omitempty"`
 	Updated time.Time `json:"updated"`
 }
 
@@ -55,14 +58,15 @@ func OpenRegistry(path string) (*Registry, error) {
 	return r, nil
 }
 
-// Set records reg, in place of the device's earlier registration for the app and of any
-// with the same token: one iPhone can reach a connector as two tailnet devices (Ovenlight's
-// own node, and the Tailscale app's), and would otherwise get everything twice.
+// Set records reg, in place of the device's earlier registration for the app and of the
+// same person's with the same token: one iPhone can reach a connector as two tailnet
+// devices (Ovenlight's own node, and the Tailscale app's), and would otherwise get
+// everything twice.
 func (r *Registry) Set(reg Registration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	regs := slices.DeleteFunc(slices.Clone(r.regs), func(old Registration) bool {
-		return old.App == reg.App && (old.Device == reg.Device || old.Token == reg.Token)
+		return old.App == reg.App && (old.Device == reg.Device || old.Token == reg.Token && old.UserID == reg.UserID)
 	})
 	return r.save(append(regs, reg))
 }

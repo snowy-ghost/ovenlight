@@ -409,8 +409,9 @@ ovenlight pilot-light
 
 says whether Pilot Light covers this computer. While it does, the connector checks in
 with Pilot Light's relay every five minutes, and when two check-ins go missing (the
-computer asleep, off or offline), your iPhone gets an alert. For a computer that sleeps
-every night, turn it off:
+computer asleep or offline), your iPhone gets an alert. A connector that stops on purpose,
+as for a restart, says so first, so no alert follows. For a computer that sleeps every
+night, turn it off:
 
 ```sh
 ovenlight pilot-light alerts off

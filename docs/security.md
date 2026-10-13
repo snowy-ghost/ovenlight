@@ -343,6 +343,10 @@ read them.
   starts. A token reaches only its own app's people. The server checks `Host` and answers
   no CORS preflight, so a web page can't use it. `ovenlight notify` goes through the
   control socket, like every other command.
+- **Who registers.** Only Ovenlight itself: the connector refuses a registration that
+  carries `Origin` or `Sec-Fetch-Site`, so no web page, not even the app's own, can send
+  someone's notifications to a device of its choosing. A message the iPhone can't open,
+  which anyone holding its token could send, shows Apple's generic text quietly.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
   guest is removed, and for every device of an unpublished app.
 
