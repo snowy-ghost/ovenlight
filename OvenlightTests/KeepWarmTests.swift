@@ -672,7 +672,9 @@ final class KeepWarmWebTests: XCTestCase {
         let live = await browser.load("https://\(appHost)/")
         print("keep-warm: live load failed after \(Date.now.timeIntervalSince(started))s: \(String(describing: live))")
         XCTAssertNotNil(live, "the node refuses, as when the computer is away")
-        XCTAssertEqual(node.connects, ["\(appHost):443"])
+        // To the node, not the copy's connection: WebKit may try a refused connection again.
+        XCTAssertFalse(node.connects.isEmpty)
+        XCTAssertEqual(Set(node.connects), ["\(appHost):443"])
     }
 
     /// No page reaches a tailnet host in plain HTTP, on any port: the front proxy passes only
