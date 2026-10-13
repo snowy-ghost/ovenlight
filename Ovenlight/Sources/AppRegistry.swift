@@ -150,6 +150,7 @@ final class AppRegistry: ObservableObject {
             try? FileManager.default.removeItem(at: iconsDirectory.appendingPathComponent(file))
         }
         StatusBarTint.forget(app)
+        PushRegistration.shared.forget(app)
         await Self.removeDataStore(app.dataStoreID)
     }
 

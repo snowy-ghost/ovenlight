@@ -535,6 +535,12 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(manifest.entries.first?.headers["Content-Type"], "text/html; charset=utf-8")
                 let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
                 XCTAssertEqual((json["whoami"] as? [String: Any])?["role"] as? String, "owner")
+            case "pilot-light":
+                let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: data)
+                XCTAssertTrue(status.active)
+                XCTAssertEqual(status.product, "com.snowyghost.ovenlight.pilotlight.monthly")
+                XCTAssertNotNil(status.expires)
+                XCTAssertEqual(status.devices, 2)
             case _ where name.hasPrefix("error-"):
                 XCTAssertEqual(ConnectorError(header: nil, body: data)?.rawValue, String(name.dropFirst("error-".count)))
                 XCTAssertNotNil(AdminAPI.errorMessage(data))

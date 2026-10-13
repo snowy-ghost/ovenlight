@@ -754,10 +754,14 @@ final class NodeManager: ObservableObject {
 
     private func observe(_ node: MembershipNode) {
         observers[node.id] = node.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
-        node.onAnswers = { [weak self] in self?.refreshCopies() }
+        node.onAnswers = { [weak self] in
+            self?.refreshCopies()
+            self?.registerForNotifications()
+        }
     }
 
-    /// The apps whose copies `refreshCopies` keeps fresh, which the app hands over.
+    /// The apps Ovenlight has, which the app hands over: `refreshCopies` keeps their copies
+    /// fresh, and `registerForNotifications` registers for their notifications.
     var appsForCopies: () -> [WebApp] = { [] }
 
     // MARK: The owner's own tailnet (what the launcher and Settings show)
@@ -928,6 +932,16 @@ final class NodeManager: ObservableObject {
             guard let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
             KeepWarmSession.refreshIfDue(app: app, node: node)
+        }
+    }
+
+    /// Registers this iPhone for the notifications of each app whose computer answered the
+    /// last look, when due (see PushRegistration).
+    func registerForNotifications() {
+        for app in appsForCopies() where app.hasConnector {
+            guard let node = node(for: app), node.state == .ready,
+                  node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
+            PushRegistration.shared.registerIfDue(app, node: node)
         }
     }
 

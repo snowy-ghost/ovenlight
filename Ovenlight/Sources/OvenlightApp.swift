@@ -3,6 +3,7 @@ import TipKit
 
 @main
 struct OvenlightApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var registry: AppRegistry
     @StateObject private var lock: LockManager
     @StateObject private var router: Router
@@ -71,6 +72,8 @@ final class Router: ObservableObject {
     /// A deep-linked app that isn't listed yet (discovery may add it in a moment), or that
     /// waits for Ovenlight to unlock.
     private var pendingName: String?
+    /// A tapped notification's app (by host) and page, waiting as `pendingName` does.
+    private var pendingPage: (host: String, path: String?)?
     private let isLocked: @MainActor () -> Bool
     /// True from the moment a cover or sheet shows until its `onDismiss`, which comes after
     /// the dismissal animation; `openApp` and `sheet` are already nil by then.
@@ -125,6 +128,14 @@ final class Router: ObservableObject {
         actions.forEach { $0() }
     }
 
+    /// A notification's path as a page of the app: on the app's own origin, or nil.
+    static func page(_ path: String?, of app: WebApp) -> URL? {
+        guard let path, path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("\\"),
+              let url = URL(string: path, relativeTo: app.startURL)?.absoluteURL,
+              url.scheme == app.startURL.scheme, url.host == app.startURL.host, url.port == app.startURL.port else { return nil }
+        return url
+    }
+
     func handle(_ url: URL, apps: [WebApp]) {
         let scheme = url.scheme?.lowercased() ?? ""
         if InviteLink.isInvite(url) {
@@ -138,10 +149,23 @@ final class Router: ObservableObject {
         appsChanged(apps)
     }
 
-    /// Also called on unlock, for an app a link asked for while locked. True when it opens
-    /// an app other than the one open.
+    /// A tapped notification: its app, at its page.
+    func openNotification(host: String, path: String?, apps: [WebApp]) {
+        pendingPage = (Discovery.normalizedHost(host), path)
+        pendingName = nil
+        appsChanged(apps)
+    }
+
+    /// Also called on unlock, for an app a link or notification asked for while locked.
+    /// True when it opens an app other than the one open.
     @discardableResult
     func appsChanged(_ apps: [WebApp]) -> Bool {
+        if !isLocked(), let page = pendingPage, let app = apps.first(where: { Discovery.normalizedHost($0.host) == page.host }) {
+            pendingPage = nil
+            if let url = Self.page(page.path, of: app) { WebViewPool.shared.open(app, at: url) }
+            defer { open(app) }
+            return openApp?.id != app.id
+        }
         guard !isLocked(), let name = pendingName,
               let app = apps.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else { return false }
         pendingName = nil
@@ -235,6 +259,8 @@ struct RootView: View {
                     // apps whose computers answer (NodeManager.refreshCopies).
                     await node.rediscover()
                     await registry.refreshAllMissingIcons()
+                    // A renewal reaches the owner's computers the next time Ovenlight opens.
+                    if PilotLightStore.shared.isActive { await PilotLightStore.shared.forward(apps: registry.apps) }
                 }
             default: break
             }
@@ -267,6 +293,8 @@ struct RootView: View {
             guests.registry = registry
             guests.router = router
             node.appsForCopies = { registry.apps }
+            PushRegistration.shared.start(router: router, apps: { registry.apps })
+            PilotLightStore.shared.start()
             _ = NetworkPath.shared // watching from launch, so a copy knows at once whose side is offline
             // Leftovers from apps removed while their web view was still closing.
             try? await Task.sleep(for: .seconds(5))

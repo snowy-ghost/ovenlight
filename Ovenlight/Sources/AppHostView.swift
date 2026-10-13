@@ -51,6 +51,7 @@ private struct AppPage: View {
     /// Changes the copy turned down while this screen is up, so reopening the app says nothing.
     @State private var refusals = 0
     @ObservedObject private var network = NetworkPath.shared
+    @ObservedObject private var push = PushRegistration.shared
 
     init(app: WebApp, onClose: @escaping () -> Void, webView: WKWebView, coordinator: WebCoordinator) {
         self.app = app
@@ -120,7 +121,8 @@ private struct AppPage: View {
                     reportProblem: { mail = .problemReport(for: app) },
                     leave: leaveAction,
                     lock: { lock.lock() },
-                    aboutCopy: { aboutCopy = true }
+                    aboutCopy: { aboutCopy = true },
+                    notifications: app.hasConnector ? (push.isOn(app), { push.setOn($0, for: app) }) : nil
                 ),
                 copy: copyLabel
             )

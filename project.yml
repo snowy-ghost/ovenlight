@@ -26,6 +26,8 @@ targets:
       # Built by scripts/build-tailscalekit.sh (gitignored): the embedded tailnet node.
       - framework: Frameworks/TailscaleKit.xcframework
         embed: true
+      # Opens Pilot Light's sealed notifications before they show.
+      - target: OvenlightNotifications
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.snowyghost.ovenlight
@@ -40,11 +42,20 @@ targets:
       properties:
         com.apple.developer.associated-domains:
           - applinks:ovenlight.app
+        # Pilot Light's notifications. Archiving for the App Store turns it to production.
+        aps-environment: development
+        # The app's own group stays first, the default for its other Keychain items; the
+        # second holds the notification key the extension reads (PushKeys).
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.snowyghost.ovenlight
+          - $(AppIdentifierPrefix)com.snowyghost.ovenlight.push
     info:
       path: Ovenlight/Info.plist
       properties:
         CFBundleDisplayName: Ovenlight
         CFBundleName: Ovenlight
+        # The team's prefix, for the Keychain group the notification extension shares.
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Plain system background, so launch hands off to the lock screen without a flash.
@@ -71,6 +82,33 @@ targets:
             ts.net:
               NSIncludesSubdomains: true
               NSExceptionAllowsInsecureHTTPLoads: true
+  OvenlightNotifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - OvenlightNotifications
+      - Ovenlight/Sources/PilotLight/PushKeys.swift
+      - Ovenlight/Sources/PilotLight/PushMessage.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.snowyghost.ovenlight.notifications
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+    entitlements:
+      path: OvenlightNotifications/OvenlightNotifications.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.snowyghost.ovenlight.push
+    info:
+      path: OvenlightNotifications/Info.plist
+      properties:
+        CFBundleDisplayName: Ovenlight
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AppIdentifierPrefix: $(AppIdentifierPrefix)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
   OvenlightTests:
     type: bundle.unit-test
     platform: iOS
@@ -88,6 +126,9 @@ schemes:
       targets:
         Ovenlight: all
         OvenlightTests: [test]
+    run:
+      # Buying Pilot Light from Xcode, without App Store Connect.
+      storeKitConfiguration: OvenlightTests/PilotLight.storekit
     test:
       targets:
         - OvenlightTests

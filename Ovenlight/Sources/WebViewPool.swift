@@ -79,6 +79,11 @@ final class WebViewPool: ObservableObject {
         return (view, coordinator)
     }
 
+    /// Opens a page of the app in its view, a notification's (see `WebCoordinator.open`).
+    func open(_ app: WebApp, at url: URL) {
+        webView(for: app).1.open(url)
+    }
+
     /// On unlock and as a share sheet closes: only the page on top can show its files (see
     /// `WebCoordinator.presentWaitingDownloads`); other apps' files wait for their page.
     func presentWaitingDownloads() {
@@ -222,6 +227,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Where the live page moves once it has loaded, when the page to return to differs from
     /// the copy's only by its fragment (see `load`).
     private var fragmentAfterLoad: URL?
+    /// A page a notification's tap asked for (see `open`), which the first load opens in
+    /// place of the start page.
+    private var firstPage: URL?
     private var activation: NSObjectProtocol?
     private var online: AnyCancellable?
 
@@ -389,8 +397,20 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             webView.reload()
         } else {
             // WebKit ignores a reload before anything has committed.
-            webView.load(URLRequest(url: app.startURL))
+            webView.load(URLRequest(url: firstPage ?? app.startURL))
         }
+    }
+
+    /// Opens a page of the app, as a notification's tap asks: at once over a live page, or
+    /// as the first load when none has loaded. Over a copy it waits for the live app.
+    func open(_ url: URL) {
+        guard let webView, hasLoadedOnce, copyMade == nil, routeIsCurrent(), nodeMayCarry else {
+            firstPage = url
+            return
+        }
+        loadError = nil
+        beginOwnLoad()
+        webView.load(URLRequest(url: url))
     }
 
     /// Ovenlight starts a load of its own: the navigations under way are superseded, and so
@@ -685,6 +705,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard isCurrent(navigation) else { return }
         hasLoadedOnce = true
+        if copyMade == nil { firstPage = nil }
         loadError = nil
         failedLoads = 0
         if copyMade == nil {

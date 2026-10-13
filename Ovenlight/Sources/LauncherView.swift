@@ -427,6 +427,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @AppStorage(LockManager.lockAfterKey) private var lockAfterSeconds = LockManager.defaultLockAfter
+    @ObservedObject private var pilotLight = PilotLightStore.shared
     @State private var confirmingSignOut = false
     @State private var mail: MailDraft?
     @State private var showingPrivacyPolicy = false
@@ -487,6 +488,18 @@ struct SettingsView: View {
                     } message: {
                         Text("Your apps stay in Ovenlight. Sign in again to open them.")
                     }
+                    Section {
+                        NavigationLink { PilotLightView() } label: {
+                            LabeledContent {
+                                if pilotLight.isActive { Text("On") }
+                            } label: {
+                                Label { Text("Pilot Light") } icon: {
+                                    SettingsSymbol(systemName: "flame.fill", color: .orange)
+                                }
+                            }
+                        }
+                    }
+                    .ovenlightRows()
                     Section {
                         NavigationLink("Advanced") { AdvancedSettingsView() }
                     }

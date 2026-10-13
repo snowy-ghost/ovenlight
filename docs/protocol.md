@@ -169,10 +169,12 @@ Light):
 
 `{"enabled": false}` unregisters it. Answers `{}`, 400 `bad_request` for a malformed body,
 token or key, and 405 `bad_request` for a method other than POST. Ovenlight sends it when
-it opens the app, when the device's token or key changes, and when the person turns the
-app's notifications on or off. The connector keeps one registration for each app and
-device, and forgets it once the device no longer reaches the app or Apple's push service
-no longer takes the token. How messages are sealed: [security.md](security.md#pilot-light).
+the app's computer answers and the registration has changed (a new token, key or switch)
+or is a week old, at once when the person turns the app's notifications on or off in its
+menu, and with `enabled: false` when they remove the app. The connector keeps one
+registration for each app and APNs token, and forgets it once the device no longer
+reaches the app or Apple's push service no longer takes the token. How messages are
+sealed: [security.md](security.md#pilot-light).
 
 ### `POST /__ovenlight/feedback`
 
@@ -340,6 +342,23 @@ when its host is a `ts.net` name:
   with Try Again.
 - The copy is part of the app's data on the iPhone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one.
+
+## Pilot Light, on the phone
+
+- **Asking:** at launch Ovenlight takes provisional authorization, which asks nothing, so
+  the first notifications arrive quietly in Notification Center, with Keep and Turn Off.
+  The owner is asked for full authorization after buying Pilot Light.
+- **The key:** made on first use and kept in the Keychain in a group the notification
+  extension shares, readable after the first unlock, on this device only.
+- **Opening:** the notification extension opens each message with that key and shows an
+  app's under the app's name, grouped by its host. A message it can't open keeps Apple's
+  generic text. One it has shown already, an app's older than a day, and a sleep alert
+  older than 30 minutes come quietly, with no sound or banner.
+- **A tap** opens the app at the message's `path`, once Ovenlight is unlocked. A path that
+  isn't on the app's own origin opens the app where it was.
+- **The purchase:** Ovenlight sends the transaction to each of the owner's computers
+  (`PUT /v1/pilot-light`) after a purchase, on StoreKit's updates, and each time it comes
+  to the front.
 
 ## When sharing ends, on the phone
 

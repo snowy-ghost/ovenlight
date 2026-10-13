@@ -1,0 +1,221 @@
+import CryptoKit
+import UserNotifications
+import XCTest
+@testable import Ovenlight
+
+/// The connector's sealed test messages (connector/testdata/push/vectors.json, which its
+/// own tests open too), so a change on either side that breaks the other fails here.
+struct PushVectors: Decodable {
+    var privateKey: String
+    var publicKey: String
+    var vectors: [Vector]
+
+    struct Vector: Decodable {
+        var plain: String
+        var sealed: String
+    }
+
+    static func load() throws -> PushVectors {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("connector/testdata/push/vectors.json")
+        return try JSONDecoder().decode(PushVectors.self, from: Data(contentsOf: file))
+    }
+
+    func key() throws -> Curve25519.KeyAgreement.PrivateKey {
+        try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: XCTUnwrap(Data(base64Encoded: privateKey)))
+    }
+}
+
+final class PushMessageTests: XCTestCase {
+    func testOpensWhatTheConnectorSealed() throws {
+        let vectors = try PushVectors.load()
+        let key = try vectors.key()
+        XCTAssertEqual(PushKeys.publicKey(of: key), vectors.publicKey)
+        for vector in vectors.vectors {
+            let opened = try PushSeal.open(vector.sealed, with: key)
+            XCTAssertEqual(opened, try JSONDecoder().decode(PushMessage.self, from: Data(vector.plain.utf8)))
+        }
+        let app = try PushSeal.open(vectors.vectors[0].sealed, with: key)
+        XCTAssertEqual(app.kind, "app")
+        XCTAssertEqual(app.host, "chores.tailabc123.ts.net")
+        XCTAssertEqual(app.title, "Bins tonight")
+        XCTAssertEqual(app.at, Date(timeIntervalSince1970: 1_760_300_000))
+        let down = try PushSeal.open(vectors.vectors[1].sealed, with: key)
+        XCTAssertEqual(down.computer, "Riley's MacBook Pro")
+        XCTAssertEqual(down.apps, ["Chores", "House Guide"])
+
+        // Another key opens nothing, and neither does a cut message.
+        XCTAssertThrowsError(try PushSeal.open(vectors.vectors[0].sealed, with: Curve25519.KeyAgreement.PrivateKey()))
+        XCTAssertThrowsError(try PushSeal.open(String(vectors.vectors[0].sealed.dropLast(8)), with: key))
+        XCTAssertThrowsError(try PushSeal.open("AAAA", with: key))
+    }
+
+    private func message(_ json: String) throws -> PushMessage {
+        try JSONDecoder().decode(PushMessage.self, from: Data(json.utf8))
+    }
+
+    func testAppMessagesShowUnderTheAppAndComeQuietlyWhenOld() throws {
+        let sealedAt = Date(timeIntervalSince1970: 1_760_300_000)
+        let app = try message(#"{"v": 1, "kind": "app", "host": "chores.example.ts.net", "app": "Chores", "title": "Bins", "body": "Tonight", "path": "/today", "id": "a", "at": 1760300000}"#)
+        let shown = try XCTUnwrap(PushPresentation.of(app, now: sealedAt.addingTimeInterval(60), seenBefore: false))
+        XCTAssertEqual(shown, PushPresentation(title: "Bins", subtitle: "Chores", body: "Tonight", thread: "chores.example.ts.net",
+                                               host: "chores.example.ts.net", path: "/today", quiet: false))
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(app, now: sealedAt.addingTimeInterval(60), seenBefore: true)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(app, now: sealedAt.addingTimeInterval(25 * 3600), seenBefore: false)).quiet)
+
+        XCTAssertNil(PushPresentation.of(try message(#"{"v": 2, "kind": "app", "host": "h", "title": "t", "id": "a", "at": 1}"#), now: .now, seenBefore: false),
+                     "a newer version keeps Apple's generic text")
+        XCTAssertNil(PushPresentation.of(try message(#"{"v": 1, "kind": "live", "id": "a", "at": 1}"#), now: .now, seenBefore: false))
+        XCTAssertNil(PushPresentation.of(try message(#"{"v": 1, "kind": "app", "host": "h", "title": "", "id": "a", "at": 1}"#), now: .now, seenBefore: false))
+    }
+
+    func testTheSleepAlertNamesTheComputerAndItsApps() throws {
+        let sealedAt = Date(timeIntervalSince1970: 1_760_300_000)
+        func alert(_ apps: [String]) throws -> PushPresentation {
+            let json = try String(decoding: JSONSerialization.data(withJSONObject: ["v": 1, "kind": "down", "computer": "Riley's Mac", "apps": apps,
+                                                                                     "id": "d", "at": 1_760_300_000]), as: UTF8.self)
+            return try XCTUnwrap(PushPresentation.of(try message(json), now: sealedAt.addingTimeInterval(11 * 60), seenBefore: false))
+        }
+        let one = try alert(["Chores"])
+        XCTAssertEqual(one.title, "Riley's Mac can't be reached")
+        XCTAssertEqual(one.body, "It may be asleep or offline. Chores isn't live until it's back.")
+        XCTAssertNil(one.host, "a tap opens Ovenlight, not an app")
+        XCTAssertFalse(one.quiet)
+        XCTAssertEqual(try alert(["Chores", "House Guide"]).body, "It may be asleep or offline. Chores and House Guide aren't live until it's back.")
+        XCTAssertEqual(try alert(["A", "B", "C", "D", "E"]).body, "It may be asleep or offline. A, B, C, and 2 more aren't live until it's back.")
+        XCTAssertEqual(try alert([]).body, "It may be asleep or offline. Your apps on it aren't live until it's back.")
+
+        let old = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(old, now: sealedAt.addingTimeInterval(31 * 60), seenBefore: false)).quiet,
+                      "an alert the relay sends again later interrupts nobody")
+    }
+
+    func testRenderingOpensReplacesAndRemembers() throws {
+        let vectors = try PushVectors.load()
+        let key = try vectors.key()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.rendering"))
+        defaults.removePersistentDomain(forName: "PushTests.rendering")
+        let seen = PushSeen(defaults: defaults)
+        let delivered = UNMutableNotificationContent()
+        delivered.title = "Ovenlight"
+        delivered.body = "New notification"
+        delivered.sound = .default
+        delivered.userInfo = ["s": vectors.vectors[0].sealed, "aps": ["mutable-content": 1]]
+        let now = Date(timeIntervalSince1970: 1_760_300_060)
+
+        let shown = PushRendering.content(for: delivered, key: key, seen: seen, now: now)
+        XCTAssertEqual(shown.title, "Bins tonight")
+        XCTAssertEqual(shown.subtitle, "Chores")
+        XCTAssertEqual(shown.body, "Green bin out by 8. Thanks!")
+        XCTAssertEqual(shown.threadIdentifier, "chores.tailabc123.ts.net")
+        XCTAssertEqual(shown.userInfo["host"] as? String, "chores.tailabc123.ts.net")
+        XCTAssertEqual(shown.userInfo["path"] as? String, "/today")
+        XCTAssertNil(shown.userInfo["s"], "the sealed form doesn't stay with the notification")
+        XCTAssertEqual(shown.interruptionLevel, .active)
+        XCTAssertNotNil(shown.sound)
+
+        let again = PushRendering.content(for: delivered, key: key, seen: seen, now: now.addingTimeInterval(5))
+        XCTAssertEqual(again.title, "Bins tonight")
+        XCTAssertEqual(again.interruptionLevel, .passive, "the same message again comes quietly")
+        XCTAssertNil(again.sound)
+
+        // Without the key, or with a message it can't open, Apple's generic text stays.
+        for (content, key) in [(delivered, nil), (with(delivered, sealed: "AAAA"), key)] as [(UNNotificationContent, Curve25519.KeyAgreement.PrivateKey?)] {
+            let kept = PushRendering.content(for: content, key: key, seen: seen, now: now)
+            XCTAssertEqual(kept.title, "Ovenlight")
+            XCTAssertEqual(kept.body, "New notification")
+        }
+    }
+
+    private func with(_ content: UNMutableNotificationContent, sealed: String) -> UNMutableNotificationContent {
+        let copy = content.mutableCopy() as! UNMutableNotificationContent
+        copy.userInfo = ["s": sealed]
+        return copy
+    }
+
+    func testSeenForgetsAfterADay() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.seen"))
+        defaults.removePersistentDomain(forName: "PushTests.seen")
+        let seen = PushSeen(defaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_760_300_000)
+        XCTAssertFalse(seen.note("a", now: now))
+        XCTAssertTrue(seen.note("a", now: now.addingTimeInterval(60)))
+        XCTAssertFalse(seen.note("b", now: now))
+        XCTAssertFalse(seen.note("a", now: now.addingTimeInterval(PushPresentation.appNews + 120)), "a day on, its ID is forgotten")
+    }
+}
+
+@MainActor
+final class PushRegistrationTests: XCTestCase {
+    func testTheBodyAndWhenItsDue() throws {
+        let body = PushRegistration.body(token: "ab12", key: "k", enabled: false)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(json["token"] as? String, "ab12")
+        XCTAssertEqual(json["key"] as? String, "k")
+        XCTAssertEqual(json["enabled"] as? Bool, false)
+        XCTAssertEqual(json["sandbox"] as? Bool, PushRegistration.sandbox)
+
+        let now = Date.now
+        XCTAssertTrue(PushRegistration.isDue(body, sent: nil, now: now))
+        XCTAssertFalse(PushRegistration.isDue(body, sent: .init(body: body, at: now.addingTimeInterval(-3600)), now: now))
+        XCTAssertTrue(PushRegistration.isDue(body, sent: .init(body: body, at: now.addingTimeInterval(-PushRegistration.renewEvery - 1)), now: now),
+                      "a week on, it's sent again")
+        XCTAssertTrue(PushRegistration.isDue(PushRegistration.body(token: "ab12", key: "k", enabled: true),
+                                             sent: .init(body: body, at: now), now: now), "a change is sent at once")
+    }
+
+    func testPostingReadsTheConnectorsAnswer() async throws {
+        let body = PushRegistration.body(token: "ab12", key: "k", enabled: true)
+        let notFound = try JSONSerialization.data(withJSONObject: ["error": "404 page not found", "code": "not_found"])
+        for (answer, want) in [((200, Data("{}".utf8)), PushRegistration.Outcome.registered),
+                               ((404, notFound), .unsupported), ((404, Data()), .refused(404)), ((400, Data()), .refused(400))] {
+            StubProtocol.answers = ["/__ovenlight/push": (answer.0, ["Content-Type": "application/json"], answer.1)]
+            let outcome = await PushRegistration.post(body, to: "chores.example.ts.net", session: StubProtocol.session())
+            XCTAssertEqual(outcome, want, "answered \(answer.0)")
+        }
+    }
+
+    func testTheKeyIsMadeOnceAndKept() throws {
+        PushKeys.delete()
+        defer { PushKeys.delete() }
+        XCTAssertNil(PushKeys.key(create: false), "the extension never makes one")
+        let made = try XCTUnwrap(PushKeys.key(create: true))
+        XCTAssertEqual(try XCTUnwrap(PushKeys.key(create: false)).rawRepresentation, made.rawRepresentation)
+        XCTAssertEqual(try XCTUnwrap(PushKeys.key(create: true)).rawRepresentation, made.rawRepresentation)
+        XCTAssertEqual(Data(base64Encoded: PushKeys.publicKey(of: made))?.count, 32)
+        XCTAssertNotNil(PushKeys.accessGroup, "the group the extension shares")
+    }
+
+    func testANotificationsPageStaysOnItsApp() throws {
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!)
+        XCTAssertEqual(Router.page("/today?x=1#y", of: app)?.absoluteString, "https://chores.example.ts.net/today?x=1#y")
+        XCTAssertEqual(Router.page("/", of: app)?.absoluteString, "https://chores.example.ts.net/")
+        for path in [nil, "", "today", "//evil.example/", "https://evil.example/", "/\\evil.example"] as [String?] {
+            XCTAssertNil(Router.page(path, of: app), path ?? "nil")
+        }
+    }
+}
+
+/// The StoreKit configuration Xcode buys from (the scheme's Run): the products the app
+/// asks for, at the prices and with the trial the money plan recommends.
+final class PilotLightProductsTests: XCTestCase {
+    func testTheStoreKitFileOffersWhatTheAppAsksFor() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("PilotLight.storekit")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let groups = try XCTUnwrap(json["subscriptionGroups"] as? [[String: Any]])
+        XCTAssertEqual(groups.count, 1, "monthly and yearly in one group, so one replaces the other")
+        let subscriptions = try XCTUnwrap(groups.first?["subscriptions"] as? [[String: Any]])
+        XCTAssertEqual(Set(subscriptions.compactMap { $0["productID"] as? String }), Set(PilotLightStore.productIDs))
+        let byID = Dictionary(uniqueKeysWithValues: subscriptions.map { ($0["productID"] as? String ?? "", $0) })
+        XCTAssertEqual(byID[PilotLightStore.productIDs[0]]?["displayPrice"] as? String, "2.99")
+        XCTAssertEqual(byID[PilotLightStore.productIDs[0]]?["recurringSubscriptionPeriod"] as? String, "P1M")
+        XCTAssertEqual(byID[PilotLightStore.productIDs[1]]?["displayPrice"] as? String, "24.99")
+        XCTAssertEqual(byID[PilotLightStore.productIDs[1]]?["recurringSubscriptionPeriod"] as? String, "P1Y")
+        for subscription in subscriptions {
+            XCTAssertEqual(subscription["familyShareable"] as? Bool, true)
+            let trial = try XCTUnwrap(subscription["introductoryOffer"] as? [String: Any])
+            XCTAssertEqual(trial["paymentMode"] as? String, "free")
+            XCTAssertEqual(trial["subscriptionPeriod"] as? String, "P1M")
+        }
+    }
+}

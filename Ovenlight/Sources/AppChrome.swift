@@ -22,6 +22,9 @@ struct AppChromeActions {
     var lock: () -> Void
     /// While a copy shows: what it is, and Try Again.
     var aboutCopy: () -> Void = {}
+    /// Apps served by an Ovenlight connector: whether this iPhone takes the app's
+    /// notifications (Pilot Light), and the switch.
+    var notifications: (isOn: Bool, set: (Bool) -> Void)? = nil
 }
 
 /// The open app's only native chrome: a small glass capsule at the top with the way home
@@ -118,6 +121,11 @@ struct AppChrome: View {
                             Label { Text(feedback); Text(why) } icon: { Image(systemName: "exclamationmark.bubble") }
                         }
                         .disabled(true)
+                    }
+                    if let notifications = actions.notifications {
+                        Toggle(isOn: Binding(get: { notifications.isOn }, set: notifications.set)) {
+                            Label("Notifications", systemImage: "bell")
+                        }
                     }
                     Button(action: actions.reportProblem) { Label(ConnectionCopy.reportProblem, systemImage: "flag") }
                     if let leave = actions.leave {
