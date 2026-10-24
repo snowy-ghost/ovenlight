@@ -83,8 +83,8 @@ func serveCopyApp(t *testing.T, d *daemon) (*appNode, *copyApp) {
 	return n, a
 }
 
-// get sends a GET to the node as who, as a phone would.
-func get(n *appNode, who Identity, path string) *httptest.ResponseRecorder {
+// getAs sends a GET to the node as who, as a phone would.
+func getAs(n *appNode, who Identity, path string) *httptest.ResponseRecorder {
 	whoIsAs(n, who)
 	rec := httptest.NewRecorder()
 	n.ServeHTTP(rec, httptest.NewRequest("GET", "https://coach.tail1.ts.net"+path, nil))
@@ -103,7 +103,7 @@ func manifestOf(t *testing.T, rec *httptest.ResponseRecorder) copies.Manifest {
 	return man
 }
 
-func entry(man copies.Manifest, path string) *copies.Entry {
+func entryAt(man copies.Manifest, path string) *copies.Entry {
 	for i := range man.Entries {
 		if man.Entries[i].Path == path {
 			return &man.Entries[i]
@@ -118,9 +118,9 @@ func TestCopyOfWhatTheOwnerOpened(t *testing.T) {
 	d, _ := testDaemon(t)
 	n, a := serveCopyApp(t, d)
 	for _, p := range []string{"/", "/app.js", "/api/recipes", "/api/me", "/missing"} {
-		get(n, ownerID, p)
+		getAs(n, ownerID, p)
 	}
-	man := manifestOf(t, get(n, ownerID, copyPath))
+	man := manifestOf(t, getAs(n, ownerID, copyPath))
 	var paths []string
 	for _, e := range man.Entries {
 		paths = append(paths, e.Path)
@@ -131,8 +131,8 @@ func TestCopyOfWhatTheOwnerOpened(t *testing.T) {
 	if !strings.Contains(string(man.Whoami), `"role":"owner"`) || !man.Made.Equal(wireT0.Truncate(time.Second)) {
 		t.Errorf("manifest = %+v", man)
 	}
-	recipes := entry(man, "/api/recipes")
-	rec := get(n, ownerID, copyBodyPrefix+recipes.Body)
+	recipes := entryAt(man, "/api/recipes")
+	rec := getAs(n, ownerID, copyBodyPrefix+recipes.Body)
 	if rec.Code != 200 || rec.Body.String() != `[{"name":"Soup","by":"alex@example.com"}]` ||
 		rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Content-Type") != "application/octet-stream" {
 		t.Errorf("body: %d %q %v", rec.Code, rec.Body, rec.Header())
@@ -177,28 +177,28 @@ func TestGuestCopies(t *testing.T) {
 	d, _ := testDaemon(t)
 	n, _ := serveCopyApp(t, d)
 	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
-	get(n, samDev, "/api/recipes")
-	if rec := get(n, samDev, copyPath); rec.Code != http.StatusNotFound || rec.Header().Get(errorHeader) != codeNotFound {
+	getAs(n, samDev, "/api/recipes")
+	if rec := getAs(n, samDev, copyPath); rec.Code != http.StatusNotFound || rec.Header().Get(errorHeader) != codeNotFound {
 		t.Fatalf("guest copy while only the owner keeps one: %d %s", rec.Code, rec.Body)
 	}
 
 	app := n.App()
 	app.KeepWarm = keepWarmEveryone
 	n.setApp(app)
-	get(n, samDev, "/api/recipes") // recorded only now
-	sam := manifestOf(t, get(n, samDev, copyPath))
-	if e := entry(sam, "/api/recipes"); e == nil {
+	getAs(n, samDev, "/api/recipes") // recorded only now
+	sam := manifestOf(t, getAs(n, samDev, copyPath))
+	if e := entryAt(sam, "/api/recipes"); e == nil {
 		t.Fatalf("sam's copy: %+v", sam)
-	} else if rec := get(n, samDev, copyBodyPrefix+e.Body); rec.Body.String() != `[{"name":"Soup","by":"guest:p-sam"}]` {
+	} else if rec := getAs(n, samDev, copyBodyPrefix+e.Body); rec.Body.String() != `[{"name":"Soup","by":"guest:p-sam"}]` {
 		t.Errorf("sam's recipes: %s", rec.Body)
 	}
-	get(n, ownerID, "/api/recipes")
-	alex := manifestOf(t, get(n, ownerID, copyPath))
-	if rec := get(n, samDev, copyBodyPrefix+entry(alex, "/api/recipes").Body); rec.Code != http.StatusNotFound {
+	getAs(n, ownerID, "/api/recipes")
+	alex := manifestOf(t, getAs(n, ownerID, copyPath))
+	if rec := getAs(n, samDev, copyBodyPrefix+entryAt(alex, "/api/recipes").Body); rec.Code != http.StatusNotFound {
 		t.Errorf("sam read alex's recipes: %d %s", rec.Code, rec.Body)
 	}
 	// Someone who isn't a guest of the app is refused before any of this.
-	if rec := get(n, kimDev, copyPath); rec.Code != http.StatusForbidden {
+	if rec := getAs(n, kimDev, copyPath); rec.Code != http.StatusForbidden {
 		t.Errorf("kim: %d", rec.Code)
 	}
 }
@@ -211,7 +211,7 @@ func TestCopyWhileTheAppIsDown(t *testing.T) {
 	app.Port = ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	n.setApp(app)
-	rec := get(n, ownerID, copyPath)
+	rec := getAs(n, ownerID, copyPath)
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get(errorHeader) != codeUnavailable {
 		t.Errorf("app down: %d %s", rec.Code, rec.Body)
 	}
@@ -233,8 +233,8 @@ func TestSweepCopies(t *testing.T) {
 	n.setApp(app)
 	d.cfg.Apps[0] = app
 	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
-	manifestOf(t, get(n, samDev, copyPath))
-	manifestOf(t, get(n, ownerID, copyPath))
+	manifestOf(t, getAs(n, samDev, copyPath))
+	manifestOf(t, getAs(n, ownerID, copyPath))
 	members := func() int {
 		n.copies.Flush() // a build saves its copy after it answers
 		files, _ := filepath.Glob(filepath.Join(copiesDir(d.stateDir, "coach"), "members", "*.json"))
@@ -247,7 +247,7 @@ func TestSweepCopies(t *testing.T) {
 	now := time.Now()
 	d.sh.st.Guests[0].RemovedAt = &now
 	d.sweepCopies()
-	if members() != 1 || get(n, ownerID, copyPath).Code != http.StatusOK {
+	if members() != 1 || getAs(n, ownerID, copyPath).Code != http.StatusOK {
 		t.Errorf("after removing sam: %d members", members())
 	}
 
@@ -304,21 +304,21 @@ func TestKeepWarmShareLine(t *testing.T) {
 func TestCheckNamesWhatCopiesLeaveOut(t *testing.T) {
 	d, _ := testDaemon(t)
 	n, a := serveCopyApp(t, d)
-	get(n, ownerID, "/api/me")
-	get(n, ownerID, "/api/recipes")
-	get(n, ownerID, "/feed") // a stream, which no copy keeps anyway
+	getAs(n, ownerID, "/api/me")
+	getAs(n, ownerID, "/api/recipes")
+	getAs(n, ownerID, "/feed") // a stream, which no copy keeps anyway
 	reply := &controlReply{Apps: []NodeStatus{n.status()}}
 	c := findCheck(t, nodeChecks(n.App(), reply, &paths{}), "keep-warm-data")
 	if c.Status != statusWarn || c.Message != "Interview Coach answered /api/me with Cache-Control: no-store, so its copies show those pages without it" {
 		t.Errorf("check = %+v", c)
 	}
 	// Whoever sends a request chooses its path: it can't start a line, or run on.
-	get(n, ownerID, "/wiki/x%0AFAIL%1B%5B2K"+strings.Repeat("a", 1000))
+	getAs(n, ownerID, "/wiki/x%0AFAIL%1B%5B2K"+strings.Repeat("a", 1000))
 	if st := n.status(); len(st.NoStore) != 2 || strings.ContainsAny(st.NoStore[0], "\n\x1b") || len(st.NoStore[0]) > maxLogPath+len("...") {
 		t.Errorf("noStore = %q", st.NoStore)
 	}
 	a.meNoCache.Store(true)
-	get(n, ownerID, "/api/me")
+	getAs(n, ownerID, "/api/me")
 	if st := n.status(); len(st.NoStore) != 1 || !strings.HasPrefix(st.NoStore[0], "/wiki/") {
 		t.Errorf("once answered with no-cache: noStore = %q", st.NoStore)
 	}
@@ -404,6 +404,6 @@ func TestPublishKeepWarm(t *testing.T) {
 // copyAnswer is the manifest the wire file pins: the owner's copy of a page and a script.
 func copyAnswer(t *testing.T, d *daemon) *httptest.ResponseRecorder {
 	n, _ := serveCopyApp(t, d)
-	get(n, wireOwner, "/app.js")
-	return get(n, wireOwner, copyPath)
+	getAs(n, wireOwner, "/app.js")
+	return getAs(n, wireOwner, copyPath)
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,11 +59,11 @@ func cmdAuthSet(args []string) error {
 		return errors.New("--api-url is for development against a local API server; set OVENLIGHT_DEV=1 to use it")
 	}
 
-	kind := "API access token"
+	kind, from := "API access token", " (create one at https://console.tailscale.com/admin/settings/keys)"
 	if *clientID != "" {
-		kind = "OAuth client secret"
+		kind, from = "OAuth client secret", ""
 	}
-	secret, err := readSecret(os.Stdin, "Paste the "+kind+" (it won't be shown): ")
+	secret, err := readSecret(os.Stdin, "Paste the "+kind+from+", which won't be shown: ")
 	if err != nil {
 		return err
 	}
@@ -74,7 +75,7 @@ func cmdAuthSet(args []string) error {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "Checking the credential with the Tailscale API...")
-	if err := verifyCredentials(creds); err != nil {
+	if err := verifyCredentials(creds, p.state); err != nil {
 		return fmt.Errorf("not saved: %w", err)
 	}
 	path := credentialsPath(p.config)
@@ -130,32 +131,42 @@ func checkSecretShape(c tsapi.Credentials) error {
 	return nil
 }
 
-// verifyCredentials makes the read-only calls setup-sharing depends on, and says so.
-func verifyCredentials(c tsapi.Credentials) error {
+// verifyCredentials makes the read-only calls setup-sharing depends on, and says so. Its
+// tailnet must hold one of the running connector's app nodes the guest sync goes by (see
+// anchorNodes), once any knows its ID.
+func verifyCredentials(c tsapi.Credentials, stateDir string) error {
 	devices, err := credentialAccess(c)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "ok: it can list your %d devices and read the policy file.\n", devices)
+	if reply, err := callDaemon(stateDir, "status", 10*time.Second); err == nil {
+		anchors, what := anchorNodes(reply.Apps)
+		if len(anchors) > 0 && !slices.ContainsFunc(devices, func(d tsapi.Device) bool {
+			return slices.ContainsFunc(anchors, func(st NodeStatus) bool { return st.DeviceID == d.NodeID })
+		}) {
+			return fmt.Errorf("the credential's tailnet has none of this computer's %s, so it's for another tailnet; make one in the tailnet this computer's %s are in", what, what)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "ok: it can list your %d devices and read the policy file.\n", len(devices))
 	return nil
 }
 
-// credentialAccess makes those calls quietly and returns how many devices it listed.
-func credentialAccess(c tsapi.Credentials) (int, error) {
+// credentialAccess makes those calls quietly and returns the devices it listed.
+func credentialAccess(c tsapi.Credentials) ([]tsapi.Device, error) {
 	client, err := tsapi.New(c, nil)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	devices, err := client.Devices(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("listing devices failed: %w", err)
+		return nil, fmt.Errorf("listing devices failed: %w", err)
 	}
 	if _, err := client.GetPolicy(ctx); err != nil {
-		return 0, fmt.Errorf("reading the policy file failed (an OAuth client needs the policy_file scope): %w", err)
+		return nil, fmt.Errorf("reading the policy file failed (an OAuth client needs the policy_file scope): %w", err)
 	}
-	return len(devices), nil
+	return devices, nil
 }
 
 func cmdAuthStatus(args []string) error {
@@ -182,7 +193,7 @@ func cmdAuthStatus(args []string) error {
 	}
 	fmt.Printf("Tailscale API credential: %s, fingerprint %s (tailnet %s, %s)\n", kind, creds.Fingerprint(), tailnet, base)
 	if *check {
-		return verifyCredentials(creds)
+		return verifyCredentials(creds, p.state)
 	}
 	return nil
 }

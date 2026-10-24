@@ -31,9 +31,10 @@ own).
 ### Read each request body
 
 Read each request's body in full before answering, or close the connection. The
-connector forwards a body as the caller sent it and reuses its connections to the app, so
-a server that leaves a body unread can take it for a request of its own, with any
-identity headers the caller wrote into it.
+connector forwards a body as the caller sent it, and sends `Connection: close` with it so
+the app closes that connection once it answers. A server that ignores that header and
+leaves a body unread can still take it for a request of its own, with any identity
+headers the caller wrote into it.
 
 ### Answer GET / with a page or a redirect
 
@@ -115,7 +116,7 @@ app's home page (`/`) and its web manifest:
 
 - **Name and slug** come from `ovenlight publish`.
 - **Icon**: the raster icon in the manifest's `icons` closest to 512 px (of two equally
-  close, the larger), skipping SVG, which iOS can't use. Without one, the page's
+  close, the larger), skipping SVG, which Ovenlight can't use. Without one, the page's
   `<link rel="apple-touch-icon">`.
 - **Theme color**: the manifest's `theme_color`, else the page's first
   `<meta name="theme-color">`.
@@ -144,32 +145,71 @@ None of this is required: an app without it is still listed, by name.
   `<a download>` link works in the app's own frames too, but not in a frame from another
   host. In a frame, an attachment or a type WebKit can't show loads as WebKit would, never
   raising the share sheet. Downloads come only from the app's own host, and are refused
-  while Ovenlight is locked.
+  while Ovenlight is locked. Past three share sheets in a row, Ovenlight asks before the
+  next, and the person can stop the page's dialogs, which refuses its downloads too until
+  the app is reloaded or opened again.
 - **No service workers.** WebKit runs service workers in an app like Ovenlight only on
   domains it lists when it's built, and an owner's tailnet can't be known in advance.
   While the app's computer can't be reached, Ovenlight shows its Keep Warm copy instead,
   if it has one ([Keep Warm copies](#keep-warm-copies)).
 - **Microphone**: the owner's own apps (discovered, or on one of the owner's machines),
   on their own origin, get it without a second prompt (iOS still asks once). The
-  camera, shared apps and any other app get WebKit's prompt. While
+  camera, shared apps and any other app get Ovenlight's own question. Past three
+  questions and dialogs in a row, the person can stop the page's dialogs, which refuses
+  its camera and microphone too until the app is reloaded or opened again. While
   Ovenlight is locked, no page gets either, and locking stops any stream already
   running.
 - **Other websites**: a main-frame navigation to any other host opens in a Safari sheet,
   not in the app's view. `window.open` and `target=_blank` to the app's own host load in
   the same view; no second window opens. So sign-in flows that redirect through another
-  site, or rely on a popup and `window.opener`, don't return to the app.
+  site, or rely on a popup and `window.opener`, don't return to the app. Past three Safari
+  sheets in a row, Ovenlight asks before the next, and the person can stop the page's
+  dialogs, which stops these too until the app is reloaded or opened again.
+- **Navigations**: a page's own (reloads, redirects, links it clicks itself) are capped at
+  200 in 10 seconds, and refused past that until the 10 seconds are up, so a redirect loop
+  stops instead of freezing the app. Back and the app menu's Reload always go.
 - **Other apps**: a page can't open `ovenlight://` links directly. Other apps open only
   from a link activated in the page's main frame, and Ovenlight first asks "Open in
   another app?" naming the link, except for `tel:`, `facetime:` and `facetime-audio:`,
   where iOS asks.
 
+## In the Android app
+
+- Each app runs full screen in its own WebView with its own profile: cookies, storage and
+  cache apart from every other app's.
+- **User agent**: WebView's own in Chrome's reduced form (`Linux; Android 10; K; wv`, so
+  no phone model or real Android version, and Chrome's major version only), ending in
+  `Ovenlight/<version>` (for example
+  `... Chrome/145.0.0.0 Mobile Safari/537.36 Ovenlight/1.0.0`). Downloads, which Ovenlight
+  fetches itself, carry it too, but its reachability checks and icon fetches don't. WebView
+  also sends `X-Requested-With: com.snowyghost.ovenlight` with the page's requests.
+- **Downloads**: the same links and answers as on iPhone open Ovenlight's Save, Share and
+  Open sheet, and so does a PDF, which WebView can't show. Ovenlight fetches a file from
+  the app's address again, through its own connection, as a GET with the page's cookies,
+  and follows no redirect, so a file that a form's POST answers doesn't arrive. A `blob:`
+  or `data:` download needs an `<a download>` click in a frame of the app's own origin, up
+  to 32 MB for a blob and 2 MB for a data URL. Downloads come only from the app's own
+  host, and are refused while Ovenlight is locked.
+- **No service workers or offline copies.** WebView would run them, so Ovenlight's page
+  script hides `navigator.serviceWorker`, as on iPhone.
+- **Microphone and camera**: the same rules as on iPhone, with Android's permission asked
+  once. An Allow lasts for the page it was given to.
+- **Other websites**: as on iPhone, except they open in a Custom Tab of the phone's
+  browser. A form's POST to another site is already sent by the time Ovenlight sees it:
+  the view goes back, and the address opens in the browser.
+- **Navigations**: capped as on iPhone.
+- **Other apps**: as on iPhone, with `tel:` the only scheme that opens without the
+  question, since the dialer waits for the person to call. `intent:` links are stripped of
+  their component, selector, flags and any extra that names an address, and never reach
+  Ovenlight itself. `android-app:`, `file:` and `content:` links are refused.
+
 ## Keep Warm copies
 
-While an app's computer can't be reached, Ovenlight opens a read-only copy of the app at
-its own address, so the page finds the storage it left on the iPhone. The connector makes
-each person's copy by sending the GET requests their devices made through it again, as
-that person, so each copy is that person's own view. The owner gets one, and guests get
-theirs once the owner allows it ([connector.md](connector.md#keep-warm)).
+While an app's computer can't be reached, Ovenlight on iPhone opens a read-only copy of
+the app at its own address, so the page finds the storage it left on the iPhone. The
+connector makes each person's copy by sending the GET requests their devices made through
+it again, as that person, so each copy is that person's own view. The owner gets one, and
+guests get theirs once the owner allows it ([connector.md](connector.md#keep-warm)).
 
 What a copy keeps:
 

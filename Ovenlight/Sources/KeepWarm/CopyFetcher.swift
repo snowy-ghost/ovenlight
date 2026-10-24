@@ -19,7 +19,7 @@ enum CopyFetcher {
     static func refresh(host: String, start: String, storeID: UUID, session: URLSession, store: CopyStore = .shared,
                         now: Date = .now) async -> Outcome {
         guard let url = URL(string: "https://\(host)/__ovenlight/copy"),
-              let (data, response) = try? await session.data(from: url),
+              let (data, response) = try? await session.cappedData(from: url),
               let http = response as? HTTPURLResponse, !Task.isCancelled else { return .failed }
         // Only the connector's own 404 says there's no copy: an answer without its code
         // never deletes anything (protocol.md, Compatibility).
@@ -28,11 +28,13 @@ enum CopyFetcher {
             return .removed
         }
         guard http.statusCode == 200, let manifest = CopyManifest.decode(data), manifest.entry(for: start) != nil else { return .failed }
-        var missing = Set(manifest.entries.map(\.body)).filter { !store.hasBody($0, in: storeID) }.makeIterator()
+        // Each body once, read up to the size its manifest gives it.
+        let sizes = Dictionary(manifest.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
+        var missing = sizes.filter { !store.hasBody($0.key, in: storeID) }.makeIterator()
         let complete = await withTaskGroup(of: Bool.self) { group in
             func next() -> Bool {
-                guard let hash = missing.next() else { return false }
-                group.addTask { await fetchBody(hash, host: host, storeID: storeID, session: session, store: store) }
+                guard let (hash, size) = missing.next() else { return false }
+                group.addTask { await fetchBody(hash, size: size, host: host, storeID: storeID, session: session, store: store) }
                 return true
             }
             for _ in 0..<parallel where !next() { break }
@@ -48,9 +50,10 @@ enum CopyFetcher {
         return .updated
     }
 
-    private static func fetchBody(_ hash: String, host: String, storeID: UUID, session: URLSession, store: CopyStore) async -> Bool {
+    private static func fetchBody(_ hash: String, size: Int, host: String, storeID: UUID, session: URLSession,
+                                  store: CopyStore) async -> Bool {
         guard let url = URL(string: "https://\(host)/__ovenlight/copy/\(hash)"),
-              let (data, response) = try? await session.data(from: url),
+              let (data, response) = try? await session.cappedData(from: url, limit: size),
               (response as? HTTPURLResponse)?.statusCode == 200, !Task.isCancelled else { return false }
         return (try? store.writeBody(data, hash: hash, in: storeID)) != nil
     }

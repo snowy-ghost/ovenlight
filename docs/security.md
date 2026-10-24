@@ -22,6 +22,9 @@ Ovenlight is built so that:
   `Host`, sends no CORS headers, and gives a request without identity headers the owner's
   rights only from its own pages
   ([app-contract.md](app-contract.md#guard-requests-that-come-straight-to-the-port)).
+- **Only a signed release updates the connector.** It installs only a release that an
+  index signed with one of its built-in release keys names and checksums, so the download
+  server can hold updates back but can't choose what runs ([Updates](#updates)).
 
 Out of scope: anything running as you on the computer, a coding agent with a shell included,
 can do what you can. A tailnet admin can change the policy, and an app that listens on a
@@ -66,11 +69,13 @@ plan would now be different.
 
 Only one connector per tailnet can share apps. Each keeps its own guest records, while
 tags and a guest's phone reach across the tailnet, so two would mix up each other's
-guests. `publish --shareable` refuses while a device in the tailnet carries the app tag
-of an app this connector doesn't publish. The refusal names the device and says what to
-do: delete it in the admin console (Machines) if it's left from an app you unpublished,
-or make apps shareable on the connector it belongs to. The list of unclaimed phones
-shows only guest devices of this connector's apps.
+guests. `publish --shareable` refuses while a device in the tailnet carries an app tag
+and isn't one of this connector's own app nodes, which it knows by the node ID in its
+saved state. That includes another computer's node for an app with the same slug, and a
+node this computer left behind when its saved state was lost. The refusal names the
+device and says what to do: delete it in the admin console (Machines) if nothing runs it
+any more, or make apps shareable on the connector it belongs to. The list of unclaimed
+phones shows only guest devices of this connector's apps.
 
 ### What it adds
 
@@ -176,8 +181,10 @@ client that also has `feature_settings:read`, which Ovenlight no longer uses, wo
 same. An OAuth client can only apply the tags it was given, and every shareable app adds
 two, so a token is simpler.
 
-The credential is checked against the API, then stored in `credentials.json` beside the
-app list, readable only by you ([On the computer](#on-the-computer)); the connector
+The credential is checked against the API, and refused if its tailnet has none of the
+running connector's shareable apps (with none shareable, none of its apps), then stored
+in `credentials.json` beside the app list,
+readable only by you ([On the computer](#on-the-computer)); the connector
 refuses to use one anyone else can read. `auth status` shows its type (with the
 client ID for an OAuth client), a fingerprint, the tailnet and the API URL, never the
 secret; `auth status --check` also tries it against the API. `auth remove` deletes it.
@@ -192,17 +199,33 @@ a node's key expires within 30 days.
 
 ## Invites
 
-- `share` mints a single-use key tagged `tag:ovenlight-guest-<slug>` that expires in 24
-  hours, or 90 days for an App Review invite (`share --review`, terminal only;
-  [development.md](development.md#app-review-invites)). The key is preauthorized, whatever
-  the tailnet's device approval setting, so a guest's phone never waits for you.
+- `share` mints a single-use key tagged `tag:ovenlight-guest-<slug>` that expires in 7
+  days. The key is preauthorized, whatever the tailnet's device approval setting, so a
+  guest's phone never waits for you.
+- A review invite, for an app store's review (`share --review`, terminal only;
+  [development.md](development.md#app-review-invites)), has a reusable key instead, valid
+  for 90 days, and up to 10 devices can claim it. Its key is deleted once the tenth has,
+  so a leaked review link admits up to 10 devices to that app until it expires or you
+  cancel it. While the key works, any number of devices can join your tailnet with it,
+  but the connector refuses one that hasn't claimed, and `guests` lists it for you to
+  remove. Removing one of its devices doesn't keep that phone out while places remain:
+  it can join again and claim. To end it, revoke the person or the invite's ID.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
 - A device belongs to one person. A device already admitted to any of your apps can only
-  claim that person's invites; any other invite stays unused.
+  claim that person's invites; any other invite stays unused. The exception is an invite
+  for someone who has never had a device, opened on a phone that holds another of your
+  apps: the invite becomes the phone's person's, and the phone gets the app. Ovenlight
+  claims it through the other app's node when the phone can't reach this one yet. That
+  covers inviting someone you already share with under a new name, and two people
+  sharing one phone. Only that invite moves, and each key still opens only its own app,
+  so holding one invite never grants another's app. A phone that already has the app
+  gains nothing, so the invite stays open for whoever else it was meant for. Review
+  invites never move.
 - Making an invite with `share` takes a terminal. The MCP server can't share at all.
-- `share --cancel <id>` withdraws an unused invite and deletes its key. If the delete
+- `share --cancel <id>` withdraws an unused invite, or a review invite with places left
+  (devices that joined with it keep the app), and deletes its key. If the delete
   fails (an expired API token, say), the connector refuses the invite at once, retries
   the delete on each sync, and `--cancel` says the key still works until then.
 - When the person already has a phone in your tailnet for another of your apps
@@ -213,10 +236,11 @@ a node's key expires within 30 days.
 
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
-stamp. What protects you is the invite: it works once, for 24 hours, and only for one app,
-since the policy lets its guest tag reach that app alone. You can remove anyone at any
-time. If a stranger uses a forwarded link first, the invite doesn't work for the guest you
-invited, and your guest list shows who joined with it, so you can remove them.
+stamp. What protects you is the invite: it works once, for 7 days (a review invite, on
+up to 10 devices for 90 days), and only for one app, since the policy lets its guest tag
+reach that app alone. You can remove anyone at any time. If a stranger uses a forwarded
+link first, a single-use invite doesn't work for the guest you invited, and your guest
+list shows who has it, so you can remove them.
 
 ## Revocation
 
@@ -258,6 +282,9 @@ A guest who leaves in Ovenlight stays in your guest list until you remove them
   identity and forwarding headers itself.
 - **Upgrades.** Only WebSocket upgrades pass; any other gets 400, since a protocol such as
   h2c would carry requests past these checks.
+- **Bodies.** A request with a body goes to the app with `Connection: close`, so an app
+  that answers without reading it can't take it for a request of its own, as long as the
+  app honors that header ([app-contract.md](app-contract.md#read-each-request-body)).
 - `/__ovenlight/` never reaches the app.
 - **Admin API.** Owner only, and requests that change something need
   `X-Ovenlight-Request: 1` ([protocol.md](protocol.md#port-8443-the-admin-api)).
@@ -355,8 +382,21 @@ the control socket. Only you can read them:
 On Windows the connector runs as a scheduled task, as you, with logon type S4U: it runs
 with nobody signed in, Windows stores no password for it, and it gets no network
 credentials of yours (it needs none). Registering such a task takes an administrator,
-so `install.ps1` must run elevated; the task's run level is Limited, so the connector
-itself runs without administrator rights.
+so `install.ps1` must run elevated.
+
+An S4U task gets the account's full administrator rights whatever its run level says, so
+the connector has them. Your apps don't. The connector starts them with a standard token,
+as a PowerShell window not run as administrator has: the administrator groups in it can
+only deny access, and it has medium integrity and no administrator privileges. If Windows
+won't make that token, the connector starts no app. This keeps an app from using
+administrator rights by mistake, not one written to take them: anything running as you
+can replace the connector's binary in `%LOCALAPPDATA%` without administrator rights, and
+the task's next start runs the replacement with them.
+
+On a work or school account (Microsoft Entra ID) or a domain account, the task runs in
+your session from sign-in instead, so the connector runs only while you're signed in. It
+has the same rights there, and your sign-in's network credentials, which your apps can
+use too.
 
 ## Logging
 
@@ -366,6 +406,10 @@ itself runs without administrator rights.
   Linux. The [table](connector.md#what-it-installs) in connector.md has where the log is.
 - It keeps each request's path, cut at 200 bytes, and never its query, which can carry
   OAuth codes and tokens.
+- With the guest records, it keeps the day each guest's device last opened each app: a
+  request from the app's own pages in Ovenlight, on screen or kept open in the background,
+  which send Fetch Metadata headers. Ovenlight's own checks and icon fetches send none and
+  don't count. `ovenlight guests` and People & Sharing in Ovenlight show it to you.
 - Each node's backend log is `nodes/<slug>/backend.log` in the state directory. At 10 MB
   it moves to `backend.log.1`, replacing the one before.
 - An app the connector runs (`publish --run`) writes its output to `<slug>.log`, readable
@@ -394,18 +438,15 @@ itself runs without administrator rights.
 
 ## What goes to Tailscale
 
-- **The connector** keeps tsnet's defaults. Its nodes send backend logs to Tailscale's log
+- **The connector's nodes** name the app as `ovenlight` in the device information they
+  send, and otherwise keep tsnet's defaults. They send backend logs to Tailscale's log
   service, as the Tailscale app does. tsnet may open a NAT-PMP or UPnP port mapping on
   your router for direct connections, and its peer and UDP listeners bind to all
   interfaces.
-- **The iPhone app** doesn't upload logs: its embedded Tailscale library is built with
-  log upload turned off, for the owner's node and every guest's
-  ([development.md](development.md#tailscalekit)).
-- `ovenlight doctor`, in a release build (not a pre-release), reads
-  `https://downloads.ovenlight.app/connector/latest.json` to say when a newer connector is
-  out and to fail when this one has a security problem a newer one fixes. It is a plain
-  GET with no cookies, query or identifiers; nothing else in the connector contacts
-  ovenlight.app or its subdomains.
+- **Ovenlight on the phone** doesn't upload logs: its embedded Tailscale library is built
+  with log upload turned off, for the owner's node and every guest's, on iPhone
+  ([development.md](development.md#tailscalekit)) and on Android
+  ([development.md](development.md#the-android-tailscale-library)).
 - `ovenlight run` clears the environment variables that would set tsnet's login, control
   server or log target, unless `OVENLIGHT_DEV=1`. The apps it runs never get them from
   your login shell.
@@ -413,6 +454,148 @@ itself runs without administrator rights.
   public Certificate Transparency logs, so anyone can look up its
   `<slug>.<tailnet>.ts.net` name. Every invite link carries that name too. Choose app
   names and slugs you don't mind people seeing.
+
+## Updates
+
+The installed connector updates itself ([connector.md](connector.md#update) has when, and
+how to turn it off). Only a release build started by its service (`run --service`), from
+the connector's bin folder, does. A build from source, a pre-release and an `ovenlight run`
+in a terminal never update themselves.
+
+### What it trusts
+
+One thing: a signature by one of the release keys built into the binary
+(`connector/release_keys`). Not TLS, and not the download server. Whoever took over
+downloads.ovenlight.app could hold updates and pulls back, but could install only a release
+we signed as the latest, and couldn't skip the two-day wait or bring a
+pulled release back to a computer that saw the pull. An index doesn't expire, so while
+the server holds one back, `status` and `doctor` still show recent checks. The
+[verified steps](connector.md#check-a-download-first) for installing by hand check the
+same signed index, so they too take only a release once signed as the latest, though
+not that it still is: an older index, with its release, passes them too. So `status`
+shows the serial of the index your connector holds, `doctor` names it when it sends you to
+them, and the steps take no index with a lower one. They trust this
+repository's `allowed_signers`, so a change pushed to master changes what they accept:
+the connector itself trusts only the keys built into it.
+
+Once a day the connector fetches the signed index,
+`https://downloads.ovenlight.app/connector/latest.json`, and its signature,
+`latest.json.sig`. The index names the latest release, the oldest without a known
+security problem (`secure`), the oldest that may update by binary alone
+(`reinstallBelow`), when it was signed (`serial`), and the SHA-256 of each of the latest
+release's archives. The connector accepts it only when it is signed in the namespace
+`ovenlight-latest` by a built-in key, and it is either the index the connector already
+holds or one with a higher serial that lowers neither `secure` nor `reinstallBelow`.
+[allowed_signers](allowed_signers) has the command to check it yourself.
+
+It installs only the release the index names, never an older one. That release is due two
+days after this computer first saw it named (or after the index was signed, if later), or
+at once when the running release is below `secure`. Below `reinstallBelow` it installs
+nothing, and `ovenlight status` and `ovenlight doctor` say to install that release with
+its install script, since an update replaces only the binary: never the install scripts,
+the service, the config or the state.
+
+### How it installs
+
+1. Right after a check that works, it downloads this system's archive from
+   `connector/<version>/`, within 30 minutes and 128 MB, and opens it only once its
+   SHA-256 matches the index.
+2. It takes out one file, `ovenlight-connector-<version>/ovenlight` (`ovenlight.exe` on
+   Windows), by its exact name, and nothing else.
+3. When the update's moment comes, it fetches the index again, and goes on only if it still
+   names that release. So a computer that gets the pull at any point in the two days
+   doesn't install the pulled release.
+4. It runs the new binary's `version` and requires the version the index names.
+5. It records a trial, keeps the running binary as `ovenlight.prev` (`ovenlight.prev.exe`
+   on Windows), puts the new one in its place and exits. The service starts the new one.
+6. The new release has 10 minutes of time awake to serve every app that was serving before,
+   with its node logged in, to verify the signed index that brought it with its own
+   built-in keys, and to have its own updater running. If it crashes, or misses any of
+   these in that time, the previous binary goes back and the update is tried again at the
+   start of the next night, busy or not. One that hangs so that its trial can't end goes
+   back after 15 minutes awake. A restart starts the 10 minutes again, though on Windows
+   some stops count as a crash ([connector.md](connector.md#update)).
+
+A failure before the swap leaves the running connector as it was. `ovenlight status`
+shows a failed update of the release it installs next, and `doctor` warns once one
+release has failed three times in a row.
+
+`ovenlight update now --index <file>` installs the release a canary index names, at once.
+That is how we try a release on our own computer before publishing it
+([development.md](development.md#releases)). A canary index is signed in its own
+namespace, `ovenlight-canary`, by a built-in key, and can't lower `secure` or
+`reinstallBelow` either. The connector never accepts one from `latest.json`, takes one only
+over its control socket, and applies it once without keeping it as the index it holds.
+
+### The release keys
+
+Two keys sign releases: one in a Mac's Secure Enclave, which signs only with Touch ID, and
+a backup printed on paper, kept in two places and off every computer until it signs the
+release that replaces it. Their public halves are built into the connector and listed in
+[allowed_signers](allowed_signers), and the connector trusts no other key: not our Apple
+Developer ID, and nothing fetched at update time.
+
+A release is built on one Mac from a commit on this repository's master branch, and signed
+on another. Touch ID approves a signature but doesn't show what is signed, so the signing
+script prints the commit, the index and the checksums first. It signs only a commit whose
+`connector/release_keys` lists exactly the keys that Mac keeps plus the key signing it, so
+the keys a release trusts never come from the commit alone. It keeps its own record of
+what it signed and which index went live, and checks the live index against it before
+every signature, so the files it shares with the Mac that builds can't change what it
+signs. Even so, a signature vouches for what is on master and for the Mac that built it,
+and no more. Whoever can sign a release, or get code onto master and through that Mac, can
+run code on your computer within a day (an index that raises `secure` skips the two-day
+wait), as you, beside your Tailscale API credential, and on Windows with administrator
+rights. `ovenlight update off` opts out.
+
+When one key is lost, the next release, signed with the other, replaces it. The signing
+script then waits six weeks, and two weeks after the last change to the index, before
+signing with only the new key. A computer that stays off, or has updates off, for four
+weeks after that release comes out can't verify the releases signed with only the new key:
+its checks fail, `doctor` warns after seven days, and it needs one install by hand. If both
+keys were lost, every computer would be in that position once we publish a release signed
+with a new key.
+
+### The files it keeps
+
+In the state directory (connector.md's [table](connector.md#what-it-installs) has it for
+each system):
+
+- `update.json`: the index accepted last, the minute of the daily check, when this
+  computer first saw its latest release named, the last check, the last update and the
+  last failure. One that can't be read is set aside as `update.json.bad`, and the updater
+  starts afresh.
+- `updates-off`: there while updates are off.
+- `update-trial.json`: an update's trial, while the new release proves itself.
+
+In its `bin` folder, beside the connector's binary:
+
+- `ovenlight.download`: an archive while it downloads, deleted once the binary is out.
+- `ovenlight.next` (`ovenlight.next.exe` on Windows): the new binary, waiting for its
+  moment.
+- `ovenlight.prev` (`ovenlight.prev.exe`): the binary before the last update, for a
+  rollback.
+- On Windows, `ovenlight.old-<number>.exe`: older binaries moved aside, deleted at the
+  next update or install.
+
+Only you can read them, as with the rest of the state directory. The install scripts
+remove a trial and `ovenlight.prev` before they install, so the connector they install is
+never rolled back. The uninstall scripts remove all but `update.json`, `update.json.bad`
+and `updates-off`, which `--purge` deletes too.
+
+### What it sends
+
+Only the installed service of a release checks: a build from source never contacts
+downloads.ovenlight.app. The daily check is two GETs with no cookies, query or
+identifiers. It comes at the same minute each day, picked at random when the updater first
+runs. A failed check is tried again within the hour, and a new release, or one a failed update
+went back to, checks as soon as it starts. The check runs with updates off too, so the connector still knows when its release
+has a security problem. An update fetches the archive, whose name and folder show this
+computer's system (on Linux and Windows, its processor type too) and the version it
+installs. It fetches the index again just before the download, unless it has just checked,
+and once more just before it installs. Like any request, each
+shows downloads.ovenlight.app the computer's IP address. Nothing else in the connector
+contacts ovenlight.app or its subdomains, and `ovenlight doctor` fetches nothing.
 
 ## The MCP server
 
@@ -459,39 +642,71 @@ them for the app's icon and color. The agent chooses none of them. What guests w
 feedback, the output of the apps the connector runs, and the paths Keep Warm saw answered
 with `no-store` reach the agent fenced as untrusted data: that output holds what requests
 sent the app, which a guest, or any website open in this computer's browser, can choose,
-and a guest chooses the paths they open.
+and a guest chooses the paths they open. A screenshot can't be fenced, so the agent is
+told that it is an image its sender chose, and any text in it is data.
 
-## On the iPhone
+## On the phone
 
-- Face ID (or the passcode) locks the whole app once it keeps anything: an app, an
+- The whole app locks behind the phone's own unlock (Face ID or the passcode on iPhone, a
+  fingerprint, face or the screen lock on Android) once it keeps anything: an app, an
   invite or a node. It locks again after a set time in the background (a minute by
-  default), and is asked again before creating an invite and removing a guest. On an iPhone with no passcode there is nothing to ask for: Ovenlight
-  stays open, says so in Settings, and those confirmations pass.
-- Add App takes only an address on the owner's own tailnet, and none before the owner
-  has signed in, so a new app comes from the owner's own computers or from an invite.
-  An app of your own goes through the owner's node only when its host is on the owner's
-  own tailnet (its MagicDNS suffix, remembered from the node's status); any other
-  address, which only an app saved before that rule can have, loads directly, outside
-  the tailnet. The owner's node only ever carries names
-  on that known tailnet. Until the tailnet is known, a `*.ts.net` app is routed to the
-  owner's node and waits behind Sign In, loading nothing, rather than looking the name up
-  in public DNS; after sign-in, a name outside the owner's tailnet loads directly. The
-  route is checked before every probe and load, and a view whose route changed is made
-  again through the right node. The remembered tailnet survives Sign Out and is forgotten
-  by Stop Using My Own Computers. A change of it closes every view whose route it
-  changed, and Sign Out and Stop Using My Own Computers close every view that went
-  through the owner's node, kept in the background or not. A closed view's data store is
-  set to a proxy that refuses every connection, and the app loads again through its
-  route, at once if it's on screen. A shared app always goes through its owner's guest
-  node.
+  default), or never once it's turned off in Settings, which asks for the unlock first.
+  The unlock is asked for again before creating an invite and removing a guest. On a
+  phone with no passcode or screen lock there is nothing to ask for: Ovenlight stays
+  open, says so in Settings, and those confirmations pass.
+- Add App takes only an address on the owner's own tailnet, and none before the owner has
+  signed in, so a new app comes from the owner's own computers or from an invite. An app
+  of your own goes through the owner's node only when its host is on the owner's own
+  tailnet (its MagicDNS suffix, remembered from the node's status). Any other address,
+  such as an app from a tailnet the owner was signed in to before, is refused: it shows
+  Can't Reach and sends nothing, not even a probe, and Ovenlight never looks its name up
+  in public DNS or loads it outside the tailnet. Only the iPhone's debug builds load an
+  app at `localhost` directly, for screenshots of a local demo. The owner's node only ever
+  carries names on that known tailnet. Until the tailnet is known, a `*.ts.net` app is
+  routed to the owner's node and waits behind Sign In, loading nothing. The route is
+  checked before every probe and load, and a view whose route changed is made again
+  through the right node, or refused. A change of the remembered tailnet closes every view
+  whose route it changed. Sign Out and Stop Using My Own Computers forget it, close every
+  view that went through the owner's node, kept in the background or not, and remove the
+  apps found on the owner's computers with their data. A Sign Out cut short by a quit
+  finishes at the next launch. A closed view can't connect again, and neither can a
+  refused app's (on iPhone, its data store is set to a proxy that refuses every
+  connection, and on Android, its route is cleared). The closed view's app loads again
+  through its route, at once if it's on screen. A shared app always goes through its
+  owner's guest node.
+- Through Ovenlight's proxy, pages reach only a node's peers and the internet. A name in a
+  tailnet resolves only among that node's peers, never in public DNS. Any other address
+  must be on the internet: the proxy refuses the phone itself, its local networks, the
+  network's public address, other tailnets and the ranges that aren't globally reachable,
+  NAT64 and IPv4-mapped forms included (on iPhone and on Android 10, NAT64 under the
+  well-known prefix only, since neither gives Ovenlight the network's own), unless the
+  address is one of the node's peers. So no page reaches the phone's own network, or the
+  router in front of it, through Ovenlight. On iPhone, WebKit sends a load to one of the
+  phone's own addresses straight out, past the proxy. Content rules block loopback,
+  private and link-local IP literals (outside Tailscale's fd7a:115c:a1e0::/48), but not
+  the phone's other addresses, so a page can still reach the phone itself at one of those,
+  such as a public address, a carrier's in 100.64.0.0/10 or another VPN's.
+- Ovenlight takes WebRTC away from pages. Its traffic wouldn't go through Ovenlight's
+  proxy: through a TURN relay a page could reach any address it names, the phone's own
+  network included. A script at the start of every document, in every frame, removes it.
+  On iPhone, WebKit runs it in a frame's first `about:blank` document too, as the frame is
+  made. On Android it doesn't run there: it strips a new `about:blank` frame as it's made,
+  but a page that sets out to can still find WebRTC in a frame's first, empty document,
+  before the frame's own page loads.
+- From iOS 27.1, pages on iPhone can use WebTransport. The content rules don't cover it,
+  but the data store's SOCKS5 proxy does, and every release route sets that proxy (its
+  node's, or one that refuses every connection). A route without one would need
+  WebTransport removed, as WebRTC is.
 - While Ovenlight is locked, no page gets the microphone or camera, and an app that an
   `ovenlight://open` link asks for waits for the unlock. Locking also stops any
   microphone or camera stream already running in an open app, on screen or kept in the
-  background.
+  background. Nor does a page kept in the background get them: closing an app to the
+  launcher stops its streams, and it can't start one until it's on screen again.
 - An app's downloads come only from its own host (or a blob or data URL its pages made),
-  none while Ovenlight is locked, and leave Ovenlight only through the share sheet. The
-  files wait in Ovenlight's temporary folder until the next launch, shared or cancelled,
-  since AirDrop may still be sending.
+  none while Ovenlight is locked, and leave Ovenlight only through the share sheet (on
+  Android, Ovenlight's Save, Share and Open). The files stay in Ovenlight's temporary
+  folder until the next launch, since a share may still be sending. Files not yet offered
+  go at once with their app or its data.
 - The owner's admin calls go through the owner's own node to each connector's port 8443.
   The phone holds no API credentials. It asks only the owner's own machines: peers of
   the owner's own user, or tagged `tag:ovenlight-app-*`, on the owner's own tailnet (not
@@ -500,17 +715,79 @@ and a guest chooses the paths they open.
 - Each network the phone joins gets its own node, state and random device name
   (`ovenlight-` and six random characters), so no name or key ties its guest devices
   together. Two owners comparing notes could still match them: each sees when Ovenlight
-  is open on the phone (its guest node comes online and checks in with their apps every
-  minute), and its public IP address and iOS version.
+  is open on the phone (its guest node comes online and checks in with their apps), and
+  its public IP address and operating system (on iPhone, its iOS version too).
+- Ovenlight builds Tailscale without its peer API server. Through it, a device of the same
+  user, which an invite's sender can arrange, could ask the phone to look up names on the
+  phone's own networks: its router, Private DNS or a company's DNS.
 - Node state and the membership list are excluded from backups, so node keys never come
-  back on another phone.
+  back on another phone. On Android, nothing of Ovenlight's is backed up or moved to a new
+  phone.
+
+### On Android
+
+- **One proxy.** Android has one proxy setting for every web view in an app, so the
+  embedded Tailscale library runs one HTTP CONNECT proxy on `127.0.0.1`, and every
+  request of every app's pages, and of Ovenlight itself, goes through it, with no
+  fallback to a direct connection. Other apps on the phone can reach its port, so it
+  answers only a CONNECT, and only with the secret Ovenlight makes at each launch. A
+  page's web view answers the proxy's challenge with its app's own route key, which
+  names the node that carries it, and a key with no route is refused. The page itself
+  never sees the secret. If the proxy ever stops, Ovenlight stops too, so no other app can
+  take the port.
+- **Each app apart.** Each app has its own WebView profile, with its own cookies,
+  storage and cache. Data that ends (Leave, Remove, a revoke) is wiped at once, and its
+  profile deleted by the next launch. Pages run in WebView's sandboxed renderer process,
+  apart from Ovenlight's own, and a renderer that dies doesn't take Ovenlight with it:
+  its pages are made again. WebView hands Ovenlight every message a page writes to its
+  console, whole, so a page can run Ovenlight out of memory: a denial of service, nothing
+  more. Safe Browsing is off in app views. Their pages come only from apps on tailnets
+  Ovenlight knows, but a page can still embed another site's frames, scripts and images,
+  which load unchecked. A page that navigates to another site opens it in the browser,
+  which keeps its own Safe Browsing.
+- **The lock** is a window of its own above everything Ovenlight shows, pickers and
+  menus a page opened included, and under it no page is in the window at all. Its clock
+  runs from the moment Ovenlight's screen goes, even for a file picker or Tailscale's
+  sign-in tab, unlike on iPhone, since Android can't tell someone still in a picker from
+  someone who left. A file picked meanwhile reaches the page only after the unlock.
+  Recents shows no picture of Ovenlight.
+- **Microphone and camera.** WebView can't stop a stream it handed out. On lock and when
+  an app closes to the launcher, Ovenlight's page script stops the tracks it saw, and if
+  the phone still records or holds a camera two seconds later, Ovenlight closes any
+  page granted either since it last loaded.
+- **Downloads.** Android doesn't say which frame started a download, so one from an
+  `http` or `https` address is checked by that address alone: a frame from another site
+  can start a download from the app's own host. Ovenlight fetches it again through the
+  proxy with the app's cookies, following no redirect, and it ends up in that app's own
+  Save, Share and Open sheet. Open hands another app only PDFs, images, audio, video and
+  plain text, never HTML, SVG, XML or an app package.
+- **Home screen shortcuts.** Add to Home screen, in an app's touch-and-hold menu, pins a
+  shortcut that carries only the app's ID and opens it through the lock. Removing the app
+  disables its shortcut, which keeps its name and icon on the home screen until the person
+  removes it, since Android gives apps no way to unpin one. Ovenlight publishes no dynamic
+  shortcuts, which would list apps on its icon outside the lock.
+- **Links.** On Android 12 and later, an invite link opens Ovenlight only when the site's
+  `assetlinks.json` lists the key that signed it. On Android 10 and 11, an app that isn't
+  listed can still be offered in the system's chooser. The join page's Open in Ovenlight
+  names Ovenlight's package, since another app can claim the `ovenlight://` scheme. A page
+  can't hand Ovenlight an invite directly: an invite link opens the join page in the
+  browser, where the person decides, and an `ovenlight://` link is refused. Nor can a page
+  open `android-app:`, `file:` or `content:` links, and an `intent:` link is stripped of
+  whatever could aim it elsewhere and, like any link to another app, asked about first.
 
 ## If something goes wrong
 
 - **An invite link leaked.** If it's still open, `ovenlight share --cancel <id>`
   withdraws it (`ovenlight guests` lists open invites). If someone else used it,
-  `ovenlight guests` lists the phone that joined: remove it with
-  `ovenlight revoke <device ID>` and send a new invite.
+  `ovenlight guests` lists who has the app now, which may be someone you already share
+  with: `ovenlight revoke <device ID> --app <slug>` takes back only that app. Then send a
+  new invite. A review link keeps admitting devices after one is removed
+  ([Invites](#invites)), so for a leaked one, open or not, run
+  `ovenlight revoke <invite ID>` (`ovenlight guests` lists the ID while the invite is
+  open, and `--json` shows it on each device that claimed it). That removes every device
+  that claimed it and cancels it if it's still open. Delete any device that joined
+  without claiming, which `ovenlight guests --sync` lists, in the admin console
+  (Machines), then make a new review invite.
 - **An app's login link leaked.** Whoever opens a pending login link first and signs in
   gets that app's node, in their own tailnet. If it's still pending, sign in with it
   yourself at once. If someone beat you to it, `ovenlight status` shows the app at an
@@ -523,7 +800,7 @@ and a guest chooses the paths they open.
   console (Settings, Keys; for an OAuth client, Trust credentials) and store a new one
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes
   you didn't make.
-- **A lost or stolen iPhone.** Your own: delete its node, an untagged `ovenlight-` device
+- **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
   of yours, in the admin console (Machines), then look in `ovenlight guests` for invites
   and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then invite them
   again on their new phone.

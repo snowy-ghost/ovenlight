@@ -1,0 +1,66 @@
+#!/bin/bash
+# Fails when an iPhone test has no Android twin of the same name, outside the list below.
+# The Swift tests are the spec, so each is ported under its own name (testReadsTheConnectorsEscapes
+# in Kotlin as in Swift), and a test added on one side shows up here.
+#
+#   android/scripts/test-parity.sh
+#
+# The Swift tests are read from the commit OVENLIGHT_SWIFT_SPEC names, this tree's HEAD by
+# default.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+spec="${OVENLIGHT_SWIFT_SPEC:-HEAD}"
+
+# Swift tests with no Kotlin twin, each with its reason.
+excluded() {
+  sed 's/#.*//' <<'EOF' | awk 'NF { print $1 }'
+testTheShareSheetClosesOnce                     # iOS presentation only: Android has its own Save, Share and Open sheet
+testOnlyAShownSheetTakesItsFiles                # iOS presentation only, as above
+testAppReplacedByAppStaysOnScreen               # SwiftUI only: a replaced cover's onDismiss
+testSheetsReplaceEachOther                      # SwiftUI only: a replaced sheet's onDismiss
+testAWaitOnANodeEndsAtTheFirstOfTwoChanges      # Combine only: objectWillChange read as an async sequence traps on a second change
+testASessionHeldAcrossAStopStillTakesRequests   # URLSession only: a request on an invalidated session ends the app; Android never invalidates its OkHttp clients
+testOnlyTheAppsOwnPagesPopUpAPost               # Android opens no popups: setSupportMultipleWindows(false)
+testAPageCantAnswerForItsViewport               # WebView has no script world apart from the page's: PageLook checks what comes back instead
+testAnEndlessAddressGoesNowhere                 # Chromium loads no address past 2 MB, and Android hands on none past 64 KB (testAnOversizedAddressLeavesOvenlightRunning)
+testBlocksLoopbackAndLocalAddressesOnly         # iOS only: WebKit loads loopback and the phone's own address past the proxy; Android's proxy refuses them (proxy_test.go)
+testTheRulesCompile                             # iOS only, as above: WebKit's content rule list
+testRedirectsToAddressesComeBackAndNamesFollow  # iOS only, as above: a redirect could take URLSession to them past the proxy
+testSkipsLinksAndIconsOnOtherHosts              # iOS only, as above: a page's link or icon off its own host could name them
+testATakenBackDownloadHoldsItsPlaceForHalfAMinute  # iOS only: WebKit leaks a process assertion for each download a later navigation replaced; Android's DownloadListener holds none
+testPlainHTTPToATailnetNameIsRefused            # iPhone only: the App Transport Security exception for ts.net that Keep Warm needs; Android has no copies yet
+testACopyStandsInFromAnyStateAndGoesLiveWhenTheComputerAnswers  # iPhone only: Keep Warm copies, which Android doesn't keep yet
+EOF
+}
+
+# Swift test files with no Kotlin twins, each with its reason: every test in them is excluded.
+excluded_files() {
+  sed 's/#.*//' <<'EOF' | awk 'NF { print $1 }'
+OvenlightTests/KeepWarmTests.swift  # Keep Warm copies are iPhone only until Android's own Keep Warm and Pilot Light plan
+EOF
+}
+
+skip=()
+for file in $(excluded_files); do skip+=(":(exclude)$file"); done
+swift="$(git -C "$root" grep -h -o -E 'func test[A-Za-z0-9_]+' "$spec" -- 'OvenlightTests/*.swift' "${skip[@]}" | sed 's/^func //' | sort -u)"
+[ -n "$swift" ] || { echo "no iPhone tests at $spec" >&2; exit 1; }
+kotlin="$(find "$root/android/app/src" \( -path '*/src/test/*' -o -path '*/src/androidTest/*' \) -name '*.kt' -print0 |
+  xargs -0 grep -h -o -E 'fun test[A-Za-z0-9_]+' 2>/dev/null | sed 's/^fun //' | sort -u || true)"
+
+missing="$(comm -23 <(printf '%s\n' "$swift") <(printf '%s\n' "$kotlin") | comm -23 - <(excluded | sort -u))"
+stale="$(comm -12 <(excluded | sort -u) <(printf '%s\n' "$kotlin"))"
+
+status=0
+if [ -n "$missing" ]; then
+  echo "iPhone tests with no Android twin:"
+  printf '  %s\n' $missing
+  status=1
+fi
+if [ -n "$stale" ]; then
+  echo "excluded, but ported now (take them off the list):"
+  printf '  %s\n' $stale
+  status=1
+fi
+[ "$status" = 0 ] && echo "every iPhone test at $spec has an Android twin ($(printf '%s\n' "$swift" | wc -l | tr -d ' ') tests, $(excluded | wc -l | tr -d ' ') excluded, and $(excluded_files | wc -l | tr -d ' ') whole files)"
+exit "$status"

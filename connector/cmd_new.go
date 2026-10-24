@@ -82,6 +82,9 @@ func cmdNew(args []string) error {
 	if app.Slug == "" {
 		return fmt.Errorf("%q has no letters a to z or digits to make its hostname from; name it with some", app.Name)
 	}
+	if v := oldNode(); v != "" {
+		return fmt.Errorf("Node %s is too old: the starter needs Node 22.13 or later, from https://nodejs.org (a distribution's own package may be older)", v)
+	}
 	taken := map[int]bool{}
 	if cfg, err := LoadConfig(p.config); err == nil {
 		for _, a := range cfg.Apps {
@@ -116,7 +119,7 @@ func cmdNew(args []string) error {
 		npm = "npm.cmd" // Windows PowerShell's npm is npm.ps1, which its default policy refuses to run
 	}
 	fmt.Printf("Try it on this computer (a person in a terminal; a coding agent publishes it below instead):\n  cd %s\n  %s start\nthen open http://127.0.0.1:%d/ (Ctrl-C stops it).\n\n", shellQuote(dir), npm, app.Port)
-	fmt.Printf("Put it on your phone (a coding agent's path); first stop any copy you started (Ctrl-C, or kill with the process ID you started), since the connector runs its own on the same port and keeps it running:\n  %s --dir %s\n  %s check%s %s\n\n",
+	fmt.Printf("Put it on your phone. If you started it above, stop it first (Ctrl-C), since the connector runs its own copy on the same port and keeps it running:\n  %s --dir %s\n  %s check%s %s\n\n",
 		publishCommand(ovenlightCommand(), app, pathFlags(p)), shellQuote(dir), ovenlightCommand(), pathFlags(p), app.Slug)
 	starter := App{Name: app.Name, Slug: app.Slug, Run: "npm start", Dir: dir}
 	for _, c := range []*Check{protectedFolderCheck(starter), temporaryFolderCheck(starter)} {
@@ -130,6 +133,22 @@ func cmdNew(args []string) error {
 	}
 	fmt.Println("The guide to building apps for Ovenlight: ovenlight guide")
 	return nil
+}
+
+// oldNode is the version of the Node on PATH, such as 22.12.0, when it is older than the
+// 22.13 the starter needs (its package.json's engines), and "" when it is new enough,
+// isn't found or doesn't say.
+func oldNode() string {
+	out, err := exec.Command("node", "--version").Output()
+	if err != nil {
+		return ""
+	}
+	v := strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
+	var major, minor int
+	if n, _ := fmt.Sscanf(v, "%d.%d", &major, &minor); n == 2 && (major < 22 || major == 22 && minor < 13) {
+		return v
+	}
+	return ""
 }
 
 func isDir(path string) bool {

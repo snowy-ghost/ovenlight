@@ -8,7 +8,8 @@ version.
 
 ## What the computer needs
 
-The computer must stay on and awake while anyone uses your apps, and be one of these:
+The computer must stay on and awake while anyone uses your apps, so a laptop must stay
+open: closing its lid puts it to sleep. It must be one of these:
 
 - **A Mac with macOS 13 or later**, logged in to its desktop; `ovenlight doctor` checks
   that it won't sleep. The connector is a launchd agent, which runs only in a logged-in
@@ -19,10 +20,12 @@ The computer must stay on and awake while anyone uses your apps, and be one of t
   service, and with linger on, it runs from startup with nobody logged in. `install.sh`
   turns linger on, or prints the `sudo` command for it when it can't.
 - **A Windows 11 PC.** The connector is a scheduled task that runs as you from startup,
-  with nobody signed in. Installing it needs an administrator PowerShell, signed in as
-  the account that will own the apps: elevating with another account's password installs
-  the connector for that account. Windows puts an idle computer to sleep by default: in
-  Settings, under System > Power (Power & battery on a laptop), set sleep to Never.
+  with nobody signed in. On a work or school account (Microsoft Entra ID) or a domain
+  account, Windows runs it only while you're signed in. Installing it needs an
+  administrator PowerShell, signed in as the account that will own the apps: elevating
+  with another account's password installs the connector for that account. Windows puts
+  an idle computer to sleep by default: in Settings, under System > Power (Power &
+  battery on a laptop), set sleep to Never. `ovenlight doctor` checks that too.
 
 You also need a Tailscale account with MagicDNS and HTTPS certificates turned on in the
 admin console, under [DNS](https://console.tailscale.com/admin/dns); `ovenlight doctor`
@@ -59,33 +62,6 @@ On an Arm PC, use `windows-arm64` in place of `windows-amd64`. `ovenlight.exe`,
 `install.ps1` and `uninstall.ps1` are signed by Snowy Ghost LLC. To check one, open its
 Properties and look under Digital Signatures.
 
-To check a download on a Mac or Linux before installing it, fetch the archive with its
-checksums ([SHA256SUMS](https://downloads.ovenlight.app/connector/latest/SHA256SUMS)),
-their signature
-([SHA256SUMS.sig](https://downloads.ovenlight.app/connector/latest/SHA256SUMS.sig)) and
-the signing key from this repository ([allowed_signers](allowed_signers)), then verify
-them:
-
-```sh
-mkdir -p ~/ovenlight-connector && cd ~/ovenlight-connector
-base=https://downloads.ovenlight.app/connector/latest
-curl -fsSL --remote-name-all "$base/ovenlight-connector-macos.tar.gz" \
-  "$base/SHA256SUMS" "$base/SHA256SUMS.sig"
-curl -fsSLO https://raw.githubusercontent.com/snowy-ghost/ovenlight/master/docs/allowed_signers
-ssh-keygen -Y verify -f allowed_signers -I team@snowyghost.com -n file \
-  -s SHA256SUMS.sig < SHA256SUMS
-shasum -a 256 -c --ignore-missing SHA256SUMS
-```
-
-On Linux, put `linux-amd64` or `linux-arm64` in place of `macos` here too; if `shasum` is
-missing, run `sha256sum -c --ignore-missing SHA256SUMS` instead. If both checks pass,
-unpack the archive and run its install script:
-
-```sh
-tar xzf ovenlight-connector-macos.tar.gz --strip-components 1
-./install.sh
-```
-
 To download in a browser instead, use these links:
 [macOS](https://downloads.ovenlight.app/connector/latest/ovenlight-connector-macos.tar.gz)
 (its binary is notarized), Linux
@@ -96,12 +72,73 @@ and Windows
 [x64](https://downloads.ovenlight.app/connector/latest/ovenlight-connector-windows-amd64.zip)
 and
 [Arm](https://downloads.ovenlight.app/connector/latest/ovenlight-connector-windows-arm64.zip).
-These links always point to the latest release. Each release from 1.0.1 on also stays at
-`https://downloads.ovenlight.app/connector/<version>/`. Unpack the archive if your browser
+These links always point to the latest release. Unpack the archive if your browser
 hasn't, then run `./install.sh` in its `ovenlight-connector-<version>` folder. On Windows,
 right-click that folder in File Explorer and choose Copy as path. Then, in PowerShell
 opened with Run as administrator, type `cd` and a space, paste the path, press Enter, and
 run `powershell -ExecutionPolicy Bypass -File .\install.ps1`.
+
+#### Check a download first
+
+To check a download before installing it, fetch it with the index the connector updates
+from (`latest.json`), the index's signature (`latest.json.sig`) and the release keys from
+this repository ([allowed_signers](allowed_signers)). Then check that a release key signed
+the index, and that the index names the archive's SHA-256. On a Mac or Linux:
+
+```sh
+mkdir -p ~/ovenlight-connector && cd ~/ovenlight-connector
+archive=ovenlight-connector-macos.tar.gz
+base=https://downloads.ovenlight.app/connector
+curl -fsSL --remote-name-all "$base/latest.json" "$base/latest.json.sig" "$base/latest/$archive"
+curl -fsSLO https://raw.githubusercontent.com/snowy-ghost/ovenlight/master/docs/allowed_signers
+ssh-keygen -Y verify -f allowed_signers -I team@snowyghost.com -n ovenlight-latest \
+  -s latest.json.sig < latest.json
+grep -F "\"$archive\": \"$(shasum -a 256 "$archive" | cut -d ' ' -f 1)\"" latest.json
+```
+
+On Linux, put `linux-amd64` or `linux-arm64` in place of `macos`, and if `shasum` is
+missing, `sha256sum` in place of `shasum -a 256`. The first check prints
+`Good "ovenlight-latest" signature`, and the second prints the index, which names the
+release after `"latest"` and its serial after `"serial"`. If both do, and the serial is no
+lower than the one `ovenlight status` shows for the index your connector holds, unpack the
+archive and run its install script, in the same window:
+
+```sh
+tar xzf "$archive" --strip-components 1
+./install.sh
+```
+
+On Windows, in PowerShell opened with Run as administrator:
+
+```powershell
+mkdir $HOME\ovenlight-connector -Force | Out-Null; cd $HOME\ovenlight-connector
+$archive = 'ovenlight-connector-windows-amd64.zip'
+$base = 'https://downloads.ovenlight.app/connector'
+curl.exe -fsSL --remote-name-all "$base/latest.json" "$base/latest.json.sig" "$base/latest/$archive"
+curl.exe -fsSLO https://raw.githubusercontent.com/snowy-ghost/ovenlight/master/docs/allowed_signers
+cmd /c 'ssh-keygen -Y verify -f allowed_signers -I team@snowyghost.com -n ovenlight-latest -s latest.json.sig < latest.json'
+(Get-Content latest.json -Raw | ConvertFrom-Json).archives.$archive -eq (Get-FileHash $archive).Hash
+(Get-Content latest.json -Raw | ConvertFrom-Json).serial
+```
+
+On an Arm PC, use `windows-arm64` in place of `windows-amd64`. The first check needs
+OpenSSH 8.9 or later (`ssh -V` shows yours): an older one can't read the release key that
+signs with Touch ID, and says `unknown or unsupported key type`. If yours is older, check
+the download where `ssh -V` shows 8.9 or later, such as a Mac or Linux. If the first check
+prints `Good "ovenlight-latest" signature`, the second `True`, and the last the index's
+serial, no lower than the one `ovenlight status` shows, unpack the archive and run its
+install script, in the same window:
+
+```powershell
+tar -xf $archive --strip-components 1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+If a check fails, don't install the download. For five minutes after a release comes out,
+the server may still hand out some of the last release's files, so a check that fails
+then is worth trying again. A serial that stays lower than the one `ovenlight status`
+shows means the server is sending an older index than your connector holds, which the
+other checks pass too: report it to team@snowyghost.com.
 
 ### From source
 
@@ -135,8 +172,8 @@ run it; `install.ps1` says so when the connector doesn't start.
 
 ### What it installs
 
-Running the install script again reinstalls and restarts the connector, keeping your apps
-and node state. It installs:
+Running the install script again installs the connector it came with, even an older one,
+and restarts it, keeping your apps, node state and update settings. It installs:
 
 | | macOS | Linux | Windows |
 |---|---|---|---|
@@ -150,44 +187,120 @@ On Linux, `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` take the place of `~/.config`
 `~/.local/state` when set. At 20 MB the log moves to `ovenlight.log.1` beside it,
 replacing the one before. What bypasses the log, such as a crash, goes to
 `ovenlight.stderr.log` beside the log on macOS and Windows, and to the user journal on
-Linux (`journalctl --user -u ovenlight`).
+Linux (`journalctl --user -eu ovenlight`). The updater keeps a few files of its own in the
+state directory and the bin folder ([security.md](security.md#the-files-it-keeps)).
 
-On macOS and Linux, when `~/.local/bin` is on your `PATH`, `install.sh` links `ovenlight`
-there; otherwise it prints the full path to use and the `export PATH` line to add. It
-never replaces a file it didn't make. On Windows, `install.ps1` adds the bin folder to
-your `PATH`, for PowerShell windows opened after it.
+On macOS and Linux, `install.sh` links `ovenlight` in `~/.local/bin`, but never replaces a
+file it didn't make. When `~/.local/bin` isn't on your `PATH`, it prints the
+`export PATH` line to add to your shell profile, and `ovenlight` works in terminal
+windows opened after you add it. On Windows, `install.ps1` adds the bin folder to your
+`PATH`, for PowerShell windows opened after it.
 
 ### Start and stop
 
-`ovenlight status` says whether the connector runs. To stop it on macOS until you next log
-in:
+`ovenlight status` says whether the connector runs. On macOS:
 
-```sh
-launchctl bootout gui/$(id -u)/com.snowyghost.ovenlight.connector
-```
+- Start: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.snowyghost.ovenlight.connector.plist || launchctl kickstart gui/$(id -u)/com.snowyghost.ovenlight.connector`
+  (when the connector is loaded already, `bootstrap` says it failed, and `kickstart`
+  starts it)
+- Stop, until you next log in: `launchctl bootout gui/$(id -u)/com.snowyghost.ovenlight.connector`
+- Restart: `launchctl kickstart -k gui/$(id -u)/com.snowyghost.ovenlight.connector`
 
 On Linux:
 
-```sh
-systemctl --user disable --now ovenlight
-```
+- Start: `systemctl --user enable --now ovenlight`
+- Stop: `systemctl --user disable --now ovenlight`
+- Restart: `systemctl --user restart ovenlight`
 
-On Windows, in an administrator PowerShell, disable the task as well as stopping it, since
-a task that's only stopped starts again within a minute:
+On Windows, in an administrator PowerShell. Stopping disables the task too, since a task
+that's only stopped starts again within a minute.
 
-```powershell
-Disable-ScheduledTask ovenlight; Stop-ScheduledTask ovenlight
-```
-
-Running the install script again starts the connector.
+- Start: `Enable-ScheduledTask ovenlight; Start-ScheduledTask ovenlight`
+- Stop: `Disable-ScheduledTask ovenlight; Stop-ScheduledTask ovenlight`
+- Restart: `Stop-ScheduledTask ovenlight; Start-ScheduledTask ovenlight`
 
 ## Update
 
-Run the [release commands](#from-a-release) again: they replace the files in
-`~/ovenlight-connector`, and the install script reinstalls the connector. From source,
-pull and run the install script again. A release build's `ovenlight doctor` says when a
-newer release is out, and fails when one fixes a security problem in yours; a build from
-source doesn't check.
+The connector updates itself. Releases up to 1.0.9 don't: install a newer release [by
+hand](#install-a-release-by-hand) once, and from then on it does. It checks once a day,
+and installs a new release two days after it first sees it, at a quiet moment in the
+night: once nothing has used your apps or the connector for 10 minutes. Each computer's
+night starts at a time of its own between 02:00 and 04:00, and ends at 05:00, its own
+time. A release that fixes a security problem in yours goes in at the first quiet 10
+minutes, day or night. On a computer that's never quiet, or asleep every night, it goes in
+anyway, busy or not, from the start of the next night, and any other update from the start
+of the first night a day after it was due. Either waits until the connector has been
+running and awake for 10 minutes. Installing restarts the connector, so the apps it runs
+stop and open connections drop for a few seconds (about 10 on Linux, up to a minute on
+Windows). If the new release doesn't serve your apps again within 10 minutes, the
+connector goes back to the one before. Unpublishing an app before the new release serves
+it again has the same effect. A restart of your computer in those 10 minutes starts them
+again. On Windows, the Stop or Restart command above in that time makes it go back too, as
+does shutting down or signing out of a work, school or domain account. An update that
+fails, whether it went back or its download broke off, is tried again at the start of the
+next night, busy or not.
+
+`ovenlight status` shows the last check, a release waiting its turn and when it installs,
+the last update, one that failed, and whether yours has a known security problem.
+[security.md](security.md#updates) has what the connector checks before it installs
+anything. Only a release updates itself: from source, pull and run the install script
+again.
+
+- `ovenlight update off` stops installing updates. The connector still checks daily.
+  `ovenlight doctor` warns while updates are off, says so when no check has worked for
+  seven days, and still fails when your release has a known security problem. Turn updates
+  back on at least once every four weeks, and leave them on until `ovenlight status` shows
+  no release waiting: a connector that misses a change of release keys can't verify updates
+  after that.
+- `ovenlight update on` turns them back on. A release already overdue then installs within
+  the hour, busy or not.
+
+### Install a release by hand
+
+A release that changes what the install script sets up can't come as an update: `status`
+and `doctor` say when yours needs its install script. To install it, or the latest
+release at any time, use the [verified steps](#check-a-download-first). They replace the
+files in `~/ovenlight-connector`, and the install script reinstalls the connector.
+
+Each release from 1.0.1 on also stays in its own folder, such as
+`https://downloads.ovenlight.app/connector/1.0.9/`, with its checksums signed by the keys
+in `allowed_signers` as it was at that release's tag. The release you updated from is in
+`ovenlight status`'s Last update line. To install an older release and stay on it, first
+run `ovenlight update off`, or the connector may move to the newest again. Check it on a
+Mac or Linux with its version in place of `1.0.9`, and the Linux changes above:
+
+```sh
+mkdir -p ~/ovenlight-connector && cd ~/ovenlight-connector
+release=1.0.9
+archive=ovenlight-connector-macos.tar.gz
+base="https://downloads.ovenlight.app/connector/$release"
+curl -fsSL --remote-name-all "$base/$archive" "$base/SHA256SUMS" "$base/SHA256SUMS.sig"
+curl -fsSL -o allowed_signers "https://raw.githubusercontent.com/snowy-ghost/ovenlight/connector-v$release/docs/allowed_signers"
+ssh-keygen -Y verify -f allowed_signers -I team@snowyghost.com -n file \
+  -s SHA256SUMS.sig < SHA256SUMS
+shasum -a 256 -c --ignore-missing SHA256SUMS
+tar tzf "$archive" | cut -d / -f 1 | sort -u
+```
+
+On Windows, check it in an administrator PowerShell, with its version in place of `1.0.9`
+(a release after 1.0.9 needs OpenSSH 8.9 or later, as [above](#check-a-download-first)):
+
+```powershell
+mkdir $HOME\ovenlight-connector -Force | Out-Null; cd $HOME\ovenlight-connector
+$release = '1.0.9'
+$archive = 'ovenlight-connector-windows-amd64.zip'
+$base = "https://downloads.ovenlight.app/connector/$release"
+curl.exe -fsSL --remote-name-all "$base/$archive" "$base/SHA256SUMS" "$base/SHA256SUMS.sig"
+curl.exe -fsSL -o allowed_signers "https://raw.githubusercontent.com/snowy-ghost/ovenlight/connector-v$release/docs/allowed_signers"
+cmd /c 'ssh-keygen -Y verify -f allowed_signers -I team@snowyghost.com -n file -s SHA256SUMS.sig < SHA256SUMS'
+[bool](Select-String -SimpleMatch "$((Get-FileHash $archive).Hash.ToLower())  $archive" SHA256SUMS)
+tar -tf $archive | ForEach-Object { ($_ -split '/')[0] } | Sort-Object -Unique
+```
+
+If the first check prints `Good "file" signature`, the second the archive's name with `OK`
+(`True` on Windows), and the third only the release's own folder, such as
+`ovenlight-connector-1.0.9` (an archive's name carries no version), unpack and install it
+as the [verified steps](#check-a-download-first) do, in the same window.
 
 ## Publish an app
 
@@ -212,22 +325,25 @@ way:
   to publish it.
 - `ovenlight version`: the connector's version.
 
-Recipe Box becomes its own node, at `https://recipe-box.<your-tailnet>.ts.net/`. When a
-node gets its HTTPS certificate, its full address, including your tailnet's name, is
-listed in public Certificate Transparency logs, so choose names and slugs you don't mind
-people seeing. For each new app, `publish` prints a login link: open it and sign in with
-your Tailscale account. Once you store an API access token of your own (see
-[Share an app](#share-an-app)), later apps sign in as you without the browser; the first
-app on a fresh install still needs its link. Without a stored API credential, each app's
-sign-in expires on your tailnet's key expiry schedule (180 days by default), and `doctor`
-warns 30 days ahead; with one, the connector turns key expiry off.
+Recipe Box becomes its own node, at `https://recipe-box.<your-tailnet>.ts.net/`.
+Once the node is signed in, it gets its HTTPS certificate, which can take up to a minute
+the first time. `publish` waits for it when the node is already signed in, and the
+connector renews it before it runs out. Once a node has its certificate, its full
+address, including your tailnet's name, is listed in public Certificate Transparency
+logs, so choose names and slugs you don't mind people seeing. For each new app,
+`publish` prints a login link: open it and sign in with your Tailscale account. Once you
+store an API access token of your own (see [Share an app](#share-an-app)), later apps
+sign in as you without the browser; the first app on a fresh install still needs its
+link. Without a stored API credential, each app's sign-in expires on your tailnet's key
+expiry schedule (180 days by default), and `doctor` warns 30 days ahead; with one, the
+connector turns key expiry off.
 
-On your iPhone, open Ovenlight, choose Use My Own Computers, tap Connect, and sign in with
+On your phone, open Ovenlight, choose Use My Own Computers, tap Connect, and sign in with
 the same Tailscale account. If you've already joined someone else's app, Use My Own
-Computers is in Settings, under the ••• button. If your tailnet has device approval on,
-approve the iPhone in the admin console. An app you signed in with a login link waits
+Computers is in Settings, under the More button. If your tailnet has device approval on,
+approve the phone in the admin console. An app you signed in with a login link waits
 there for approval too, listed by its slug. Ovenlight then finds your published apps by
-itself. Add App, under the ••• button, also takes an app's address, but only one on your
+itself. Add App, under the More button, also takes an app's address, but only one on your
 own tailnet; apps on other people's computers come by invite.
 
 `ovenlight help` lists the commands, and most take `-h` for their flags. `status`,
@@ -295,12 +411,13 @@ or through `uv run`.
 A variable exported only in `~/.zshrc` or `~/.bashrc` is missing too, and nothing warns
 about it: keep settings the app needs in a file in its folder, outside the public one.
 
-On Windows, the command runs with `cmd`, in the environment Windows keeps for your
-account, which the connector reads again when you publish or restart the app: a tool
-installed since is found after `ovenlight restart <slug>`, and anything only a PowerShell
-profile sets is missing. `$PORT` and `$HOST` still work, since the connector passes them
-on as `%PORT%` and `%HOST%`. A Python virtual environment's tools are in `.venv\Scripts`,
-written with backslashes, in place of `.venv/bin`.
+On Windows, the command runs with `cmd`, without the administrator rights the connector
+has, as in a PowerShell window not run as administrator. It gets the environment Windows
+keeps for your account, which the connector reads again when you publish or restart the
+app: a tool installed since is found after `ovenlight restart <slug>`, and anything only
+a PowerShell profile sets is missing. `$PORT` and `$HOST` still work, since the connector
+passes them on as `%PORT%` and `%HOST%`. A Python virtual environment's tools are in
+`.venv\Scripts`, written with backslashes, in place of `.venv/bin`.
 
 The connector starts the command again whenever it exits, waiting longer after each exit,
 up to a minute. Once a run has lasted a minute and served on the app's port, the wait
@@ -313,10 +430,10 @@ stops running it, and so does `unpublish`.
 
 `unpublish` stops serving an app. Its node stays in your tailnet, offline, so publishing
 it again needs no new login; a shareable app's node is deleted instead (see
-[Share an app](#share-an-app)). On your iPhone, an unpublished app's tile stays until you
+[Share an app](#share-an-app)). On your phone, an unpublished app's tile stays until you
 remove it (touch and hold it, then choose Remove App): discovery adds apps but never
 removes one. Once you remove an app, discovery doesn't add it back, even when you publish
-it again; Add App, under the ••• button, adds it by its address.
+it again; Add App, under the More button, adds it by its address.
 
 ## Share an app
 
@@ -327,7 +444,9 @@ Sharing uses tagged devices, which Tailscale's plans count: each shareable app i
 so is each guest's phone, however many of your apps it holds. Three shared apps and ten
 guests use 13, for example. The free Personal plan includes a set number and charges for
 more ([pricing](https://tailscale.com/pricing)). Removing a guest from all your apps
-deletes their device, so it stops counting.
+deletes their device, so it stops counting. `ovenlight guests` says how many tagged
+devices your tailnet has and how many are Ovenlight's, and when each guest last opened
+each app, so you can tell who no longer uses them.
 
 First create an API access token in the Tailscale admin console, under
 [Settings, Keys](https://console.tailscale.com/admin/settings/keys), and store it once;
@@ -349,8 +468,8 @@ ovenlight publish --slug recipe-box --shareable
 
 It asks you to confirm the owner, then shows the exact change it will make to your tailnet
 policy, and changes nothing until you type `yes`. Only one connector per tailnet can share
-apps, so it refuses while a node in the tailnet is tagged for an app this connector
-doesn't publish, and says what to do. [security.md](security.md#the-policy-change)
+apps, so it refuses while a node in the tailnet is tagged for an app and isn't one of
+this connector's own, and says what to do. [security.md](security.md#the-policy-change)
 explains what it changes and what it refuses to touch.
 
 Then, for each person:
@@ -363,16 +482,20 @@ It prints a link, a QR code and a message to send. The other sharing commands:
 
 - `ovenlight share garden-log --to "Sam" --existing`: the same Sam, for another app or
   another device.
-- `ovenlight guests`: guests and open invites.
+- `ovenlight guests`: guests, the day each last opened each app, and open invites.
 - `ovenlight revoke Sam`: removes Sam from every app; add `--app <slug>` to remove just
   one.
-- `ovenlight share --cancel <id>`: withdraws an invite that hasn't been used.
+- `ovenlight share --cancel <id>`: withdraws an invite that hasn't been used, or a review
+  invite with places left (devices that joined with it keep the app).
+- `ovenlight share recipe-box --to "App Review" --review`: an invite for an app store's
+  review, which lasts 90 days and works on up to 10 devices
+  ([development.md](development.md#app-review-invites)).
 
-An invite link works once and expires after 24 hours. Your friend's iPhone joins without
-waiting for your approval, even if your tailnet has device approval on
-([security.md](security.md#invites) says why). You can also share apps and remove guests
-in Ovenlight on your iPhone: touch and hold one of your apps, or open People & Sharing
-under the ••• button.
+An invite link works once and expires after 7 days (a review invite's works on up to 10
+devices for 90 days). Your friend's phone joins without waiting for your approval, even
+if your tailnet has device approval on ([security.md](security.md#invites) says why). You
+can also share apps and remove guests in Ovenlight on your phone: touch and hold one of
+your apps, or open People & Sharing under the More button.
 
 Revoking takes effect at once on the connector. As soon as the guest's phone notices it's
 no longer in your tailnet, it removes the app and its data. If the guest still has another
@@ -384,10 +507,10 @@ off, a screenshot of the page. `ovenlight feedback` lists what arrives, and so d
 & Sharing in Ovenlight; [security.md](security.md#feedback) has the limits.
 
 Unpublishing a shareable app removes its guests, cancels its open invites, deletes its
-node from the tailnet (so publishing it again logs in a new one) and offers to take its
-tags and guest rule out of your policy. When any of that fails or has to wait, `unpublish`
-says what's left and what to run, and [security.md](security.md#later-changes) has the
-details.
+node from the tailnet (so publishing it again logs in a new node, which serves the app's
+existing HTTPS certificate) and offers to take its tags and guest rule out of your
+policy. When any of that fails or has to wait, `unpublish` says what's left and what to
+run, and [security.md](security.md#later-changes) has the details.
 
 ## Move to a new computer
 
@@ -410,7 +533,7 @@ Without a backup, first delete the old computer's app nodes in the admin console
 invite points at the old name. Then publish each app again and send new invites; existing
 guests lose access.
 
-On a new or restored iPhone, your own apps come back once you tap Connect again. Apps
+On a new or restored phone, your own apps come back once you tap Connect again. Apps
 shared with you don't move: ask for a new invite.
 
 ## Uninstall
@@ -444,5 +567,6 @@ ran (`connector\uninstall.ps1` in a clone).
 since other services of yours may need it: `loginctl disable-linger` turns it off.
 
 `--purge` deletes node state, the config, the stored API credential, guest records, the
-feedback inbox, the policy backups and the logs. Without it, all of that stays, so a
-reinstall needs no new logins.
+feedback inbox, the policy backups, the updater's record and settings, and the logs.
+Without it, all of that stays, so a reinstall needs no new logins and keeps updates off if
+you turned them off.

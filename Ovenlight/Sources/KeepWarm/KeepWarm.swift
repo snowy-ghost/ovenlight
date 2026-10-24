@@ -23,32 +23,14 @@ enum KeepWarm {
     /// How long a page that just loaded gets to fetch what it shows, before the copy is
     /// asked for: the connector records those requests as they pass.
     static let settle: Duration = .seconds(10)
-    /// How long after a copy opens Ovenlight keeps looking for the computer by itself.
-    static let liveWatch: Duration = .seconds(60)
-    /// How long Try Again over a copy looks for the computer before the copy stays.
-    static let lookAgain: Duration = .seconds(15)
+    /// How long Try Again over a copy says it's looking for the computer, and looks for it
+    /// when the copy doesn't by itself.
+    static let lookAgain: TimeInterval = 15
 
     /// A page's request target, as a copy names it: the path and query.
     static func target(of url: URL) -> String {
         let path = url.path(percentEncoded: true).isEmpty ? "/" : url.path(percentEncoded: true)
         return url.query(percentEncoded: true).map { path + "?" + $0 } ?? path
-    }
-}
-
-/// Whether this iPhone has a network at all, so that a copy says whose side is offline and
-/// opens at once.
-@MainActor
-final class NetworkPath: ObservableObject {
-    static let shared = NetworkPath()
-    @Published private(set) var isOffline = false
-    private let monitor = NWPathMonitor()
-
-    private init() {
-        monitor.pathUpdateHandler = { [weak self] path in
-            let offline = path.status != .satisfied
-            Task { @MainActor in self?.isOffline = offline }
-        }
-        monitor.start(queue: DispatchQueue(label: "com.snowyghost.ovenlight.network-path"))
     }
 }
 
@@ -196,7 +178,7 @@ extension ConnectionCopy {
 
     /// Whose computer a copy waits for, as the person reading it says it: nil for their own.
     static func computer(of owner: String?) -> String {
-        owner.map { "\($0)'s computer" } ?? "your computer"
+        owner.map { "\($0)’s computer" } ?? "your computer"
     }
 
     static func lookingFor(owner: String?) -> String { "Looking for \(computer(of: owner))…" }
@@ -225,9 +207,9 @@ extension ConnectionCopy {
         let when = Calendar.current.isDate(made, inSameDayAs: now) ? "at" : "on"
         let copy = "this is \(app) as it was \(when) \(copyTime(made, now: now))"
         if offline {
-            return "This iPhone is offline, so \(copy). Changes are off until you're back online."
+            return "This \(device) is offline, so \(copy). Changes are off until you’re back online."
         }
-        let computer = owner.map { "\($0)'s computer" } ?? "Your computer"
-        return "\(computer) can't be reached, so \(copy). Changes are off until the computer is back."
+        let computer = owner.map { "\($0)’s computer" } ?? "Your computer"
+        return "\(computer) can’t be reached, so \(copy). Changes are off until the computer is back."
     }
 }

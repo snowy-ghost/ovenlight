@@ -339,13 +339,14 @@ func TestLoginShell(t *testing.T) {
 // exits 1.
 const serveCommand = "__serve"
 
-// TestMain lets loginEnv's login shell run the test binary as it runs the connector, and
-// apps run it as serveCommand.
+// TestMain lets loginEnv's login shell run the test binary as it runs the connector, apps
+// run it as serveCommand, and the swap's tests run it as a release.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == env0Command {
 		printEnv0()
 		return
 	}
+	runAsRelease()
 	if len(os.Args) > 1 && os.Args[1] == serveCommand {
 		if _, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT")); err == nil {
 			time.Sleep(300 * time.Millisecond) // long enough for watchServing's lsof to see it
@@ -1117,7 +1118,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 			t.Errorf("restart %q: %+v", tc.run, c)
 		}
 	}
-	// A connector from before --run reports no command; status shows the config's.
+	// This connector reports no command; status shows the config's.
 	if out, err := collectStatus(p); err != nil || out.Apps[0].Run != "sleep 0.05; exit 1" || out.Apps[0].Dir != dir {
 		t.Errorf("status: %+v, %v", out, err)
 	}
@@ -1148,18 +1149,36 @@ func TestProcessGroupOfPidZero(t *testing.T) {
 	}
 }
 
-// The installed connector is the person's background service; one for other paths isn't.
+// The installed connector is the person's background service, started by the service
+// manager; one for other paths isn't.
 func TestStartFix(t *testing.T) {
 	if note := runNote(&paths{config: defaultConfigPath(), state: defaultStateDir()}, "coach"); strings.Contains(note, "--config") || !strings.Contains(note, " publish --slug coach --dir") {
 		t.Errorf("runNote, default paths: %s", note)
 	}
 	fix := startFix(&paths{config: defaultConfigPath(), state: defaultStateDir()})
-	if !strings.Contains(fix, "install script again") || strings.Contains(fix, "ovenlight run") {
+	// The whole command, and only the command, in backticks, so it copies as it runs.
+	if !strings.Contains(fix, "`"+serviceCommands[runtime.GOOS].start+"`") || !strings.Contains(fix, defaultLogPath()) || !strings.Contains(fix, serviceCommands[runtime.GOOS].crash) ||
+		strings.Contains(fix, "install script") || strings.Contains(fix, "ovenlight run") {
 		t.Errorf("default paths: %s", fix)
 	}
 	fix = startFix(&paths{config: "/tmp/c.json", state: "/tmp/s"})
 	if strings.Contains(fix, "install script") || !strings.Contains(fix, "--config /tmp/c.json and --state /tmp/s") {
 		t.Errorf("other paths: %s", fix)
+	}
+}
+
+// The connector's messages and docs/connector.md give the same commands.
+func TestServiceCommandsMatchDocs(t *testing.T) {
+	doc, err := os.ReadFile("../docs/connector.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for goos, c := range serviceCommands {
+		for _, cmd := range []string{c.start, c.restart} {
+			if !strings.Contains(string(doc), "`"+cmd+"`") {
+				t.Errorf("%s: docs/connector.md doesn't give %s", goos, cmd)
+			}
+		}
 	}
 }
 
@@ -1468,6 +1487,26 @@ func TestDoctorWithoutApps(t *testing.T) {
 	}
 }
 
+// A connector that runs and doesn't answer is restarted: starting it leaves it as it is.
+func TestDaemonFixes(t *testing.T) {
+	state, err := os.MkdirTemp("", "ol") // short, for the control socket's path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	p := &paths{config: filepath.Join(state, "config.json"), state: state}
+	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config), "daemon"); c.Fix != startFix(p) {
+		t.Errorf("down: %s", c.Fix)
+	}
+	silent(t, state)
+	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config), "daemon"); c.Status != statusFail || c.Fix != restartFix(p) {
+		t.Errorf("doctor, no answer: %+v", c)
+	}
+	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || c.Fix != restartFix(p) {
+		t.Errorf("check, no answer: %+v", c)
+	}
+}
+
 // The bind fix names the flag in the app's own command that gives every address.
 func TestWildcardFlag(t *testing.T) {
 	for run, want := range map[string]string{
@@ -1615,7 +1654,7 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 	if out, err := collectStatus(p); err != nil || out.LoginEnvError != why {
 		t.Errorf("status: %+v, %v", out, err)
 	}
-	if text := status(); !strings.Contains(text, "the login shell's can't be read: "+why+"\n  Fix (the person): "+fix) {
+	if text := status(); !strings.Contains(text, "the login shell's can't be read: "+why+"\n  Fix (you, not an agent): "+fix) {
 		t.Errorf("status text:\n%s", text)
 	}
 	if c := findCheck(t, runDoctor(cfg, p.state, p.config), "login-environment"); c.Status != statusWarn || c.Actor != actorPerson || !strings.HasSuffix(c.Message, why) || c.Fix != fix {
@@ -1631,98 +1670,10 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 	}
 }
 
-// A connector from before --run, still running after the command was upgraded, reports
-// no processes and doesn't know restart: check, doctor, status, publish and restart say it
-// doesn't run commands, and how to restart it, without pointing at the app's output or
-// at install.sh for a connector on other paths than the installed one's.
-func TestConnectorFromBeforeRun(t *testing.T) {
-	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv("HOME", t.TempDir())
-	state, err := os.MkdirTemp("", "ol")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(state) })
-	dir := t.TempDir()
-	p := &paths{config: filepath.Join(dir, "config.json"), state: state}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	app := App{Name: "Coach", Slug: "coach", Port: port, Run: "exec sleep 30", Dir: dir}
-	cfg := &Config{Apps: []App{app}}
-	if err := cfg.Save(p.config); err != nil {
-		t.Fatal(err)
-	}
-	control, err := listenControl(socketPath(state))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer control.Close()
-	go func() {
-		for {
-			conn, err := control.Accept()
-			if err != nil {
-				return
-			}
-			var req controlRequest
-			json.NewDecoder(conn).Decode(&req)
-			reply := map[string]any{"ok": true, "pid": 1, "version": "devel", "apps": []map[string]string{{"slug": "coach", "state": "serving"}}}
-			if req.Cmd == "restart" {
-				reply = map[string]any{"error": `unknown command "restart"`}
-			}
-			json.NewEncoder(conn).Encode(reply)
-			conn.Close()
-		}
-	}()
-	const old = "the running connector predates --run and doesn't run commands"
-	fix := restartFix(p)
-	if strings.Contains(fix, "install.sh again") || !strings.Contains(restartFix(&paths{config: defaultConfigPath(), state: defaultStateDir()}), "install.sh again") {
-		t.Errorf("restartFix for other paths: %s", fix)
-	}
-	predates := func(name string, checks []Check) {
-		t.Helper()
-		if c := findCheck(t, checks, "connector-version"); c.Status != statusFail || c.Actor != actorPerson || !strings.HasPrefix(c.Message, old) || c.Fix != fix {
-			t.Errorf("%s: %+v", name, c)
-		}
-		if c := findID(checks, "port-listening"); c != nil && strings.Contains(c.Fix, "ovenlight logs") {
-			t.Errorf("%s: port-listening %+v", name, c)
-		}
-	}
-	checks, err := checkPublished(p, "coach")
-	if err != nil {
-		t.Fatal(err)
-	}
-	predates("check", checks)
-	predates("doctor", runDoctor(cfg, p.state, p.config))
-	if out, err := collectStatus(p); err != nil || !out.PredatesRun {
-		t.Errorf("status: %+v, %v", out, err)
-	}
-	stdout := os.Stdout
-	f, _ := os.Create(filepath.Join(dir, "out"))
-	os.Stdout = f
-	err = cmdStatus([]string{"--config", p.config, "--state", p.state})
-	os.Stdout = stdout
-	f.Close()
-	if text, _ := os.ReadFile(f.Name()); err != nil || !strings.Contains(string(text), "The running connector predates --run and doesn't run commands; restart it.\n  Fix (the person): "+fix) {
-		t.Errorf("status text: %v\n%s", err, text)
-	}
-	res, err := publishApp(p, app, nil, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	predates("publish", res.Problems)
-	if _, err := restartProcess(p, "coach"); err == nil || err.Error() != old+"; restart it. "+fix {
-		t.Errorf("restart: %v", err)
-	}
-}
-
 // A unix socket's path has a limit, which a long --state would pass.
 func TestDaemonRefusesALongSocketPath(t *testing.T) {
 	state := filepath.Join(t.TempDir(), strings.Repeat("s", 100))
-	err := runDaemon(filepath.Join(state, "config.json"), state, devOptions{})
+	err := runDaemon(filepath.Join(state, "config.json"), state, devOptions{}, false)
 	want := fmt.Sprintf("the state directory's path is too long for its control socket (%d bytes, at most %d); use a shorter --state", len(socketPath(state)), maxSocketPath())
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v", err)

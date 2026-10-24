@@ -44,7 +44,7 @@ const (
 )
 
 // Who can apply a fix: a coding agent on this computer, or only the person (the Tailscale
-// admin console, a login link, their iPhone, or a terminal command that asks them).
+// admin console, a login link, their phone, or a terminal command that asks them).
 const (
 	actorAgent  = "agent"
 	actorPerson = "person"
@@ -403,10 +403,16 @@ func hostRejection(status int, body string) (server, fix string) {
 
 // sleepCheck reads `pmset -g` output and warns when the Mac sleeps on its own, which
 // takes every app offline. Something holding sleep off now (caffeinate, a Screen Sharing
-// session) still warns: the Mac sleeps once it lets go.
-func sleepCheck(pmsetOutput string) Check {
+// session) still warns: the Mac sleeps once it lets go. On a laptop, where `pmset -g batt`
+// shows an internal battery, a Mac that doesn't sleep on its own still sleeps when its
+// lid closes, unless sleep is disabled outright.
+func sleepCheck(pmsetOutput, battOutput string) Check {
 	c := Check{ID: "sleep", Status: statusWarn}
-	for _, line := range strings.Split(pmsetOutput, "\n") {
+	lines := strings.Split(pmsetOutput, "\n")
+	lidSleeps := strings.Contains(battOutput, "InternalBattery") && !slices.ContainsFunc(lines, func(line string) bool {
+		return slices.Equal(strings.Fields(line), []string{"SleepDisabled", "1"})
+	})
+	for _, line := range lines {
 		fields := strings.Fields(line)
 		if len(fields) < 2 || fields[0] != "sleep" {
 			continue
@@ -416,6 +422,9 @@ func sleepCheck(pmsetOutput string) Check {
 		switch {
 		case err == nil && minutes == 0:
 			c.Status, c.Message = statusOK, "the Mac doesn't sleep on its own"
+			if lidSleeps {
+				c.Message += ", but closing its lid puts it to sleep"
+			}
 		case err == nil:
 			c.Message = "the Mac sleeps after " + idle + " idle, and your apps are offline while it does"
 			if strings.Contains(line, "sleep prevented by") {
@@ -432,6 +441,36 @@ func sleepCheck(pmsetOutput string) Check {
 	return c
 }
 
+// windowsSleepCheck reads `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE` output and
+// warns when the computer sleeps on its own while plugged in. powercfg's labels are in the
+// system's language, so it reads only the values: the last two hex numbers are the setting
+// on power and on battery, in seconds.
+func windowsSleepCheck(powercfgOutput string) Check {
+	c := Check{ID: "sleep", Status: statusWarn}
+	var values []string
+	for _, field := range strings.Fields(powercfgOutput) {
+		if strings.HasPrefix(field, "0x") {
+			values = append(values, field)
+		}
+	}
+	if len(values) < 2 {
+		c.Message = "couldn't find the sleep setting in powercfg's output"
+		return c
+	}
+	seconds, err := strconv.ParseUint(values[len(values)-2], 0, 32)
+	switch {
+	case err != nil:
+		c.Message = "couldn't read the sleep setting from powercfg: " + values[len(values)-2]
+	case seconds == 0:
+		c.Status, c.Message = statusOK, "the computer doesn't sleep on its own while plugged in"
+	default:
+		c.Message = "the computer sleeps after " + humanDuration(time.Duration(seconds)*time.Second) + " idle, and your apps are offline while it does"
+		c.Fix = "Settings > System > Power (Power & battery on a laptop): set sleep when plugged in to Never; or run `powercfg /change standby-timeout-ac 0`"
+		c.Actor = actorPerson
+	}
+	return c
+}
+
 // runDoctor combines the app checks with what the daemon knows about each node, and
 // checks sharing when any app is shareable.
 func runDoctor(cfg *Config, stateDir, configPath string) []Check {
@@ -440,12 +479,17 @@ func runDoctor(cfg *Config, stateDir, configPath string) []Check {
 	reply, err := callDaemon(stateDir, "certs", 2*time.Minute)
 	down := errors.Is(err, errDaemonDown)
 	if err != nil {
-		checks = append(checks, Check{ID: "daemon", Status: statusFail, Message: err.Error(),
-			Fix: startFix(p), Actor: actorPerson})
+		fix := startFix(p)
+		if !down {
+			fix = restartFix(p)
+		}
+		checks = append(checks, Check{ID: "daemon", Status: statusFail, Message: err.Error(), Fix: fix, Actor: actorPerson})
 	} else {
 		checks = append(checks, Check{ID: "daemon", Status: statusOK, Message: fmt.Sprintf("running (pid %d)", reply.PID)})
 	}
-	if c := updateCheck(); c != nil {
+	now := time.Now()
+	u, v := daemonUpdate(stateDir, reply, now)
+	if c := updateFinding(u, v, reply != nil, now); c != nil {
 		checks = append(checks, *c)
 	}
 	if len(cfg.Apps) == 0 {
@@ -467,12 +511,21 @@ func runDoctor(cfg *Config, stateDir, configPath string) []Check {
 			checks = append(checks, c)
 		}
 	}
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		out, err := exec.Command("/usr/bin/pmset", "-g").Output()
 		if err != nil {
 			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
 		} else {
-			checks = append(checks, sleepCheck(string(out)))
+			batt, _ := exec.Command("/usr/bin/pmset", "-g", "batt").Output()
+			checks = append(checks, sleepCheck(string(out), string(batt)))
+		}
+	case "windows":
+		out, err := exec.Command("powercfg", "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE").Output()
+		if err != nil {
+			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
+		} else {
+			checks = append(checks, windowsSleepCheck(string(out)))
 		}
 	}
 	for _, app := range cfg.Apps {
@@ -483,7 +536,6 @@ func runDoctor(cfg *Config, stateDir, configPath string) []Check {
 		if c := heldByOther(app, status, down); c != nil {
 			found = append([]Check{*c}, found...)
 		}
-		found = predatesRunChecks(found, p, app, status)
 		checks = append(checks, withPortChoice(found, app)...)
 		if reply == nil {
 			continue
@@ -494,11 +546,115 @@ func runDoctor(cfg *Config, stateDir, configPath string) []Check {
 	return append(checks, sharingChecks(cfg, configPath, reply)...)
 }
 
+// updateStale is how long without a verified update check doctor warns after, and
+// failuresToWarn how many failures in a row of one release.
+const (
+	updateStale    = 7 * 24 * time.Hour
+	failuresToWarn = 3
+)
+
+// updateFinding judges the connector, at version v, by what its updater recorded, and
+// fetches nothing. An update waiting its turn is ok. Below secure it fails, even with
+// updates off, and it warns only when this computer won't update on its own. running says
+// the connector answered, so u.SelfUpdating is known.
+func updateFinding(u *updateView, v string, running bool, now time.Time) *Check {
+	if _, ok := semver(v); !ok {
+		return nil // a development build
+	}
+	byHand := func(release string) string {
+		return fmt.Sprintf("Install %s with %s; your apps and node state are kept", release, u.steps())
+	}
+	last := u.LastCheck
+	if last.IsZero() {
+		last = u.since
+	}
+	// stuck is why this computer won't update on its own.
+	var stuck *Check
+	warn := func(msg, fix string) {
+		stuck = &Check{ID: "update", Status: statusWarn, Message: msg, Fix: fix, Actor: actorPerson}
+	}
+	stale := u.SelfUpdating && now.Sub(last) > updateStale
+	failed := u.Failure != nil && u.Failure.Count >= failuresToWarn
+	switch {
+	case u.NeedsScript:
+		warn(fmt.Sprintf("%s needs its install script: an update replaces only the binary, and %s is too old for that", u.Latest, v), byHand(u.Latest))
+	case u.Off:
+		msg, fix := "updates are off, so the connector installs no release on its own", "Turn them back on with `ovenlight update on`"
+		if stale {
+			msg += ", and no update check has worked for 7 days, so it can't learn of a new security problem"
+			if u.CheckError != "" {
+				msg += ": " + u.CheckError
+			}
+			fix += ". If its checks still fail, install the latest release with " + u.steps()
+		}
+		warn(msg, fix)
+	case failed && strings.Contains(u.Failure.Error, notRunnable):
+		fix := "It most likely needs a newer version of the operating system. Once that's installed"
+		if runtime.GOOS == "windows" {
+			// Any Windows the connector supports runs a new release, so a block is likelier.
+			fix = "Windows or its security software may be blocking it, or it may need a newer Windows. Once it's allowed or Windows is updated"
+		}
+		warn(fmt.Sprintf("%s doesn't run on this computer, so updating to it has failed %d times in a row: %s", u.Failure.Version, u.Failure.Count, u.Failure.Error),
+			fix+", the connector installs "+u.Failure.Version+" on its own the next night")
+	case failed:
+		warn(fmt.Sprintf("updating to %s has failed %d times in a row, last on %s: %s", u.Failure.Version, u.Failure.Count, when(u.Failure.At), u.Failure.Error),
+			"It tries again each night. "+byHand(u.Failure.Version)+". If it then keeps stopping, install "+v+" again with the steps for an older release in "+olderDocs)
+	case running && !u.SelfUpdating:
+		warn("the running connector isn't the installed service, so it doesn't update itself",
+			serviceFix("Stop the connector started by hand, and start the installed one", serviceCommands[runtime.GOOS].start))
+	case stale:
+		msg := "no update check has worked for 7 days"
+		if u.CheckError != "" {
+			msg += ": " + u.CheckError
+		}
+		warn(msg, "If the check couldn't connect, check that this computer reaches "+updateBase+": its network connection, and any firewall or proxy, "+
+			"with the reason on the `updates: fetching` lines in "+defaultLogPath()+". Otherwise, or once it does, install the latest release with "+u.steps())
+	}
+	// Failed checks warn only after 7 days, but say so before.
+	failedCheck := ""
+	if u.CheckError != "" {
+		failedCheck = "; the last check failed: " + u.CheckError
+	}
+	switch {
+	case u.BelowSecure:
+		c := &Check{ID: "update", Status: statusFail, Message: fmt.Sprintf("the connector, %s, has a security problem fixed in %s", v, u.Secure)}
+		if stuck != nil {
+			c.Message += "; " + stuck.Message
+			c.Fix, c.Actor = stuck.Fix, actorPerson
+		} else {
+			c.Message += failedCheck
+			if u.Pending != "" && running {
+				c.Fix = "Nothing to do: " + u.Pending + " " + u.installs(now)
+			}
+		}
+		return c
+	case stuck != nil:
+		return stuck
+	}
+	cur, _ := semver(v)
+	latest, _ := semver(u.Latest)
+	var msg string
+	switch {
+	case u.Pending != "":
+		msg = u.Pending + " is out"
+		if running {
+			msg += ", and " + u.installs(now)
+		}
+	case u.Latest == "":
+		msg = "no update check has worked yet"
+	case less(latest, cur):
+		// A pulled release: the index went back to the one before it.
+		msg = fmt.Sprintf("%s is newer than the latest release, %s, and stays until the next one (checked %s)", v, u.Latest, when(u.LastCheck))
+	default:
+		msg = fmt.Sprintf("%s is up to date (checked %s)", v, when(u.LastCheck))
+	}
+	return &Check{ID: "update", Status: statusOK, Message: msg + failedCheck}
+}
+
 // heldByOther is portHeldCheck for check and doctor, for an app the connector runs: with
 // status, its status reply, while it runs, or with none while it is down, as publish asks.
-// A connector from before --run runs no copy for anything to hold the port from.
 func heldByOther(app App, status *controlReply, down bool) *Check {
-	if app.Run == "" || (status == nil && !down) || predatesRun(status) {
+	if app.Run == "" || (status == nil && !down) {
 		return nil
 	}
 	return portHeldCheck(app, status)
@@ -535,23 +691,10 @@ func connectorDownFix(checks []Check, app App) {
 // nodeHost is the app node's tailnet name as the connector reports it, "" when it
 // doesn't know one.
 func nodeHost(app App, reply *controlReply) string {
-	if st := nodeStatus(app, reply); st != nil {
+	if st := nodeStatus(app.Slug, reply); st != nil {
 		return st.DNSName
 	}
 	return ""
-}
-
-// nodeStatus is the app's node in the connector's status reply, nil without one.
-func nodeStatus(app App, reply *controlReply) *NodeStatus {
-	if reply == nil {
-		return nil
-	}
-	for i := range reply.Apps {
-		if reply.Apps[i].Slug == app.Slug {
-			return &reply.Apps[i]
-		}
-	}
-	return nil
 }
 
 // keepWarmDataCheck warns about the answers the proxy saw the app mark no-store, which
@@ -662,7 +805,7 @@ func noLinkCheck(st NodeStatus, p *paths) *Check {
 }
 
 func nodeChecks(app App, reply *controlReply, p *paths) []Check {
-	st := nodeStatus(app, reply)
+	st := nodeStatus(app.Slug, reply)
 	if st == nil {
 		return []Check{{ID: "node", App: app.Slug, Status: statusFail, Message: "the connector has no node for this app",
 			Fix: "Reload the connector: ovenlight publish --slug " + app.Slug + ", or restart it", Actor: actorAgent}}
@@ -701,13 +844,61 @@ func nodeChecks(app App, reply *controlReply, p *paths) []Check {
 		checks = append(checks, keyExpiryCheck(app.Slug, st.DNSName, *st.KeyExpiry))
 	}
 	if certErr, ok := reply.Certs[app.Slug]; ok && (st.State == "serving" || st.State == "running") {
-		cert := Check{ID: "certificate", App: app.Slug, Status: statusOK, Message: "HTTPS certificate for " + st.DNSName + " is available"}
-		if certErr != "" {
-			cert.Status, cert.Message = statusFail, "can't get an HTTPS certificate: "+certErr
-			cert.Fix = "Turn on MagicDNS and HTTPS Certificates in the Tailscale admin console (DNS page)"
-			cert.Actor, cert.URL = actorPerson, consoleDNS
+		state := certReady
+		switch {
+		case certErr != "" && st.Cert == certFetching: // doctor's wait ran out first
+			state = certFetching
+		case certErr != "":
+			state = certFailed
 		}
-		checks = append(checks, cert)
+		checks = append(checks, certificateCheck(app.Slug, st.DNSName, state, certErr))
 	}
 	return checks
+}
+
+// certificateFinding is the finding on the app node's HTTPS certificate from a status
+// reply, nil when the node doesn't serve yet or the connector predates keepCertificate.
+// A failure the node recorded earlier is tried again first, since the person may have
+// just turned HTTPS certificates on.
+func certificateFinding(p *paths, slug string, reply *controlReply) *Check {
+	st := nodeStatus(slug, reply)
+	if st != nil && st.Cert == certFailed {
+		if again, err := callDaemonWith(p.state, controlRequest{Cmd: "certs", Slug: slug}, time.Minute); err == nil {
+			st = cmp.Or(nodeStatus(slug, again), st)
+		}
+	}
+	if st == nil || st.Cert == "" {
+		return nil
+	}
+	c := certificateCheck(slug, st.DNSName, st.Cert, st.CertErr)
+	return &c
+}
+
+// nodeStatus is the app node's status in a status reply, nil when it has none.
+func nodeStatus(slug string, reply *controlReply) *NodeStatus {
+	if reply == nil {
+		return nil
+	}
+	for i := range reply.Apps {
+		if reply.Apps[i].Slug == slug {
+			return &reply.Apps[i]
+		}
+	}
+	return nil
+}
+
+// certificateCheck is the finding on a node's HTTPS certificate, in state (see
+// keepCertificate), which failed for errText.
+func certificateCheck(slug, name, state, errText string) Check {
+	c := Check{ID: "certificate", App: slug, Status: statusOK, Message: "HTTPS certificate for " + name + " is available"}
+	switch state {
+	case certFetching:
+		c.Status, c.Message = statusWarn, "the node is still getting its HTTPS certificate, and the phone can't open the app until it has one"
+		c.Fix, c.Actor = "Wait a minute, then check again", actorAgent
+	case certFailed:
+		c.Status, c.Message = statusFail, "can't get an HTTPS certificate: "+errText
+		c.Fix = "Turn on MagicDNS and HTTPS Certificates in the Tailscale admin console (DNS page)"
+		c.Actor, c.URL = actorPerson, consoleDNS
+	}
+	return c
 }

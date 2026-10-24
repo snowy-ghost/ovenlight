@@ -1,12 +1,14 @@
 # Installs the Ovenlight connector and runs it in the background as the scheduled task
 # "ovenlight": from startup, as you, whether or not anyone is signed in. Its logon type is
-# S4U, so Windows stores no password. From a release, it installs the ovenlight.exe next
-# to this script; in the source tree, it builds one.
-# Safe to run again: it rebuilds, reinstalls and restarts. Node state and the app list
-# are kept.
+# S4U, so Windows stores no password. A work, school or domain account gets a task that
+# runs while it's signed in instead (see $local). From a release, it installs the
+# ovenlight.exe next to this script; in the source tree, it builds one.
+# Safe to run again: it rebuilds, reinstalls and restarts. Node state, the app list and
+# the updater's state are kept.
 #
 # Run it from an administrator PowerShell, signed in as the account that will own the
-# apps: only an administrator can register a task that runs with nobody signed in.
+# apps: only an administrator can register a task that runs with nobody signed in or
+# with administrator rights.
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1
 $ErrorActionPreference = 'Stop'
 
@@ -30,6 +32,10 @@ $me = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
   Fail 'install.ps1 needs an administrator PowerShell: right-click PowerShell, choose Run as administrator, and run it again.'
 }
+# Only the computer's own accounts get the S4U task, which runs with nobody signed in:
+# Windows refuses it for a work or school account (Microsoft Entra ID), and a domain may
+# refuse it for its own.
+$local = $me.Name.StartsWith("$env:COMPUTERNAME\", [StringComparison]::OrdinalIgnoreCase)
 # One computer runs one connector: never take over another account's.
 $existing = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
 if ($existing -and (New-Object Security.Principal.NTAccount $existing.Principal.UserId).Translate([Security.Principal.SecurityIdentifier]) -ne $me.User) {
@@ -59,7 +65,9 @@ if (Test-Path $prebuilt) {
   if ($LASTEXITCODE) { Fail 'go build failed' }
 }
 
-# If anything below fails, the old connector, still installed, starts again.
+# If anything below fails, the old connector, still installed, starts again: moved back
+# first if it was moved aside.
+$aside = $null
 try {
   # A running binary can't be replaced: stop the connector, disabled so a minute's try
   # doesn't start it again meanwhile (registering it again enables it).
@@ -71,16 +79,42 @@ try {
   # Windows won't replace or delete a running binary, such as an MCP server's, but renames
   # one: aside under a new name each time, and old ones go once nothing runs them.
   Get-ChildItem $binDir -Filter 'ovenlight.old*.exe' | Remove-Item -Force -ErrorAction SilentlyContinue
-  if (Test-Path $bin) { Move-Item $bin (Join-Path $binDir "ovenlight.old-$([DateTime]::Now.Ticks).exe") }
+  # An update's trial and the binary it would roll back to go first, so the connector this
+  # installs is never rolled back to it. update.json stays.
+  $trial = Join-Path $support 'update-trial.json'
+  if (Test-Path $trial) { Remove-Item -Force $trial }
+  $prev = Join-Path $binDir 'ovenlight.prev.exe'
+  Remove-Item -Force -ErrorAction SilentlyContinue $prev
+  # One tick apart, so the names differ.
+  $ticks = [DateTime]::Now.Ticks
+  if (Test-Path $prev) { Move-Item $prev (Join-Path $binDir "ovenlight.old-$ticks.exe") }
+  if (Test-Path $bin) {
+    $aside = Join-Path $binDir "ovenlight.old-$($ticks + 1).exe"
+    Move-Item $bin $aside
+  }
   Move-Item $new $bin -Force
 
-  $action = New-ScheduledTaskAction -Execute $bin -Argument ('run --log "{0}" --config "{1}" --state "{2}"' -f $log, $config, $support)
-  # At startup, and every minute from now on: Task Scheduler restarts a task only when it
-  # fails to start, not when it stops, so each minute it tries, and a try while it runs does
-  # nothing (IgnoreNew).
+  $run = 'run --service --log "{0}" --config "{1}" --state "{2}"' -f $log, $config, $support
+  # At startup or sign-in, and every minute from now on: Task Scheduler restarts a task
+  # only when it fails to start, not when it stops, so each minute it tries, and a try
+  # while it runs does nothing (IgnoreNew).
   $retry = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
-  $triggers = @((New-ScheduledTaskTrigger -AtStartup), $retry)
-  $principal = New-ScheduledTaskPrincipal -UserId $me.Name -LogonType S4U -RunLevel Limited
+  # With the account's administrator rights: an S4U task gets them whatever its run level
+  # says, and the signed-in task asks for them, since without them the connector can't
+  # check an elevated client in another session, such as SSH (see checkPeer). The
+  # connector starts the apps with standard rights.
+  if ($local) {
+    $action = New-ScheduledTaskAction -Execute $bin -Argument $run
+    $triggers = @((New-ScheduledTaskTrigger -AtStartup), $retry)
+    $principal = New-ScheduledTaskPrincipal -UserId $me.Name -LogonType S4U -RunLevel Highest
+  } else {
+    # In the account's session, where a console program gets a window, so under a console
+    # host with none. The connector stops with that host: stopping a task ends only the
+    # process it started.
+    $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument "--headless `"$bin`" $run"
+    $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $me.Name), $retry)
+    $principal = New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Highest
+  }
   # Never stopped for running long or on battery, at normal priority (a task's default is
   # below normal).
   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
@@ -89,6 +123,7 @@ try {
     -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Force | Out-Null
   Start-ScheduledTask -TaskName $task
 } catch {
+  if ($aside -and -not (Test-Path $bin)) { Move-Item $aside $bin -ErrorAction Continue }
   if ($existing) {
     Enable-ScheduledTask -TaskName $task | Out-Null
     Start-ScheduledTask -TaskName $task
@@ -102,6 +137,9 @@ if (-not (Running)) {
   Fail "the connector didn't start. Windows may have blocked it (Smart App Control refuses unsigned builds, such as one from source); otherwise the reason is at the end of $log"
 }
 Write-Output "installed the scheduled task $task (log: $log)"
+if (-not $local) {
+  Write-Output "it runs only while you're signed in, since yours is a work, school or domain account"
+}
 
 # Put ovenlight on your PATH. The registry keeps the PATH as written, %variables% and all;
 # Windows' own setter would expand them for good.
@@ -119,5 +157,7 @@ if (($path -split ';') -notcontains $binDir) {
 }
 $envKey.Close()
 Write-Output 'next:'
+Write-Output '  turn on MagicDNS and HTTPS certificates for your tailnet, if they aren''t on: https://console.tailscale.com/admin/dns'
+Write-Output "  $cmd new `"My App`" --dir ~/src"
 Write-Output "  $cmd publish --port <n> --name `"<App Name>`""
 Write-Output "  $cmd status"

@@ -52,6 +52,13 @@ struct AdminInvite: Decodable, Equatable, Identifiable {
     var expires: Date
     /// Made with `ovenlight share --review` for Apple's App Review.
     var review: Bool?
+
+    /// When it expires, as people say it: "in 7 days", "tomorrow". Days rather than weeks,
+    /// or a new invite would expire "next week".
+    var expiresIn: String {
+        expires.formatted(Date.RelativeFormatStyle(allowedFields: [.year, .month, .day, .hour, .minute, .second],
+                                                   presentation: .named))
+    }
 }
 
 extension AdminInvite {
@@ -75,9 +82,11 @@ struct AdminGuest: Decodable, Equatable, Identifiable {
     var person: String
     var name: String
     var app: String
-    var deviceName: String
     var claimedAt: Date
     var removedAt: Date?
+    /// The day this device last used the app, if it has since the list's `openedSince`: the
+    /// start of the day the connector names, on this iPhone's calendar.
+    var lastOpened: Date?
 
     var id: String { "\(deviceId)/\(app)" }
     var isActive: Bool { removedAt == nil }
@@ -91,11 +100,11 @@ extension AdminGuest {
         app = try c.decode(String.self, forKey: .app)
         claimedAt = try c.decode(Date.self, forKey: .claimedAt)
         name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        deviceName = (try? c.decodeIfPresent(String.self, forKey: .deviceName)) ?? ""
         removedAt = try? c.decodeIfPresent(Date.self, forKey: .removedAt)
+        lastOpened = (try? c.decodeIfPresent(String.self, forKey: .lastOpened)).flatMap { AdminAPI.parseDay($0) }
     }
 
-    private enum CodingKeys: String, CodingKey { case deviceId, person, name, app, deviceName, claimedAt, removedAt }
+    private enum CodingKeys: String, CodingKey { case deviceId, person, name, app, claimedAt, removedAt, lastOpened }
 }
 
 /// One person's active devices, for listing and removing guests together.
@@ -128,50 +137,142 @@ struct GuestPerson: Identifiable, Equatable {
         return out
     }
 
-    /// Those to offer for another invite: everyone but App Review while its review invite
-    /// (made in the terminal) is unused. Once used, App Review is a guest like any other,
-    /// until the review is over and it's revoked.
+    /// Those to offer for another invite: everyone but App Review while a review invite (made
+    /// in the terminal) is open.
     static func invitable(in list: AdminGuestList) -> [GuestPerson] {
         let review = Set(list.invites.filter { $0.review == true }.map(\.person))
         return everyone(in: list).filter { !review.contains($0.id) }
     }
 
-    /// How many devices, each counted once whatever apps it has: "2 devices". Guest iPhones
+    /// How many devices, each counted once whatever apps it has: "2 devices". Guest phones
     /// join under random names, which would tell the owner nothing.
     var devices: String {
         let count = Set(guests.map(\.deviceId)).count
         return count == 1 ? "1 device" : "\(count) devices"
     }
+
+    /// "2 devices · opened today": how many devices, and when they last opened the apps of
+    /// `guests`.
+    func summary(since: Date?) -> String {
+        "\(devices) · \(GuestActivity(guests, since: since).phrase())"
+    }
+
+    /// Everyone with a device in any app, those who opened one most recently first, so the
+    /// people who stopped gather at the end.
+    static func byActivity(_ list: AdminGuestList) -> [GuestPerson] {
+        func last(_ person: GuestPerson) -> Date {
+            GuestActivity(person.guests, since: list.openedSince).lastOpened ?? .distantPast
+        }
+        return all(list.guests).sorted { a, b in
+            let (x, y) = (last(a), last(b))
+            return x != y ? x > y : a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+    }
+}
+
+/// When someone last opened an app, from their guest records: the day the connector noted,
+/// or what its silence means given when it began noting (`openedSince`).
+enum GuestActivity: Equatable {
+    case opened(Date)
+    /// They joined before the connector began noting, and haven't opened it since then.
+    case notSince(Date)
+    case notYet
+    /// From a connector that doesn't note opens: only when they joined.
+    case joined(Date)
+
+    init(_ guests: [AdminGuest], since: Date?) {
+        if let last = guests.compactMap(\.lastOpened).max() {
+            self = .opened(last)
+        } else if let since {
+            self = guests.contains { $0.claimedAt < since } ? .notSince(since) : .notYet
+        } else {
+            self = .joined(guests.map(\.claimedAt).min() ?? .now)
+        }
+    }
+
+    var lastOpened: Date? { if case .opened(let date) = self { date } else { nil } }
+
+    /// "opened today", "not opened since Oct 14", "not opened yet", or "joined 3 days ago".
+    func phrase(now: Date = .now, calendar: Calendar = .current) -> String {
+        switch self {
+        case .opened(let date):
+            return "opened \(Self.day(date, now: now, calendar: calendar))"
+        case .notSince(let date):
+            var style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+            if !calendar.isDate(date, equalTo: now, toGranularity: .year) { style = style.year() }
+            style.calendar = calendar
+            style.timeZone = calendar.timeZone
+            return "not opened since \(date.formatted(style))"
+        case .notYet:
+            return "not opened yet"
+        case .joined(let date):
+            return "joined \(date.formatted(.relative(presentation: .named)))"
+        }
+    }
+
+    /// The phrase as a caption of its own: "Opened today".
+    var caption: String {
+        let text = phrase()
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// A day as people say it: "today", "yesterday", "3 days ago", "last week".
+    static func day(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.dateTimeStyle = .named
+        formatter.calendar = calendar
+        // From midnight to midnight, so the formatter never gets down to hours.
+        let (day, today) = (calendar.startOfDay(for: date), calendar.startOfDay(for: now))
+        return day < today ? formatter.localizedString(for: day, relativeTo: today) : formatter.localizedString(from: DateComponents(day: 0))
+    }
+}
+
+/// The tailnet's tagged devices, which Tailscale's plans count apart from people's own:
+/// the connector's shareable apps and guest devices, and every tagged device.
+struct AdminTaggedDevices: Decodable, Equatable {
+    var apps: Int
+    var guests: Int
+    var tailnet: Int
 }
 
 struct AdminGuestList: Decodable, Equatable {
     var guests: [AdminGuest]
     var invites: [AdminInvite]
+    /// When the connector began noting when guests open apps; nil from one that doesn't.
+    var openedSince: Date?
+    /// As of the connector's last sync with the tailnet.
+    var taggedDevices: AdminTaggedDevices?
 
-    init(guests: [AdminGuest] = [], invites: [AdminInvite] = []) {
+    init(guests: [AdminGuest] = [], invites: [AdminInvite] = [], openedSince: Date? = nil, taggedDevices: AdminTaggedDevices? = nil) {
         self.guests = guests
         self.invites = invites
+        self.openedSince = openedSince
+        self.taggedDevices = taggedDevices
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         guests = (try? c.decodeIfPresent(EachDecoded<AdminGuest>.self, forKey: .guests))?.elements ?? []
         invites = (try? c.decodeIfPresent(EachDecoded<AdminInvite>.self, forKey: .invites))?.elements ?? []
+        openedSince = try? c.decodeIfPresent(Date.self, forKey: .openedSince)
+        taggedDevices = try? c.decodeIfPresent(AdminTaggedDevices.self, forKey: .taggedDevices)
     }
 
-    private enum CodingKeys: String, CodingKey { case guests, invites }
+    private enum CodingKeys: String, CodingKey { case guests, invites, openedSince, taggedDevices }
+
+    func hasOpenInvites(_ person: String, review: Bool = false) -> Bool {
+        invites.contains { $0.person == person && $0.state == AdminInvite.sent && (!review || $0.review == true) }
+    }
 }
 
 /// A minted invite. `link`, the universal link to send, carries the key and is shown once.
 struct AdminShareResult: Decodable, Equatable {
     var invite: AdminInvite
     var link: String?
-    var appName: String?
-    var owner: String?
     /// The connector's wording of the message to send, as `ovenlight share` words it.
     var sentMessage: String?
 
-    private enum CodingKeys: String, CodingKey { case invite, link, appName, owner, sentMessage = "message" }
+    private enum CodingKeys: String, CodingKey { case invite, link, sentMessage = "message" }
 
     /// What the owner sends: the connector's message, or just the link without one.
     var message: String {
@@ -186,7 +287,7 @@ struct AdminRevokeResult: Decodable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         removed = (try? c.decodeIfPresent(EachDecoded<AdminGuest>.self, forKey: .removed))?.elements ?? []
-        errors = try? c.decodeIfPresent([String].self, forKey: .errors)
+        errors = (try? c.decodeIfPresent([String].self, forKey: .errors))?.map(AdminAPI.shown)
     }
 
     private enum CodingKeys: String, CodingKey { case removed, errors }
@@ -242,6 +343,17 @@ enum AdminAPI {
         return try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(trimmed)
     }
 
+    /// A day the connector names as 2026-10-13: its start in this iPhone's time zone, so it
+    /// reads as the same day whatever the time zones. The day is Gregorian, whatever calendar
+    /// the iPhone uses.
+    static func parseDay(_ text: String, calendar: Calendar = .current) -> Date? {
+        let parts = text.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        return gregorian.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    }
+
     static var decoder: JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
@@ -278,9 +390,17 @@ enum AdminAPI {
         return base + (component.addingPercentEncoding(withAllowedCharacters: allowed) ?? component)
     }
 
-    /// The `{"error": "...", "code": "..."}` the connector answers with.
+    /// The `{"error": "...", "code": "..."}` the connector answers with. One longer than a
+    /// connector writes, which a sharer's could send to stall the phone drawing it, is left
+    /// for the caller's own words.
     static func errorMessage(_ data: Data) -> String? {
-        (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
+        (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error.flatMap { $0.utf8.count <= 1000 ? shown($0) : nil }
+    }
+
+    /// A connector's message as the phone shows it, read through here: a connector marks
+    /// commands with backticks, which the phone would show as they are.
+    static func shown(_ message: String) -> String {
+        message.replacingOccurrences(of: "`", with: "")
     }
 
     fileprivate struct ErrorBody: Decodable {
@@ -302,6 +422,7 @@ enum ConnectorError: String {
     case badRequest = "bad_request"
     case rateLimited = "rate_limited"
     case tooLarge = "too_large"
+    case unavailable
 
     static let header = "Ovenlight-Error"
 
@@ -323,10 +444,15 @@ enum AdminError: Error, Equatable {
 
     var message: String {
         switch self {
-        case .notOwner: "The Ovenlight connector on this computer is set up for another owner. To make it yours, run ovenlight setup-sharing --owner with your login there."
-        case .unreachable: "Couldn't reach the computer. It may be asleep or offline."
-        case .failed(let message): message.prefix(1).uppercased() + message.dropFirst()
+        case .notOwner: return "The Ovenlight connector on this computer is set up for another owner. To make it yours, run ovenlight setup-sharing --owner with your login there."
+        case .unreachable: return "Couldn’t reach the computer. It may be asleep or offline."
+        case .failed(let message): return message.prefix(1).uppercased() + message.dropFirst()
         }
+    }
+
+    /// The connector's words, or that the computer didn't answer.
+    static func message(for failure: Error) -> String {
+        (failure as? AdminError)?.message ?? unreachable.message
     }
 }
 
@@ -344,7 +470,7 @@ struct AdminClient {
         do {
             return try AdminAPI.decoder.decode(T.self, from: data)
         } catch {
-            throw AdminError.failed("The Ovenlight connector on this computer sent a reply this version of the app doesn't understand. Update both to the latest version.")
+            throw AdminError.failed("The Ovenlight connector on this computer sent a reply this version of the app doesn’t understand. Update both to the latest version.")
         }
     }
 
@@ -357,7 +483,7 @@ struct AdminClient {
         while true {
             attempt += 1
             do {
-                let (data, response) = try await session.data(for: request)
+                let (data, response) = try await session.cappedData(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 switch status {
                 case 200: return data
@@ -396,6 +522,14 @@ struct AdminClient {
         try await send("DELETE", AdminAPI.path("/v1/guests/", person.id) + "?app=\(slug)&by=person",
                        as: AdminRevokeResult.self)
     }
+    /// Removes a person from every app: all their devices, and their unused invites.
+    func removePerson(_ id: String) async throws -> AdminRevokeResult {
+        try await send("DELETE", AdminAPI.path("/v1/guests/", id) + "?by=person", as: AdminRevokeResult.self)
+    }
+    /// Removes one device from every app.
+    func removeDevice(_ id: String) async throws -> AdminRevokeResult {
+        try await send("DELETE", AdminAPI.path("/v1/guests/", id), as: AdminRevokeResult.self)
+    }
 }
 
 /// What the owner's connectors report, for the Sharing screen and the app menu's Share.
@@ -411,6 +545,8 @@ final class OwnerSharing: ObservableObject {
         var apps: [AdminApp]
         var guests = AdminGuestList()
         var feedback: [AdminFeedback] = []
+        /// Why the last refresh couldn't read this machine, which then shows as it was before.
+        var problem: String?
         var id: String { adminHost }
     }
 
@@ -428,7 +564,7 @@ final class OwnerSharing: ObservableObject {
     var isAvailable: Bool { NodeManager.shared.ownerIsConnected }
 
     func client(for machine: Machine) -> AdminClient? {
-        NodeManager.shared.ownerSession(timeout: 30).map { AdminClient(host: machine.adminHost, session: $0) }
+        NodeManager.shared.owner.makeSession(timeout: 30).map { AdminClient(host: machine.adminHost, session: $0) }
     }
 
     /// The connector's view of one of the owner's apps, by host.
@@ -502,17 +638,17 @@ final class OwnerSharing: ObservableObject {
     /// those a machine that didn't answer had listed last time.
     private func load(_ apps: [WebApp]) async {
         let nodes = NodeManager.shared
-        guard let session = nodes.ownerSession(timeout: 15) else { return }
+        guard let session = nodes.owner.makeSession(timeout: 15) else { return }
         defer { session.finishTasksAndInvalidate() }
         let owners = nodes.ownersHosts
         let candidates = Self.candidateHosts(apps, discovered: nodes.discovered, ownersHosts: nodes.ownersOnlineHosts)
         var found: [Machine] = []
         var covered = Set<String>()
         var asked = Set<String>()
-        var failures: [String] = []
+        var failedHosts: [String: AdminError] = [:]
         func failed(_ host: String, _ error: AdminError) {
             log.info("admin \(host, privacy: .public): \(String(describing: error), privacy: .public)")
-            failures.append(error.message)
+            failedHosts[host] = error
         }
         var round = Self.firstRound(candidates, known: machines)
         while !round.isEmpty {
@@ -548,9 +684,31 @@ final class OwnerSharing: ObservableObject {
             }
             round = candidates.filter { !covered.contains($0) && !asked.contains($0) }
         }
-        machines = found
-        lastRefresh = .now
-        problem = found.isEmpty ? failures.first : nil
+        // A computer asleep is listed offline, so it was asked nothing: it couldn't be reached.
+        machines = Self.keepingFailed(found, failed: failedHosts, previous: machines, asleep: owners.subtracting(nodes.ownersOnlineHosts))
+        // A pass that only failed doesn't count as fresh: the next menu asks again.
+        if !found.isEmpty || failedHosts.isEmpty { lastRefresh = .now }
+        problem = found.isEmpty ? failedHosts.min { $0.key < $1.key }?.value.message : nil
+    }
+
+    /// This pass's machines, then each machine from before whose host failed this time, or is
+    /// `asleep` (the owner's, listed offline), and no answer covers, as it was, with why: a
+    /// computer that didn't answer once keeps its apps and people rather than showing none.
+    /// Its apps show offline only when the computer couldn't be reached.
+    nonisolated static func keepingFailed(_ found: [Machine], failed: [String: AdminError], previous: [Machine],
+                                          asleep: Set<String>) -> [Machine] {
+        let covered = Set(found.flatMap { [$0.adminHost] + $0.apps.compactMap(\.host) })
+        return found + previous.compactMap { machine in
+            // Asleep counts only when no answer covers any of its apps: one app node can stay
+            // offline after its app is unpublished while the computer answers on another.
+            let isAsleep = asleep.contains(machine.adminHost) && covered.isDisjoint(with: machine.apps.compactMap(\.host))
+            guard let error = failed[machine.adminHost] ?? (isAsleep ? .unreachable : nil),
+                  !covered.contains(machine.adminHost) else { return nil }
+            var kept = machine
+            kept.problem = error.message
+            if error == .unreachable { kept.apps = kept.apps.map { var app = $0; app.online = false; return app } }
+            return kept
+        }
     }
 
     /// Sends one request to each host at once.
