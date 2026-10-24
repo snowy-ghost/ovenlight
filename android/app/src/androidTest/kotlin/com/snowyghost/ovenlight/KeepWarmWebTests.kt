@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -14,6 +15,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
 import java.net.URI
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -462,17 +464,37 @@ class CoordinatorLoadTests {
     }
 }
 
-/** Android only: the phone's seal, with no key yet, as a copy's first bodies are sealed at once. */
+/**
+ * Android only: the phone's seal, with no key yet, as a copy's first bodies are sealed at once:
+ * they share the one key the store makes, and a new key replaces it.
+ */
 @RunWith(AndroidJUnit4::class)
 class KeystoreSealTests {
     @Test
     fun testFirstSealsAtOnceShareOneKey() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
         java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("keep-warm-copies")
-        val sealed = arrayOfNulls<ByteArray>(8)
-        val start = CountDownLatch(1)
-        val threads = sealed.indices.map { i -> kotlin.concurrent.thread { start.await(); sealed[i] = KeystoreSeal.seal("body $i".toByteArray(), "S/$i") } }
-        start.countDown()
-        threads.forEach { it.join() }
-        sealed.forEachIndexed { i, bytes -> assertEquals("body $i", KeystoreSeal.open(bytes!!, "S/$i").decodeToString()) }
+        val seal = KeystoreSeal(context.getSystemService(KeyguardManager::class.java))
+        val root = File(context.cacheDir, "copies-${UUID.randomUUID()}")
+        try {
+            val store = CopyStore(root, seal)
+            val id = UUID.randomUUID()
+            val answers = (0 until 8).map { Answer("/$it", body = "body $it") }
+            val start = CountDownLatch(1)
+            val written = arrayOfNulls<Result<Unit>>(answers.size)
+            val threads = answers.indices.map { i ->
+                kotlin.concurrent.thread { start.await(); written[i] = runCatching { store.writeBody(answers[i].body.toByteArray(), sha(answers[i].body), id) } }
+            }
+            start.countDown()
+            threads.forEach { it.join() }
+            written.forEach { it!!.getOrThrow() }
+            store.commit(manifest(answers), Instant.now(), id)
+            val copy = store.copy(id)!!
+            copy.manifest.entries.forEachIndexed { i, entry -> assertEquals("body $i", copy.body(entry)?.decodeToString()) }
+            seal.newKey()
+            assertNull("sealed under the key replaced", copy.body(copy.manifest.entries[0]))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }

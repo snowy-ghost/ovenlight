@@ -86,7 +86,9 @@ struct CopyResponder {
         if head.headers["upgrade"] != nil {
             return json(503, code: "unavailable", "This is a copy of \(appName), and a copy can’t keep a connection open.")
         }
-        if head.target == "/__ovenlight/whoami" {
+        let target = KeepWarm.target(head.target)
+        // By its path, as the connector answers it.
+        if target.prefix(while: { $0 != "?" }) == "/__ovenlight/whoami" {
             var whoami = copy.whoami
             whoami["copy"] = ["at": made]
             let body = (try? JSONSerialization.data(withJSONObject: whoami, options: [.sortedKeys])) ?? Data("{}".utf8)
@@ -94,12 +96,12 @@ struct CopyResponder {
         }
         // no-store also keeps a copy's pages out of WebKit's back-forward cache, from which
         // one would come back with its scripts running on the live app.
-        if !head.target.hasPrefix("/__ovenlight/"), let entry = copy.manifest.entry(for: head.target), let body = copy.body(of: entry) {
+        if !target.hasPrefix("/__ovenlight/"), let entry = copy.manifest.entry(for: target), let body = copy.body(of: entry) {
             var headers = entry.headers.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
             headers += [("Cache-Control", "no-store"), ("Ovenlight-Copy", made)]
             return HTTPReply(status: entry.status, headers: headers, body: body)
         }
-        if head.target.hasPrefix("/__ovenlight/") {
+        if target.hasPrefix("/__ovenlight/") {
             return json(404, code: "not_found", "404 page not found")
         }
         return navigation ? notInCopyPage() : json(404, code: "not_in_copy", "This isn’t in the copy of \(appName).")
@@ -215,25 +217,8 @@ final class CopyServer: @unchecked Sendable {
     /// reads for each connection.
     private func listen() async throws {
         let listener = try NWListener(using: parameters)
-        let once = Once()
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            listener.stateUpdateHandler = { [weak self, weak listener] state in
-                switch state {
-                case .ready:
-                    once.run { continuation.resume() }
-                case .failed(let error):
-                    let failedLater = !once.run { continuation.resume(throwing: error) }
-                    listener?.cancel()
-                    if failedLater { self?.listenAgain() }
-                case .cancelled:
-                    once.run { continuation.resume(throwing: KeepWarmNetError.closed) }
-                default:
-                    break
-                }
-            }
-            listener.newConnectionHandler = { [weak self] connection in self?.arrived(connection) }
-            listener.start(queue: queue)
-        }
+        listener.newConnectionHandler = { [weak self] connection in self?.arrived(connection) }
+        try await listener.start(on: queue) { [weak self] in self?.listenAgain() }
         let kept: Bool = lock.withLock {
             guard !stopped else { return false }
             self.listener = listener

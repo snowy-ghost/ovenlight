@@ -27,6 +27,32 @@ final class Once: @unchecked Sendable {
     }
 }
 
+extension NWListener {
+    /// Starts listening and waits until it's ready. One that fails is cancelled: before it was
+    /// ready this throws, and after, `failedLater` runs, as when iOS reclaims a suspended
+    /// app's listener.
+    func start(on queue: DispatchQueue, failedLater: @escaping @Sendable () -> Void) async throws {
+        let once = Once()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .ready:
+                    once.run { continuation.resume() }
+                case .failed(let error):
+                    let later = !once.run { continuation.resume(throwing: error) }
+                    self?.cancel()
+                    if later { failedLater() }
+                case .cancelled:
+                    once.run { continuation.resume(throwing: KeepWarmNetError.closed) }
+                default:
+                    break
+                }
+            }
+            start(queue: queue)
+        }
+    }
+}
+
 extension NWConnection {
     /// Starts the connection and waits until it's ready. A refused or failed connection, a
     /// cancelled one, or one not ready within `timeout`, throws, and the connection is

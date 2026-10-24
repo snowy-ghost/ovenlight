@@ -222,7 +222,7 @@ final class AppRegistry: ObservableObject {
             }
             await Self.removeDataStore(app.dataStoreID)
         }
-        CopyCertificate.sweep(keeping: Set(apps.map { Discovery.normalizedHost($0.host) }))
+        await CopyContentRules.sweep(keeping: Set(apps.map(\.host)))
     }
 
     /// Deletes a data store's cookies, storage and caches. Always go through
@@ -249,7 +249,7 @@ final class AppRegistry: ObservableObject {
     func sweepUnusedDataStores() async {
         if readInFull {
             CopyStore.shared.sweep(keeping: Set(apps.map(\.dataStoreID)))
-            CopyCertificate.sweep(keeping: Set(apps.map { Discovery.normalizedHost($0.host) }))
+            await CopyContentRules.sweep(keeping: Set(apps.map(\.host)))
         }
         _ = WKWebsiteDataStore.default()
         let all: [UUID] = await withCheckedContinuation { continuation in

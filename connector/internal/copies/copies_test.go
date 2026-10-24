@@ -345,7 +345,7 @@ func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 // An app that refuses this person its start page, and still does a while later, has no
 // copy for them: the last one goes with its bodies, and their iPhone, told so, deletes its
 // own. A refusal that doesn't last, as while a build tool empties its folder, costs
-// nothing.
+// nothing. Both hold however many pages the person opened after the start page.
 func TestARefusedStartPageIsNoCopy(t *testing.T) {
 	s, c := storeIn(t)
 	var refused atomic.Bool
@@ -358,6 +358,10 @@ func TestARefusedStartPageIsNoCopy(t *testing.T) {
 	})
 	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
 	s.Record(t.Context(), "sam", "/", "text/html")
+	for i := range maxRequests {
+		c.add(time.Second)
+		s.Record(t.Context(), "sam", "/p"+strconv.Itoa(i), "")
+	}
 	first, err := build()
 	if err != nil {
 		t.Fatal(err)
@@ -378,6 +382,9 @@ func TestARefusedStartPageIsNoCopy(t *testing.T) {
 		man, err := build()
 		if got := errors.Is(err, ErrNoCopy); got != step.noCopy {
 			t.Fatalf("%+v: man = %+v, err = %v", step, man, err)
+		}
+		if n := len(strings.Fields(paths(s, "sam"))); n != maxRequests+1 {
+			t.Errorf("%+v: %d paths kept", step, n)
 		}
 	}
 	if _, ok := s.Body("sam", first.Entries[0].Body); ok {
@@ -778,7 +785,7 @@ func TestSameOrigin(t *testing.T) {
 }
 
 func TestKeepDeletesOthersAndCollectsTheirBodies(t *testing.T) {
-	s, _ := storeIn(t)
+	s, c := storeIn(t)
 	a := newApp(t, recipes)
 	s.Record(t.Context(), "alex@example.com", "/app.js", "")
 	s.Record(t.Context(), "sam", "/app.js", "")
@@ -797,6 +804,33 @@ func TestKeepDeletesOthersAndCollectsTheirBodies(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.dir, "bodies", alex.Entries[1].Body)); err != nil {
 		t.Errorf("a body both had: %v", err)
+	}
+
+	// A month on, what no device used goes too, though none asks again: alex, who stayed
+	// away, with their copy, and lee's copy and the paths lee stopped using. kim, who has
+	// a new copy, keeps it.
+	s.Record(t.Context(), "lee", "/app.js?v=1", "")
+	s.Build(t.Context(), "lee", host, nil, a.fetchAs("lee"))
+	c.add(2 * time.Hour)
+	s.Record(t.Context(), "lee", "/app.js", "")
+	c.add(requestTTL - time.Hour)
+	kim, _ := s.Build(t.Context(), "kim", host, nil, a.fetchAs("kim"))
+	s.Flush()
+	if _, err := os.Stat(s.memberPath("alex@example.com")); err != nil {
+		t.Fatalf("alex's file: %v", err)
+	}
+	s.Keep(func(string) bool { return true })
+	if _, err := os.Stat(s.memberPath("alex@example.com")); !os.IsNotExist(err) {
+		t.Errorf("a month on, alex's file: %v", err)
+	}
+	if saved, err := os.ReadFile(s.memberPath("lee")); err != nil || strings.Contains(string(saved), "v=1") || paths(s, "lee") != "/app.js" {
+		t.Errorf("lee's file: %s, %v", saved, err)
+	}
+	if bodies, _ := os.ReadDir(filepath.Join(s.dir, "bodies")); len(bodies) != 1 {
+		t.Errorf("%d bodies left", len(bodies))
+	}
+	if _, ok := s.Body("kim", kim.Entries[0].Body); !ok {
+		t.Error("kim's page went")
 	}
 
 	if err := s.Delete(); err != nil {

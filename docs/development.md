@@ -781,6 +781,11 @@ folder, which `e2e.sh` makes, or else a throwaway one.
   proxy in the Go core (`android/core/proxy.go`, `TailnetCore.kt`), and each app has its
   own WebView profile. [security.md](security.md#on-the-phone) says what it refuses, and
   [On Android](security.md#on-android) how it's guarded.
+- **Keep Warm copies** are answered on the phone, a page's requests from its web view's
+  `shouldInterceptRequest` and a download's refetch from an OkHttp interceptor, while the
+  app's route is cleared (`CopyServer.kt`). There's no copy server, front proxy or
+  certificate. Each file of a copy is sealed with a key in Android Keystore
+  (`CopyStore.kt`), as [Keep Warm](security.md#keep-warm) says.
 - **The lock** is Android's biometric prompt: a fingerprint or face, or the screen lock.
   Android 10's prompt can't fall back to the screen lock, so there a button opens the
   screen lock's own screen, at once when no fingerprint or face is enrolled

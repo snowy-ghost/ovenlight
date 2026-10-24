@@ -385,8 +385,7 @@ listed below, and wraps `getUserMedia`, `URL.createObjectURL` and clicks on
 - **Popups and `window.opener`.** `window.open` and `target="_blank"` to the app's own
   address load in the same view; any other site opens in a browser on top of Ovenlight.
 - **Service workers.** Ovenlight doesn't run them. While the computer is away, Ovenlight
-  on iPhone shows its own read-only copy instead ([below](#when-the-computer-is-away)).
-  On Android, assume the app is online.
+  shows its own read-only copy instead ([below](#when-the-computer-is-away)).
 - **WebRTC.** It isn't available: Ovenlight removes it from pages, since its traffic would
   go around Ovenlight's connection to the computer. Don't build calls or peer-to-peer
   features.

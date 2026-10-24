@@ -60,7 +60,7 @@ data class AdminApp(
     val online: Boolean = false,
     val shareable: Boolean = false,
     val guests: Long = 0,
-    /** Who keeps a Keep Warm copy of the app: `owner` or `everyone`, none when it's off or the connector predates it. */
+    /** Who keeps a Keep Warm copy of the app: `owner`, `everyone` or `off`, none from a connector that predates it. */
     val keepWarm: String? = null,
 ) {
     val id: String get() = slug
@@ -897,7 +897,7 @@ class ObjectDecoder<T>(name: String, private val decode: (JsonObject) -> T) : De
  * An integer field, 64 bits as iOS's Int, or null when it's missing, null or another type. A
  * whole number written as 1.0 counts, as iOS reads it.
  */
-private fun JsonObject.int(key: String): Long? {
+internal fun JsonObject.int(key: String): Long? {
     val value = (this[key] as? JsonPrimitive)?.takeIf { !it.isString } ?: return null
     value.longOrNull?.let { return it }
     val number = value.doubleOrNull ?: return null
@@ -905,13 +905,13 @@ private fun JsonObject.int(key: String): Long? {
 }
 
 /** An integer field that must be there and be one. */
-private fun JsonObject.requiredInt(key: String): Long = int(key) ?: throw SerializationException(key)
+internal fun JsonObject.requiredInt(key: String): Long = int(key) ?: throw SerializationException(key)
 
 /** A date field as [AdminAPI.parseDate] reads it, or null when it's missing, null or not a date. */
-private fun JsonObject.date(key: String): Instant? = string(key)?.let(AdminAPI::parseDate)
+internal fun JsonObject.date(key: String): Instant? = string(key)?.let(AdminAPI::parseDate)
 
 /** A date field that must be there and be a date. */
-private fun JsonObject.requiredDate(key: String): Instant = date(key) ?: throw SerializationException(key)
+internal fun JsonObject.requiredDate(key: String): Instant = date(key) ?: throw SerializationException(key)
 
 /** A string field that may be missing or null, but fails as another type. */
 private fun JsonObject.optionalString(key: String): String? {

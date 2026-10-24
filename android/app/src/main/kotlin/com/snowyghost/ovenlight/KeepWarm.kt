@@ -10,7 +10,6 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -180,7 +179,6 @@ class KeepWarmSession(
         }
         val server = CopyServer(CopyResponder(Discovery.normalizedHost(app.host), app.name, app.copyStartTarget, copy), refused)
         this.server = server
-        servers[id] = server
         return copy.manifest.made
     }
 
@@ -189,7 +187,6 @@ class KeepWarmSession(
         if (opening != null) abandoned = true
         val server = server ?: return
         this.server = null
-        servers.remove(app.dataStoreID, server)
         stopShowing(app.dataStoreID)
     }
 
@@ -233,7 +230,7 @@ class KeepWarmSession(
      * Brings a new copy unless the one here, or the last try, is recent, once the page has had
      * a moment to settle: the connector records the page's own requests as they pass.
      */
-    fun refreshIfDue(now: Instant = Instant.now()) = refreshIfDue(app, makeSession, scope, KeepWarm.settle, now)
+    fun refreshIfDue(now: Instant = Instant.now()) = refreshIfDue(app, makeSession, scope, now)
 
     companion object {
         /** When each store last asked its computer for a copy, this launch. */
@@ -252,15 +249,9 @@ class KeepWarmSession(
         private val draining = mutableMapOf<UUID, Int>()
         private val waiting = mutableMapOf<UUID, MutableList<() -> Unit>>()
 
-        /** The copy open for each store, which its service worker's requests reach too. */
-        private val servers = ConcurrentHashMap<UUID, CopyServer>()
-
         /** A session for an app Keep Warm can serve, or null, as for one loaded without a node. */
         fun create(app: WebApp, node: MembershipNode?, scope: CoroutineScope): KeepWarmSession? =
-            if (node == null || !KeepWarm.isAvailable(app)) null else KeepWarmSession(app, { node.makeSession(45_000, 120_000) }, scope)
-
-        /** The copy a store's pages show now, if any: for its service worker, whose requests skip the page's interceptor. */
-        fun serving(storeID: UUID): CopyServer? = servers[storeID]
+            if (node == null || !KeepWarm.isAvailable(app)) null else KeepWarmSession(app, node::copySession, scope)
 
         /**
          * Runs [route], which sends a store's address to its computer, once no dropped view of
@@ -281,8 +272,8 @@ class KeepWarmSession(
             if (count > 1) showing[id] = count - 1 else showing.remove(id)
         }
 
-        /** Brings a new copy of [app] through [makeSession] unless the one here, or the last try, is recent. */
-        fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, settle: Duration = Duration.ZERO, now: Instant = Instant.now()) {
+        /** Brings a new copy of [app] through [makeSession], once [KeepWarm.settle] has passed, unless the one here, or the last try, is recent. */
+        fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now()) {
             val id = app.dataStoreID
             if (showing[id] != null || going.containsKey(id)) return
             if (asked[id]?.let { recent(it, now) } == true) return
@@ -293,7 +284,7 @@ class KeepWarmSession(
             lateinit var job: Job
             job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    delay(settle)
+                    delay(KeepWarm.settle)
                     // A session through the node as it is once the wait is over, and the try counts from here.
                     val send = makeSession() ?: return@launch
                     asked[id] = Instant.now()

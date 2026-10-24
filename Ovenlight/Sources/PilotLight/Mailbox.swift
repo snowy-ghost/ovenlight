@@ -119,15 +119,7 @@ struct MailboxManifest: Decodable {
     }
 
     static func decode(_ data: Data) -> MailboxManifest? {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let text = try decoder.singleValueContainer().decode(String.self)
-            guard let date = CopyManifest.parseDate(text) else {
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a date: \(text)"))
-            }
-            return date
-        }
-        guard let manifest = try? decoder.decode(MailboxManifest.self, from: data), manifest.version == CopyManifest.version else { return nil }
+        guard let manifest = try? AdminAPI.decoder.decode(MailboxManifest.self, from: data), manifest.version == CopyManifest.version else { return nil }
         return manifest
     }
 

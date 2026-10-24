@@ -89,7 +89,7 @@ final class MailboxSealTests: XCTestCase {
         XCTAssertEqual(derived.key.withUnsafeBytes { Data($0) }.base64EncodedString(), starter.key)
         let plain = try MailboxSeal.openStarter(XCTUnwrap(Data(base64Encoded: starter.object)), starter: derived, signedBy: starter.signingKey)
         XCTAssertEqual(String(decoding: plain, as: UTF8.self), starter.plain)
-        XCTAssertEqual(MailboxManifest.decode(plain)?.expires, CopyManifest.parseDate("2026-10-30T19:30:00Z"))
+        XCTAssertEqual(MailboxManifest.decode(plain)?.expires, AdminAPI.parseDate("2026-10-30T19:30:00Z"))
         XCTAssertThrowsError(try MailboxSeal.openStarter(XCTUnwrap(Data(base64Encoded: starter.forged)), starter: derived,
                                                          signedBy: starter.signingKey), "a forged starter")
         let other = MailboxSeal.name(Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)
@@ -130,7 +130,7 @@ final class MailboxFetchTests: XCTestCase {
     private var target: Mailbox.Target!
     private let storeID = UUID()
     /// A day after the vectors' copy was made.
-    private let now = CopyManifest.parseDate("2026-10-24T08:00:00Z")!
+    private let now = AdminAPI.parseDate("2026-10-24T08:00:00Z")!
 
     override func setUpWithError() throws {
         vectors = try MailboxVectors.load()
@@ -278,7 +278,7 @@ final class MailboxFetchTests: XCTestCase {
         try store.commit(manifest: newer, fetched: now, for: storeID)
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .unchanged)
-        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, CopyManifest.parseDate("2026-10-24T08:00:00Z"))
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"))
     }
 
     /// An invite's starter copy opens in a store of its own, only when the link's key signed it.
@@ -296,7 +296,7 @@ final class MailboxFetchTests: XCTestCase {
         let unregistered = await mailbox.openStarter(for: claim(registered: nil), now: now)
         XCTAssertNil(unregistered, "a link whose key didn't register the node, for a network already joined")
         let opened = try await XCTUnwrapAsync(await mailbox.openStarter(for: claim(), now: now))
-        XCTAssertEqual(opened.expires, CopyManifest.parseDate("2026-10-30T19:30:00Z"))
+        XCTAssertEqual(opened.expires, AdminAPI.parseDate("2026-10-30T19:30:00Z"))
         XCTAssertEqual(store.copy(for: opened.storeID, now: now)?.manifest.entries.map(\.path), ["/"])
         let expired = await mailbox.openStarter(for: claim(), now: opened.expires + 1)
         XCTAssertNil(expired, "past its expiry")

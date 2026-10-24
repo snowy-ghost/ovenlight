@@ -1042,12 +1042,16 @@ final class NodeManager: ObservableObject {
 
     private var isRunningTests: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
 
-    /// Brings every node up, checking each live one's listener (see `MembershipNode`).
+    /// Brings every node up, checking each live one's listener (see `MembershipNode`), and
+    /// reads the copies' stamps.
     func didBecomeActive() async {
         guard !isRunningTests else { return }
         // A prewarmed launch before the first unlock after a restart reads no defaults.
         if !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in
+            // Read as the nodes start, for their first look, and again for a copy a launch
+            // before the first unlock couldn't read.
+            group.addTask { await self.warmCopies() }
             if ownerEnabled {
                 group.addTask { await self.owner.ensureRunning() }
             }
@@ -1055,6 +1059,12 @@ final class NodeManager: ObservableObject {
                 group.addTask { await node.ensureRunning() }
             }
         }
+    }
+
+    /// Reads the copies' stamps off the main thread (see `CopyStore.warm`), and draws the
+    /// tiles again when they found one.
+    private func warmCopies() async {
+        if await Task.detached(operation: { CopyStore.shared.warm() }).value { objectWillChange.send() }
     }
 
     func rediscover() async {
@@ -1170,12 +1180,13 @@ final class NodeManager: ObservableObject {
     /// Brings new copies of the apps whose computers answered the last look, when due, so a
     /// copy is as fresh as the last time Ovenlight was open, not only as the last time its
     /// app was. Each node's look runs as it starts and whenever Ovenlight comes to the
-    /// front. Only apps that have a copy: the first comes from opening one.
+    /// front. Only apps that have a copy: the first comes from opening one. The app on
+    /// screen brings its own (see `KeepWarmSession.refreshAfterLook`).
     func refreshCopies() {
         for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
             guard let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
-            KeepWarmSession.refreshIfDue(app: app, node: node)
+            KeepWarmSession.refreshAfterLook(app: app, node: node)
         }
     }
 
