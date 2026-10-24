@@ -86,10 +86,10 @@ func removedGuestCopyLine(name, app string) string {
 }
 
 // recordForCopy is the proxy's ModifyResponse: it notes that the caller opened the app,
-// whatever the request and its answer, then a GET the caller's copy should keep, and one
-// it leaves out only for its no-store. A no-store start page is still recorded, as one the
-// caller opened: no phone shows a copy without it, so the build ends their copy (see
-// copies.Store.Build) rather than ask the app for every other path.
+// whatever the request and its answer, then a GET the caller's copy should keep. A start
+// page marked no-store is recorded too, as one the caller opened: no phone shows a copy
+// without it, so the build ends their copy (see copies.Store.Build) rather than ask the
+// app for every other path.
 func (n *appNode) recordForCopy(resp *http.Response) error {
 	req := resp.Request
 	c, _ := req.Context().Value(callerKey{}).(caller)
@@ -97,36 +97,12 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 		return nil
 	}
 	n.copies.Opened(req.Context(), c.userID())
-	switch {
-	case copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header):
-		n.copies.Record(req.Context(), c.userID(), req.URL.RequestURI(), req.Header.Get("Accept"))
-		n.sawNoStore(req.URL.Path, false)
-	case copies.LeftOut(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header):
-		if req.URL.RequestURI() == "/" {
-			n.copies.Record(req.Context(), c.userID(), "/", req.Header.Get("Accept"))
-		}
-		n.sawNoStore(req.URL.Path, true)
+	path := req.URL.RequestURI()
+	if copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) ||
+		path == "/" && copies.LeftOut(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) {
+		n.copies.Record(req.Context(), c.userID(), path, req.Header.Get("Accept"))
 	}
 	return nil
-}
-
-// maxNoStore is how many paths answered with no-store a node remembers, for check.
-const maxNoStore = 3
-
-// sawNoStore notes whether the app last answered path with no-store, which copies leave
-// out: the paths it did, most recent first. Whoever sent the request chose the path, so
-// it's kept as the proxy's log prints one.
-func (n *appNode) sawNoStore(path string, noStore bool) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if !noStore && len(n.noStore) == 0 {
-		return
-	}
-	path = logPath(path)
-	n.noStore = slices.DeleteFunc(n.noStore, func(p string) bool { return p == path })
-	if noStore {
-		n.noStore = slices.Insert(n.noStore, 0, path)[:min(len(n.noStore)+1, maxNoStore)]
-	}
 }
 
 // handleCopy answers GET /__ovenlight/copy with the caller's copy, and
