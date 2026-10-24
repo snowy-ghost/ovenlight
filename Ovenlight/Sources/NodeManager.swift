@@ -1018,12 +1018,16 @@ final class NodeManager: ObservableObject {
 
     private var isRunningTests: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
 
-    /// Brings every node up, checking each live one's listener (see `MembershipNode`).
+    /// Brings every node up, checking each live one's listener (see `MembershipNode`), and
+    /// reads the copies' stamps.
     func didBecomeActive() async {
         guard !isRunningTests else { return }
         // A prewarmed launch before the first unlock after a restart reads no defaults.
         if !ownerEnabled, UserDefaults.standard.bool(forKey: Self.ownerEnabledKey) { ownerEnabled = true }
         await withTaskGroup(of: Void.self) { group in
+            // Read as the nodes start, for their first look, and again for a copy a launch
+            // before the first unlock couldn't read.
+            group.addTask { await self.warmCopies() }
             if ownerEnabled {
                 group.addTask { await self.owner.ensureRunning() }
             }
@@ -1031,6 +1035,12 @@ final class NodeManager: ObservableObject {
                 group.addTask { await node.ensureRunning() }
             }
         }
+    }
+
+    /// Reads the copies' stamps off the main thread (see `CopyStore.warm`), and draws the
+    /// tiles again when they found one.
+    private func warmCopies() async {
+        if await Task.detached(operation: { CopyStore.shared.warm() }).value { objectWillChange.send() }
     }
 
     func rediscover() async {

@@ -117,7 +117,8 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path))
     }
 
-    /// The launcher's view of a copy: read once, then kept as copies come and go.
+    /// The launcher's view of a copy: read once, off the main thread, then kept as copies come
+    /// and go. One that can't be read yet, as before the first unlock, is read the next time.
     func testStampFollowsTheCopy() throws {
         let store = temporaryStore(self)
         let id = UUID()
@@ -125,14 +126,21 @@ final class CopyStoreTests: XCTestCase {
         let fetched = Date(timeIntervalSince1970: 1_791_727_400)
         try saveCopy(recipeBox, in: store, id: id, fetched: fetched)
         XCTAssertEqual(store.stamp(for: id, now: fetched), CopyStore.Stamp(made: Date(timeIntervalSince1970: 1_791_727_327), fetched: fetched))
-        XCTAssertEqual(CopyStore(root: store.root).stamp(for: id, now: fetched)?.fetched, fetched, "read from the copy on disk")
+        let launched = CopyStore(root: store.root)
+        XCTAssertNil(launched.stamp(for: id, now: fetched), "nothing read before warm")
+        let file = store.directory(for: id).appendingPathComponent("copy.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
+        XCTAssertFalse(launched.warm(now: fetched))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file)
+        XCTAssertTrue(launched.warm(now: fetched), "and tiles drawn before it draw again")
+        XCTAssertEqual(launched.stamp(for: id, now: fetched)?.fetched, fetched, "read from the copy on disk")
         XCTAssertNil(store.stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")
         store.remove(id)
         XCTAssertNil(store.stamp(for: id, now: fetched))
     }
 
     /// Tiles draw from the stamp on the main thread, so it reads none of a copy's entries,
-    /// and a copy too old to show goes as the stamp finds it.
+    /// and a copy too old to show goes as warming finds it.
     func testStampReadsOnlyTheDates() throws {
         let store = temporaryStore(self)
         let id = UUID()
@@ -141,9 +149,12 @@ final class CopyStoreTests: XCTestCase {
         try Data(#"{"fetched":"2026-10-11T14:05:00Z","manifest":{"version":1,"made":"2026-10-11T14:02:07.5Z","entries":"unread"}}"#.utf8)
             .write(to: folder.appendingPathComponent("copy.json"))
         let fetched = try XCTUnwrap(CopyManifest.parseDate("2026-10-11T14:05:00Z"))
+        store.warm(now: fetched)
         XCTAssertEqual(store.stamp(for: id, now: fetched),
                        CopyStore.Stamp(made: try XCTUnwrap(CopyManifest.parseDate("2026-10-11T14:02:07.5Z")), fetched: fetched))
-        XCTAssertNil(CopyStore(root: store.root).stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")
+        let later = CopyStore(root: store.root)
+        later.warm(now: fetched + CopyStore.maxAge)
+        XCTAssertNil(later.stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "and deleted")
     }
 
@@ -151,6 +162,8 @@ final class CopyStoreTests: XCTestCase {
         let store = temporaryStore(self)
         let kept = try saveCopy(recipeBox, in: store), gone = try saveCopy(recipeBox, in: store)
         store.sweep(keeping: [kept])
+        XCTAssertNotNil(store.stamp(for: kept), "still known, with nothing read again")
+        XCTAssertNil(store.stamp(for: gone))
         XCTAssertNotNil(store.copy(for: kept))
         XCTAssertNil(store.copy(for: gone))
         store.remove(kept)
