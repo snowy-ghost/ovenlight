@@ -249,7 +249,8 @@ struct SharingAppView: View {
                             Text("Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.")
                             if app.guestsKeepCopies {
                                 Text("Guests’ phones keep a read-only copy of \(app.name), with what each of them opened, for when your computer is asleep.")
-                            } else if app.keepWarm != nil {
+                            } else if app.keepWarm == "owner" {
+                                // Not for off, which the owner chose: the command would turn their own copy back on.
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("Guests’ phones don’t keep a copy of \(app.name) for when your computer is asleep. To let them, run this on its computer:")
                                     Text(verbatim: "ovenlight publish --slug \(app.slug) --keep-warm everyone")
