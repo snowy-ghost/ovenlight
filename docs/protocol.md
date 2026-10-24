@@ -344,9 +344,9 @@ when its host is a `ts.net` name:
   answer. A page already open gives way to its copy when a tapped link or Reload can't
   reach the computer, and when it comes back on screen, from the Home Screen or another
   app, and the computer hasn't answered 10 seconds of probes, or its node or the iPhone
-  hasn't been online for 30 seconds. One the person is typing in stays. A node that then
-  needs a sign-in or the owner's approval shows that screen over the copy. The copy
-  opens on the page the person was on, or was going to, when it holds that page, and
+  hasn't been online for 30 seconds. One the person is typing in stays. When the owner's
+  own node then needs a sign-in or the iPhone's approval in Tailscale, that screen shows
+  over the copy. The copy opens on the page the person was on, or was going to, when it holds that page, and
   otherwise on the start page. A copy without the app's start page isn't shown. The copy
   is served from the iPhone at the app's own address, and Ovenlight's capsule at the top
   says "Copy from 2:14 PM", its handle "Copy 2:14 PM". VoiceOver hears when a copy opens

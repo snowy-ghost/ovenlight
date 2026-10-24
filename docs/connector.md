@@ -370,9 +370,8 @@ ovenlight publish --slug recipe-box --keep-warm everyone
 iPhones keep a copy. `check` warns about answers marked `Cache-Control: no-store`, which
 copies leave out. The connector keeps each person's copy in the `copies` folder of its
 state directory, and deletes it when the person is removed, when the setting no longer
-covers them, or when you unpublish the app. A guest whose iPhone is offline when you
-remove them keeps their copy until Ovenlight there next connects and learns of it, 30
-days at most.
+covers them, or when you unpublish the app. A guest keeps their copy until Ovenlight on
+their iPhone next goes online and learns of it, 30 days at most.
 
 ### Keep an app running
 

@@ -251,8 +251,8 @@ extension ConnectionCopy {
         if appDown {
             return "\(app) isn’t responding on \(computer(of: owner)), so \(copy). Changes are off until it’s back."
         }
-        let whose = computer(of: owner)
-        return "\(whose.prefix(1).uppercased() + whose.dropFirst()) can’t be reached, so \(copy). Changes are off until the computer is back."
+        let whose = owner == nil ? "Your computer" : computer(of: owner)
+        return "\(whose) can’t be reached, so \(copy). Changes are off until the computer is back."
     }
 }
 
