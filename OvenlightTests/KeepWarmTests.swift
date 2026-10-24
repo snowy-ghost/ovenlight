@@ -80,12 +80,6 @@ final class CopyManifestTests: XCTestCase {
         json["entries"] = (0..<9).map { var e = entry; e["path"] = "/\($0)"; return e }
         XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), "more than a copy may hold")
     }
-
-    func testReadsTimesWithOrWithoutFractions() {
-        XCTAssertEqual(CopyManifest.parseDate("2026-10-11T14:02:07Z")?.timeIntervalSince1970, 1_791_727_327)
-        XCTAssertEqual(CopyManifest.parseDate("2026-10-11T14:02:07.250Z")?.timeIntervalSince1970, 1_791_727_327.25)
-        XCTAssertNil(CopyManifest.parseDate("yesterday"))
-    }
 }
 
 final class CopyStoreTests: XCTestCase {
@@ -148,10 +142,10 @@ final class CopyStoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(#"{"fetched":"2026-10-11T14:05:00Z","manifest":{"version":1,"made":"2026-10-11T14:02:07.5Z","entries":"unread"}}"#.utf8)
             .write(to: folder.appendingPathComponent("copy.json"))
-        let fetched = try XCTUnwrap(CopyManifest.parseDate("2026-10-11T14:05:00Z"))
+        let fetched = try XCTUnwrap(AdminAPI.parseDate("2026-10-11T14:05:00Z"))
         store.warm(now: fetched)
         XCTAssertEqual(store.stamp(for: id, now: fetched),
-                       CopyStore.Stamp(made: try XCTUnwrap(CopyManifest.parseDate("2026-10-11T14:02:07.5Z")), fetched: fetched))
+                       CopyStore.Stamp(made: try XCTUnwrap(AdminAPI.parseDate("2026-10-11T14:02:07.5Z")), fetched: fetched))
         let later = CopyStore(root: store.root)
         later.warm(now: fetched + CopyStore.maxAge)
         XCTAssertNil(later.stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")

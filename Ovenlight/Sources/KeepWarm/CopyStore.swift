@@ -38,34 +38,13 @@ struct CopyManifest: Decodable, Equatable {
     /// doesn't keep, a body that isn't a hash or is too large, a path seen before) is left
     /// out, and costs only itself.
     static func decode(_ data: Data) -> CopyManifest? {
-        guard var manifest = try? decoder().decode(CopyManifest.self, from: data), manifest.version == version else { return nil }
+        guard var manifest = try? AdminAPI.decoder.decode(CopyManifest.self, from: data), manifest.version == version else { return nil }
         var paths = Set<String>()
         manifest.entries = manifest.entries.filter { entry in
             entry.path.hasPrefix("/") && !entry.path.hasPrefix("//") && (200..<400).contains(entry.status)
                 && isHash(entry.body) && (0...maxBody).contains(entry.size) && paths.insert(entry.path).inserted
         }
         return manifest.entries.reduce(0) { $0 + $1.size } <= maxTotal ? manifest : nil
-    }
-
-    /// Reads dates as RFC 3339 (see `parseDate`).
-    static func decoder() -> JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let text = try decoder.singleValueContainer().decode(String.self)
-            guard let date = parseDate(text) else {
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a date: \(text)"))
-            }
-            return date
-        }
-        return decoder
-    }
-
-    /// RFC 3339, with or without fractional seconds.
-    static func parseDate(_ text: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        if let date = formatter.date(from: text) { return date }
-        formatter.formatOptions.insert(.withFractionalSeconds)
-        return formatter.date(from: text)
     }
 
     static func isHash(_ text: String) -> Bool {
@@ -131,7 +110,7 @@ struct CopyStore: Sendable {
     func copy(for storeID: UUID, now: Date = .now) -> Copy? {
         guard let data = try? Data(contentsOf: copyFile(storeID)),
               let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let fetchedText = file["fetched"] as? String, let fetched = CopyManifest.parseDate(fetchedText),
+              let fetchedText = file["fetched"] as? String, let fetched = AdminAPI.parseDate(fetchedText),
               let raw = file["manifest"], let manifestData = try? JSONSerialization.data(withJSONObject: raw),
               let manifest = CopyManifest.decode(manifestData) else { return nil }
         guard now.timeIntervalSince(fetched) < Self.maxAge else {
@@ -181,7 +160,7 @@ struct CopyStore: Sendable {
     private func read(_ storeID: UUID, now: Date) -> Known? {
         guard FileManager.default.fileExists(atPath: copyFile(storeID).path) else { return Known.none }
         guard let data = try? Data(contentsOf: copyFile(storeID)) else { return nil }
-        guard let file = try? CopyManifest.decoder().decode(StampFile.self, from: data), file.manifest.version == CopyManifest.version else {
+        guard let file = try? AdminAPI.decoder.decode(StampFile.self, from: data), file.manifest.version == CopyManifest.version else {
             return Known.none
         }
         guard now.timeIntervalSince(file.fetched) < Self.maxAge else {
