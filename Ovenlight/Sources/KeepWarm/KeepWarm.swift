@@ -174,8 +174,14 @@ final class KeepWarmSession {
         showing[id] = showing[id].flatMap { $0 > 1 ? $0 - 1 : nil }
     }
 
-    /// Whether this iPhone has a copy of the app to show.
-    var hasCopy: Bool { CopyStore.shared.stamp(for: app.dataStoreID) != nil }
+    /// Whether this iPhone has a copy of the app to show. One Ovenlight hasn't read yet this
+    /// launch (see `CopyStore.warm`) is read now, off the main thread.
+    var hasCopy: Bool {
+        get async {
+            let id = app.dataStoreID
+            return await Task.detached { CopyStore.shared.readStamp(for: id) }.value != nil
+        }
+    }
 
     /// Whether the copy is open, at the app's address.
     var isOpen: Bool { server != nil }

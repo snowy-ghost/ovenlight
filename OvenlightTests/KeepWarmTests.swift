@@ -1166,6 +1166,20 @@ final class KeepWarmSessionTests: XCTestCase {
         await KeepWarmSession.stopFetching(other.dataStoreID)
     }
 
+    /// An app opened as Ovenlight starts, before it has read the copies it saved earlier (see
+    /// `CopyStore.warm`), as from a link while the phone is offline: opening asks for its copy
+    /// and gets it, rather than You're Offline.
+    func testOpeningFindsACopyNotReadYet() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        // Saved by an earlier launch.
+        try saveCopy(recipeBox, in: CopyStore(root: CopyStore.shared.root), id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        XCTAssertNil(CopyStore.shared.stamp(for: app.dataStoreID), "read already")
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: MembershipNode(id: "keep-warm-session-test") { nil }))
+        let found = await session.hasCopy
+        XCTAssertTrue(found, "taken for no copy")
+    }
+
     /// A view the pool drops while its copy opens, and the one that replaces it: the first
     /// open comes to nothing, and the copy the second shows keeps its address and its guard.
     func testAnOpenClosedMidwayLeavesTheNextCopyAlone() async throws {
