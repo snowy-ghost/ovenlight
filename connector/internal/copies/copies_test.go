@@ -192,6 +192,30 @@ func recipes(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Writes during a build don't keep its caller waiting on build after build: it gets the
+// build it started, and the next call makes a new one.
+func TestBuildDuringWrites(t *testing.T) {
+	s, _ := storeIn(t)
+	s.Record(t.Context(), "sam", "/", "")
+	var builds atomic.Int32
+	fetch := func(ctx context.Context, path, accept string) (*http.Response, error) {
+		s.Wrote()
+		builds.Add(1)
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "text/html")
+		rec.WriteString("<h1>Hello</h1>")
+		return rec.Result(), nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if man, err := s.Build(ctx, "sam", host, nil, fetch); err != nil || len(man.Entries) != 1 || builds.Load() != 1 {
+		t.Fatalf("Build = %v, %v after %d builds", man, err, builds.Load())
+	}
+	if _, err := s.Build(ctx, "sam", host, nil, fetch); err != nil || builds.Load() != 2 {
+		t.Fatalf("the next Build: %v after %d builds", err, builds.Load())
+	}
+}
+
 func TestBuildReplaysAsTheMember(t *testing.T) {
 	s, _ := storeIn(t)
 	a := newApp(t, recipes)

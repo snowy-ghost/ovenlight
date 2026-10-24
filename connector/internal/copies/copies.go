@@ -345,6 +345,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		return nil, err
 	}
 	m := s.memberLocked(userID)
+	ran := false
 	for {
 		now := s.Now()
 		switch {
@@ -360,7 +361,17 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 			err := m.failed
 			s.mu.Unlock()
 			return nil, err
+		case ran && m.building == nil:
+			// The build this call started, though a write since marked it stale: waiting for
+			// another could go on while writes keep coming, and the write's own poke builds.
+			man, err := m.Manifest, m.failed
+			s.mu.Unlock()
+			if err != nil {
+				return nil, err
+			}
+			return man, nil
 		case m.building == nil:
+			ran = true
 			run, stop := context.WithTimeout(context.Background(), buildTimeout)
 			m.building, m.stop, m.failed, m.stale = make(chan struct{}), stop, nil, false
 			go s.build(run, m, m.Manifest, m.RefusedSince, wanted(m.Requests, now), host, who, fetch)
