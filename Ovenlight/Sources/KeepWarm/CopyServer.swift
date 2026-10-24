@@ -217,25 +217,8 @@ final class CopyServer: @unchecked Sendable {
     /// reads for each connection.
     private func listen() async throws {
         let listener = try NWListener(using: parameters)
-        let once = Once()
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            listener.stateUpdateHandler = { [weak self, weak listener] state in
-                switch state {
-                case .ready:
-                    once.run { continuation.resume() }
-                case .failed(let error):
-                    let failedLater = !once.run { continuation.resume(throwing: error) }
-                    listener?.cancel()
-                    if failedLater { self?.listenAgain() }
-                case .cancelled:
-                    once.run { continuation.resume(throwing: KeepWarmNetError.closed) }
-                default:
-                    break
-                }
-            }
-            listener.newConnectionHandler = { [weak self] connection in self?.arrived(connection) }
-            listener.start(queue: queue)
-        }
+        listener.newConnectionHandler = { [weak self] connection in self?.arrived(connection) }
+        try await listener.start(on: queue) { [weak self] in self?.listenAgain() }
         let kept: Bool = lock.withLock {
             guard !stopped else { return false }
             self.listener = listener

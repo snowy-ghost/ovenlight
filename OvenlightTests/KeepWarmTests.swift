@@ -555,14 +555,7 @@ final class FakeNodeProxy: @unchecked Sendable {
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in Task { await self?.serve(connection) } }
-        let once = Once()
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            listener.stateUpdateHandler = { state in
-                if case .ready = state { once.run { continuation.resume() } }
-                if case .failed(let error) = state { once.run { continuation.resume(throwing: error) } }
-            }
-            listener.start(queue: queue)
-        }
+        try await listener.start(on: queue) {}
         self.listener = listener
         port = listener.port!.rawValue
     }
@@ -1006,14 +999,7 @@ final class PageServer: @unchecked Sendable {
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] in self?.serve($0) }
-        let once = Once()
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            listener.stateUpdateHandler = { state in
-                if case .ready = state { once.run { continuation.resume() } }
-                if case .failed(let error) = state { once.run { continuation.resume(throwing: error) } }
-            }
-            listener.start(queue: queue)
-        }
+        try await listener.start(on: queue) {}
     }
 
     func stop() { listener.cancel() }
