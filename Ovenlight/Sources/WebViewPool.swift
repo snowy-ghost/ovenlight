@@ -660,7 +660,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// Back to the live app, once the copy's page is gone (see `clearCopysPage`): its
     /// address goes to its computer again. The next load replaces the empty page with the
-    /// page the copy replaced, or where the person moved on to in the copy. Until it has
+    /// page the copy replaced, or where the person moved on to in the copy (see
+    /// `pageAfterCopy`). Until it has
     /// loaded, the placeholder covers the page. False, the copy still open, when a
     /// navigation of the page's own took the empty page's place.
     private func leaveCopy() async -> Bool {
@@ -670,6 +671,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if copyMade != nil, !stopped, !hasLoadedOnce, clearing == nil, underWay.isEmpty { _ = await showCopy() }
             return false
         }
+        let current = webView?.backForwardList.currentItem?.url
+        returnTo = Self.pageAfterCopy(replaced: returnTo, landing: copyLanding, current: current) { keepWarm?.holds($0) == true }
+            ?? app.startURL
         looking?.cancel()
         keepWarm?.close()
         if let copyRules {
@@ -679,13 +683,19 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         copyRules = nil
         copyMade = nil
         lookingForLive = false
-        let current = webView?.backForwardList.currentItem?.url
-        let movedOn = copyLanding != nil && current != copyLanding
-        returnTo = (movedOn ? current : returnTo ?? current) ?? app.startURL
         copyLanding = nil
         hasLoadedOnce = false
         unloads += 1
         return true
+    }
+
+    /// Where the live app picks up after its copy: where the person moved on to in the copy,
+    /// when the copy held that page, else the page the copy replaced, or the one it opened
+    /// on. A page the copy didn't hold, which a link or a GET form asked for, would carry
+    /// to the live app something done in the copy.
+    nonisolated static func pageAfterCopy(replaced: URL?, landing: URL?, current: URL?, held: (URL) -> Bool) -> URL? {
+        if let landing, let current, current != landing, held(current) { return current }
+        return replaced ?? landing
     }
 
     /// Replaces the page showing the copy with an empty one at the same address while the

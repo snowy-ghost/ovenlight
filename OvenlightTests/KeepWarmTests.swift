@@ -403,6 +403,20 @@ final class CopyCertificateTests: XCTestCase {
 }
 
 final class KeepWarmTrustTests: XCTestCase {
+    /// Live again, the app picks up where the person moved on to in the copy only when the
+    /// copy held that page, else where the copy took over.
+    func testThePageAfterTheCopy() {
+        let replaced = URL(string: "https://\(appHost)/recipes/7")!, landing = URL(string: "https://\(appHost)/")!
+        let list = URL(string: "https://\(appHost)/list")!, logout = URL(string: "https://\(appHost)/logout")!
+        func after(_ replaced: URL?, current: URL) -> URL? {
+            WebCoordinator.pageAfterCopy(replaced: replaced, landing: landing, current: current) { $0 != logout }
+        }
+        XCTAssertEqual(after(replaced, current: list), list, "moved on to a page the copy held")
+        XCTAssertEqual(after(replaced, current: logout), replaced, "a page the copy didn't hold")
+        XCTAssertEqual(after(replaced, current: landing), replaced, "didn't move on")
+        XCTAssertEqual(after(nil, current: logout), landing, "opened with nothing to replace")
+    }
+
     func testOnlyTheCopyServersCertificateForTheAppsHost() throws {
         let ours = try CopyCertificate.identity(for: appHost).certificate
         let other = try CopyCertificate.identity(for: "notes.tailabc123.ts.net").certificate
