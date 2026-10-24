@@ -278,7 +278,8 @@ struct PilotLightView: View {
             }
         }
         .subscriptionStoreControlStyle(.prominentPicker)
-        .storeButton(.visible, for: .restorePurchases)
+        // Terms and Privacy under the prices, as App Review asks of a subscription.
+        .storeButton(.visible, for: .restorePurchases, .policies)
         .subscriptionStorePolicyDestination(url: Self.privacyPolicy, for: .privacyPolicy)
         .subscriptionStorePolicyDestination(url: Self.terms, for: .termsOfService)
         .onInAppPurchaseCompletion { _, result in
