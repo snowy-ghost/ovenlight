@@ -265,7 +265,7 @@ struct OwnerApprovalPrompt: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 SettingsSymbol(systemName: "checkmark.shield", color: .ember)
-                Text("Approve This \(ConnectionCopy.device)")
+                Text(ConnectionCopy.approveDevice)
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -433,7 +433,7 @@ struct AddAppView: View {
                         } else if case .needsLogin(let url) = node.state {
                             Button("Sign In to Your Computers") { router.present(.login(url)) }
                         } else if node.state == .awaitingApproval {
-                            Button("Approve This \(ConnectionCopy.device)") { router.present(.approve) }
+                            Button(ConnectionCopy.approveDevice) { router.present(.approve) }
                         }
                     }
                     .ovenlightRows()
@@ -518,7 +518,7 @@ struct SettingsView: View {
                                 }
                             }
                             if node.state == .awaitingApproval {
-                                Button("Approve This \(ConnectionCopy.device)") { router.present(.approve) }
+                                Button(ConnectionCopy.approveDevice) { router.present(.approve) }
                             }
                             if signedIn {
                                 Button("Sign Out", role: .destructive) { confirming = true }
