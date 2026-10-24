@@ -464,16 +464,21 @@ final class CopyCertificateTests: XCTestCase {
     }
 
     /// An app gone, its copy's rule list goes: WebKit keeps it on disk, and it names the
-    /// app's host.
+    /// app's host. So does a list an earlier version compiled under a name no longer used.
     @MainActor
     func testTheRuleListsOfAppsGoneAreSwept() async throws {
         let gone = "gone.tailabc123.ts.net"
         for host in [appHost, gone] { _ = await CopyContentRules.list(for: host) }
         _ = await (CopyContentRules.leaving.value, CopyContentRules.dropped.value)
+        let installed = await ContentRules.install(in: WKWebView())
+        XCTAssertTrue(installed)
+        _ = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "local-addresses",
+                                                                             encodedContentRuleList: ContentRules.json())
         await CopyContentRules.sweep(keeping: [appHost.uppercased()])
         let left = Set(await WKContentRuleListStore.default().availableIdentifiers() ?? [])
-        XCTAssertTrue(left.isSuperset(of: ["copy \(appHost)", "copy leaving", "copy dropped"]), "\(left)")
+        XCTAssertTrue(left.isSuperset(of: ["copy \(appHost)", "copy leaving", "copy dropped", "content-rules"]), "\(left)")
         XCTAssertFalse(left.contains("copy \(gone)"))
+        XCTAssertFalse(left.contains("local-addresses"), "an earlier version's list")
     }
 
     /// While a copy shows, only the app's own address loads.

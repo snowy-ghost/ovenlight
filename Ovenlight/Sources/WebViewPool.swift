@@ -1910,9 +1910,12 @@ enum ContentRules {
         return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
     }
 
+    /// The list's name in WebKit's store (see `CopyContentRules.sweep`).
+    nonisolated static let identifier = "content-rules"
+
     private static let compiled = Task { () -> WKContentRuleList? in
         do {
-            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "content-rules",
+            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier,
                                                                                      encodedContentRuleList: json())
         } catch {
             Logger(subsystem: "com.snowyghost.ovenlight", category: "node")

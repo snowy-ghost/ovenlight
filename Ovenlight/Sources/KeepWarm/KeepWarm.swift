@@ -371,12 +371,13 @@ enum CopyContentRules {
 
     private static func identifier(for host: String) -> String { "copy " + Discovery.normalizedHost(host) }
 
-    /// Removes the lists of hosts not in `hosts`, as for apps removed: WebKit keeps a list on
-    /// disk until it's removed, and it names its host.
+    /// Removes every list Ovenlight no longer uses: those of hosts not in `hosts`, as for apps
+    /// removed (WebKit keeps a list on disk until it's removed, and it names its host), and
+    /// one an earlier version compiled under another name.
     static func sweep(keeping hosts: Set<String>) async {
         let store: WKContentRuleListStore = WKContentRuleListStore.default()
-        let kept = Set(hosts.map(identifier)).union(["copy leaving", "copy dropped"])
-        for identifier in await store.availableIdentifiers() ?? [] where identifier.hasPrefix("copy ") && !kept.contains(identifier) {
+        let kept = Set(hosts.map(identifier)).union(["copy leaving", "copy dropped", ContentRules.identifier])
+        for identifier in await store.availableIdentifiers() ?? [] where !kept.contains(identifier) {
             try? await store.removeContentRuleList(forIdentifier: identifier)
         }
     }
