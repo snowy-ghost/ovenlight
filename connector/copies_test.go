@@ -223,7 +223,7 @@ func TestCopyWhileTheAppIsDown(t *testing.T) {
 	}
 }
 
-// Copies go with the guests, the setting and the apps that had them.
+// Copies go with the guests, the setting, the apps that had them and time.
 func TestSweepCopies(t *testing.T) {
 	d, _ := testDaemon(t)
 	n, _ := serveCopyApp(t, d)
@@ -250,6 +250,15 @@ func TestSweepCopies(t *testing.T) {
 	if members() != 1 || getAs(n, ownerID, copyPath).Code != http.StatusOK {
 		t.Errorf("after removing sam: %d members", members())
 	}
+
+	// Every sync ages what is left, even one that can't reach the API, as with no credential.
+	os.Remove(credentialsPath(d.configPath))
+	n.copies.Now = func() time.Time { return wireT0.Add(31 * 24 * time.Hour) }
+	d.syncOnce()
+	if members() != 0 {
+		t.Errorf("a month on: %d members", members())
+	}
+	manifestOf(t, getAs(n, ownerID, copyPath))
 
 	app.KeepWarm = keepWarmOff
 	n.setApp(app)
