@@ -55,6 +55,7 @@ struct LauncherView: View {
                                   connect: { router.present(.login($0)) }, approve: { router.present(.approve) })
                     PendingInvitesBanner { router.present(.join(JoinRequest(invite: .success($0)))) }
                         .padding(.horizontal, 26)
+                    if node.ownerEnabled { PilotLightCard() }
                 }
                 // The reader's own size: the grid's limit is for its names.
                 .dynamicTypeSize(typeSize)
@@ -184,6 +185,8 @@ struct LauncherView: View {
         #endif
         guard node.ownerIsConnected, registry.apps.contains(where: { !$0.isShared && $0.discovered }) else { return }
         if force { await sharing.refresh(apps: registry.apps) } else { await sharing.refreshIfStale(apps: registry.apps) }
+        // What the owner's apps missed for want of Pilot Light, for its card.
+        await PilotLightStore.shared.loadComputers(apps: registry.apps)
     }
 
     private func isPresent(_ item: Binding<WebApp?>) -> Binding<Bool> {

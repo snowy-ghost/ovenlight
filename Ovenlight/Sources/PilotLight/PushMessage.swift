@@ -91,6 +91,10 @@ struct PushPresentation: Equatable {
             return PushPresentation(title: PushCopy.unreachableTitle(computer),
                                     subtitle: "", body: PushCopy.unreachableBody(apps: message.apps ?? [], more: message.more ?? 0),
                                     thread: "computers", host: nil, path: nil, quiet: seenBefore || age > alertNews)
+        case "test":
+            guard let title = message.title, !title.isEmpty else { return nil }
+            return PushPresentation(title: title, subtitle: "", body: message.body ?? "", thread: "pilot-light",
+                                    host: nil, path: nil, quiet: seenBefore || age > appNews)
         default:
             return nil
         }
@@ -126,6 +130,8 @@ enum PushRendering {
             switch message.kind {
             case "app": return message.host.map(PushKeys.normalized) == appKey.host ? message : nil
             case "down": return appKey.owner ? message : nil
+            // Only this iPhone seals to its own key.
+            case "test": return appKey.host == PushKeys.selfHost ? message : nil
             default: return message
             }
         }

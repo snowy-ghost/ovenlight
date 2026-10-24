@@ -765,6 +765,10 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(status.product, "com.snowyghost.ovenlight.pilotlight.monthly")
                 XCTAssertNotNil(status.expires)
                 XCTAssertEqual(status.devices, 2)
+                XCTAssertEqual(status.apps.map(\.slug), ["coach", "chores"], "every published app, quiet ones too")
+                XCTAssertEqual(status.apps.first?.waits.first?.name, "Sam")
+                XCTAssertEqual(status.apps.map(\.missed), [true, false], "copies off for guests is no miss")
+                XCTAssertEqual(status.apps.last?.copiesOff, 4)
             case _ where name.hasPrefix("error-"):
                 XCTAssertEqual(ConnectorError(header: nil, body: data)?.rawValue, String(name.dropFirst("error-".count)))
                 XCTAssertNotNil(AdminAPI.errorMessage(data))

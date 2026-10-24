@@ -240,9 +240,9 @@ final class PilotLightProductsTests: XCTestCase {
         let subscriptions = try XCTUnwrap(groups.first?["subscriptions"] as? [[String: Any]])
         XCTAssertEqual(Set(subscriptions.compactMap { $0["productID"] as? String }), Set(PilotLightStore.productIDs))
         let byID = Dictionary(uniqueKeysWithValues: subscriptions.map { ($0["productID"] as? String ?? "", $0) })
-        XCTAssertEqual(byID[PilotLightStore.productIDs[0]]?["displayPrice"] as? String, "2.99")
+        XCTAssertEqual(byID[PilotLightStore.productIDs[0]]?["displayPrice"] as? String, "4.99")
         XCTAssertEqual(byID[PilotLightStore.productIDs[0]]?["recurringSubscriptionPeriod"] as? String, "P1M")
-        XCTAssertEqual(byID[PilotLightStore.productIDs[1]]?["displayPrice"] as? String, "24.99")
+        XCTAssertEqual(byID[PilotLightStore.productIDs[1]]?["displayPrice"] as? String, "39.99")
         XCTAssertEqual(byID[PilotLightStore.productIDs[1]]?["recurringSubscriptionPeriod"] as? String, "P1Y")
         for subscription in subscriptions {
             XCTAssertEqual(subscription["familyShareable"] as? Bool, true)

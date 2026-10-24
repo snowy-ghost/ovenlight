@@ -16,6 +16,9 @@ enum PushKeys {
     static let service = "com.snowyghost.ovenlight.push"
     /// The label of an owner's app's key: its connector's sleep alert opens with it.
     static let ownerLabel = "owner"
+    /// The key of this iPhone's own, which only the test after a purchase is sealed to. No
+    /// app's host has a single label.
+    static let selfHost = "self"
 
     /// One app's key, as the extension reads them.
     struct AppKey {

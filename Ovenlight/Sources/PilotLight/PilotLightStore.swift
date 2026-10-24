@@ -1,5 +1,8 @@
+import CryptoKit
 import StoreKit
 import SwiftUI
+import TipKit
+import UserNotifications
 
 /// The owner's Pilot Light purchase. StoreKit keeps it, and Ovenlight sends it, as the App
 /// Store signed it, to each of the owner's connectors, which hand it to Pilot Light's relay
@@ -7,11 +10,27 @@ import SwiftUI
 @MainActor
 final class PilotLightStore: ObservableObject {
     static let shared = PilotLightStore()
+    /// Monthly at $4.99 and yearly at $39.99, with a month's free trial. The yearly price
+    /// isn't confirmed yet.
     nonisolated static let productIDs = ["com.snowyghost.ovenlight.pilotlight.monthly", "com.snowyghost.ovenlight.pilotlight.yearly"]
 
     /// The purchase that covers now, as the App Store signed it.
     @Published private(set) var transaction: String?
     @Published private(set) var expires: Date?
+    /// False once the subscription is set not to renew: the Pilot Light screen's mail link
+    /// then goes to the top.
+    @Published private(set) var willAutoRenew = true
+    /// A renewal that failed and may still go through (billing grace or retry): no offer
+    /// shows meanwhile.
+    @Published private(set) var isLapsing = false
+    /// Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered.
+    @Published private(set) var computers: [String: Computer] = [:]
+
+    enum Computer: Equatable {
+        case status(PilotLightStatus)
+        /// Its connector predates Pilot Light: every released connector before it answers 404.
+        case tooOld
+    }
 
     private var updates: Task<Void, Never>?
     /// Each computer's admin host, and the purchase it was last sent.
@@ -33,15 +52,67 @@ final class PilotLightStore: ObservableObject {
 
     /// Reads the purchase that covers now, and sends it on.
     func refresh() async {
-        var latest: (jws: String, expires: Date)?
+        var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID),
                   transaction.revocationDate == nil, let expires = transaction.expirationDate else { continue }
-            if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires) }
+            if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
         }
         transaction = latest?.jws
         expires = latest?.expires
+        willAutoRenew = if let latest { await Self.renews(latest.transaction) } else { true }
+        isLapsing = await Self.isLapsing()
+        await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
         await forward()
+    }
+
+    /// What the subscription's renewal info says, true when it can't say.
+    nonisolated static func renews(_ transaction: StoreKit.Transaction) async -> Bool {
+        guard case .verified(let info)? = await transaction.subscriptionStatus?.renewalInfo else { return true }
+        return info.willAutoRenew
+    }
+
+    /// The subscription's original transaction, which the test is sent once for.
+    nonisolated static func originalID() async -> String? {
+        for await result in Transaction.currentEntitlements {
+            if case .verified(let transaction) = result, productIDs.contains(transaction.productID) { return String(transaction.originalID) }
+        }
+        return nil
+    }
+
+    nonisolated static func isLapsing() async -> Bool {
+        for id in productIDs {
+            guard case .verified(let transaction)? = await Transaction.latest(for: id),
+                  let state = await transaction.subscriptionStatus?.state else { continue }
+            if state == .inGracePeriod || state == .inBillingRetryPeriod { return true }
+        }
+        return false
+    }
+
+    /// Reads each of the owner's computers' Pilot Light: the counts its apps keep, and
+    /// whether its connector is too old for Pilot Light.
+    func loadComputers(apps: [WebApp]) async {
+        let sharing = OwnerSharing.shared
+        await sharing.refreshIfStale(apps: apps)
+        guard let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return }
+        defer { session.finishTasksAndInvalidate() }
+        var found: [String: Computer] = [:]
+        await withTaskGroup(of: (String, Computer?).self) { group in
+            for machine in sharing.machines {
+                group.addTask {
+                    do {
+                        return (machine.adminHost, .status(try await AdminClient(host: machine.adminHost, session: session)
+                            .send("GET", "/v1/pilot-light", as: PilotLightStatus.self)))
+                    } catch AdminError.notFound {
+                        return (machine.adminHost, .tooOld)
+                    } catch {
+                        return (machine.adminHost, nil)
+                    }
+                }
+            }
+            for await (host, computer) in group { found[host] = computer ?? computers[host] }
+        }
+        if found != computers { computers = found }
     }
 
     /// Sends the purchase to each of the owner's computers that doesn't have this one: on
@@ -63,6 +134,74 @@ final class PilotLightStore: ObservableObject {
     }
 }
 
+/// The reminder the free trial promises, two days before it ends, as a local notification
+/// with a fixed ID, so each refresh replaces it. It goes once the subscription is set not
+/// to renew, since there's then nothing to be reminded of.
+enum TrialReminder {
+    static let id = "pilotLight.trialReminder"
+    static let before: TimeInterval = 2 * 24 * 3600
+
+    /// Nil unless the transaction is a trial's.
+    static func date(for transaction: StoreKit.Transaction) -> Date? {
+        guard transaction.offer?.type == .introductory, let expires = transaction.expirationDate else { return nil }
+        return expires - before
+    }
+
+    static func update(for transaction: StoreKit.Transaction?, willAutoRenew: Bool, now: Date = .now,
+                       center: UNUserNotificationCenter = .current()) async {
+        guard willAutoRenew, let date = transaction.flatMap(date(for:)), date > now else {
+            center.removePendingNotificationRequests(withIdentifiers: [id])
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = PilotLightCopy.trialEndsTitle
+        content.body = PilotLightCopy.trialEndsBody
+        content.threadIdentifier = "pilot-light"
+        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        try? await center.add(UNNotificationRequest(identifier: id, content: content,
+                                                    trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
+    }
+}
+
+/// The notification the owner sends themself through the relay right after buying, so Pilot
+/// Light shows working with no computer in reach. It's sealed to a key of this iPhone's own
+/// (`PushKeys.selfHost`) as kind `test`, which the extension shows only when that key opens
+/// it, and sent once per original transaction.
+enum PilotLightTest {
+    static let sentKey = "pilotLight.testSent"
+
+    static func message(id: String = MailboxSeal.name(SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }), now: Date = .now) -> Data {
+        let fields: [String: Any] = ["v": 1, "kind": "test", "id": id, "at": Int(now.timeIntervalSince1970),
+                                     "title": PilotLightCopy.testTitle, "body": PilotLightCopy.testBody]
+        return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
+    }
+
+    /// Sealed as a connector seals: HPKE in push's suite, the encapsulated key then the
+    /// ciphertext, in base64.
+    static func seal(_ plain: Data, to key: Curve25519.KeyAgreement.PublicKey) throws -> String {
+        var sender = try HPKE.Sender(recipientKey: key, ciphersuite: PushSeal.suite, info: PushSeal.info)
+        return (sender.encapsulatedKey + (try sender.seal(plain))).base64EncodedString()
+    }
+
+    @MainActor
+    static func sendIfDue(defaults: UserDefaults = .standard) async {
+        guard let jws = PilotLightStore.shared.transaction, let token = PushRegistration.shared.token,
+              let original = await PilotLightStore.originalID(), let key = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true),
+              !(defaults.stringArray(forKey: sentKey) ?? []).contains(original),
+              let sealed = try? seal(message(), to: key.publicKey),
+              let url = URL(string: "v1/test", relativeTo: PilotLightRelay.url) else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["transaction": jws, "token": token,
+                                                                        "sandbox": PushRegistration.sandbox, "sealed": sealed])
+        let session = PilotLightRelay.session()
+        defer { session.finishTasksAndInvalidate() }
+        guard let (_, response) = try? await session.cappedData(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+        defaults.set((defaults.stringArray(forKey: sentKey) ?? []) + [original], forKey: sentKey)
+    }
+}
+
 /// A connector's Pilot Light, as `GET /v1/pilot-light` answers (connector/pilot.go).
 struct PilotLightStatus: Decodable, Equatable {
     var active: Bool
@@ -72,6 +211,47 @@ struct PilotLightStatus: Decodable, Equatable {
     var alerts: Bool
     /// Devices that take any app's notifications from it.
     var devices: Int
+    /// The relay turned down the purchase this computer holds.
+    var refused: Bool
+    /// What each published app missed for want of Pilot Light, over 7 days.
+    var apps: [AppCounts]
+
+    struct AppCounts: Decodable, Equatable {
+        var slug: String
+        /// Notifications the relay refused.
+        var refused: Int
+        /// Claims that waited for the computer.
+        var waits: [Wait]
+        /// Openings with no copy, or an old one, for people the app keeps copies for.
+        var missing: Int
+        var old: Int
+        /// Openings that found no copy because the app keeps none for that person.
+        var copiesOff: Int
+        /// The mailbox skips the app: its copies pass 64 MiB.
+        var tooLarge: Bool
+
+        struct Wait: Decodable, Equatable {
+            var name: String
+            var seconds: Int
+            var at: Date?
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            slug = try c.decode(String.self, forKey: .slug)
+            refused = (try? c.decodeIfPresent(Int.self, forKey: .refused)) ?? 0
+            waits = (try? c.decodeIfPresent(EachDecoded<Wait>.self, forKey: .waits))?.elements ?? []
+            missing = (try? c.decodeIfPresent(Int.self, forKey: .missing)) ?? 0
+            old = (try? c.decodeIfPresent(Int.self, forKey: .old)) ?? 0
+            copiesOff = (try? c.decodeIfPresent(Int.self, forKey: .copiesOff)) ?? 0
+            tooLarge = (try? c.decodeIfPresent(Bool.self, forKey: .tooLarge)) ?? false
+        }
+
+        private enum CodingKeys: String, CodingKey { case slug, refused, waits, missing, old, copiesOff, tooLarge }
+
+        /// Whether Pilot Light would have helped: what the card and the screen speak of.
+        var missed: Bool { refused > 0 || !waits.isEmpty || missing > 0 || old > 0 }
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -80,9 +260,11 @@ struct PilotLightStatus: Decodable, Equatable {
         expires = try? c.decodeIfPresent(Date.self, forKey: .expires)
         alerts = (try? c.decodeIfPresent(Bool.self, forKey: .alerts)) ?? true
         devices = (try? c.decodeIfPresent(Int.self, forKey: .devices)) ?? 0
+        refused = (try? c.decodeIfPresent(Bool.self, forKey: .refused)) ?? false
+        apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
     }
 
-    private enum CodingKeys: String, CodingKey { case active, product, expires, alerts, devices }
+    private enum CodingKeys: String, CodingKey { case active, product, expires, alerts, devices, refused, apps }
 }
 
 /// Settings, Pilot Light: Apple's subscription store, with prices, terms and restore, under
@@ -92,13 +274,22 @@ struct PilotLightView: View {
     @ObservedObject private var store = PilotLightStore.shared
     /// A purchase that failed: with a completion action set, StoreKit shows no alert of its own.
     @State private var failure: String?
+    @State private var mail: MailDraft?
 
     static let privacyPolicy = URL(string: "https://ovenlight.app/privacy")!
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
 
     var body: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
-            PilotLightPitch()
+            VStack(spacing: 16) {
+                // Set not to renew: the one way to hear why, with no accounts.
+                if !store.willAutoRenew {
+                    Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
+                        .buttonStyle(.bordered)
+                }
+                PilotLightPitch()
+                PilotLightComputers(computers: store.computers, apps: registry.apps)
+            }
         }
         .subscriptionStoreControlStyle(.prominentPicker)
         .storeButton(.visible, for: .restorePurchases)
@@ -111,6 +302,7 @@ struct PilotLightView: View {
                 await store.refresh()
                 await store.forward(apps: registry.apps)
                 await PushRegistration.shared.askForFullAuthorization()
+                await PilotLightTest.sendIfDue()
             case .success(.success(.unverified(_, let error))):
                 failure = error.localizedDescription
             case .failure(let error):
@@ -126,6 +318,172 @@ struct PilotLightView: View {
         }
         .navigationTitle("Pilot Light")
         .navigationBarTitleDisplayMode(.inline)
+        .mailComposer($mail)
+        .task { await store.loadComputers(apps: registry.apps) }
+    }
+}
+
+/// Each of the owner's computers: one too old for Pilot Light, by its apps, and each app's
+/// counts of what it missed, with the line to give the owner's agent.
+struct PilotLightComputers: View {
+    let computers: [String: PilotLightStore.Computer]
+    let apps: [WebApp]
+
+    var body: some View {
+        let hosts = computers.keys.sorted()
+        if !hosts.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(hosts, id: \.self) { host in
+                    switch computers[host] {
+                    case .tooOld:
+                        Label(PilotLightCopy.tooOld(apps: names(on: host)), systemImage: "exclamationmark.triangle.fill")
+                            .labelStyle(.warning)
+                    case .status(let status):
+                        ForEach(status.apps, id: \.slug) { counts in
+                            PilotLightAppRow(name: name(of: counts.slug, on: host), counts: counts)
+                        }
+                    case nil:
+                        EmptyView()
+                    }
+                }
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24)
+        }
+    }
+
+    /// The owner's own apps whose computer this host's connector is: they share its domain
+    /// and answer through it (`OwnerSharing`).
+    private func names(on host: String) -> [String] {
+        OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.map(\.name) ?? []
+    }
+
+    private func name(of slug: String, on host: String) -> String {
+        OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.first { $0.slug == slug }?.name
+            ?? apps.first { !$0.isShared && $0.slug == slug }?.name ?? slug
+    }
+}
+
+private struct PilotLightAppRow: View {
+    let name: String
+    let counts: PilotLightStatus.AppCounts
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.subheadline.weight(.semibold))
+            Text(PilotLightCopy.counts(counts)).foregroundStyle(Color.secondaryText)
+            // Apps that don't notify yet: what to ask the owner's agent for.
+            if counts.refused == 0 {
+                Button {
+                    UIPasteboard.general.string = PilotLightCopy.agentLine(app: name)
+                } label: {
+                    Label("Copy a Line for Your Agent", systemImage: "doc.on.doc")
+                }
+                .font(.footnote)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The card on the owner's launcher, once, the first time Pilot Light would have helped:
+/// only while this iPhone has no Pilot Light, and no renewal that may still go through.
+struct PilotLightTip: Tip {
+    var line: String
+
+    var title: Text { Text("Pilot Light") }
+    var message: Text? { Text(line) }
+    var image: Image? { Image(systemName: "flame.fill") }
+    var options: [any TipOption] { [MaxDisplayCount(1)] }
+    var actions: [Action] { [Action(id: "open", title: PilotLightCopy.seePilotLight)] }
+
+    /// What the owner's computers counted, as one line, or nil when nothing was missed.
+    static func line(for computers: [String: PilotLightStore.Computer], name: (String, String) -> String) -> String? {
+        var found: [(host: String, counts: PilotLightStatus.AppCounts)] = []
+        for (host, computer) in computers.sorted(by: { $0.key < $1.key }) {
+            guard case .status(let status) = computer else { continue }
+            found += status.apps.filter(\.missed).map { (host, $0) }
+        }
+        if let (host, counts) = found.first(where: { !$0.counts.waits.isEmpty }), let wait = counts.waits.first {
+            return PilotLightCopy.cardWaited(guest: wait.name, app: name(counts.slug, host))
+        }
+        if let (host, counts) = found.first(where: { $0.counts.refused > 0 }) {
+            return PilotLightCopy.cardRefused(app: name(counts.slug, host), count: counts.refused)
+        }
+        if let (host, counts) = found.first {
+            return PilotLightCopy.cardMissed(app: name(counts.slug, host), count: counts.missing + counts.old)
+        }
+        return nil
+    }
+}
+
+struct PilotLightCard: View {
+    @EnvironmentObject private var router: Router
+    @EnvironmentObject private var registry: AppRegistry
+    @ObservedObject private var store = PilotLightStore.shared
+
+    var body: some View {
+        if !store.isActive, !store.isLapsing, let line = PilotLightTip.line(for: store.computers, name: { slug, host in
+            OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.first { $0.slug == slug }?.name ?? slug
+        }) {
+            TipView(PilotLightTip(line: line)) { _ in router.present(.settings) }
+                .padding(.horizontal, 26)
+                .padding(.bottom, 8)
+        }
+    }
+}
+
+/// Pilot Light's words, apart from the store's: the counts, the card, the trial reminder
+/// and the test notification.
+enum PilotLightCopy {
+    static let tellUs = "Leaving Pilot Light? Tell Us Why"
+    static let seePilotLight = "See Pilot Light"
+    static let testTitle = "Pilot Light Is On"
+    static let testBody = "Notifications from your apps arrive like this, even while your computer sleeps."
+    static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
+    static let trialEndsBody = "Your subscription starts then. To stop it, cancel in the Settings app before then."
+
+    static func tooOld(apps: [String]) -> String {
+        let which = apps.isEmpty ? "One of your computers" : "The computer with \(apps.formatted(.list(type: .and)))"
+        return "\(which) has an Ovenlight too old for Pilot Light. Install the latest Ovenlight there."
+    }
+
+    static func cardWaited(guest: String, app: String) -> String {
+        "\(guest) tapped your invite to \(app) while your computer was asleep. With Pilot Light, they’d have opened it right away."
+    }
+
+    static func cardRefused(app: String, count: Int) -> String {
+        "\(app) tried to send \(count) \(count == 1 ? "notification" : "notifications") this week. With Pilot Light, they’d have arrived."
+    }
+
+    static func cardMissed(app: String, count: Int) -> String {
+        "People opened \(app) \(count == 1 ? "once" : "\(count) times") this week while your computer was asleep, with no fresh copy to show. With Pilot Light, they’d have seen it as you left it."
+    }
+
+    /// A factual line of what the app missed over the week.
+    static func counts(_ counts: PilotLightStatus.AppCounts) -> String {
+        func times(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }
+        var parts: [String] = []
+        if counts.refused > 0 { parts.append(times(counts.refused, "notification not sent", "notifications not sent")) }
+        for wait in counts.waits {
+            let waited = Duration.seconds(wait.seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 1))
+            parts.append("\(wait.name) waited \(waited) to join")
+        }
+        if counts.missing > 0 { parts.append(times(counts.missing, "opening with no copy", "openings with no copy")) }
+        if counts.old > 0 { parts.append(times(counts.old, "opening with an old copy", "openings with an old copy")) }
+        if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by a guest it keeps no copy for", "openings by guests it keeps no copy for")) }
+        if counts.tooLarge { parts.append("too large for copies kept while your computer sleeps") }
+        return parts.isEmpty ? "Nothing missed this week." : parts.joined(separator: ", ").prefix(1).uppercased() + parts.joined(separator: ", ").dropFirst() + "."
+    }
+
+    /// For an app that doesn't notify yet, the line the owner gives their agent.
+    static func agentLine(app: String) -> String {
+        "Add Ovenlight notifications to \(app) for the moments someone should hear about, like a chore assigned to them."
+    }
+
+    static func guestPrompt(owner: String, app: String) -> String {
+        "\(owner)’s \(app) sent you a notification. To see them as they arrive, allow notifications next."
     }
 }
 

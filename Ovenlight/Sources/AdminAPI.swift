@@ -441,12 +441,15 @@ enum AdminError: Error, Equatable {
     case notOwner
     case unreachable
     case failed(String)
+    /// The connector's 404 `not_found`: for a route it doesn't have, its version is older
+    /// than the route.
+    case notFound(String)
 
     var message: String {
         switch self {
         case .notOwner: return "The Ovenlight connector on this computer is set up for another owner. To make it yours, run ovenlight setup-sharing --owner with your login there."
         case .unreachable: return "Couldn’t reach the computer. It may be asleep or offline."
-        case .failed(let message): return message.prefix(1).uppercased() + message.dropFirst()
+        case .failed(let message), .notFound(let message): return message.prefix(1).uppercased() + message.dropFirst()
         }
     }
 
@@ -489,6 +492,8 @@ struct AdminClient {
                 case 200: return data
                 case 403 where ConnectorError(response, body: data) == .ownerOnly:
                     throw AdminError.notOwner
+                case 404 where ConnectorError(response, body: data) == .notFound:
+                    throw AdminError.notFound(AdminAPI.errorMessage(data) ?? "The Ovenlight connector on this computer doesn’t have this yet. Update it there.")
                 default: throw AdminError.failed(AdminAPI.errorMessage(data) ?? "The Ovenlight connector on this computer returned an error (\(status)). Run ovenlight doctor there.")
                 }
             } catch let error as URLError where retryable.contains(error.code.rawValue) && attempt < 3 {

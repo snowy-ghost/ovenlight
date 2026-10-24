@@ -1,4 +1,6 @@
 import CryptoKit
+import StoreKitTest
+import UserNotifications
 import XCTest
 @testable import Ovenlight
 
@@ -305,5 +307,100 @@ final class PilotLightCountTests: XCTestCase {
         XCTAssertEqual(misses.counts(for: host), CopyMisses.Counts(none: 0, old: 1))
         misses.clear(CopyMisses.Counts(none: 0, old: 1), for: host)
         XCTAssertNil(misses.counts(for: host))
+    }
+}
+
+final class PilotLightActivationTests: XCTestCase {
+    /// The test after a purchase opens only with this iPhone's own key: no connector holds it.
+    func testTheTestOpensOnlyWithTheSelfKey() throws {
+        let own = Curve25519.KeyAgreement.PrivateKey(), app = Curve25519.KeyAgreement.PrivateKey()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let sealed = try PilotLightTest.seal(PilotLightTest.message(id: "AAECAwQFBgcICQoLDA0ODw", now: now), to: own.publicKey)
+        XCTAssertLessThanOrEqual(sealed.count, 3000, "within the relay's limit")
+        let message = try XCTUnwrap(PushRendering.open(sealed, keys: [PushKeys.AppKey(host: PushKeys.selfHost, owner: false, key: own)]))
+        XCTAssertEqual(message.kind, "test")
+        let shown = try XCTUnwrap(PushPresentation.of(message, now: now, seenBefore: false))
+        XCTAssertEqual(shown.title, PilotLightCopy.testTitle)
+        XCTAssertFalse(shown.quiet)
+        let byApp = try PilotLightTest.seal(PilotLightTest.message(now: now), to: app.publicKey)
+        XCTAssertNil(PushRendering.open(byApp, keys: [PushKeys.AppKey(host: host, owner: true, key: app)]), "a test sealed to an app's key")
+    }
+
+    /// Every released connector before Pilot Light answers its route with a 404 `not_found`.
+    func testAConnectorWithoutPilotLightIsTooOld() async throws {
+        StubProtocol.answers = ["/v1/pilot-light": (404, ["Ovenlight-Error": "not_found"], Data(#"{"error":"404 page not found","code":"not_found"}"#.utf8))]
+        do {
+            _ = try await AdminClient(host: host, session: StubProtocol.session()).send("GET", "/v1/pilot-light", as: PilotLightStatus.self)
+            XCTFail("a 404 decoded")
+        } catch AdminError.notFound {
+        }
+        StubProtocol.answers["/v1/pilot-light"] = (404, [:], Data("Not Found".utf8))
+        do {
+            _ = try await AdminClient(host: host, session: StubProtocol.session()).send("GET", "/v1/pilot-light", as: PilotLightStatus.self)
+        } catch AdminError.notFound {
+            XCTFail("a 404 that isn't the connector's")
+        } catch {}
+    }
+
+    /// The card speaks of the first thing Pilot Light would have helped with: a wait, then a
+    /// refused notification, then missing copies.
+    func testTheCardSaysWhatWasMissed() throws {
+        func status(_ apps: [[String: Any]]) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": apps])))
+        }
+        let quiet = ["slug": "chores", "refused": 0, "waits": [], "missing": 0, "old": 0, "copiesOff": 3] as [String: Any]
+        let name: (String, String) -> String = { slug, _ in slug == "chores" ? "Chores" : "Recipe Box" }
+        XCTAssertNil(PilotLightTip.line(for: ["a": try status([quiet])], name: name), "copies off for guests is no offer")
+        let refused = ["slug": "chores", "refused": 3] as [String: Any]
+        let waited = ["slug": "recipes", "waits": [["name": "Sam", "seconds": 600, "at": "2026-10-23T18:30:00Z"]]] as [String: Any]
+        XCTAssertEqual(PilotLightTip.line(for: ["a": try status([refused])], name: name), PilotLightCopy.cardRefused(app: "Chores", count: 3))
+        XCTAssertEqual(PilotLightTip.line(for: ["a": try status([refused]), "b": try status([waited])], name: name),
+                       PilotLightCopy.cardWaited(guest: "Sam", app: "Recipe Box"))
+        XCTAssertEqual(PilotLightTip.line(for: ["a": .tooOld, "b": try status([["slug": "chores", "missing": 2, "old": 1]])], name: name),
+                       PilotLightCopy.cardMissed(app: "Chores", count: 3))
+        guard case .status(let decoded) = try status([waited]) else { return XCTFail() }
+        XCTAssertEqual(PilotLightCopy.counts(decoded.apps[0]), "Sam waited 10 minutes to join.")
+    }
+}
+
+/// StoreKit through the test session and PilotLight.storekit.
+final class PilotLightStoreKitTests: XCTestCase {
+    @MainActor
+    func testTheTrialReminderAutoRenewAndExpiry() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { session.clearTransactions() }
+        let product = "com.snowyghost.ovenlight.pilotlight.monthly"
+        // Under xcodebuild on the command line, StoreKit can ask the real App Store instead of
+        // the test session, which has none of these products.
+        guard let found = try await Product.products(for: [product]).first else {
+            throw XCTSkip("the StoreKit test session isn't in effect in this run")
+        }
+        let bought = try await found.purchase()
+        guard case .success(.verified(let transaction)) = bought else { return XCTFail("not bought: \(bought)") }
+        await transaction.finish()
+        let expires = try XCTUnwrap(transaction.expirationDate)
+        XCTAssertEqual(TrialReminder.date(for: transaction), expires - 2 * 24 * 3600, "two days before the trial ends")
+
+        let store = PilotLightStore.shared
+        await store.refresh()
+        XCTAssertTrue(store.isActive)
+        XCTAssertTrue(store.willAutoRenew)
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests().first { $0.identifier == TrialReminder.id }
+        XCTAssertEqual((pending?.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate().map { Int($0.timeIntervalSince1970) },
+                       Int((expires - 2 * 24 * 3600).timeIntervalSince1970))
+
+        try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
+        await store.refresh()
+        XCTAssertFalse(store.willAutoRenew, "the mail link goes to the top")
+        let removed = await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
+        XCTAssertFalse(removed, "no reminder for a trial that won't renew")
+
+        try session.expireSubscription(productIdentifier: product)
+        await store.refresh()
+        XCTAssertFalse(store.isActive)
     }
 }
