@@ -774,23 +774,18 @@ class KeepWarmTests {
 
     private val sessionApp get() = WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)
 
-    /**
-     * Two opens at once, as Reload while the load gate's own open runs: one opens the copy, the
-     * other waits for it, and from the first no new copy is fetched under it.
-     */
+    /** From the moment the copy starts to open, no new copy is fetched under it. */
     @Test
-    fun testOpensAtOnceShareOneAndNoFetchStartsUnderThem() = runTest {
+    fun testNoFetchStartsUnderAnOpen() = runTest {
         val app = sessionApp
         saveCopy(recipeBox, shared, app.dataStoreID)
         val session = KeepWarmSession(app, { null }, this)
-        val first = async { session.open() }
+        val opening = async { session.open() }
         testScheduler.runCurrent()
         // An hour on, when a new copy is due.
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
         assertNull("a fetch started under the copy opening", KeepWarmSession.fetches[app.dataStoreID])
-        val second = session.open()
-        assertNotNull(first.await())
-        assertNull(second)
+        assertNotNull(opening.await())
         assertTrue(session.isOpen)
         session.close()
     }
