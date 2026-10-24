@@ -80,12 +80,6 @@ final class CopyManifestTests: XCTestCase {
         json["entries"] = (0..<9).map { var e = entry; e["path"] = "/\($0)"; return e }
         XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), "more than a copy may hold")
     }
-
-    func testReadsTimesWithOrWithoutFractions() {
-        XCTAssertEqual(CopyManifest.parseDate("2026-10-11T14:02:07Z")?.timeIntervalSince1970, 1_791_727_327)
-        XCTAssertEqual(CopyManifest.parseDate("2026-10-11T14:02:07.250Z")?.timeIntervalSince1970, 1_791_727_327.25)
-        XCTAssertNil(CopyManifest.parseDate("yesterday"))
-    }
 }
 
 final class CopyStoreTests: XCTestCase {
@@ -117,7 +111,8 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path))
     }
 
-    /// The launcher's view of a copy: read once, then kept as copies come and go.
+    /// The launcher's view of a copy: read once, off the main thread, then kept as copies come
+    /// and go. One that can't be read yet, as before the first unlock, is read the next time.
     func testStampFollowsTheCopy() throws {
         let store = temporaryStore(self)
         let id = UUID()
@@ -125,14 +120,21 @@ final class CopyStoreTests: XCTestCase {
         let fetched = Date(timeIntervalSince1970: 1_791_727_400)
         try saveCopy(recipeBox, in: store, id: id, fetched: fetched)
         XCTAssertEqual(store.stamp(for: id, now: fetched), CopyStore.Stamp(made: Date(timeIntervalSince1970: 1_791_727_327), fetched: fetched))
-        XCTAssertEqual(CopyStore(root: store.root).stamp(for: id, now: fetched)?.fetched, fetched, "read from the copy on disk")
+        let launched = CopyStore(root: store.root)
+        XCTAssertNil(launched.stamp(for: id, now: fetched), "nothing read before warm")
+        let file = store.directory(for: id).appendingPathComponent("copy.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
+        XCTAssertFalse(launched.warm(now: fetched))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file)
+        XCTAssertTrue(launched.warm(now: fetched), "and tiles drawn before it draw again")
+        XCTAssertEqual(launched.stamp(for: id, now: fetched)?.fetched, fetched, "read from the copy on disk")
         XCTAssertNil(store.stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")
         store.remove(id)
         XCTAssertNil(store.stamp(for: id, now: fetched))
     }
 
     /// Tiles draw from the stamp on the main thread, so it reads none of a copy's entries,
-    /// and a copy too old to show goes as the stamp finds it.
+    /// and a copy too old to show goes as warming finds it.
     func testStampReadsOnlyTheDates() throws {
         let store = temporaryStore(self)
         let id = UUID()
@@ -140,10 +142,13 @@ final class CopyStoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(#"{"fetched":"2026-10-11T14:05:00Z","manifest":{"version":1,"made":"2026-10-11T14:02:07.5Z","entries":"unread"}}"#.utf8)
             .write(to: folder.appendingPathComponent("copy.json"))
-        let fetched = try XCTUnwrap(CopyManifest.parseDate("2026-10-11T14:05:00Z"))
+        let fetched = try XCTUnwrap(AdminAPI.parseDate("2026-10-11T14:05:00Z"))
+        store.warm(now: fetched)
         XCTAssertEqual(store.stamp(for: id, now: fetched),
-                       CopyStore.Stamp(made: try XCTUnwrap(CopyManifest.parseDate("2026-10-11T14:02:07.5Z")), fetched: fetched))
-        XCTAssertNil(CopyStore(root: store.root).stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")
+                       CopyStore.Stamp(made: try XCTUnwrap(AdminAPI.parseDate("2026-10-11T14:02:07.5Z")), fetched: fetched))
+        let later = CopyStore(root: store.root)
+        later.warm(now: fetched + CopyStore.maxAge)
+        XCTAssertNil(later.stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "and deleted")
     }
 
@@ -151,6 +156,8 @@ final class CopyStoreTests: XCTestCase {
         let store = temporaryStore(self)
         let kept = try saveCopy(recipeBox, in: store), gone = try saveCopy(recipeBox, in: store)
         store.sweep(keeping: [kept])
+        XCTAssertNotNil(store.stamp(for: kept), "still known, with nothing read again")
+        XCTAssertNil(store.stamp(for: gone))
         XCTAssertNotNil(store.copy(for: kept))
         XCTAssertNil(store.copy(for: gone))
         store.remove(kept)
@@ -235,9 +242,9 @@ final class CopyFetcherTests: XCTestCase {
 }
 
 final class CopyResponderTests: XCTestCase {
-    private func responder() throws -> CopyResponder {
+    private func responder(_ answers: [Answer] = recipeBox) throws -> CopyResponder {
         let store = temporaryStore(self)
-        let copy = try XCTUnwrap(store.copy(for: try saveCopy(recipeBox, in: store)))
+        let copy = try XCTUnwrap(store.copy(for: try saveCopy(answers, in: store)))
         return CopyResponder(host: appHost, appName: "Recipe Box", start: "/", copy: copy)
     }
 
@@ -291,6 +298,7 @@ final class CopyResponderTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: reply.body) as? [String: Any])
         XCTAssertEqual(json["role"] as? String, "guest")
         XCTAssertEqual((json["copy"] as? [String: Any])?["at"] as? String, "2026-10-11T14:02:07Z")
+        XCTAssertEqual(try responder().reply(to: request("/__ovenlight/whoami?t=1791727327")).status, 200, "by its path, as the connector answers it")
         XCTAssertEqual(try responder().reply(to: request("/__ovenlight/copy")).status, 404)
     }
 
@@ -305,6 +313,24 @@ final class CopyResponderTests: XCTestCase {
         let api = r.reply(to: request("/api/recipes?sort=old", ["accept": "application/json"]))
         XCTAssertEqual(api.status, 404)
         XCTAssertEqual(api.header("Ovenlight-Error"), "not_in_copy")
+    }
+
+    /// Each target is what the connector records for it (Go's RequestURI, whose outputs these
+    /// are), so a page the copy holds opens however WebKit sends its address.
+    func testTargetsAreWhatTheConnectorRecords() throws {
+        XCTAssertEqual(KeepWarm.target("/api/items?filter={%22done%22:false}|x^`"), "/api/items?filter={%22done%22:false}|x^`")
+        XCTAssertEqual(KeepWarm.target("/a|b^c"), "/a%7Cb%5Ec")
+        XCTAssertEqual(KeepWarm.target("/a|b%2Fc!'()*"), "/a%7Cb/c%21%27%28%29%2A")
+        XCTAssertEqual(KeepWarm.target("/plain/path!$&'()*+,;=:@[]"), "/plain/path!$&'()*+,;=:@[]")
+        XCTAssertEqual(KeepWarm.target("/a?"), "/a?")
+        XCTAssertEqual(KeepWarm.target("/%7Bx%7D"), "/%7Bx%7D")
+        XCTAssertEqual(KeepWarm.target("/caf%C3%A9?q=%C3%A9"), "/caf%C3%A9?q=%C3%A9")
+        XCTAssertEqual(KeepWarm.target("/x%01|"), "/x%01%7C")
+        // Go refuses a signed escape (400), so it's left as sent, matching nothing the connector records.
+        XCTAssertEqual(KeepWarm.target("/x%+1|"), "/x%+1|")
+        XCTAssertEqual(KeepWarm.target("/x%-1|"), "/x%-1|")
+        let held = try responder(recipeBox + [Answer(path: "/a%7Cb", headers: ["Content-Type": "text/html"], body: "<h1>A or B</h1>")])
+        XCTAssertEqual(String(decoding: held.reply(to: request("/a|b")).body, as: UTF8.self), "<h1>A or B</h1>")
     }
 
     func testOnlyTheAppsOwnHost() throws {
@@ -354,6 +380,8 @@ final class CopyCertificateTests: XCTestCase {
         XCTAssertFalse(try trust(der, host: "notes.tailabc123.ts.net"))
     }
 
+    /// Each identity serves the certificate it comes with, made with a key of its own, and
+    /// nothing of either stays in the Keychain: an item there outlives Ovenlight.
     func testTheKeychainServesIt() throws {
         let first = try CopyCertificate.identity(for: appHost)
         let second = try CopyCertificate.identity(for: appHost)
@@ -364,7 +392,18 @@ final class CopyCertificateTests: XCTestCase {
         func publicKey(_ der: Data) -> Data? {
             SecCertificateCreateWithData(nil, der as CFData).flatMap(SecCertificateCopyKey).flatMap { SecKeyCopyExternalRepresentation($0, nil) as Data? }
         }
-        XCTAssertEqual(publicKey(first.certificate), publicKey(second.certificate), "from the one key")
+        XCTAssertNotEqual(publicKey(first.certificate), publicKey(second.certificate), "with a new key")
+        func items(_ kind: CFString) -> [AnyObject] {
+            var found: CFTypeRef?
+            let query = [kSecClass: kind, kSecMatchLimit: kSecMatchLimitAll, kSecReturnRef: true] as CFDictionary
+            return SecItemCopyMatching(query, &found) == errSecSuccess ? found as? [AnyObject] ?? [] : []
+        }
+        let keys = items(kSecClassKey).compactMap { SecKeyCopyPublicKey($0 as! SecKey).flatMap { SecKeyCopyExternalRepresentation($0, nil) as Data? } }
+        let certificates = items(kSecClassCertificate).map { SecCertificateCopyData($0 as! SecCertificate) as Data }
+        for made in [first, second] {
+            XCTAssertFalse(certificates.contains(made.certificate), "a certificate left in the Keychain")
+            XCTAssertFalse(keys.contains(try XCTUnwrap(publicKey(made.certificate))), "a key left in the Keychain")
+        }
     }
 
     /// Made for one host at the same moment, as two opens can, each identity comes with the
@@ -382,16 +421,17 @@ final class CopyCertificateTests: XCTestCase {
         }
     }
 
-    /// An app gone, its certificate goes, since a Keychain item outlives the app.
-    func testTheCertificatesOfAppsGoneAreSwept() throws {
-        _ = try CopyCertificate.identity(for: appHost)
-        _ = try CopyCertificate.identity(for: "notes.tailabc123.ts.net")
-        func kept(_ host: String) -> Bool {
-            SecItemCopyMatching([kSecClass: kSecClassCertificate, kSecAttrLabel: "\(CopyCertificate.issuer) \(host)"] as CFDictionary, nil) == errSecSuccess
-        }
-        CopyCertificate.sweep(keeping: [appHost])
-        XCTAssertTrue(kept(appHost))
-        XCTAssertFalse(kept("notes.tailabc123.ts.net"))
+    /// An app gone, its copy's rule list goes: WebKit keeps it on disk, and it names the
+    /// app's host.
+    @MainActor
+    func testTheRuleListsOfAppsGoneAreSwept() async throws {
+        let gone = "gone.tailabc123.ts.net"
+        for host in [appHost, gone] { _ = await CopyContentRules.list(for: host) }
+        _ = await (CopyContentRules.leaving.value, CopyContentRules.dropped.value)
+        await CopyContentRules.sweep(keeping: [appHost.uppercased()])
+        let left = Set(await WKContentRuleListStore.default().availableIdentifiers() ?? [])
+        XCTAssertTrue(left.isSuperset(of: ["copy \(appHost)", "copy leaving", "copy dropped"]), "\(left)")
+        XCTAssertFalse(left.contains("copy \(gone)"))
     }
 
     /// While a copy shows, only the app's own address loads.
@@ -515,14 +555,7 @@ final class FakeNodeProxy: @unchecked Sendable {
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in Task { await self?.serve(connection) } }
-        let once = Once()
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            listener.stateUpdateHandler = { state in
-                if case .ready = state { once.run { continuation.resume() } }
-                if case .failed(let error) = state { once.run { continuation.resume(throwing: error) } }
-            }
-            listener.start(queue: queue)
-        }
+        try await listener.start(on: queue) {}
         self.listener = listener
         port = listener.port!.rawValue
     }
@@ -966,14 +999,7 @@ final class PageServer: @unchecked Sendable {
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] in self?.serve($0) }
-        let once = Once()
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            listener.stateUpdateHandler = { state in
-                if case .ready = state { once.run { continuation.resume() } }
-                if case .failed(let error) = state { once.run { continuation.resume(throwing: error) } }
-            }
-            listener.start(queue: queue)
-        }
+        try await listener.start(on: queue) {}
     }
 
     func stop() { listener.cancel() }
@@ -1115,6 +1141,29 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(second)
         XCTAssertTrue(session.isOpen)
         session.close()
+    }
+
+    /// As a look finds the computers, at launch or back in front, each app's copy waits for
+    /// the page on screen to settle, and the app on screen or opening brings its own as its
+    /// page loads.
+    func testTheLaunchFetchWaitsAndSkipsTheAppOnScreen() async throws {
+        let shown = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let other = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: other.dataStoreID, fetched: .now.addingTimeInterval(-3600))
+        defer { CopyStore.shared.remove(other.dataStoreID) }
+        let pool = WebViewPool.shared
+        defer { pool.discard(shown.id) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.addSubview(pool.webView(for: shown).0)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        for app in [shown, other] { KeepWarmSession.refreshAfterLook(app: app, node: node) }
+        XCTAssertNil(KeepWarmSession.fetches[shown.dataStoreID], "the app on screen brings its own")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNotNil(KeepWarmSession.fetches[other.dataStoreID], "waiting for the page on screen to settle")
+        await KeepWarmSession.stopFetching(other.dataStoreID)
     }
 
     /// A view the pool drops while its copy opens, and the one that replaces it: the first

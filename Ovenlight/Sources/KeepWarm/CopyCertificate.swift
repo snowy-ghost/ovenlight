@@ -1,12 +1,10 @@
 import Foundation
 import Security
 
-/// The certificates a copy server answers with: one per app host, made on this iPhone and
-/// signed by a key kept in its Keychain for this device only, so no backup can bring it to
-/// another iPhone. Only Ovenlight's own web views accept one, for that host, while it shows
-/// the copy (see `KeepWarmTrust`).
+/// The certificates a copy server answers with: one for each copy it opens, made on this
+/// iPhone with a key of its own. Only Ovenlight's own web views accept one, for that host,
+/// while it shows the copy (see `KeepWarmTrust`).
 enum CopyCertificate {
-    static let keyTag = Data("com.snowyghost.ovenlight.keep-warm".utf8)
     static let issuer = "Ovenlight Keep Warm"
 
     enum Failure: Error {
@@ -16,10 +14,12 @@ enum CopyCertificate {
         case identity
     }
 
-    /// A new certificate for `host` and the identity to serve it with.
+    /// A new certificate for `host`, with a new key, and the identity to serve it with. The
+    /// Keychain holds the two only until the identity is read: an item there outlives
+    /// Ovenlight, and the certificate names the host.
     static func identity(for host: String, now: Date = .now) throws -> (identity: SecIdentity, certificate: Data) {
-        let key = try privateKey()
-        guard let publicKey = SecKeyCopyPublicKey(key),
+        let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
+        guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, nil), let publicKey = SecKeyCopyPublicKey(key),
               let point = SecKeyCopyExternalRepresentation(publicKey, nil) as Data? else { throw Failure.key }
         var serial = Data(count: 16)
         _ = serial.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
@@ -30,49 +30,17 @@ enum CopyCertificate {
             return signature
         }
         guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else { throw Failure.identity }
-        let label = "\(issuer) \(host)"
-        SecItemDelete([kSecClass: kSecClassCertificate, kSecAttrLabel: label] as CFDictionary)
-        let added = SecItemAdd([kSecClass: kSecClassCertificate, kSecValueRef: certificate, kSecAttrLabel: label] as CFDictionary, nil)
-        guard added == errSecSuccess else { throw Failure.keychain(added) }
+        let label = UUID().uuidString
+        let items: [[CFString: Any]] = [[kSecClass: kSecClassKey, kSecAttrLabel: label], [kSecClass: kSecClassCertificate, kSecAttrLabel: label]]
+        defer { items.forEach { SecItemDelete($0 as CFDictionary) } }
+        for (item, value) in zip(items, [key, certificate] as [Any]) {
+            let added = SecItemAdd(item.merging([kSecValueRef: value, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 } as CFDictionary, nil)
+            guard added == errSecSuccess else { throw Failure.keychain(added) }
+        }
         var found: CFTypeRef?
         let status = SecItemCopyMatching([kSecClass: kSecClassIdentity, kSecAttrLabel: label, kSecReturnRef: true] as CFDictionary, &found)
         guard status == errSecSuccess, let found, CFGetTypeID(found) == SecIdentityGetTypeID() else { throw Failure.keychain(status) }
-        // What the identity holds, which is what the server presents: a call for the same
-        // host at the same moment can put its own certificate under the label in between.
-        let identity = found as! SecIdentity
-        var held: SecCertificate?
-        guard SecIdentityCopyCertificate(identity, &held) == errSecSuccess, let held else { throw Failure.identity }
-        return (identity, SecCertificateCopyData(held) as Data)
-    }
-
-    /// Deletes the certificates of hosts not in `hosts` (normalized), as for apps removed: a
-    /// Keychain item outlives the app, and its label names the host.
-    static func sweep(keeping hosts: Set<String>) {
-        var found: CFTypeRef?
-        let query: [CFString: Any] = [kSecClass: kSecClassCertificate, kSecMatchLimit: kSecMatchLimitAll, kSecReturnAttributes: true]
-        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let items = found as? [[CFString: Any]] else { return }
-        for case let label as String in items.map({ $0[kSecAttrLabel] }) where label.hasPrefix(issuer + " ") {
-            if !hosts.contains(String(label.dropFirst(issuer.count + 1))) {
-                SecItemDelete([kSecClass: kSecClassCertificate, kSecAttrLabel: label] as CFDictionary)
-            }
-        }
-    }
-
-    /// The signing key: the one made before, or a new one.
-    private static func privateKey() throws -> SecKey {
-        var found: CFTypeRef?
-        let query: [CFString: Any] = [kSecClass: kSecClassKey, kSecAttrApplicationTag: keyTag,
-                                      kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecReturnRef: true]
-        if SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let found { return found as! SecKey }
-        let attributes: [CFString: Any] = [
-            kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrKeySizeInBits: 256,
-            kSecPrivateKeyAttrs: [kSecAttrIsPermanent: true, kSecAttrApplicationTag: keyTag,
-                                  kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly],
-        ]
-        var error: Unmanaged<CFError>?
-        guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &error) else { throw Failure.key }
-        return key
+        return (found as! SecIdentity, der)
     }
 
     /// A self-signed X.509 v3 certificate for `host`, valid from a day before `now` for a

@@ -28,10 +28,48 @@ enum KeepWarm {
     /// when the copy doesn't by itself.
     static let lookAgain: TimeInterval = 15
 
-    /// A page's request target, as a copy names it: the path and query.
+    /// A page's request target, as a copy names it (see `target(_:)`).
     static func target(of url: URL) -> String {
-        let path = url.path(percentEncoded: true).isEmpty ? "/" : url.path(percentEncoded: true)
-        return url.query(percentEncoded: true).map { path + "?" + $0 } ?? path
+        target(url.path(percentEncoded: true) + (url.query(percentEncoded: true).map { "?" + $0 } ?? ""))
+    }
+
+    /// A request target as the connector records it (Go's `RequestURI`), which a copy names
+    /// its answers by: the query as sent, and a path Go would escape again, escaped as Go
+    /// does. WebKit sends `|` in a path as it is, and Go escapes it.
+    static func target(_ request: String) -> String {
+        let parts = request.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let path = goPath(parts[0].isEmpty ? "/" : String(parts[0]))
+        return parts.count > 1 ? path + "?" + parts[1] : path
+    }
+
+    /// Go's `EscapedPath`: `raw` when Go takes it as it is, else its decoded bytes escaped as
+    /// Go escapes a path. One with a bad escape is left as sent: Go refuses the request.
+    private static func goPath(_ raw: String) -> String {
+        let bytes = Array(raw.utf8)
+        if bytes.allSatisfy({ "!$&'()*+,;=:@[]%".utf8.contains($0) || !goEscapes($0) }) { return raw }
+        var decoded: [UInt8] = []
+        var i = 0
+        while i < bytes.count {
+            guard bytes[i] == UInt8(ascii: "%") else {
+                decoded.append(bytes[i])
+                i += 1
+                continue
+            }
+            // Two hex digits, as Go's unhex takes.
+            guard i + 2 < bytes.count, let high = hexDigit(bytes[i + 1]), let low = hexDigit(bytes[i + 2]) else { return raw }
+            decoded.append(high << 4 | low)
+            i += 3
+        }
+        return decoded.map { goEscapes($0) ? String(format: "%%%02X", $0) : String(UnicodeScalar($0)) }.joined()
+    }
+
+    /// Whether Go escapes `byte` in a path (`shouldEscape` for `encodePath`).
+    private static func goEscapes(_ byte: UInt8) -> Bool {
+        !"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~$&+,/:;=@".utf8.contains(byte)
+    }
+
+    private static func hexDigit(_ byte: UInt8) -> UInt8? {
+        Character(UnicodeScalar(byte)).hexDigitValue.map(UInt8.init)
     }
 }
 
@@ -156,12 +194,22 @@ final class KeepWarmSession {
     /// Brings a new copy unless the one here, or the last try, is recent, once the page has
     /// had a moment to settle: the connector records the page's own requests as they pass.
     func refreshIfDue(now: Date = .now) {
-        Self.refreshIfDue(app: app, node: node, after: KeepWarm.settle, now: now)
+        Self.refreshIfDue(app: app, node: node, now: now)
+    }
+
+    /// As a look finds the app's computer, at launch and each time Ovenlight comes to the
+    /// front: a new copy when due, unless the app's page is on screen or opening. That page
+    /// brings its own as it loads and comes back on screen, and a fetch now would take its
+    /// turn and miss what it loads.
+    static func refreshAfterLook(app: WebApp, node: MembershipNode, now: Date = .now) {
+        guard !WebViewPool.shared.isOnScreen(app) else { return }
+        refreshIfDue(app: app, node: node, now: now)
     }
 
     /// Brings a new copy of `app` through `node` unless the one here, or the last try, is
-    /// recent.
-    static func refreshIfDue(app: WebApp, node: MembershipNode, after settle: Duration = .zero, now: Date = .now) {
+    /// recent, after `KeepWarm.settle`: making the copy, the connector asks the app again for
+    /// every page the copy holds, and a page loading meanwhile would wait behind them.
+    static func refreshIfDue(app: WebApp, node: MembershipNode, now: Date = .now) {
         let id = app.dataStoreID
         guard showing[id] == nil else { return }
         if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
@@ -169,7 +217,7 @@ final class KeepWarmSession {
         guard fetches[id] == nil else { return }
         let host = app.host, start = app.copyStartTarget
         fetches[id] = Task.detached {
-            if (try? await Task.sleep(for: settle)) != nil, let session = await fetchSession(through: node, for: id) {
+            if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await fetchSession(through: node, for: id) {
                 _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
                 session.invalidateAndCancel()
             }
@@ -270,8 +318,20 @@ enum CopyContentRules {
     }
 
     static func list(for host: String) async -> WKContentRuleList? {
-        try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "copy " + Discovery.normalizedHost(host),
+        try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier(for: host),
                                                                          encodedContentRuleList: json(host: host))
+    }
+
+    private static func identifier(for host: String) -> String { "copy " + Discovery.normalizedHost(host) }
+
+    /// Removes the lists of hosts not in `hosts`, as for apps removed: WebKit keeps a list on
+    /// disk until it's removed, and it names its host.
+    static func sweep(keeping hosts: Set<String>) async {
+        let store: WKContentRuleListStore = WKContentRuleListStore.default()
+        let kept = Set(hosts.map(identifier)).union(["copy leaving", "copy dropped"])
+        for identifier in await store.availableIdentifiers() ?? [] where identifier.hasPrefix("copy ") && !kept.contains(identifier) {
+            try? await store.removeContentRuleList(forIdentifier: identifier)
+        }
     }
 
     /// Blocks every load, or every load but a top-frame page.

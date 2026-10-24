@@ -96,6 +96,10 @@ final class WebViewPool: ObservableObject {
         coordinators.values.forEach { $0.presentWaitingDownloads() }
     }
 
+    /// Whether the app's page is in a window: on screen, or opening there under its
+    /// placeholder.
+    func isOnScreen(_ app: WebApp) -> Bool { views[app.id]?.window != nil }
+
     /// Where opening the app is, while it has a view, for Report a Problem.
     func opening(of id: UUID) -> String? {
         coordinators[id].map { WebCoordinator.opening(gate: $0.gate, failure: $0.loadFailure) }
@@ -641,7 +645,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     private func openCopy(lookingForLive: Bool, landing: URL?) async -> Bool {
         defer { copyOpening = nil }
-        guard let keepWarm else { return false }
+        // An app with no copy goes on to Can't Reach at once, with no rules to compile.
+        guard let keepWarm, keepWarm.hasCopy else { return false }
         // Without its rules no copy shows: the page could reach past it.
         guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value,
               let dropped = await CopyContentRules.dropped.value, !stopped,

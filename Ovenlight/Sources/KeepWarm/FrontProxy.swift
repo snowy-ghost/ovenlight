@@ -99,22 +99,10 @@ final class FrontProxy: @unchecked Sendable {
             let parameters = NWParameters.tcp
             parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
             let listener = try NWListener(using: parameters)
-            let once = Once()
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                listener.stateUpdateHandler = { [weak self] state in
-                    switch state {
-                    case .ready: once.run { continuation.resume() }
-                    case .failed(let error):
-                        if !once.run({ continuation.resume(throwing: error) }) { self?.listenerFailed?() }
-                    case .cancelled: once.run { continuation.resume(throwing: KeepWarmNetError.closed) }
-                    default: break
-                    }
-                }
-                listener.newConnectionHandler = { [weak self] connection in
-                    Task { await self?.serve(connection) }
-                }
-                listener.start(queue: queue)
+            listener.newConnectionHandler = { [weak self] connection in
+                Task { await self?.serve(connection) }
             }
+            try await listener.start(on: queue) { [weak self] in self?.listenerFailed?() }
             lock.withLock {
                 self.listener = listener
                 port = listener.port?.rawValue

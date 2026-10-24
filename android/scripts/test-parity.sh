@@ -34,8 +34,8 @@ testParsesARequestHead                          # iPhone only: WebView hands a c
 testACertificateForTheHostOnly                  # iPhone only: Android's copy needs no certificate, since shouldInterceptRequest serves it
 testTheKeychainServesIt                         # iPhone only, as above
 testEachIdentityWithTheCertificateItServes      # iPhone only, as above
-testTheCertificatesOfAppsGoneAreSwept           # iPhone only, as above
 testOnlyTheCopyServersCertificateForTheAppsHost # iPhone only, as above
+testTheRuleListsOfAppsGoneAreSwept              # iPhone only: Android keeps no rule list, since its interceptor fences the copy (testCopyContentRulesLetOnlyTheAppsAddressThrough)
 testTheCopyIsRefusedWithoutItsTrust             # iPhone only: Android has no trust step, and a view serves only its own session's copy (testOnlyTheAppsOwnHost)
 testOnlyTLSGoesThrough                          # iPhone only: the front proxy. Android's proxy takes CONNECT only, and a page's http:// gets 405 (TestOnlyAConnectIsChallenged)
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
