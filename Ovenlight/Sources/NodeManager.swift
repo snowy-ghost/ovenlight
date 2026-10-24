@@ -241,6 +241,9 @@ final class MembershipNode: ObservableObject {
     /// Whether each host answered its last probe; nil until the first one. Hosts whose
     /// machine is offline aren't probed, so they are missing here.
     @Published private(set) var answers: [String: Bool]?
+    /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
+    /// no saved login, since tsnet ignores the key once its state holds one.
+    private(set) var registeredWith: String?
 
     /// For a guest: the app hosts to probe, its apps and the invites being claimed.
     var guestHosts: () -> [String] = { [] }
@@ -396,6 +399,7 @@ final class MembershipNode: ObservableObject {
     private func launch(_ settings: Settings, generation current: Int) async {
         do {
             let directory = try NodeManager.makeStateDirectory(for: id)
+            if NodeManager.hasNoLogin(in: directory) { registeredWith = settings.authKey }
             let config = Configuration(hostName: settings.hostName, path: directory.path, authKey: settings.authKey,
                                        controlURL: settings.controlURL, ephemeral: false)
             // tailscale_start returns once the node is running; login and connection
@@ -492,6 +496,7 @@ final class MembershipNode: ObservableObject {
         }
         await stop()
         try? FileManager.default.removeItem(at: NodeManager.stateDirectory(for: id))
+        registeredWith = nil
         UserDefaults.standard.removeObject(forKey: onlineReportedKey)
         answers = nil
         discovered = []
@@ -1189,6 +1194,15 @@ final class NodeManager: ObservableObject {
 
     static func stateDirectory(for membershipID: String) -> URL {
         SavedJSON.directory.appendingPathComponent("tailscale/\(membershipID)", isDirectory: true)
+    }
+
+    /// Whether a node's saved state holds no login: no state file, or one with only the
+    /// machine key. Anything else may be a login, and a file that can't be read counts too.
+    nonisolated static func hasNoLogin(in directory: URL) -> Bool {
+        let file = directory.appendingPathComponent("tailscaled.state")
+        guard let data = try? Data(contentsOf: file) else { return !FileManager.default.fileExists(atPath: file.path) }
+        guard let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return Set(state.keys).isSubset(of: ["_machinekey"])
     }
 
     /// Creates the node's state directory and keeps all of `tailscale/` out of backups:

@@ -188,6 +188,22 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(MembershipStore(directory: dir).memberships, [])
     }
 
+    /// tsnet uses a node's auth key only while its state holds no login, so only then does a
+    /// start register with the invite's key. A state that can't be read may hold one.
+    func testOnlyAStateWithNoLoginRegistersWithTheKey() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("tailscaled.state")
+        XCTAssertTrue(NodeManager.hasNoLogin(in: dir), "no state yet")
+        try Data(#"{"_machinekey":"AA=="}"#.utf8).write(to: file)
+        XCTAssertTrue(NodeManager.hasNoLogin(in: dir), "started, never logged in")
+        try Data(#"{"_machinekey":"AA==","_current-profile":"AA==","_profiles":"AA==","profile-1a2b":"AA=="}"#.utf8).write(to: file)
+        XCTAssertFalse(NodeManager.hasNoLogin(in: dir), "logged in")
+        try Data("not json".utf8).write(to: file)
+        XCTAssertFalse(NodeManager.hasNoLogin(in: dir), "unreadable")
+    }
+
     func testJoinKeyOnlyUntilJoined() {
         var membership = Membership(invite: invite())
         XCTAssertNil(membership.joinKey)

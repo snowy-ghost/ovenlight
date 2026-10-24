@@ -513,7 +513,8 @@ enum MailboxRefresh {
         if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
         if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
         asked[id] = now
-        Task { await fetch(app) }
+        // Nil when another fetch held the store: nothing was asked.
+        Task { if await fetch(app) == nil, asked[id] == now { asked[id] = nil } }
     }
 
     @discardableResult

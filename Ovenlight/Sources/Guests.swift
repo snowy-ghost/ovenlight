@@ -483,9 +483,12 @@ final class GuestManager: ObservableObject {
             if leave { await node.logOutAndForget() }
             return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
         }
+        // Only a node that started with no saved login registered with this invite's key: one
+        // that logged in with another invite's and never joined reuses that login.
+        let registered = node.registeredWith == invite.key
         store.update(membershipID) { membership in
             membership.joined = true
-            if !wasJoined, let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }) {
+            if registered, let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }) {
                 membership.pendingClaims[index].registeredNode = true
             }
         }
