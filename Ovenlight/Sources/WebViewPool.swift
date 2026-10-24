@@ -378,6 +378,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         appDownLoads = 0
         loadError = nil
         if copyMade != nil { return lookAgain() }
+        // A copy opening shows in a moment, and whoever opened it looks for the computer:
+        // a new gate meanwhile wouldn't know the copy is there.
+        if copyOpening != nil { return }
         advance(.retry)
         openGate()
     }
@@ -638,7 +641,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard let keepWarm else { return false }
         // Without its rules no copy shows: the page could reach past it.
         guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value,
-              let dropped = await CopyContentRules.dropped.value,
+              let dropped = await CopyContentRules.dropped.value, !stopped,
               let made = await keepWarm.open(refused: { [weak self] in Task { @MainActor in await self?.refused() } }) else { return false }
         guard !stopped else {
             keepWarm.close()
