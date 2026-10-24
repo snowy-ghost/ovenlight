@@ -353,11 +353,12 @@ func TestMailboxRevocations(t *testing.T) {
 }
 
 // A starter copy is built as the person invited, holds only what answers them as it does
-// the owner, is signed with the key the link carries, and goes once the invite is used.
+// the owner and no page but the start page, is signed with the key the link carries, and
+// goes once the invite is used.
 func TestMailboxStarter(t *testing.T) {
 	d, relay, clock, a := mailboxDaemon(t)
 	n := d.nodes["coach"]
-	for _, p := range []string{"/", "/app.js", "/api/recipes", "/api/recipes?q=soup"} {
+	for _, p := range []string{"/", "/app.js", "/api/recipes", "/api/recipes?q=soup", "/notes/secret-plans"} {
 		getAs(n, ownerID, p)
 	}
 	res, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
@@ -437,6 +438,33 @@ func TestMailboxStarter(t *testing.T) {
 	d.mailboxRound()
 	if len(relay.objects(push.BoxStarter)) != 0 {
 		t.Error("a canceled invite's starter stayed")
+	}
+}
+
+// A start page that redirects brings the page it redirects to into the starter.
+func TestMailboxStarterRedirect(t *testing.T) {
+	d, relay, _, a := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	a.rootMoved.Store(true)
+	for _, p := range []string{"/", "/home", "/app.js", "/notes/secret-plans"} {
+		getAs(n, ownerID, p)
+	}
+	res, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	signer, _ := base64.RawURLEncoding.DecodeString(linkField(t, res.Link, "sign"))
+	d.mailboxRound()
+	name, key := mailbox.Starter(sha256.Sum256([]byte(link.Key)), link.Host)
+	plain, err := mailbox.OpenStarter(key, signer, relay.object(push.BoxStarter+"/"+name))
+	if err != nil {
+		t.Fatalf("the starter: %v", err)
+	}
+	var man mailbox.Manifest
+	json.Unmarshal(plain, &man)
+	if !slices.Equal(entryPaths(man), []string{"/", "/app.js", "/home"}) {
+		t.Fatalf("the starter: %v", entryPaths(man))
 	}
 }
 

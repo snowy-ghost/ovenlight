@@ -9,7 +9,9 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -392,9 +394,11 @@ func bodiesSize(targets []*boxTarget) int64 {
 }
 
 // starters are the app's starter copies, one for each open invite, built as the person
-// invited, from the start page and the owner's paths without a query that answer that
-// person exactly as they answer the owner: the owner's searches and personal pages never
-// reach someone invited. An app whose Keep Warm is off has none.
+// invited: the start page, where it redirects, and the owner's paths without a query that
+// aren't pages and answer that person exactly as they answer the owner. The owner's
+// searches and personal pages never reach someone invited, nor the path of any page the
+// owner opened, since an app may answer every path with its one page. An app whose Keep
+// Warm is off has none.
 func (r *boxRound) starters(ctx context.Context, n *appNode, app App, host string) []*boxTarget {
 	d := r.d
 	if !app.Shareable || app.KeepWarm == keepWarmOff {
@@ -447,11 +451,17 @@ func (r *boxRound) starters(ctx context.Context, n *appNode, app App, host strin
 			r.kept[push.BoxStarter+"/"+name] = true
 			continue
 		}
+		start := map[string]bool{"/": true}
+		for _, e := range man.Entries {
+			if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
+				start[u.Path] = true
+			}
+		}
 		same := *man
 		same.Entries = slices.DeleteFunc(slices.Clone(man.Entries), func(e copies.Entry) bool {
-			return e.Path != "/" && !slices.ContainsFunc(ownerCopy.Entries, func(o copies.Entry) bool {
+			return !start[e.Path] && (isPage(e) || !slices.ContainsFunc(ownerCopy.Entries, func(o copies.Entry) bool {
 				return o.Path == e.Path && o.Status == e.Status && o.Body == e.Body && maps.Equal(o.Headers, e.Headers)
-			})
+			}))
 		})
 		if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) {
 			continue
@@ -463,6 +473,12 @@ func (r *boxRound) starters(ctx context.Context, n *appNode, app App, host strin
 			seal: func(plain []byte) ([]byte, error) { return mailbox.SealStarter(key, signer, plain) }})
 	}
 	return out
+}
+
+// isPage is an answer a browser shows as a page, or may: HTML, or of no declared type.
+func isPage(e copies.Entry) bool {
+	t, _, err := mime.ParseMediaType(e.Headers["Content-Type"])
+	return err != nil || t == "text/html" || t == "application/xhtml+xml"
 }
 
 // starterMember is the pseudo-person an invite's starter copy is kept for.

@@ -26,6 +26,7 @@ type copyApp struct {
 	copied    []http.Header // the headers of each request marked as a copy's
 	live      []http.Header // and of every other
 	meNoCache atomic.Bool   // /api/me answers with no-cache rather than no-store
+	rootMoved atomic.Bool   // / redirects to /home, which greets
 }
 
 func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -38,6 +39,12 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	switch r.URL.Path {
 	case "/":
+		if a.rootMoved.Load() {
+			http.Redirect(w, r, "/home", http.StatusFound)
+			return
+		}
+		fallthrough
+	case "/home":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + "</h1>"))
 	case "/app.js":
@@ -57,6 +64,11 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`[{"name":"Soup","by":"` + r.Header.Get("Ovenlight-User-Id") + `"}]`))
 	default:
+		if strings.HasPrefix(r.URL.Path, "/notes/") {
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte("<script src=/app.js></script>")) // the same page at every path
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/wiki/") {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Write([]byte("a page"))
