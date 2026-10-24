@@ -247,7 +247,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     val stamped: StateFlow<Int> = mutableStamped
 
     /**
-     * One lock per store, held by [commit] from its check to its rename, by [remove], and by
+     * One lock per store, held by [commit] from its check to its rename, by [remove] (and so [removeAll]), and by
      * [discard] from comparing to deleting: a copy file read and found wanting is deleted only
      * while it is still the one on disk. Never held while a file is opened, and [stamp] takes none.
      */
@@ -420,10 +420,12 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         throw e
     }
 
+    /** Every copy goes, each store under its lock, so a commit under way is never cut in half. */
     private fun removeAll() {
-        root.deleteRecursively()
-        stamps.clear()
-        mutableStamped.update { it + 1 }
+        root.listFiles()?.forEach { folder ->
+            val id = runCatching { UUID.fromString(folder.name) }.getOrNull()
+            if (id == null) folder.deleteRecursively() else remove(id)
+        }
     }
 
     private fun young(fetched: Instant, now: Instant) = java.time.Duration.between(fetched, now).toMillis() < maxAge.inWholeMilliseconds
