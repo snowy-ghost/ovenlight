@@ -235,9 +235,9 @@ final class CopyFetcherTests: XCTestCase {
 }
 
 final class CopyResponderTests: XCTestCase {
-    private func responder() throws -> CopyResponder {
+    private func responder(_ answers: [Answer] = recipeBox) throws -> CopyResponder {
         let store = temporaryStore(self)
-        let copy = try XCTUnwrap(store.copy(for: try saveCopy(recipeBox, in: store)))
+        let copy = try XCTUnwrap(store.copy(for: try saveCopy(answers, in: store)))
         return CopyResponder(host: appHost, appName: "Recipe Box", start: "/", copy: copy)
     }
 
@@ -305,6 +305,24 @@ final class CopyResponderTests: XCTestCase {
         let api = r.reply(to: request("/api/recipes?sort=old", ["accept": "application/json"]))
         XCTAssertEqual(api.status, 404)
         XCTAssertEqual(api.header("Ovenlight-Error"), "not_in_copy")
+    }
+
+    /// Each target is what the connector records for it (Go's RequestURI, whose outputs these
+    /// are), so a page the copy holds opens however WebKit sends its address.
+    func testTargetsAreWhatTheConnectorRecords() throws {
+        XCTAssertEqual(KeepWarm.target("/api/items?filter={%22done%22:false}|x^`"), "/api/items?filter={%22done%22:false}|x^`")
+        XCTAssertEqual(KeepWarm.target("/a|b^c"), "/a%7Cb%5Ec")
+        XCTAssertEqual(KeepWarm.target("/a|b%2Fc!'()*"), "/a%7Cb/c%21%27%28%29%2A")
+        XCTAssertEqual(KeepWarm.target("/plain/path!$&'()*+,;=:@[]"), "/plain/path!$&'()*+,;=:@[]")
+        XCTAssertEqual(KeepWarm.target("/a?"), "/a?")
+        XCTAssertEqual(KeepWarm.target("/%7Bx%7D"), "/%7Bx%7D")
+        XCTAssertEqual(KeepWarm.target("/caf%C3%A9?q=%C3%A9"), "/caf%C3%A9?q=%C3%A9")
+        XCTAssertEqual(KeepWarm.target("/x%01|"), "/x%01%7C")
+        // Go refuses a signed escape (400), so it's left as sent, matching nothing the connector records.
+        XCTAssertEqual(KeepWarm.target("/x%+1|"), "/x%+1|")
+        XCTAssertEqual(KeepWarm.target("/x%-1|"), "/x%-1|")
+        let held = try responder(recipeBox + [Answer(path: "/a%7Cb", headers: ["Content-Type": "text/html"], body: "<h1>A or B</h1>")])
+        XCTAssertEqual(String(decoding: held.reply(to: request("/a|b")).body, as: UTF8.self), "<h1>A or B</h1>")
     }
 
     func testOnlyTheAppsOwnHost() throws {

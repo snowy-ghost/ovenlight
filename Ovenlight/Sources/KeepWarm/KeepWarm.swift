@@ -28,10 +28,48 @@ enum KeepWarm {
     /// when the copy doesn't by itself.
     static let lookAgain: TimeInterval = 15
 
-    /// A page's request target, as a copy names it: the path and query.
+    /// A page's request target, as a copy names it (see `target(_:)`).
     static func target(of url: URL) -> String {
-        let path = url.path(percentEncoded: true).isEmpty ? "/" : url.path(percentEncoded: true)
-        return url.query(percentEncoded: true).map { path + "?" + $0 } ?? path
+        target(url.path(percentEncoded: true) + (url.query(percentEncoded: true).map { "?" + $0 } ?? ""))
+    }
+
+    /// A request target as the connector records it (Go's `RequestURI`), which a copy names
+    /// its answers by: the query as sent, and a path Go would escape again, escaped as Go
+    /// does. WebKit sends `|` in a path as it is, and Go escapes it.
+    static func target(_ request: String) -> String {
+        let parts = request.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let path = goPath(parts[0].isEmpty ? "/" : String(parts[0]))
+        return parts.count > 1 ? path + "?" + parts[1] : path
+    }
+
+    /// Go's `EscapedPath`: `raw` when Go takes it as it is, else its decoded bytes escaped as
+    /// Go escapes a path. One with a bad escape is left as sent: Go refuses the request.
+    private static func goPath(_ raw: String) -> String {
+        let bytes = Array(raw.utf8)
+        if bytes.allSatisfy({ "!$&'()*+,;=:@[]%".utf8.contains($0) || !goEscapes($0) }) { return raw }
+        var decoded: [UInt8] = []
+        var i = 0
+        while i < bytes.count {
+            guard bytes[i] == UInt8(ascii: "%") else {
+                decoded.append(bytes[i])
+                i += 1
+                continue
+            }
+            // Two hex digits, as Go's unhex takes.
+            guard i + 2 < bytes.count, let high = hexDigit(bytes[i + 1]), let low = hexDigit(bytes[i + 2]) else { return raw }
+            decoded.append(high << 4 | low)
+            i += 3
+        }
+        return decoded.map { goEscapes($0) ? String(format: "%%%02X", $0) : String(UnicodeScalar($0)) }.joined()
+    }
+
+    /// Whether Go escapes `byte` in a path (`shouldEscape` for `encodePath`).
+    private static func goEscapes(_ byte: UInt8) -> Bool {
+        !"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~$&+,/:;=@".utf8.contains(byte)
+    }
+
+    private static func hexDigit(_ byte: UInt8) -> UInt8? {
+        Character(UnicodeScalar(byte)).hexDigitValue.map(UInt8.init)
     }
 }
 
