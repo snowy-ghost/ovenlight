@@ -1609,4 +1609,49 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(coordinator.copyMade, "the copy didn't go live")
         XCTAssertEqual(coordinator.returnTo, app.startURL)
     }
+
+    /// Under Ovenlight's lock screen, which hides the apps' names, a page neither checks
+    /// that its computer is still there nor, showing its copy, looks for it: either could
+    /// swap the page before the person has seen it, and the copy going live is said aloud.
+    /// Unlocked, the page does both again.
+    func testALockedPageNeitherChecksNorLooks() async throws {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        let live = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: live.dataStoreID)
+        defer { CopyStore.shared.remove(live.dataStoreID) }
+        let (checking, _, _) = page(of: live, through: MembershipNode(id: "keep-warm-session-test") { nil })
+        defer { checking.stop() }
+        checking.pretend(gate: .ready)
+        checking.hasLoadedOnce = true
+        overlay.update(isLocked: true, isActive: true)
+        checking.appeared()
+        XCTAssertNil(checking.liveCheck, "the page checks under the lock")
+        overlay.update(isLocked: false, isActive: true)
+        checking.pageAppeared()
+        let check = try XCTUnwrap(checking.liveCheck, "unlocked, the page doesn't check")
+        // Locked from the app menu.
+        overlay.update(isLocked: true, isActive: true)
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        Task { await check.value; ended.withLock { $0 = true } }
+        for _ in 0..<30 where !ended.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(ended.withLock { $0 }, "the check ran on under the lock")
+
+        overlay.update(isLocked: false, isActive: true)
+        let (app, node) = try await guestApp()
+        let (copy, webView, _) = page(of: app, through: node)
+        defer { copy.stop() }
+        try await showDownAppsCopy(copy, in: webView)
+        // Try Again looks for 15 seconds.
+        copy.reload()
+        let look = try XCTUnwrap(copy.gateTask)
+        overlay.update(isLocked: true, isActive: true)
+        let stopped = OSAllocatedUnfairLock(initialState: false)
+        Task { await look.value; stopped.withLock { $0 = true } }
+        for _ in 0..<50 where !stopped.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(stopped.withLock { $0 }, "the copy looked on under the lock")
+        overlay.update(isLocked: false, isActive: true)
+        copy.pageAppeared()
+        XCTAssertNotEqual(copy.gateTask, look, "unlocked, the copy doesn't look")
+    }
 }

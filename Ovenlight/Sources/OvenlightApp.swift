@@ -31,8 +31,7 @@ struct OvenlightApp: App {
         // Its first report comes a moment after it starts, so it starts with the app.
         _ = NetworkPath.shared
         // Keep Warm's fetches may wait again as Ovenlight comes back. UIKit posts this before
-        // UIApplication's willEnterForeground, where the pages bring their own, and the
-        // scene's .active, where the look starts.
+        // the scene's .active, where the look starts and the page on screen brings its own.
         _ = NotificationCenter.default.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil,
                                                    queue: .main) { _ in
             MainActor.assumeIsolated { KeepWarmSession.setAway(false) }
@@ -405,7 +404,11 @@ final class OverlayPresenter: ObservableObject {
     private var window: UIWindow?
     /// Ovenlight's own window, which gets the keyboard back after an unlock.
     private weak var mainWindow: UIWindow?
-    private static weak var installed: OverlayPresenter?
+    private(set) static weak var installed: OverlayPresenter?
+
+    /// Whether the person sees the pages: Ovenlight unlocked and in front, with neither the
+    /// lock screen nor the privacy cover over them.
+    static var showsPages: Bool { installed.map { !$0.isLocked && $0.isActive } ?? false }
 
     /// Where a page's dialogs and sheets present: Ovenlight's own window, since the lock
     /// window is key while locked. Nil while locked, so nothing a page opens then lands on
@@ -455,12 +458,14 @@ final class OverlayPresenter: ObservableObject {
     }
 
     func update(isLocked: Bool, isActive: Bool) {
+        let hid = self.isLocked || !self.isActive
         // Only an unlock the lock screen showed fades it: at launch, before the window
         // exists, a launch that doesn't lock would otherwise flash it.
         if window != nil, self.isLocked && !isLocked { unlocked = true }
         self.isLocked = isLocked
         self.isActive = isActive
         apply()
+        if hid, !isLocked, isActive { WebViewPool.shared.pagesAppeared() }
     }
 
     /// The cover appears at once, so nothing private reaches the app switcher snapshot.
