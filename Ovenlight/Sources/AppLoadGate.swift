@@ -126,6 +126,7 @@ enum AppLoadGate: Equatable {
 enum ConnectionCopy {
     /// "iPhone", or "iPad" where Ovenlight runs on one, for copy that says "this iPhone".
     static let device = UIDevice.current.model
+    static let approveDevice = "Approve This \(device)"
     static let connecting = "Connecting…"
     static let stopped = "Ovenlight lost its connection."
     static let couldNotStart = "Ovenlight couldn’t connect."

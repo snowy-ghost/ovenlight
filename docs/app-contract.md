@@ -233,8 +233,9 @@ What a copy keeps:
   counts as used each time the person's devices ask for it. Since a browser takes cached
   answers without asking, a path the app answers for a new copy also counts as used when
   the person last opened the app. So a path stays while the person keeps opening the app
-  and the app keeps answering it, and drops out 30 days after either stops. A copy holds one answer for each path and query, asked with
-  the `Accept` the person sent last, and answers only those.
+  and the app keeps answering it, and drops out 30 days after either stops. A copy holds
+  one answer for each path and query, asked with the `Accept` the person sent last, and
+  answers only those.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that

@@ -374,23 +374,24 @@ when its host is a `ts.net` name:
   answer. A page already open gives way to its copy when a tapped link or Reload can't
   reach the computer, and when it comes back on screen, from the Home Screen or another
   app, and the computer hasn't answered 10 seconds of probes, or its node or the iPhone
-  hasn't been online for 30 seconds. One the person is typing in stays. The copy opens on
-  the page the person was on, or was going to, when it holds that page, and otherwise on
-  the start page. A copy without the app's start page isn't shown. The copy is served
-  from the iPhone at the app's own address, and Ovenlight's capsule at the top says
-  "Copy from 2:14 PM", its handle "Copy 2:14 PM". VoiceOver hears when a copy opens and
-  when a live page has loaded again. On the Home Screen, an app whose computer doesn't
-  answer shows the copy's clock on its icon, where one without a copy dims.
+  hasn't been online for 30 seconds. One the person is typing in stays. When the owner's
+  own node then needs a sign-in or the iPhone's approval in Tailscale, that screen shows
+  over the copy. The copy opens on the page the person was on, or was going to, when it holds that page, and
+  otherwise on the start page. A copy without the app's start page isn't shown. The copy
+  is served from the iPhone at the app's own address, and Ovenlight's capsule at the top
+  says "Copy from 2:14 PM", its handle "Copy 2:14 PM". VoiceOver hears when a copy opens
+  and when a live page has loaded again. On the Home Screen, an app whose computer
+  doesn't answer shows the copy's clock on its icon, where one without a copy dims.
 - While the copy shows because the computer can't be reached, it looks for the computer
   every few seconds for as long as it stays on screen. The app goes live once the
   computer answers, back on the page the copy replaced, or the one it opened on for a
-  tapped link, unless the person moved on to a page the copy held. Reload, or Try Again from the
-  copy's label, looks for 15 seconds, saying so on the label, and restarts a node that
-  failed. If the computer still doesn't answer, the copy stays as it was. A change the
-  copy turns down makes the label say "Not saved" for a moment, and VoiceOver says it
-  too. A form that sends one stays as it was, with what the person typed. Send Feedback
-  waits for the computer. A copy whose page ends shows again at once, and one that can't
-  load gives way to an error with Try Again.
+  tapped link, unless the person moved on to a page the copy held. Reload, or Try Again
+  from the copy's label, looks for 15 seconds, saying so on the label, and restarts a
+  node that failed. If the computer still doesn't answer, the copy stays as it was. A
+  change the copy turns down makes the label say "Not saved" for a moment, and VoiceOver
+  says it too. A form that sends one stays as it was, with what the person typed. Send
+  Feedback waits for the computer. A copy whose page ends shows again at once, and one
+  that can't load gives way to an error with Try Again.
 - The copy is part of the app's data on the iPhone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one.
 

@@ -90,26 +90,28 @@ private struct AppPage: View {
                         .ignoresSafeArea(edges: coordinator.fitsCover ? [.bottom, .horizontal] : .bottom)
                         // Moves at once, under the placeholder, rather than with its fade.
                         .transaction { $0.animation = nil }
-                        .allowsHitTesting(coordinator.hasLoadedOnce)
+                        .allowsHitTesting(coordinator.hasLoadedOnce && nodeAction == nil)
+                        // A copy under the node's screen is out of reach, for VoiceOver too.
+                        .accessibilityHidden(nodeAction != nil)
                     // A zIndex keeps each of these over the page as it fades out: without one,
                     // SwiftUI draws a view leaving a ZStack behind its siblings.
-                    if !coordinator.hasLoadedOnce && coordinator.loadError == nil {
-                        if let appNode = coordinator.node, let action = NodeActionOverlay.action(for: appNode.state, app: app, ownerEnabled: node.ownerEnabled) {
-                            NodeActionOverlay(appName: app.name, action: action) {
-                                if case .needsLogin(let url) = node.state {
-                                    sheet = .login(url)
-                                } else if node.state == .awaitingApproval {
-                                    sheet = .approve
-                                } else if !node.ownerEnabled {
-                                    node.enableOwner()
-                                }
-                            } retry: {
-                                Task { await appNode.restart() }
-                            } close: {
-                                onClose()
+                    if let nodeAction {
+                        NodeActionOverlay(appName: app.name, action: nodeAction.action) {
+                            if case .needsLogin(let url) = node.state {
+                                sheet = .login(url)
+                            } else if node.state == .awaitingApproval {
+                                sheet = .approve
+                            } else if !node.ownerEnabled {
+                                node.enableOwner()
                             }
-                            .zIndex(1)
-                        } else if let failure = gateFailure {
+                        } retry: {
+                            Task { await nodeAction.node.restart() }
+                        } close: {
+                            onClose()
+                        }
+                        .zIndex(1)
+                    } else if !coordinator.hasLoadedOnce && coordinator.loadError == nil {
+                        if let failure = gateFailure {
                             LoadErrorView(title: failure.title, message: failure.message,
                                           retry: coordinator.gate == .unreachable && isRefused ? nil : { coordinator.reload() },
                                           close: onClose)
@@ -247,6 +249,17 @@ private struct AppPage: View {
         .accessibilityAction(.escape, onClose)
     }
 
+    /// The node's own screen, before the page has loaded, and over the app's copy for sign-in
+    /// and owner approval, which no looking for the computer gets past.
+    private var nodeAction: (node: MembershipNode, action: NodeActionOverlay.Action)? {
+        guard coordinator.loadError == nil, let appNode = coordinator.node,
+              !coordinator.hasLoadedOnce || coordinator.copyMade != nil,
+              let action = NodeActionOverlay.action(for: appNode.state, app: app, ownerEnabled: node.ownerEnabled,
+                                                    overCopy: coordinator.hasLoadedOnce)
+        else { return nil }
+        return (appNode, action)
+    }
+
     /// Can't Reach or You're Offline, from the gate, before the page has loaded.
     private var gateFailure: (title: String, message: String)? {
         switch coordinator.gate {
@@ -265,6 +278,10 @@ private struct AppPage: View {
     /// What the cover over the page says, for VoiceOver as it appears.
     private var coverStatus: String? {
         if let error = coordinator.loadError { return "\(ConnectionCopy.cantOpen(app.name)). \(error)" }
+        // The node's screen coming up over a copy, where VoiceOver was on the page.
+        if coordinator.hasLoadedOnce, let nodeAction {
+            return nodeAction.action == .signIn ? ConnectionCopy.signIn(toOpen: app.name) : ConnectionCopy.approveDevice
+        }
         guard !coordinator.hasLoadedOnce, let failure = gateFailure else { return nil }
         return "\(failure.title). \(failure.message)"
     }
@@ -373,7 +390,10 @@ struct NodeActionOverlay: View {
     /// The way home while the app hasn't loaded and its bar is tucked away.
     let close: () -> Void
 
-    static func action(for state: NodeState, app: WebApp, ownerEnabled: Bool) -> Action? {
+    /// Over a copy, only sign-in and owner approval: a failed node starts again from the
+    /// copy's Try Again (see `WebCoordinator.lookAgain`).
+    static func action(for state: NodeState, app: WebApp, ownerEnabled: Bool, overCopy: Bool = false) -> Action? {
+        if overCopy, case .failed = state { return nil }
         if app.isShared {
             switch state {
             case .failed(let message): return .failed(message)

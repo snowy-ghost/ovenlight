@@ -308,8 +308,8 @@ kept as carefully as the app's own:
 - **On the iPhone**, a copy lives with its app's data: readable only while the iPhone is
   unlocked, kept out of backups, and deleted with the app, when its data is cleared, when
   sharing ends, when the connector says there's none, and after 30 days without a new
-  one. A guest whose iPhone is offline when you remove them keeps their copy until
-  Ovenlight there next connects and learns of it, 30 days at most.
+  one. A guest keeps their copy until Ovenlight on their iPhone next goes online and
+  learns of it, 30 days at most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
