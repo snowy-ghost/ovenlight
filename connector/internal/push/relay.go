@@ -44,6 +44,7 @@ const (
 	CodeRateLimited       = "rate_limited"
 	CodeStale             = "stale"
 	CodeOverQuota         = "over_quota"
+	CodeNotYours          = "not_yours"
 	CodeTooLarge          = "too_large"
 )
 

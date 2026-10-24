@@ -352,6 +352,112 @@ func TestMailboxRevocations(t *testing.T) {
 	}
 }
 
+// putsOf is how many PUTs of a kind of object the relay was sent.
+func (f *fakeRelay) putsOf(kind string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.requests {
+		if strings.HasPrefix(c.Path, "/v1/box/"+kind+"/") {
+			n++
+		}
+	}
+	return n
+}
+
+// What the relay refuses holds back only what it has to: revocations go first, the
+// bodies of a round stopped before their manifests aren't sent again, a starter whose
+// name another connector holds is skipped, and a refused wake holds back no upload.
+func TestMailboxRefusals(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	app := n.App()
+	app.KeepWarm = keepWarmEveryone
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	sam := claimSam(t, d)
+	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
+	register(n, ownerID, phone.body(true))
+	register(n, samDev, tablet.body(true))
+	getAs(n, ownerID, "/")
+	getAs(n, ownerID, "/app.js")
+	getAs(n, samDev, "/")
+	d.mailboxRound()
+	if openSlot(t, relay, tablet).Kind != mailbox.KindCopy {
+		t.Fatal("Sam got no copy")
+	}
+
+	// Sam is removed as the owner's copy changes, and the relay rate-limits the owner's
+	// manifest: Sam's removal lands anyway.
+	if _, err := d.revoke(strings.TrimPrefix(sam, "guest:"), "", true); err != nil {
+		t.Fatal(err)
+	}
+	d.cfg.OwnerLabel = "Alexandra"
+	phoneSlot := "/v1/box/" + slotOf(t, phone)
+	relay.mu.Lock()
+	relay.refuseFor = func(path string) *push.Error {
+		if path == phoneSlot {
+			return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Minute}
+		}
+		return nil
+	}
+	relay.mu.Unlock()
+	bodies := relay.putsOf(push.BoxBody)
+	clock.add(mailboxPace)
+	d.mailboxRound()
+	if got := openSlot(t, relay, tablet); got.Kind != mailbox.KindRemoved {
+		t.Fatalf("Sam's revocation waited behind the owner's copy: %+v", got)
+	}
+	// The new start page went up, and isn't sent again once the manifest can land.
+	if relay.putsOf(push.BoxBody) != bodies+1 {
+		t.Fatalf("bodies sent: %d", relay.putsOf(push.BoxBody)-bodies)
+	}
+	relay.mu.Lock()
+	relay.refuseFor = nil
+	relay.mu.Unlock()
+	clock.add(time.Minute)
+	d.mailboxRound()
+	if man := openSlot(t, relay, phone); bodyOf(t, relay, man.Entries[0]) != "<h1>Hello, Alexandra</h1>" || relay.putsOf(push.BoxBody) != bodies+1 {
+		t.Fatalf("after the rate limit: %d bodies sent", relay.putsOf(push.BoxBody)-bodies)
+	}
+
+	// A leaked invite link took the starter's name: the rest goes, the loop isn't held,
+	// and the starter isn't tried again while it's unchanged.
+	if _, err := d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false); err != nil {
+		t.Fatal(err)
+	}
+	relay.mu.Lock()
+	relay.refuseFor = func(path string) *push.Error {
+		switch {
+		case strings.HasPrefix(path, "/v1/box/s/"):
+			return &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
+		case path == "/v1/wake":
+			return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
+		}
+		return nil
+	}
+	relay.mu.Unlock()
+	clock.add(time.Minute)
+	d.mailboxRound()
+	indexes := len(relay.calls("/v1/box/index"))
+	clock.add(2 * time.Minute)
+	d.mailboxRound()
+	if starters := relay.putsOf(push.BoxStarter); starters != 1 || len(relay.calls("/v1/box/index")) != indexes+1 {
+		t.Fatalf("starter tries %d, indexes after the refusal %d", relay.putsOf(push.BoxStarter), len(relay.calls("/v1/box/index"))-indexes)
+	}
+
+	// The relay refuses a wake for the rest of the day: the copies still go.
+	d.cfg.OwnerLabel = "Al"
+	clock.add(mailboxPace)
+	d.mailboxRound()
+	d.cfg.OwnerLabel = "Alex"
+	clock.add(mailboxPace)
+	d.mailboxRound()
+	if man := openSlot(t, relay, phone); bodyOf(t, relay, man.Entries[0]) != "<h1>Hello, Alex</h1>" {
+		t.Fatal("a refused wake held back the uploads")
+	}
+}
+
 // A starter copy is built as the person invited, holds only what answers them as it does
 // the owner and no page but the start page, is signed with the key the link carries, and
 // goes once the invite is used.

@@ -61,6 +61,7 @@ type mailboxState struct {
 	due      time.Time // the next round, at the latest, on the wall clock
 	hold     time.Time // no round before this: the relay asked for a pause or refused the connector
 	tooLarge map[string]bool
+	refused  map[string]refusal // by object
 }
 
 func openMailbox(stateDir string) (*mailboxState, error) {
@@ -68,7 +69,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}}, nil
+	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}}, nil
 }
 
 // pokeMailbox asks for a round now: something a copy depends on changed.
@@ -160,6 +161,10 @@ func (t *boxTarget) sum() string {
 	return hex.EncodeToString(h[:])
 }
 
+func (t *boxTarget) revocation() bool {
+	return t.man.Kind == mailbox.KindRemoved || t.man.Kind == mailbox.KindOff
+}
+
 func (t *boxTarget) bodies() []string {
 	var out []string
 	for _, e := range t.man.Entries {
@@ -240,8 +245,8 @@ func (d *daemon) mailboxRound() {
 		r.failed("sending the mailbox's index", err)
 		return
 	}
-	sent, stale := r.send(ctx, jws, conn, set(missing))
-	r.settle(sent, stale)
+	sent, stale, uploaded := r.send(ctx, jws, conn, set(missing))
+	r.settle(sent, stale, uploaded)
 	r.wake(ctx, jws, conn, sent)
 }
 
@@ -536,53 +541,59 @@ type sentSlot struct {
 	changed bool
 }
 
-// send uploads the bodies the relay lacks, then the manifests and starters that changed,
-// that it lacks or that are due for a refresh. It returns what landed, and the
-// manifests the relay held newer ones of, with the seq they tried.
-func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[string]bool) (sent []sentSlot, stale map[string]int64) {
+// send uploads, revocations first, each manifest and starter that changed, that the
+// relay lacks or that is due for a refresh, each after the bodies it names that the
+// relay lacks. The relay's refusal of one object skips only the objects it is or names.
+// It returns what landed, the manifests the relay held newer ones of with the seq they
+// tried, and the bodies that went up.
+func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[string]bool) (sent []sentSlot, stale map[string]int64, uploaded map[string]bool) {
 	p := r.d.pilot
-	stale = map[string]int64{}
-	var due []*boxTarget
+	stale, uploaded = map[string]int64{}, map[string]bool{}
+	var revocations, due []*boxTarget
 	for _, t := range r.targets {
 		slot, had := r.rec.Slots[t.key]
 		changed := !had || t.sum() != slot.Sum
 		lost := missing[t.key] || !changed && slices.ContainsFunc(t.bodies(), func(h string) bool { return missing[push.BoxBody+"/"+r.rec.Bodies[h].Name] })
-		revocation := t.man.Kind == mailbox.KindRemoved || t.man.Kind == mailbox.KindOff
 		switch {
-		case lost, changed && (revocation || r.now.Sub(slot.Sent) >= mailboxPace), !changed && !revocation && r.now.Sub(slot.Sent) >= mailboxRefresh:
+		case p.box.refusedLately(t, r.now):
+		case t.revocation() && (lost || changed):
+			revocations = append(revocations, t)
+		case lost, changed && r.now.Sub(slot.Sent) >= mailboxPace, !changed && !t.revocation() && r.now.Sub(slot.Sent) >= mailboxRefresh:
 			due = append(due, t)
 		case changed:
 			p.box.dueBy(slot.Sent.Add(mailboxPace))
 		}
 	}
-	// Bodies first, so no manifest lands naming one the relay lacks.
-	refused := map[string]bool{}
-	uploaded := map[string]bool{}
-	for _, t := range due {
+	refused := map[string]bool{} // bodies, by hash
+targets:
+	for _, t := range append(revocations, due...) {
+		// Its bodies first, so no manifest lands naming one the relay lacks.
 		for _, h := range t.bodies() {
 			chunk := r.rec.Bodies[h]
-			name := push.BoxBody + "/" + chunk.Name
-			if !missing[name] || uploaded[name] || refused[name] {
+			if refused[h] {
+				p.box.refuse(t, r.now)
+				continue targets
+			}
+			if !missing[push.BoxBody+"/"+chunk.Name] || uploaded[h] {
 				continue
 			}
 			err := r.putBody(ctx, jws, conn, h, chunk)
 			p.paid(jws, err)
-			var e *push.Error
 			switch {
 			case err == nil:
-				uploaded[name] = true
-			case errors.As(err, &e) && e.Code == push.CodeTooLarge, errors.Is(err, os.ErrNotExist):
-				refused[name] = true
-				log.Printf("[%s] Pilot Light: a body of a copy can't go to the mailbox: %v", t.app, err)
+				uploaded[h] = true
+			case objectRefused(err):
+				log.Printf("[%s] Pilot Light: the mailbox refused a body of a copy: %v", t.app, err)
+				refused[h] = true
+				p.box.refuse(t, r.now)
+				continue targets
+			case errors.Is(err, os.ErrNotExist), isStale(err):
+				p.box.dueBy(r.now.Add(time.Minute)) // gone from disk since the build, or a lost race
+				continue targets
 			default:
 				r.failed("uploading a copy's body", err)
-				return sent, stale
+				return sent, stale, uploaded
 			}
-		}
-	}
-	for _, t := range due {
-		if slices.ContainsFunc(t.bodies(), func(h string) bool { return refused[push.BoxBody+"/"+r.rec.Bodies[h].Name] }) {
-			continue
 		}
 		slot := r.rec.Slots[t.key]
 		changed := t.sum() != slot.Sum
@@ -604,7 +615,6 @@ func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[strin
 		kind, name, _ := strings.Cut(t.key, "/")
 		err = p.relay.Put(ctx, jws, conn, kind, name, object, seq, t.expires)
 		p.paid(jws, err)
-		var e *push.Error
 		switch {
 		case err == nil:
 			until := slot.Until
@@ -615,18 +625,59 @@ func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[strin
 			}
 			sent = append(sent, sentSlot{t, mailbox.Slot{App: t.app, Host: t.man.Host, Kind: t.man.Kind, Seq: seq, Sum: t.sum(), Sent: r.now,
 				Bodies: t.bodies(), Device: t.device, Until: until}, changed})
-		case errors.As(err, &e) && e.Code == push.CodeStale:
-			// The relay holds a newer one, from a ledger since lost: the next round's seq is higher.
-			stale[t.key] = seq
+		case isStale(err):
+			// A manifest's relay holds a newer one, from a ledger since lost: the next round's
+			// seq is higher. A starter's write lost a race.
+			if kind == push.BoxManifest {
+				stale[t.key] = seq
+			}
 			p.box.dueBy(r.now.Add(time.Minute))
-		case errors.As(err, &e) && e.Code == push.CodeTooLarge:
-			log.Printf("[%s] Pilot Light: a copy's manifest is too large for the mailbox: %v", t.app, err)
+		case objectRefused(err):
+			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
+			p.box.refuse(t, r.now)
 		default:
 			r.failed("uploading a copy", err)
-			return sent, stale
+			return sent, stale, uploaded
 		}
 	}
-	return sent, stale
+	return sent, stale, uploaded
+}
+
+// objectRefused is the relay's refusal of one object rather than of this computer: one
+// it can't take, too large, or another connector's (a leaked invite link can take a
+// starter's name).
+func objectRefused(err error) bool {
+	var e *push.Error
+	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Code == push.CodeTooLarge || e.Code == push.CodeNotYours)
+}
+
+func isStale(err error) bool {
+	var e *push.Error
+	return errors.As(err, &e) && e.Code == push.CodeStale
+}
+
+// refusal is an object the relay refused, as it was then.
+type refusal struct {
+	sum string
+	at  time.Time
+}
+
+// refuse notes that the relay refused the target, so it isn't sent again, and doesn't
+// cost a write, before refusedLately says.
+func (b *mailboxState) refuse(t *boxTarget, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	maps.DeleteFunc(b.refused, func(_ string, f refusal) bool { return now.Sub(f.at) >= mailboxRefresh })
+	b.refused[t.key] = refusal{t.sum(), now}
+}
+
+// refusedLately is a target refused within the pace, or unchanged since it was refused
+// within mailboxRefresh.
+func (b *mailboxState) refusedLately(t *boxTarget, now time.Time) bool {
+	b.mu.Lock()
+	f, ok := b.refused[t.key]
+	b.mu.Unlock()
+	return ok && (now.Sub(f.at) < mailboxPace || f.sum == t.sum() && now.Sub(f.at) < mailboxRefresh)
 }
 
 func (r *boxRound) putBody(ctx context.Context, jws, conn, hash string, chunk mailbox.Chunk) error {
@@ -655,9 +706,10 @@ func (r *boxRound) putBody(ctx context.Context, jws, conn, hash string, chunk ma
 }
 
 // settle records what landed and forgets the slots the mailbox no longer holds, and the
-// bodies none names. A slot with a revocation handed over meanwhile stays, for the next
-// round to seal it.
-func (r *boxRound) settle(sent []sentSlot, stale map[string]int64) {
+// bodies none names but those that went up this round, so a round that stopped before
+// their manifests doesn't send them again. A slot with a revocation handed over meanwhile
+// stays, for the next round to seal it.
+func (r *boxRound) settle(sent []sentSlot, stale map[string]int64, uploaded map[string]bool) {
 	keep := map[string]bool{}
 	for _, t := range r.targets {
 		keep[t.key] = true
@@ -679,7 +731,7 @@ func (r *boxRound) settle(sent []sentSlot, stale map[string]int64) {
 			f.Slots[key] = slot
 		}
 		maps.DeleteFunc(f.Slots, func(key string, _ mailbox.Slot) bool { return !keep[key] && !pending[key] })
-		named := map[string]bool{}
+		named := maps.Clone(uploaded)
 		for _, slot := range f.Slots {
 			for _, h := range slot.Bodies {
 				named[h] = true
@@ -700,7 +752,9 @@ func (r *boxRound) settle(sent []sentSlot, stale map[string]int64) {
 	}
 }
 
-// wake asks the relay to wake the phones whose copy changed, so they fetch it.
+// wake asks the relay to wake the phones whose copy changed, so they fetch it. A wake
+// the relay refuses is lost, and holds back no upload: the phones look at their next
+// opening and in background refresh.
 func (r *boxRound) wake(ctx context.Context, jws, conn string, sent []sentSlot) {
 	p := r.d.pilot
 	var devices []push.Device
@@ -726,13 +780,13 @@ func (r *boxRound) wake(ctx context.Context, jws, conn string, sent []sentSlot) 
 		}
 	}
 	if err != nil {
-		r.failed("waking phones", err)
+		log.Printf("Pilot Light: waking phones for their new copies: %v", err)
 	}
 }
 
-// failed backs the loop off after the relay refused or couldn't be reached: a 402 for an
-// hour (current), a rate limit for its Retry-After, another refusal for an hour, and
-// anything else for mailboxRetry.
+// failed backs the loop off after the relay refused this computer or couldn't be
+// reached: a 402 for an hour (current), a rate limit for its Retry-After, another
+// refusal for an hour, and anything else for mailboxRetry.
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box
 	var e *push.Error

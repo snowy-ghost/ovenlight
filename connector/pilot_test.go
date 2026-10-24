@@ -30,6 +30,8 @@ type fakeRelay struct {
 	seqs map[string]int64
 	// putHook, when set, runs as a box PUT arrives, before the relay answers it.
 	putHook func(name string)
+	// refuseFor, when set, refuses each request it answers an error for, by path.
+	refuseFor func(path string) *push.Error
 }
 
 type relayCall struct {
@@ -53,7 +55,11 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.requests = append(f.requests, relayCall{r.URL.Path, body, r.Header.Get("Ovenlight-Seq")})
-		if e := f.refuse; e != nil {
+		e := f.refuse
+		if f.refuseFor != nil && e == nil {
+			e = f.refuseFor(r.URL.Path)
+		}
+		if e != nil {
 			if e.RetryAfter > 0 {
 				w.Header().Set("Retry-After", fmt.Sprint(int(e.RetryAfter/time.Second)))
 			}
