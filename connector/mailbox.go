@@ -75,6 +75,7 @@ type mailboxState struct {
 	tooLarge map[string]bool
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
+	poked    time.Time              // the last poke
 	asked    map[string][]time.Time // the wakes asked in the last hour, by token
 }
 
@@ -91,6 +92,9 @@ func (p *pilot) pokeMailbox() {
 	if p == nil || p.box == nil {
 		return
 	}
+	p.box.mu.Lock()
+	p.box.poked = p.now()
+	p.box.mu.Unlock()
 	select {
 	case p.box.poke <- struct{}{}:
 	default:
@@ -119,6 +123,18 @@ func (b *mailboxState) nextRound() time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.due
+}
+
+// paceEnd brings a round when the slot's pace ends, if its copy may have changed since
+// its round began: the app was written to, or the mailbox poked. A copy that changes at
+// every build on its own, as with a nonce, waits for one of those or the backstop.
+func (b *mailboxState) paceEnd(slot mailbox.Slot) {
+	b.mu.Lock()
+	since := !b.wrote[slot.App].Before(slot.Sent) || !b.poked.Before(slot.Sent)
+	b.mu.Unlock()
+	if since {
+		b.dueBy(slot.Sent.Add(mailboxPace))
+	}
 }
 
 // dueBy brings the next round forward to at, if it's sooner.
@@ -533,7 +549,7 @@ func (r *boxRound) off(key, app, host string, reg keyed) {
 }
 
 // paced is whether every one of the slots was sent a copy within the pace, so none can
-// be sent another yet: they're kept as they are, and a round comes once the pace ends.
+// be sent another yet: they're kept as they are, for a round once the pace ends.
 func (r *boxRound) paced(keys ...string) bool {
 	for _, key := range keys {
 		slot, ok := r.rec.Slots[key]
@@ -543,7 +559,7 @@ func (r *boxRound) paced(keys ...string) bool {
 	}
 	for _, key := range keys {
 		r.kept[key] = true
-		r.d.pilot.box.dueBy(r.rec.Slots[key].Sent.Add(mailboxPace))
+		r.d.pilot.box.paceEnd(r.rec.Slots[key])
 	}
 	return true
 }
@@ -722,7 +738,7 @@ func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[strin
 		case lost, changed && r.now.Sub(slot.Sent) >= mailboxPace, !changed && !t.revocation() && r.now.Sub(slot.Sent) >= mailboxRefresh:
 			due = append(due, t)
 		case changed:
-			p.box.dueBy(slot.Sent.Add(mailboxPace))
+			p.box.paceEnd(slot)
 		}
 	}
 	refused := map[string]bool{} // bodies, by hash

@@ -157,6 +157,7 @@ func TestMailboxRound(t *testing.T) {
 	// A change within the pace waits for it, then goes with a higher seq.
 	d.cfg.OwnerLabel = "Alexandra"
 	clock.add(2 * time.Minute)
+	d.pilot.pokeMailbox() // as a config reload does
 	d.mailboxRound()
 	if relay.puts() != puts {
 		t.Fatal("a change went up within 15 minutes of the last")
@@ -520,6 +521,27 @@ func (s *scene) converged() {
 			s.t.Errorf("%s's starter: %+v", st.name, s.starterOf(st))
 		}
 	}
+}
+
+// live runs the mailbox loop on the test clock for d, a minute at a time: a round when
+// one is due or the mailbox was poked. It returns how many rounds ran.
+func (s *scene) live(d time.Duration) (rounds int) {
+	end := s.clock.now().Add(d)
+	for first := true; first || s.clock.now().Before(end); first = false {
+		if !first {
+			s.clock.add(time.Minute)
+		}
+		select {
+		case <-s.d.pilot.box.poke:
+		default:
+			if s.clock.now().Before(s.d.pilot.box.nextRound()) {
+				continue
+			}
+		}
+		s.d.mailboxRound()
+		rounds++
+	}
+	return rounds
 }
 
 // manifestPuts is the slots, in order, of the manifests PUT since the relay's from'th
@@ -1298,6 +1320,25 @@ func TestMailboxScenarios(t *testing.T) {
 			if got := []int{s.relay.putsOf(push.BoxBody) - bodies, s.relay.putsOf(push.BoxManifest) - manifests, s.relay.putsOf(push.BoxStarter) - starters, len(s.relay.calls("/v1/wake")) - wakes}; !slices.Equal(got, []int{0, 3 * 2, 2, 0}) {
 				t.Errorf("a day of rounds sent bodies, manifests, starters and wakes: %v", got)
 			}
+		}},
+		{"18 steady state, content changing at every build", func(t *testing.T, s *scene) {
+			// Slots out of step, each changed at every build, bring no round of their own.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			s.phone("coach", samDev, "Sam", "b2", true)
+			a := s.apps["coach"]
+			a.nonce.Store(true)
+			s.live(0)
+			s.live(5 * time.Minute)
+			s.invite("coach", "Lee")
+			puts, wakes := s.relay.puts(), len(s.relay.calls("/v1/wake"))
+			rounds := s.live(24 * time.Hour)
+			puts, wakes = s.relay.puts()-puts, len(s.relay.calls("/v1/wake"))-wakes
+			if rounds > 8 || puts > 40 || wakes > 6 {
+				t.Errorf("a day of a page with a nonce: %d rounds, %d PUTs, %d wakes", rounds, puts, wakes)
+			}
+			a.nonce.Store(false)
 		}},
 	}...)
 	for _, c := range cases {

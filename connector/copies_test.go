@@ -35,6 +35,8 @@ type copyApp struct {
 	hangFor   string            // with hang, only this user's paths wait
 	writes    atomic.Int64      // the writes answered, which the start page counts once there are any
 	afterCopy func(path string) // when set, runs as each copy request is answered
+	nonce     atomic.Bool       // the start page differs at every answer, as with a CSRF token
+	answers   atomic.Int64
 }
 
 func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +87,9 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + "</h1>"))
 		if n := a.writes.Load(); n > 0 {
 			fmt.Fprintf(w, "<p>%d writes</p>", n)
+		}
+		if a.nonce.Load() {
+			fmt.Fprintf(w, "<!-- %d -->", a.answers.Add(1))
 		}
 	case "/app.js":
 		w.Header().Set("Content-Type", "text/javascript")
