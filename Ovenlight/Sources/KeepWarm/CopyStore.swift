@@ -73,8 +73,8 @@ struct CopyManifest: Decodable, Equatable {
 /// iPhone is unlocked.
 struct CopyStore: Sendable {
     let root: URL
-    /// What `warm` read, by store, and what commits and removals since have said: all
-    /// `stamp` reads.
+    /// What `warm` and `readStamp` read, by store, and what commits and removals since have
+    /// said: all `stamp` reads.
     private let stamps = OSAllocatedUnfairLock<[UUID: Known]>(initialState: [:])
 
     static let shared = CopyStore(root: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -150,6 +150,17 @@ struct CopyStore: Sendable {
         return stamp
     }
 
+    /// The same, read from disk first when it isn't known yet, so a copy `warm` hasn't read
+    /// never passes for none, as for an app opened before the launch's warm is done. Off the
+    /// main thread.
+    func readStamp(for storeID: UUID, now: Date = .now) -> Stamp? {
+        if stamps.withLock({ $0[storeID] }) == nil, let known = read(storeID, now: now) {
+            // A commit or removal meanwhile knows better.
+            stamps.withLock { if $0[storeID] == nil { $0[storeID] = known } }
+        }
+        return stamp(for: storeID, now: now)
+    }
+
     /// Whether the store has a copy, readable or not yet.
     func exists(_ storeID: UUID) -> Bool {
         FileManager.default.fileExists(atPath: copyFile(storeID).path)
@@ -163,10 +174,8 @@ struct CopyStore: Sendable {
     func warm(now: Date = .now) -> Bool {
         var found = false
         for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
-            guard let id = UUID(uuidString: name), stamps.withLock({ $0[id] }) == nil, let known = read(id, now: now) else { continue }
-            // A commit or removal meanwhile knows better.
-            stamps.withLock { if $0[id] == nil { $0[id] = known } }
-            if case .copy = known { found = true }
+            guard let id = UUID(uuidString: name), stamps.withLock({ $0[id] }) == nil else { continue }
+            if readStamp(for: id, now: now) != nil { found = true }
         }
         return found
     }

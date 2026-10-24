@@ -49,6 +49,7 @@ testAStarterFindsItsClaimAfter10SavesTheMemberships  # iPhone only, as above
 testAStarterAnotherInviteClaimedKeepsItsCopy   # iPhone only, as above
 testRemovingAStarterWithdrawsItsInvite         # iPhone only, as above
 testOnlyAStateWithNoLoginRegistersWithTheKey   # iPhone only, as above: whether a starter may open
+testOpeningFindsACopyNotReadYet                 # iPhone only: Android's openCopy reads the copy itself, and asks no stamp first
 EOF
 }
 

@@ -1061,10 +1061,12 @@ final class NodeManager: ObservableObject {
         }
     }
 
-    /// Reads the copies' stamps off the main thread (see `CopyStore.warm`), and draws the
-    /// tiles again when they found one.
+    /// Reads the copies' stamps off the main thread (see `CopyStore.warm`). When they found
+    /// one, the tiles draw again, and a look that came back before the read brings its copy.
     private func warmCopies() async {
-        if await Task.detached(operation: { CopyStore.shared.warm() }).value { objectWillChange.send() }
+        guard await Task.detached(operation: { CopyStore.shared.warm() }).value else { return }
+        objectWillChange.send()
+        refreshCopies()
     }
 
     func rediscover() async {

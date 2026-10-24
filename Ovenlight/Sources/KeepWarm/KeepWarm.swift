@@ -105,6 +105,8 @@ final class KeepWarmSession {
     private static var asked: [UUID: Date] = [:]
     /// The fetch under way for each store.
     private(set) static var fetches: [UUID: Task<Void, Never>] = [:]
+    /// The stores whose fetch still waits out `KeepWarm.settle`, which a page's own replaces.
+    private static var waiting: Set<UUID> = []
     /// How many sessions show or open each store's copy, which no new copy may replace
     /// under them. A view the pool drops and the one that replaces it can both count.
     private(set) static var showing: [UUID: Int] = [:]
@@ -174,8 +176,14 @@ final class KeepWarmSession {
         showing[id] = showing[id].flatMap { $0 > 1 ? $0 - 1 : nil }
     }
 
-    /// Whether this iPhone has a copy of the app to show.
-    var hasCopy: Bool { CopyStore.shared.stamp(for: app.dataStoreID) != nil }
+    /// Whether this iPhone has a copy of the app to show. One Ovenlight hasn't read yet this
+    /// launch (see `CopyStore.warm`) is read now, off the main thread.
+    var hasCopy: Bool {
+        get async {
+            let id = app.dataStoreID
+            return await Task.detached { CopyStore.shared.readStamp(for: id) }.value != nil
+        }
+    }
 
     /// What the owner hears of an opening where the copy would step in: none to show, or
     /// one older than a day (section 3 of the counts, `CopyMisses`).
@@ -201,8 +209,12 @@ final class KeepWarmSession {
     }
 
     /// Brings a new copy unless the one here, or the last try, is recent, once the page has
-    /// had a moment to settle: the connector records the page's own requests as they pass.
+    /// had a moment to settle: the connector records the page's own requests as they pass. A
+    /// fetch still waiting, such as a look's for an app opened just after it, gives way to
+    /// this one: it would ask while this page loads, and count as its try.
     func refreshIfDue(now: Date = .now) {
+        let id = app.dataStoreID
+        if Self.waiting.remove(id) != nil { Self.fetches.removeValue(forKey: id)?.cancel() }
         Self.refreshIfDue(app: app, node: node, now: now)
     }
 
@@ -225,18 +237,23 @@ final class KeepWarmSession {
         if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
         guard fetches[id] == nil else { return }
         let host = app.host, start = app.copyStartTarget
+        waiting.insert(id)
         fetches[id] = Task.detached {
             if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await fetchSession(through: node, for: id) {
                 _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
                 session.invalidateAndCancel()
             }
-            await MainActor.run { _ = fetches.removeValue(forKey: id) }
+            // One cancelled was replaced or stopped, which took it out of `fetches` already.
+            await MainActor.run { if !Task.isCancelled { _ = fetches.removeValue(forKey: id) } }
         }
     }
 
     /// A session through the node as it is once the wait is over, so a node that iOS
-    /// stopped during a suspension is running again, and the try counts from here.
+    /// stopped during a suspension is running again, and the try counts from here. None for
+    /// a fetch replaced or stopped during its wait, which never counts as a try.
     private static func fetchSession(through node: MembershipNode, for id: UUID) -> URLSession? {
+        guard !Task.isCancelled else { return nil }
+        waiting.remove(id)
         // The connector may take half a minute to make the copy.
         guard let session = node.makeSession(timeout: 45, resource: 120) else { return nil }
         asked[id] = .now
@@ -259,6 +276,7 @@ final class KeepWarmSession {
     /// Ends the fetch under way for a store whose data is going, and waits for it, so that
     /// no copy comes back after the store's is deleted.
     static func stopFetching(_ storeID: UUID) async {
+        waiting.remove(storeID)
         guard let fetch = fetches.removeValue(forKey: storeID) else { return }
         fetch.cancel()
         await fetch.value
