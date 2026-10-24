@@ -258,6 +258,8 @@ final class MembershipNode: ObservableObject {
     /// Runs each time the node's look at its machines has answers (see `record`), once the
     /// look has made the node ready.
     var onAnswers: () -> Void = {}
+    /// Runs after every look, with the hosts that answered it.
+    var onLooked: (Set<String>) -> Void = { _ in }
 
     /// What the node's web views go through (see `FrontProxy`): to the node, or to an
     /// app's Keep Warm copy.
@@ -603,6 +605,7 @@ final class MembershipNode: ObservableObject {
         // Seen only by a look whose path worked: one that failed outright says nothing of them.
         if isOwner, outcome.reachable { seenHosts.formUnion(hosts) }
         lastProbeMissed = watched.contains { outcome.answered[$0] != true }
+        onLooked(Set(outcome.answered.filter(\.value).keys))
         return outcome
     }
 
@@ -947,6 +950,13 @@ final class NodeManager: ObservableObject {
             if node?.isOwner == true, let apps = self?.appsForCopies() {
                 Task { await PilotLightStore.shared.forward(apps: apps) }
             }
+        }
+        node.onLooked = { [weak node] answered in
+            guard let node else { return }
+            // Apps whose computer didn't answer may have a newer copy in the mailbox.
+            MailboxRefresh.afterLook(of: node, answered: answered)
+            // A claim waiting for its computer goes on once the computer answers.
+            if !node.isOwner { GuestManager.shared.resumeClaims(in: node.id, answered: answered) }
         }
     }
 

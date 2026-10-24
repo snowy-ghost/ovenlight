@@ -239,6 +239,9 @@ private struct JoinInviteView: View {
             case (.joined, _), (nil, .alreadyAdded):
                 title(ConnectionCopy.joined(invite.name))
                 detail("It’s with your apps now, shared by \(invite.owner).")
+            case (.failed(let error), _) where error.isRetryable && guests.starterApp(for: invite) != nil:
+                title(error.title(owner: invite.owner, app: invite.name))
+                detail(ConnectionCopy.starterReady(owner: invite.owner, app: invite.name))
             case (.failed(let error), _):
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(error.message(owner: invite.owner, app: invite.name))
@@ -285,12 +288,20 @@ private struct JoinInviteView: View {
                 // A new invite after the owner removed the app must reach its connector.
                 Button { Task { await guests.accept(invite) } } label: { Text("Join Again").minimumHitArea() }
             case (.failed(let error), _) where error.isRetryable:
-                primary("Try Again") { Task { await guests.retry(invite.invite) } }
+                // A starter copy opens while the claim waits for the computer.
+                if let starter = guests.starterApp(for: invite) {
+                    primary("Open \(invite.name)") { open(starter.id) }
+                    Button { Task { await guests.retry(invite.invite) } } label: { Text("Try Again").minimumHitArea() }
+                } else {
+                    primary("Try Again") { Task { await guests.retry(invite.invite) } }
+                }
                 Button(role: .destructive) { Task { await guests.cancel(invite.invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
             case (.failed, _), (nil, .ownApp):
                 primary("Done", action: close)
             case (.joining, _), (.claiming, _):
-                EmptyView()
+                if let starter = guests.starterApp(for: invite) {
+                    primary("Open \(invite.name)") { open(starter.id) }
+                }
             case (nil, .ready):
                 primary("Join") { Task { await guests.accept(invite) } }
                 Button(action: close) { Text("Not Now").minimumHitArea() }

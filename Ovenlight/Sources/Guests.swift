@@ -173,12 +173,22 @@ enum Claim {
         }
     }
 
-    static func request(for invite: InviteLink, at host: String) -> URLRequest {
+    /// `waited` tells the owner how long the person waited for the computer (`waited(since:)`).
+    static func request(for invite: InviteLink, at host: String, waited: Int? = nil) -> URLRequest {
         var request = URLRequest(url: URL(string: "https://\(host)\(path)")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(["key": invite.key])
+        var body: [String: Any] = ["key": invite.key]
+        if let waited { body["waited"] = waited }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
         return request
+    }
+
+    /// The whole seconds since the invite was accepted, up to 8 days, from a minute up: a
+    /// claim that waited that long waited for its computer.
+    static func waited(since accepted: Date, now: Date = .now) -> Int? {
+        let seconds = Int(min(max(now.timeIntervalSince(accepted), 0), 8 * 24 * 3600))
+        return seconds >= 60 ? seconds : nil
     }
 
     /// Reads one answer. Only the connector's codes are final: `not_invited`,
@@ -287,6 +297,34 @@ final class GuestManager: ObservableObject {
         }
     }
 
+    /// Whether the app's host has an invite still being claimed in its membership, as the
+    /// app added from a starter copy has.
+    func isClaiming(_ app: WebApp) -> Bool {
+        guard let id = app.membershipID, let membership = store[id] else { return false }
+        return membership.pendingClaims.contains { Discovery.normalizedHost($0.invite.host) == Discovery.normalizedHost(app.host) }
+    }
+
+    /// The app added from the invite's starter copy, while its claim waits.
+    func starterApp(for invite: InviteLink) -> WebApp? {
+        guard let id = membershipID(for: invite.invite),
+              let storeID = store[id]?.pendingClaims.first(where: { $0.invite.invite == invite.invite })?.dataStoreID else { return nil }
+        return registry?.apps.first { $0.dataStoreID == storeID }
+    }
+
+    /// A look found these hosts answering: the claims waiting on them go on.
+    func resumeClaims(in membershipID: String, answered: Set<String>) {
+        guard let membership = store[membershipID] else { return }
+        for claim in membership.pendingClaims where answered.contains(Discovery.normalizedHost(claim.invite.host)) {
+            resume(claim.invite.invite, in: membershipID)
+        }
+    }
+
+    private func resume(_ inviteID: String, in membershipID: String) {
+        guard !inFlight.contains(inviteID) else { return }
+        if case .failed(let error) = phases[inviteID], !error.isRetryable { return }
+        Task { await run(inviteID, in: membershipID) }
+    }
+
     // MARK: Joining
 
     enum Preflight: Equatable {
@@ -346,7 +384,11 @@ final class GuestManager: ObservableObject {
     func cancel(_ inviteID: String) async {
         phases[inviteID] = nil
         guard let id = membershipID(for: inviteID), let membership = store[id] else { return }
+        let starter = membership.pendingClaims.first { $0.invite.invite == inviteID }.flatMap { claim in
+            registry?.apps.first { $0.dataStoreID == claim.dataStoreID }
+        }
         store.update(id) { $0.pendingClaims.removeAll { $0.invite.invite == inviteID } }
+        if let starter { await registry?.remove(starter.id) }
         await collectOrphans()
         if store[id] != nil, GuestCleanup.isRegistering(membership, with: inviteID) { await nodes.guestNode(id)?.stop() }
     }
@@ -354,9 +396,13 @@ final class GuestManager: ObservableObject {
     /// Finishes joins interrupted by a relaunch or a lost connection.
     func resumePending() async {
         for membership in store.memberships {
-            for claim in membership.pendingClaims where !inFlight.contains(claim.invite.invite) {
-                if case .failed(let error) = phases[claim.invite.invite], !error.isRetryable { continue }
-                Task { await run(claim.invite.invite, in: membership.id) }
+            for claim in membership.pendingClaims {
+                // A starter copy past its invite's expiry stops opening.
+                if let storeID = claim.dataStoreID, let expires = claim.starterExpires, expires < .now {
+                    await KeepWarmSession.stopFetching(storeID)
+                    CopyStore.shared.remove(storeID)
+                }
+                resume(claim.invite.invite, in: membership.id)
             }
         }
     }
@@ -444,7 +490,11 @@ final class GuestManager: ObservableObject {
             log.notice("\(invite.host, privacy: .public) isn't among the peers, claiming through \(hosts.dropLast().joined(separator: ", "), privacy: .public)")
         }
         phases[inviteID] = .claiming
-        let outcome = await claim(invite, at: hosts, through: node)
+        // A computer listed offline won't answer the claim soon: its starter copy, if it
+        // left one, opens meanwhile.
+        if node.isListedOffline(invite.host) { await openStarter(inviteID, in: membershipID) }
+        let accepted = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }?.accepted ?? .now
+        let outcome = await claim(invite, at: hosts, through: node, waited: Claim.waited(since: accepted))
         // After a claim through another app, the app can open once its host joins the peers.
         if case .claimed = outcome, hosts.first != invite.host {
             await Claim.waitForHost(invite.host) { await node.currentStatus() }
@@ -456,7 +506,10 @@ final class GuestManager: ObservableObject {
         switch outcome {
         case .claimed(let response):
             let (owner, appName, slug) = response.names(for: invite)
-            let app = registry?.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner)
+            let starter = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }?.dataStoreID
+            // The app added from the starter copy is the one returned, its storage kept.
+            let app = registry?.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner,
+                                          dataStoreID: starter)
             store.update(membershipID) {
                 $0.pendingClaims.removeAll { $0.invite.invite == inviteID }
                 $0.ownerName = owner
@@ -468,8 +521,31 @@ final class GuestManager: ObservableObject {
         case .failed(let error):
             await fail(inviteID, in: membershipID, error, node: node)
         case .retry:
+            await openStarter(inviteID, in: membershipID)
             await fail(inviteID, in: membershipID, .network, node: node)
         }
+    }
+
+    /// Adds the app from the invite's starter copy, when its connector left one in the
+    /// mailbox and the link's signing key signed it, so it opens while the claim waits for
+    /// the computer. Not for an app already here, which keeps its own storage.
+    private func openStarter(_ inviteID: String, in membershipID: String) async {
+        guard let claim = store[membershipID]?.pendingClaims.first(where: { $0.invite.invite == inviteID }), claim.dataStoreID == nil,
+              claim.invite.sign != nil, NetworkPath.shared.isSatisfied,
+              registry?.apps.contains(where: { $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == claim.invite.host }) == false
+        else { return }
+        guard let starter = await Mailbox.shared.openStarter(for: claim.invite) else { return }
+        // The claim may have landed or been withdrawn meanwhile.
+        guard pendingInvite(inviteID, in: membershipID) != nil else { return CopyStore.shared.remove(starter.storeID) }
+        log.notice("\(claim.invite.host, privacy: .public): opening its starter copy while the claim waits")
+        store.update(membershipID) { membership in
+            guard let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }) else { return }
+            membership.pendingClaims[index].dataStoreID = starter.storeID
+            membership.pendingClaims[index].starterExpires = starter.expires
+        }
+        let invite = claim.invite
+        registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID, sharedBy: invite.owner,
+                            dataStoreID: starter.storeID)
     }
 
     private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {
@@ -478,14 +554,18 @@ final class GuestManager: ObservableObject {
         // still leaves the app; say so rather than fail.
         let invite = pendingInvite(inviteID, in: membershipID)
         let host = invite.map { Discovery.normalizedHost($0.host) }
+        // The app added from a starter copy isn't one already here: a final failure takes it.
+        let starterStore = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }?.dataStoreID
+        let starter = starterStore.flatMap { id in registry?.apps.first { $0.dataStoreID == id } }
         let existing = error == .wrongNetwork ? nil
-            : registry?.apps.first { $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host }
+            : registry?.apps.first { $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host && $0.dataStoreID != starterStore }
         phases[inviteID] = existing.map { .joined($0.id) } ?? .failed(error)
         // A node that never joined shouldn't sit on a refused or unused key; the next
         // start registers with the next invite's key.
         if store[membershipID]?.joined == false { await node.stop() }
         if error.isRetryable && existing == nil { return }
         store.update(membershipID) { $0.pendingClaims.removeAll { $0.invite.invite == inviteID } }
+        if let starter { await registry?.remove(starter.id) }
         // Its row in the launcher goes with it, so with its screen closed, a notice says why.
         if existing == nil, let invite, let notice = GuestNotice.joinFailed(error, invite: invite, screenShown: shownJoins.contains(inviteID)) {
             router?.afterClear { self.notice = notice }
@@ -514,7 +594,7 @@ final class GuestManager: ObservableObject {
     /// (docs/protocol.md), each try with a new session from the node, which may have been
     /// replaced meanwhile. The budget is kept on a clock that stops while the phone sleeps,
     /// and a try always follows a wait, so a suspension by itself doesn't fail the claim.
-    private func claim(_ invite: InviteLink, at hosts: [String], through node: MembershipNode) async -> Claim.Step {
+    private func claim(_ invite: InviteLink, at hosts: [String], through node: MembershipNode, waited: Int?) async -> Claim.Step {
         let clock = SuspendingClock()
         let deadline = clock.now.advanced(by: Claim.budget)
         var attempt = 0
@@ -523,7 +603,7 @@ final class GuestManager: ObservableObject {
                 let timeout = Claim.tryTimeout(left: clock.now.duration(to: deadline)) / .seconds(1)
                 guard let session = node.makeSession(timeout: timeout, resource: timeout) else { break }
                 defer { session.invalidateAndCancel() }
-                guard let (data, response) = try? await session.cappedData(for: Claim.request(for: invite, at: host)),
+                guard let (data, response) = try? await session.cappedData(for: Claim.request(for: invite, at: host, waited: waited)),
                       let http = response as? HTTPURLResponse else { continue }
                 let step = Claim.interpret(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data)
                 if step != .retry { return step }
@@ -549,7 +629,15 @@ final class GuestManager: ObservableObject {
     /// Takes apps away whose owner stopped sharing them: closes them, wipes their data,
     /// and says so once.
     func accessEnded(for apps: [WebApp]) {
-        let apps = apps.filter { app in registry?.apps.contains { $0.id == app.id } == true }
+        // Until its claim lands, an invite's computer says this iPhone isn't invited: the
+        // claim goes on instead.
+        for app in apps where isClaiming(app) {
+            guard let id = app.membershipID, let claim = store[id]?.pendingClaims.first(where: {
+                Discovery.normalizedHost($0.invite.host) == Discovery.normalizedHost(app.host)
+            }) else { continue }
+            resume(claim.invite.invite, in: id)
+        }
+        let apps = apps.filter { app in !isClaiming(app) && registry?.apps.contains { $0.id == app.id } == true }
         guard let first = apps.first else { return }
         log.notice("access ended for \(apps.map(\.host).joined(separator: ", "), privacy: .public)")
         if let open = router?.openApp, apps.contains(where: { $0.id == open.id }) {

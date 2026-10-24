@@ -105,6 +105,15 @@ final class KeepWarmSession {
     /// Whether this iPhone has a copy of the app to show.
     var hasCopy: Bool { CopyStore.shared.stamp(for: app.dataStoreID) != nil }
 
+    /// What the owner hears of an opening where the copy would step in: none to show, or
+    /// one older than a day (section 3 of the counts, `CopyMisses`).
+    func miss(now: Date = .now) -> CopyMisses.Kind? {
+        guard let copy = CopyStore.shared.copy(for: app.dataStoreID, now: now), copy.manifest.entry(for: app.copyStartTarget) != nil else {
+            return .none
+        }
+        return now.timeIntervalSince(copy.manifest.made) > CopyMisses.oldAfter ? .old : nil
+    }
+
     /// Whether the copy is open, at the app's address.
     var isOpen: Bool { server != nil }
 
@@ -150,6 +159,19 @@ final class KeepWarmSession {
         guard let session = node.makeSession(timeout: 45, resource: 120) else { return nil }
         asked[id] = .now
         return session
+    }
+
+    /// Runs another fetch of a store's copy (the mailbox's) as one of these: never while a
+    /// page shows the copy or another fetch is under way (nil then), and ended by the copy
+    /// opening or the store going.
+    static func fetch<T: Sendable>(for id: UUID, _ work: @escaping @Sendable () async -> T) async -> T? {
+        guard !showing.contains(id), fetches[id] == nil else { return nil }
+        let task = Task.detached(operation: work)
+        let tracked = Task { await withTaskCancellationHandler { _ = await task.value } onCancel: { task.cancel() } }
+        fetches[id] = tracked
+        let result = await task.value
+        if fetches[id] == tracked { fetches[id] = nil }
+        return result
     }
 
     /// Ends the fetch under way for a store whose data is going, and waits for it, so that

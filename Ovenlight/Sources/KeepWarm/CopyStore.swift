@@ -52,8 +52,18 @@ struct CopyManifest: Decodable, Equatable {
             entry.path.hasPrefix("/") && !entry.path.hasPrefix("//") && (200..<400).contains(entry.status)
                 && isHash(entry.body) && (0...maxBody).contains(entry.size) && paths.insert(entry.path).inserted
         }
+        for index in manifest.entries.indices {
+            manifest.entries[index].headers = manifest.entries[index].headers.filter { copiedHeaders.contains($0.key.lowercased()) }
+        }
         return manifest.entries.reduce(0) { $0 + $1.size } <= maxTotal ? manifest : nil
     }
+
+    /// The headers a copy keeps, as the connector picks them (`copiedHeaders` and a
+    /// redirect's Location, connector/internal/copies): what a body is, and the security
+    /// headers the app chose. Never a cookie.
+    static let copiedHeaders: Set<String> = ["content-type", "content-language", "content-security-policy", "x-content-type-options",
+                                             "x-frame-options", "referrer-policy", "permissions-policy", "cross-origin-opener-policy",
+                                             "cross-origin-embedder-policy", "cross-origin-resource-policy", "location"]
 
     /// RFC 3339, with or without fractional seconds.
     static func parseDate(_ text: String) -> Date? {
@@ -155,6 +165,11 @@ struct CopyStore: Sendable {
         return stamp
     }
 
+    /// Whether the store has a copy, readable or not yet.
+    func exists(_ storeID: UUID) -> Bool {
+        FileManager.default.fileExists(atPath: copyFile(storeID).path)
+    }
+
     func hasBody(_ hash: String, in storeID: UUID) -> Bool {
         FileManager.default.fileExists(atPath: directory(for: storeID).appendingPathComponent(hash).path)
     }
@@ -168,10 +183,12 @@ struct CopyStore: Sendable {
     }
 
     /// Makes `manifest` the store's copy, fetched at `fetched`: its bodies must all be
-    /// here. Bodies it doesn't name then go.
+    /// here, and it mustn't be older than the copy it replaces, which may have come from the
+    /// computer or the mailbox. Bodies it doesn't name then go.
     func commit(manifest raw: Data, fetched: Date, for storeID: UUID) throws {
         guard let manifest = CopyManifest.decode(raw),
-              manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }) else { throw CocoaError(.fileWriteUnknown) }
+              manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }),
+              copy(for: storeID, now: fetched).map({ $0.manifest.made <= manifest.made }) ?? true else { throw CocoaError(.fileWriteUnknown) }
         let stamp = ISO8601DateFormatter().string(from: fetched)
         let file = Data(#"{"fetched":"\#(stamp)","manifest":"#.utf8) + raw + Data("}".utf8)
         try prepare(storeID)

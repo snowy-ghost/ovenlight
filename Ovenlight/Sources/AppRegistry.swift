@@ -114,11 +114,12 @@ final class AppRegistry: ObservableObject {
         save()
     }
 
-    /// Adds an app someone shared, once its invite is claimed. An app already listed for
-    /// that host in that membership is returned as it is. Every app of the membership takes
-    /// the owner's name as this claim gave it, the same one its membership keeps.
+    /// Adds an app someone shared, once its invite is claimed, or while it's claimed with its
+    /// starter copy in `dataStoreID`. An app already listed for that host in that membership
+    /// is returned as it is, its storage kept. Every app of the membership takes the owner's
+    /// name as this claim gave it, the same one its membership keeps.
     @discardableResult
-    func addShared(name: String, host: String, slug: String, membershipID: String, sharedBy: String) -> WebApp {
+    func addShared(name: String, host: String, slug: String, membershipID: String, sharedBy: String, dataStoreID: UUID? = nil) -> WebApp {
         let host = Discovery.normalizedHost(host)
         let renamed = apps.indices.filter { apps[$0].membershipID == membershipID && apps[$0].sharedBy != sharedBy }
         for index in renamed { apps[index].sharedBy = sharedBy }
@@ -127,6 +128,7 @@ final class AppRegistry: ObservableObject {
             return existing
         }
         var app = WebApp(name: name, startURL: URL(string: "https://\(host)/")!)
+        if let dataStoreID { app.dataStoreID = dataStoreID }
         app.manifestName = name
         app.slug = slug
         app.membershipID = membershipID

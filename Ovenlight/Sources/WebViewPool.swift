@@ -305,6 +305,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var copyLanding: URL?
     /// Whether the copy showing looks for the computer by itself (see `showCopy`).
     private var copyLooksForLive = true
+    /// This opening's missing or old copy is counted already (see `CopyMisses`).
+    private var missCounted = false
     /// Navigations started and not yet ended, and those that were under way when Ovenlight
     /// began a load of its own (see `isCurrent`). Held, not named, so an ended navigation's
     /// identity can't pass to a new one.
@@ -359,6 +361,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// `PageDialogs`), and files that finished meanwhile show.
     func appeared() {
         dialogs.stopped = false
+        missCounted = false
         presentWaitingDownloads()
         pageAppeared()
     }
@@ -393,6 +396,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             Self.log.notice("\(self.app.host, privacy: .public): on no known tailnet, refused")
             return await giveUp()
         }
+        // An invite still being claimed opens as its starter copy at once: until the claim
+        // lands, its computer answers only that this iPhone isn't invited.
+        if GuestManager.shared.isClaiming(app), let node, await showCopy() { return await retryQuietly(through: node) }
         let opened = Date.now
         var busySince: Date? = .now
         var probingSince: Date?
@@ -432,9 +438,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     load()
                     return
                 case .notInvited:
-                    // The owner stopped sharing it; Ovenlight takes the app away.
+                    // The owner stopped sharing it; Ovenlight takes the app away. One still
+                    // being claimed stays, and waits for the claim.
                     GuestManager.shared.accessEnded(for: [app])
-                    return
+                    guard GuestManager.shared.isClaiming(app), let node else { return }
+                    await giveUp()
+                    return await retryQuietly(through: node)
                 case .unreachable:
                     break
                 }
@@ -494,11 +503,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     advance(.woke)
                     return load()
                 case .notInvited:
-                    return GuestManager.shared.accessEnded(for: [app])
+                    GuestManager.shared.accessEnded(for: [app])
+                    guard GuestManager.shared.isClaiming(app) else { return }
                 case .unreachable:
                     break
                 }
             }
+            // A copy the mailbox brought meanwhile stands in for Can't Reach.
+            if gate == .unreachable, copyMade == nil, keepWarm?.hasCopy == true, await showCopy() { continue }
             if let deadline, Date.now >= deadline { return }
             try? await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval))
             guard webView?.window != nil else { return }
@@ -525,6 +537,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         Self.log.notice("\(self.app.host, privacy: .public): \(event == .gaveUp ? "unreachable" : "not connected", privacy: .public)")
         if copy, copyMade == nil, await showCopy() { return }
         guard !Task.isCancelled else { return }
+        // The mailbox may have a copy its computer left there.
+        if copy, keepWarm != nil { MailboxRefresh.fetchIfDue(app) }
         advance(event)
         // A page already on screen keeps it. Once a page has loaded, only the person's Reload
         // checks the path again, so an alert tells them it couldn't reach the computer.
@@ -644,6 +658,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard let keepWarm, !stopped else { return false }
         let opening = copyMade == nil
         if opening {
+            if !missCounted, let miss = keepWarm.miss() {
+                missCounted = true
+                CopyMisses(defaults: .standard).note(miss, for: app.host)
+            }
             guard let made = await keepWarm.open(refused: { [weak self] in
                 Task { @MainActor in self?.refusedWrites += 1 }
             }) else {

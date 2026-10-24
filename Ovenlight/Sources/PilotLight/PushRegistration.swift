@@ -171,15 +171,18 @@ final class PushRegistration: NSObject, ObservableObject {
         guard let token, !sending.contains(host), pending[host] == nil,
               let key = PushKeys.key(for: host, owner: !app.isShared, create: true) else { return }
         let body = Self.body(token: token, key: PushKeys.publicKey(of: key), enabled: !denied && !off.contains(host))
-        guard sent[host] != body, let session = node.makeSession(timeout: 20) else { return }
+        // Copies missed since the last registration ride along, and are counted once.
+        let misses = CopyMisses(defaults: defaults).counts(for: host)
+        guard sent[host] != body || misses != nil, let session = node.makeSession(timeout: 20) else { return }
         sending.insert(host)
         Task {
-            let outcome = await Self.post(body, to: host, session: session)
+            let outcome = await Self.post(misses.map { Self.body(body, misses: $0) } ?? body, to: host, session: session)
             session.finishTasksAndInvalidate()
             sending.remove(host)
             switch outcome {
             case .registered:
                 sent[host] = body
+                if let misses { CopyMisses(defaults: defaults).clear(misses, for: host) }
                 // A switch flipped while this was on its way goes now.
                 registerIfDue(app, node: node)
             case .refused(let status):
@@ -218,6 +221,16 @@ final class PushRegistration: NSObject, ObservableObject {
         return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
     }
 
+    /// A registration with the copies missed since the last one.
+    nonisolated static func body(_ body: Data, misses: CopyMisses.Counts) -> Data {
+        guard var fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return body }
+        var counts: [String: Int] = [:]
+        if misses.none > 0 { counts["none"] = misses.none }
+        if misses.old > 0 { counts["old"] = misses.old }
+        fields["misses"] = counts
+        return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? body
+    }
+
     /// A removed app's: forget this iPhone, by the device the request comes from and, when
     /// known, by its token.
     nonisolated static func removal(token: String?) -> Data {
@@ -237,6 +250,51 @@ final class PushRegistration: NSObject, ObservableObject {
     private var pending: [String: Pending] {
         get { defaults.data(forKey: Self.pendingKey).flatMap { try? JSONDecoder().decode([String: Pending].self, from: $0) } ?? [:] }
         set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.pendingKey) }
+    }
+}
+
+/// The openings, per app host, where a copy would have stepped in for an app whose computer
+/// couldn't be reached, but there was none (`none`: no copy, or none with its start page) or
+/// only one older than a day (`old`). Each registration takes them to the app's connector,
+/// which tells the owner, and a 200 clears what it took.
+struct CopyMisses {
+    var defaults: UserDefaults
+    static let key = "keepWarm.misses"
+    static let oldAfter: TimeInterval = 24 * 3600
+
+    enum Kind: String { case none, old }
+
+    struct Counts: Codable, Equatable {
+        var none = 0
+        var old = 0
+    }
+
+    private var all: [String: Counts] {
+        get { defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Counts].self, from: $0) } ?? [:] }
+        nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.key) }
+    }
+
+    func note(_ kind: Kind, for host: String) {
+        var counts = all[PushKeys.normalized(host)] ?? Counts()
+        switch kind {
+        case .none: counts.none += 1
+        case .old: counts.old += 1
+        }
+        all[PushKeys.normalized(host)] = counts
+    }
+
+    /// Nil when there are none.
+    func counts(for host: String) -> Counts? {
+        all[PushKeys.normalized(host)].flatMap { $0 == Counts() ? nil : $0 }
+    }
+
+    /// Takes away what a registration carried, keeping any counted while it was on its way.
+    func clear(_ sent: Counts, for host: String) {
+        let host = PushKeys.normalized(host)
+        guard var counts = all[host] else { return }
+        counts.none = max(counts.none - sent.none, 0)
+        counts.old = max(counts.old - sent.old, 0)
+        all[host] = counts == Counts() ? nil : counts
     }
 }
 
@@ -286,6 +344,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         MainActor.assumeIsolated { PushRegistration.shared.didRegister(deviceToken) }
+    }
+
+    /// The relay's wake: a background push, sent when a manifest in the mailbox changed,
+    /// which carries nothing. Ovenlight checks its manifests, in the 30 seconds iOS gives it.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+        Task {
+            let outcomes = await MailboxRefresh.backgroundWork()
+            if outcomes.values.contains(where: { [.updated, .staged, .removed, .off].contains($0) }) { return done(.newData) }
+            done(outcomes.values.contains(.failed) ? .failed : .noData)
+        }
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {

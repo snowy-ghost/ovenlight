@@ -1,0 +1,551 @@
+import BackgroundTasks
+import CryptoKit
+import Foundation
+import os
+import UIKit
+
+/// Pilot Light's mailbox: copies an owner's connector leaves with the relay, so this iPhone
+/// can open an app's copy while its computer is asleep. Each copy is sealed for this
+/// iPhone's push key for the app (PushKeys), so the relay holds only what it can't read.
+/// A device's manifest names its bodies, each sealed under a key of its own that only the
+/// manifest gives. A starter copy waits for an invite not yet claimed, sealed under a key
+/// the invite link gives and signed by the connector's key, which the link also carries.
+///
+/// The formats are the connector's (connector/internal/mailbox), checked against its
+/// vectors in MailboxTests.
+enum MailboxSeal {
+    static let copyInfo = Data("ovenlight copy v1".utf8)
+    static let slotPrefix = Data("ovenlight slot v1".utf8)
+    static let starterID = "ovenlight starter id v1"
+    static let starterKey = "ovenlight starter key v1"
+    /// A body's nonce and tag, around its ciphertext.
+    static let overhead = 12 + 16
+    static let signatureSize = 64
+
+    /// An object's name: 16 bytes in unpadded base64url.
+    static func name(_ bytes: some DataProtocol) -> String {
+        Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    static func isName(_ text: String) -> Bool {
+        text.utf8.count == 22 && text.utf8.allSatisfy { $0 == 45 || $0 == 95 || (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
+    }
+
+    static func decodeBase64URL(_ text: String) -> Data? {
+        var base64 = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+        return Data(base64Encoded: base64)
+    }
+
+    /// The name of this device's manifest for one app, from its push key for the app.
+    static func slot(for key: Curve25519.KeyAgreement.PublicKey) -> String {
+        name(Data(SHA256.hash(data: slotPrefix + key.rawRepresentation)).prefix(16))
+    }
+
+    /// A manifest object: HPKE in push's suite, the encapsulated key and then the ciphertext.
+    static func openManifest(_ sealed: Data, with key: Curve25519.KeyAgreement.PrivateKey) throws -> Data {
+        guard sealed.count > PushSeal.encapsulatedKeySize else { throw CryptoKitError.incorrectParameterSize }
+        var recipient = try HPKE.Recipient(privateKey: key, ciphersuite: PushSeal.suite, info: copyInfo,
+                                           encapsulatedKey: sealed.prefix(PushSeal.encapsulatedKeySize))
+        return try recipient.open(sealed.dropFirst(PushSeal.encapsulatedKeySize))
+    }
+
+    /// A body object: a 12-byte nonce, then AES-256-GCM under its entry's `key`, 32 bytes in
+    /// standard base64.
+    static func openBody(_ object: Data, key: String) throws -> Data {
+        guard let raw = Data(base64Encoded: key), raw.count == 32 else { throw CryptoKitError.incorrectKeySize }
+        return try AES.GCM.open(AES.GCM.SealedBox(combined: object), using: SymmetricKey(data: raw))
+    }
+
+    /// An invite's starter copy: its name and key, from the SHA-256 of the link's auth key.
+    struct Starter {
+        let name: String
+        let key: SymmetricKey
+
+        init(authKey: String, host: String) {
+            let hash = SymmetricKey(data: SHA256.hash(data: Data(authKey.utf8)))
+            let host = host.lowercased()
+            let id = HKDF<SHA256>.deriveKey(inputKeyMaterial: hash, info: Data((starterID + host).utf8), outputByteCount: 16)
+            name = MailboxSeal.name(id.withUnsafeBytes { Data($0) })
+            key = HKDF<SHA256>.deriveKey(inputKeyMaterial: hash, info: Data((starterKey + host).utf8), outputByteCount: 32)
+        }
+    }
+
+    /// A starter object's manifest JSON, only when the connector's key, as the link gives it,
+    /// signed it: anyone holding the link could seal one, and a forged starter at the app's
+    /// own address could leave storage that carries into the live app.
+    static func openStarter(_ object: Data, starter: Starter, signedBy signingKey: String) throws -> Data {
+        guard let raw = decodeBase64URL(signingKey), raw.count == 32 else { throw CryptoKitError.incorrectKeySize }
+        let signer = try Curve25519.Signing.PublicKey(rawRepresentation: raw)
+        let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: object), using: starter.key)
+        let manifest = plain.dropFirst(signatureSize)
+        guard plain.count > signatureSize, signer.isValidSignature(plain.prefix(signatureSize), for: manifest) else {
+            throw CryptoKitError.authenticationFailure
+        }
+        return Data(manifest)
+    }
+}
+
+/// What a mailbox manifest adds to a copy's (`CopyManifest`): its kind, the app's host, the
+/// sequence number that stops rollback, a starter's expiry, and where each body is sealed.
+struct MailboxManifest: Decodable {
+    struct Entry: Decodable {
+        var body: String
+        var chunk: String
+        var key: String
+    }
+
+    var version: Int
+    /// `copy`, `removed` (access ended), `off` (no copy kept for this person) or `starter`.
+    var kind: String
+    var host: String
+    var seq: Int64
+    var made: Date
+    var expires: Date?
+    var entries: [Entry]
+
+    private enum CodingKeys: String, CodingKey { case version, kind, host, seq, made, expires, entries }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        kind = try c.decode(String.self, forKey: .kind)
+        host = try c.decode(String.self, forKey: .host)
+        seq = try c.decode(Int64.self, forKey: .seq)
+        made = try c.decode(Date.self, forKey: .made)
+        expires = try c.decodeIfPresent(Date.self, forKey: .expires)
+        entries = try c.decode(EachDecoded<Entry>.self, forKey: .entries).elements
+    }
+
+    static func decode(_ data: Data) -> MailboxManifest? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            guard let date = CopyManifest.parseDate(text) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a date: \(text)"))
+            }
+            return date
+        }
+        guard let manifest = try? decoder.decode(MailboxManifest.self, from: data), manifest.version == CopyManifest.version else { return nil }
+        return manifest
+    }
+
+    /// Where each body the copy names is sealed, by its SHA-256.
+    var sealedBodies: [String: Entry] {
+        Dictionary(entries.filter { MailboxSeal.isName($0.chunk) }.map { ($0.body, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+}
+
+/// The highest `seq` taken for each manifest, and its relay ETag, kept outside the copy
+/// folder: wiping a copy must not let an older one back in.
+final class MailboxLedger: Sendable {
+    struct Record: Codable, Equatable {
+        var seq: Int64
+        var etag: String?
+        /// The data store the copy went into, for a `copy`. Nil after a revocation.
+        var store: UUID?
+    }
+
+    let file: URL
+    private let records = OSAllocatedUnfairLock<[String: Record]?>(initialState: nil)
+
+    init(file: URL) { self.file = file }
+
+    /// Every record, or nil while the file can't be read (before the first unlock after a
+    /// restart): nothing may be taken then, since any `seq` would pass.
+    func read() -> [String: Record]? {
+        records.withLock { records in
+            if records == nil {
+                do {
+                    records = try SavedJSON.read(file).map { try JSONDecoder().decode([String: Record].self, from: $0) } ?? [:]
+                } catch {
+                    return nil
+                }
+            }
+            return records
+        }
+    }
+
+    func set(_ record: Record, for slot: String) {
+        records.withLock { records in
+            guard var all = records else { return }
+            all[slot] = record
+            records = all
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? JSONEncoder().encode(all).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+    }
+}
+
+/// Fetches an app's copy from the mailbox: the manifest, checked for rollback, then its
+/// bodies, each checked against its AEAD tag and SHA-256, then `CopyStore.commit`. While
+/// the iPhone is locked, copies can't be written (they're readable only while unlocked), so
+/// the sealed objects wait in `staging`, readable after the first unlock, and are opened and
+/// committed once the iPhone is unlocked. They hold nothing the relay doesn't.
+struct Mailbox: Sendable {
+    let relay: URL
+    let session: URLSession
+    let store: CopyStore
+    let ledger: MailboxLedger
+    let staging: URL
+
+    static let shared = Mailbox(relay: PilotLightRelay.url, session: PilotLightRelay.session(), store: .shared,
+                                ledger: MailboxLedger(file: SavedJSON.directory.appendingPathComponent("mailbox.json")),
+                                staging: SavedJSON.directory.appendingPathComponent("mailbox", isDirectory: true))
+
+    /// A manifest or starter, as the relay takes them.
+    static let maxObject = 1 << 20
+    static let parallel = 4
+
+    /// One app's copy, as this iPhone keeps it.
+    struct Target: Sendable {
+        var host: String
+        var storeID: UUID
+        /// The start page's request target: a copy without it is never shown.
+        var start: String
+        var key: Curve25519.KeyAgreement.PrivateKey
+        var slot: String { MailboxSeal.slot(for: key.publicKey) }
+    }
+
+    enum Outcome: Equatable, Sendable {
+        /// The relay has no manifest for this device: nothing changes, since a 404 never wipes.
+        case none
+        case unchanged
+        case updated
+        /// Locked: it waits in staging.
+        case staged
+        /// Access ended: the copy is gone, and the app goes as a 403 `not_invited` takes it.
+        case removed
+        /// No copy is kept for this person any more: the copy is gone.
+        case off
+        /// Older than one this iPhone took.
+        case refused
+        case failed
+    }
+
+    /// Fetches a body object, by its name and its body's size.
+    typealias Fetch = @Sendable (_ chunk: String, _ size: Int) async -> Data?
+
+    func refresh(_ target: Target, unlocked: Bool, now: Date = .now) async -> Outcome {
+        let slot = target.slot
+        guard let records = ledger.read() else { return .failed }
+        let record = records[slot]
+        guard let url = URL(string: "v1/box/m/\(slot)", relativeTo: relay) else { return .failed }
+        var request = URLRequest(url: url)
+        // The ETag says only that the copy here is that manifest's, so it's asked with only
+        // while that copy is still here.
+        if let record, let etag = record.etag, record.store == nil || (record.store == target.storeID && store.exists(target.storeID)) {
+            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
+        guard let (data, response) = try? await session.cappedData(for: request, limit: Self.maxObject),
+              let http = response as? HTTPURLResponse, !Task.isCancelled else { return .failed }
+        switch http.statusCode {
+        case 304: return .unchanged
+        case 404: return .none
+        case 200: break
+        default: return .failed
+        }
+        return await apply(data, etag: http.value(forHTTPHeaderField: "ETag"), to: target, record: record, unlocked: unlocked,
+                           now: now, fetch: fetchBody)
+    }
+
+    /// Opens and commits a copy staged while the iPhone was locked, now that it isn't.
+    func finishStaged(_ target: Target, now: Date = .now) async -> Outcome? {
+        let folder = staging.appendingPathComponent(target.slot, isDirectory: true)
+        guard let sealed = try? Data(contentsOf: folder.appendingPathComponent("manifest")) else { return nil }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard let records = ledger.read() else { return .failed }
+        let etag = (try? String(contentsOf: folder.appendingPathComponent("etag"), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
+        return await apply(sealed, etag: etag, to: target, record: records[target.slot], unlocked: true, now: now) { chunk, size in
+            if let staged = try? Data(contentsOf: folder.appendingPathComponent(chunk)) { return staged }
+            return await fetchBody(chunk, size: size)
+        }
+    }
+
+    func hasStaged(_ target: Target) -> Bool {
+        FileManager.default.fileExists(atPath: staging.appendingPathComponent(target.slot).appendingPathComponent("manifest").path)
+    }
+
+    /// Opens a manifest, checks it against what this iPhone took before, and applies it.
+    private func apply(_ sealed: Data, etag: String?, to target: Target, record: MailboxLedger.Record?, unlocked: Bool,
+                       now: Date, fetch: @escaping Fetch) async -> Outcome {
+        guard let plain = try? MailboxSeal.openManifest(sealed, with: target.key), let manifest = MailboxManifest.decode(plain),
+              PushKeys.normalized(manifest.host) == PushKeys.normalized(target.host) else { return .failed }
+        let last = record?.seq ?? 0
+        guard manifest.seq >= last else { return .refused }
+        let slot = target.slot
+        switch manifest.kind {
+        case "removed", "off":
+            if manifest.seq == last, record?.store == nil { return .unchanged }
+            store.remove(target.storeID)
+            ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)
+            return manifest.kind == "removed" ? .removed : .off
+        case "copy":
+            if manifest.seq == last, record?.store == target.storeID, store.exists(target.storeID) {
+                ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
+                return .unchanged
+            }
+            guard let copy = CopyManifest.decode(plain), copy.entry(for: target.start) != nil else {
+                // Never shown, and not asked for again until it changes.
+                ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)
+                return .failed
+            }
+            if !unlocked {
+                return await stage(sealed, etag: etag, copy: copy, sealedBodies: manifest.sealedBodies, for: target) ? .staged : .failed
+            }
+            // The later of this copy and the one here, direct or not, stays.
+            if let here = store.copy(for: target.storeID, now: now), here.manifest.made > copy.made {
+                ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
+                return .unchanged
+            }
+            guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch), !Task.isCancelled,
+                  (try? store.commit(manifest: plain, fetched: now, for: target.storeID)) != nil else { return .failed }
+            ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
+            return .updated
+        default:
+            return .failed
+        }
+    }
+
+    /// Writes each body the copy lacks into the store, opened and checked.
+    private func bring(_ copy: CopyManifest, sealed: [String: MailboxManifest.Entry], into storeID: UUID, fetch: @escaping Fetch) async -> Bool {
+        let sizes = Dictionary(copy.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
+        var missing = sizes.filter { !store.hasBody($0.key, in: storeID) }.makeIterator()
+        guard sizes.keys.allSatisfy({ sealed[$0] != nil || store.hasBody($0, in: storeID) }) else { return false }
+        return await withTaskGroup(of: Bool.self) { group in
+            func next() -> Bool {
+                guard let (hash, size) = missing.next(), let entry = sealed[hash] else { return false }
+                group.addTask {
+                    guard let object = await fetch(entry.chunk, size), let body = try? MailboxSeal.openBody(object, key: entry.key) else { return false }
+                    return (try? store.writeBody(body, hash: hash, in: storeID)) != nil
+                }
+                return true
+            }
+            for _ in 0..<Self.parallel where !next() { break }
+            var complete = true
+            for await fetched in group {
+                complete = complete && fetched
+                if complete { _ = next() }
+            }
+            return complete
+        }
+    }
+
+    /// Keeps a manifest and the bodies the store lacks, still sealed, until the iPhone is
+    /// unlocked, when `finishStaged` checks it again and commits it.
+    private func stage(_ sealed: Data, etag: String?, copy: CopyManifest, sealedBodies: [String: MailboxManifest.Entry],
+                       for target: Target) async -> Bool {
+        let folder = staging.appendingPathComponent(target.slot, isDirectory: true)
+        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        do {
+            try? FileManager.default.removeItem(at: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var root = staging
+            root.excludeFromBackup()
+            for entry in copy.entries where !store.hasBody(entry.body, in: target.storeID) {
+                guard let chunk = sealedBodies[entry.body]?.chunk else { throw CocoaError(.fileReadCorruptFile) }
+                if FileManager.default.fileExists(atPath: folder.appendingPathComponent(chunk).path) { continue }
+                guard let object = await fetchBody(chunk, size: entry.size), !Task.isCancelled else { throw CocoaError(.fileReadUnknown) }
+                try object.write(to: folder.appendingPathComponent(chunk), options: options)
+            }
+            try Data((etag ?? "").utf8).write(to: folder.appendingPathComponent("etag"), options: options)
+            // Last, since it marks the staging complete.
+            try sealed.write(to: folder.appendingPathComponent("manifest"), options: options)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            return false
+        }
+        return true
+    }
+
+    /// A body object, read up to its body's size plus its nonce and tag.
+    @Sendable func fetchBody(_ chunk: String, size: Int) async -> Data? {
+        guard MailboxSeal.isName(chunk), let url = URL(string: "v1/box/c/\(chunk)", relativeTo: relay),
+              let (data, response) = try? await session.cappedData(from: url, limit: size + MailboxSeal.overhead),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return data
+    }
+
+    // MARK: Starter copies
+
+    /// A starter copy, opened and kept in a new data store.
+    struct Starter: Equatable {
+        var storeID: UUID
+        var expires: Date
+    }
+
+    /// Brings the invite's starter copy into a new data store, if the connector left one and
+    /// the link's signing key signed it. Nil for a link without one, a 404 (the owner has no
+    /// Pilot Light, or the connector hasn't sealed it yet), and anything that doesn't check.
+    func openStarter(for invite: InviteLink, now: Date = .now) async -> Starter? {
+        guard let signingKey = invite.sign else { return nil }
+        let starter = MailboxSeal.Starter(authKey: invite.key, host: invite.host)
+        guard let url = URL(string: "v1/box/s/\(starter.name)", relativeTo: relay),
+              let (object, response) = try? await session.cappedData(from: url, limit: Self.maxObject),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let plain = try? MailboxSeal.openStarter(object, starter: starter, signedBy: signingKey),
+              let manifest = MailboxManifest.decode(plain), manifest.kind == "starter",
+              PushKeys.normalized(manifest.host) == PushKeys.normalized(invite.host),
+              let expires = manifest.expires, expires > now,
+              let copy = CopyManifest.decode(plain), copy.entry(for: KeepWarm.target(of: invite.appURL)) != nil else { return nil }
+        let storeID = UUID()
+        // Counted as due for a fresh copy at once, so the first live load brings the guest's own.
+        guard await bring(copy, sealed: manifest.sealedBodies, into: storeID, fetch: fetchBody),
+              (try? store.commit(manifest: plain, fetched: now - KeepWarm.refreshInterval, for: storeID)) != nil else {
+            store.remove(storeID)
+            return nil
+        }
+        return Starter(storeID: storeID, expires: expires)
+    }
+}
+
+/// Pilot Light's relay, which this iPhone reaches only over HTTPS, past any proxy.
+enum PilotLightRelay {
+    static let production = URL(string: "https://relay.ovenlight.app/")!
+
+    /// Debug builds take `-relayURL http://localhost:8787/` for `wrangler dev`.
+    static var url: URL {
+        #if DEBUG
+        if let text = UserDefaults.standard.string(forKey: "relayURL"), let url = URL(string: text.hasSuffix("/") ? text : text + "/") {
+            return url
+        }
+        #endif
+        return production
+    }
+
+    /// An ephemeral session with no proxy and no cache, which follows a redirect only to the
+    /// relay itself over HTTPS.
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 25
+        return URLSession(configuration: config, delegate: RelayRedirects(relay: url), delegateQueue: nil)
+    }
+}
+
+final class RelayRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    let relay: URL
+
+    init(relay: URL) { self.relay = relay }
+
+    static func follows(_ url: URL?, relay: URL) -> Bool {
+        url?.scheme?.lowercased() == "https" && url?.host?.lowercased() == relay.host?.lowercased() && url?.port == relay.port
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(Self.follows(request.url, relay: relay) ? request : nil)
+    }
+}
+
+/// When this iPhone asks the mailbox: after each look, for apps whose computer didn't answer
+/// and whose copy is ten minutes old; in background refresh; and on the relay's wake, a
+/// background push that says only that a manifest changed. Copies staged while locked are
+/// committed once the iPhone is unlocked.
+@MainActor
+enum MailboxRefresh {
+    /// The background refresh task, as project.yml permits it.
+    static let taskID = "com.snowyghost.ovenlight.mailbox"
+    /// Asked for after this long at the soonest, which iOS stretches as it sees fit.
+    static let backgroundInterval: TimeInterval = 30 * 60
+    /// The launcher's apps, set at launch: background work runs without the root view.
+    static var apps: () -> [WebApp] = { [] }
+    private static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "mailbox")
+
+    /// Only apps that keep Keep Warm copies, once this iPhone made the push key their
+    /// connector seals copies to.
+    static func target(for app: WebApp) -> Mailbox.Target? {
+        guard KeepWarm.isAvailable(for: app), let key = PushKeys.key(for: app.host, owner: !app.isShared, create: false) else { return nil }
+        return Mailbox.Target(host: app.host, storeID: app.dataStoreID, start: app.copyStartTarget, key: key)
+    }
+
+    static func afterLook(of node: MembershipNode, answered: Set<String>, now: Date = .now) {
+        guard NetworkPath.shared.isSatisfied else { return }
+        for app in apps() where NodeManager.shared.node(for: app) === node && !answered.contains(Discovery.normalizedHost(app.host)) {
+            fetchIfDue(app, now: now)
+        }
+    }
+
+    /// Asks for the app's copy unless the one here came in the last ten minutes.
+    static func fetchIfDue(_ app: WebApp, now: Date = .now) {
+        if let stamp = CopyStore.shared.stamp(for: app.dataStoreID, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
+        Task { await fetch(app) }
+    }
+
+    @discardableResult
+    static func fetch(_ app: WebApp) async -> Mailbox.Outcome? {
+        guard let target = target(for: app) else { return nil }
+        let unlocked = UIApplication.shared.isProtectedDataAvailable
+        let mailbox = Mailbox.shared
+        let outcome = await KeepWarmSession.fetch(for: app.dataStoreID) { await mailbox.refresh(target, unlocked: unlocked) }
+        if let outcome { handle(outcome, for: app) }
+        return outcome
+    }
+
+    /// Commits the copies staged while the iPhone was locked.
+    static func finishStaged() async {
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        let mailbox = Mailbox.shared
+        for app in apps() {
+            guard let target = target(for: app), mailbox.hasStaged(target),
+                  let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.finishStaged(target) }) else { continue }
+            if let outcome { handle(outcome, for: app) }
+        }
+    }
+
+    /// Background refresh and wakes: every app's manifest, mostly 304s.
+    static func backgroundWork() async -> [String: Mailbox.Outcome] {
+        await finishStaged()
+        let apps = apps()
+        return await withTaskGroup(of: (String, Mailbox.Outcome?).self) { group in
+            for app in apps { group.addTask { @MainActor in (app.host, await fetch(app)) } }
+            var outcomes: [String: Mailbox.Outcome] = [:]
+            for await (host, outcome) in group { outcomes[host] = outcome }
+            return outcomes
+        }
+    }
+
+    /// The next background refresh, asked for each time Ovenlight goes to the background.
+    static func schedule() {
+        let request = BGAppRefreshTaskRequest(identifier: taskID)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: backgroundInterval)
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            log.info("mailbox: background refresh not scheduled: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private static func handle(_ outcome: Mailbox.Outcome, for app: WebApp) {
+        switch outcome {
+        case .updated, .staged, .removed, .off, .refused:
+            log.notice("mailbox: \(app.host, privacy: .public): \(String(describing: outcome), privacy: .public)")
+        default:
+            break
+        }
+        // As a 403 `not_invited` ends access. An app of the owner's own only loses its copy.
+        if outcome == .removed, app.isShared { GuestManager.shared.accessEnded(for: [app]) }
+    }
+
+    #if DEBUG
+    /// Simulator testing: `-mailboxNow YES` runs the background work at launch and each time
+    /// Ovenlight comes to the front, and writes each app's outcome to Documents/mailbox-log.txt.
+    static func runIfAsked() async {
+        guard UserDefaults.standard.bool(forKey: "mailboxNow") else { return }
+        let outcomes = await backgroundWork()
+        let lines = outcomes.sorted { $0.key < $1.key }.map { "\($0.key)\t\($0.value)\n" }.joined()
+        let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mailbox-log.txt")
+        if let handle = try? FileHandle(forWritingTo: file) {
+            handle.seekToEndOfFile()
+            handle.write(Data(lines.utf8))
+            try? handle.close()
+        } else {
+            try? Data(lines.utf8).write(to: file)
+        }
+    }
+    #endif
+}

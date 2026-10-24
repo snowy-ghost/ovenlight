@@ -75,6 +75,10 @@ extension Membership {
 struct PendingClaim: Codable, Equatable {
     var invite: InviteLink
     var accepted: Date
+    /// The data store of the app added from the invite's starter copy while its computer
+    /// couldn't be reached, which the claim keeps, and when that copy stops opening.
+    var dataStoreID: UUID?
+    var starterExpires: Date?
 }
 
 /// The guest memberships, saved as JSON in Application Support, protected until the first

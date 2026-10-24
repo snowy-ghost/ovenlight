@@ -168,6 +168,10 @@ enum ConnectionCopy {
     }
     static func joining(owner: String, app: String) -> String { "Joining \(owner)’s \(app)…" }
     static let joiningDetail = "This can take up to a minute."
+    /// An invite whose computer can't be reached yet, opened as the copy it left.
+    static func starterReady(owner: String, app: String) -> String {
+        "You can open a copy of \(app) now. Ovenlight finishes joining once \(owner)’s computer is back."
+    }
     static func joined(_ app: String) -> String { "\(app) Is Ready" }
     static let noLongerSharedTitle = "No Longer Shared with You"
     static func noLongerShared(apps: [String], owner: String) -> String {

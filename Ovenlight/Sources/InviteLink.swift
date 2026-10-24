@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /// An invite to one app on someone else's machine, as the owner's connector writes it: a
-/// universal link, `https://ovenlight.app/join#v=1&control=&key=&owner=&app=&invite=&host=&name=&to=`,
+/// universal link, `https://ovenlight.app/join#v=1&control=&key=&owner=&app=&invite=&host=&name=&to=&sign=`,
 /// or the same fields as `ovenlight://join?...`. The fields ride in the universal link's
 /// fragment, which never reaches the website. The key is a single-use credential until
 /// Ovenlight has joined with it.
@@ -23,6 +23,9 @@ struct InviteLink: Codable, Equatable, Hashable {
     var name: String
     /// What the owner called the person they invited ("Sam").
     var to: String
+    /// The connector's Ed25519 public key, in unpadded base64url, which signs the invite's
+    /// starter copy (`Mailbox.openStarter`). A link without it gets none.
+    var sign: String?
 
     static let version = "1"
     static let maxLabel = 64
@@ -143,8 +146,10 @@ struct InviteLink: Codable, Equatable, Hashable {
         let host = Discovery.normalizedHost(try required("host"))
         guard isDNSName(host) else { throw .invalidField("host") }
 
+        // A key that isn't one only costs the starter copy.
+        let sign = value("sign").flatMap { MailboxSeal.decodeBase64URL($0)?.count == 32 && !$0.contains("=") ? $0 : nil }
         return InviteLink(control: control, key: key, owner: label(value("owner")) ?? "Someone", app: app, invite: invite,
-                          host: host, name: label(value("name")) ?? app, to: label(value("to")) ?? "")
+                          host: host, name: label(value("name")) ?? app, to: label(value("to")) ?? "", sign: sign)
     }
 
     /// Finds an invite in pasted text, for example the whole message the owner sent.

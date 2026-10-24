@@ -39,6 +39,7 @@ excluded_files() {
   sed 's/#.*//' <<'EOF' | awk 'NF { print $1 }'
 OvenlightTests/KeepWarmTests.swift  # Keep Warm copies are iPhone only until Android's own Keep Warm and Pilot Light plan
 OvenlightTests/PushTests.swift      # Pilot Light is iPhone only until the same plan
+OvenlightTests/MailboxTests.swift   # the mailbox is Pilot Light's, iPhone only until the same plan
 EOF
 }
 

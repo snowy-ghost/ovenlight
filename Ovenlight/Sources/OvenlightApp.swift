@@ -22,6 +22,11 @@ struct OvenlightApp: App {
             await registry?.removeDiscovered()
         }
         NodeManager.shared.owner.launcherApps = { [weak registry] in registry?.apps ?? [] }
+        // Background work runs without the root view: a wake can launch Ovenlight.
+        NodeManager.shared.appsForCopies = { [weak registry] in registry?.apps ?? [] }
+        MailboxRefresh.apps = { [weak registry] in registry?.apps ?? [] }
+        GuestManager.shared.registry = registry
+        GuestManager.shared.router = router
         #if DEBUG
         // Simulator testing: `-resetTips YES` shows first-run tips again.
         if UserDefaults.standard.bool(forKey: "resetTips") { try? Tips.resetDatastore() }
@@ -60,6 +65,11 @@ struct OvenlightApp: App {
                 .environmentObject(lock)
                 .environmentObject(router)
                 .environmentObject(node)
+        }
+        .backgroundTask(.appRefresh(MailboxRefresh.taskID)) {
+            await MailboxRefresh.schedule()
+            _ = await MailboxRefresh.backgroundWork()
+            await PilotLightStore.shared.refresh()
         }
     }
 }
@@ -308,6 +318,7 @@ struct RootView: View {
             switch phase {
             case .background:
                 lock.didEnterBackground()
+                MailboxRefresh.schedule()
             case .active:
                 lock.willBecomeActive()
                 Task { await PushRegistration.shared.readAuthorization() }
@@ -315,6 +326,10 @@ struct RootView: View {
                 registry.reloadIfFailed()
                 node.memberships.reloadIfFailed()
                 Task {
+                    await MailboxRefresh.finishStaged()
+                    #if DEBUG
+                    await MailboxRefresh.runIfAsked()
+                    #endif
                     await node.didBecomeActive()
                     await guests.resumePending()
                     // The Home Screen has no pull to refresh; Ovenlight looks for new apps
@@ -329,6 +344,10 @@ struct RootView: View {
             }
             overlay.update(isLocked: lock.isLocked, isActive: Self.countsAsActive(phase))
             if phase == .active { Task { await lock.didBecomeActive() } }
+        }
+        // Copies the mailbox brought while the iPhone was locked open now.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            Task { await MailboxRefresh.finishStaged() }
         }
         .onChange(of: lock.isLocked) { _, locked in
             overlay.update(isLocked: locked, isActive: Self.countsAsActive(scenePhase))
@@ -355,9 +374,6 @@ struct RootView: View {
             Task { await registry.mergeDiscovered(found) }
         }
         .task {
-            guests.registry = registry
-            guests.router = router
-            node.appsForCopies = { registry.apps }
             PushRegistration.shared.start(router: router, apps: { registry.apps })
             PilotLightStore.shared.start()
             await node.finishSignOut()
