@@ -1,12 +1,13 @@
 package com.snowyghost.ovenlight
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.GeneralSecurityException
 import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -114,19 +115,17 @@ data class CopyManifest(val version: Int, val made: Instant, val entries: List<E
  * back is the one written there and nothing else: AES-GCM, with that name as associated data.
  */
 interface CopySeal {
+    /** [plain] sealed under [name]. Throws a [GeneralSecurityException] while the key refuses, and while there's none. */
     fun seal(plain: ByteArray, name: String): ByteArray
 
-    /**
-     * The file's contents. Throws [Locked] while the phone can't open it yet, [Gone] when the
-     * key is gone for good, and anything else for a file this key didn't seal under [name].
-     */
+    /** The file's contents. Throws while the key refuses, and for a file this key didn't seal under [name]. */
     fun open(sealed: ByteArray, name: String): ByteArray
 
-    /** The phone is locked: the copy reads again once it's unlocked. */
-    class Locked : Exception()
+    /** Whether the phone is locked, when the key refuses until it's unlocked. */
+    val isLocked: Boolean
 
-    /** The key is gone for good, as when the screen lock is removed: no copy can be read again. */
-    class Gone : Exception()
+    /** A new key in place of the one there was: nothing sealed before opens again. */
+    fun newKey()
 
     companion object {
         const val NONCE = 12
@@ -147,7 +146,7 @@ interface CopySeal {
 }
 
 /** A seal under a key in memory, for the JVM tests, where there's no Android Keystore. */
-open class KeySeal(private val key: SecretKey) : CopySeal {
+open class KeySeal(@Volatile private var key: SecretKey) : CopySeal {
     override fun seal(plain: ByteArray, name: String): ByteArray {
         val nonce = ByteArray(CopySeal.NONCE).also(SecureRandom()::nextBytes)
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(CopySeal.TAG_BITS, nonce)) }
@@ -157,77 +156,54 @@ open class KeySeal(private val key: SecretKey) : CopySeal {
     override fun open(sealed: ByteArray, name: String): ByteArray =
         CopySeal.opened({ Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key, it) } }, sealed, name)
 
+    override val isLocked: Boolean get() = false
+
+    override fun newKey() {
+        key = generated()
+    }
+
     companion object {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
 
-        fun random(): KeySeal = KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        private fun generated(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+        fun random(): KeySeal = KeySeal(generated())
     }
 }
 
 /**
  * The phone's seal: an AES-256 key in Android Keystore that works only while the phone is
  * unlocked, as the iPhone's copies are readable only then. Without a screen lock the phone
- * counts as unlocked, as an iPhone without a passcode does.
+ * counts as unlocked, as an iPhone without a passcode does. Only [CopyStore] makes the key,
+ * once every copy sealed under the one before has gone.
  */
-object KeystoreSeal : CopySeal {
-    private const val ALIAS = "keep-warm-copies"
+class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
+    override fun seal(plain: ByteArray, name: String): ByteArray {
+        val cipher = Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        return CopySeal.sealed(cipher, plain, name)
+    }
 
-    /** How many keys this process has made, so a failed key is deleted only while no newer one replaced it. */
-    private var made = 0
+    override fun open(sealed: ByteArray, name: String): ByteArray =
+        CopySeal.opened({ Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key(), it) } }, sealed, name)
 
-    /**
-     * The key, and which of this process's keys it is. Synchronized: four bodies sealed at once
-     * with no key yet would each make one, and each replace the last.
-     */
-    @Synchronized
-    private fun key(create: Boolean): Pair<SecretKey, Int>? {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it to made }
-        if (!create) return null
+    override val isLocked: Boolean get() = keyguard.isDeviceLocked
+
+    /** Replaces the key under [ALIAS], and with it a key Keystore can no longer use. */
+    override fun newKey() {
         val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
             .setUnlockedDeviceRequired(true)
             .build()
-        val key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
-        made++
-        return key to made
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
     }
 
-    /**
-     * Deletes the key gone for good, so the next seal makes a new one, unless another seal
-     * already has. A count, not the keys compared: before Android 12 two keys under one alias
-     * are equal.
-     */
-    @Synchronized
-    private fun forget(number: Int) {
-        if (number == made) runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
-    }
+    private fun key(): SecretKey =
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as? SecretKey ?: throw InvalidKeyException("no key")
 
-    override fun seal(plain: ByteArray, name: String): ByteArray = keystore(create = true) { key ->
-        val cipher = Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }
-        CopySeal.sealed(cipher, plain, name)
-    }
-
-    override fun open(sealed: ByteArray, name: String): ByteArray = keystore(create = false) { key ->
-        CopySeal.opened({ Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key, it) } }, sealed, name)
-    }
-
-    /** Keystore's refusals, as the seal's. */
-    private fun <T> keystore(create: Boolean, work: (SecretKey) -> T): T {
-        var number: Int? = null
-        try {
-            val (key, which) = key(create) ?: throw CopySeal.Gone()
-            number = which
-            return work(key)
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            number?.let(::forget)
-            throw CopySeal.Gone()
-        } catch (_: InvalidKeyException) {
-            // UserNotAuthenticatedException among them: the phone is locked.
-            throw CopySeal.Locked()
-        }
+    private companion object {
+        const val ALIAS = "keep-warm-copies"
     }
 }
 
@@ -255,6 +231,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     private inline fun <T> locked(storeID: UUID, work: () -> T): T = synchronized(locks.computeIfAbsent(storeID) { Any() }, work)
 
+    /** Held by a seal the key refused while it tries again, and makes a new key (see [sealed]). Taken before any store's lock. */
+    private val rekeying = Any()
+
     private fun know(storeID: UUID, known: Known) {
         if (stamps.put(storeID, known) != known) mutableStamped.update { it + 1 }
     }
@@ -281,19 +260,17 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     private class Opened(val sealed: ByteArray, val plain: ByteArray)
 
     /**
-     * The store's copy file opened, or null: none, one this seal didn't make, or one the phone
-     * can't open while it's locked. A key gone for good takes every copy with it.
+     * The store's copy file opened, or null: none, one this seal didn't make, or one the key
+     * refuses to open. A refusal deletes nothing: the phone may be locked, and a broken key is
+     * replaced by the next seal ([sealed]).
      */
     private fun opened(storeID: UUID): Opened? {
         val sealed = runCatching { copyFile(storeID).readBytes() }.getOrNull() ?: return null
         return try {
             Opened(sealed, seal.open(sealed, sealedName(directory(storeID), COPY_FILE)))
-        } catch (_: CopySeal.Gone) {
-            removeAll()
-            null
         } catch (_: AEADBadTagException) {
-            // Not sealed here (a locked phone comes as Locked): its bodies won't open either, and a
-            // fetch would count them as here.
+            // Not sealed here (a key that refuses fails before it reads a byte): its bodies won't
+            // open either, and a fetch would count them as here.
             discard(storeID, sealed)
             null
         } catch (_: Exception) {
@@ -409,15 +386,29 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     }
 
     /**
-     * [plain] sealed as the store's file [name]. With the key gone for good, nothing sealed
-     * before can be read again: every copy goes, so no body stays that a fetch would count as
-     * here.
+     * [plain] sealed as the store's file [name]. A fetch runs only while Ovenlight is in use, so
+     * a key refused twice while the phone is unlocked is missing, or broken for good (as KeyMint
+     * leaves one after a firmware update). Then every copy goes, since none can be read again
+     * and a fetch would count their bodies as here, and a new key takes its place: the next
+     * fetch brings every body again. The second try waits for any new key another seal is
+     * making, so the bodies sealed at once share one.
      */
-    private fun sealed(plain: ByteArray, storeID: UUID, name: String): ByteArray = try {
-        seal.seal(plain, sealedName(directory(storeID), name))
-    } catch (e: CopySeal.Gone) {
-        removeAll()
-        throw e
+    private fun sealed(plain: ByteArray, storeID: UUID, name: String): ByteArray {
+        val under = sealedName(directory(storeID), name)
+        try {
+            return seal.seal(plain, under)
+        } catch (_: GeneralSecurityException) {
+        }
+        synchronized(rekeying) {
+            try {
+                return seal.seal(plain, under)
+            } catch (refusal: GeneralSecurityException) {
+                if (seal.isLocked) throw refusal
+            }
+            removeAll()
+            seal.newKey()
+            return seal.seal(plain, under)
+        }
     }
 
     /** Every copy goes, each store under its lock, so a commit under way is never cut in half. */
@@ -457,7 +448,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             internal set
 
         fun start(context: Context) {
-            shared = CopyStore(File(context.noBackupFilesDir, "Ovenlight/copies"), KeystoreSeal)
+            shared = CopyStore(File(context.noBackupFilesDir, "Ovenlight/copies"), KeystoreSeal(context.getSystemService(KeyguardManager::class.java)))
             thread(name = "CopyStamps") { shared.warm() }
         }
     }

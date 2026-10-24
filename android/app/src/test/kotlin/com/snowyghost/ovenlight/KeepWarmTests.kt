@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
 import java.nio.file.Files
+import java.security.InvalidKeyException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -202,49 +203,89 @@ class KeepWarmTests {
         assertFalse(store.directory(warmed).exists())
     }
 
-    /** Android only: a locked phone's refusal keeps the copy; only a key gone for good deletes it. */
+    /**
+     * Android only: reads never delete. A copy the key refuses, as a locked phone's or a broken
+     * key, reads as none, and its files stay until the key opens them again or a seal replaces it.
+     */
     @Test
-    fun testOnlyAKeyGoneForGoodDeletesTheCopy() {
+    fun testARefusedReadDeletesNothing() {
         class Switch(key: SecretKey) : KeySeal(key) {
-            var refusal: Exception? = null
+            var refusing = false
 
-            override fun open(sealed: ByteArray, name: String): ByteArray = refusal?.let { throw it } ?: super.open(sealed, name)
+            override fun open(sealed: ByteArray, name: String): ByteArray = if (refusing) throw InvalidKeyException() else super.open(sealed, name)
         }
         val seal = Switch(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
         val store = temporaryStore(seal)
         val id = saveCopy(recipeBox, store)
-        seal.refusal = CopySeal.Locked()
+        val copy = store.copy(id)!!
+        seal.refusing = true
         assertNull("no copy for now", CopyStore(store.root, seal).copy(id))
-        val locked = CopyStore(store.root, seal).apply { warm() }
-        assertNull(locked.stamp(id))
-        seal.refusal = null
-        assertNull("none until it's opened or committed", locked.stamp(id))
-        assertNotNull(locked.copy(id))
-        assertNotNull(locked.stamp(id))
-        assertNotNull("back once the phone is unlocked", CopyStore(store.root, seal).copy(id))
-        seal.refusal = CopySeal.Gone()
-        assertNull(CopyStore(store.root, seal).copy(id))
-        assertFalse("every copy goes with the key", store.directory(id).exists())
+        assertNull("nor a body", copy.body(copy.manifest.entries[0]))
+        val refused = CopyStore(store.root, seal).apply { warm() }
+        assertNull(refused.stamp(id))
+        assertTrue("nothing deleted", store.exists(id) && recipeBox.all { store.hasBody(sha(it.body), id) })
+        seal.refusing = false
+        assertNull("none until it's opened or committed", refused.stamp(id))
+        assertNotNull(refused.copy(id))
+        assertNotNull(refused.stamp(id))
+        assertNotNull("back once the key opens it", CopyStore(store.root, seal).copy(id))
     }
 
-    /** Android only: a key gone for good as a copy is sealed takes every file with it, so no body stays that a fetch would count as here. */
+    /** Android only: a seal refused while the phone is locked fails, and leaves every copy and the key as they were. */
     @Test
-    fun testAKeyGoneWhileSealingLeavesNoBodies() {
-        class Switch(key: SecretKey) : KeySeal(key) {
-            var refusal: Exception? = null
+    fun testASealRefusedWhileLockedDeletesNothing() {
+        class Locked(key: SecretKey) : KeySeal(key) {
+            var locked = false
 
-            override fun seal(plain: ByteArray, name: String): ByteArray = refusal?.let { throw it } ?: super.seal(plain, name)
+            override val isLocked: Boolean get() = locked
+
+            override fun seal(plain: ByteArray, name: String): ByteArray = if (locked) throw InvalidKeyException() else super.seal(plain, name)
         }
-        val seal = Switch(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val seal = Locked(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val store = temporaryStore(seal)
+        val kept = saveCopy(recipeBox, store)
+        seal.locked = true
+        assertThrows(InvalidKeyException::class.java) { store.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID()) }
+        seal.locked = false
+        assertNotNull("the copy, under the same key", store.copy(kept))
+    }
+
+    /**
+     * Android only: a seal refused twice while the phone is unlocked means the key is broken, as
+     * KeyMint's INVALID_KEY_BLOB arrives as a plain InvalidKeyException. Every copy goes, so no
+     * body stays that a fetch would count as here, and the seal goes on under a new key. One
+     * refusal that passes the second time is no broken key.
+     */
+    @Test
+    fun testABrokenKeyGivesWayToANewOne() {
+        class Broken(key: SecretKey) : KeySeal(key) {
+            var refusals = 0
+
+            override fun seal(plain: ByteArray, name: String): ByteArray {
+                if (refusals > 0) {
+                    refusals--
+                    throw InvalidKeyException()
+                }
+                return super.seal(plain, name)
+            }
+        }
+        val seal = Broken(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
         val store = temporaryStore(seal)
         val kept = saveCopy(recipeBox, store)
         val id = UUID.randomUUID()
         val body = recipeBox[1].body
         store.writeBody(body.toByteArray(), sha(body), id)
-        seal.refusal = CopySeal.Gone()
-        assertThrows(CopySeal.Gone::class.java) { store.writeBody(recipeBox[0].body.toByteArray(), sha(recipeBox[0].body), id) }
-        assertFalse("the body sealed before goes", store.hasBody(sha(body), id))
-        assertFalse("and every copy", store.exists(kept))
+        seal.refusals = 1
+        store.writeBody(recipeBox[0].body.toByteArray(), sha(recipeBox[0].body), id)
+        assertTrue("refused once", store.hasBody(sha(body), id) && store.copy(kept) != null)
+        seal.refusals = 2
+        store.writeBody(recipeBox[2].body.toByteArray(), sha(recipeBox[2].body), id)
+        assertFalse("the bodies sealed before go", store.hasBody(sha(body), id) || store.hasBody(sha(recipeBox[0].body), id))
+        assertFalse("and every copy", store.exists(kept) || store.directory(kept).exists())
+        assertTrue("the body sealed under the new key stays", store.hasBody(sha(recipeBox[2].body), id))
+        saveCopy(recipeBox, store, id)
+        val copy = store.copy(id)!!
+        assertEquals(recipeBox[2].body, copy.body(copy.manifest.entries[2])?.decodeToString())
     }
 
     /** Android only: a body sealed for one store doesn't open in another's place. */
