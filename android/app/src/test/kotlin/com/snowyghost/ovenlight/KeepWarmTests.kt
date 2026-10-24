@@ -40,6 +40,8 @@ import org.junit.runner.RunWith
 
 private fun json(data: ByteArray) = Json.parseToJsonElement(data.decodeToString()).jsonObject
 
+private val CopyReply.text: String get() = body.decodeToString()
+
 /**
  * Keep Warm's copies, as `KeepWarmTests.swift` has them: the manifest, the store and its seal,
  * the fetch, what a copy answers, and the words. Robolectric for the words, which read the
@@ -506,9 +508,8 @@ class KeepWarmTests {
     }
 
     /**
-     * Android only: WebView hands over URLs as Chromium sends them, which java.net.URI may
-     * refuse, and each target is what the connector records for it (Go's RequestURI, whose
-     * outputs these are).
+     * WebView hands over URLs as Chromium sends them, which java.net.URI may refuse, and each
+     * target is what the connector records for it (Go's RequestURI, whose outputs these are).
      */
     @Test
     fun testTargetsAreWhatTheConnectorRecords() {

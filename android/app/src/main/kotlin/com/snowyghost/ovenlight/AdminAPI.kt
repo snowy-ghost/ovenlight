@@ -60,7 +60,7 @@ data class AdminApp(
     val online: Boolean = false,
     val shareable: Boolean = false,
     val guests: Long = 0,
-    /** Who keeps a Keep Warm copy of the app: `owner` or `everyone`, none when it's off or the connector predates it. */
+    /** Who keeps a Keep Warm copy of the app: `owner`, `everyone` or `off`, none from a connector that predates it. */
     val keepWarm: String? = null,
 ) {
     val id: String get() = slug

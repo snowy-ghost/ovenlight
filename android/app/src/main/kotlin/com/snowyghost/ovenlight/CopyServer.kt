@@ -26,8 +26,6 @@ data class CopyRequest(
 
 class CopyReply(val status: Int, val headers: List<Pair<String, String>>, val body: ByteArray) {
     fun header(name: String): String? = headers.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
-
-    val text: String get() = body.decodeToString()
 }
 
 /**
