@@ -332,11 +332,14 @@ struct RootView: View {
                 // A prewarmed launch before the first unlock couldn't read the saved lists.
                 registry.reloadIfFailed()
                 node.memberships.reloadIfFailed()
+                // Apart, so the networks don't wait on it.
                 Task {
                     await MailboxRefresh.finishStaged()
                     #if DEBUG
                     await MailboxRefresh.runIfAsked()
                     #endif
+                }
+                Task {
                     await node.didBecomeActive()
                     await guests.resumePending()
                     // The Home Screen has no pull to refresh; Ovenlight looks for new apps
@@ -344,7 +347,9 @@ struct RootView: View {
                     // apps whose computers answer (NodeManager.refreshCopies).
                     await node.rediscover()
                     await registry.refreshAllMissingIcons()
-                    // A renewal reaches the owner's computers the next time Ovenlight opens.
+                    // A renewal reaches the owner's computers the next time Ovenlight opens, and
+                    // a subscription set not to renew in Settings loses its trial reminder.
+                    await PilotLightStore.shared.refresh()
                     if PilotLightStore.shared.isActive { await PilotLightStore.shared.forward(apps: registry.apps) }
                 }
             default: break

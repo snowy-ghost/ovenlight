@@ -373,7 +373,8 @@ private struct PilotLightAppRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.subheadline.weight(.semibold))
             Text(PilotLightCopy.counts(counts)).foregroundStyle(Color.secondaryText)
-            // Apps that don't notify yet: what to ask the owner's agent for.
+            // What to ask the owner's agent for, unless notifications from the app were
+            // refused this week, so it already sends them.
             if counts.refused == 0 {
                 Button {
                     UIPasteboard.general.string = PilotLightCopy.agentLine(app: name)
@@ -440,7 +441,7 @@ enum PilotLightCopy {
     static let tellUs = "Leaving Pilot Light? Tell Us Why"
     static let seePilotLight = "See Pilot Light"
     static let testTitle = "Pilot Light Is On"
-    static let testBody = "Notifications from your apps arrive like this, even while your computer sleeps."
+    static let testBody = "Notifications from your apps arrive like this, and you’ll get one when your computer can’t be reached."
     static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
     static let trialEndsBody = "Your subscription starts then. To stop it, cancel in the Settings app before then."
 
