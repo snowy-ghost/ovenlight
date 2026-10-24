@@ -355,6 +355,7 @@ struct PilotLightComputers: View {
 private struct PilotLightAppRow: View {
     let name: String
     let counts: PilotLightStatus.AppCounts
+    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -365,10 +366,12 @@ private struct PilotLightAppRow: View {
             if counts.refused == 0 {
                 Button {
                     UIPasteboard.general.string = PilotLightCopy.agentLine(app: name)
+                    copied = true
                 } label: {
-                    Label("Copy a Line for Your Agent", systemImage: "doc.on.doc")
+                    Label(copied ? "Copied" : "Copy a Line for Your Agent", systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
                 .font(.footnote)
+                .sensoryFeedback(.success, trigger: copied)
             }
         }
         .accessibilityElement(children: .contain)
