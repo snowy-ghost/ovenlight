@@ -347,11 +347,11 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case !m.openedLately(now):
 			s.mu.Unlock()
 			return nil, ErrNoCopy
-		case m.Manifest != nil && now.Sub(m.Manifest.Made) < Fresh:
+		case m.Manifest != nil && fresh(m.Manifest.Made, now):
 			man := m.Manifest
 			s.mu.Unlock()
 			return man, nil
-		case m.building == nil && m.failed != nil && now.Sub(m.failedAt) < Fresh:
+		case m.building == nil && m.failed != nil && fresh(m.failedAt, now):
 			err := m.failed
 			s.mu.Unlock()
 			return nil, err
@@ -369,6 +369,13 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		}
 		s.mu.Lock()
 	}
+}
+
+// fresh reports whether t was less than Fresh ago. A time ahead of now, from a clock set
+// back since, wasn't: the next copy would wait for the clock to catch up.
+func fresh(t, now time.Time) bool {
+	age := now.Sub(t)
+	return age >= 0 && age < Fresh
 }
 
 // build makes the member's copy and keeps it, unless the member was deleted meanwhile.

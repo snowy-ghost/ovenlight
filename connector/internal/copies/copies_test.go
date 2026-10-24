@@ -303,6 +303,14 @@ func TestBuildIsReusedWhileFreshAndRunsOnce(t *testing.T) {
 	if n := a.asked.Load(); n != 2 {
 		t.Errorf("asked %d times, want a second build once the copy was a minute old", n)
 	}
+	// A copy made while the clock ran a day ahead isn't fresh once the clock is set right.
+	c.add(24 * time.Hour)
+	s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	c.add(-22 * time.Hour)
+	s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if n := a.asked.Load(); n != 4 {
+		t.Errorf("asked %d times, want a build once the clock was set back", n)
+	}
 }
 
 func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
@@ -325,6 +333,12 @@ func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 	}
 	if n := a.asked.Load(); n != 1 {
 		t.Errorf("asked %d times", n)
+	}
+	// A failure from while the clock ran ahead is no reason not to ask once it's set back.
+	c.add(-time.Hour)
+	s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if n := a.asked.Load(); n != 2 {
+		t.Errorf("asked %d times once the clock was set back", n)
 	}
 }
 
