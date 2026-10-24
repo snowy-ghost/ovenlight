@@ -346,13 +346,13 @@ struct SharingAppView: View {
         }
     }
 
-    /// What removing someone does, which with guests' copies on includes a copy kept on an
-    /// iPhone that's offline.
+    /// What removing someone does, which with guests' copies on includes the copy their
+    /// iPhone keeps until Ovenlight on it next goes online.
     private func removal(of person: GuestPerson) -> String {
         let name = app?.name ?? "the app"
         let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
         guard app?.guestsKeepCopies == true else { return "\(person.name) can’t open \(name) anymore, on any device. \(devices)" }
-        return "\(person.name) can’t open \(name) anymore. An iPhone of theirs that’s offline keeps its read-only copy until it next connects, 30 days at most. \(devices)"
+        return "\(person.name) can’t open \(name) anymore. Their iPhone keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. \(devices)"
     }
 
     private func remove(_ person: GuestPerson) async {

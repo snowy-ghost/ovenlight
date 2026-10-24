@@ -249,10 +249,10 @@ extension ConnectionCopy {
             return "This \(device) is offline, so \(copy). Changes are off until you’re back online."
         }
         if appDown {
-            return "\(app) isn’t responding on \(owner.map { "\($0)’s computer" } ?? "your computer"), so \(copy). Changes are off until it’s back."
+            return "\(app) isn’t responding on \(computer(of: owner)), so \(copy). Changes are off until it’s back."
         }
-        let computer = owner.map { "\($0)’s computer" } ?? "Your computer"
-        return "\(computer) can’t be reached, so \(copy). Changes are off until the computer is back."
+        let whose = computer(of: owner)
+        return "\(whose.prefix(1).uppercased() + whose.dropFirst()) can’t be reached, so \(copy). Changes are off until the computer is back."
     }
 }
 
