@@ -601,6 +601,18 @@ func (d *daemon) stillReaches(reg push.Registration, app App, owner string) bool
 	return g != nil && g.UserID() == reg.UserID
 }
 
+// reachesApp is whether a registration's device still reaches its app, published in cfg.
+func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
+	owners := map[string]string{}
+	for _, n := range d.snapshot() {
+		owners[n.App().Slug] = n.ownerLogin()
+	}
+	return func(reg push.Registration) bool {
+		app, ok := cfg.Find(reg.App)
+		return ok && d.stillReaches(reg, app, owners[reg.App])
+	}
+}
+
 // sweepPush forgets the registrations of apps no longer published and of devices that
 // no longer reach their app. With no config file read, it forgets none.
 func (d *daemon) sweepPush() {
@@ -613,14 +625,7 @@ func (d *daemon) sweepPush() {
 	if !loaded {
 		return
 	}
-	owners := map[string]string{}
-	for _, n := range d.snapshot() {
-		owners[n.App().Slug] = n.ownerLogin()
-	}
-	keep := func(reg push.Registration) bool {
-		app, ok := cfg.Find(reg.App)
-		return ok && d.stillReaches(reg, app, owners[reg.App])
-	}
+	keep := d.reachesApp(cfg)
 	// The mailbox learns of each first, so a round that finds the registration gone also
 	// finds its revocation.
 	d.pilot.revokeCopies(slices.DeleteFunc(d.pilot.reg.All(), keep))

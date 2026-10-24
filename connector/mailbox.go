@@ -238,12 +238,16 @@ func (d *daemon) mailboxRound() {
 	box.mu.Lock()
 	box.tooLarge = r.tooLarge
 	box.mu.Unlock()
-	// The slots of apps no longer published go, but for their revocations.
+	// The slots of apps no longer published go, but for their revocations, and but for
+	// those of registrations sweepPush is yet to hand over as revocations.
 	for key, slot := range r.rec.Slots {
 		_, published := cfg.Find(slot.App)
 		if published && !decided[slot.App] {
 			r.kept[key] = true
 		}
+	}
+	for _, reg := range sealable(slices.DeleteFunc(p.reg.All(), d.reachesApp(cfg))) {
+		r.kept[push.BoxManifest+"/"+mailbox.SlotName(reg.key)] = true
 	}
 	conn := p.connectorID()
 	missing, err := p.relay.Index(ctx, jws, conn, r.names())

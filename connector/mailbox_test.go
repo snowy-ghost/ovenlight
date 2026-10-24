@@ -407,6 +407,39 @@ func TestMailboxPaceAndLateWrites(t *testing.T) {
 	}
 }
 
+// A round between a guest's removal and sweepPush keeps their slot, so the revocation
+// sweepPush then hands over still finds it.
+func TestMailboxRevocationAfterARound(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	app := n.App()
+	app.KeepWarm = keepWarmEveryone
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	claimSam(t, d)
+	tablet := newDevice(t, "b2")
+	register(n, samDev, tablet.body(true))
+	getAs(n, samDev, "/")
+	d.mailboxRound()
+	if openSlot(t, relay, tablet).Kind != mailbox.KindCopy {
+		t.Fatal("Sam got no copy")
+	}
+	now := clock.now()
+	d.sh.mu.Lock()
+	for i := range d.sh.st.Guests {
+		d.sh.st.Guests[i].RemovedAt = &now
+	}
+	d.sh.mu.Unlock()
+	clock.add(time.Minute)
+	d.mailboxRound()
+	d.sweepPush()
+	clock.add(time.Minute)
+	d.mailboxRound()
+	if got := openSlot(t, relay, tablet); got.Kind != mailbox.KindRemoved {
+		t.Fatalf("after the sweep: %+v", got)
+	}
+}
+
 // A body that doesn't go up holds back only the copies that name it.
 func TestMailboxBodyCutOff(t *testing.T) {
 	d, relay, clock, _ := mailboxDaemon(t)
