@@ -27,6 +27,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -44,6 +45,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -773,9 +775,9 @@ class KeepWarmTests {
     }
 
     /**
-     * An app opened while a look's fetch waits, whose page loads only after that wait: the
-     * look's fetch leaves the app to its page and doesn't count as a try, so the page's own
-     * fetch, which holds what this visit asked for, still runs.
+     * An app opened while a look's fetch waits, from a screen still closing as the wait ends,
+     * whose page loads only after it: the look's fetch leaves the app to its page and doesn't
+     * count as a try, so the page's own fetch, which holds what this visit asked for, still runs.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -783,20 +785,61 @@ class KeepWarmTests {
         val clients = FakeClients()
         val app = sessionApp
         val nodes = ownerServing(listOf(app), clients)
+        val router = Router()
+        router.present(RootSheet.Settings())
+        router.sheetAppeared()
+        nodes.openApp = { router.openOrOpening }
         nodes.enableOwner()
         advanceTimeBy(2_500)
         assertEquals("its computer answered", mapOf(app.host to true), nodes.owner.answers.value)
         nodes.pollingPaused = true
-        val half = KeepWarm.settle.inWholeMilliseconds / 2
-        advanceTimeBy(half)
-        nodes.openApp = { app }
-        advanceTimeBy(half + 1)
+        // The look landed at once. Half a second before its wait ends, Settings opens the app,
+        // whose page loads as the screen closes.
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds - 3_000)
+        router.open(app)
+        advanceTimeBy(1_000)
         assertEquals("the look's fetch asked while the app's page loads", 0, clients.copySessions)
+        assertNull("the look's wait hasn't ended", KeepWarmSession.fetches[app.dataStoreID])
+        router.sheetDismissed()
+        assertEquals("the app opened", app, router.openApp.value)
         // The page finishes loading.
         var pageSessions = 0
         KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
         advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
         assertEquals("the page's own fetch was dropped", 1, pageSessions)
+    }
+
+    /**
+     * Ovenlight leaving ends every fetch still in its wait: a wait counts only time in front, and
+     * one that hasn't asked never counted as a try, so the return's look and the page back on
+     * screen each start their own. A fetch that has asked runs on.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAWaitCountsOnlyTimeInFront() = runTest {
+        val asking = sessionApp
+        val look = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), discovered = true)
+        val page = WebApp(name = "Garden", startURL = URI("https://garden.tailabc123.ts.net/"), discovered = true)
+        // Its computer is making the copy.
+        val making: Send = { awaitCancellation() }
+        KeepWarmSession.refreshIfDue(asking, { making }, this)
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        val under = KeepWarmSession.fetches[asking.dataStoreID]
+        assertNotNull("the fetch that asked isn't under way", under)
+        val asked = mutableListOf<String>()
+        KeepWarmSession.refreshIfDue(look, { asked += look.name; null }, this, afterLook = true)
+        KeepWarmSession.refreshIfDue(page, { asked += page.name; null }, this)
+        KeepWarmSession.stopWaiting()
+        assertNull("a look's fetch still waits", KeepWarmSession.fetches[look.dataStoreID])
+        assertNull("a page's fetch still waits", KeepWarmSession.fetches[page.dataStoreID])
+        assertSame("the fetch that asked was dropped", under, KeepWarmSession.fetches[asking.dataStoreID])
+        assertTrue("the fetch that asked was cancelled", under!!.isActive)
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        assertEquals("a fetch asked after Ovenlight left", emptyList<String>(), asked)
+        // Back in front.
+        KeepWarmSession.refreshIfDue(page, { asked += page.name; null }, this)
+        assertNotNull("the fetch that ended counted as a try", KeepWarmSession.fetches[page.dataStoreID])
+        KeepWarmSession.removing(asking.dataStoreID) {}
     }
 
     /** The owner's nodes, whose computers serve [apps], each with a copy an hour old, so due for a new one. */

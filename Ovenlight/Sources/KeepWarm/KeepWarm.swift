@@ -105,8 +105,9 @@ final class KeepWarmSession {
     private static var asked: [UUID: Date] = [:]
     /// The fetch under way for each store.
     private(set) static var fetches: [UUID: Task<Void, Never>] = [:]
-    /// The stores whose fetch a look started and hasn't asked yet (see `refreshIfDue`).
-    private static var lookWaits: Set<UUID> = []
+    /// The stores whose fetch hasn't asked yet, each true when a look started it (see
+    /// `refreshIfDue`).
+    private static var waits: [UUID: Bool] = [:]
     /// How many sessions show or open each store's copy, which no new copy may replace
     /// under them. A view the pool drops and the one that replaces it can both count.
     private static var showing: [UUID: Int] = [:]
@@ -206,32 +207,35 @@ final class KeepWarmSession {
     }
 
     /// As a look finds the app's computer, at launch and each time Ovenlight comes to the
-    /// front: a new copy when due, but none if the app's page is on screen or opening as the
-    /// wait ends. That page brings its own as it loads and comes back on screen, and a fetch
+    /// front: a new copy when due, but none if the app is open or opening (`openApp`) as the
+    /// wait ends. Its page brings its own as it loads and comes back on screen, and a fetch
     /// then would take its turn and miss what it loads.
-    static func refreshAfterLook(app: WebApp, makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now) {
-        refreshIfDue(app: app, makeSession: { WebViewPool.shared.isOnScreen(app) ? nil : makeSession() }, now: now, afterLook: true)
+    static func refreshAfterLook(app: WebApp, openApp: @escaping @MainActor () -> WebApp?,
+                                 makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now) {
+        refreshIfDue(app: app, makeSession: { openApp()?.dataStoreID == app.dataStoreID ? nil : makeSession() }, now: now,
+                     afterLook: true)
     }
 
     /// Brings a new copy of `app` through `makeSession` unless the one here, or the last try,
-    /// is recent, after `KeepWarm.settle`: making the copy, the connector asks the app again
-    /// for every page the copy holds, and a page loading meanwhile would wait behind them. A
-    /// page's call replaces a fetch a look started (`afterLook`) that hasn't asked yet: its app
-    /// opened meanwhile, and the page's own fetch, after its load, holds what that load asked
-    /// for. It never replaces a page's own, so a page that loads itself again every few
-    /// seconds still gets its fetch 10 seconds after its first load.
+    /// is recent, after `KeepWarm.settle` in front (see `stopWaiting`): making the copy, the
+    /// connector asks the app again for every page the copy holds, and a page loading
+    /// meanwhile would wait behind them. A page's call replaces a fetch a look started
+    /// (`afterLook`) that hasn't asked yet: its app opened meanwhile, and the page's own fetch,
+    /// after its load, holds what that load asked for. It never replaces a page's own, so a
+    /// page that loads itself again every few seconds still gets its fetch 10 seconds after
+    /// its first load.
     static func refreshIfDue(app: WebApp, makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now, afterLook: Bool = false) {
         let id = app.dataStoreID
         guard showing[id] == nil else { return }
         if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
         if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
         if let under = fetches[id] {
-            guard !afterLook, lookWaits.remove(id) != nil else { return }
+            guard !afterLook, waits[id] == true else { return }
             // It hasn't asked, so it hasn't counted as a try.
             under.cancel()
         }
         let host = app.host, start = app.copyStartTarget
-        if afterLook { lookWaits.insert(id) }
+        waits[id] = afterLook
         fetches[id] = Task.detached {
             if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await fetchSession(for: id, makeSession) {
                 _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
@@ -241,19 +245,18 @@ final class KeepWarmSession {
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 fetches.removeValue(forKey: id)
-                lookWaits.remove(id)
+                waits.removeValue(forKey: id)
             }
         }
     }
 
-    /// A session from `makeSession` once the wait is over, so a node that iOS stopped during
-    /// a suspension is running again, and the try counts from here. None for a fetch replaced
-    /// or stopped during its wait, or one `makeSession` has none for, which never counts as a
-    /// try. A look's fetch with none stays in `lookWaits` until it ends, so a page's call
-    /// meanwhile still takes its place.
+    /// A session through the node as it is once the wait is over, and the try counts from
+    /// here. None for a fetch replaced or stopped during its wait, or one `makeSession` has
+    /// none for, which never counts as a try. A fetch with none stays in `waits` until it
+    /// ends, so a page's call meanwhile still takes a look's place.
     private static func fetchSession(for id: UUID, _ makeSession: @MainActor () -> URLSession?) -> URLSession? {
         guard !Task.isCancelled, let session = makeSession() else { return nil }
-        lookWaits.remove(id)
+        waits.removeValue(forKey: id)
         asked[id] = .now
         return session
     }
@@ -261,10 +264,18 @@ final class KeepWarmSession {
     /// Ends the fetch under way for a store whose data is going, and waits for it, so that
     /// no copy comes back after the store's is deleted.
     static func stopFetching(_ storeID: UUID) async {
-        lookWaits.remove(storeID)
+        waits.removeValue(forKey: storeID)
         guard let fetch = fetches.removeValue(forKey: storeID) else { return }
         fetch.cancel()
         await fetch.value
+    }
+
+    /// Ends every fetch that hasn't asked yet, as Ovenlight goes to the background: a wait
+    /// counts only time in front, and a fetch that hasn't asked never counted as a try. The
+    /// return's look and the page back on screen start their own. One that has asked runs on.
+    static func stopWaiting() {
+        for id in waits.keys { fetches.removeValue(forKey: id)?.cancel() }
+        waits = [:]
     }
 }
 

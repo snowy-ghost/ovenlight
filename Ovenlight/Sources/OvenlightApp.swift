@@ -77,6 +77,10 @@ final class Router: ObservableObject {
     @Published var openApp: WebApp?
     @Published var sheet: RootSheet?
 
+    /// The app open, or opening behind a sheet that closes first, whose page brings its own
+    /// copy as it loads (see `KeepWarmSession.refreshAfterLook`).
+    var openOrOpening: WebApp? { openApp ?? opening }
+
     /// A deep-linked app that isn't listed yet (discovery may add it in a moment), or that
     /// waits for Ovenlight to unlock.
     private var pendingName: String?
@@ -87,6 +91,8 @@ final class Router: ObservableObject {
     private var sheetOnScreen = false
     /// Work waiting for the cover and sheet to be gone.
     private var whenClear: [() -> Void] = []
+    /// The app `open` has made the page of while a sheet closes before it.
+    private var opening: WebApp?
 
     private var isClear: Bool { openApp == nil && sheet == nil && !appOnScreen && !sheetOnScreen }
 
@@ -99,8 +105,12 @@ final class Router: ObservableObject {
     func open(_ app: WebApp) {
         guard sheet != nil || sheetOnScreen else { openApp = app; return }
         _ = WebViewPool.shared.webView(for: app)
+        opening = app
         sheet = nil
-        afterClear { self.openApp = app }
+        afterClear {
+            self.opening = nil
+            self.openApp = app
+        }
     }
 
     /// Shows a sheet, closing the open app first.
@@ -277,6 +287,7 @@ struct RootView: View {
             switch phase {
             case .background:
                 lock.didEnterBackground()
+                KeepWarmSession.stopWaiting()
             case .active:
                 lock.willBecomeActive()
                 // A prewarmed launch before the first unlock couldn't read the saved lists.
@@ -321,6 +332,7 @@ struct RootView: View {
             guests.registry = registry
             guests.router = router
             node.appsForCopies = { registry.apps }
+            node.openApp = { router.openOrOpening }
             await node.finishSignOut()
             // Leftovers from apps removed while their web view was still closing.
             try? await Task.sleep(for: .seconds(5))
