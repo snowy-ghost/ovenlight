@@ -523,25 +523,64 @@ func (s *scene) converged() {
 	}
 }
 
-// live runs the mailbox loop on the test clock for d, a minute at a time: a round when
-// one is due or the mailbox was poked. It returns how many rounds ran.
+// live runs the mailbox loop on the test clock for d, a minute at a time. It returns how
+// many rounds ran.
 func (s *scene) live(d time.Duration) (rounds int) {
 	end := s.clock.now().Add(d)
-	for first := true; first || s.clock.now().Before(end); first = false {
-		if !first {
-			s.clock.add(time.Minute)
+	for step := time.Duration(0); step == 0 || s.clock.now().Before(end); step = time.Minute {
+		if s.tick(step) {
+			rounds++
 		}
-		select {
-		case <-s.d.pilot.box.poke:
-		default:
-			if s.clock.now().Before(s.d.pilot.box.nextRound()) {
-				continue
-			}
-		}
-		s.d.mailboxRound()
-		rounds++
 	}
 	return rounds
+}
+
+// tick moves the clock on by step, then runs a round if one is due or the mailbox was
+// poked, as the loop does. It reports whether one ran.
+func (s *scene) tick(step time.Duration) bool {
+	s.clock.add(step)
+	select {
+	case <-s.d.pilot.box.poke:
+	default:
+		if s.clock.now().Before(s.d.pilot.box.nextRound()) {
+			return false
+		}
+	}
+	s.d.mailboxRound()
+	return true
+}
+
+// sends runs the loop on the test clock, a tick of step at a time, and notes when the
+// relay was sent the slot's manifest.
+type sends struct {
+	s    *scene
+	slot string
+	puts int
+	at   []time.Time
+}
+
+func (s *scene) sends(p *phone) *sends {
+	slot := slotOf(s.t, p.device)
+	return &sends{s: s, slot: slot, puts: s.putsTo(slot)}
+}
+
+func (w *sends) tick(step time.Duration) {
+	w.s.tick(step)
+	if n := w.s.putsTo(w.slot); n > w.puts {
+		w.puts = n
+		w.at = append(w.at, w.s.clock.now())
+	}
+}
+
+// paced checks that no three sends came within one pace: one early send at most between
+// two the pace allows.
+func (w *sends) paced() {
+	w.s.t.Helper()
+	for i := 2; i < len(w.at); i++ {
+		if w.at[i].Sub(w.at[i-2]) < mailboxPace {
+			w.s.t.Errorf("three sends within the pace: %v", w.at[i-2:i+1])
+		}
+	}
 }
 
 // manifestPuts is the slots, in order, of the manifests PUT since the relay's from'th
@@ -982,17 +1021,17 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 			}
 			a.mu.Unlock()
+			s.write("coach") // a change for the round to send
+			slot := slotOf(t, owner.device)
+			puts := s.putsTo(slot)
 			s.round(mailboxPace)
-			sent := s.clock.now()
-			s.round(mailboxAfterWrite) // the write's own
-			for !s.current(owner) && s.clock.now().Before(sent.Add(mailboxPace)) {
-				s.clock.add(time.Minute)
-				if !s.clock.now().Before(s.d.pilot.box.nextRound()) {
-					s.d.mailboxRound()
-				}
+			if s.putsTo(slot) == puts || s.current(owner) {
+				t.Fatal("the copy built before the write didn't go as built")
 			}
+			// The write's quiet round sends it, inside the pace.
+			s.live(mailboxAfterWrite)
 			if !s.current(owner) {
-				t.Fatal("the write mid-build didn't go within the pace")
+				t.Fatal("the write mid-build didn't go in its quiet round")
 			}
 
 			// A phone's direct fetch makes a copy, then a write lands: the round after it
@@ -1339,6 +1378,74 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("a day of a page with a nonce: %d rounds, %d PUTs, %d wakes", rounds, puts, wakes)
 			}
 			a.nonce.Store(false)
+		}},
+	}...)
+	cases = append(cases, []scenario{
+		{"19 an edit, then the lid closes", func(t *testing.T, s *scene) {
+			// An edit within the pace goes once the app has been quiet mailboxAfterWrite, so
+			// a lid closed soon after, which stops the connector, finds it in the mailbox.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			s.clock.add(2 * time.Minute)
+			s.write("coach")
+			lid := s.clock.now().Add(mailboxAfterWrite + 10*time.Second)
+			for !s.current(owner) && s.clock.now().Before(lid) {
+				s.tick(10 * time.Second)
+			}
+			if !s.current(owner) {
+				t.Fatal("the edit wasn't in the mailbox a quiet minute after it")
+			}
+		}},
+		{"19 a write storm", func(t *testing.T, s *scene) {
+			// Writes every 20 seconds for longer than the pace go at the pace, and the last in
+			// the quiet round once they stop.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			w := s.sends(owner)
+			w.at = []time.Time{s.clock.now()}
+			end := s.clock.now().Add(40 * time.Minute)
+			for s.clock.now().Before(end) {
+				s.write("coach")
+				w.tick(10 * time.Second)
+				w.tick(10 * time.Second)
+			}
+			for i := 1; i < len(w.at); i++ {
+				if gap := w.at[i].Sub(w.at[i-1]); gap < mailboxPace {
+					t.Errorf("sent %v apart in the storm: %v", gap, w.at)
+				}
+			}
+			if len(w.at) < 3 {
+				t.Errorf("the storm's writes didn't go at the pace's end: %v", w.at)
+			}
+			last := s.clock.now().Add(-20 * time.Second)
+			for !s.current(owner) && s.clock.now().Before(last.Add(mailboxAfterWrite+10*time.Second)) {
+				w.tick(10 * time.Second)
+			}
+			if !s.current(owner) {
+				t.Errorf("the storm's last write didn't go a quiet minute after it: %v", w.at)
+			}
+		}},
+		{"19 edits a quiet minute apart", func(t *testing.T, s *scene) {
+			// Edits 70 seconds apart go early once a pace: after the first, a quiet minute
+			// later, then at the pace's end, so the relay's writes stay bounded.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			w := s.sends(owner)
+			w.at = []time.Time{s.clock.now()}
+			end := s.clock.now().Add(45 * time.Minute)
+			for s.clock.now().Before(end) {
+				s.write("coach")
+				for range 7 {
+					w.tick(10 * time.Second)
+				}
+			}
+			w.paced()
+			if len(w.at) < 2 || w.at[1].Sub(w.at[0]) > 2*mailboxAfterWrite {
+				t.Errorf("the first edit didn't go early: %v", w.at)
+			}
+			if len(w.at) > 7 {
+				t.Errorf("sent %d times in 45 minutes: %v", len(w.at), w.at)
+			}
 		}},
 	}...)
 	for _, c := range cases {

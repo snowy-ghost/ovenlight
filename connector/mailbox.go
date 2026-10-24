@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
@@ -35,8 +34,10 @@ import (
 const (
 	// mailboxBackstop is the longest between rounds.
 	mailboxBackstop = 6 * time.Hour
-	// mailboxAfterWrite is how soon after a write through an app a round runs. The
-	// connector has no sleep hook, so this has to come before the computer sleeps.
+	// mailboxAfterWrite is how soon a round runs after a burst of writes through an app
+	// begins, and how long the app must then be quiet for a copy sent within the pace to
+	// go again early. The connector has no sleep hook, so an edit has to go before a lid
+	// closed soon after it: a minute is soon, and long enough for a burst to end.
 	mailboxAfterWrite = time.Minute
 	// mailboxPace is how often a person's changed copy is sent at most.
 	mailboxPace = 15 * time.Minute
@@ -66,7 +67,6 @@ var (
 type mailboxState struct {
 	ledger *mailbox.Ledger
 	poke   chan struct{}
-	soon   atomic.Bool          // a round is due mailboxAfterWrite after a write
 	tried  map[string]time.Time // the loop's own: when a round last built each job, by its key
 
 	mu       sync.Mutex
@@ -75,6 +75,7 @@ type mailboxState struct {
 	tooLarge map[string]bool
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
+	early    map[string]time.Time   // the slots whose last send went early, when, by key
 	poked    time.Time              // the last poke
 	asked    map[string][]time.Time // the wakes asked in the last hour, by token
 }
@@ -84,7 +85,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{}}, nil
+	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, early: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{}}, nil
 }
 
 // pokeMailbox asks for a round now: something a copy depends on changed.
@@ -102,21 +103,17 @@ func (p *pilot) pokeMailbox() {
 }
 
 // pokeMailboxSoon asks for a round mailboxAfterWrite from now, after a write through the
-// app: a burst of writes makes one round.
+// app, unless one is due sooner: a burst's writes share the round mailboxAfterWrite after
+// its first, which brings another once the app has been quiet as long (see early).
 func (p *pilot) pokeMailboxSoon(slug string) {
 	if p == nil || p.box == nil {
 		return
 	}
+	now := p.now()
 	p.box.mu.Lock()
-	p.box.wrote[slug] = p.now()
+	p.box.wrote[slug] = now
 	p.box.mu.Unlock()
-	if p.box.soon.Swap(true) {
-		return
-	}
-	time.AfterFunc(mailboxAfterWrite, func() {
-		p.box.soon.Store(false)
-		p.pokeMailbox()
-	})
+	p.box.dueBy(now.Round(0).Add(mailboxAfterWrite))
 }
 
 func (b *mailboxState) nextRound() time.Time {
@@ -157,10 +154,11 @@ func (b *mailboxState) tooLargeApps() map[string]bool {
 }
 
 // mailboxLoop runs a round when poked, and when one is due on the wall clock, which it
-// checks every minute, so a computer that slept catches up within a minute of waking.
+// checks every 10 seconds, so a write's round comes within seconds of when it's due and
+// a computer that slept catches up within seconds of waking.
 func (d *daemon) mailboxLoop() {
 	p := d.pilot
-	tick := time.NewTicker(time.Minute)
+	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
 	for {
 		select {
@@ -263,6 +261,9 @@ func (d *daemon) mailboxRound() {
 		return
 	}
 	r := &boxRound{d: d, now: now, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
+	box.mu.Lock()
+	maps.DeleteFunc(box.early, func(key string, at time.Time) bool { return !r.rec.Slots[key].Sent.Equal(at) })
+	box.mu.Unlock()
 	decided := r.plan(ctx)
 	if ctx.Err() != nil {
 		return
@@ -548,18 +549,41 @@ func (r *boxRound) off(key, app, host string, reg keyed) {
 	}
 }
 
-// paced is whether every one of the slots was sent a copy within the pace, so none can
-// be sent another yet: they're kept as they are, for a round once the pace ends.
+// paced is whether every one of the slots was sent a copy within the pace, and none may
+// go early, so none can be sent another yet: they're kept as they are, for a round once
+// the pace ends.
 func (r *boxRound) paced(keys ...string) bool {
 	for _, key := range keys {
 		slot, ok := r.rec.Slots[key]
-		if !ok || slot.Device != nil || r.now.Sub(slot.Sent) >= mailboxPace {
+		if !ok || slot.Device != nil || r.now.Sub(slot.Sent) >= mailboxPace || r.early(key, slot) {
 			return false
 		}
 	}
 	for _, key := range keys {
 		r.kept[key] = true
 		r.d.pilot.box.paceEnd(r.rec.Slots[key])
+	}
+	return true
+}
+
+// early is whether a person's copy sent within the pace may go again before the pace
+// ends: its app was written to since the copy's round began, and has been quiet since
+// for mailboxAfterWrite, so the last edit goes before the computer can sleep. One sent
+// early waits for its pace's end, so a slot goes at most twice in one pace. A write not
+// yet quiet brings a round once it is. Starters and revocations keep their own rules.
+func (r *boxRound) early(key string, slot mailbox.Slot) bool {
+	box := r.d.pilot.box
+	box.mu.Lock()
+	defer box.mu.Unlock()
+	wrote := box.wrote[slot.App]
+	if slot.Kind != mailbox.KindCopy || slot.Device != nil || wrote.Before(slot.Sent) || box.early[key].Equal(slot.Sent) {
+		return false
+	}
+	if quiet := wrote.Round(0).Add(mailboxAfterWrite); r.now.Before(quiet) {
+		if quiet.Before(box.due) {
+			box.due = quiet
+		}
+		return false
 	}
 	return true
 }
@@ -727,6 +751,7 @@ func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[strin
 	p := r.d.pilot
 	uploaded := map[string]bool{}
 	var revocations, due []*boxTarget
+	early := map[string]bool{}
 	for _, t := range r.targets {
 		slot, had := r.rec.Slots[t.key]
 		changed := !had || t.sum() != slot.Sum
@@ -737,6 +762,9 @@ func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[strin
 			revocations = append(revocations, t)
 		case lost, changed && r.now.Sub(slot.Sent) >= mailboxPace, !changed && !t.revocation() && r.now.Sub(slot.Sent) >= mailboxRefresh:
 			due = append(due, t)
+		case changed && r.early(t.key, slot):
+			due = append(due, t)
+			early[t.key] = true
 		case changed:
 			p.box.paceEnd(slot)
 		}
@@ -812,6 +840,11 @@ targets:
 			}
 			sent = append(sent, sentSlot{t, mailbox.Slot{App: t.app, Host: t.man.Host, Kind: t.man.Kind, Seq: seq, Sum: t.sum(), Sent: r.now,
 				Bodies: t.bodies(), Device: t.device, Until: until}, changed})
+			if early[t.key] {
+				p.box.mu.Lock()
+				p.box.early[t.key] = r.now
+				p.box.mu.Unlock()
+			}
 		case isStale(err) && kind == push.BoxStarter:
 			r.retry(t.app) // a lost race
 		case isStale(err), objectRefused(err):
