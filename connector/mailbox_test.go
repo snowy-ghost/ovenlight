@@ -496,6 +496,111 @@ func TestMailboxAppDown(t *testing.T) {
 	}
 }
 
+// A write whose round finds the app not answering, or its node not up, brings another
+// round in mailboxRetry, until a copy takes the write in.
+func TestMailboxRetriesAWrite(t *testing.T) {
+	d, relay, clock, a := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	getAs(n, ownerID, "/")
+	d.mailboxRound()
+	clock.add(mailboxPace)
+	d.pilot.pokeMailboxSoon("coach")
+	d.cfg.OwnerLabel = "Alexandra"
+	a.down.Store(true)
+	clock.add(time.Minute)
+	d.mailboxRound()
+	if due := d.pilot.box.nextRound(); due.After(clock.now().Add(mailboxRetry)) {
+		t.Fatalf("after a failed build: due %v", due.Sub(clock.now()))
+	}
+	a.down.Store(false)
+	clock.add(mailboxRetry)
+	d.mailboxRound()
+	if got := bodyOf(t, relay, openSlot(t, relay, phone).Entries[0]); got != "<h1>Hello, Alexandra</h1>" {
+		t.Fatalf("after the retry: %q", got)
+	}
+	if due := d.pilot.box.nextRound(); !due.Equal(clock.now().Add(mailboxBackstop)) {
+		t.Errorf("once the write went: due %v", due.Sub(clock.now()))
+	}
+}
+
+// A person the app refuses their start page has their phones wipe their copy.
+func TestMailboxStartPageRefused(t *testing.T) {
+	d, relay, clock, a := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	app := n.App()
+	app.KeepWarm = keepWarmEveryone
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	claimSam(t, d)
+	tablet := newDevice(t, "b2")
+	register(n, samDev, tablet.body(true))
+	getAs(n, samDev, "/")
+	d.mailboxRound()
+	a.mu.Lock()
+	a.refuses = "Sam"
+	a.mu.Unlock()
+	// Refused 10 minutes apart, the start page ends the copy.
+	for range 2 {
+		clock.add(mailboxPace)
+		d.mailboxRound()
+	}
+	if got := openSlot(t, relay, tablet); got.Kind != mailbox.KindOff {
+		t.Fatalf("after the start page was refused: %+v", got)
+	}
+}
+
+// A body that doesn't go is tried once a round, however many copies name it.
+func TestMailboxCutBodyOncePerRound(t *testing.T) {
+	d, relay, _, _ := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, newDevice(t, "b2").body(true))
+	getAs(n, ownerID, "/")
+	relay.mu.Lock()
+	relay.refuseFor = func(path string) *push.Error {
+		if strings.HasPrefix(path, "/v1/box/c/") {
+			return errCut
+		}
+		return nil
+	}
+	relay.mu.Unlock()
+	d.mailboxRound()
+	if got := relay.putsOf(push.BoxBody); got != 1 {
+		t.Errorf("tries of the one body: %d", got)
+	}
+}
+
+// A manifest whose seq the relay holds higher, from a clock set back, isn't sent every
+// round: it waits like any refused object, until the clock has passed it.
+func TestMailboxSeqAhead(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	getAs(n, ownerID, "/")
+	d.mailboxRound()
+	relay.mu.Lock()
+	relay.seqs[slotOf(t, phone)] = clock.now().Add(time.Hour).UnixMilli()
+	relay.mu.Unlock()
+	d.cfg.OwnerLabel = "Alexandra"
+	clock.add(mailboxPace)
+	puts := relay.putsOf(push.BoxManifest)
+	for range 15 {
+		d.mailboxRound()
+		clock.add(2 * time.Minute)
+	}
+	if got := relay.putsOf(push.BoxManifest) - puts; got != 1 {
+		t.Errorf("manifest tries in 30 minutes: %d", got)
+	}
+	clock.add(mailboxRefresh)
+	d.mailboxRound()
+	if got := bodyOf(t, relay, openSlot(t, relay, phone).Entries[0]); got != "<h1>Hello, Alexandra</h1>" {
+		t.Errorf("once the clock passed the relay's seq: %q", got)
+	}
+}
+
 // An app's size counts its slots kept as last sent, so pacing can't take it past
 // maxBoxApp.
 func TestMailboxAppSize(t *testing.T) {

@@ -28,6 +28,7 @@ type copyApp struct {
 	meNoCache atomic.Bool   // /api/me answers with no-cache rather than no-store
 	rootMoved atomic.Bool   // / redirects to /home, which greets
 	down      atomic.Bool   // every path answers 503
+	refuses   string        // the user whose start page is 403
 }
 
 func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -37,9 +38,14 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.live = append(a.live, r.Header.Clone())
 	}
+	refuses := a.refuses
 	a.mu.Unlock()
 	if a.down.Load() {
 		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	if r.URL.Path == "/" && refuses != "" && r.Header.Get("Ovenlight-User") == refuses {
+		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	switch r.URL.Path {
