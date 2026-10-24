@@ -427,6 +427,19 @@ final class CopyCertificateTests: XCTestCase {
         }
     }
 
+    /// An app gone, its copy's rule list goes: WebKit keeps it on disk, and it names the
+    /// app's host.
+    @MainActor
+    func testTheRuleListsOfAppsGoneAreSwept() async throws {
+        let gone = "gone.tailabc123.ts.net"
+        for host in [appHost, gone] { _ = await CopyContentRules.list(for: host) }
+        _ = await (CopyContentRules.leaving.value, CopyContentRules.dropped.value)
+        await CopyContentRules.sweep(keeping: [appHost.uppercased()])
+        let left = Set(await WKContentRuleListStore.default().availableIdentifiers() ?? [])
+        XCTAssertTrue(left.isSuperset(of: ["copy \(appHost)", "copy leaving", "copy dropped"]), "\(left)")
+        XCTAssertFalse(left.contains("copy \(gone)"))
+    }
+
     /// While a copy shows, only the app's own address loads.
     func testCopyContentRulesLetOnlyTheAppsAddressThrough() throws {
         let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(CopyContentRules.json(host: appHost).utf8)) as? [[String: [String: String]]])

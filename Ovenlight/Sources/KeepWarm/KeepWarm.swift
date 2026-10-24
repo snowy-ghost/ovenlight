@@ -318,8 +318,20 @@ enum CopyContentRules {
     }
 
     static func list(for host: String) async -> WKContentRuleList? {
-        try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "copy " + Discovery.normalizedHost(host),
+        try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier(for: host),
                                                                          encodedContentRuleList: json(host: host))
+    }
+
+    private static func identifier(for host: String) -> String { "copy " + Discovery.normalizedHost(host) }
+
+    /// Removes the lists of hosts not in `hosts`, as for apps removed: WebKit keeps a list on
+    /// disk until it's removed, and it names its host.
+    static func sweep(keeping hosts: Set<String>) async {
+        let store: WKContentRuleListStore = WKContentRuleListStore.default()
+        let kept = Set(hosts.map(identifier)).union(["copy leaving", "copy dropped"])
+        for identifier in await store.availableIdentifiers() ?? [] where identifier.hasPrefix("copy ") && !kept.contains(identifier) {
+            try? await store.removeContentRuleList(forIdentifier: identifier)
+        }
     }
 
     /// Blocks every load, or every load but a top-frame page.
