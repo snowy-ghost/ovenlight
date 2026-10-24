@@ -319,6 +319,29 @@ class KeepWarmWebTests {
     }
 
     /**
+     * Android only: what Chromium sends raw, which java.net.URI refuses, finds the answer the
+     * connector recorded for it.
+     */
+    @Test
+    fun testRawCharactersFindTheirAnswers() {
+        val held = recipeBox + listOf(
+            Answer("/api/items?filter={%22done%22:false}", headers = mapOf("Content-Type" to "application/json"), body = "[1]"),
+            Answer("/a%7Cb", headers = mapOf("Content-Type" to "text/plain"), body = "piped"),
+        )
+        val browser = makeBrowser(showCopy(held))
+        assertNull(browser.load("https://$appHost/"))
+        val result = browser.run(
+            """
+            const items = await (await fetch('/api/items?filter={"done":false}')).text();
+            const piped = await (await fetch('/a|b')).text();
+            return items + ' ' + piped;
+            """,
+        )
+        assertEquals("[1] piped", result)
+        assertTrue("nothing went to the node: ${node.requests}", node.requests.isEmpty())
+    }
+
+    /**
      * A view the pool drops while it shows its copy: its page stops with it, and once the
      * address goes back, after [KeepWarm.drain], nothing it tried, a save, a form or a page,
      * goes out.

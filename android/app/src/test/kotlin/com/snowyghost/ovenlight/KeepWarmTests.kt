@@ -313,14 +313,14 @@ class KeepWarmTests {
 
     // What a copy answers
 
-    private fun responder(): CopyResponder {
+    private fun responder(answers: List<Answer> = recipeBox): CopyResponder {
         val store = temporaryStore()
-        val copy = store.copy(saveCopy(recipeBox, store))!!
+        val copy = store.copy(saveCopy(answers, store))!!
         return CopyResponder(appHost, "Recipe Box", "/", copy)
     }
 
     private fun request(target: String, headers: Map<String, String> = emptyMap(), method: String = "GET", mainFrame: Boolean = false) =
-        CopyRequest(method, URI("https://$appHost$target"), headers, mainFrame)
+        CopyRequest(method, "https://$appHost$target", headers, mainFrame)
 
     @Test
     fun testReadsComeFromTheCopy() {
@@ -395,16 +395,16 @@ class KeepWarmTests {
     @Test
     fun testOnlyTheAppsOwnHost() {
         val server = CopyServer(responder())
-        assertEquals(200, server.answer(CopyRequest("GET", URI("https://RECIPES.tailabc123.ts.net.:443/")))?.status)
-        assertNull(server.answer(CopyRequest("GET", URI("https://notes.tailabc123.ts.net/"))))
-        assertNull(server.answer(CopyRequest("GET", URI("https://$appHost:8443/"))))
+        assertEquals(200, server.answer(CopyRequest("GET", "https://RECIPES.tailabc123.ts.net.:443/"))?.status)
+        assertNull(server.answer(CopyRequest("GET", "https://notes.tailabc123.ts.net/")))
+        assertNull(server.answer(CopyRequest("GET", "https://$appHost:8443/")))
     }
 
     /** While a copy shows, only the app's own address is answered; the route's fence takes the rest. */
     @Test
     fun testCopyContentRulesLetOnlyTheAppsAddressThrough() {
         val server = CopyServer(responder())
-        fun served(url: String) = server.serves(URI(url))
+        fun served(url: String) = KeepWarm.address(url)?.let(server::serves) == true
         assertTrue(served("https://$appHost/api/recipes"))
         assertTrue(served("https://${appHost.uppercase()}:443/"))
         assertFalse("another port", served("https://$appHost:8443/api"))
@@ -413,6 +413,26 @@ class KeepWarmTests {
         assertFalse("a name that only starts like the app's", served("https://$appHost.evil.example/"))
         assertFalse("the internet", served("https://project.supabase.co/rest/v1/items"))
         assertFalse(served("http://$appHost/"))
+    }
+
+    /**
+     * Android only: WebView hands over URLs as Chromium sends them, which java.net.URI may
+     * refuse, and each target is what the connector records for it (Go's RequestURI, whose
+     * outputs these are).
+     */
+    @Test
+    fun testTargetsAreWhatTheConnectorRecords() {
+        fun target(request: String) = KeepWarm.address("https://$appHost$request#part")?.target
+        assertEquals("/api/items?filter={%22done%22:false}|x^`", target("/api/items?filter={%22done%22:false}|x^`"))
+        assertEquals("/a%7Cb%5Ec", target("/a|b^c"))
+        assertEquals("/a%7Cb/c%21%27%28%29%2A", target("/a|b%2Fc!'()*"))
+        assertEquals("/plain/path!$&'()*+,;=:@[]", target("/plain/path!$&'()*+,;=:@[]"))
+        assertEquals("/a?", target("/a?"))
+        assertEquals("/%7Bx%7D", target("/%7Bx%7D"))
+        assertEquals("/caf%C3%A9?q=%C3%A9", target("/caf%C3%A9?q=%C3%A9"))
+        assertEquals("/", target(""))
+        val held = responder(recipeBox + Answer("/api/items?filter={%22done%22:false}", headers = mapOf("Content-Type" to "application/json"), body = "[]"))
+        assertEquals("[]", CopyServer(held).answer(CopyRequest("GET", "https://$appHost/api/items?filter={%22done%22:false}"))?.text)
     }
 
     /** Live again, the app picks up where the person moved on to in the copy only when the copy held that page, else where the copy took over. */
@@ -515,7 +535,7 @@ class KeepWarmTests {
         if (opening.await() != null) dropped.close()
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
         assertNull("the replacement's copy lost its guard", KeepWarmSession.fetches[app.dataStoreID])
-        assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", URI("https://$appHost/")))?.status)
+        assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", "https://$appHost/"))?.status)
         assertTrue(KeepWarmSession.serving(app.dataStoreID) === replacement.server)
         replacement.close()
         assertNull(KeepWarmSession.serving(app.dataStoreID))

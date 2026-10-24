@@ -56,13 +56,61 @@ object KeepWarm {
      */
     val drain = 1.seconds
 
-    /** A page's request target, as a copy names it: the path and query. */
-    fun target(url: URI): String {
-        val path = url.rawPath?.ifEmpty { null } ?: "/"
-        return url.rawQuery?.let { "$path?$it" } ?: path
+    /** Where a request goes: what [CopyServer.serves] checks, and the target a copy names its answer by. */
+    class Address(val scheme: String, val host: String, val port: Int, val target: String)
+
+    /**
+     * [url] as WebView hands it over, split by hand: java.net.URI refuses what Chromium sends
+     * raw, `{ } | ^` and backticks in a query and `| ^` in a path. The target is the path and
+     * query as the connector records them (Go's `RequestURI`): the query as sent, and a path
+     * Go would escape again, escaped as Go does.
+     */
+    fun address(url: String): Address? {
+        val schemeEnd = url.indexOf("://").takeIf { it > 0 } ?: return null
+        val rest = url.substring(schemeEnd + 3).substringBefore('#')
+        val authorityEnd = rest.indexOfFirst { it == '/' || it == '?' }.let { if (it < 0) rest.length else it }
+        val authority = rest.substring(0, authorityEnd).substringAfterLast('@')
+        val portStart = authority.lastIndexOf(':').takeIf { it > authority.lastIndexOf(']') } ?: -1
+        val host = if (portStart < 0) authority else authority.substring(0, portStart)
+        val port = if (portStart < 0 || portStart == authority.lastIndex) -1 else authority.substring(portStart + 1).toIntOrNull() ?: return null
+        val request = rest.substring(authorityEnd)
+        val path = goPath(request.substringBefore('?').ifEmpty { "/" })
+        val target = if ('?' in request) "$path?${request.substringAfter('?')}" else path
+        return Address(url.substring(0, schemeEnd).lowercase(), host.removePrefix("[").removeSuffix("]"), port, target)
     }
 
-    fun target(url: String): String? = runCatching { target(URI(url)) }.getOrNull()
+    fun target(url: URI): String = address(url.toString())?.target ?: "/"
+
+    /** Go's `EscapedPath`: [raw] when Go takes it as it is, else its decoded form escaped as Go escapes a path. */
+    private fun goPath(raw: String): String {
+        if (raw.all { it in "!$&'()*+,;=:@[]%" || !goEscapes(it) }) return raw
+        val decoded = runCatching { decode(raw) }.getOrNull() ?: return raw
+        return buildString { decoded.forEach { b -> val c = (b.toInt() and 0xFF).toChar(); if (goEscapes(c)) append("%%%02X".format(c.code)) else append(c) } }
+    }
+
+    /** Whether Go escapes [c] in a path (`shouldEscape` for `encodePath`). */
+    private fun goEscapes(c: Char): Boolean = when {
+        c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' -> false
+        c in "-_.~" -> false
+        c in "$&+,/:;=@" -> false
+        else -> true
+    }
+
+    /** Percent-decodes [text] to its bytes; a bad escape throws, as Go refuses the request. */
+    private fun decode(text: String): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < text.length) {
+            if (text[i] == '%') {
+                out.write(text.substring(i + 1, i + 3).toInt(16))
+                i += 3
+            } else {
+                text[i].toString().toByteArray().forEach { out.write(it.toInt()) }
+                i++
+            }
+        }
+        return out.toByteArray()
+    }
 }
 
 /** The start page's request target, which a copy must hold to be shown. */
@@ -175,8 +223,8 @@ class KeepWarmSession(
     /** Whether the copy on screen holds [url]'s page, so it can open there. */
     fun holds(url: String): Boolean {
         val server = server ?: return false
-        val uri = runCatching { URI(url) }.getOrNull() ?: return false
-        return server.serves(uri) && server.responder.copy.manifest.entry(KeepWarm.target(uri)) != null
+        val address = KeepWarm.address(url) ?: return false
+        return server.serves(address) && server.responder.copy.manifest.entry(address.target) != null
     }
 
     /**
