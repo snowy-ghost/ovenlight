@@ -836,6 +836,9 @@ func (d *daemon) syncOnce() string {
 	if err := d.sh.saveOpened(); err != nil {
 		log.Printf("guest sync: saving when guests last opened apps: %v", err)
 	}
+	// The copies age whatever the API does: every sync sweeps them, last, so the copies of
+	// guests its reconcile removes go too.
+	defer d.sweepCopies()
 	// No credential isn't a failed sync: status says there is none, and a fresh install
 	// has none until sharing is set up.
 	setErr := func(err error) string {
@@ -910,7 +913,6 @@ func (d *daemon) syncOnce() string {
 		log.Printf("guest sync: invite %s expired unused", e)
 	}
 	d.dropRemovedGuests()
-	d.sweepCopies()
 	_, _, errs := d.retag(ctx, api, res.Devices)
 	for _, e := range errs {
 		log.Printf("guest sync: %s", e)
