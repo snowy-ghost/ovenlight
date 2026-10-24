@@ -37,7 +37,7 @@ const Fresh = time.Minute
 const (
 	maxRequests  = 256                 // paths kept per member, the least recently seen dropped first
 	maxVariants  = 8                   // queries kept per path, so a poll with a changing query can't push the rest out
-	requestTTL   = 30 * 24 * time.Hour // a path neither seen nor answered to a build for this long is dropped
+	requestTTL   = 30 * 24 * time.Hour // a path the member hasn't used for this long is dropped (see build)
 	seenEvery    = time.Hour           // a path seen again moves up at most this often
 	maxBody      = 8 << 20
 	maxCopy      = 32 << 20
@@ -262,9 +262,6 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 	s.changedLocked(m)
 }
 
-// trim drops paths not seen for requestTTL, then, most recently seen first, every query of
-// a path past maxVariants (the path without one isn't a query) and every path past
-// maxRequests.
 // lastOpened is when the member last asked for a page of the app themselves.
 func lastOpened(rs []Request) time.Time {
 	var last time.Time
@@ -283,6 +280,9 @@ func later(a, b time.Time) time.Time {
 	return b
 }
 
+// trim drops paths not seen for requestTTL, then, most recently seen first, every query of
+// a path past maxVariants (the path without one isn't a query) and every path past
+// maxRequests.
 func trim(rs []Request, now time.Time) []Request {
 	rs = slices.DeleteFunc(rs, func(r Request) bool { return now.Sub(r.Seen) > requestTTL })
 	slices.SortStableFunc(rs, func(a, b Request) int { return b.Seen.Compare(a.Seen) })
