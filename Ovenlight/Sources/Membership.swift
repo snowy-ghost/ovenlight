@@ -252,6 +252,13 @@ extension URL {
 
 /// What to clean up when access ends. Pure, so the rules are tested apart from WebKit.
 enum GuestCleanup {
+    /// The claim a starter app (`WebApp.isStarter`) waits on: its membership's for its host.
+    static func claim(of starter: WebApp, in memberships: [Membership]) -> PendingClaim? {
+        memberships.first { $0.id == starter.membershipID }?.pendingClaims.first {
+            Discovery.normalizedHost($0.invite.host) == Discovery.normalizedHost(starter.host)
+        }
+    }
+
     /// Memberships with no app left and no invite waiting: their node leaves.
     static func orphans(_ memberships: [Membership], apps: [WebApp]) -> [String] {
         memberships.filter { m in

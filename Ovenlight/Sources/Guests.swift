@@ -395,6 +395,7 @@ final class GuestManager: ObservableObject {
 
     /// Finishes joins interrupted by a relaunch or a lost connection.
     func resumePending() async {
+        await settleStarters()
         for membership in store.memberships {
             for claim in membership.pendingClaims {
                 // A starter copy past its invite's expiry stops opening, once it's off screen.
@@ -556,7 +557,7 @@ final class GuestManager: ObservableObject {
         // replace the link's on this app.
         let invite = claim.invite
         registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
-                            sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID)
+                            sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID, starter: true)
     }
 
     private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {
@@ -566,10 +567,9 @@ final class GuestManager: ObservableObject {
         let invite = pendingInvite(inviteID, in: membershipID)
         let host = invite.map { Discovery.normalizedHost($0.host) }
         // The app added from a starter copy isn't one already here: a final failure takes it.
-        let starterStore = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }?.dataStoreID
-        let starter = starterStore.flatMap { id in registry?.apps.first { $0.dataStoreID == id } }
-        let existing = error == .wrongNetwork ? nil
-            : registry?.apps.first { $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host && $0.dataStoreID != starterStore }
+        let listed = registry?.apps.filter { $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host } ?? []
+        let starter = listed.first(where: \.isStarter)
+        let existing = error == .wrongNetwork ? nil : listed.first { !$0.isStarter }
         phases[inviteID] = existing.map { .joined($0.id) } ?? .failed(error)
         // A node that never joined shouldn't sit on a refused or unused key; the next
         // start registers with the next invite's key.
@@ -673,6 +673,25 @@ final class GuestManager: ObservableObject {
         }
         await nodes.removeGuest(membershipID)
         await collectOrphans()
+    }
+
+    /// After a build before 1.1 ran: it can't read a starter app (`WebApp.isStarter`), so it
+    /// saw only the claim, which it may have finished or dropped, and its save of the
+    /// memberships dropped the claim's `dataStoreID`. A starter whose claim is gone goes, and
+    /// a claim that lost its starter gets it back.
+    private func settleStarters() async {
+        guard let registry, registry.readInFull, store.readInFull else { return }
+        for app in registry.apps where app.isStarter {
+            guard let id = app.membershipID, let claim = GuestCleanup.claim(of: app, in: store.memberships) else {
+                await registry.remove(app.id)
+                continue
+            }
+            guard claim.dataStoreID == nil else { continue }
+            store.update(id) { membership in
+                guard let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == claim.invite.invite }) else { return }
+                membership.pendingClaims[index].dataStoreID = app.dataStoreID
+            }
+        }
     }
 
     /// Memberships left with no app and no invite waiting log out and delete their state.

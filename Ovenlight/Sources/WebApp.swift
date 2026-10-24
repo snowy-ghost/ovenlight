@@ -25,6 +25,11 @@ struct WebApp: Codable, Identifiable, Hashable {
     /// Arrived on its own (shared with this iPhone, or discovered) and not opened yet: its
     /// tile shows the blue dot the Home Screen gives newly installed apps.
     var isNew: Bool
+    /// Added from an invite's starter copy while its claim waits (`GuestManager.openStarter`).
+    /// It's saved with its address under `starterURL`, so a build before 1.1, which needs
+    /// `startURL`, keeps the entry unread and sees only the claim: it would take an app
+    /// already listed for the host as claimed, and drop the claim.
+    var isStarter = false
 
     init(name: String, startURL: URL, themeColorHex: String? = nil, discovered: Bool = false) {
         self.id = UUID()
@@ -55,7 +60,8 @@ extension WebApp {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
-        startURL = try c.decode(URL.self, forKey: .startURL)
+        isStarter = !c.contains(.startURL)
+        startURL = try c.decode(URL.self, forKey: isStarter ? .starterURL : .startURL)
         dataStoreID = try c.decode(UUID.self, forKey: .dataStoreID)
         // A shared app without its membership would count as the owner's own.
         membershipID = try c.decodeIfPresent(String.self, forKey: .membershipID)
@@ -67,6 +73,27 @@ extension WebApp {
         slug = try? c.decodeIfPresent(String.self, forKey: .slug)
         sharedBy = try? c.decodeIfPresent(String.self, forKey: .sharedBy)
         isNew = (try? c.decodeIfPresent(Bool.self, forKey: .isNew)) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(startURL, forKey: isStarter ? .starterURL : .startURL)
+        try c.encodeIfPresent(themeColorHex, forKey: .themeColorHex)
+        try c.encodeIfPresent(iconFile, forKey: .iconFile)
+        try c.encode(dataStoreID, forKey: .dataStoreID)
+        try c.encode(discovered, forKey: .discovered)
+        try c.encodeIfPresent(manifestName, forKey: .manifestName)
+        try c.encodeIfPresent(slug, forKey: .slug)
+        try c.encodeIfPresent(membershipID, forKey: .membershipID)
+        try c.encodeIfPresent(sharedBy, forKey: .sharedBy)
+        try c.encode(isNew, forKey: .isNew)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, startURL, starterURL, themeColorHex, iconFile, dataStoreID, discovered, manifestName, slug, membershipID,
+             sharedBy, isNew
     }
 }
 

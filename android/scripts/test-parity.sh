@@ -42,6 +42,9 @@ testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. T
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
 testAClaimGivesTheStarterAppItsNames           # iPhone only: starter copies are Pilot Light's mailbox
+testAStarterAppIsSavedWhere10SkipsIt           # iPhone only, as above
+testAClaimEndsTheStarter                       # iPhone only, as above
+testAStarterWaitsOnItsHostsClaim               # iPhone only, as above
 testOnlyAStateWithNoLoginRegistersWithTheKey   # iPhone only, as above: whether a starter may open
 EOF
 }

@@ -293,6 +293,43 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(claimed.dataStoreID, store)
         XCTAssertEqual([claimed.name, claimed.slug, claimed.sharedBy], ["Echo Board", "echo-board", "Riley Q"])
     }
+    /// A starter app is saved without `startURL`, which 1.0's WebApp decoder requires
+    /// (origin/master's `WebApp.init(from:)`), so 1.0 keeps the entry unread and sees only
+    /// the claim. Every other app is saved as 1.0 reads it, with no key 1.0 doesn't know.
+    func testAStarterAppIsSavedWhere10SkipsIt() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let starter = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                         membershipID: "m1", sharedBy: "Riley", dataStoreID: UUID(), starter: true)
+        registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley")
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("apps.json"))) as? [[String: Any]])
+        XCTAssertNil(saved[0]["startURL"])
+        XCTAssertEqual(saved[0]["starterURL"] as? String, "https://echo-board.taildef456.ts.net/")
+        let known: Set = ["id", "name", "startURL", "themeColorHex", "iconFile", "dataStoreID", "discovered", "manifestName", "slug",
+                          "membershipID", "sharedBy", "isNew"]
+        XCTAssertTrue(Set(saved[1].keys).isSubset(of: known), "\(saved[1].keys)")
+        XCTAssertNotNil(saved[1]["startURL"])
+
+        let reloaded = AppRegistry(directory: dir, session: { _ in nil })
+        XCTAssertEqual(reloaded.apps.map(\.isStarter), [true, false])
+        XCTAssertEqual(reloaded.apps.first, starter)
+        XCTAssertTrue(reloaded.readInFull)
+    }
+
+    /// The claim landing makes the starter app an app like any other, saved as 1.0 reads it.
+    func testAClaimEndsTheStarter() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let store = UUID()
+        registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1",
+                           sharedBy: "Riley", dataStoreID: store, starter: true)
+        let claimed = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                         membershipID: "m1", sharedBy: "Riley", dataStoreID: store)
+        XCTAssertFalse(claimed.isStarter)
+        XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.map(\.isStarter), [false])
+    }
 }
 
 final class GuestCleanupTests: XCTestCase {
@@ -314,6 +351,15 @@ final class GuestCleanupTests: XCTestCase {
         var app = WebApp(name: host, startURL: URL(string: "https://\(host)/")!)
         app.membershipID = membershipID
         return app
+    }
+
+    func testAStarterWaitsOnItsHostsClaim() {
+        var starter = app(notes, in: "a")
+        starter.isStarter = true
+        XCTAssertEqual(GuestCleanup.claim(of: starter, in: [membership("b", claiming: [notes]), membership("a", claiming: [echo, notes])])?.invite.invite,
+                       "i1", "its own membership's claim for its host")
+        XCTAssertNil(GuestCleanup.claim(of: starter, in: [membership("a", claiming: [echo]), membership("b", claiming: [notes])]),
+                     "a build before 1.1 finished or dropped it")
     }
 
     func testOrphansHaveNoAppsAndNoInviteWaiting() {
