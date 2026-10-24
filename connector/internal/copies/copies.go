@@ -104,6 +104,7 @@ type member struct {
 	pending  []string           // bodies the build under way wrote or found, which no copy names yet
 	failed   error              // the last build's error, while it is recent (failedAt)
 	failedAt time.Time
+	stale    bool // the app was written to since the build under way or the last one began
 }
 
 // Store holds one app's copies under dir: members/<SHA-256 of the user ID>.json, and the
@@ -351,17 +352,17 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 			// Deleted, maybe while this waited: never made again from here.
 			s.mu.Unlock()
 			return nil, errDeleted
-		case m.Manifest != nil && now.Sub(m.Manifest.Made) < Fresh:
+		case m.Manifest != nil && !m.stale && now.Sub(m.Manifest.Made) < Fresh:
 			man := m.Manifest
 			s.mu.Unlock()
 			return man, nil
-		case m.building == nil && m.failed != nil && now.Sub(m.failedAt) < Fresh:
+		case m.building == nil && m.failed != nil && !m.stale && now.Sub(m.failedAt) < Fresh:
 			err := m.failed
 			s.mu.Unlock()
 			return nil, err
 		case m.building == nil:
 			run, stop := context.WithTimeout(context.Background(), buildTimeout)
-			m.building, m.stop, m.failed = make(chan struct{}), stop, nil
+			m.building, m.stop, m.failed, m.stale = make(chan struct{}), stop, nil, false
 			go s.build(run, m, m.Manifest, m.RefusedSince, wanted(m.Requests, now), host, who, fetch)
 		}
 		wait := m.building
@@ -372,6 +373,16 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 			return nil, ctx.Err()
 		}
 		s.mu.Lock()
+	}
+}
+
+// Wrote marks every member's copy stale after a write through the app, so the next Build
+// makes a new one rather than hand out one made before the write.
+func (s *Store) Wrote() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.members {
+		m.stale = true
 	}
 }
 

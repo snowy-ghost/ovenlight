@@ -29,6 +29,8 @@ type copyApp struct {
 	rootMoved atomic.Bool   // / redirects to /home, which greets
 	down      atomic.Bool   // every path answers 503
 	refuses   string        // the user whose start page is 403
+	fails     string        // the user every path answers 500
+	hang      chan struct{} // while set, every path waits for it to close
 }
 
 func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -38,8 +40,18 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.live = append(a.live, r.Header.Clone())
 	}
-	refuses := a.refuses
+	refuses, fails, hang := a.refuses, a.fails, a.hang
 	a.mu.Unlock()
+	if hang != nil {
+		select {
+		case <-hang:
+		case <-r.Context().Done():
+		}
+	}
+	if fails != "" && r.Header.Get("Ovenlight-User") == fails {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
 	if a.down.Load() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return

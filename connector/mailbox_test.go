@@ -356,7 +356,7 @@ func TestMailboxRevocations(t *testing.T) {
 }
 
 // A round builds no copy it couldn't send, none of a person sent one within the pace,
-// and sends none made before a write without another round to follow.
+// and sends none made before the last write.
 func TestMailboxPaceAndLateWrites(t *testing.T) {
 	d, relay, clock, a := mailboxDaemon(t)
 	n := d.nodes["coach"]
@@ -387,20 +387,15 @@ func TestMailboxPaceAndLateWrites(t *testing.T) {
 		t.Fatal("the round after the pace didn't send the change")
 	}
 
-	// A write lands after a round built the copy, and the round it pokes gets that copy
-	// back from Build: another round follows once Build makes a new one.
+	// A write through the app lands just after a round built the copy: the next round
+	// doesn't get that copy back from Build, but one with the write.
 	clock.add(mailboxPace + time.Minute)
 	d.mailboxRound()
 	clock.add(20 * time.Second)
-	d.pilot.pokeMailboxSoon("coach")
-	wrote := clock.now()
 	d.cfg.OwnerLabel = "Al"
+	whoIsAs(n, ownerID)
+	n.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "https://coach.tail1.ts.net/api/recipes", nil))
 	clock.add(20 * time.Second)
-	d.mailboxRound()
-	if due := d.pilot.box.nextRound(); due.After(wrote.Add(copies.Fresh)) {
-		t.Fatalf("the next round is due %v, %v after the write", due, due.Sub(wrote))
-	}
-	clock.add(copies.Fresh)
 	d.mailboxRound()
 	if got := bodyOf(t, relay, openSlot(t, relay, phone).Entries[0]); got != "<h1>Hello, Al</h1>" {
 		t.Fatalf("after the write: %q", got)
@@ -461,8 +456,9 @@ func TestMailboxWakesTwiceAnHour(t *testing.T) {
 	}
 }
 
-// Once an app answers one build no copy, the round asks it for no other.
-func TestMailboxAppDown(t *testing.T) {
+// A person the app answers only with errors keeps their last copy, and holds back no
+// one else's, starters included.
+func TestMailboxOnePersonFails(t *testing.T) {
 	d, relay, clock, a := mailboxDaemon(t)
 	n := d.nodes["coach"]
 	app := n.App()
@@ -476,28 +472,62 @@ func TestMailboxAppDown(t *testing.T) {
 	getAs(n, ownerID, "/")
 	getAs(n, samDev, "/")
 	d.mailboxRound()
-	a.down.Store(true)
 	a.mu.Lock()
-	a.copied = nil
+	a.fails = "Sam"
 	a.mu.Unlock()
+	if _, err := d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false); err != nil {
+		t.Fatal(err)
+	}
+	d.cfg.OwnerLabel = "Alexandra"
 	clock.add(mailboxPace)
 	d.mailboxRound()
+	if got := bodyOf(t, relay, openSlot(t, relay, phone).Entries[0]); got != "<h1>Hello, Alexandra</h1>" || len(relay.objects(push.BoxStarter)) != 1 {
+		t.Fatalf("the owner's copy %q, starters %d", got, len(relay.objects(push.BoxStarter)))
+	}
+	if openSlot(t, relay, tablet).Kind != mailbox.KindCopy {
+		t.Error("Sam's last copy went")
+	}
+}
+
+// A round whose builds run out of time leaves the unbuilt copies as they were sent, and
+// still sends the rest, revocations first.
+func TestMailboxPlanTimeout(t *testing.T) {
+	d, relay, clock, a := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	app := n.App()
+	app.KeepWarm = keepWarmEveryone
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	sam := claimSam(t, d)
+	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
+	register(n, ownerID, phone.body(true))
+	register(n, samDev, tablet.body(true))
+	getAs(n, ownerID, "/")
+	getAs(n, samDev, "/")
+	d.mailboxRound()
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
 	a.mu.Lock()
-	users := map[string]bool{}
-	for _, h := range a.copied {
-		users[h.Get("Ovenlight-User-Id")] = true
-	}
+	a.hang = hang
 	a.mu.Unlock()
-	if len(users) != 1 {
-		t.Errorf("builds asked of the app while it was down: %v", users)
+	was := planTimeout
+	planTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { planTimeout = was })
+	if _, err := d.revoke(strings.TrimPrefix(sam, "guest:"), "", true); err != nil {
+		t.Fatal(err)
 	}
-	if relay.object(slotOf(t, phone)) == nil || relay.object(slotOf(t, tablet)) == nil {
-		t.Error("a copy went while its app was down")
+	clock.add(mailboxPace)
+	d.mailboxRound()
+	if got := openSlot(t, relay, tablet); got.Kind != mailbox.KindRemoved {
+		t.Fatalf("Sam's revocation: %+v", got)
+	}
+	if openSlot(t, relay, phone).Kind != mailbox.KindCopy {
+		t.Error("the owner's last copy went")
 	}
 }
 
 // A write whose round finds the app not answering, or its node not up, brings another
-// round in mailboxRetry, until a copy takes the write in.
+// round in mailboxRetry, for an hour after the write.
 func TestMailboxRetriesAWrite(t *testing.T) {
 	d, relay, clock, a := mailboxDaemon(t)
 	n := d.nodes["coach"]
@@ -522,6 +552,13 @@ func TestMailboxRetriesAWrite(t *testing.T) {
 	}
 	if due := d.pilot.box.nextRound(); !due.Equal(clock.now().Add(mailboxBackstop)) {
 		t.Errorf("once the write went: due %v", due.Sub(clock.now()))
+	}
+	// An hour on, a failed build is left to the backstop.
+	a.down.Store(true)
+	clock.add(time.Hour)
+	d.mailboxRound()
+	if due := d.pilot.box.nextRound(); !due.Equal(clock.now().Add(mailboxBackstop)) {
+		t.Errorf("an hour after the write: due %v", due.Sub(clock.now()))
 	}
 }
 

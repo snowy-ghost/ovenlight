@@ -51,6 +51,11 @@ const (
 	roundTimeout = 10 * time.Minute
 )
 
+// planTimeout is how long a round builds copies, half of roundTimeout: what a hung app
+// leaves unbuilt stays as it was sent, and the index and uploads, revocations first, have
+// the rest.
+var planTimeout = roundTimeout / 2
+
 // mailboxState is the loop's.
 type mailboxState struct {
 	ledger *mailbox.Ledger
@@ -201,8 +206,6 @@ type boxRound struct {
 	// sweepPush is yet to revoke.
 	kept     map[string]bool
 	tooLarge map[string]bool
-	down     map[string]bool // apps that answered no build this round
-	behind   map[string]bool // apps with a member this round built no copy for since its last write
 }
 
 func (d *daemon) mailboxRound() {
@@ -234,8 +237,10 @@ func (d *daemon) mailboxRound() {
 		log.Printf("Pilot Light: the mailbox's ledger: %v", err)
 		return
 	}
-	r := &boxRound{d: d, now: now, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}, down: map[string]bool{}, behind: map[string]bool{}}
-	decided := r.plan(ctx)
+	r := &boxRound{d: d, now: now, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
+	planning, stop := context.WithTimeout(ctx, planTimeout)
+	decided := r.plan(planning)
+	stop()
 	if ctx.Err() != nil {
 		return
 	}
@@ -293,8 +298,7 @@ func (r *boxRound) plan(ctx context.Context) (decided map[string]bool) {
 	for _, n := range d.snapshot() {
 		app, host := n.App(), n.DNSName()
 		if host == "" {
-			r.behind[app.Slug] = true
-			r.afterWrite(app.Slug)
+			r.retry(app.Slug)
 			continue
 		}
 		decided[app.Slug] = true
@@ -356,7 +360,6 @@ func (r *boxRound) plan(ctx context.Context) (decided map[string]bool) {
 		for _, t := range objs {
 			r.add(t)
 		}
-		r.afterWrite(app.Slug)
 	}
 	// Revocations go until they're kept no longer, whatever became of their app.
 	for key, slot := range r.rec.Slots {
@@ -377,46 +380,23 @@ func (r *boxRound) plan(ctx context.Context) (decided map[string]bool) {
 	return decided
 }
 
-// build is a member's copy. Once one build of an app gets no answer, the app's others
-// this round fail at once, so a hung app can't hold the round to every build's timeout.
-// A copy made before the app's last write, which Build hands out for copies.Fresh, brings
-// a round forward to when the next build takes that write in.
+// build is a member's copy.
 func (r *boxRound) build(ctx context.Context, n *appNode, userID, host string, c caller) (*copies.Manifest, error) {
-	slug := n.App().Slug
-	if r.down[slug] {
-		r.behind[slug] = true
-		return nil, copies.ErrUnavailable
-	}
 	man, err := n.copies.Build(ctx, userID, host, n.whoami(c), n.replayAs(c))
-	if errors.Is(err, copies.ErrUnavailable) {
-		r.down[slug] = true
-	}
-	box := r.d.pilot.box
-	box.mu.Lock()
-	wrote := box.wrote[slug]
-	box.mu.Unlock()
-	switch {
-	case err == nil && man.Made.Before(wrote):
-		box.dueBy(wrote.Add(copies.Fresh))
-		r.behind[slug] = true
-	case err != nil && !errors.Is(err, copies.ErrNoCopy):
-		r.behind[slug] = true
+	if err != nil && !errors.Is(err, copies.ErrNoCopy) {
+		r.retry(n.App().Slug)
 	}
 	return man, err
 }
 
-// afterWrite follows the app's last write once the round has planned the app: while some
-// member's copy doesn't take it in yet, the app's node isn't up or a build failed, a
-// round comes again in mailboxRetry. Once every copy does, the write is forgotten.
-func (r *boxRound) afterWrite(slug string) {
+// retry brings a round in mailboxRetry when this one couldn't build the app's copies
+// within the hour after a write through it, so the write needn't wait for the backstop.
+func (r *boxRound) retry(slug string) {
 	box := r.d.pilot.box
 	box.mu.Lock()
-	wrote, ok := box.wrote[slug]
-	if ok && !r.behind[slug] && !wrote.After(r.now) {
-		delete(box.wrote, slug)
-	}
+	wrote := box.wrote[slug]
 	box.mu.Unlock()
-	if ok && r.behind[slug] {
+	if r.now.Sub(wrote) < time.Hour {
 		box.dueBy(r.now.Add(mailboxRetry))
 	}
 }
@@ -439,7 +419,6 @@ func (r *boxRound) paced(keys ...string) bool {
 	}
 	for _, key := range keys {
 		r.kept[key] = true
-		r.behind[r.rec.Slots[key].App] = true
 		r.d.pilot.box.dueBy(r.rec.Slots[key].Sent.Add(mailboxPace))
 	}
 	return true
