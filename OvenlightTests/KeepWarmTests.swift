@@ -869,6 +869,46 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertEqual(browser.webView.backForwardList.backList.count, history, "and adds nothing to history")
     }
 
+    /// A copy's page that moved to a document it made itself, at a blob address, goes before
+    /// the app's address does too. Left in place, the document's tries reach the computer
+    /// once the address goes back under it. The empty page takes its place at the blob
+    /// address, from Ovenlight and not the blob, and nothing comes after.
+    func testABlobPageGoesBeforeItsAddress() async throws {
+        let refusals = OSAllocatedUnfairLock(initialState: 0)
+        let server = try await showCopy(refused: { refusals.withLock { $0 += 1 } })
+        node.accepts = true
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        func openRetryingBlob() async throws {
+            let error = await browser.load("https://\(appHost)/")
+            XCTAssertNil(error)
+            let before = refusals.withLock { $0 }
+            _ = try await browser.run("""
+                const page = '<script>setInterval(() => fetch(location.origin + "/api/recipes", { method: "POST", body: "{}" }).catch(() => {}), 50)</script>';
+                location.href = URL.createObjectURL(new Blob([page], { type: 'text/html' }));
+                return ''
+                """)
+            for _ in 0..<60 where refusals.withLock({ $0 }) == before { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertGreaterThan(refusals.withLock { $0 }, before, "the document tries its save again and again")
+            XCTAssertEqual(browser.webView.backForwardList.currentItem?.url.scheme, "blob")
+        }
+
+        try await openRetryingBlob()
+        front.route(appHost, to: nil)
+        for _ in 0..<40 where node.connects.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(node.connects.isEmpty, "the document left in place reaches the computer")
+
+        front.route(appHost, to: server)
+        try await openRetryingBlob()
+        let reached = node.connects.count
+        let cleared = await browser.clear()
+        XCTAssertNil(cleared)
+        front.route(appHost, to: nil)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(node.connects.count, reached, "nothing reached the computer: \(node.connects)")
+        XCTAssertEqual(browser.webView.url?.scheme, "blob", "the empty page keeps the address")
+    }
+
     /// What the copy's page sends as it goes, on `pagehide`, outlives it: a beacon and a
     /// keepalive fetch reach the copy as the empty page replaces it, and once the address
     /// goes back they could reach the computer. With the leaving rules on they go nowhere.
