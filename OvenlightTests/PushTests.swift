@@ -245,7 +245,7 @@ final class PilotLightProductsTests: XCTestCase {
         XCTAssertEqual(byID[PilotLightStore.productIDs[1]]?["displayPrice"] as? String, "39.99")
         XCTAssertEqual(byID[PilotLightStore.productIDs[1]]?["recurringSubscriptionPeriod"] as? String, "P1Y")
         for subscription in subscriptions {
-            XCTAssertEqual(subscription["familyShareable"] as? Bool, true)
+            XCTAssertEqual(subscription["familyShareable"] as? Bool, false, "off at launch, as the rollout plans")
             let trial = try XCTUnwrap(subscription["introductoryOffer"] as? [String: Any])
             XCTAssertEqual(trial["paymentMode"] as? String, "free")
             XCTAssertEqual(trial["subscriptionPeriod"] as? String, "P1M")
