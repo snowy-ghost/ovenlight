@@ -328,9 +328,9 @@ Showing a copy at the app's own address takes three things on the iPhone:
   app's address. It serves only connections the front proxy opened and announced, and
   only that app's host.
 - **A certificate made on the iPhone.** The copy server presents a certificate for the
-  app's host, made when the copy opens and signed by a key kept in the iPhone's Keychain
-  for this device only, so no backup can bring it to another iPhone. The certificate
-  itself doesn't stay in the Keychain. Ovenlight's trust check accepts it only for the
+  app's host, made when the copy opens with a key of its own. Both stay only in
+  Ovenlight's memory: neither is kept in the Keychain, whose items outlive the app.
+  Ovenlight's trust check accepts it only for the
   app's own host on port 443, only while that view shows the copy, and only those exact
   bytes. Any other certificate gets WebKit's usual check. WebKit remembers a certificate
   it accepted for the rest of its session, so the route is what keeps it away from the
