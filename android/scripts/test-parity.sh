@@ -32,6 +32,8 @@ testATakenBackDownloadHoldsItsPlaceForHalfAMinute  # iOS only: WebKit leaks a pr
 testPlainHTTPToATailnetNameIsRefused            # iPhone only: the App Transport Security exception for ts.net that Keep Warm needs; Android has no copies yet
 testACopyStandsInFromAnyStateAndGoesLiveWhenTheComputerAnswers  # iPhone only: Keep Warm copies, which Android doesn't keep yet
 testSignInAndApprovalShowOverACopy             # iPhone only, as above
+testAClaimGivesTheStarterAppItsNames           # iPhone only: starter copies are Pilot Light's mailbox
+testOnlyAStateWithNoLoginRegistersWithTheKey   # iPhone only, as above: whether a starter may open
 EOF
 }
 
