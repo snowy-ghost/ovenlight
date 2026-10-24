@@ -386,6 +386,8 @@ final class CopyCertificateTests: XCTestCase {
         XCTAssertFalse(try trust(der, host: "notes.tailabc123.ts.net"))
     }
 
+    /// Each identity serves the certificate it comes with, made with a key of its own, and
+    /// nothing of either stays in the Keychain: an item there outlives Ovenlight.
     func testTheKeychainServesIt() throws {
         let first = try CopyCertificate.identity(for: appHost)
         let second = try CopyCertificate.identity(for: appHost)
@@ -396,7 +398,18 @@ final class CopyCertificateTests: XCTestCase {
         func publicKey(_ der: Data) -> Data? {
             SecCertificateCreateWithData(nil, der as CFData).flatMap(SecCertificateCopyKey).flatMap { SecKeyCopyExternalRepresentation($0, nil) as Data? }
         }
-        XCTAssertEqual(publicKey(first.certificate), publicKey(second.certificate), "from the one key")
+        XCTAssertNotEqual(publicKey(first.certificate), publicKey(second.certificate), "with a new key")
+        func items(_ kind: CFString) -> [AnyObject] {
+            var found: CFTypeRef?
+            let query = [kSecClass: kind, kSecMatchLimit: kSecMatchLimitAll, kSecReturnRef: true] as CFDictionary
+            return SecItemCopyMatching(query, &found) == errSecSuccess ? found as? [AnyObject] ?? [] : []
+        }
+        let keys = items(kSecClassKey).compactMap { SecKeyCopyPublicKey($0 as! SecKey).flatMap { SecKeyCopyExternalRepresentation($0, nil) as Data? } }
+        let certificates = items(kSecClassCertificate).map { SecCertificateCopyData($0 as! SecCertificate) as Data }
+        for made in [first, second] {
+            XCTAssertFalse(certificates.contains(made.certificate), "a certificate left in the Keychain")
+            XCTAssertFalse(keys.contains(try XCTUnwrap(publicKey(made.certificate))), "a key left in the Keychain")
+        }
     }
 
     /// Made for one host at the same moment, as two opens can, each identity comes with the
@@ -412,18 +425,6 @@ final class CopyCertificateTests: XCTestCase {
             SecIdentityCopyCertificate(identity, &held)
             XCTAssertEqual(held.map { SecCertificateCopyData($0) as Data }, certificate)
         }
-    }
-
-    /// An app gone, its certificate goes, since a Keychain item outlives the app.
-    func testTheCertificatesOfAppsGoneAreSwept() throws {
-        _ = try CopyCertificate.identity(for: appHost)
-        _ = try CopyCertificate.identity(for: "notes.tailabc123.ts.net")
-        func kept(_ host: String) -> Bool {
-            SecItemCopyMatching([kSecClass: kSecClassCertificate, kSecAttrLabel: "\(CopyCertificate.issuer) \(host)"] as CFDictionary, nil) == errSecSuccess
-        }
-        CopyCertificate.sweep(keeping: [appHost])
-        XCTAssertTrue(kept(appHost))
-        XCTAssertFalse(kept("notes.tailabc123.ts.net"))
     }
 
     /// While a copy shows, only the app's own address loads.
