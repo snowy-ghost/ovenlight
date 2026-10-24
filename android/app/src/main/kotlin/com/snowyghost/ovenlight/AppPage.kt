@@ -300,13 +300,16 @@ class AppPage(
     }
 
     /**
-     * The page came on screen, from the launcher or back from another app: one that shows its
-     * copy looks for its computer, and a live one brings a new copy when it's due, and checks
-     * that its computer is still there.
+     * The page came on screen, from the launcher or the lock, or, with [cameToFront], back from
+     * another app: one that shows its copy looks for its computer, and a live one brings a new
+     * copy when it's due, and checks that its computer is still there. A copy that doesn't look
+     * by itself looks only as the app opens and at Try Again, as the error screen it stands in
+     * for did: back from another app, one whose pages won't load with the app up would only
+     * fail again.
      */
-    internal fun appeared() {
+    internal fun appeared(cameToFront: Boolean = false) {
         if (copyMade.value != null) {
-            watchForLive()
+            if (copyLooksForLive || !cameToFront) watchForLive()
         } else if (loaded.value) {
             keepWarm?.refreshIfDue()
             checkStillLive()
@@ -426,13 +429,18 @@ class AppPage(
     /**
      * Probes the app behind its Can't Reach screen or its copy until it answers, Try Again starts
      * over, [until] passes, or the app closes to the launcher, after which opening it again tries
-     * again. A copy goes live within seconds of the computer answering.
+     * again. A copy goes live within seconds of the computer answering, and one that doesn't look
+     * by itself once the app on it answers too.
      */
     private suspend fun retryQuietly(until: TimeMark? = null) {
         val node = node ?: return
         while ((mutableGate.value == AppLoadGate.Unreachable || mutableGate.value == AppLoadGate.Copy) && routeIsCurrent()) {
             if (node.state.value == NodeState.Ready && nodeMayCarry) {
-                when (node.canReach(app)) {
+                var reach = node.canReach(app)
+                // The connector answers that probe itself, so a copy shown because the app on the
+                // computer is down stays while it's still down.
+                if (reach == Reach.Reached && copyMade.value != null && !copyLooksForLive && !node.appAnswers(app)) reach = Reach.Unreachable
+                when (reach) {
                     Reach.Reached -> {
                         if (mutableGate.value != AppLoadGate.Unreachable && mutableGate.value != AppLoadGate.Copy) return
                         if (copyMade.value == null) {
@@ -668,7 +676,9 @@ class AppPage(
             Core.clearRoute(routeKey)
             OvenlightLog.i("${app.host}: showing its copy")
             mutableCopyMade.value = made
-            returnTo = returnTo ?: view.url?.takeIf { it != "about:blank" }
+            // Only a page at the app's own address: one elsewhere, such as a blob: document the
+            // live page made, is gone once the copy replaces it, so the live app starts over.
+            returnTo = returnTo ?: view.url?.takeIf { url -> KeepWarm.address(url)?.let { keepWarm.server?.serves(it) } == true }
             copyLanding = null
             failedLoads = 0
             appDownLoads = 0
@@ -784,12 +794,14 @@ class AppPage(
      * there is one: the page could only fail to change anything. The page stays on screen
      * meanwhile, so this gives up more slowly than the load gate: the node gets 30 seconds to
      * connect, or the phone to come online, and the computer 10 seconds of probes, from a second
-     * in. A page the person is typing in stays.
+     * in. A page the person has touched since it came back stays, and so does one they're typing
+     * in, until the next return checks again.
      */
     private fun checkStillLive() {
         val node = node ?: return
         if (keepWarm?.hasCopy != true || mutableGate.value != AppLoadGate.Ready || copyMade.value != null) return
         liveCheck?.cancel()
+        val back = SystemClock.uptimeMillis()
         liveCheck = scope.launch {
             val start = TimeSource.Monotonic.markNow()
             var probingSince: TimeMark? = null
@@ -809,7 +821,8 @@ class AppPage(
                     if (start.elapsedNow() >= AppLoadGate.nodeTimeout) break
                 }
             }
-            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || isTyping()) return@launch
+            val touched = view.lastTouch?.let { it >= back } == true
+            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || touched || isTyping()) return@launch
             if (showCopy()) watchForLive()
         }
     }

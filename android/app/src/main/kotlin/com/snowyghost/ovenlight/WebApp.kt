@@ -371,6 +371,8 @@ object AppAddress {
     /**
      * What's typed, as an https address. A host with no dot takes [suffix], the owner's tailnet,
      * when it's known, as the removal dialog's "Add it again" suggests: notes is notes.<tailnet>.
+     * Written as WebView reports it (the host in lowercase, `/` for no path, and no :443), so
+     * the start page compares equal to the page WebView says it loaded.
      */
     fun url(from: String, suffix: String? = null): URI? {
         var text = from.trimmingWhitespaceAndNewlines()
@@ -382,7 +384,7 @@ object AppAddress {
             url = runCatching { URI(url.scheme, url.userInfo, "$host.$tailnet", url.port, url.path, url.query, url.fragment) }.getOrNull() ?: return null
         }
         if (url.scheme?.lowercase() != "https" || url.host?.contains('.') != true) return null
-        return url
+        return runCatching { url.toString().toHttpUrlOrNull()?.toUri() }.getOrNull()
     }
 
     /**

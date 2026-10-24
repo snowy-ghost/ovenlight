@@ -244,6 +244,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     /** Held by a seal the key refused while it tries again, and makes a new key (see [sealed]), and by [warm] as it replaces an old key. Taken before any store's lock. */
     private val rekeying = Any()
 
+    /** [warm] has looked for an old key this launch, and replaced any, under [rekeying]. */
+    private var oldKeyChecked = false
+
     private fun know(storeID: UUID, known: Known) {
         if (stamps.put(storeID, known) != known) mutableStamped.update { it + 1 }
     }
@@ -331,14 +334,18 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * 15 it opens only while the phone is unlocked, and below that from the first unlock after a
      * restart) counts as none until the next commit, or until [copy] opens it. After an update
      * that left an old key, every copy goes, as none opens again, and a new key takes its place,
-     * as for a broken key ([sealed]).
+     * as for a broken key ([sealed]). Only an OS update leaves one, and it restarts Ovenlight, so
+     * that's looked for once per launch: each look asks Keystore.
      */
     fun warm(now: Instant = Instant.now()) {
         synchronized(rekeying) {
-            runCatching {
-                if (seal.hasOldKey) {
-                    removeAll()
-                    seal.newKey()
+            if (!oldKeyChecked) {
+                runCatching {
+                    if (seal.hasOldKey) {
+                        removeAll()
+                        seal.newKey()
+                    }
+                    oldKeyChecked = true
                 }
             }
         }

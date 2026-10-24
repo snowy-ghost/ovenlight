@@ -377,9 +377,11 @@ class KeepWarmTests {
         assertTrue("for a key that works only unlocked", keystore.specs.last().isUnlockedDeviceRequired)
         assertEquals("and the old key goes", setOf(keystore.specs.last().keystoreAlias), keystore.byAlias.keys)
         val made = keystore.specs.size
+        val looks = keystore.aliasLooks
         updated.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID())
         updated.warm()
-        assertEquals("the next seal and launch keep it", made, keystore.specs.size)
+        assertEquals("the next seal and return to the front keep it", made, keystore.specs.size)
+        assertEquals("and the return asks Keystore for no old key: only an update leaves one, and it starts Ovenlight anew", looks, keystore.aliasLooks)
     }
 
     /** Makes the phone's key with [keystore] in Android Keystore's place, and returns the keyguard, locked. */
@@ -401,6 +403,9 @@ class KeepWarmTests {
     private class StandInKeystore : Provider("AndroidKeyStore", 1.0, "keeps keys by alias, and the spec each is made with"), AutoCloseable {
         val byAlias = mutableMapOf<String, SecretKey>()
         val specs = mutableListOf<KeyGenParameterSpec>()
+
+        /** How many times a key was looked for by its alias. */
+        var aliasLooks = 0
 
         init {
             putService(object : Service(this, "KeyGenerator", "AES", "", null, null) {
@@ -427,7 +432,7 @@ class KeepWarmTests {
                         byAlias.remove(alias)
                     }
 
-                    override fun engineContainsAlias(alias: String) = alias in byAlias
+                    override fun engineContainsAlias(alias: String) = (alias in byAlias).also { aliasLooks++ }
 
                     override fun engineIsKeyEntry(alias: String) = alias in byAlias
 
@@ -769,23 +774,18 @@ class KeepWarmTests {
 
     private val sessionApp get() = WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)
 
-    /**
-     * Two opens at once, as Reload while the load gate's own open runs: one opens the copy, the
-     * other waits for it, and from the first no new copy is fetched under it.
-     */
+    /** From the moment the copy starts to open, no new copy is fetched under it. */
     @Test
-    fun testOpensAtOnceShareOneAndNoFetchStartsUnderThem() = runTest {
+    fun testNoFetchStartsUnderAnOpen() = runTest {
         val app = sessionApp
         saveCopy(recipeBox, shared, app.dataStoreID)
         val session = KeepWarmSession(app, { null }, this)
-        val first = async { session.open() }
+        val opening = async { session.open() }
         testScheduler.runCurrent()
         // An hour on, when a new copy is due.
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
         assertNull("a fetch started under the copy opening", KeepWarmSession.fetches[app.dataStoreID])
-        val second = session.open()
-        assertNotNull(first.await())
-        assertNull(second)
+        assertNotNull(opening.await())
         assertTrue(session.isOpen)
         session.close()
     }

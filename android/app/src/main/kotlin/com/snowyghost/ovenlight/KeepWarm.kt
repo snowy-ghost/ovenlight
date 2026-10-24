@@ -139,14 +139,10 @@ class KeepWarmSession(
     /**
      * Opens the copy at the app's address, and returns when the copy was made, or null when
      * there's none to show: no copy, or one without the app's start page. [refused] runs for
-     * each change the copy turns down, off the main thread. A call while another opens the
-     * copy waits for it and returns null.
+     * each change the copy turns down, off the main thread. One open at a time: the page's
+     * own open runs once for every call meanwhile (AppPage.showCopy).
      */
     suspend fun open(refused: () -> Unit = {}): Instant? {
-        opening?.let {
-            it.await()
-            return null
-        }
         if (server != null) return null
         // From here no new copy may replace the copy's files under the page, and a fetch under
         // way ends first.

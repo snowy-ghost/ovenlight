@@ -73,7 +73,7 @@ class WebViewPool(
 
     /** Ovenlight came back to the front: the page on screen looks for its computer, or checks it's still there. */
     fun cameToFront() {
-        onScreen?.let { pages[it]?.appeared() }
+        onScreen?.let { pages[it]?.appeared(cameToFront = true) }
     }
 
     /** Whether the app has a live page; tests ask. */

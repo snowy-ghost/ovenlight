@@ -9,6 +9,8 @@ class AppAddressTests {
     fun testAddsHTTPSToABareHostAndKeepsPortAndPath() {
         assertEquals("https://alex-mac.tailabc123.ts.net:8443/app", AppAddress.url(from = "  alex-mac.tailabc123.ts.net:8443/app ")?.toString())
         assertEquals("example.com", AppAddress.url(from = "HTTPS://example.com")?.host)
+        // As WebView reports the page, so the start page compares equal to it.
+        assertEquals("https://example.com/?q=Soup#Top", AppAddress.url(from = "HTTPS://Example.COM:443?q=Soup#Top")?.toString())
     }
 
     @Test
@@ -22,8 +24,8 @@ class AppAddressTests {
     @Test
     fun testAddsOnlyAddressesOnTheOwnersOwnTailnet() {
         val own = "tailabc123.ts.net"
-        assertEquals("https://coach.tailabc123.ts.net", AppAddress.ownURL(from = "coach.tailabc123.ts.net", ownerSuffix = own)?.toString())
-        assertEquals(8443, AppAddress.ownURL(from = "https://Coach.TailABC123.ts.net:8443/app", ownerSuffix = own)?.port)
+        assertEquals("https://coach.tailabc123.ts.net/", AppAddress.ownURL(from = "coach.tailabc123.ts.net", ownerSuffix = own)?.toString())
+        assertEquals("https://coach.tailabc123.ts.net:8443/app", AppAddress.ownURL(from = "https://Coach.TailABC123.ts.net:8443/app", ownerSuffix = own)?.toString())
         assertNull(AppAddress.ownURL(from = "example.com", ownerSuffix = own))
         assertNull("another tailnet's Funnel name", AppAddress.ownURL(from = "recorder.tail0000.ts.net", ownerSuffix = own))
         assertNull(AppAddress.ownURL(from = "tailabc123.ts.net.example.com", ownerSuffix = own))
@@ -36,7 +38,7 @@ class AppAddressTests {
     @Test
     fun testAddAppCompletesABareName() {
         val own = "TailABC123.ts.net."
-        assertEquals("https://notes.tailabc123.ts.net", AppAddress.ownURL(from = " notes ", ownerSuffix = own)?.toString())
+        assertEquals("https://notes.tailabc123.ts.net/", AppAddress.ownURL(from = " notes ", ownerSuffix = own)?.toString())
         assertEquals("https://notes.tailabc123.ts.net:8443/app", AppAddress.ownURL(from = "notes:8443/app", ownerSuffix = own)?.toString())
         assertEquals("notes.tailabc123.ts.net", AppAddress.url(from = "notes", suffix = own)?.host)
         assertNull("no tailnet known yet", AppAddress.ownURL(from = "notes", ownerSuffix = null))
