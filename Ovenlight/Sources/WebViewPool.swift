@@ -262,6 +262,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if next != gate { gate = next }
     }
 
+    #if DEBUG
+    /// For tests: as if the gate had come to `gate`.
+    func pretend(gate: AppLoadGate) { self.gate = gate }
+    #endif
+
     private static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "node")
     /// First navigations that failed at the connection level after the probe answered.
     private var failedLoads = 0
@@ -273,7 +278,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The page's latest navigation is a link the person tapped (see `isTap`), not one the
     /// page started itself.
     private var tapped = false
-    private var gateTask: Task<Void, Never>?
+    /// The load gate, or a look for the computer behind Can't Reach or the copy. Not
+    /// private, for tests.
+    var gateTask: Task<Void, Never>?
     /// Each download under way, the file it's written to once WebKit asks where, and whether
     /// the person started it (see `isTap`), who then hears if it fails.
     private var downloads: [ObjectIdentifier: (download: WKDownload, file: URL?, tapped: Bool)] = [:]
@@ -762,12 +769,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return true
     }
 
-    /// A copy on screen looks for its computer, unless the copy shows because the computer
-    /// answers but its pages don't load, where looking would only fail the same way.
+    /// A copy on screen looks for its computer. One that shows because the computer answers
+    /// but its pages don't load looks only for a while, as Try Again over it does, since
+    /// looking on would only fail the same way: each time it comes back on screen it looks
+    /// again, as the error screen it stands in for tried again.
     private func watchForLive() {
-        guard copyMade != nil, copyLooksForLive, let node else { return }
+        guard copyMade != nil, let node else { return }
         gateTask?.cancel()
-        gateTask = Task { [weak self] in await self?.retryQuietly(through: node) }
+        let until = copyLooksForLive ? nil : Date.now.addingTimeInterval(KeepWarm.lookAgain)
+        gateTask = Task { [weak self] in await self?.retryQuietly(through: node, until: until) }
     }
 
     /// The page came on screen, from the launcher or back from another app: one that shows
@@ -787,7 +797,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// screen meanwhile, so this gives up more slowly than the load gate: the node gets 30
     /// seconds to connect, or the phone to come online, and the computer 10 seconds of
     /// probes, from a second in, as Ovenlight checks that the node outlived the time away
-    /// (see `NodeManager.didBecomeActive`). A page the person is typing in stays.
+    /// (see `NodeManager.didBecomeActive`). A page the person is typing in stays. The check
+    /// ends as the page leaves the screen, where its copy would replace a page the pool keeps
+    /// for its return: the return checks anew.
     private func checkStillLive() {
         guard let node, keepWarm != nil, gate == .ready, copyMade == nil else { return }
         liveCheck?.cancel()
@@ -796,7 +808,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             let start = ContinuousClock.now
             var probingSince: ContinuousClock.Instant?
             checking: while true {
-                guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped else { return }
+                guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped,
+                      webView?.window != nil else { return }
                 switch node.state {
                 case .needsLogin, .awaitingApproval:
                     // Sign-in and approval have their own screens.
@@ -812,7 +825,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }
                 }
             }
-            guard let self, copyMade == nil, gate == .ready, !stopped, await !isTyping(), !Task.isCancelled else { return }
+            guard let self, copyMade == nil, gate == .ready, !stopped, await !isTyping(), !Task.isCancelled,
+                  webView?.window != nil else { return }
             if await showCopy() { watchForLive() }
         }
     }
@@ -853,9 +867,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard let node else { return }
         if case .failed = node.state { Task { await node.restart() } }
         lookingForLive = true
-        gateTask?.cancel()
-        let until = copyLooksForLive ? nil : Date.now.addingTimeInterval(KeepWarm.lookAgain)
-        gateTask = Task { [weak self] in await self?.retryQuietly(through: node, until: until) }
+        watchForLive()
         looking?.cancel()
         looking = Task { [weak self] in
             guard (try? await Task.sleep(for: .seconds(KeepWarm.lookAgain))) != nil else { return }
@@ -1898,9 +1910,12 @@ enum ContentRules {
         return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
     }
 
+    /// The list's name in WebKit's store (see `CopyContentRules.sweep`).
+    nonisolated static let identifier = "content-rules"
+
     private static let compiled = Task { () -> WKContentRuleList? in
         do {
-            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "content-rules",
+            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier,
                                                                                      encodedContentRuleList: json())
         } catch {
             Logger(subsystem: "com.snowyghost.ovenlight", category: "node")

@@ -464,16 +464,21 @@ final class CopyCertificateTests: XCTestCase {
     }
 
     /// An app gone, its copy's rule list goes: WebKit keeps it on disk, and it names the
-    /// app's host.
+    /// app's host. So does a list an earlier version compiled under a name no longer used.
     @MainActor
     func testTheRuleListsOfAppsGoneAreSwept() async throws {
         let gone = "gone.tailabc123.ts.net"
         for host in [appHost, gone] { _ = await CopyContentRules.list(for: host) }
         _ = await (CopyContentRules.leaving.value, CopyContentRules.dropped.value)
+        let installed = await ContentRules.install(in: WKWebView())
+        XCTAssertTrue(installed)
+        _ = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "local-addresses",
+                                                                             encodedContentRuleList: ContentRules.json())
         await CopyContentRules.sweep(keeping: [appHost.uppercased()])
         let left = Set(await WKContentRuleListStore.default().availableIdentifiers() ?? [])
-        XCTAssertTrue(left.isSuperset(of: ["copy \(appHost)", "copy leaving", "copy dropped"]), "\(left)")
+        XCTAssertTrue(left.isSuperset(of: ["copy \(appHost)", "copy leaving", "copy dropped", "content-rules"]), "\(left)")
         XCTAssertFalse(left.contains("copy \(gone)"))
+        XCTAssertFalse(left.contains("local-addresses"), "an earlier version's list")
     }
 
     /// While a copy shows, only the app's own address loads.
@@ -864,6 +869,46 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertEqual(browser.webView.backForwardList.backList.count, history, "and adds nothing to history")
     }
 
+    /// A copy's page that moved to a document it made itself, at a blob address, goes before
+    /// the app's address does too. Left in place, the document's tries reach the computer
+    /// once the address goes back under it. The empty page takes its place at the blob
+    /// address, from Ovenlight and not the blob, and nothing comes after.
+    func testABlobPageGoesBeforeItsAddress() async throws {
+        let refusals = OSAllocatedUnfairLock(initialState: 0)
+        let server = try await showCopy(refused: { refusals.withLock { $0 += 1 } })
+        node.accepts = true
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        func openRetryingBlob() async throws {
+            let error = await browser.load("https://\(appHost)/")
+            XCTAssertNil(error)
+            let before = refusals.withLock { $0 }
+            _ = try await browser.run("""
+                const page = '<script>setInterval(() => fetch(location.origin + "/api/recipes", { method: "POST", body: "{}" }).catch(() => {}), 50)</script>';
+                location.href = URL.createObjectURL(new Blob([page], { type: 'text/html' }));
+                return ''
+                """)
+            for _ in 0..<60 where refusals.withLock({ $0 }) == before { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertGreaterThan(refusals.withLock { $0 }, before, "the document tries its save again and again")
+            XCTAssertEqual(browser.webView.backForwardList.currentItem?.url.scheme, "blob")
+        }
+
+        try await openRetryingBlob()
+        front.route(appHost, to: nil)
+        for _ in 0..<40 where node.connects.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(node.connects.isEmpty, "the document left in place reaches the computer")
+
+        front.route(appHost, to: server)
+        try await openRetryingBlob()
+        let reached = node.connects.count
+        let cleared = await browser.clear()
+        XCTAssertNil(cleared)
+        front.route(appHost, to: nil)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(node.connects.count, reached, "nothing reached the computer: \(node.connects)")
+        XCTAssertEqual(browser.webView.url?.scheme, "blob", "the empty page keeps the address")
+    }
+
     /// What the copy's page sends as it goes, on `pagehide`, outlives it: a beacon and a
     /// keepalive fetch reach the copy as the empty page replaces it, and once the address
     /// goes back they could reach the computer. With the leaving rules on they go nowhere.
@@ -1161,6 +1206,109 @@ final class CoordinatorLoadTests: XCTestCase {
 /// One app's Keep Warm session as its coordinator opens the copy.
 @MainActor
 final class KeepWarmSessionTests: XCTestCase {
+    private var windows: [UIWindow] = []
+
+    override func tearDown() async throws {
+        windows.forEach { $0.isHidden = true }
+    }
+
+    /// The coordinator of `app`'s page through `node`, as the pool makes it, with its view in
+    /// a window, and the view that holds it there.
+    private func page(of app: WebApp, through node: MembershipNode) -> (WebCoordinator, WKWebView, UIView) {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
+        node.attach(webView.configuration.websiteDataStore, for: app.id)
+        let coordinator = WebCoordinator(app: app, node: node)
+        webView.navigationDelegate = coordinator
+        coordinator.webView = webView
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
+        let controller = UIViewController()
+        controller.view.addSubview(webView)
+        window.rootViewController = controller
+        window.isHidden = false
+        windows.append(window)
+        return (coordinator, webView, controller.view)
+    }
+
+    /// A live page's check that its computer is still there ends once the page closes to the
+    /// launcher: off screen it would swap the page the pool keeps for its copy. Opening the
+    /// app again starts a new one.
+    func testALiveCheckEndsOffScreen() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let (coordinator, webView, holder) = page(of: app, through: MembershipNode(id: "keep-warm-session-test") { nil })
+        defer { coordinator.stop() }
+        coordinator.pretend(gate: .ready)
+        coordinator.hasLoadedOnce = true
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        Task { await check.value; ended.withLock { $0 = true } }
+        // Its node isn't up, which the check gives 30 seconds.
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertFalse(ended.withLock { $0 }, "the check ended on screen")
+        webView.removeFromSuperview()
+        for _ in 0..<30 where !ended.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(ended.withLock { $0 }, "the check ran on off screen")
+        holder.addSubview(webView)
+        coordinator.appeared()
+        XCTAssertNotEqual(coordinator.liveCheck, check, "opened again, the page doesn't check")
+    }
+
+    /// A copy shown because the app on its computer isn't responding, down or with pages that
+    /// don't load, doesn't look for the computer by itself, since the computer answers. Opened
+    /// again, it looks once, as Try Again over it does, and as the error screen it stands in
+    /// for tried again.
+    func testACopyOfADownAppLooksAgainWhenReopened() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let (coordinator, webView, holder) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        // The probe answered, and neither the first page nor the two tries after it could
+        // connect, as WebKit reports it.
+        for _ in 0..<3 { coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
+        for _ in 0..<100 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(coordinator.copyMade, "no copy")
+        XCTAssertTrue(coordinator.hasLoadedOnce, "the copy's page didn't load")
+        XCTAssertFalse(coordinator.copyLooksForLive)
+        let shown = coordinator.gateTask
+        webView.removeFromSuperview()
+        holder.addSubview(webView)
+        coordinator.appeared()
+        XCTAssertNotEqual(coordinator.gateTask, shown, "opened again, the copy doesn't look for its computer")
+    }
+
+    /// A copy fetched, or a try asked, while the phone's clock ran ahead, and the clock set
+    /// right since: a new copy is due, as a time ahead of now counts as long ago, rather than
+    /// waiting for the clock to catch up.
+    func testACopyFetchedAheadOfTheClockIsDue() async throws {
+        let fetched = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let asked = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: fetched.dataStoreID, fetched: .now.addingTimeInterval(24 * 3600))
+        defer { CopyStore.shared.remove(fetched.dataStoreID) }
+        KeepWarmSession.refreshIfDue(app: fetched) { nil }
+        XCTAssertNotNil(KeepWarmSession.fetches[fetched.dataStoreID], "a copy fetched a day ahead counts as recent")
+        // A try that asks, and the clock set a day back.
+        let making = URLSessionConfiguration.ephemeral
+        making.protocolClasses = [SilentProtocol.self]
+        KeepWarmSession.refreshIfDue(app: asked) { URLSession(configuration: making) }
+        try await Task.sleep(for: KeepWarm.settle + .milliseconds(500))
+        await KeepWarmSession.stopFetching(asked.dataStoreID)
+        KeepWarmSession.refreshIfDue(app: asked) { nil }
+        XCTAssertNil(KeepWarmSession.fetches[asked.dataStoreID], "the try didn't count")
+        KeepWarmSession.refreshIfDue(app: asked, makeSession: { nil }, now: .now.addingTimeInterval(-24 * 3600))
+        XCTAssertNotNil(KeepWarmSession.fetches[asked.dataStoreID], "a try a day ahead counts as recent")
+        for app in [fetched, asked] { await KeepWarmSession.stopFetching(app.dataStoreID) }
+    }
+
     /// Two opens at once, as Reload while the load gate's own open runs: one opens the copy,
     /// the other waits for it, and from the first no new copy is fetched under it.
     func testOpensAtOnceShareOneAndNoFetchStartsUnderThem() async throws {

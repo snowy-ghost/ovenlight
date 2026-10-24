@@ -24,8 +24,8 @@ enum KeepWarm {
     /// How long a page that just loaded gets to fetch what it shows, before the copy is
     /// asked for: the connector records those requests as they pass.
     static let settle: Duration = .seconds(10)
-    /// How long Try Again over a copy says it's looking for the computer, and looks for it
-    /// when the copy doesn't by itself.
+    /// How long Try Again over a copy says it's looking for the computer, and how long a copy
+    /// that doesn't look by itself looks, at Try Again and each time it comes on screen.
     static let lookAgain: TimeInterval = 15
 
     /// A page's request target, as a copy names it (see `target(_:)`).
@@ -229,8 +229,8 @@ final class KeepWarmSession {
     static func refreshIfDue(app: WebApp, makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now, afterLook: Bool = false) {
         let id = app.dataStoreID
         guard !away, showing[id] == nil else { return }
-        if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
-        if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
+        if let last = asked[id], isRecent(last, now: now) { return }
+        if let stamp = CopyStore.shared.stamp(for: id, now: now), isRecent(stamp.fetched, now: now) { return }
         if let under = fetches[id] {
             guard !afterLook, waits[id] == true else { return }
             // It hasn't asked, so it hasn't counted as a try.
@@ -250,6 +250,12 @@ final class KeepWarmSession {
                 waits.removeValue(forKey: id)
             }
         }
+    }
+
+    /// Whether `time` was less than `KeepWarm.refreshInterval` ago. A time ahead of now, from
+    /// a clock set back since, wasn't: a new copy would wait for the clock to catch up.
+    private static func isRecent(_ time: Date, now: Date) -> Bool {
+        (0..<KeepWarm.refreshInterval).contains(now.timeIntervalSince(time))
     }
 
     /// A session through the node as it is once the wait is over, and the try counts from
@@ -365,12 +371,13 @@ enum CopyContentRules {
 
     private static func identifier(for host: String) -> String { "copy " + Discovery.normalizedHost(host) }
 
-    /// Removes the lists of hosts not in `hosts`, as for apps removed: WebKit keeps a list on
-    /// disk until it's removed, and it names its host.
+    /// Removes every list Ovenlight no longer uses: those of hosts not in `hosts`, as for apps
+    /// removed (WebKit keeps a list on disk until it's removed, and it names its host), and
+    /// one an earlier version compiled under another name.
     static func sweep(keeping hosts: Set<String>) async {
         let store: WKContentRuleListStore = WKContentRuleListStore.default()
-        let kept = Set(hosts.map(identifier)).union(["copy leaving", "copy dropped"])
-        for identifier in await store.availableIdentifiers() ?? [] where identifier.hasPrefix("copy ") && !kept.contains(identifier) {
+        let kept = Set(hosts.map(identifier)).union(["copy leaving", "copy dropped", ContentRules.identifier])
+        for identifier in await store.availableIdentifiers() ?? [] where !kept.contains(identifier) {
             try? await store.removeContentRuleList(forIdentifier: identifier)
         }
     }
