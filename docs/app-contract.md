@@ -190,8 +190,9 @@ None of this is required: an app without it is still listed, by name.
   or `data:` download needs an `<a download>` click in a frame of the app's own origin, up
   to 32 MB for a blob and 2 MB for a data URL. Downloads come only from the app's own
   host, and are refused while Ovenlight is locked.
-- **No service workers or offline copies.** WebView would run them, so Ovenlight's page
-  script hides `navigator.serviceWorker`, as on iPhone.
+- **No service workers.** WebView would run them, so Ovenlight's page script hides
+  `navigator.serviceWorker`, as on iPhone. While the app's computer can't be reached,
+  Ovenlight shows its Keep Warm copy instead ([Keep Warm copies](#keep-warm-copies)).
 - **Microphone and camera**: the same rules as on iPhone, with Android's permission asked
   once. An Allow lasts for the page it was given to.
 - **Other websites**: as on iPhone, except they open in a Custom Tab of the phone's
@@ -205,8 +206,8 @@ None of this is required: an app without it is still listed, by name.
 
 ## Keep Warm copies
 
-While an app's computer can't be reached, Ovenlight on iPhone opens a read-only copy of
-the app at its own address, so the page finds the storage it left on the iPhone. The
+While an app's computer can't be reached, Ovenlight opens a read-only copy of the app at
+its own address, so the page finds the storage it left on the phone. The
 connector makes each person's copy by sending the GET requests their devices made through
 it again, as that person, so each copy is that person's own view. The owner gets one, and
 guests get theirs once the owner allows it ([connector.md](connector.md#keep-warm)).
@@ -218,7 +219,7 @@ What a copy keeps:
   its last answer, for 30 days at most. A path it now refuses with any other 4xx drops
   out. The start page (`/`), once the person has opened it, is the exception: when the
   app refuses it, or answers it with something a copy can't keep, and still does 10
-  minutes later, the person has no copy, and their iPhone deletes the one it has. Until
+  minutes later, the person has no copy, and their phone deletes the one it has. Until
   then it keeps its last answer, and so does every path the app refuses meanwhile.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
@@ -251,6 +252,12 @@ long after the person stopped expecting it. A WebSocket gets 503 `unavailable`, 
 path the copy doesn't hold gets 404 `not_in_copy`, as a short page for a navigation.
 `GET /__ovenlight/whoami` answers as the connector did, with
 `"copy": {"at": "<when it was made>"}` added.
+
+On Android, WebView takes no redirect from Ovenlight's answers and hands it no
+WebSocket, so two things differ. A redirect the copy holds arrives, for a navigation, as
+a short page that goes on with `location.replace`, and for a script's request as the
+answer it leads to, at the address the script asked for. A WebSocket fails to connect,
+as it does while the computer is away.
 
 ## Feedback
 

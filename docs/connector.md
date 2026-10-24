@@ -352,10 +352,10 @@ own tailnet; apps on other people's computers come by invite.
 
 ### Keep Warm
 
-Ovenlight keeps a copy of each of your apps on your iPhone, and opens it, read-only, while
+Ovenlight keeps a copy of each of your apps on your phone, and opens it, read-only, while
 this computer is asleep or offline. The copy holds the pages and data you opened, as the
 app answered them for you. [app-contract.md](app-contract.md#keep-warm-copies) says what
-goes in it, and `--keep-warm` says whose iPhones keep one:
+goes in it, and `--keep-warm` says whose phones keep one:
 
 ```sh
 ovenlight publish --slug recipe-box --keep-warm everyone
@@ -367,11 +367,11 @@ ovenlight publish --slug recipe-box --keep-warm everyone
 - `off`: none.
 
 `status` shows any app that isn't on the default, and `share` says with each invite whose
-iPhones keep a copy. `check` warns about answers marked `Cache-Control: no-store`, which
+phones keep a copy. `check` warns about answers marked `Cache-Control: no-store`, which
 copies leave out. The connector keeps each person's copy in the `copies` folder of its
 state directory, and deletes it when the person is removed, when the setting no longer
 covers them, or when you unpublish the app. A guest keeps their copy until Ovenlight on
-their iPhone next goes online and learns of it, 30 days at most.
+their phone next goes online and learns of it, 30 days at most.
 
 ### Keep an app running
 

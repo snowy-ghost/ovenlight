@@ -401,10 +401,10 @@ locked.
 
 ## When the computer is away
 
-While the computer is asleep or offline, Ovenlight on iPhone shows each person a
-read-only copy of the app, made by the connector from what that person opened. The owner
-gets one, and guests do once the owner allows it. The copy opens at the app's own
-address, so the page finds its storage as the person left it
+While the computer is asleep or offline, Ovenlight shows each person a read-only copy of
+the app, made by the connector from what that person opened. The owner gets one, and
+guests do once the owner allows it. The copy opens at the app's own address, so the page
+finds its storage as the person left it
 ([app-contract.md](app-contract.md#keep-warm-copies)). For an app to work well in a copy:
 
 - Decide what a page shows from the identity headers alone: the connector asks for a

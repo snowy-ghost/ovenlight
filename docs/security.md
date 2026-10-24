@@ -305,11 +305,12 @@ kept as carefully as the app's own:
 - **On the computer**, copies are in the state directory, as private as the rest of it
   ([On the computer](#on-the-computer)). A removed guest's copy, any copy the app's
   setting no longer covers, and every copy of an unpublished app are deleted.
-- **On the iPhone**, a copy lives with its app's data: readable only while the iPhone is
+- **On the phone**, a copy lives with its app's data: readable only while the phone is
   unlocked, kept out of backups, and deleted with the app, when its data is cleared, when
   sharing ends, when the connector says there's none, and after 30 days without a new
-  one. A guest keeps their copy until Ovenlight on their iPhone next goes online and
-  learns of it, 30 days at most.
+  one. On Android, each of its files is sealed (AES-GCM, under its own name) with a key
+  in Android Keystore that works only while the phone is unlocked. A guest keeps their
+  copy until Ovenlight on their phone next goes online and learns of it, 30 days at most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
@@ -339,6 +340,14 @@ for `ts.net` (only Keep Warm's does). It would also let plain HTTP through, so O
 refuses any `http` load of a `ts.net` name, in its web views and in its own fetches of an
 app's name and icon, and the front proxy passes only TLS. Apps on other domains get no
 copies.
+
+On Android, the app's own web view answers its copy, from `shouldInterceptRequest`, so
+there's no server, port or certificate. It answers only the app's host, over HTTPS on
+443. Anything else the page asks for, another host or port or a WebSocket, goes to the
+node, and while the copy shows, the node refuses the view everything: the app's route is
+cleared. Going live, the copy's page is replaced by an empty one before the route comes
+back, so nothing the copy's page sends reaches the live app, and a view dropped while it
+showed its copy keeps the route cleared a second longer.
 
 ## Feedback
 
