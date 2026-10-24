@@ -1241,6 +1241,29 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotEqual(coordinator.gateTask, shown, "opened again, the copy doesn't look for its computer")
     }
 
+    /// A copy fetched, or a try asked, while the phone's clock ran ahead, and the clock set
+    /// right since: a new copy is due, as a time ahead of now counts as long ago, rather than
+    /// waiting for the clock to catch up.
+    func testACopyFetchedAheadOfTheClockIsDue() async throws {
+        let fetched = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let asked = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: fetched.dataStoreID, fetched: .now.addingTimeInterval(24 * 3600))
+        defer { CopyStore.shared.remove(fetched.dataStoreID) }
+        KeepWarmSession.refreshIfDue(app: fetched) { nil }
+        XCTAssertNotNil(KeepWarmSession.fetches[fetched.dataStoreID], "a copy fetched a day ahead counts as recent")
+        // A try that asks, and the clock set a day back.
+        let making = URLSessionConfiguration.ephemeral
+        making.protocolClasses = [SilentProtocol.self]
+        KeepWarmSession.refreshIfDue(app: asked) { URLSession(configuration: making) }
+        try await Task.sleep(for: KeepWarm.settle + .milliseconds(500))
+        await KeepWarmSession.stopFetching(asked.dataStoreID)
+        KeepWarmSession.refreshIfDue(app: asked) { nil }
+        XCTAssertNil(KeepWarmSession.fetches[asked.dataStoreID], "the try didn't count")
+        KeepWarmSession.refreshIfDue(app: asked, makeSession: { nil }, now: .now.addingTimeInterval(-24 * 3600))
+        XCTAssertNotNil(KeepWarmSession.fetches[asked.dataStoreID], "a try a day ahead counts as recent")
+        for app in [fetched, asked] { await KeepWarmSession.stopFetching(app.dataStoreID) }
+    }
+
     /// Two opens at once, as Reload while the load gate's own open runs: one opens the copy,
     /// the other waits for it, and from the first no new copy is fetched under it.
     func testOpensAtOnceShareOneAndNoFetchStartsUnderThem() async throws {
