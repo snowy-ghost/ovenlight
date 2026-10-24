@@ -86,7 +86,9 @@ func removedGuestCopyLine(name, app string) string {
 }
 
 // recordForCopy is the proxy's ModifyResponse: it notes a GET the caller's copy should
-// keep, and one it leaves out only for its no-store.
+// keep, and one it leaves out only for its no-store. A no-store start page is still
+// recorded, as one the caller opened: no phone shows a copy without it, so the build ends
+// their copy (see copies.Store.Build) rather than ask the app for every other path.
 func (n *appNode) recordForCopy(resp *http.Response) error {
 	req := resp.Request
 	c, _ := req.Context().Value(callerKey{}).(caller)
@@ -98,6 +100,9 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 		n.copies.Record(req.Context(), c.userID(), req.URL.RequestURI(), req.Header.Get("Accept"))
 		n.sawNoStore(req.URL.Path, false)
 	case copies.LeftOut(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header):
+		if req.URL.RequestURI() == "/" {
+			n.copies.Record(req.Context(), c.userID(), "/", req.Header.Get("Accept"))
+		}
 		n.sawNoStore(req.URL.Path, true)
 	}
 	return nil

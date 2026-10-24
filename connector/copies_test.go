@@ -26,6 +26,7 @@ type copyApp struct {
 	copied    []http.Header // the headers of each request marked as a copy's
 	live      []http.Header // and of every other
 	meNoCache atomic.Bool   // /api/me answers with no-cache rather than no-store
+	noStore   atomic.Bool   // and / with no-store
 }
 
 func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +40,9 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if a.noStore.Load() {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + "</h1>"))
 	case "/app.js":
 		w.Header().Set("Content-Type", "text/javascript")
@@ -152,6 +156,33 @@ func TestCopyOfWhatTheOwnerOpened(t *testing.T) {
 			h.Get("X-Forwarded-Host") != "coach.tail1.ts.net" {
 			t.Errorf("copy request headers: %v", h)
 		}
+	}
+}
+
+// A start page the app marks no-store leaves no copy a phone would show. Once that has
+// lasted 10 minutes, as for any start page the app refuses, the owner is told there's no
+// copy, and the app is asked for nothing more.
+func TestANoStoreStartPageIsNoCopy(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, a := serveCopyApp(t, d)
+	a.noStore.Store(true)
+	var later atomic.Int64
+	n.copies.Now = func() time.Time { return wireT0.Add(time.Duration(later.Load())) }
+	for _, p := range []string{"/", "/app.js", "/api/recipes"} {
+		getAs(n, ownerID, p)
+	}
+	getAs(n, ownerID, copyPath) // refused only now, perhaps for a moment
+	later.Store(int64(10 * time.Minute))
+	a.mu.Lock()
+	before := len(a.copied)
+	a.mu.Unlock()
+	if rec := getAs(n, ownerID, copyPath); rec.Code != http.StatusNotFound || rec.Header().Get(errorHeader) != codeNotFound {
+		t.Errorf("10 minutes on: %d %s", rec.Code, rec.Body)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if asked := len(a.copied) - before; asked != 1 {
+		t.Errorf("asked the app for %d paths", asked)
 	}
 }
 
