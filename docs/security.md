@@ -307,13 +307,16 @@ kept as carefully as the app's own:
   are deleted when they're removed, when the app's setting no longer covers them, and
   when the app is unpublished. Even when no phone of theirs asks again, a copy goes once
   it's 30 days old, and so does a path the person hasn't used for 30 days.
-- **On the phone**, a copy lives with its app's data: readable only while the phone is
-  unlocked, kept out of backups, and deleted with the app, when its data is cleared, when
-  sharing ends, when the connector says there's none, and after 30 days without a new
-  one. On Android, each of its files is sealed (AES-GCM, under its own name) with a key
-  in Android Keystore that works only while the phone is unlocked. If that key stops
-  working, the next fetch deletes every copy and makes a new key. A guest keeps their
-  copy until Ovenlight on their phone next goes online and learns of it, 30 days at most.
+- **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
+  with the app, when its data is cleared, when sharing ends, when the connector says
+  there's none, and after 30 days without a new one. On iPhone it's readable only while
+  the phone is unlocked. On Android, each of its files is sealed (AES-GCM, under its own
+  name) with a key in Android Keystore. From Android 15 that key works only while the
+  phone is unlocked. Android advises against such a key on earlier versions, so on
+  Android 10 to 14 a copy is protected like its app's data: encrypted, and readable from
+  the first unlock after a restart. If that key stops working, the next fetch deletes
+  every copy and makes a new key. A guest keeps their copy until Ovenlight on their phone
+  next goes online and learns of it, 30 days at most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
