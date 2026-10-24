@@ -627,6 +627,17 @@ class MembershipNode(
         return reach
     }
 
+    /**
+     * Whether the app itself answers through the node, which [canReach] can't tell: its connector
+     * answers that probe itself. A HEAD of the start page goes on to the app, and the connector
+     * answers for an app that's down ([AppLoadGate.appIsDown]).
+     */
+    suspend fun appAnswers(app: WebApp): Boolean {
+        val send = makeSession(4_000) ?: return false
+        val answer = fetchOrNull({ send(Request.Builder().url(it.toString()).head().build()) }, app.startURL) ?: return false
+        return !AppLoadGate.appIsDown(answer.status, answer.header(ConnectorError.header))
+    }
+
     private fun send(event: NodeEvent) {
         val next = NodeMachine.next(mutableState.value, event)
         if (next != mutableState.value) {
