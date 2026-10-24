@@ -473,7 +473,8 @@ class KeystoreSealTests {
     @Test
     fun testFirstSealsAtOnceShareOneKey() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("keep-warm-copies")
+        val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        listOf("keep-warm-copies", "keep-warm-copies-unlocked").forEach(keyStore::deleteEntry)
         val seal = KeystoreSeal(context.getSystemService(KeyguardManager::class.java))
         val root = File(context.cacheDir, "copies-${UUID.randomUUID()}")
         try {

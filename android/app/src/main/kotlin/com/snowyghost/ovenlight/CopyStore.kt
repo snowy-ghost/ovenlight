@@ -171,9 +171,14 @@ open class KeySeal(@Volatile private var key: SecretKey) : CopySeal {
  * unlock after a restart. Android advises the limit only from 15: Android 12 to 14 can't make
  * or use such a key without a screen lock, delete it when the screen lock is removed, and keep
  * refusing it after a face or trust-agent unlock. Only [CopyStore] makes the key, once every
- * copy sealed under the one before has gone.
+ * copy sealed under the one before has gone. A key keeps its limits through an update to 15,
+ * so each kind has its own alias: the first seal after the update finds no key, and every copy
+ * goes as an unlocked-only key takes its place.
  */
 class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
+    /** Whether the key works only while the phone is unlocked (see the class). */
+    private val unlockedOnly = Build.VERSION.SDK_INT >= 35
+
     override fun seal(plain: ByteArray, name: String): ByteArray {
         val cipher = Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
         return CopySeal.sealed(cipher, plain, name)
@@ -185,9 +190,10 @@ class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
     /** False below Android 15, where the key works while the phone is locked. */
     override val isLocked: Boolean get() = unlockedOnly && keyguard.isDeviceLocked
 
-    /** Replaces the key under [ALIAS], and with it a key Keystore can no longer use. */
+    /** Replaces the key, and with it a key Keystore can no longer use. The other kind's goes too. */
     override fun newKey() {
-        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        keyStore().deleteEntry(alias(!unlockedOnly))
+        val spec = KeyGenParameterSpec.Builder(alias(unlockedOnly), KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
@@ -196,14 +202,13 @@ class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
     }
 
-    private fun key(): SecretKey =
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as? SecretKey ?: throw InvalidKeyException("no key")
+    private fun key(): SecretKey = keyStore().getKey(alias(unlockedOnly), null) as? SecretKey ?: throw InvalidKeyException("no key")
+
+    private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     private companion object {
-        const val ALIAS = "keep-warm-copies"
-
-        /** Whether the key works only while the phone is unlocked (see the class). */
-        val unlockedOnly = Build.VERSION.SDK_INT >= 35
+        /** Each kind of key under its own name (see the class). */
+        fun alias(unlockedOnly: Boolean) = if (unlockedOnly) "keep-warm-copies-unlocked" else "keep-warm-copies"
     }
 }
 

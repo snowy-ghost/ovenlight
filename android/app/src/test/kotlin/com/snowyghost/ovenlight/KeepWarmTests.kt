@@ -2,22 +2,31 @@ package com.snowyghost.ovenlight
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.UserNotAuthenticatedException
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.URI
 import java.nio.file.Files
 import java.security.InvalidKeyException
+import java.security.Key
+import java.security.KeyStoreSpi
 import java.security.Provider
 import java.security.SecureRandom
 import java.security.Security
+import java.security.cert.Certificate
 import java.security.spec.AlgorithmParameterSpec
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Collections
+import java.util.Date
+import java.util.Enumeration
 import java.util.UUID
 import javax.crypto.KeyGenerator
 import javax.crypto.KeyGeneratorSpi
@@ -53,6 +62,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 private fun json(data: ByteArray) = Json.parseToJsonElement(data.decodeToString()).jsonObject
 
@@ -318,45 +328,113 @@ class KeepWarmTests {
      */
     @Test
     @Config(sdk = [35])
-    fun testTheKeyWorksOnlyUnlockedFromAndroid15() = assertKeyUnlockedOnly(true)
+    fun testTheKeyWorksOnlyUnlockedFromAndroid15() {
+        StandInKeystore().use { assertKeyUnlockedOnly(true, it) }
+    }
 
-    /** Android only: the same, on Android 14. */
+    /**
+     * Android only: the same, on Android 14. A key keeps its limits through an update to 15, so
+     * there the key made on 14 counts as none: its copies read as none and stay until a seal
+     * finds no key, and then go for a key that works only unlocked.
+     */
     @Test
     @Config(sdk = [34])
-    fun testTheKeyHasNoLockLimitBeforeAndroid15() = assertKeyUnlockedOnly(false)
+    fun testTheKeyHasNoLockLimitBeforeAndroid15() = StandInKeystore().use { keystore ->
+        val keyguard = assertKeyUnlockedOnly(false, keystore)
+        shadowOf(keyguard).setIsDeviceLocked(false)
+        val store = temporaryStore(KeystoreSeal(keyguard))
+        val id = saveCopy(recipeBox, store)
+        assertNotNull(store.copy(id))
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 35)
+        val updated = CopyStore(store.root, KeystoreSeal(keyguard))
+        assertNull("no copy after the update", updated.copy(id))
+        assertNull(updated.apply { warm() }.stamp(id))
+        assertTrue("and nothing deleted", updated.exists(id) && recipeBox.all { updated.hasBody(sha(it.body), id) })
+        updated.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID())
+        assertFalse("the copy sealed under the old key goes", updated.directory(id).exists())
+        assertTrue("for a key that works only unlocked", keystore.specs.last().isUnlockedDeviceRequired)
+        assertEquals("and the old key goes", setOf(keystore.specs.last().keystoreAlias), keystore.byAlias.keys)
+    }
 
-    /** Makes the phone's key, with a stand-in for Android Keystore (which Robolectric lacks) that keeps the spec it's made with. */
-    private fun assertKeyUnlockedOnly(expected: Boolean) {
+    /** Makes the phone's key with [keystore] in Android Keystore's place, and returns the keyguard, locked. */
+    private fun assertKeyUnlockedOnly(expected: Boolean, keystore: StandInKeystore): KeyguardManager {
         val keyguard = ApplicationProvider.getApplicationContext<Context>().getSystemService(KeyguardManager::class.java)
         shadowOf(keyguard).setIsDeviceLocked(true)
         val seal = KeystoreSeal(keyguard)
-        var spec: AlgorithmParameterSpec? = null
-        @Suppress("DEPRECATION") // Android's API has only the constructor with a Double version.
-        val keystore = object : Provider("AndroidKeyStore", 1.0, "keeps the spec a key is made with") {
-            init {
-                putService(object : Service(this, "KeyGenerator", "AES", "", null, null) {
-                    override fun newInstance(constructorParameter: Any?) = object : KeyGeneratorSpi() {
-                        override fun engineInit(random: SecureRandom?) {}
-
-                        override fun engineInit(params: AlgorithmParameterSpec?, random: SecureRandom?) {
-                            spec = params
-                        }
-
-                        override fun engineInit(keysize: Int, random: SecureRandom?) {}
-
-                        override fun engineGenerateKey() = SecretKeySpec(ByteArray(32), "AES")
-                    }
-                })
-            }
-        }
-        Security.addProvider(keystore)
-        try {
-            seal.newKey()
-        } finally {
-            Security.removeProvider(keystore.name)
-        }
-        assertEquals("unlocked only", expected, (spec as KeyGenParameterSpec).isUnlockedDeviceRequired)
+        seal.newKey()
+        assertEquals("unlocked only", expected, keystore.specs.single().isUnlockedDeviceRequired)
         assertEquals("locked, for the seal", expected, seal.isLocked)
+        return keyguard
+    }
+
+    /**
+     * A stand-in for Android Keystore, which Robolectric lacks, while it's open: its AES keys by
+     * alias, and the spec each was made with.
+     */
+    @Suppress("DEPRECATION") // Android's API has only the constructor with a Double version.
+    private class StandInKeystore : Provider("AndroidKeyStore", 1.0, "keeps keys by alias, and the spec each is made with"), AutoCloseable {
+        val byAlias = mutableMapOf<String, SecretKey>()
+        val specs = mutableListOf<KeyGenParameterSpec>()
+
+        init {
+            putService(object : Service(this, "KeyGenerator", "AES", "", null, null) {
+                override fun newInstance(constructorParameter: Any?) = object : KeyGeneratorSpi() {
+                    override fun engineInit(random: SecureRandom?) {}
+
+                    override fun engineInit(params: AlgorithmParameterSpec?, random: SecureRandom?) {
+                        specs += params as KeyGenParameterSpec
+                    }
+
+                    override fun engineInit(keysize: Int, random: SecureRandom?) {}
+
+                    override fun engineGenerateKey(): SecretKey =
+                        SecretKeySpec(ByteArray(32).also(SecureRandom()::nextBytes), "AES").also { byAlias[specs.last().keystoreAlias] = it }
+                }
+            })
+            putService(object : Service(this, "KeyStore", "AndroidKeyStore", "", null, null) {
+                override fun newInstance(constructorParameter: Any?) = object : KeyStoreSpi() {
+                    override fun engineLoad(stream: InputStream?, password: CharArray?) {}
+
+                    override fun engineGetKey(alias: String, password: CharArray?): Key? = byAlias[alias]
+
+                    override fun engineDeleteEntry(alias: String) {
+                        byAlias.remove(alias)
+                    }
+
+                    override fun engineContainsAlias(alias: String) = alias in byAlias
+
+                    override fun engineIsKeyEntry(alias: String) = alias in byAlias
+
+                    override fun engineAliases(): Enumeration<String> = Collections.enumeration(byAlias.keys)
+
+                    override fun engineSize() = byAlias.size
+
+                    // Certificates, and saving: the seal uses neither.
+                    override fun engineGetCertificateChain(alias: String): Array<Certificate>? = null
+
+                    override fun engineGetCertificate(alias: String): Certificate? = null
+
+                    override fun engineGetCreationDate(alias: String): Date? = null
+
+                    override fun engineSetKeyEntry(alias: String, key: Key, password: CharArray?, chain: Array<out Certificate>?) = throw UnsupportedOperationException()
+
+                    override fun engineSetKeyEntry(alias: String, key: ByteArray, chain: Array<out Certificate>?) = throw UnsupportedOperationException()
+
+                    override fun engineSetCertificateEntry(alias: String, cert: Certificate) = throw UnsupportedOperationException()
+
+                    override fun engineIsCertificateEntry(alias: String) = false
+
+                    override fun engineGetCertificateAlias(cert: Certificate): String? = null
+
+                    override fun engineStore(stream: OutputStream?, password: CharArray?) = throw UnsupportedOperationException()
+                }
+            })
+            Security.addProvider(this)
+        }
+
+        override fun close() {
+            Security.removeProvider(name)
+        }
     }
 
     /** Android only: a body sealed for one store doesn't open in another's place. */
