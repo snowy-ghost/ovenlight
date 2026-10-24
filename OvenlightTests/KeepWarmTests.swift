@@ -1133,7 +1133,7 @@ final class KeepWarmSessionTests: XCTestCase {
         let first = Task { await session.open() }
         await Task.yield()
         // An hour on, when a new copy is due.
-        KeepWarmSession.refreshIfDue(app: app, node: node, now: .now.addingTimeInterval(3600))
+        KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
         XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a fetch started under the copy opening")
         let second = await session.open()
         let opened = await first.value
@@ -1158,12 +1158,12 @@ final class KeepWarmSessionTests: XCTestCase {
         window.addSubview(pool.webView(for: shown).0)
         window.isHidden = false
         defer { window.isHidden = true }
-        let node = MembershipNode(id: "keep-warm-session-test") { nil }
-        for app in [shown, other] { KeepWarmSession.refreshAfterLook(app: app, node: node) }
-        XCTAssertNil(KeepWarmSession.fetches[shown.dataStoreID], "the app on screen brings its own")
+        var asked: [String] = []
+        for app in [shown, other] { KeepWarmSession.refreshAfterLook(app: app) { asked.append(app.name); return nil } }
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertNotNil(KeepWarmSession.fetches[other.dataStoreID], "waiting for the page on screen to settle")
-        await KeepWarmSession.stopFetching(other.dataStoreID)
+        XCTAssertEqual(asked, [], "asked before the page on screen settled")
+        try await Task.sleep(for: KeepWarm.settle)
+        XCTAssertEqual(asked, [other.name], "the app on screen brings its own")
     }
 
     /// An app opened just after a look found its computer: the look's fetch, still waiting to
@@ -1174,7 +1174,7 @@ final class KeepWarmSessionTests: XCTestCase {
         try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-3600))
         defer { CopyStore.shared.remove(app.dataStoreID) }
         let node = MembershipNode(id: "keep-warm-session-test") { nil }
-        KeepWarmSession.refreshAfterLook(app: app, node: node)
+        KeepWarmSession.refreshAfterLook(app: app) { nil }
         let look = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID])
         let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
         session.refreshIfDue()
@@ -1184,6 +1184,32 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(KeepWarmSession.fetches[app.dataStoreID], page, "the page's fetch started its wait again")
         await look.value
         XCTAssertEqual(KeepWarmSession.fetches[app.dataStoreID], page, "the look's fetch, ending, took the page's with it")
+        await KeepWarmSession.stopFetching(app.dataStoreID)
+    }
+
+    /// An app opened while a look's fetch waits, whose page loads only after that wait: the
+    /// look's fetch leaves the app to its page and doesn't count as a try, so the page's own
+    /// fetch, which holds what this visit asked for, still runs.
+    func testALooksFetchLeavesAnAppOpenedWhileItWaits() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-3600))
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let nowhere = URLSessionConfiguration.ephemeral
+        nowhere.proxyConfigurations = [MembershipNode.closedProxy]
+        var looks = 0
+        KeepWarmSession.refreshAfterLook(app: app) { looks += 1; return URLSession(configuration: nowhere) }
+        let pool = WebViewPool.shared
+        defer { pool.discard(app.id) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.addSubview(pool.webView(for: app).0)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: KeepWarm.settle + .milliseconds(500))
+        XCTAssertEqual(looks, 0, "the look's fetch asked while the app's page loads")
+        // The page finishes loading.
+        KeepWarmSession.refreshIfDue(app: app) { nil }
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the page's own fetch was dropped")
         await KeepWarmSession.stopFetching(app.dataStoreID)
     }
 
@@ -1220,7 +1246,7 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotNil(made)
         // As the dropped view's coordinator does with an open that ends after it stopped.
         if await opening.value != nil { dropped.close() }
-        KeepWarmSession.refreshIfDue(app: app, node: node, now: .now.addingTimeInterval(3600))
+        KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, now: .now.addingTimeInterval(3600))
         XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the replacement's copy lost its guard")
         let browser = Browser(proxy: try XCTUnwrap(node.front.configuration))
         defer { browser.close() }

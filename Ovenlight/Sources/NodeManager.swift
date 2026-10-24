@@ -727,6 +727,10 @@ final class MembershipNode: ObservableObject {
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         return URLSession(configuration: config, delegate: RedirectPolicy.shared, delegateQueue: nil)
     }
+
+    /// A session through the node for Keep Warm's copy downloads: the connector may take half
+    /// a minute to make a copy.
+    func copySession() -> URLSession? { makeSession(timeout: 45, resource: 120) }
 }
 
 extension URLSession {
@@ -1164,7 +1168,7 @@ final class NodeManager: ObservableObject {
         for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
             guard let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
-            KeepWarmSession.refreshAfterLook(app: app, node: node)
+            KeepWarmSession.refreshAfterLook(app: app, makeSession: node.copySession)
         }
     }
 
