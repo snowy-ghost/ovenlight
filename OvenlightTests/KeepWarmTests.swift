@@ -351,6 +351,21 @@ final class CopyCertificateTests: XCTestCase {
         XCTAssertEqual(publicKey(first.certificate), publicKey(second.certificate), "from the one key")
     }
 
+    /// Made for one host at the same moment, as two opens can, each identity comes with the
+    /// certificate it serves.
+    func testEachIdentityWithTheCertificateItServes() throws {
+        let made = OSAllocatedUnfairLock(initialState: [(identity: SecIdentity, certificate: Data)]())
+        DispatchQueue.concurrentPerform(iterations: 12) { _ in
+            if let identity = try? CopyCertificate.identity(for: appHost) { made.withLock { $0.append(identity) } }
+        }
+        XCTAssertFalse(made.withLock { $0 }.isEmpty)
+        for (identity, certificate) in made.withLock({ $0 }) {
+            var held: SecCertificate?
+            SecIdentityCopyCertificate(identity, &held)
+            XCTAssertEqual(held.map { SecCertificateCopyData($0) as Data }, certificate)
+        }
+    }
+
     /// An app gone, its certificate goes, since a Keychain item outlives the app.
     func testTheCertificatesOfAppsGoneAreSwept() throws {
         _ = try CopyCertificate.identity(for: appHost)

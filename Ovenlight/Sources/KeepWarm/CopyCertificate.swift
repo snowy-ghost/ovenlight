@@ -37,7 +37,12 @@ enum CopyCertificate {
         var found: CFTypeRef?
         let status = SecItemCopyMatching([kSecClass: kSecClassIdentity, kSecAttrLabel: label, kSecReturnRef: true] as CFDictionary, &found)
         guard status == errSecSuccess, let found, CFGetTypeID(found) == SecIdentityGetTypeID() else { throw Failure.keychain(status) }
-        return (found as! SecIdentity, der)
+        // What the identity holds, which is what the server presents: a call for the same
+        // host at the same moment can put its own certificate under the label in between.
+        let identity = found as! SecIdentity
+        var held: SecCertificate?
+        guard SecIdentityCopyCertificate(identity, &held) == errSecSuccess, let held else { throw Failure.identity }
+        return (identity, SecCertificateCopyData(held) as Data)
     }
 
     /// Deletes the certificates of hosts not in `hosts` (normalized), as for apps removed: a
