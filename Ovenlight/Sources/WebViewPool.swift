@@ -262,6 +262,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if next != gate { gate = next }
     }
 
+    #if DEBUG
+    /// For tests: as if the gate had come to `gate`.
+    func pretend(gate: AppLoadGate) { self.gate = gate }
+    #endif
+
     private static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "node")
     /// First navigations that failed at the connection level after the probe answered.
     private var failedLoads = 0
@@ -787,7 +792,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// screen meanwhile, so this gives up more slowly than the load gate: the node gets 30
     /// seconds to connect, or the phone to come online, and the computer 10 seconds of
     /// probes, from a second in, as Ovenlight checks that the node outlived the time away
-    /// (see `NodeManager.didBecomeActive`). A page the person is typing in stays.
+    /// (see `NodeManager.didBecomeActive`). A page the person is typing in stays. The check
+    /// ends as the page leaves the screen, where its copy would replace a page the pool keeps
+    /// for its return: the return checks anew.
     private func checkStillLive() {
         guard let node, keepWarm != nil, gate == .ready, copyMade == nil else { return }
         liveCheck?.cancel()
@@ -796,7 +803,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             let start = ContinuousClock.now
             var probingSince: ContinuousClock.Instant?
             checking: while true {
-                guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped else { return }
+                guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped,
+                      webView?.window != nil else { return }
                 switch node.state {
                 case .needsLogin, .awaitingApproval:
                     // Sign-in and approval have their own screens.
@@ -812,7 +820,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }
                 }
             }
-            guard let self, copyMade == nil, gate == .ready, !stopped, await !isTyping(), !Task.isCancelled else { return }
+            guard let self, copyMade == nil, gate == .ready, !stopped, await !isTyping(), !Task.isCancelled,
+                  webView?.window != nil else { return }
             if await showCopy() { watchForLive() }
         }
     }

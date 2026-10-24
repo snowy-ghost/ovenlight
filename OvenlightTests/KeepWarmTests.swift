@@ -1161,6 +1161,58 @@ final class CoordinatorLoadTests: XCTestCase {
 /// One app's Keep Warm session as its coordinator opens the copy.
 @MainActor
 final class KeepWarmSessionTests: XCTestCase {
+    private var windows: [UIWindow] = []
+
+    override func tearDown() async throws {
+        windows.forEach { $0.isHidden = true }
+    }
+
+    /// The coordinator of `app`'s page through `node`, as the pool makes it, with its view in
+    /// a window, and the view that holds it there.
+    private func page(of app: WebApp, through node: MembershipNode) -> (WebCoordinator, WKWebView, UIView) {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
+        node.attach(webView.configuration.websiteDataStore, for: app.id)
+        let coordinator = WebCoordinator(app: app, node: node)
+        webView.navigationDelegate = coordinator
+        coordinator.webView = webView
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
+        let controller = UIViewController()
+        controller.view.addSubview(webView)
+        window.rootViewController = controller
+        window.isHidden = false
+        windows.append(window)
+        return (coordinator, webView, controller.view)
+    }
+
+    /// A live page's check that its computer is still there ends once the page closes to the
+    /// launcher: off screen it would swap the page the pool keeps for its copy. Opening the
+    /// app again starts a new one.
+    func testALiveCheckEndsOffScreen() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let (coordinator, webView, holder) = page(of: app, through: MembershipNode(id: "keep-warm-session-test") { nil })
+        defer { coordinator.stop() }
+        coordinator.pretend(gate: .ready)
+        coordinator.hasLoadedOnce = true
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        Task { await check.value; ended.withLock { $0 = true } }
+        // Its node isn't up, which the check gives 30 seconds.
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertFalse(ended.withLock { $0 }, "the check ended on screen")
+        webView.removeFromSuperview()
+        for _ in 0..<30 where !ended.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(ended.withLock { $0 }, "the check ran on off screen")
+        holder.addSubview(webView)
+        coordinator.appeared()
+        XCTAssertNotEqual(coordinator.liveCheck, check, "opened again, the page doesn't check")
+    }
+
     /// Two opens at once, as Reload while the load gate's own open runs: one opens the copy,
     /// the other waits for it, and from the first no new copy is fetched under it.
     func testOpensAtOnceShareOneAndNoFetchStartsUnderThem() async throws {
