@@ -105,19 +105,21 @@ final class WebViewPool: ObservableObject {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.applicationNameForUserAgent = userAgentName(after: config.applicationNameForUserAgent)
-        // In every frame: WebKit runs it in a frame's first about:blank document too, as the
-        // frame is made, so no page can reach a frame that still has WebRTC.
-        config.userContentController.addUserScript(WKUserScript(source: noWebRTC, injectionTime: .atDocumentStart,
+        // In every frame. WebKit also runs it in a frame's first about:blank document, but only
+        // for a frame made without an address to load (see docs/security.md).
+        config.userContentController.addUserScript(WKUserScript(source: noDirectConnections, injectionTime: .atDocumentStart,
                                                                 forMainFrameOnly: false))
     }
 
-    /// Takes WebRTC away from pages. Its traffic goes around the node's proxy, to any address
-    /// a page names through a TURN relay, and nothing in Ovenlight uses it. Each interface
-    /// becomes a fixed undefined that page script can't delete or set back.
-    static let noWebRTC = """
+    /// Takes WebRTC and WebTransport away from pages. Their traffic goes around the node's
+    /// proxy: WebRTC's to any address a page names through a TURN relay, and on iOS 26
+    /// WebTransport's straight to it (on iOS 27 it fails at once and sends nothing). Nothing in
+    /// Ovenlight uses either. Each interface becomes a fixed undefined that page script can't
+    /// delete or set back.
+    static let noDirectConnections = """
         for (const target of [window, Window.prototype]) {
             for (const name of Object.getOwnPropertyNames(target)) {
-                if (!/^(webkit)?RTC/.test(name)) continue;
+                if (!/^((webkit)?RTC|WebTransport)/.test(name)) continue;
                 delete target[name];
                 if (target === window) Object.defineProperty(window, name, { value: undefined });
             }
@@ -323,7 +325,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// Waits for the node, then probes this app's host until it answers or time runs out.
     private func runGate() async {
-        if let webView, !(await LocalAddressRules.install(in: webView)) { return giveUp() }
+        if let webView, !(await ContentRules.install(in: webView)) { return giveUp() }
         // A shared app always goes through its owner's node; without one it has no way in.
         if app.isShared && node == nil { return await GuestManager.shared.collectOrphans() }
         // An app of your own on no tailnet Ovenlight knows, such as one from a tailnet the
@@ -1382,6 +1384,8 @@ enum DownloadPolicy {
     }
 }
 
+/// What WebKit would send past the node's proxy, blocked in every app view.
+///
 /// WebKit sends a load to the phone's loopback address or its own network address straight
 /// out, past the node's proxy, which would refuse it. These rules block every load to a
 /// loopback, private or link-local IP literal, in an app's frames and from its scripts alike,
@@ -1389,8 +1393,13 @@ enum DownloadPolicy {
 /// (100.64.0.0/10 and Tailscale's fd7a:115c:a1e0::/48) are left to the proxy, which allows
 /// only the node's peers, and names go through it as well. Release builds also block the name
 /// localhost, in case WebKit sends it out as it does the loopback literals.
+///
+/// On iOS 26, WebKit also looks up the name in each `<link rel=dns-prefetch>` with the
+/// phone's own DNS. It checks each hint, and each preconnect, against the rules as a ping, so a
+/// rule blocking pings drops them, with `<a ping>` reports. Preconnects went through the proxy
+/// anyway. Beacons aren't pings and still go.
 @MainActor
-enum LocalAddressRules {
+enum ContentRules {
     /// Hosts as WebKit writes them in a URL: IPv4 in dotted decimal, IPv6 bracketed in
     /// compressed hex, an IPv4-mapped address as `::ffff:7f00:1`. A url-filter has no
     /// alternation, so each range needs its own pattern.
@@ -1421,18 +1430,19 @@ enum LocalAddressRules {
 
     static func json(blockingLocalhost: Bool = blocksLocalhost) -> String {
         let blocked = blockedHosts + (blockingLocalhost ? localhostHosts : [])
-        let rules = blocked.map { ["trigger": ["url-filter": urlFilter(host: $0)], "action": ["type": "block"]] }
+        let rules: [[String: [String: Any]]] = blocked.map { ["trigger": ["url-filter": urlFilter(host: $0)], "action": ["type": "block"]] }
             + allowedHosts.map { ["trigger": ["url-filter": urlFilter(host: $0)], "action": ["type": "ignore-previous-rules"]] }
+            + [["trigger": ["url-filter": ".*", "resource-type": ["ping"]], "action": ["type": "block"]]]
         return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
     }
 
     private static let compiled = Task { () -> WKContentRuleList? in
         do {
-            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "local-addresses",
+            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "content-rules",
                                                                                      encodedContentRuleList: json())
         } catch {
             Logger(subsystem: "com.snowyghost.ovenlight", category: "node")
-                .error("local address rules didn't compile: \(String(describing: error), privacy: .public)")
+                .error("content rules didn't compile: \(String(describing: error), privacy: .public)")
             return nil
         }
     }

@@ -530,7 +530,8 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   page brings it back. With no status bar above the band (a phone on its side, the iPhone
   Duo's cover), the handle's tap reaches 44 points down at its middle. Tapping the status
   bar scrolls the page to the top, as iOS does, and leaves the chrome alone. Ovenlight
-  removes WebRTC from every frame of every page (`WebViewPool.noWebRTC`).
+  removes WebRTC and WebTransport from the page in every frame
+  (`WebViewPool.noDirectConnections`), with the gaps that security.md names.
 - **Lock.** What locking holds back is in [security.md](security.md#on-the-phone).
   `WebViewPool.stopCapture` ends the microphone and camera streams already running.
 - **Permissions.** Besides the camera (scanning invite codes, and pages when allowed) and

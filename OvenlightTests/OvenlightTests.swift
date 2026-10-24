@@ -411,33 +411,56 @@ final class UserAgentTests: XCTestCase {
     }
 }
 
-final class NoWebRTCTests: XCTestCase {
+final class NoDirectConnectionsTests: XCTestCase {
     /// As Ovenlight's views are configured: no WebRTC in the page, in a fresh about:blank
     /// frame (the usual way back to an interface a page took away), or in a srcdoc frame,
     /// and page script can't put it back.
     @MainActor
     func testPagesAndTheirFramesHaveNoWebRTC() async throws {
+        let names = ["RTCPeerConnection", "RTCDataChannel", "RTCSessionDescription", "RTCIceCandidate", "webkitRTCPeerConnection"]
+        try await assertGone(names, pattern: "RTC")
+    }
+
+    /// The same for WebTransport.
+    @MainActor
+    func testPagesAndTheirFramesHaveNoWebTransport() async throws {
+        try await assertGone(["WebTransport", "WebTransportError"], pattern: "WebTransport")
+    }
+
+    /// `names` in each frame, then the first of them after page script tries to put it back,
+    /// then every window property matching `pattern` that's still there. A secure page, since
+    /// WebKit offers WebTransport only to one.
+    @MainActor
+    private func assertGone(_ names: [String], pattern: String) async throws {
+        let gone = names.map { _ in "undefined" }.joined(separator: ",")
+        let seen = try await types(of: names, puttingBack: names[0], pattern: pattern)
+        XCTAssertEqual(seen, [gone, gone, gone, gone, "undefined", ""])
+    }
+
+    @MainActor
+    private func types(of names: [String], puttingBack name: String? = nil, pattern: String = "^$") async throws -> [String] {
         let config = WKWebViewConfiguration()
         WebViewPool.configure(config)
         let view = WKWebView(frame: .zero, configuration: config)
-        view.loadHTMLString("<iframe id=doc srcdoc='<p>hi</p>'></iframe>", baseURL: URL(string: "https://example.com/"))
+        view.loadSimulatedRequest(URLRequest(url: URL(string: "https://example.com/")!),
+                                  responseHTML: "<iframe id=doc srcdoc='<p>hi</p>'></iframe>")
         for _ in 0..<50 where try await view.evaluateJavaScript("document.readyState == 'complete' && !!document.getElementById('doc')") as? Bool != true {
             try await Task.sleep(for: .milliseconds(100))
         }
         let result = try await view.callAsyncJavaScript("""
             const blank = document.body.appendChild(document.createElement("iframe")).contentWindow;
             const frames = [window, blank, window[window.length - 1], document.getElementById("doc").contentWindow];
-            const seen = frames.map(w => [typeof w.RTCPeerConnection, typeof w.RTCDataChannel, typeof w.RTCSessionDescription,
-                                          typeof w.RTCIceCandidate, typeof w.webkitRTCPeerConnection].join());
-            delete window.RTCPeerConnection;
-            try { window.RTCPeerConnection = Object; } catch {}
-            try { Object.defineProperty(window, "RTCPeerConnection", { value: Object }); } catch {}
-            seen.push(typeof RTCPeerConnection);
-            seen.push(Object.getOwnPropertyNames(window).filter(n => /RTC/.test(n) && window[n] !== undefined).join());
+            const seen = frames.map(w => names.map(n => typeof w[n]).join());
+            if (name) {
+                delete window[name];
+                try { window[name] = Object; } catch {}
+                try { Object.defineProperty(window, name, { value: Object }); } catch {}
+                seen.push(typeof window[name]);
+                seen.push(Object.getOwnPropertyNames(window).filter(n => new RegExp(pattern).test(n) && window[n] !== undefined).join());
+            }
             return seen;
-            """, contentWorld: .page)
-        let gone = Array(repeating: "undefined", count: 5).joined(separator: ",")
-        XCTAssertEqual(result as? [String], [gone, gone, gone, gone, "undefined", ""])
+            """, arguments: ["names": names, "name": name ?? NSNull(), "pattern": pattern], contentWorld: .page)
+        return try XCTUnwrap(result as? [String])
     }
 }
 
@@ -1773,15 +1796,15 @@ private final class RedirectingProtocol: URLProtocol {
 }
 
 @MainActor
-final class LocalAddressRulesTests: XCTestCase {
+final class ContentRulesTests: XCTestCase {
     /// What WebKit does with the rules: blocked if a block rule matches and no later
     /// ignore-previous-rules rule does. url-filters are case-insensitive by default.
     private func blocks(_ url: String, blockingLocalhost: Bool = false) -> Bool {
         func matches(_ host: String) -> Bool {
-            url.range(of: LocalAddressRules.urlFilter(host: host), options: [.regularExpression, .caseInsensitive]) != nil
+            url.range(of: ContentRules.urlFilter(host: host), options: [.regularExpression, .caseInsensitive]) != nil
         }
-        let blocked = LocalAddressRules.blockedHosts + (blockingLocalhost ? LocalAddressRules.localhostHosts : [])
-        return blocked.contains(where: matches) && !LocalAddressRules.allowedHosts.contains(where: matches)
+        let blocked = ContentRules.blockedHosts + (blockingLocalhost ? ContentRules.localhostHosts : [])
+        return blocked.contains(where: matches) && !ContentRules.allowedHosts.contains(where: matches)
     }
 
     func testBlocksLoopbackAndLocalAddressesOnly() {
@@ -1823,7 +1846,7 @@ final class LocalAddressRulesTests: XCTestCase {
         let store = try XCTUnwrap(WKContentRuleListStore(url: dir))
         for localhost in [false, true] {
             _ = try await store.compileContentRuleList(forIdentifier: "test",
-                                                       encodedContentRuleList: LocalAddressRules.json(blockingLocalhost: localhost))
+                                                       encodedContentRuleList: ContentRules.json(blockingLocalhost: localhost))
         }
     }
 }

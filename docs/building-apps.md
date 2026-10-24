@@ -383,9 +383,9 @@ listed below, and wraps `getUserMedia`, `URL.createObjectURL` and clicks on
   address load in the same view; any other site opens in a browser on top of Ovenlight.
 - **Service workers and offline copies.** Ovenlight doesn't run them: assume the app is
   online.
-- **WebRTC.** It isn't available: Ovenlight removes it from pages, since its traffic would
-  go around Ovenlight's connection to the computer. Don't build calls or peer-to-peer
-  features.
+- **WebRTC and WebTransport.** They aren't available: their traffic would go around
+  Ovenlight's connection to the computer, so Ovenlight removes them from pages (Android's
+  WebView refuses WebTransport itself). Don't build calls or peer-to-peer features.
 - **Location.** Ovenlight doesn't ask the phone for location, so `navigator.geolocation`
   always fails with a permission error.
 - **Speech recognition and barcode detection.** On Android, `SpeechRecognition` and
