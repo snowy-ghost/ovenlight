@@ -325,15 +325,15 @@ func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 	down := func(context.Context, string, string) (*http.Response, error) {
 		return nil, errors.New("connection refused")
 	}
-	if _, err := s.Build(t.Context(), "sam", host, nil, down); !errors.Is(err, ErrUnavailable) {
+	if _, err := s.Build(t.Context(), "sam", host, nil, down); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, ErrUnavailable) {
 		t.Errorf("err = %v", err)
 	}
-	// Server errors are no answer either, and a failure is answered again for a minute
-	// without asking the app.
+	// Server errors are no answer either, though the app is up, and a failure is answered
+	// again for a minute without asking the app.
 	c.add(Fresh)
 	a := newApp(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", http.StatusServiceUnavailable) })
 	for range 2 {
-		if man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); !errors.Is(err, ErrUnavailable) {
+		if man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrNoAnswer) {
 			t.Errorf("man = %+v, err = %v", man, err)
 		}
 	}

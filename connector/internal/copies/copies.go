@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
@@ -53,6 +55,10 @@ const (
 // ErrUnavailable is a build that got no answer worth keeping: the app didn't answer, or
 // answered only with errors. The member's last copy stays as it was.
 var ErrUnavailable = errors.New("the app isn't answering")
+
+// ErrNoAnswer is the ErrUnavailable of a build no request got any answer to, not even an
+// error: the app is down or hung for everyone, not failing one member.
+var ErrNoAnswer = fmt.Errorf("%w: no request got an answer", ErrUnavailable)
 
 // ErrNoCopy is a build whose start page the app refused, or answered with something a
 // copy can't keep: the member has no copy, and their last one goes.
@@ -509,12 +515,21 @@ type result struct {
 // the member has opened it, is ErrNoCopy when it's gone and was already refusedSince
 // refusalGrace ago, and otherwise keeps its last answer as if it had failed, which it
 // reports as refused, as do the paths gone with it, since the refusal may be a moment's.
-// A build with nothing new and something failed is ErrUnavailable, so the member's last
-// copy stays. It also returns the paths the app answered, and the ones no longer worth
-// asking.
+// A build with nothing new and something failed is ErrUnavailable, or ErrNoAnswer when
+// no request got a response, so the member's last copy stays. It also returns the paths
+// the app answered, and the ones no longer worth asking.
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string,
 	whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
 	b := &budget{left: maxCopy}
+	var heard atomic.Bool
+	ask := fetch
+	fetch = func(ctx context.Context, path, accept string) (*http.Response, error) {
+		resp, err := ask(ctx, path, accept)
+		if err == nil {
+			heard.Store(true)
+		}
+		return resp, err
+	}
 	last := map[string]Entry{}
 	if prev != nil {
 		for _, e := range prev.Entries {
@@ -592,6 +607,9 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 		}
 	}
 	if len(answered) == 0 && missed {
+		if !heard.Load() {
+			return nil, nil, nil, refused, ErrNoAnswer
+		}
 		return nil, nil, nil, refused, ErrUnavailable
 	}
 	slices.SortFunc(man.Entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
