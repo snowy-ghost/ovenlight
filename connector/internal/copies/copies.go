@@ -96,7 +96,7 @@ type Fetch func(ctx context.Context, path, accept string) (*http.Response, error
 type member struct {
 	UserID       string    `json:"userId"`
 	Requests     []Request `json:"requests"`
-	LastOpened   time.Time `json:"lastOpened,omitzero"` // when the member last asked for a page of the app themselves (see Record)
+	LastOpened   time.Time `json:"lastOpened,omitzero"` // when the member last asked the app for something themselves (see Opened)
 	Manifest     *Manifest `json:"manifest,omitempty"`
 	RefusedSince time.Time `json:"refusedSince,omitzero"` // since the app first refused the start page, of late
 
@@ -236,6 +236,22 @@ func secretQuery(raw string) bool {
 	return false
 }
 
+// Opened notes that the member asked the app for something themselves, whether their
+// copy keeps it or not, unless their request has ended meanwhile (see Build). As with a
+// path in Record, the time moves at most once per seenEvery.
+func (s *Store) Opened(ctx context.Context, userID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
+	m := s.memberLocked(userID)
+	if now := s.Now(); m != nil && now.Sub(m.LastOpened) >= seenEvery {
+		m.LastOpened = now
+		s.changedLocked(m)
+	}
+}
+
 // Record notes that the member got path (its query included) with the Accept they sent,
 // unless their request has ended meanwhile (see Build).
 func (s *Store) Record(ctx context.Context, userID, path, accept string) {
@@ -257,12 +273,10 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 			return
 		}
 		m.Requests[i].Accept, m.Requests[i].Seen, m.Requests[i].Opened = accept, now, true
-		m.LastOpened = now
 		s.changedLocked(m)
 		return
 	}
 	m.Requests = trim(append(m.Requests, Request{Path: path, Accept: accept, Seen: now, Opened: true}), now)
-	m.LastOpened = now
 	s.changedLocked(m)
 }
 
@@ -333,11 +347,11 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case !m.openedLately(now):
 			s.mu.Unlock()
 			return nil, ErrNoCopy
-		case m.Manifest != nil && now.Sub(m.Manifest.Made) < Fresh:
+		case m.Manifest != nil && fresh(m.Manifest.Made, now):
 			man := m.Manifest
 			s.mu.Unlock()
 			return man, nil
-		case m.building == nil && m.failed != nil && now.Sub(m.failedAt) < Fresh:
+		case m.building == nil && m.failed != nil && fresh(m.failedAt, now):
 			err := m.failed
 			s.mu.Unlock()
 			return nil, err
@@ -355,6 +369,13 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		}
 		s.mu.Lock()
 	}
+}
+
+// fresh reports whether t was less than Fresh ago. A time ahead of now, from a clock set
+// back since, wasn't: the next copy would wait for the clock to catch up.
+func fresh(t, now time.Time) bool {
+	age := now.Sub(t)
+	return age >= 0 && age < Fresh
 }
 
 // build makes the member's copy and keeps it, unless the member was deleted meanwhile.

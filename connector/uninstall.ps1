@@ -1,5 +1,5 @@
-# Stops and removes the ovenlight scheduled task, its binaries (the updater's too) and its
-# PATH entry.
+# Stops and removes the ovenlight scheduled task, its binaries (the updater's too), its
+# PATH entry and the Keep Warm copies.
 # Node state, the app list, the updater's state (update.json, updates-off) and the log
 # stay, so a reinstall needs no new logins; --purge deletes them too, with the stored API
 # credential, the guest records, the feedback inbox and the policy backups (the nodes then
@@ -55,7 +55,10 @@ $envKey.Close()
 Remove-Item -Force -ErrorAction SilentlyContinue $bin, (Join-Path $binDir 'ovenlight.old*.exe'), (Join-Path $binDir 'ovenlight.prev.exe'),
   (Join-Path $binDir 'ovenlight.next.exe'), (Join-Path $binDir 'ovenlight.download'), (Join-Path $support 'update-trial.json'),
   (Join-Path $support 'ovenlight.sock'), (Join-Path $support 'ovenlight.lock')
-Write-Output "removed $task"
+# The copies hold the apps' pages and data as each person saw them, and only a running
+# connector ages them out. A reinstall needs none of them.
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $support 'copies')
+Write-Output "removed $task and the Keep Warm copies"
 
 if ($args -contains '--purge') {
   # The log names guests, devices and your login.

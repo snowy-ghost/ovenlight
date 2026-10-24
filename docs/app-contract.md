@@ -84,8 +84,9 @@ Values that aren't plain ASCII are RFC 2047 encoded, as `tailscale serve` does.
 
 Incoming `X-Forwarded-*`, `X-Real-IP` and `Forwarded` are dropped (underscore spellings
 too), and the connector sets `X-Forwarded-For`, `X-Forwarded-Host` and
-`X-Forwarded-Proto`. The request keeps its tailnet `Host`
-(`<slug>.<tailnet>.ts.net`).
+`X-Forwarded-Proto`, except on Keep Warm's requests for a copy, which carry no
+`X-Forwarded-For` ([Keep Warm copies](#keep-warm-copies)). The request keeps its tailnet
+`Host` (`<slug>.<tailnet>.ts.net`).
 
 ### HTTPS, streaming and WebSockets
 

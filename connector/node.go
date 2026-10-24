@@ -58,16 +58,15 @@ type appNode struct {
 	// turns off its key expiry, so it never needs a browser sign-in.
 	untaggedKey bool
 
-	srv     *tsnet.Server
-	logs    *restartingFile // backend.log, which close() closes so the node's directory can go
-	lc      *local.Client
-	whoIs   func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error) // lc.WhoIs; tests stub it
-	proxy   *httputil.ReverseProxy
-	copies  *copies.Store // Keep Warm copies of the app (see copies.go)
-	noStore []string      // paths the app answered with no-store, which copies leave out (sawNoStore); under mu
-	ctx     context.Context
-	cancel  context.CancelFunc
-	logf    func(format string, args ...any)
+	srv    *tsnet.Server
+	logs   *restartingFile // backend.log, which close() closes so the node's directory can go
+	lc     *local.Client
+	whoIs  func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error) // lc.WhoIs; tests stub it
+	proxy  *httputil.ReverseProxy
+	copies *copies.Store // Keep Warm copies of the app (see copies.go)
+	ctx    context.Context
+	cancel context.CancelFunc
+	logf   func(format string, args ...any)
 
 	mu        sync.Mutex
 	app       App
@@ -709,7 +708,6 @@ type NodeStatus struct {
 	Tags      []string   `json:"tags,omitempty"`
 	DeviceID  string     `json:"deviceId,omitempty"`
 	KeyExpiry *time.Time `json:"keyExpiry,omitempty"` // nil when the node's key doesn't expire
-	NoStore   []string   `json:"noStore,omitempty"`   // paths the app answered with no-store, which copies leave out
 	Error     string     `json:"error,omitempty"`
 	Cert      string     `json:"certificate,omitempty"`      // fetching, ready or failed, once the node serves HTTPS
 	CertErr   string     `json:"certificateError,omitempty"` // why the last try to get it failed
@@ -723,8 +721,7 @@ func (n *appNode) status() NodeStatus {
 		owner = n.owner
 	}
 	s := NodeStatus{appInfo: n.app.view(), Backend: n.backend, DNSName: n.dnsName, Owner: owner, NodeUser: n.owner, OwnerName: n.ownerName,
-		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: n.lastErr, Cert: n.cert, CertErr: n.certErr,
-		NoStore: slices.Clone(n.noStore)}
+		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: n.lastErr, Cert: n.cert, CertErr: n.certErr}
 	switch {
 	// tsnet keeps serving when the node loses its login, though nobody can reach it then.
 	case n.serving && n.backend != "NeedsLogin" && n.backend != "NeedsMachineAuth":

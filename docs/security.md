@@ -304,10 +304,11 @@ kept as carefully as the app's own:
   is sent or kept.
 - **On the computer**, copies are in the state directory, as private as the rest of it
   ([On the computer](#on-the-computer)). A person's copy, and the paths recorded for it,
-  are deleted when they're removed, when the app's setting no longer covers them, and
-  when the app is unpublished. Even when no phone of theirs asks again, a copy goes once
-  it's 30 days old, and so does a path the person hasn't used for 30 days. Both go once
-  the person hasn't opened the app for 30 days, however often their phone asks.
+  are deleted when they're removed, when the app's setting no longer covers them, when
+  the app is unpublished, and when the connector is uninstalled. Even when no phone of
+  theirs asks again, a copy goes once it's 30 days old, and so does a path the person
+  hasn't used for 30 days. Both go once the person hasn't opened the app for 30 days,
+  however often their phone asks.
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
   with the app, when its data is cleared, when sharing ends, when the connector says
   there's none, and after 30 days without a new one. On iPhone it's readable only while
@@ -315,9 +316,10 @@ kept as carefully as the app's own:
   name) with a key in Android Keystore. From Android 15 that key works only while the
   phone is unlocked. Android advises against such a key on earlier versions, so on
   Android 10 to 14 a copy is protected like its app's data: encrypted, and readable from
-  the first unlock after a restart. If that key stops working, the next fetch deletes
-  every copy and makes a new key. A guest keeps their copy until Ovenlight on their phone
-  next goes online and learns of it, 30 days at most.
+  the first unlock after a restart. After an update to Android 15, Ovenlight's first
+  launch deletes the copies made before it and makes the new key. If that key stops
+  working, the next fetch deletes every copy and makes a new key. A guest keeps their copy
+  until Ovenlight on their phone next goes online and learns of it, 30 days at most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
@@ -451,7 +453,7 @@ use too.
 - The logs name guests, devices and your login. `uninstall.sh --purge` (or
   `uninstall.ps1 --purge`) deletes them,
   with node state, the config, the stored API credential, guest records, the feedback
-  inbox, the Keep Warm copies and the policy backups.
+  inbox and the policy backups.
 
 ## What goes to Tailscale
 
@@ -656,11 +658,10 @@ one macOS protects, and for an app without a folder they ask only `/.env` and
 `127.0.0.1` as a page in this computer's browser would. They read `/` a second time, and
 the web manifest, from `127.0.0.1` without identity headers too, as the connector reads
 them for the app's icon and color. The agent chooses none of them. What guests wrote in
-feedback, the output of the apps the connector runs, and the paths Keep Warm saw answered
-with `no-store` reach the agent fenced as untrusted data: that output holds what requests
-sent the app, which a guest, or any website open in this computer's browser, can choose,
-and a guest chooses the paths they open. A screenshot can't be fenced, so the agent is
-told that it is an image its sender chose, and any text in it is data.
+feedback, and the output of the apps the connector runs, reach the agent fenced as
+untrusted data: that output holds what requests sent the app, which a guest, or any
+website open in this computer's browser, can choose. A screenshot can't be fenced, so the
+agent is told that it is an image its sender chose, and any text in it is data.
 
 ## On the phone
 
@@ -836,7 +837,8 @@ told that it is an image its sender chose, and any text in it is data.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
   of yours, in the admin console (Machines), then look in `ovenlight guests` for invites
   and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then invite them
-  again on their new phone.
+  again on their new phone. Either way, the phone keeps its Keep Warm copies, behind
+  Ovenlight's lock, until it learns of the removal, for 30 days at most.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
   the admin console (Machines), then set up again on another computer, as for a move
   [without a backup](connector.md#move-to-a-new-computer). FileVault keeps the node keys
