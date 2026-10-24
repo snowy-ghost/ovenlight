@@ -54,7 +54,9 @@ The connector refuses most requests another website makes on a visitor's behalf 
 reaches the app as a top-level GET or HEAD navigation. So a GET or HEAD must never
 change state: no "delete on GET", no one-click actions behind a link. Keep Warm also
 repeats a person's GET requests, as that person, each time it makes their copy
-([Keep Warm copies](#keep-warm-copies)).
+([Keep Warm copies](#keep-warm-copies)). With Pilot Light it also makes copies on the
+mailbox's own schedule, and asks for a person invited, as that person, before they join,
+so an app that records a visit on a GET checks for `Ovenlight-Copy: 1` first.
 
 ### Key user data by Ovenlight-User-Id
 
@@ -210,6 +212,9 @@ the app at its own address, so the page finds the storage it left on the iPhone.
 connector makes each person's copy by sending the GET requests their devices made through
 it again, as that person, so each copy is that person's own view. The owner gets one, and
 guests get theirs once the owner allows it ([connector.md](connector.md#keep-warm)).
+With Pilot Light, the connector also makes copies on the mailbox's own schedule, and a
+starter copy for each open invite, asked for as the person invited before they join
+([security.md](security.md#in-the-mailbox)).
 
 What a copy keeps:
 
@@ -264,8 +269,9 @@ service reads none of it ([security.md](security.md#pilot-light)).
   ```
 
   `to` is a list of user IDs as `Ovenlight-User-Id` gives them, or `"everyone"`: the
-  owner and every guest. The URL is on `127.0.0.1`, and the token is the app's own, new
-  each time the connector starts it.
+  owner and every guest. The URL is on `127.0.0.1`, and the token is the app's own: it
+  stays the same while the connector runs, the app's restarts included, and is new each
+  time the connector itself starts.
 - **From anything else:** `ovenlight notify <slug> --to <person> --title <text>`
   ([connector.md](connector.md#notifications)).
 - **Answers:** 200 `{"devices": n}`, the iPhones it went to, which is 0 while nobody it's

@@ -404,10 +404,12 @@ somewhere that isn't the owner's, so it is sealed like a message.
   copy for those 30 days.
 - **Starter copies.** An invite link carries the connector's signing key (`sign`). The
   phone derives the starter's name and key from the link's auth key, and opens a starter
-  only when that key signed it. A starter holds the start page and the paths whose answer
-  to the person invited is byte for byte the owner's own, so the owner's searches and
-  personal pages never reach them. A leaked link opens the starter until the invite is
-  claimed, canceled or expires, as it can already join.
+  only when that key signed it. A starter is built as the person invited. It holds the
+  start page, where it redirects, and the owner's other paths that have no query, aren't
+  pages (HTML, or of no declared type) and answer the person invited exactly as they
+  answer the owner, status and headers included. So the owner's searches and personal
+  pages never reach them, nor the path of any page the owner opened. A leaked link opens
+  the starter until the invite is claimed, canceled or expires, as it can already join.
 - **Retention.** The relay deletes a starter when its invite expires, and everything a
   connector keeps 30 days after the connector last wrote with a purchase that counts.
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a

@@ -100,9 +100,12 @@ in: [app-contract.md](app-contract.md#discovery-name-icon-and-color).
 
 ### `POST /__ovenlight/claim`
 
-A guest device binds itself to an invite. Body: `{"key": "<the invite's auth key>"}`.
-The connector matches the key's SHA-256 against its open invites. The claim may arrive at
-any of the connector's shareable app nodes:
+A guest device binds itself to an invite. Body:
+`{"key": "<the invite's auth key>", "waited": 5400}`. `waited` is optional: how long, in
+seconds, the phone has waited to claim since it accepted the invite. A claim that waited
+a minute or more shows among the app's `waits` in `GET /v1/pilot-light`. The connector
+matches the key's SHA-256 against its open invites. The claim may arrive at any of the
+connector's shareable app nodes:
 
 - At the invite's own app, the calling device must already carry the app's guest tag:
   either it joined with that key, or the owner added the tag to a device the person
@@ -193,8 +196,13 @@ which a web page sends, gets 403 `bad_request`. Registers the calling device for
 notifications (Pilot Light):
 
 ```json
-{"token": "<APNs device token, lowercase hex>", "sandbox": false, "key": "<the device's X25519 public key, base64>", "enabled": true}
+{"token": "<APNs device token, lowercase hex>", "sandbox": false, "key": "<the device's X25519 public key, base64>", "enabled": true, "misses": {"none": 1, "old": 2}}
 ```
+
+`misses` is optional: the times since the last registration that the person opened the
+app while its computer couldn't be reached and found no copy (`none`) or an old one
+(`old`). They count toward the app's `missing` and `old` in `GET /v1/pilot-light`, or
+its `copiesOff` when Keep Warm keeps no copy for that person, at most 100 a device a day.
 
 With `"enabled": false` the device gets none of the app's notifications, but stays for the
 computer's sleep alert. `{"remove": true}`, with the token when the iPhone knows it, is
@@ -258,7 +266,7 @@ CORS preflight the API never grants.
 | `DELETE /v1/guests/{ref}` | a device ID removes that one device; an invite ID removes the devices that claimed it (several, for a review invite) and cancels the invite if it is still open; a person ID or name removes every device and open invite of that person. `?app=<slug>` limits it to one app; `?by=person` reads `ref` only as a person ID |
 | `GET /v1/feedback` | the inbox, newest first; `?app=<slug>`, `?limit=<n>`. `ovenlight feedback --json`, the MCP server's `feedback_list` and `status --json` (`sharing.latestFeedback`) use the same view |
 | `GET /v1/feedback/{id}/screenshot` | the PNG |
-| `GET /v1/pilot-light` | `active`, `product`, `expires`, `alerts` (this computer's sleep alert) and `devices` (devices that take any app's notifications), read from the stored purchase without checking its signature: the relay checks it |
+| `GET /v1/pilot-light` | `active`, `refused` (present and `true` when the relay turned the stored purchase down, the last time it was asked), `product`, `expires`, `alerts` (this computer's sleep alert) and `devices` (devices that take any app's notifications), read from the stored purchase without checking its signature: the relay checks it. `apps` has each app's counts over the last 7 days: `slug`, `refused` (notifications not sent for want of Pilot Light), `waits` (claims that waited for this computer: `name`, `seconds`, `at`), `missing` and `old` (openings that found no copy, or an old one, while this computer couldn't be reached), `copiesOff` (openings that found none because Keep Warm keeps no copy for that person) and `tooLarge` (present and `true` for an app whose copies pass 64 MiB, which the mailbox leaves out) |
 | `PUT /v1/pilot-light` | `{"transaction": "<StoreKit signed transaction>"}` keeps whichever of it and the stored one expires later, and answers as `GET` does |
 | `PUT /v1/pilot-light/alerts` | `{"on": false}` turns this computer's sleep alert off, and `true` on |
 | `DELETE /v1/pilot-light` | forgets the purchase |
@@ -318,7 +326,7 @@ sorts them by name.
 | `host` | yes | the app node's MagicDNS name, a plain DNS name |
 | `owner` | no | how the owner calls themself |
 | `name` | no | the app's name |
-| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url; without it the phone fetches no starter copy (see Pilot Light's mailbox) |
+| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url; without it the phone fetches no starter copy ([security.md](security.md#in-the-mailbox)) |
 | `to` | no | the name the owner gave the person invited |
 
 The phone trims labels (`owner`, `name`, `to`), drops control characters, and keeps at
