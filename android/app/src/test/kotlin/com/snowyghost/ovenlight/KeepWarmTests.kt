@@ -461,6 +461,7 @@ class KeepWarmTests {
         assertEquals("/x%01%7C", target("/x%01|"))
         assertEquals("/x%+1|", target("/x%+1|"))
         assertEquals("/x%-1|", target("/x%-1|"))
+        assertEquals("non-ASCII digits are no escape", "/x%\u0661\u0662|", target("/x%\u0661\u0662|"))
         val held = responder(recipeBox + Answer("/api/items?filter={%22done%22:false}", headers = mapOf("Content-Type" to "application/json"), body = "[]"))
         assertEquals("[]", CopyServer(held).answer(CopyRequest("GET", "https://$appHost/api/items?filter={%22done%22:false}"))?.text)
     }
