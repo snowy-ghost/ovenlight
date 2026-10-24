@@ -438,3 +438,18 @@ class CoordinatorLoadTests {
         assertEquals("Slow", evaluate(page.view, "document.body.innerText"))
     }
 }
+
+/** Android only: the phone's seal, with no key yet, as a copy's first bodies are sealed at once. */
+@RunWith(AndroidJUnit4::class)
+class KeystoreSealTests {
+    @Test
+    fun testFirstSealsAtOnceShareOneKey() {
+        java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("keep-warm-copies")
+        val sealed = arrayOfNulls<ByteArray>(8)
+        val start = CountDownLatch(1)
+        val threads = sealed.indices.map { i -> kotlin.concurrent.thread { start.await(); sealed[i] = KeystoreSeal.seal("body $i".toByteArray(), "S/$i") } }
+        start.countDown()
+        threads.forEach { it.join() }
+        sealed.forEachIndexed { i, bytes -> assertEquals("body $i", KeystoreSeal.open(bytes!!, "S/$i").decodeToString()) }
+    }
+}

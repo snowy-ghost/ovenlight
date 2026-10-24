@@ -21,6 +21,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.days
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -105,8 +106,8 @@ data class CopyManifest(val version: Int, val made: Instant, val entries: List<E
 }
 
 /**
- * Seals a copy's files on the phone, each under its own name, so a file read back is the one
- * written there and nothing else: AES-GCM, with the name as associated data.
+ * Seals a copy's files on the phone, each under its store and its own name, so a file read
+ * back is the one written there and nothing else: AES-GCM, with that name as associated data.
  */
 interface CopySeal {
     fun seal(plain: ByteArray, name: String): ByteArray
@@ -167,6 +168,8 @@ open class KeySeal(private val key: SecretKey) : CopySeal {
 object KeystoreSeal : CopySeal {
     private const val ALIAS = "keep-warm-copies"
 
+    /** Synchronized: four bodies sealed at once with no key yet would each make one, and each replace the last. */
+    @Synchronized
     private fun key(create: Boolean): SecretKey? {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
@@ -210,7 +213,7 @@ object KeystoreSeal : CopySeal {
  * empties when it needs room.
  */
 class CopyStore(val root: File, private val seal: CopySeal) {
-    /** What [stamp] has read, by store, so the launcher doesn't open whole copies each time. */
+    /** What [warm] read, by store, and what commits and removals since have said: all [stamp] reads. */
     private val stamps = ConcurrentHashMap<UUID, Known>()
 
     /** When a copy was made, and when this phone brought it. */
@@ -224,7 +227,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /** Read once and never changed, so it goes between threads as it is. */
     class Copy(val manifest: CopyManifest, val whoami: JsonObject, val fetched: Instant, private val directory: File, private val seal: CopySeal) {
-        fun body(entry: CopyManifest.Entry): ByteArray? = runCatching { seal.open(File(directory, entry.body).readBytes(), entry.body) }.getOrNull()
+        fun body(entry: CopyManifest.Entry): ByteArray? = runCatching { seal.open(File(directory, entry.body).readBytes(), sealedName(directory, entry.body)) }.getOrNull()
     }
 
     fun directory(storeID: UUID): File = File(root, storeID.toString().uppercase())
@@ -239,7 +242,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         val file = copyFile(storeID)
         val sealed = runCatching { file.readBytes() }.getOrNull() ?: return null
         return try {
-            seal.open(sealed, COPY_FILE)
+            seal.open(sealed, sealedName(directory(storeID), COPY_FILE))
         } catch (_: CopySeal.Gone) {
             removeAll()
             null
@@ -258,10 +261,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             remove(storeID)
             return null
         }
+        stamps[storeID] = Known.Copy(Stamp(manifest.made, fetched))
         return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), fetched, directory(storeID), seal)
     }
 
-    /** What [stamp] reads of `copy.json`, which [commit] checked whole: on the main thread, as tiles draw, so none of its entries. */
+    /** What [warm] reads of `copy.json`, which [commit] checked whole: only the dates, none of its entries. */
     @Serializable
     private class StampFile(val fetched: String, val manifest: Manifest) {
         @Serializable
@@ -269,30 +273,36 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     }
 
     /**
-     * When the store's copy was made and fetched, if it has one young enough to show, read
-     * from the file only the first time. A copy that can't be read yet (it opens only while
-     * the phone is unlocked) is read again next time, and one too old is deleted.
+     * When the store's copy was made and fetched, if it has one young enough to show: from what
+     * [warm] read and what commits and removals since have said, never from disk, since tiles
+     * draw from it on the main thread.
      */
-    fun stamp(storeID: UUID, now: Instant = Instant.now()): Stamp? {
-        var known = stamps[storeID]
-        if (known == null) {
-            if (!exists(storeID)) {
-                known = Known.None
-            } else {
-                val file = opened(storeID)?.let { runCatching { stampJson.decodeFromString<StampFile>(it.decodeToString()) }.getOrNull() }
-                val made = file?.manifest?.takeIf { it.version == CopyManifest.VERSION }?.made?.let(CopyManifest::parseDate)
-                val fetched = file?.fetched?.let(CopyManifest::parseDate)
-                if (made == null || fetched == null) return null
-                if (!young(fetched, now)) {
-                    remove(storeID)
-                    return null
-                }
-                known = Known.Copy(Stamp(made, fetched))
-            }
+    fun stamp(storeID: UUID, now: Instant = Instant.now()): Stamp? =
+        (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { young(it.fetched, now) }
+
+    /**
+     * Reads each store's stamp from disk, once, off the main thread, at launch. A copy that
+     * can't be read yet (it opens only while the phone is unlocked) counts as none until the
+     * next commit, or until [copy] opens it, and one too old is deleted.
+     */
+    fun warm(now: Instant = Instant.now()) {
+        root.listFiles()?.forEach { folder ->
+            val id = runCatching { UUID.fromString(folder.name) }.getOrNull() ?: return@forEach
             // A commit or removal meanwhile knows better.
-            stamps.putIfAbsent(storeID, known)
+            stamps.putIfAbsent(id, read(id, now))
         }
-        return (known as? Known.Copy)?.stamp?.takeIf { young(it.fetched, now) }
+    }
+
+    private fun read(storeID: UUID, now: Instant): Known {
+        val file = opened(storeID)?.let { runCatching { stampJson.decodeFromString<StampFile>(it.decodeToString()) }.getOrNull() }
+        val made = file?.manifest?.takeIf { it.version == CopyManifest.VERSION }?.made?.let(CopyManifest::parseDate)
+        val fetched = file?.fetched?.let(CopyManifest::parseDate)
+        if (made == null || fetched == null) return Known.None
+        if (!young(fetched, now)) {
+            remove(storeID)
+            return Known.None
+        }
+        return Known.Copy(Stamp(made, fetched))
     }
 
     /** Whether the store has a copy, readable or not yet. */
@@ -303,7 +313,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     /** Keeps a body, after checking it is what its hash names. */
     fun writeBody(data: ByteArray, hash: String, storeID: UUID) {
         require(CopyManifest.sha256(data) == hash && data.size <= CopyManifest.MAX_BODY) { "not the body its hash names" }
-        write(File(directory(storeID), hash), seal.seal(data, hash))
+        write(File(directory(storeID), hash), sealed(data, storeID, hash))
     }
 
     /** Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here. Bodies it doesn't name then go. */
@@ -311,7 +321,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         val decoded = CopyManifest.decode(manifest)
         require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
         val file = """{"fetched":"${CopyManifest.formatDate(fetched)}","manifest":""".toByteArray() + manifest + "}".toByteArray()
-        write(copyFile(storeID), seal.seal(file, COPY_FILE))
+        write(copyFile(storeID), sealed(file, storeID, COPY_FILE))
         stamps[storeID] = Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS)))
         val named = decoded.entries.map { it.body }.toSet()
         directory(storeID).listFiles()?.filter { it.name != COPY_FILE && it.name !in named }?.forEach { it.delete() }
@@ -326,9 +336,23 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     fun sweep(keeping: Set<UUID>) {
         root.listFiles()?.forEach { folder ->
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull()
-            if (id == null || id !in keeping) folder.deleteRecursively()
+            if (id == null || id !in keeping) {
+                folder.deleteRecursively()
+                id?.let { stamps[it] = Known.None }
+            }
         }
-        stamps.clear()
+    }
+
+    /**
+     * [plain] sealed as the store's file [name]. With the key gone for good, nothing sealed
+     * before can be read again: every copy goes, so no body stays that a fetch would count as
+     * here.
+     */
+    private fun sealed(plain: ByteArray, storeID: UUID, name: String): ByteArray = try {
+        seal.seal(plain, sealedName(directory(storeID), name))
+    } catch (e: CopySeal.Gone) {
+        removeAll()
+        throw e
     }
 
     private fun removeAll() {
@@ -352,6 +376,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     companion object {
         private const val COPY_FILE = "copy.json"
+
+        /** What a file is sealed under: its store and its own name, so it opens only in its own place. */
+        private fun sealedName(directory: File, name: String) = "${directory.name}/$name"
         private val stampJson = Json { ignoreUnknownKeys = true }
 
         /** A copy not refreshed for this long is deleted: a guest removed while away loses it even if their phone never hears of it. */
@@ -363,6 +390,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
         fun start(context: Context) {
             shared = CopyStore(File(context.noBackupFilesDir, "Ovenlight/copies"), KeystoreSeal)
+            thread(name = "CopyStamps") { shared.warm() }
         }
     }
 }

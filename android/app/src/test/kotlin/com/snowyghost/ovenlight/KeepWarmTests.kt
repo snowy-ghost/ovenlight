@@ -123,7 +123,7 @@ class KeepWarmTests {
         assertFalse(store.directory(id).exists())
     }
 
-    /** The launcher's view of a copy: read once, then kept as copies come and go. */
+    /** The launcher's view of a copy: read once, off the main thread, then kept as copies come and go. */
     @Test
     fun testStampFollowsTheCopy() {
         val seal = KeySeal.random()
@@ -133,7 +133,7 @@ class KeepWarmTests {
         val fetched = Instant.ofEpochSecond(1_791_727_400)
         saveCopy(recipeBox, store, id, fetched)
         assertEquals(CopyStore.Stamp(Instant.ofEpochSecond(1_791_727_327), fetched), store.stamp(id, fetched))
-        assertEquals("read from the copy on disk", fetched, CopyStore(store.root, seal).stamp(id, fetched)?.fetched)
+        assertEquals("read from the copy on disk", fetched, CopyStore(store.root, seal).apply { warm(fetched) }.stamp(id, fetched)?.fetched)
         assertNull("too old to show", store.stamp(id, fetched + CopyStore.maxAge.toJavaDuration()))
         store.remove(id)
         assertNull(store.stamp(id, fetched))
@@ -150,10 +150,11 @@ class KeepWarmTests {
         val id = UUID.randomUUID()
         val folder = store.directory(id).apply { mkdirs() }
         val file = """{"fetched":"2026-10-11T14:05:00Z","manifest":{"version":1,"made":"2026-10-11T14:02:07.5Z","entries":"unread"}}"""
-        File(folder, "copy.json").writeBytes(seal.seal(file.toByteArray(), "copy.json"))
+        File(folder, "copy.json").writeBytes(seal.seal(file.toByteArray(), "${folder.name}/copy.json"))
         val fetched = CopyManifest.parseDate("2026-10-11T14:05:00Z")!!
+        store.warm(fetched)
         assertEquals(CopyStore.Stamp(CopyManifest.parseDate("2026-10-11T14:02:07.5Z")!!, fetched), store.stamp(id, fetched))
-        assertNull("too old to show", CopyStore(store.root, seal).stamp(id, fetched + CopyStore.maxAge.toJavaDuration()))
+        assertNull("too old to show", CopyStore(store.root, seal).apply { warm(fetched + CopyStore.maxAge.toJavaDuration()) }.stamp(id))
         assertFalse("and deleted", folder.exists())
     }
 
@@ -176,7 +177,7 @@ class KeepWarmTests {
         val store = temporaryStore(seal)
         val id = saveCopy(recipeBox, store)
         assertNull("another key", CopyStore(store.root, KeySeal.random()).copy(id))
-        assertNull(CopyStore(store.root, KeySeal.random()).stamp(id))
+        assertNull(CopyStore(store.root, KeySeal.random()).apply { warm() }.stamp(id))
         // Each file is sealed under its own name: one moved into another's place doesn't open.
         val copy = store.copy(id)!!
         val css = copy.manifest.entries[1]
@@ -201,12 +202,47 @@ class KeepWarmTests {
         val id = saveCopy(recipeBox, store)
         seal.refusal = CopySeal.Locked()
         assertNull("no copy for now", CopyStore(store.root, seal).copy(id))
-        assertNull(CopyStore(store.root, seal).stamp(id))
+        val locked = CopyStore(store.root, seal).apply { warm() }
+        assertNull(locked.stamp(id))
         seal.refusal = null
+        assertNull("none until it's opened or committed", locked.stamp(id))
+        assertNotNull(locked.copy(id))
+        assertNotNull(locked.stamp(id))
         assertNotNull("back once the phone is unlocked", CopyStore(store.root, seal).copy(id))
         seal.refusal = CopySeal.Gone()
         assertNull(CopyStore(store.root, seal).copy(id))
         assertFalse("every copy goes with the key", store.directory(id).exists())
+    }
+
+    /** Android only: a key gone for good as a copy is sealed takes every file with it, so no body stays that a fetch would count as here. */
+    @Test
+    fun testAKeyGoneWhileSealingLeavesNoBodies() {
+        class Switch(key: SecretKey) : KeySeal(key) {
+            var refusal: Exception? = null
+
+            override fun seal(plain: ByteArray, name: String): ByteArray = refusal?.let { throw it } ?: super.seal(plain, name)
+        }
+        val seal = Switch(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val store = temporaryStore(seal)
+        val kept = saveCopy(recipeBox, store)
+        val id = UUID.randomUUID()
+        val body = recipeBox[1].body
+        store.writeBody(body.toByteArray(), sha(body), id)
+        seal.refusal = CopySeal.Gone()
+        assertThrows(CopySeal.Gone::class.java) { store.writeBody(recipeBox[0].body.toByteArray(), sha(recipeBox[0].body), id) }
+        assertFalse("the body sealed before goes", store.hasBody(sha(body), id))
+        assertFalse("and every copy", store.exists(kept))
+    }
+
+    /** Android only: a body sealed for one store doesn't open in another's place. */
+    @Test
+    fun testABodyOpensOnlyInItsOwnStore() {
+        val store = temporaryStore()
+        val (one, other) = saveCopy(recipeBox, store) to saveCopy(recipeBox, store)
+        val css = store.copy(one)!!.manifest.entries[1]
+        assertNotNull(store.copy(other)!!.body(css))
+        File(store.directory(one), css.body).copyTo(File(store.directory(other), css.body), overwrite = true)
+        assertNull(store.copy(other)!!.body(css))
     }
 
     // The fetch
