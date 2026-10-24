@@ -86,13 +86,6 @@ class KeepWarmTests {
         assertNull("more than a copy may hold", CopyManifest.decode(with((0 until 9).map { JsonObject(full + mapOf("path" to JsonPrimitive("/$it"))) })))
     }
 
-    @Test
-    fun testReadsTimesWithOrWithoutFractions() {
-        assertEquals(Instant.ofEpochSecond(1_791_727_327), CopyManifest.parseDate("2026-10-11T14:02:07Z"))
-        assertEquals(Instant.ofEpochSecond(1_791_727_327, 250_000_000), CopyManifest.parseDate("2026-10-11T14:02:07.250Z"))
-        assertNull(CopyManifest.parseDate("yesterday"))
-    }
-
     // The store
 
     @Test
@@ -161,9 +154,9 @@ class KeepWarmTests {
         val folder = store.directory(id).apply { mkdirs() }
         val file = """{"fetched":"2026-10-11T14:05:00Z","manifest":{"version":1,"made":"2026-10-11T14:02:07.5Z","entries":"unread"}}"""
         File(folder, "copy.json").writeBytes(seal.seal(file.toByteArray(), "${folder.name}/copy.json"))
-        val fetched = CopyManifest.parseDate("2026-10-11T14:05:00Z")!!
+        val fetched = AdminAPI.parseDate("2026-10-11T14:05:00Z")!!
         store.warm(fetched)
-        assertEquals(CopyStore.Stamp(CopyManifest.parseDate("2026-10-11T14:02:07.5Z")!!, fetched), store.stamp(id, fetched))
+        assertEquals(CopyStore.Stamp(AdminAPI.parseDate("2026-10-11T14:02:07.5Z")!!, fetched), store.stamp(id, fetched))
         assertNull("too old to show", CopyStore(store.root, seal).apply { warm(fetched + CopyStore.maxAge.toJavaDuration()) }.stamp(id))
         assertFalse("and deleted", folder.exists())
     }

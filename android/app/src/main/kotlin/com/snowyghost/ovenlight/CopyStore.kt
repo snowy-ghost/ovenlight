@@ -14,8 +14,6 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Instant
-import java.time.OffsetDateTime
-import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -30,14 +28,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 
 /**
  * A member's copy of an app, as the connector answers `GET /__ovenlight/copy`: what the app
@@ -45,7 +39,18 @@ import kotlinx.serialization.json.long
  * `/__ovenlight/copy/<sha256>`.
  */
 data class CopyManifest(val version: Int, val made: Instant, val entries: List<Entry>) {
-    data class Entry(val path: String, val status: Int, val headers: Map<String, String>, val body: String, val size: Long)
+    data class Entry(val path: String, val status: Int, val headers: Map<String, String>, val body: String, val size: Long) {
+        companion object {
+            val decoder = ObjectDecoder("CopyManifest.Entry") { fields ->
+                val headers = fields["headers"] as? JsonObject ?: throw SerializationException("headers")
+                Entry(
+                    fields.requiredString("path"), Math.toIntExact(fields.requiredInt("status")),
+                    headers.mapValues { (name, _) -> headers.requiredString(name) }.filterKeys { it.lowercase() in copiedHeaders },
+                    fields.requiredString("body"), fields.requiredInt("size"),
+                )
+            }
+        }
+    }
 
     fun entry(target: String): Entry? = entries.firstOrNull { it.path == target }
 
@@ -75,31 +80,15 @@ data class CopyManifest(val version: Int, val made: Instant, val entries: List<E
          */
         fun decode(data: ByteArray): CopyManifest? {
             val json = runCatching { Json.parseToJsonElement(data.decodeToString()).jsonObject }.getOrNull() ?: return null
-            val version = runCatching { json["version"]!!.jsonPrimitive.int }.getOrNull() ?: return null
-            val made = runCatching { parseDate(json["made"]!!.jsonPrimitive.content) }.getOrNull() ?: return null
-            val list = runCatching { json["entries"]!!.jsonArray }.getOrNull() ?: return null
-            if (version != VERSION) return null
+            val manifest = runCatching {
+                CopyManifest(Math.toIntExact(json.requiredInt("version")), json.requiredDate("made"), EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements)
+            }.getOrNull()?.takeIf { it.version == VERSION } ?: return null
             val paths = mutableSetOf<String>()
-            val entries = list.mapNotNull { element -> runCatching { entry(element.jsonObject) }.getOrNull() }.filter { entry ->
+            val entries = manifest.entries.filter { entry ->
                 entry.path.startsWith("/") && !entry.path.startsWith("//") && entry.status in 200..399 &&
                     isHash(entry.body) && entry.size in 0..MAX_BODY && paths.add(entry.path)
             }
-            return CopyManifest(version, made, entries).takeIf { entries.sumOf { it.size } <= MAX_TOTAL }
-        }
-
-        private fun entry(json: JsonObject): Entry {
-            fun text(key: String) = (json[key] as JsonPrimitive).also { require(it.isString) }.content
-            val status = (json["status"] as JsonPrimitive).also { require(!it.isString) }.int
-            val headers = json["headers"]!!.jsonObject.mapValues { (_, value) -> (value as JsonPrimitive).also { require(it.isString) }.content }
-                .filterKeys { it.lowercase() in copiedHeaders }
-            return Entry(text("path"), status, headers, text("body"), (json["size"] as JsonPrimitive).also { require(!it.isString) }.long)
-        }
-
-        /** RFC 3339, with or without fractional seconds. */
-        fun parseDate(text: String): Instant? = try {
-            OffsetDateTime.parse(text).toInstant()
-        } catch (_: DateTimeParseException) {
-            null
+            return manifest.copy(entries = entries).takeIf { entries.sumOf { it.size } <= MAX_TOTAL }
         }
 
         /** As the connector and the iPhone write a time: RFC 3339 in UTC, whole seconds. */
@@ -288,7 +277,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     fun copy(storeID: UUID, now: Instant = Instant.now()): Copy? {
         val opened = opened(storeID) ?: return null
         val file = runCatching { Json.parseToJsonElement(opened.plain.decodeToString()).jsonObject }.getOrNull() ?: return null
-        val fetched = (file["fetched"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(CopyManifest::parseDate) ?: return null
+        val fetched = file.date("fetched") ?: return null
         val raw = file["manifest"] as? JsonObject ?: return null
         val manifest = CopyManifest.decode(raw.toString().toByteArray()) ?: return null
         if (!young(fetched, now)) {
@@ -331,8 +320,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     private fun read(storeID: UUID, now: Instant): Known {
         val opened = opened(storeID)
         val file = opened?.let { runCatching { stampJson.decodeFromString<StampFile>(it.plain.decodeToString()) }.getOrNull() }
-        val made = file?.manifest?.takeIf { it.version == CopyManifest.VERSION }?.made?.let(CopyManifest::parseDate)
-        val fetched = file?.fetched?.let(CopyManifest::parseDate)
+        val made = file?.manifest?.takeIf { it.version == CopyManifest.VERSION }?.made?.let(AdminAPI::parseDate)
+        val fetched = file?.fetched?.let(AdminAPI::parseDate)
         if (opened == null || made == null || fetched == null) return Known.None
         if (!young(fetched, now)) {
             discard(storeID, opened.sealed)
