@@ -34,6 +34,7 @@ import com.snowyghost.ovenlight.core.Node
 import java.io.File
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -119,6 +120,8 @@ object DebugLaunch {
         if (intent.hasExtra("authKey")) model.nodes.enableOwner()
         intent.getStringExtra("joinInvite")?.let { link -> runCatching { URI(link) }.getOrNull()?.let { model.router.handle(it, model.registry.apps) } }
         if (intent.getBooleanExtra("lockNow", false)) model.lock.lock()
+        // The e2e's copy comes sooner than a person's would (see KeepWarm.settle).
+        if (intent.hasExtra("keepWarmSettleSeconds")) KeepWarm.settle = intent.getIntExtra("keepWarmSettleSeconds", 10).seconds
         if (intent.hasExtra("sharingFixture")) {
             SharingFixture.isOn = intent.getBooleanExtra("sharingFixture", false)
             model.scope.launch { model.refreshSharing() }

@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import java.io.File
 import java.net.URI
+import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
 import kotlin.math.pow
@@ -273,6 +274,9 @@ class MembershipNode(
 
     /** For the owner: the launcher's apps (see [Discovery.watchedHosts]). */
     var launcherApps: () -> List<WebApp> = { emptyList() }
+
+    /** Runs each time the node's look at its computers has answers, once the look has made the node ready. */
+    var onAnswers: () -> Unit = {}
 
     /** For a guest: hosts whose connector said "not invited" in a probe. */
     var onNotInvited: (Set<String>) -> Unit = {}
@@ -564,6 +568,7 @@ class MembershipNode(
         if (outcome.reachable || hosts.isEmpty()) {
             if (isOwner && mutableDiscovered.value != outcome.apps) mutableDiscovered.value = outcome.apps
             send(NodeEvent.Reachable)
+            onAnswers()
         } else {
             send(NodeEvent.Unreachable)
             val state = mutableState.value
@@ -585,6 +590,7 @@ class MembershipNode(
         if (current != generation) return
         record(outcome, hosts)
         if (outcome.reachable && isOwner && mutableDiscovered.value != outcome.apps) mutableDiscovered.value = outcome.apps
+        if (outcome.reachable || hosts.isEmpty()) onAnswers()
         if (isOwner || !silence.record(hosts, outcome.reachable, heard = canHear())) return
         log("$id: no app has answered for a while, restarting the node")
         scope.launch { restart() }
@@ -694,7 +700,7 @@ class NodeManager(
     private fun node(id: String, settings: () -> MembershipNode.Settings?) = MembershipNode(
         id, settings, clients, ::stateDirectory, preferences, scope, io, now, log, rememberOwnerSuffix = ::rememberOwnerSuffix,
         pollingPaused = { pollingPaused }, loggingOut = { onLoggingOut(it) }, canHear = { canHear() },
-    )
+    ).also { it.onAnswers = ::refreshCopies }
 
     /** Set while Ovenlight is away, so no node polls (see AppLifecycle). */
     var pollingPaused = false
@@ -847,6 +853,29 @@ class NodeManager(
     fun isOffline(app: WebApp): Boolean {
         val node = node(app) ?: return false
         return isOffline(app.host, node.state.value, node.answers.value)
+    }
+
+    // Keep Warm
+
+    /** The apps whose copies [refreshCopies] keeps fresh, which the app model hands over. */
+    var appsForCopies: () -> List<WebApp> = { emptyList() }
+
+    /** When an offline tile's app opens as its Keep Warm copy: when the copy was made. Asked only for offline tiles. */
+    fun copyMade(of: WebApp): Instant? = if (KeepWarm.isAvailable(of)) CopyStore.shared.stamp(of.dataStoreID)?.made else null
+
+    /**
+     * Brings new copies of the apps whose computers answered the last look, when due, so a copy
+     * is as fresh as the last time Ovenlight was open, not only as the last time its app was.
+     * Each node's look runs as it starts and whenever Ovenlight comes to the front. Only apps
+     * that have a copy: the first comes from opening one.
+     */
+    fun refreshCopies() {
+        for (app in appsForCopies()) {
+            if (!KeepWarm.isAvailable(app) || CopyStore.shared.stamp(app.dataStoreID) == null) continue
+            val node = node(app) ?: continue
+            if (node.state.value != NodeState.Ready || node.answers.value?.get(Discovery.normalizedHost(app.host)) != true) continue
+            KeepWarmSession.refreshIfDue(app, { node.makeSession(45_000, 120_000) }, scope)
+        }
     }
 
     // Configuration

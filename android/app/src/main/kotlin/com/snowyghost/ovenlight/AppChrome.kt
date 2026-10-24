@@ -289,10 +289,21 @@ class ChromeGestures(
 
 /**
  * An app's web view, which also says when it overscrolls the top of its page (see
- * [ChromeGestures]): WebView reports that only through this override.
+ * [ChromeGestures]): WebView reports that only through this override. It notes when the
+ * person last touched the page, which tells their changes from the page's own (see
+ * AppPage.refused).
  */
 class PageWebView @JvmOverloads constructor(context: Context, attributes: AttributeSet? = null) : WebView(context, attributes) {
     var onOverscrollTop: (() -> Unit)? = null
+
+    /** [SystemClock.uptimeMillis] at the person's last touch on the page, if any. */
+    var lastTouch: Long? = null
+        private set
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        lastTouch = SystemClock.uptimeMillis()
+        return super.dispatchTouchEvent(event)
+    }
 
     override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
         super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
