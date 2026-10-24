@@ -306,7 +306,8 @@ kept as carefully as the app's own:
   ([On the computer](#on-the-computer)). A person's copy, and the paths recorded for it,
   are deleted when they're removed, when the app's setting no longer covers them, and
   when the app is unpublished. Even when no phone of theirs asks again, a copy goes once
-  it's 30 days old, and so does a path the person hasn't used for 30 days.
+  it's 30 days old, and so does a path the person hasn't used for 30 days. Both go once
+  the person hasn't opened the app for 30 days, however often their phone asks.
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
   with the app, when its data is cleared, when sharing ends, when the connector says
   there's none, and after 30 days without a new one. On iPhone it's readable only while
@@ -331,13 +332,13 @@ Showing a copy at the app's own address takes three things on the iPhone:
   app's address. It serves only connections the front proxy opened and announced, and
   only that app's host.
 - **A certificate made on the iPhone.** The copy server presents a certificate for the
-  app's host, made when the copy opens with a key of its own. Both stay only in
-  Ovenlight's memory: neither is kept in the Keychain, whose items outlive the app.
-  Ovenlight's trust check accepts it only for the
-  app's own host on port 443, only while that view shows the copy, and only those exact
-  bytes. Any other certificate gets WebKit's usual check. WebKit remembers a certificate
-  it accepted for the rest of its session, so the route is what keeps it away from the
-  live app: the app's address reaches the copy server only while the copy shows.
+  app's host, made when the copy opens with a key of its own. Both are in the Keychain
+  only until Ovenlight has made the identity the copy server uses, since Keychain items
+  outlive the app. Ovenlight's trust check accepts it only for the app's own host on
+  port 443, only while that view shows the copy, and only those exact bytes. Any other
+  certificate gets WebKit's usual check. WebKit remembers a certificate it accepted for
+  the rest of its session, so the route is what keeps it away from the live app: the
+  app's address reaches the copy server only while the copy shows.
 
 WebKit takes that certificate only because Ovenlight's Info.plist excepts `ts.net` from
 App Transport Security with `NSExceptionAllowsInsecureHTTPLoads`, Apple's documented key

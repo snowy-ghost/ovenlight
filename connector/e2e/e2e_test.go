@@ -588,6 +588,7 @@ func TestSharingEndToEnd(t *testing.T) {
 	}
 	var samCopy copyManifest
 	eventually(t, 10*time.Second, "sam's copy", func() (bool, string) {
+		sam.do("GET", appURL+"/", "", nil) // a copy is of what Sam opens once the setting covers guests
 		code, out, err := sam.do("GET", appURL+"/__ovenlight/copy", "", nil)
 		json.Unmarshal([]byte(out), &samCopy)
 		return err == nil && code == 200, out
