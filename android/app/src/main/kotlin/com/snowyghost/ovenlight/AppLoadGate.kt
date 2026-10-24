@@ -26,6 +26,9 @@ enum class AppLoadGate {
 
     /** The phone has no network, so nothing was tried; it tries again when one comes. */
     Offline,
+
+    /** The page shows the app's Keep Warm copy, since its computer can't be reached, and goes live once it answers. */
+    Copy,
     ;
 
     enum class Event {
@@ -48,6 +51,9 @@ enum class AppLoadGate {
 
         /** The phone has a network again. */
         PhoneOnline,
+
+        /** The app's Keep Warm copy stands in for its computer. */
+        ShowCopy,
     }
 
     /** Written as iOS writes the gate, for Report a Problem's Opening line. */
@@ -55,12 +61,14 @@ enum class AppLoadGate {
 
     fun next(event: Event): AppLoadGate = when {
         event == Event.Retry -> Waiting
+        event == Event.ShowCopy -> Copy
+        this == Copy && (event == Event.Reached || event == Event.Woke) -> Ready
         this == Ready && event == Event.LoadFailed -> Waiting
         this == Unreachable && event == Event.Woke -> Ready
         this == Offline && event == Event.PhoneOnline -> Waiting
         // A loaded page stays put through node restarts; a gate that gave up waits for Retry,
-        // and one that found the phone offline for Retry or a network.
-        this == Ready || this == Unreachable || this == Offline -> this
+        // one that found the phone offline for Retry or a network, and a copy for its computer.
+        this == Ready || this == Unreachable || this == Offline || this == Copy -> this
         event == Event.PhoneOffline -> Offline
         this == Waiting && event == Event.NodeReady -> Probing
         this == Probing && event == Event.NodeNotReady -> Waiting

@@ -1,0 +1,321 @@
+package com.snowyghost.ovenlight
+
+import android.text.format.DateFormat
+import java.net.URI
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+
+/**
+ * Keep Warm: while an app's computer can't be reached, Ovenlight opens a read-only copy of
+ * the app at its own address, so the page finds the storage it left there. The copy comes
+ * from the app's connector while the app is live ([CopyFetcher]), is kept with the app's data
+ * store ([CopyStore]), and is answered inside the app's own web view ([CopyServer]), whose
+ * route is cleared meanwhile, so nothing the copy misses leaves the phone (see AppPage).
+ */
+object KeepWarm {
+    /** Only apps with a connector, at their tailnet names, as on iPhone: only a connector keeps copies. */
+    fun isAvailable(app: WebApp): Boolean = app.hasConnector && Discovery.normalizedHost(app.host).endsWith(".ts.net")
+
+    /** How long an app waits for its node before showing its copy instead. */
+    val nodeWait = 5.seconds
+
+    /** How often a live app brings a new copy from its computer. */
+    val refreshInterval = 10.minutes
+
+    /**
+     * How long a page that just loaded gets to fetch what it shows, before the copy is asked
+     * for: the connector records those requests as they pass. Debug builds can shorten it.
+     */
+    var settle = 10.seconds
+
+    /** How long Try again over a copy says it's looking for the computer, and looks for it when the copy doesn't by itself. */
+    val lookAgain = 15.seconds
+
+    /**
+     * How long the address stays cleared after the copy's page gave way to an empty one: what
+     * the copy's page sent as it went, a beacon or a keepalive fetch, meets the cleared route.
+     */
+    val drain = 1.seconds
+
+    /** A page's request target, as a copy names it: the path and query. */
+    fun target(url: URI): String {
+        val path = url.rawPath?.ifEmpty { null } ?: "/"
+        return url.rawQuery?.let { "$path?$it" } ?: path
+    }
+
+    fun target(url: String): String? = runCatching { target(URI(url)) }.getOrNull()
+}
+
+/** The start page's request target, which a copy must hold to be shown. */
+val WebApp.copyStartTarget: String get() = KeepWarm.target(startURL)
+
+/**
+ * Keep Warm for one app's web view: opening and closing its copy, and bringing a fresh one
+ * while the app is live. Main thread only, but [server], which the view's interceptor reads.
+ */
+class KeepWarmSession(
+    val app: WebApp,
+    /** A session through the app's node for the copy, null while the node is down. */
+    private val makeSession: () -> Send?,
+    private val scope: CoroutineScope,
+) {
+    /** The copy open at the app's address, which the page's interceptor answers from. */
+    @Volatile
+    var server: CopyServer? = null
+        private set
+
+    /** The open under way (see [open]), and whether a close came during it. */
+    private var opening: Deferred<Instant?>? = null
+    private var abandoned = false
+
+    /**
+     * Opens the copy at the app's address, and returns when the copy was made, or null when
+     * there's none to show: no copy, or one without the app's start page. [refused] runs for
+     * each change the copy turns down, off the main thread. A call while another opens the
+     * copy waits for it and returns null.
+     */
+    suspend fun open(refused: () -> Unit = {}): Instant? {
+        opening?.let {
+            it.await()
+            return null
+        }
+        if (server != null) return null
+        // From here no new copy may replace the copy's files under the page, and a fetch under
+        // way ends first.
+        abandoned = false
+        val id = app.dataStoreID
+        showing[id] = (showing[id] ?: 0) + 1
+        val task = scope.async(start = CoroutineStart.LAZY) { start(refused) }
+        opening = task
+        try {
+            return task.await()
+        } finally {
+            if (opening === task) opening = null
+        }
+    }
+
+    private suspend fun start(refused: () -> Unit): Instant? {
+        val id = app.dataStoreID
+        stopFetching(id)
+        // Read off the main thread: a manifest can run to megabytes.
+        val copy = withContext(Dispatchers.IO) { CopyStore.shared.copy(id) }
+        if (copy?.manifest?.entry(app.copyStartTarget) == null) {
+            stopShowing(id)
+            return null
+        }
+        // Closed meanwhile, as when the pool drops the view: the address stays as it is, perhaps
+        // with the copy of the view that replaced this one.
+        if (abandoned) {
+            stopShowing(id)
+            return null
+        }
+        val server = CopyServer(CopyResponder(Discovery.normalizedHost(app.host), app.name, app.copyStartTarget, copy), refused)
+        this.server = server
+        servers[id] = server
+        return copy.manifest.made
+    }
+
+    /** Sends the app's address back to its computer, or, while the copy opens, keeps the open from taking it. */
+    fun close() {
+        if (opening != null) abandoned = true
+        val server = server ?: return
+        this.server = null
+        servers.remove(app.dataStoreID, server)
+        stopShowing(app.dataStoreID)
+    }
+
+    /**
+     * The view showing the copy is gone. What its page still sends goes out after it, past its
+     * interceptor, and meets the cleared route: the copy counts as shown, and the address
+     * waits to go back ([routeLive]), until [KeepWarm.drain] has passed.
+     */
+    fun drop() {
+        if (opening != null) abandoned = true
+        if (server == null) return
+        val id = app.dataStoreID
+        draining[id] = (draining[id] ?: 0) + 1
+        scope.launch {
+            delay(KeepWarm.drain)
+            close()
+            val left = (draining[id] ?: 1) - 1
+            if (left > 0) {
+                draining[id] = left
+            } else {
+                draining.remove(id)
+                waiting.remove(id)?.forEach { it() }
+            }
+        }
+    }
+
+    /** Whether this phone has a copy of the app to show. */
+    val hasCopy: Boolean get() = CopyStore.shared.stamp(app.dataStoreID) != null
+
+    /** Whether the copy is open, at the app's address. */
+    val isOpen: Boolean get() = server != null
+
+    /** Whether the copy on screen holds [url]'s page, so it can open there. */
+    fun holds(url: String): Boolean {
+        val server = server ?: return false
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        return server.serves(uri) && server.responder.copy.manifest.entry(KeepWarm.target(uri)) != null
+    }
+
+    /**
+     * Brings a new copy unless the one here, or the last try, is recent, once the page has had
+     * a moment to settle: the connector records the page's own requests as they pass.
+     */
+    fun refreshIfDue(now: Instant = Instant.now()) = refreshIfDue(app, makeSession, scope, KeepWarm.settle, now)
+
+    companion object {
+        /** When each store last asked its computer for a copy, this launch. */
+        private val asked = mutableMapOf<UUID, Instant>()
+
+        /** The fetch under way for each store. */
+        val fetches = mutableMapOf<UUID, Job>()
+
+        /**
+         * How many sessions show or open each store's copy, which no new copy may replace under
+         * them. A view the pool drops and the one that replaces it can both count.
+         */
+        private val showing = mutableMapOf<UUID, Int>()
+
+        /** Dropped views whose pages may still send, by store, and the routes waiting for them. */
+        private val draining = mutableMapOf<UUID, Int>()
+        private val waiting = mutableMapOf<UUID, MutableList<() -> Unit>>()
+
+        /** The copy open for each store, which its service worker's requests reach too. */
+        private val servers = ConcurrentHashMap<UUID, CopyServer>()
+
+        /** A session for an app Keep Warm can serve, or null, as for one loaded without a node. */
+        fun create(app: WebApp, node: MembershipNode?, scope: CoroutineScope): KeepWarmSession? =
+            if (node == null || !KeepWarm.isAvailable(app)) null else KeepWarmSession(app, { node.makeSession(45_000, 120_000) }, scope)
+
+        /** The copy a store's pages show now, if any: for its service worker, whose requests skip the page's interceptor. */
+        fun serving(storeID: UUID): CopyServer? = servers[storeID]
+
+        /**
+         * Runs [route], which sends a store's address to its computer, once no dropped view of
+         * the store may still send anything from its copy.
+         */
+        fun routeLive(storeID: UUID, route: () -> Unit) {
+            if (draining[storeID] == null) route() else waiting.getOrPut(storeID) { mutableListOf() } += route
+        }
+
+        /** Returns once no dropped view of the store may still send anything from its copy (see [routeLive]). */
+        suspend fun untilLive(storeID: UUID) {
+            if (draining[storeID] == null) return
+            suspendCancellableCoroutine { done -> routeLive(storeID) { done.resume(Unit) } }
+        }
+
+        private fun stopShowing(id: UUID) {
+            val count = showing[id] ?: return
+            if (count > 1) showing[id] = count - 1 else showing.remove(id)
+        }
+
+        /** Brings a new copy of [app] through [makeSession] unless the one here, or the last try, is recent. */
+        fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, settle: Duration = Duration.ZERO, now: Instant = Instant.now()) {
+            val id = app.dataStoreID
+            if (showing[id] != null) return
+            if (asked[id]?.let { recent(it, now) } == true) return
+            if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
+            if (fetches[id] != null) return
+            val host = Discovery.normalizedHost(app.host)
+            val start = app.copyStartTarget
+            lateinit var job: Job
+            job = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    delay(settle)
+                    // A session through the node as it is once the wait is over, and the try counts from here.
+                    val send = makeSession() ?: return@launch
+                    asked[id] = Instant.now()
+                    val outcome = withContext(Dispatchers.IO) { CopyFetcher.refresh(host, start, id, send, CopyStore.shared) }
+                    OvenlightLog.i("$host: copy ${outcome.name.lowercase().replace("updated", "fetched")}")
+                } finally {
+                    if (fetches[id] === job) fetches.remove(id)
+                }
+            }
+            fetches[id] = job
+            job.start()
+        }
+
+        private fun recent(at: Instant, now: Instant) = java.time.Duration.between(at, now).toMillis() < KeepWarm.refreshInterval.inWholeMilliseconds
+
+        /** Ends the fetch under way for a store whose data is going, and waits for it, so that no copy comes back after the store's is deleted. */
+        suspend fun stopFetching(storeID: UUID) {
+            val fetch = fetches.remove(storeID) ?: return
+            fetch.cancel()
+            fetch.join()
+        }
+    }
+}
+
+// The copy's words. Shared copy says "phone"; Android's own words are sentence case.
+
+/** The label over a page that shows a copy, in the chrome's pill. */
+fun ConnectionCopy.copyFrom(made: Instant, now: Instant = Instant.now()) = "Copy from ${copyTime(made, now)}"
+
+/** The same, short enough for the chrome's handle: the time, or the day without its year. */
+fun ConnectionCopy.copyTag(made: Instant, now: Instant = Instant.now()) = "Copy ${if (sameDay(made, now)) time(made) else day(made, "MMMd")}"
+
+/** Whose computer a copy waits for, as the person reading it says it: [owner]'s, or for their own app, theirs. */
+fun ConnectionCopy.computer(owner: String?) = owner?.let { "$it’s computer" } ?: "your computer"
+
+fun ConnectionCopy.lookingFor(owner: String?) = "Looking for ${computer(owner)}…"
+
+fun ConnectionCopy.tryingAgain(app: String) = "Trying $app again…"
+
+val ConnectionCopy.lookingTag get() = "Looking…"
+val ConnectionCopy.notSaved get() = "Not saved: this is a copy"
+val ConnectionCopy.notSavedTag get() = "Not saved"
+
+fun ConnectionCopy.showingCopy(made: Instant, now: Instant = Instant.now()) = "Showing a copy from ${copyTime(made, now)}"
+
+fun ConnectionCopy.liveAgain(app: String) = "$app is live again"
+
+fun ConnectionCopy.feedbackWhenBack(owner: String?) = "When ${computer(owner)} is back"
+
+val ConnectionCopy.copyTitle get() = "This is a copy"
+
+/** The time a copy was made today, the day this year, or the day and year before that. */
+fun ConnectionCopy.copyTime(made: Instant, now: Instant = Instant.now()): String = when {
+    sameDay(made, now) -> time(made)
+    made.atZone(ZoneId.systemDefault()).year == now.atZone(ZoneId.systemDefault()).year -> day(made, "MMMd")
+    else -> day(made, "yMMMd")
+}
+
+/** [appDown] when the computer answers and the app on it is what doesn't. */
+fun ConnectionCopy.copyDetail(app: String, owner: String?, made: Instant, now: Instant = Instant.now(), offline: Boolean = false, appDown: Boolean = false): String {
+    val copy = "this is $app as it was ${if (sameDay(made, now)) "at" else "on"} ${copyTime(made, now)}"
+    return when {
+        offline -> "This phone is offline, so $copy. Changes are off until you’re back online."
+        appDown -> "$app isn’t responding on ${computer(owner)}, so $copy. Changes are off until it’s back."
+        else -> "${if (owner == null) "Your computer" else computer(owner)} can’t be reached, so $copy. Changes are off until the computer is back."
+    }
+}
+
+private fun sameDay(a: Instant, b: Instant) = a.atZone(ZoneId.systemDefault()).toLocalDate() == b.atZone(ZoneId.systemDefault()).toLocalDate()
+
+private fun time(at: Instant): String = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(at)
+
+/** The day in the locale's own order for [skeleton], such as "Oct 20" for MMMd. */
+private fun day(at: Instant, skeleton: String): String =
+    DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton)).withZone(ZoneId.systemDefault()).format(at)
