@@ -106,8 +106,8 @@ class SharingViewTests {
     private val confirmed = mutableListOf<String>()
     private var refreshes = 0
 
-    private fun state(machines: List<OwnerSharing.Machine> = listOf(machine), confirm: Boolean = true) = SharingState(
-        MutableStateFlow(machines),
+    private fun state(machines: List<OwnerSharing.Machine> = listOf(machine), confirm: Boolean = true, flow: MutableStateFlow<List<OwnerSharing.Machine>> = MutableStateFlow(machines)) = SharingState(
+        flow,
         client = { AdminClient(it.adminHost) { request -> requests += request; answer(request) } },
         confirm = { reason -> confirmed += reason; confirm },
         refresh = { refreshes += 1 },
@@ -215,6 +215,29 @@ class SharingViewTests {
         // Which the footer finds in it, to set in code type.
         assertTrue(ApplicationProvider.getApplicationContext<Context>().getString(R.string.sharing_not_shareable_footer, "budget").contains(SharingList.shareableCommand("budget")))
         composeRule.onNodeWithText("People").assertDoesNotExist()
+    }
+
+    /**
+     * Android only: the share footer says how to let guests' phones keep a copy only while the
+     * owner's alone does. Off is the owner's choice, which that command would undo.
+     */
+    @Test
+    fun testOnlyAnAppKeptForItsOwnerSaysHowToKeepGuestsCopies() {
+        val machines = MutableStateFlow(listOf(machine))
+        fun keepWarm(who: String?) {
+            machines.value = listOf(machine.copy(apps = listOf(club.copy(keepWarm = who), budget)))
+            composeRule.waitForIdle()
+        }
+        val nudge = "Guests’ phones don’t keep a copy of Book Club for when your computer is asleep. To let them, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
+        keepWarm("owner")
+        show(state(flow = machines), SharingPage.App(machine.id, "book-club"))
+        text(nudge).assertIsDisplayed()
+        for (who in listOf("off", null)) {
+            keepWarm(who)
+            composeRule.onNodeWithText(nudge).assertDoesNotExist()
+        }
+        keepWarm("everyone")
+        text("Guests’ phones keep a read-only copy of Book Club, with what each of them opened, for when your computer is asleep.").assertIsDisplayed()
     }
 
     @Test
