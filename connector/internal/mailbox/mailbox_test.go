@@ -227,3 +227,38 @@ func TestVectorsForThePhone(t *testing.T) {
 		t.Errorf("the forged starter: %v", err)
 	}
 }
+
+func TestLedger(t *testing.T) {
+	now := time.UnixMilli(1761244200000)
+	if NextSeq(5, now) != now.UnixMilli() || NextSeq(now.UnixMilli()+7, now) != now.UnixMilli()+8 {
+		t.Error("NextSeq")
+	}
+	path := filepath.Join(t.TempDir(), "mailbox.json")
+	l, err := OpenLedger(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Edit(func(r *Record) {
+		r.Bodies["ab"] = Chunk{Name: "n", Key: "k"}
+		r.Slots["m/x"] = Slot{App: "coach", Kind: KindCopy, Seq: 9, Bodies: []string{"ab"}}
+	})
+	if err := l.Revoke(Revocation{App: "coach", Kind: KindRemoved, Key: "key"}); err != nil {
+		t.Fatal(err)
+	}
+	// A copy read is the reader's own.
+	r := l.Read()
+	r.Slots["m/y"] = Slot{}
+	again, err := OpenLedger(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := again.Read()
+	if len(got.Slots) != 1 || got.Slots["m/x"].Seq != 9 || got.Bodies["ab"].Name != "n" || len(got.Pending) != 1 {
+		t.Fatalf("read back: %+v", got)
+	}
+	// A damaged ledger starts over: the next round sends everything, under seqs from the clock.
+	os.WriteFile(path, []byte("{"), 0o600)
+	if l, err := OpenLedger(path); err != nil || len(l.Read().Slots) != 0 {
+		t.Fatalf("damaged: %v", err)
+	}
+}

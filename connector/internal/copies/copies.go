@@ -264,6 +264,30 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 	s.changedLocked(m)
 }
 
+// Requests is the paths the member used, most recently seen first.
+func (s *Store) Requests(userID string) []Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.memberLocked(userID)
+	if m == nil {
+		return nil
+	}
+	return trim(slices.Clone(m.Requests), s.Now())
+}
+
+// SetRequests replaces the paths a member's builds ask for: a member who never visits,
+// such as someone invited, whose copy is built from another member's paths.
+func (s *Store) SetRequests(userID string, rs []Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.memberLocked(userID)
+	if m == nil || slices.Equal(m.Requests, rs) {
+		return
+	}
+	m.Requests = trim(slices.Clone(rs), s.Now())
+	s.changedLocked(m)
+}
+
 // trim drops paths not seen for requestTTL, then, most recently seen first, every query of
 // a path past maxVariants (the path without one isn't a query) and every path past
 // maxRequests.
@@ -292,6 +316,17 @@ func trim(rs []Request, now time.Time) []Request {
 // next. One member's builds run one at a time, and a build that failed in the last
 // minute answers with its error rather than asking the app again.
 func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetch Fetch) (*Manifest, error) {
+	return s.make(ctx, userID, host, whoami, fetch, true)
+}
+
+// Rebuild is Build for a copy no device asked for, such as Pilot Light's mailbox: the
+// paths the app answers don't count as seen, so a path the member stopped using still
+// drops out after requestTTL.
+func (s *Store) Rebuild(ctx context.Context, userID, host string, whoami any, fetch Fetch) (*Manifest, error) {
+	return s.make(ctx, userID, host, whoami, fetch, false)
+}
+
+func (s *Store) make(ctx context.Context, userID, host string, whoami any, fetch Fetch, seen bool) (*Manifest, error) {
 	who, err := json.Marshal(whoami)
 	if err != nil {
 		return nil, err
@@ -322,7 +357,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case m.building == nil:
 			run, stop := context.WithTimeout(context.Background(), buildTimeout)
 			m.building, m.stop, m.failed = make(chan struct{}), stop, nil
-			go s.build(run, m, m.Manifest, m.RefusedSince, wanted(m.Requests, now), host, who, fetch)
+			go s.build(run, m, m.Manifest, m.RefusedSince, wanted(m.Requests, now), host, who, fetch, seen)
 		}
 		wait := m.building
 		s.mu.Unlock()
@@ -336,11 +371,11 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 }
 
 // build makes the member's copy and keeps it, unless the member was deleted meanwhile.
-// The paths the app answered count as seen: the member's devices may take those answers
-// from their cache, which never reaches the connector. A path kept from an earlier copy
-// doesn't, so one that keeps failing drops out after requestTTL. A start page the app
-// refuses takes the member's copy with it.
-func (s *Store) build(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string, who json.RawMessage, fetch Fetch) {
+// With seen, the paths the app answered count as seen: the member's devices may take
+// those answers from their cache, which never reaches the connector. A path kept from an
+// earlier copy doesn't, so one that keeps failing drops out after requestTTL. A start
+// page the app refuses takes the member's copy with it.
+func (s *Store) build(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string, who json.RawMessage, fetch Fetch, seen bool) {
 	man, answered, dropped, refused, err := s.replay(ctx, m, prev, refusedSince, requests, host, who, fetch)
 	s.mu.Lock()
 	m.stop()
@@ -374,7 +409,10 @@ func (s *Store) build(ctx context.Context, m *member, prev *Manifest, refusedSin
 	m.Requests = slices.DeleteFunc(m.Requests, func(r Request) bool { return slices.Contains(dropped, r.Path) })
 	for i, r := range m.Requests {
 		if slices.Contains(answered, r.Path) {
-			m.Requests[i].Seen, m.Requests[i].Answered = now, now
+			m.Requests[i].Answered = now
+			if seen {
+				m.Requests[i].Seen = now
+			}
 		}
 	}
 	// The start page, always asked, is kept like a path the member used once answered, so

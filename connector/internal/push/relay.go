@@ -42,6 +42,9 @@ const (
 	CodeNotSubscribed     = "not_subscribed"
 	CodeTooManyConnectors = "too_many_connectors"
 	CodeRateLimited       = "rate_limited"
+	CodeStale             = "stale"
+	CodeOverQuota         = "over_quota"
+	CodeTooLarge          = "too_large"
 )
 
 // Error is the relay's refusal.
@@ -65,6 +68,9 @@ type Relay struct {
 	Base      string
 	HTTP      *http.Client
 	UserAgent string
+	// Renewed takes the newer signed transaction the relay answers with when Apple holds
+	// one, so the connector keeps it in place of its own.
+	Renewed func(transaction string)
 }
 
 // Send hands the relay sealed messages, MaxBatch at a time, and returns what became of
@@ -112,11 +118,17 @@ func (r *Relay) post(ctx context.Context, path string, body, reply any) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.Base+path, bytes.NewReader(data))
+	return r.do(ctx, http.MethodPost, path, data, http.Header{"Content-Type": {"application/json"}}, reply)
+}
+
+func (r *Relay) do(ctx context.Context, method, path string, data []byte, header http.Header, reply any) error {
+	req, err := http.NewRequestWithContext(ctx, method, r.Base+path, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	for name, values := range header {
+		req.Header[name] = values
+	}
 	if r.UserAgent != "" {
 		req.Header.Set("User-Agent", r.UserAgent)
 	}
@@ -146,6 +158,12 @@ func (r *Relay) post(ctx context.Context, path string, body, reply any) error {
 			e.RetryAfter = time.Duration(s) * time.Second
 		}
 		return e
+	}
+	var renewed struct {
+		Transaction string `json:"transaction"`
+	}
+	if json.Unmarshal(answer, &renewed) == nil && renewed.Transaction != "" && r.Renewed != nil {
+		r.Renewed(renewed.Transaction)
 	}
 	if reply == nil {
 		return nil

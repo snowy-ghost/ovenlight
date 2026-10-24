@@ -825,3 +825,36 @@ func TestOneStorePerFolder(t *testing.T) {
 		t.Error("a deleted store was handed out again")
 	}
 }
+
+// A copy no device asked for, such as the mailbox's, leaves when the member last used each
+// path as it was, so the paths they stopped using still age out. Build marks them seen.
+func TestRebuildLeavesSeenAlone(t *testing.T) {
+	s, c := storeIn(t)
+	a := newApp(t, recipes)
+	s.Record(t.Context(), "sam", "/app.js", "")
+	seen := c.Now()
+	c.add(2 * time.Hour)
+	if _, err := s.Rebuild(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil {
+		t.Fatal(err)
+	}
+	r := s.Requests("sam")
+	if i := slices.IndexFunc(r, func(r Request) bool { return r.Path == "/app.js" }); i < 0 || !r[i].Seen.Equal(seen) || !r[i].Answered.Equal(c.Now()) {
+		t.Fatalf("after Rebuild: %+v", r)
+	}
+	c.add(2 * time.Hour)
+	if _, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil {
+		t.Fatal(err)
+	}
+	r = s.Requests("sam")
+	if i := slices.IndexFunc(r, func(r Request) bool { return r.Path == "/app.js" }); i < 0 || !r[i].Seen.Equal(c.Now()) {
+		t.Fatalf("after Build: %+v", r)
+	}
+	// Past the month, the path drops out though the mailbox kept asking for it.
+	for range 16 {
+		c.add(2 * 24 * time.Hour)
+		s.Rebuild(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	}
+	if got := paths(s, "sam"); strings.Contains(got, "/app.js") {
+		t.Errorf("kept = %v", got)
+	}
+}
