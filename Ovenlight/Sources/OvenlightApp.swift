@@ -25,6 +25,8 @@ struct OvenlightApp: App {
         // Background work runs without the root view: a wake can launch Ovenlight.
         NodeManager.shared.appsForCopies = { [weak registry] in registry?.apps ?? [] }
         MailboxRefresh.apps = { [weak registry] in registry?.apps ?? [] }
+        // Purchases made elsewhere, and renewals, arrive on any launch.
+        PilotLightStore.shared.start()
         GuestManager.shared.registry = registry
         GuestManager.shared.router = router
         #if DEBUG
@@ -390,7 +392,6 @@ struct RootView: View {
         }
         .task {
             PushRegistration.shared.start(router: router, apps: { registry.apps })
-            PilotLightStore.shared.start()
             await node.finishSignOut()
             // Leftovers from apps removed while their web view was still closing.
             try? await Task.sleep(for: .seconds(5))
