@@ -303,13 +303,16 @@ kept as carefully as the app's own:
   a parameter that may hold a secret, and every redirect to one are never kept. No cookie
   is sent or kept.
 - **On the computer**, copies are in the state directory, as private as the rest of it
-  ([On the computer](#on-the-computer)). A removed guest's copy, any copy the app's
-  setting no longer covers, and every copy of an unpublished app are deleted.
+  ([On the computer](#on-the-computer)). A person's copy, and the paths recorded for it,
+  are deleted when they're removed, when the app's setting no longer covers them, and
+  when the app is unpublished. Even when no phone of theirs asks again, a copy goes once
+  it's 30 days old, and so does a path the person hasn't used for 30 days.
 - **On the phone**, a copy lives with its app's data: readable only while the phone is
   unlocked, kept out of backups, and deleted with the app, when its data is cleared, when
   sharing ends, when the connector says there's none, and after 30 days without a new
   one. On Android, each of its files is sealed (AES-GCM, under its own name) with a key
-  in Android Keystore that works only while the phone is unlocked. A guest keeps their
+  in Android Keystore that works only while the phone is unlocked. If that key stops
+  working, the next fetch deletes every copy and makes a new key. A guest keeps their
   copy until Ovenlight on their phone next goes online and learns of it, 30 days at most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
@@ -326,12 +329,12 @@ Showing a copy at the app's own address takes three things on the iPhone:
   only that app's host.
 - **A certificate made on the iPhone.** The copy server presents a certificate for the
   app's host, made when the copy opens and signed by a key kept in the iPhone's Keychain
-  for this device only, so no backup can bring it to another iPhone. Ovenlight's trust
-  check accepts it only for the app's own host on port 443, only while that view shows
-  the copy, and only those exact bytes. Any other certificate gets WebKit's usual
-  check. WebKit remembers a certificate it accepted for the rest of its session, so the
-  route is what keeps it away from the live app: the app's address reaches the copy
-  server only while the copy shows.
+  for this device only, so no backup can bring it to another iPhone. The certificate
+  itself doesn't stay in the Keychain. Ovenlight's trust check accepts it only for the
+  app's own host on port 443, only while that view shows the copy, and only those exact
+  bytes. Any other certificate gets WebKit's usual check. WebKit remembers a certificate
+  it accepted for the rest of its session, so the route is what keeps it away from the
+  live app: the app's address reaches the copy server only while the copy shows.
 
 WebKit takes that certificate only because Ovenlight's Info.plist excepts `ts.net` from
 App Transport Security with `NSExceptionAllowsInsecureHTTPLoads`, Apple's documented key
