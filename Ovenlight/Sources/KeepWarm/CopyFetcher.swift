@@ -18,6 +18,8 @@ enum CopyFetcher {
     /// shown, so it never replaces one.
     static func refresh(host: String, start: String, storeID: UUID, session: URLSession, store: CopyStore = .shared,
                         now: Date = .now) async -> Outcome {
+        store.fetching(storeID, true)
+        defer { store.fetching(storeID, false) }
         guard let url = URL(string: "https://\(host)/__ovenlight/copy"),
               let (data, response) = try? await session.cappedData(from: url),
               let http = response as? HTTPURLResponse, !Task.isCancelled else { return .failed }

@@ -152,6 +152,39 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "and deleted")
     }
 
+    /// A copy that ages while Ovenlight stays in memory goes as Ovenlight next comes to the
+    /// front, though its stamp was read before.
+    func testAnAgedCopyGoesWithoutARelaunch() throws {
+        let store = temporaryStore(self)
+        let fetched = Date.now
+        let id = try saveCopy(recipeBox, in: store, fetched: fetched)
+        store.warm(now: fetched + CopyStore.maxAge - 60)
+        XCTAssertNotNil(store.stamp(for: id, now: fetched + CopyStore.maxAge - 60), "deleted before it aged")
+        store.warm(now: fetched + CopyStore.maxAge)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path), "kept until Ovenlight starts again")
+    }
+
+    /// The bodies of a fetch that never made a copy, as when the connection drops midway: no
+    /// copy file dates them, so they go once each was written 30 days ago. Never while a fetch
+    /// may still write there.
+    func testBodiesWithNoCopyGoAfter30Days() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        for answer in recipeBox.prefix(2) {
+            let body = Data(answer.body.utf8)
+            try store.writeBody(body, hash: sha(body), in: id)
+        }
+        let folder = store.directory(for: id).path
+        store.warm(now: .now + CopyStore.maxAge - 60)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder), "deleted before they aged")
+        store.fetching(id, true)
+        store.warm(now: .now + CopyStore.maxAge + 60)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder), "deleted under a fetch")
+        store.fetching(id, false)
+        store.warm(now: .now + CopyStore.maxAge + 60)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder), "kept past 30 days")
+    }
+
     func testSweepKeepsTheStoresStillInUse() throws {
         let store = temporaryStore(self)
         let kept = try saveCopy(recipeBox, in: store), gone = try saveCopy(recipeBox, in: store)
@@ -1260,6 +1293,19 @@ final class KeepWarmSessionTests: XCTestCase {
         KeepWarmSession.refreshIfDue(app: page) { asked.append(page.name); return nil }
         XCTAssertNotNil(KeepWarmSession.fetches[page.dataStoreID], "the fetch that ended counted as a try")
         for app in [asking, look, page] { await KeepWarmSession.stopFetching(app.dataStoreID) }
+    }
+
+    /// A live check under way as Ovenlight leaves ends: its clock would count the time away,
+    /// and give the page to its copy the moment Ovenlight is back. The return starts its own.
+    func testALiveCheckEndsWhenOvenlightLeaves() {
+        let coordinator = WebCoordinator(app: WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true),
+                                         node: nil)
+        defer { coordinator.stop() }
+        let check = Task { _ = try? await Task.sleep(for: .seconds(60)) }
+        coordinator.liveCheck = check
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        XCTAssertTrue(check.isCancelled, "the check ran on while Ovenlight was away")
     }
 
     /// An app opened as Ovenlight starts, before it has read the copies it saved earlier (see

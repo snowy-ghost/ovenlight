@@ -296,8 +296,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// didn't present, until they show, none wait, or the page leaves the screen.
     private var watcher: Task<Void, Never>?
     private var stopped = false
-    /// Checks a live page coming back on screen (see `checkStillLive`).
-    private var liveCheck: Task<Void, Never>?
+    /// Checks a live page coming back on screen (see `checkStillLive`). Not private, for tests.
+    var liveCheck: Task<Void, Never>?
     /// Ends Try Again's "Looking for" over a copy (see `lookAgain`).
     private var looking: Task<Void, Never>?
     /// Where the live app picks up after a copy (see `leaveCopy`), which `load` keeps loading
@@ -327,7 +327,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Where the live page moves once it has loaded, when the page to return to differs from
     /// the copy's only by its fragment (see `load`).
     private var fragmentAfterLoad: URL?
-    private var activation: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
     init(app: WebApp, node: MembershipNode?) {
         self.app = app
@@ -335,12 +335,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         super.init()
         // Back from another app, the page on screen looks for its computer or brings a copy.
         // Not on every activation: Control Center and Face ID make Ovenlight inactive too.
-        activation = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
-                                                            object: nil, queue: .main) { [weak self] _ in
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if let self, self.webView?.window != nil { self.pageAppeared() }
             }
-        }
+        })
+        // A live check ends as Ovenlight leaves: its clock would count the time away. The
+        // return starts a new one.
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.liveCheck?.cancel() }
+        })
     }
 
     /// The view was discarded: stop waiting on the node for it, and end its downloads under
@@ -355,7 +361,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         endClearing(false)
         if let copyRules { webView?.configuration.userContentController.add(copyRules.dropped) }
         keepWarm?.close()
-        if let activation { NotificationCenter.default.removeObserver(activation) }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
         for (download, file, _) in downloads.values {
             download.cancel { _ in
                 if let file { DownloadPolicy.removeFolder(of: file) }
@@ -688,7 +694,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// navigation of the page's own took the empty page's place.
     private func leaveCopy() async -> Bool {
         guard await clearCopysPage(), copyMade != nil, !stopped else {
-            if let copyRules { webView?.configuration.userContentController.remove(copyRules.leaving) }
+            // A clearing that took this one's place keeps the rules on.
+            if let copyRules, clearing == nil { webView?.configuration.userContentController.remove(copyRules.leaving) }
             // The copy's page again, unless a page is already on its way.
             if copyMade != nil, !stopped, !hasLoadedOnce, clearing == nil, underWay.isEmpty { _ = await showCopy() }
             return false
@@ -805,7 +812,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }
                 }
             }
-            guard let self, copyMade == nil, gate == .ready, !stopped, !Task.isCancelled, await !isTyping() else { return }
+            guard let self, copyMade == nil, gate == .ready, !stopped, await !isTyping(), !Task.isCancelled else { return }
             if await showCopy() { watchForLive() }
         }
     }
