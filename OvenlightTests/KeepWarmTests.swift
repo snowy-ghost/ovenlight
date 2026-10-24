@@ -152,6 +152,39 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "and deleted")
     }
 
+    /// A copy that ages while Ovenlight stays in memory goes as Ovenlight next comes to the
+    /// front, though its stamp was read before.
+    func testAnAgedCopyGoesWithoutARelaunch() throws {
+        let store = temporaryStore(self)
+        let fetched = Date.now
+        let id = try saveCopy(recipeBox, in: store, fetched: fetched)
+        store.warm(now: fetched + CopyStore.maxAge - 60)
+        XCTAssertNotNil(store.stamp(for: id, now: fetched + CopyStore.maxAge - 60), "deleted before it aged")
+        store.warm(now: fetched + CopyStore.maxAge)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path), "kept until Ovenlight starts again")
+    }
+
+    /// The bodies of a fetch that never made a copy, as when the connection drops midway: no
+    /// copy file dates them, so they go once each was written 30 days ago. Never while a fetch
+    /// may still write there.
+    func testBodiesWithNoCopyGoAfter30Days() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        for answer in recipeBox.prefix(2) {
+            let body = Data(answer.body.utf8)
+            try store.writeBody(body, hash: sha(body), in: id)
+        }
+        let folder = store.directory(for: id).path
+        store.warm(now: .now + CopyStore.maxAge - 60)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder), "deleted before they aged")
+        store.fetching(id, true)
+        store.warm(now: .now + CopyStore.maxAge + 60)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder), "deleted under a fetch")
+        store.fetching(id, false)
+        store.warm(now: .now + CopyStore.maxAge + 60)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder), "kept past 30 days")
+    }
+
     func testSweepKeepsTheStoresStillInUse() throws {
         let store = temporaryStore(self)
         let kept = try saveCopy(recipeBox, in: store), gone = try saveCopy(recipeBox, in: store)
