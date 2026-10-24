@@ -341,9 +341,9 @@ copies.
 
 ## Pilot Light
 
-Pilot Light's notifications and sleep alert pass through two services that aren't the
-owner's: Snowy Ghost's relay, a Cloudflare Worker, and Apple's push service. Neither can
-read them.
+Pilot Light's notifications, sleep alert and mailbox pass through two services that aren't
+the owner's: Snowy Ghost's relay, a Cloudflare Worker, and Apple's push service. Neither
+can read them.
 
 - **Sealed on the computer.** Each iPhone makes a key pair for each app, keeps the private
   keys in its Keychain for this device only, and gives each app's connector only that
@@ -378,6 +378,40 @@ read them.
   which anyone holding its token could send, shows Apple's generic text quietly.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
   guest is removed, and for every device of an unpublished app.
+
+### In the mailbox
+
+With Pilot Light, the connector also leaves each person's Keep Warm copy with the relay, so
+their iPhone can open it while the computer is asleep. That is app data kept for weeks
+somewhere that isn't the owner's, so it is sealed like a message.
+
+- **Sealed on the computer.** Each answer in a copy is encrypted with AES-256-GCM under a
+  key of its own. The list of paths, with each answer's key and SHA-256, is sealed with
+  HPKE, as messages are, to that device's key for the app, and stored under a name
+  derived from that key. The relay keeps only ciphertext. A name is the only way to an
+  object, and there is no listing.
+- **What the relay sees:** sizes, times, how many objects each connector keeps, which
+  answers are equal within one connector, and the IP address of each phone that fetches,
+  which can tie one guest's phone to several owners, as its push token already can.
+- **What the relay can do:** withhold or delete objects, and wake phones. It can't read,
+  forge or roll back a copy: each list carries a sequence number the iPhone checks, and a
+  404 never wipes anything. Only a sealed record wipes a copy.
+- **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for each
+  of that person's devices, and turning copies off seals an `off` record. Each is kept for
+  30 days. A removed guest keeps what their iPhone already had, at most 30 days, and can't
+  open answers made later. A relay that withholds the record can keep a removed guest's
+  copy for those 30 days.
+- **Starter copies.** An invite link carries the connector's signing key (`sign`). The
+  phone derives the starter's name and key from the link's auth key, and opens a starter
+  only when that key signed it. A starter holds the start page and the paths whose answer
+  to the person invited is byte for byte the owner's own, so the owner's searches and
+  personal pages never reach them. A leaked link opens the starter until the invite is
+  claimed, canceled or expires, as it can already join.
+- **Retention.** The relay deletes a starter when its invite expires, and everything a
+  connector keeps 30 days after the connector last wrote with a purchase that counts.
+- **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
+  direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it is
+  unlocked.
 
 ## Feedback
 

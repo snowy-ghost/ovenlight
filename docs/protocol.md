@@ -290,8 +290,8 @@ version (such as `1.0.0`), else the module version, else `devel-<commit>`, with
 `ovenlight share` and `POST /v1/invites` produce the same invite in two forms:
 
 ```
-https://ovenlight.app/join#v=1&control=&key=&owner=&app=&invite=&host=&name=&to=
-ovenlight://join?v=1&control=&key=&owner=&app=&invite=&host=&name=&to=
+https://ovenlight.app/join#v=1&control=&key=&owner=&app=&invite=&host=&name=&sign=&to=
+ovenlight://join?v=1&control=&key=&owner=&app=&invite=&host=&name=&sign=&to=
 ```
 
 The first is the one to send. Its fields ride in the fragment, which browsers never send
@@ -318,6 +318,7 @@ sorts them by name.
 | `host` | yes | the app node's MagicDNS name, a plain DNS name |
 | `owner` | no | how the owner calls themself |
 | `name` | no | the app's name |
+| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url; without it the phone fetches no starter copy (see Pilot Light's mailbox) |
 | `to` | no | the name the owner gave the person invited |
 
 The phone trims labels (`owner`, `name`, `to`), drops control characters, and keeps at
