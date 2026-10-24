@@ -340,32 +340,34 @@ one someone shared, when its host is a `ts.net` name:
   entry. A 404 `not_found` deletes the copy it had, and any other failure keeps it.
 - When the app opens, it shows the copy at once if the phone has no network or the
   node's network lists the computer as offline, after 5 seconds if its node is still
-  connecting or has failed, and after the load gate's 10 seconds if the computer doesn't
-  answer. A page already open gives way to its copy when a tapped link or Reload can't
-  reach the computer, and when it comes back on screen, from the launcher or another
-  app, and the computer hasn't answered 10 seconds of probes, or its node or the phone
-  hasn't been online for 30 seconds. One the person is typing in stays. When the owner's
-  own node then needs a sign-in or the phone's approval in Tailscale, that screen shows
-  over the copy. The copy opens on the page the person was on, or was going to, when it
-  holds that page, and otherwise on the start page. A copy without the app's start page
-  isn't shown. The copy is served on the phone at the app's own address: on iPhone by a
-  copy server, on Android by the app's own web view
+  connecting or has failed, after the load gate's 10 seconds if the computer doesn't
+  answer, and once the load's tries run out if the computer answers but the app on it is
+  down or its pages won't load. A page already open gives way to its copy when a tapped
+  link or Reload can't reach the computer, and when it comes back on screen, from the
+  launcher or another app, and the computer hasn't answered 10 seconds of probes, or its
+  node or the phone hasn't been online for 30 seconds. One the person is typing in stays.
+  When the owner's own node then needs a sign-in or the phone's approval in Tailscale,
+  that screen shows over the copy. The copy opens on the page the person was on, or was
+  going to, when it holds that page, and otherwise on the start page. A copy without the
+  app's start page isn't shown. The copy is served on the phone at the app's own address:
+  on iPhone by a copy server, on Android by the app's own web view
   ([security.md](security.md#keep-warm)). Ovenlight's capsule at the top says "Copy from
   2:14 PM", its handle "Copy 2:14 PM", and VoiceOver and TalkBack hear when a copy opens
   and when a live page has loaded again. In the launcher, an app whose computer doesn't
-  answer keeps its icon, with a clock badge, when it has a copy, and dims when it
-  doesn't.
+  answer keeps its icon, with a clock badge, when it has a copy, and dims when it doesn't.
 - While the copy shows because the computer can't be reached, it looks for the computer
-  every few seconds for as long as it stays on screen. The app goes live once the
-  computer answers, back on the page the copy replaced, or the one it opened on for a
-  tapped link, unless the person moved on to a page the copy held. Reload, or Try Again
-  from the copy's label, looks for 15 seconds, saying so on the label, and restarts a
-  node that failed. If the computer still doesn't answer, the copy stays as it was. A
-  change the copy turns down makes the label say "Not saved" for a moment, and VoiceOver
-  and TalkBack say it too. A form that sends one stays as it was, with what the person
-  typed. Send Feedback waits for the computer. A copy whose page ends shows again at
-  once (on Android, at its start page), and one that can't load gives way to an error
-  with Try Again.
+  every few seconds for as long as it stays on screen. A copy shown because the app is
+  down, or its pages won't load, looks only as the app opens, after Ovenlight's lock and
+  at Try Again, and asks the app itself each time (a `HEAD` of its start page through the
+  connector). The app goes live once the computer answers (for that copy, once the app
+  does), back on the page the copy replaced, or the one it opened on for a tapped link,
+  unless the person moved on to a page the copy held. Reload, or Try Again from the copy's
+  label, looks for 15 seconds, saying so on the label, and restarts a node that failed. If
+  the look gets no answer, the copy stays as it was. A change the copy turns
+  down makes the label say "Not saved" for a moment, and VoiceOver and TalkBack say it
+  too. A form that sends one stays as it was, with what the person typed. Send Feedback
+  waits for the computer. A copy whose page ends shows again at once (on Android, at its
+  start page), and one that can't load gives way to an error with Try Again.
 - The copy is part of the app's data on the phone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one. On Android, if
   the key that seals copies stops working, the next fetch deletes every copy and makes a
