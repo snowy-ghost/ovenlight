@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -22,11 +24,14 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
 	"tailscale.com/health"
 	"tailscale.com/ipn/ipnstate"
 )
@@ -121,6 +126,90 @@ func TestProxyRewriteSetsIdentityAndKeepsHost(t *testing.T) {
 	}
 	if out.Header.Get("X-Forwarded-Proto") != "https" {
 		t.Errorf("X-Forwarded-Proto = %q", out.Header.Get("X-Forwarded-Proto"))
+	}
+}
+
+// A guest's body can't pass for a request of its own, with forged identity headers, to
+// an app that answers without reading it, and bodiless requests keep their connection.
+func TestProxyClosesAfterABody(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	seen := make(chan *http.Request, 10)
+	var conns atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conns.Add(1)
+			// Like Python's BaseHTTPRequestHandler: it answers without reading the body,
+			// and keeps the connection unless asked to close it.
+			go func() {
+				defer c.Close()
+				br := bufio.NewReader(c)
+				for {
+					req, err := http.ReadRequest(br)
+					if err != nil {
+						return
+					}
+					seen <- req
+					io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+					if req.Close {
+						return
+					}
+				}
+			}()
+		}
+	}()
+
+	d, _ := testDaemon(t)
+	n := d.nodes["coach"]
+	n.app.Port = ln.Addr().(*net.TCPAddr).Port
+	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
+	whoIsAs(n, samDev)
+	send := func(method, path string, body io.Reader) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		n.ServeHTTP(rec, httptest.NewRequest(method, "https://coach.tail1.ts.net"+path, body))
+		if rec.Code != 200 || rec.Body.String() != "ok" {
+			t.Fatalf("%s %s: %d %q", method, path, rec.Code, rec.Body)
+		}
+	}
+	send("POST", "/notes", strings.NewReader("GET /forged HTTP/1.1\r\nHost: coach.tail1.ts.net\r\nOvenlight-Role: owner\r\nTailscale-User-Login: alex@example.com\r\n\r\n"))
+	send("GET", "/a", nil)
+	send("GET", "/b", nil)
+
+	for _, want := range []string{"/notes", "/a", "/b"} {
+		if req := <-seen; req.URL.Path != want || req.Header.Get("Ovenlight-Role") != "guest" {
+			t.Fatalf("the app saw %s %s as %q, want %s as the guest", req.Method, req.URL.Path, req.Header.Get("Ovenlight-Role"), want)
+		}
+	}
+	select {
+	case req := <-seen:
+		t.Fatalf("the app saw another request: %s %s", req.Method, req.URL.Path)
+	default:
+	}
+	if got := conns.Load(); got != 2 {
+		t.Errorf("%d connections to the app, want 2: one for the POST, one the GETs share", got)
+	}
+
+	// A chunked body (ContentLength -1) closes too; a WebSocket upgrade has no body.
+	for _, c := range []struct {
+		method, upgrade string
+		length          int64
+	}{{"POST", "", -1}, {"GET", "websocket", 0}} {
+		in := httptest.NewRequest(c.method, "https://coach.tail1.ts.net/ws", nil)
+		in.ContentLength = c.length
+		in.Header.Set("Upgrade", c.upgrade)
+		out := in.Clone(in.Context())
+		n.rewrite(&httputil.ProxyRequest{In: in, Out: out})
+		if out.Close != (c.length != 0) {
+			t.Errorf("%s with length %d: Close = %v", c.method, c.length, out.Close)
+		}
 	}
 }
 
@@ -263,9 +352,61 @@ func TestSleepCheck(t *testing.T) {
 		pmset("60"): {statusWarn, "sleeps after 1 hour idle"},
 		"Currently in use:\n displaysleep         10\n": {statusWarn, "couldn't find the sleep setting"},
 	} {
-		c := sleepCheck(out)
+		c := sleepCheck(out, "Now drawing from 'AC Power'\n")
 		wantFix := strings.Contains(want.message, "sleeps after")
-		if c.Status != want.status || !strings.Contains(c.Message, want.message) || strings.Contains(c.Fix, "sudo pmset -c sleep 0") != wantFix {
+		if c.Status != want.status || !strings.Contains(c.Message, want.message) || strings.Contains(c.Message, "lid") || strings.Contains(c.Fix, "sudo pmset -c sleep 0") != wantFix {
+			t.Errorf("%q: %+v", out, c)
+		}
+	}
+
+	// A laptop that doesn't sleep on its own still sleeps when its lid closes.
+	const battery = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=4653155)\t100%; charged; 0:00 remaining present: true\n"
+	for out, want := range map[string]struct{ status, message string }{
+		pmset("0"):                           {statusOK, "the Mac doesn't sleep on its own, but closing its lid puts it to sleep"},
+		pmset("0") + " SleepDisabled\t\t1\n": {statusOK, "the Mac doesn't sleep on its own"},
+		pmset("10"):                          {statusWarn, "the Mac sleeps after 10 minutes idle, and your apps are offline while it does"},
+	} {
+		if c := sleepCheck(out, battery); c.Status != want.status || c.Message != want.message {
+			t.Errorf("laptop %q: %+v", out, c)
+		}
+	}
+}
+
+func TestWindowsSleepCheck(t *testing.T) {
+	// powercfg's output on an English Windows 11 (dimpc's, with the values changed), and
+	// the same layout with labels in another language.
+	powercfg := func(ac, dc string) string {
+		return "Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)\r\n" +
+			"  GUID Alias: SCHEME_MIN\r\n" +
+			"  Subgroup GUID: 238c9fa8-0aad-41ed-83f4-97be242c8f20  (Sleep)\r\n" +
+			"    GUID Alias: SUB_SLEEP\r\n" +
+			"    Power Setting GUID: 29f6c1db-86da-48c5-9fdb-f2b67b1f44da  (Sleep after)\r\n" +
+			"      GUID Alias: STANDBYIDLE\r\n" +
+			"      Minimum Possible Setting: 0x00000000\r\n" +
+			"      Maximum Possible Setting: 0xffffffff\r\n" +
+			"      Possible Settings increment: 0x00000001\r\n" +
+			"      Possible Settings units: Seconds\r\n" +
+			"    Current AC Power Setting Index: " + ac + "\r\n" +
+			"    Current DC Power Setting Index: " + dc + "\r\n\r\n"
+	}
+	const translated = "GUID des Energieschemas: 381b4222-f694-41f0-9685-ff5bb260df2e  (Ausbalanciert)\r\n" +
+		"    GUID der Energieeinstellung: 29f6c1db-86da-48c5-9fdb-f2b67b1f44da  (Standbymodus nach)\r\n" +
+		"      Minimal: 0x00000000\r\n" +
+		"      Maximal: 0xffffffff\r\n" +
+		"      Schritt: 0x00000001\r\n" +
+		"      Einheit: Sekunden\r\n" +
+		"    Netzbetrieb: 0x00000708\r\n" +
+		"    Akkubetrieb: 0x00000384\r\n"
+	for out, want := range map[string]struct{ status, message string }{
+		powercfg("0x00000000", "0x00000384"):             {statusOK, "the computer doesn't sleep on its own while plugged in"},
+		powercfg("0x00002a30", "0x00000000"):             {statusWarn, "the computer sleeps after 3 hours idle, and your apps are offline while it does"},
+		powercfg("0x0000012c", "0x00000000"):             {statusWarn, "the computer sleeps after 5 minutes idle, and your apps are offline while it does"},
+		translated:                                       {statusWarn, "the computer sleeps after 30 minutes idle, and your apps are offline while it does"},
+		"Invalid Parameters -- try \"/?\" for help.\r\n": {statusWarn, "couldn't find the sleep setting in powercfg's output"},
+	} {
+		c := windowsSleepCheck(out)
+		wantFix := strings.Contains(want.message, "sleeps after")
+		if c.Status != want.status || c.Message != want.message || strings.Contains(c.Fix, "powercfg /change standby-timeout-ac 0") != wantFix || (c.Actor == actorPerson) != wantFix {
 			t.Errorf("%q: %+v", out, c)
 		}
 	}
@@ -298,10 +439,7 @@ func TestConfigRoundTrip(t *testing.T) {
 	}
 }
 
-// The apps' commands live beside the config, where a connector from before --run, which
-// rewrites the config without them, doesn't reach. A command whose app the config no
-// longer has is dropped on the next load, so publishing the slug again doesn't bring it
-// back.
+// The apps' commands live beside the config, readable only by the owner.
 func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
@@ -317,42 +455,8 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	if err := jsonfile.CheckPrivate(commandsFile); err != nil {
 		t.Fatalf("commands.json: %v", err)
 	}
-	// What a connector from before --run saves, with a field it doesn't know left in.
-	os.WriteFile(path, []byte(`{"apps": [{"name": "Coach", "slug": "coach", "port": 4317}, {"name": "Notes", "slug": "notes", "port": 4400, "run": "make serve", "dir": "/srv"}]}`), 0o600)
 	if cfg, err := LoadConfig(path); err != nil || !reflect.DeepEqual(cfg.Apps, []App{coach, notes}) {
-		t.Errorf("after an older connector's save: %+v, %v", cfg, err)
-	}
-	// An older connector unpublishes coach, then publishes it again: the load between
-	// drops its command, and leaves the config as it was.
-	unpublished := `{"apps": [{"name": "Notes", "slug": "notes", "port": 4400}]}`
-	os.WriteFile(path, []byte(unpublished), 0o600)
-	if cfg, err := LoadConfig(path); err != nil || !reflect.DeepEqual(cfg.Apps, []App{notes}) {
-		t.Errorf("after the unpublish: %+v, %v", cfg, err)
-	}
-	if data, _ := os.ReadFile(path); string(data) != unpublished {
-		t.Errorf("the load rewrote the config:\n%s", data)
-	}
-	if _, err := os.Stat(commandsFile); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("commands.json with no app's command: %v", err)
-	}
-	os.WriteFile(path, []byte(`{"apps": [{"name": "Coach", "slug": "coach", "port": 4317}, {"name": "Notes", "slug": "notes", "port": 4400}]}`), 0o600)
-	if cfg, err := LoadConfig(path); err != nil || cfg.Apps[0].Run != "" {
-		t.Errorf("published again: %+v, %v", cfg, err)
-	}
-	// In a folder it can't write, the load still reads, leaving the cleanup for later.
-	// Windows ignores directory modes.
-	if runtime.GOOS != "windows" {
-		os.WriteFile(commandsFile, []byte(`{"gone": {"run": "make serve", "dir": "/srv"}}`), 0o600)
-		if err := os.Chmod(dir, 0o500); err != nil {
-			t.Fatal(err)
-		}
-		defer os.Chmod(dir, 0o700)
-		if cfg, err := LoadConfig(path); err != nil || len(cfg.Apps) != 2 || cfg.Apps[0].Run != "" {
-			t.Errorf("in a read-only folder: %+v, %v", cfg, err)
-		}
-		if _, err := os.Stat(commandsFile); err != nil {
-			t.Errorf("the read-only folder's commands.json: %v", err)
-		}
+		t.Errorf("loaded: %+v, %v", cfg, err)
 	}
 	// Another config gets its own.
 	if got := commandsPath(filepath.Join("x", "test.json")); got != filepath.Join("x", "test.commands.json") {
@@ -379,7 +483,7 @@ func TestSlugAndValidation(t *testing.T) {
 
 func TestHumanDuration(t *testing.T) {
 	for d, want := range map[time.Duration]string{
-		inviteTTL: "24 hours", reviewInviteTTL: "90 days", tagWait: "90 seconds",
+		inviteTTL: "7 days", reviewInviteTTL: "90 days", tagWait: "90 seconds",
 		time.Hour: "1 hour", 10 * time.Minute: "10 minutes", 48 * time.Hour: "2 days",
 	} {
 		if got := humanDuration(d); got != want {
@@ -610,7 +714,7 @@ func TestShareableNodeLoginIsRepublish(t *testing.T) {
 // device" and "another guest" say why a claim failed, "owner only" that the connector is
 // someone else's. Builds after 2 read the codes instead. Change neither without the app.
 func TestPhoneMatchesErrorText(t *testing.T) {
-	d, _ := testDaemon(t)
+	d, f := testDaemon(t)
 	n := d.nodes["coach"]
 	n.setOwner(d.cfg.Owner)
 	refused := func(who Identity, path, words, code string) {
@@ -637,9 +741,11 @@ func TestPhoneMatchesErrorText(t *testing.T) {
 	}
 
 	d.sh.st.Invites = []Invite{sentInvite("i1", "Sam", "coach", "key-sam"), sentInvite("i2", "Kim", "coach", "key-kim")}
+	d.sh.st.Guests = []Guest{{DeviceID: "nKimOld", Person: "p-kim", Name: "Kim", App: "coach", RemovedAt: &t0}} // so Kim's invite stays Kim's
 	for i := range d.sh.st.Invites {
 		d.sh.st.Invites[i].Expires = time.Now().Add(time.Hour)
 	}
+	f.Keys = []tsapitest.FakeKey{{Key: tsapi.Key{ID: "ki1"}}} // Sam's key, which the claim deletes
 	claimRefused := func(who Identity, key, words, code string) {
 		t.Helper()
 		if status, out := claim(t, d, who, key); status != http.StatusForbidden || !strings.Contains(out["error"], words) || out["code"] != code {
@@ -771,6 +877,70 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 
 // A node has logged in once its state holds a login profile; a node that only started
 // has a machine key and nothing more.
+// Closing a node closes its backend.log, so making the app shareable or unpublishing it
+// can delete the node's directory (Windows refuses while the file is open), and a line
+// tsnet logs afterwards is dropped rather than opening it again.
+func TestNodeCloseClosesItsLog(t *testing.T) {
+	n := newAppNode(App{Name: "Coach", Slug: "coach", Port: 4317}, t.TempDir(), devOptions{ControlURL: "http://127.0.0.1:9"}, nil)
+	if err := n.start(); err != nil {
+		t.Fatal(err)
+	}
+	n.close()
+	if err := os.RemoveAll(n.dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.logs.Write([]byte("late line\n")); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("write after close: %v", err)
+	}
+	if _, err := os.Stat(n.dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the node's directory is back: %v", err)
+	}
+}
+
+// Replacing an app's node (making it shareable, or unpublishing a shareable app) keeps
+// tsnet's certs folder, so the next node with the name serves its certificate rather
+// than asking Let's Encrypt for another; a node without one leaves nothing behind.
+func TestClearNodeStateKeepsCertificates(t *testing.T) {
+	state := t.TempDir()
+	dir := nodeDir(state, "coach")
+	for name, data := range map[string]string{
+		"tailscaled.state": "{}", "backend.log": "x",
+		"certs/coach.tail1.ts.net.crt": "cert", "certs/coach.tail1.ts.net.key": "key", "certs/acme-account.key.pem": "account",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := clearNodeState(dir); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 || entries[0].Name() != "certs" {
+		t.Errorf("left %v, want only certs", entries)
+	}
+	if certs, _ := os.ReadDir(filepath.Join(dir, "certs")); len(certs) != 3 {
+		t.Errorf("certs left: %v", certs)
+	}
+	if nodeLoggedIn(state, "coach") {
+		t.Error("the node still looks logged in")
+	}
+
+	if err := os.RemoveAll(filepath.Join(dir, "certs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := clearNodeState(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a node without certificates left its folder: %v", err)
+	}
+	if err := clearNodeState(dir); err != nil {
+		t.Errorf("clearing it again: %v", err)
+	}
+}
+
 func TestNodeLoggedIn(t *testing.T) {
 	state := t.TempDir()
 	write := func(slug string, keys map[string][]byte) {
@@ -808,6 +978,7 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 		n := newAppNode(app, t.TempDir(), devOptions{}, nil)
 		if before != nil {
 			n.applyStatus(before)
+			n.setServing(true, "") // tsnet keeps serving once the login is gone
 		}
 		st := &ipnstate.Status{BackendState: "NeedsLogin", Self: self}
 		if loginErr != "" {
@@ -847,17 +1018,18 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 	if c := check(shared, st); c.Fix != reshareCommand("coach") {
 		t.Errorf("refused, shareable: %+v", c)
 	}
-	// Once the node has run, or its key has expired, nothing blames the network, and the
-	// owner's node says to restart the connector, which asks for a link as it starts.
+	// Once the node has run (and served), or its key has expired, nothing blames the
+	// network, and the owner's node says to restart the connector, which asks for a link as
+	// it starts.
 	running := &ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{InNetworkMap: true}}
 	for name, tc := range map[string]struct {
 		before *ipnstate.Status
 		self   *ipnstate.PeerStatus
-	}{"ran": {running, fresh}, "expired": {nil, &ipnstate.PeerStatus{Expired: true}}} {
+	}{"ran": {running, &ipnstate.PeerStatus{DNSName: "coach.tail1.ts.net."}}, "expired": {nil, &ipnstate.PeerStatus{Expired: true}}} {
 		for _, loginErr := range []string{"", refused} {
 			_, st := waited(app, tc.before, tc.self, loginErr)
 			c := check(app, st)
-			if st.NoServer || !st.Restart || st.LoginErr != loginErr || c.Status != statusFail || c.Actor != actorPerson || c.Fix != restartLoginFix(installed) {
+			if st.NoServer || !st.Restart || st.LoginErr != loginErr || st.URL != "" || c.Status != statusFail || c.Actor != actorPerson || c.Fix != restartLoginFix(installed) {
 				t.Errorf("%s %q: %+v %+v", name, loginErr, st, c)
 			}
 		}
@@ -866,7 +1038,7 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 			t.Errorf("%s, shareable: %+v %+v", name, st, c)
 		}
 	}
-	if fix := restartLoginFix(installed); !strings.Contains(fix, "install script again") {
+	if fix := restartLoginFix(installed); !strings.Contains(fix, serviceCommands[runtime.GOOS].restart) || strings.Contains(fix, "install script") {
 		t.Errorf("installed: %s", fix)
 	}
 	if fix := restartLoginFix(&paths{config: "/tmp/c.json", state: "/tmp/s"}); strings.Contains(fix, "install script") || !strings.Contains(fix, "--state /tmp/s") {

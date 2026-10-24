@@ -48,6 +48,7 @@
 		A558B2382D8C97DCAAA12520 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0EC8FC82953D2DED0255C82F /* Assets.xcassets */; };
 		AA337A7346DE4F18987B4557 /* CopyLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20259884FACFC6923CAA8D24 /* CopyLabel.swift */; };
 		ADA817FA1E749291866DBAF6 /* Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6E06B8F26C9FD9FCCB51519 /* Support.swift */; };
+		B5D68A14D99BE28ABD8D3A44 /* People.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFAA4D2FDF0E75A7809713B7 /* People.swift */; };
 		B63D1C0CDB0446329F1B593F /* AppLoadGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 963067FAE28F9BF6529BFC25 /* AppLoadGate.swift */; };
 		B83CE6102EE13A49A1E6B870 /* PushKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB7C64FBA713FE55A2246B8 /* PushKeys.swift */; };
 		C30CC969B1719E35D2229AB4 /* PushKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB7C64FBA713FE55A2246B8 /* PushKeys.swift */; };
@@ -157,6 +158,7 @@
 		E98CA3450D0B87A45892308A /* Guests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Guests.swift; sourceTree = "<group>"; };
 		ECD80721744FB677A2D02578 /* OvenlightTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OvenlightTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		EF696408B189675B73847EBE /* KeepWarm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepWarm.swift; sourceTree = "<group>"; };
+		EFAA4D2FDF0E75A7809713B7 /* People.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = People.swift; sourceTree = "<group>"; };
 		F345A4265BE4AA546DB255C6 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F6E06B8F26C9FD9FCCB51519 /* Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Support.swift; sourceTree = "<group>"; };
 		FDD7C9DAEC2D3E694FC41EF6 /* HomeScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeScreenTests.swift; sourceTree = "<group>"; };
@@ -234,6 +236,7 @@
 				9CCD533579257508B3431799 /* Membership.swift */,
 				9ADA1757A23B00C0E9AFAE93 /* NodeManager.swift */,
 				E5A517BD84018B2828BC72D4 /* OvenlightApp.swift */,
+				EFAA4D2FDF0E75A7809713B7 /* People.swift */,
 				89451C0B311D28E953083293 /* SharedSettings.swift */,
 				C9D9B92F98F696FF2AFC664F /* SharingView.swift */,
 				F6E06B8F26C9FD9FCCB51519 /* Support.swift */,
@@ -499,6 +502,7 @@
 				D0ED3339CAE36ADFBA5FF73E /* Membership.swift in Sources */,
 				77F33AD20054A0B17B487EA8 /* NodeManager.swift in Sources */,
 				C495B79ABA410E7B889A8E0C /* OvenlightApp.swift in Sources */,
+				B5D68A14D99BE28ABD8D3A44 /* People.swift in Sources */,
 				F92C973590DC06B2B7D0F80B /* PilotLightStore.swift in Sources */,
 				C30CC969B1719E35D2229AB4 /* PushKeys.swift in Sources */,
 				16D235E864D735E9049F0A06 /* PushMessage.swift in Sources */,
@@ -627,7 +631,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.1;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.2;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -739,7 +743,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.1;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.2;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

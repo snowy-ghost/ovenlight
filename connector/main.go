@@ -1,5 +1,5 @@
 // Command ovenlight publishes local web apps to your own tailnet, one tailnet node per
-// app, so Ovenlight on your iPhone can open them over HTTPS with verified identity headers,
+// app, so Ovenlight on your phone can open them over HTTPS with verified identity headers,
 // and shares single apps with friends as guests.
 package main
 
@@ -24,10 +24,9 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 )
 
-const usage = `ovenlight publishes your local web apps to your tailnet, for the Ovenlight iPhone app.
+const usage = `ovenlight publishes your local web apps to your tailnet, for Ovenlight on your phone.
 
 Usage:
-  ovenlight run                                   run the connector (its background service does this)
   ovenlight new "<App Name>" [--dir <parent>] [--port <n>]   a starter app to build on, and how to publish it
   ovenlight publish --port <n> --name "<App>" [--slug <slug>] [--shareable]
   ovenlight publish --slug <slug> --shareable     make a published app shareable
@@ -40,6 +39,9 @@ Usage:
   ovenlight check <slug> [--json]                 how one app will look and work in Ovenlight
   ovenlight version
   ovenlight guide                                 how to build apps for Ovenlight, for coding agents
+  ovenlight run                                   run the connector (its background service does this)
+  ovenlight update off|on                         stop installing updates, or start again (it checks daily either way)
+  ovenlight update now --index <file>             install the release a canary index names, at once (testing a release)
 
 Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which records you as the owner):
   ovenlight auth set [--oauth-client-id <id>]     reads the secret from stdin
@@ -52,7 +54,7 @@ Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which
   ovenlight share <slug> --to "<Name>"            invite link and QR code
   ovenlight share <slug> --to "<Name>" --existing  another app or device for someone you share with
   ovenlight share <slug> --person <ID>            the same, by person ID (see guests)
-  ovenlight share <slug> --to "<Name>" --review   invite for Apple's App Review (90 days)
+  ovenlight share <slug> --to "<Name>" --review   invite for an app store's review (90 days, 10 devices)
   ovenlight share --cancel <id>                   withdraw an unused invite
   ovenlight guests [--all] [--sync] [--json]
   ovenlight revoke <name | device ID | invite ID> [--app <slug>]
@@ -77,8 +79,26 @@ func startFix(p *paths) string {
 		return fmt.Sprintf("No connector is running for --config %s and --state %s. The connector the person installed uses the default paths, "+
 			"so nothing for these paths is served until the person runs a connector with them; an agent must not start one itself", p.config, p.state)
 	}
-	return "Start it by running its install script again (install.sh, or install.ps1 on Windows); if it starts but keeps stopping, " +
-		"the reason is at the end of " + defaultLogPath()
+	return serviceFix("Start it", serviceCommands[runtime.GOOS].start) + ". If it starts but keeps stopping, the reason is at the end of " + defaultLogPath() +
+		", or of " + serviceCommands[runtime.GOOS].crash + " after a crash"
+}
+
+// serviceCommands start and restart the installed connector on each OS, as
+// docs/connector.md gives them, and say where they run and where a crash, which bypasses
+// the log, leaves its reason. Starting also undoes the stops it describes, and on macOS
+// starts an agent that's already loaded. They name the service, never the install script:
+// an older release's script would bring back a connector that doesn't update itself.
+var serviceCommands = map[string]struct{ start, restart, where, crash string }{
+	"darwin": {"launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.snowyghost.ovenlight.connector.plist || launchctl kickstart gui/$(id -u)/com.snowyghost.ovenlight.connector",
+		"launchctl kickstart -k gui/$(id -u)/com.snowyghost.ovenlight.connector", "", "ovenlight.stderr.log beside it"},
+	"linux":   {"systemctl --user enable --now ovenlight", "systemctl --user restart ovenlight", "", "`journalctl --user -eu ovenlight`"},
+	"windows": {"Enable-ScheduledTask ovenlight; Start-ScheduledTask ovenlight", "Stop-ScheduledTask ovenlight; Start-ScheduledTask ovenlight", " in an administrator PowerShell", "ovenlight.stderr.log beside it"},
+}
+
+// serviceFix is a fix that runs command, one of serviceCommands: "Start it with `...`",
+// with where it runs outside the backticks, so the command copies whole.
+func serviceFix(verb, command string) string {
+	return verb + serviceCommands[runtime.GOOS].where + " with `" + command + "`"
 }
 
 type paths struct {
@@ -117,6 +137,13 @@ func commandUsage(name string) string {
 
 func main() {
 	log.SetFlags(log.LstdFlags)
+	// Before anything else, so a release that fails while starting is caught.
+	if serviceStart(os.Args[1:]) {
+		startTrial()
+		if testCrash != "" {
+			panic("a test release that crashes as the service starts it")
+		}
+	}
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -125,7 +152,7 @@ func main() {
 		"run": cmdRun, "publish": cmdPublish, "unpublish": cmdUnpublish, "status": cmdStatus, "doctor": cmdDoctor, "check": cmdCheck,
 		"auth": cmdAuth, "setup-sharing": cmdSetupSharing, "share": cmdShare, "guests": cmdGuests,
 		"revoke": cmdRevoke, "feedback": cmdFeedback, "mcp": cmdMCP, "logs": cmdLogs,
-		"new": cmdNew, "guide": cmdGuide, "restart": cmdRestart, "notify": cmdNotify, "pilot-light": cmdPilotLight,
+		"new": cmdNew, "guide": cmdGuide, "restart": cmdRestart, "update": cmdUpdate, "notify": cmdNotify, "pilot-light": cmdPilotLight,
 		"version": func([]string) error { fmt.Println(version()); return nil },
 	}
 	cmd, args := os.Args[1], os.Args[2:]
@@ -187,6 +214,7 @@ const maxLog = 20 << 20
 func cmdRun(args []string) error {
 	fs, p := newFlags("run")
 	logFile := fs.String("log", "", "write the log to this file, moved to <file>.1 at 20 MB, instead of standard error")
+	service := fs.Bool("service", false, "started as the installed service: the launchd agent, systemd unit and scheduled task pass it")
 	controlURL := fs.String("control-url", "", "development only: control server URL (Headscale)")
 	authKey := fs.String("auth-key", "", "development only: preauth key for every node")
 	certFile := fs.String("dev-tls-cert", "", "development only: TLS certificate to serve instead of the ts.net one")
@@ -203,18 +231,6 @@ func cmdRun(args []string) error {
 			return err
 		}
 		log.SetOutput(f)
-		if runtime.GOOS == "windows" {
-			// A scheduled task's standard error goes nowhere, so a crash is kept beside the log.
-			crash, err := os.OpenFile(filepath.Join(filepath.Dir(*logFile), "ovenlight.stderr.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-			if err != nil {
-				return err
-			}
-			err = debug.SetCrashOutput(crash, debug.CrashOptions{}) // keeps its own copy of the file
-			crash.Close()
-			if err != nil {
-				return err
-			}
-		}
 	}
 	log.Printf("ovenlight %s", version())
 	if os.Getenv("OVENLIGHT_DEV") != "1" {
@@ -239,7 +255,8 @@ func cmdRun(args []string) error {
 		}
 	}
 	endAppsWithConnector()
-	err := runDaemon(p.config, p.state, dev)
+	stopWithConsoleHost()
+	err := runDaemon(p.config, p.state, dev, *service)
 	if err != nil && *logFile != "" {
 		log.Printf("stopped: %v", err) // main prints it to standard error too
 	}
@@ -439,10 +456,6 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool) (*publishRe
 	res.Daemon = true
 	switch {
 	case app.Run != "": // the reload has just started it
-		if status, err := callDaemon(p.state, "status", 10*time.Second); err == nil && predatesRun(status) {
-			res.Problems = append(res.Problems, predatesRunCheck(p, app))
-			break
-		}
 		waitListening(p, app, before, began)
 		status, err := callDaemon(p.state, "status", 10*time.Second)
 		if err != nil {
@@ -493,53 +506,49 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool) (*publishRe
 	return res, nil
 }
 
-// predatesRun reports whether the connector that sent a status reply is from before
-// --run, and so runs no app's command: one that runs them reports its processes, if none.
-func predatesRun(status *controlReply) bool { return status != nil && status.Processes == nil }
+// certWait bounds how long publish waits for a serving node's certificate. The first one
+// can take a minute.
+const certWait = 90 * time.Second
 
-const predatesRunMessage = "the running connector predates --run and doesn't run commands"
-
-// predatesRunCheck is the finding that the running connector doesn't start app, when it
-// predates --run.
-func predatesRunCheck(p *paths, app App) Check {
-	return Check{ID: "connector-version", App: app.Slug, Status: statusFail, Actor: actorPerson,
-		Message: predatesRunMessage + ", so nothing starts " + app.Name + "; restart it", Fix: restartFix(p)}
-}
-
-// predatesRunChecks adds predatesRunCheck to an app's checks, for check and doctor, when
-// it has a command and the connector that sent status predates --run, and has a failing
-// port-listening say why rather than point at the app's output.
-func predatesRunChecks(checks []Check, p *paths, app App, status *controlReply) []Check {
-	if app.Run == "" || !predatesRun(status) {
-		return checks
+// waitCertificate waits up to certWait for the node publish found serving to have its
+// HTTPS certificate, calling waiting first if it has to wait, and adds the finding when
+// it has none.
+func waitCertificate(p *paths, res *publishResult, waiting func()) {
+	if res.State != "serving" {
+		return
 	}
-	for i, c := range checks {
-		if c.ID == "port-listening" && c.Status != statusOK {
-			checks[i].Fix = fmt.Sprintf("%s isn't running because the running connector doesn't run commands (see the connector-version finding).", app.Name)
-			checks[i].Actor = actorPerson
+	reply := &controlReply{Apps: []NodeStatus{*res.node}}
+	for deadline := time.Now().Add(certWait); nodeStatus(res.App.Slug, reply).Cert == certFetching && time.Now().Before(deadline); {
+		if waiting != nil {
+			waiting()
+			waiting = nil
 		}
+		time.Sleep(time.Second)
+		again, err := callDaemon(p.state, "status", 10*time.Second)
+		if err != nil || nodeStatus(res.App.Slug, again) == nil {
+			break
+		}
+		reply = again
 	}
-	return append([]Check{predatesRunCheck(p, app)}, checks...)
+	if c := certificateFinding(p, res.App.Slug, reply); c != nil && c.Status != statusOK {
+		res.Problems = append(res.Problems, *c)
+	}
 }
 
-// restartFix says how to restart the connector with this version, a fix for the person.
-// install.sh restarts the installed one, which uses the default paths, not one for others.
+// restartFix says how to restart the connector, a fix for the person: one that runs and
+// doesn't answer, which starting leaves as it is.
 func restartFix(p *paths) string {
 	if !p.installed() {
-		return fmt.Sprintf("The connector running for --config %s and --state %s isn't the installed one, so install.sh doesn't restart it: "+
-			"whoever started it stops it and starts it again with this version of ovenlight; an agent must not start one itself.", p.config, p.state)
+		return fmt.Sprintf("The connector running for --config %s and --state %s isn't the installed one: whoever started it stops it and starts it again; "+
+			"an agent must not start one itself", p.config, p.state)
 	}
-	return "Run install.sh again (from the release folder, or connector/install.sh in the repository), which restarts the connector with this version."
+	return serviceFix("Restart the connector", serviceCommands[runtime.GOOS].restart)
 }
 
 // restartLoginFix restarts the connector so a node that lost its login asks for a new
-// login link, which tsnet does only as it starts; a fix for the person.
+// login link, which tsnet does only as it starts.
 func restartLoginFix(p *paths) string {
-	if !p.installed() {
-		return fmt.Sprintf("The connector running for --config %s and --state %s isn't the installed one: whoever started it stops it and starts it again; "+
-			"an agent must not start one itself. Then ovenlight status shows the link", p.config, p.state)
-	}
-	return "Restart the connector by running its install script again (install.sh, or install.ps1 on Windows); then ovenlight status shows the link"
+	return restartFix(p) + ". Then ovenlight status shows the link"
 }
 
 // checkRetired refuses to publish a slug the config doesn't list while sharing.json still
@@ -671,7 +680,7 @@ func cmdPublish(args []string) error {
 			verb = "Updated"
 		}
 		fmt.Printf("%s %s as %q -> 127.0.0.1:%d\n", verb, res.App.Name, res.App.Slug, res.App.Port)
-		if res.App.Run != "" && findID(res.Problems, "connector-version") == nil {
+		if res.App.Run != "" {
 			fmt.Printf("The connector runs `%s` in %s and starts it again when it stops; its output: ovenlight logs %s\n", res.App.Run, res.App.Dir, res.App.Slug)
 		}
 		if *keepWarm != "" {
@@ -699,7 +708,19 @@ func cmdPublish(args []string) error {
 	case res.State == "needs-approval":
 		fmt.Printf("\nApprove this app's node, %s, in the Tailscale admin console: %s\n", res.App.Slug, consoleMachines)
 	case res.State == "serving":
-		fmt.Printf("\nServing at %s\n", res.URL)
+		waitCertificate(p, res, func() {
+			fmt.Printf("\nGetting the HTTPS certificate for %s, which can take up to a minute the first time...\n", res.URL)
+		})
+		if c := findID(res.Problems, "certificate"); c != nil {
+			fmt.Println()
+			printChecks([]Check{*c}, true)
+		} else {
+			fmt.Printf("\nServing at %s\n", res.URL)
+			if !res.Replaced {
+				fmt.Println("Open it in Ovenlight on your phone, signed in with the same Tailscale account (the first time, choose to use your own computers, then tap Connect).")
+			}
+			fmt.Println("This address works only in your tailnet, so a browser on this computer can't open it unless Tailscale runs here too.")
+		}
 	default:
 		fmt.Println("\nThe node is still starting; run `ovenlight status` in a moment.")
 	}
@@ -815,23 +836,28 @@ func cmdUnpublish(args []string) error {
 }
 
 // forgetAppNode deletes an unpublished shareable app's node from the tailnet, and its
-// state here, and says what became of it. Its guests and invites are retired already,
-// and only this connector's nodes carry the app's tag (see oneConnector); left there,
-// the node would keep publish --shareable from making another app shareable.
+// state here, and says what became of it. Its guests and invites are retired already;
+// left there, the node would keep publish --shareable from making another app shareable.
 func forgetAppNode(p *paths, slug string) string {
-	if err := deleteAppNodes(p.config, slug); err != nil {
+	if err := deleteAppNode(p, slug); err != nil {
 		return fmt.Sprintf("Its node stays in your tailnet, offline, as Ovenlight couldn't delete it (%v): delete it in the Tailscale admin console (Machines), "+
 			"since no other app can be made shareable while it's there.", err)
 	}
-	if err := os.RemoveAll(nodeDir(p.state, slug)); err != nil {
+	if err := clearNodeState(nodeDir(p.state, slug)); err != nil {
 		return fmt.Sprintf("Its node is deleted from your tailnet, but not its state here (%v): delete %s before publishing it again.", err, nodeDir(p.state, slug))
 	}
 	return "Its node is deleted from your tailnet; publishing it again logs in a new one."
 }
 
-// deleteAppNodes deletes the devices tagged as the app's node, with the stored API credential.
-func deleteAppNodes(configPath, slug string) error {
-	creds, err := tsapi.LoadCredentials(credentialsPath(configPath))
+// deleteAppNode deletes the devices the app's node here has logged in as (see nodeIDs),
+// with the stored API credential. Not every device with the app's tag: another
+// connector's node for an app of the same slug carries it too.
+func deleteAppNode(p *paths, slug string) error {
+	ids := nodeIDs(p.state, slug)
+	if len(ids) == 0 {
+		return nil // it never logged in
+	}
+	creds, err := tsapi.LoadCredentials(credentialsPath(p.config))
 	if err != nil {
 		return err
 	}
@@ -841,15 +867,12 @@ func deleteAppNodes(configPath, slug string) error {
 	}
 	ctx, cancel := apiContext()
 	defer cancel()
-	devices, err := client.Devices(ctx)
-	if err != nil {
-		return err
-	}
-	for _, d := range devices {
-		if d.HasTag(policy.AppTag(slug)) {
-			if err := client.DeleteDevice(ctx, d.NodeID); err != nil && !tsapi.IsNotFound(err) {
-				return err
-			}
+	for _, id := range ids {
+		if id == "" { // a profile that names no device
+			continue
+		}
+		if err := client.DeleteDevice(ctx, id); err != nil && !tsapi.IsNotFound(err) {
+			return err
 		}
 	}
 	return nil
@@ -878,7 +901,7 @@ type sharingSummary struct {
 	Credential     string         `json:"credential,omitempty"` // type and fingerprint, never the secret
 	Guests         int            `json:"guests"`
 	Invites        int            `json:"pendingInvites"`
-	ReviewInvites  int            `json:"reviewInvites"` // of the invites out, those for App Review
+	ReviewInvites  int            `json:"reviewInvites"` // of the invites out, those for a store's review
 	Feedback       int            `json:"feedback"`
 	LatestFeedback []feedbackView `json:"latestFeedback,omitempty"`
 	SyncError      string         `json:"syncError,omitempty"`  // the running connector's last guest sync
@@ -889,10 +912,10 @@ type statusOut struct {
 	Version       string         `json:"version"` // this binary's
 	Daemon        bool           `json:"daemonRunning"`
 	DaemonVersion string         `json:"daemonVersion,omitempty"`
-	PredatesRun   bool           `json:"daemonPredatesRun,omitempty"` // the running connector doesn't run apps' commands
 	PID           int            `json:"pid,omitempty"`
 	Dev           bool           `json:"dev,omitempty"`
 	LoginEnvError string         `json:"loginEnvError,omitempty"` // see controlReply.EnvError
+	Update        *updateView    `json:"update,omitempty"`        // the running connector's, or with none running this binary's
 	Apps          []appStatus    `json:"apps"`
 	Sharing       sharingSummary `json:"sharing"`
 	PilotLight    *pilotView     `json:"pilotLight,omitempty"` // the running connector's
@@ -901,19 +924,19 @@ type statusOut struct {
 func collectStatus(p *paths) (*statusOut, error) {
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
-		return nil, err
+		return nil, withHeld(p.state, err)
 	}
 	reply, daemonErr := callDaemon(p.state, "status", 10*time.Second)
 	if daemonErr != nil && !errors.Is(daemonErr, errDaemonDown) {
-		return nil, daemonErr
+		return nil, withHeld(p.state, fmt.Errorf("%w. %s", daemonErr, restartFix(p)))
 	}
 	out := &statusOut{Version: version(), Daemon: reply != nil, Apps: []appStatus{}}
+	out.Update, _ = daemonUpdate(p.state, reply, time.Now())
 	live := map[string]NodeStatus{}
 	var processes map[string]ProcessStatus
 	if reply != nil {
 		processes = reply.Processes
 		out.PID, out.Dev, out.DaemonVersion, out.LoginEnvError = reply.PID, reply.Dev, reply.Version, reply.EnvError
-		out.PredatesRun = predatesRun(reply)
 		out.Sharing.SyncError = reply.SyncError
 		out.PilotLight = reply.PilotLight
 		for _, st := range reply.Apps {
@@ -925,7 +948,7 @@ func collectStatus(p *paths) (*statusOut, error) {
 		if !ok {
 			st = NodeStatus{appInfo: app.view(), State: "not running"}
 		}
-		st.Run, st.Dir = app.Run, app.Dir // a connector from before --run doesn't report them
+		st.Run, st.Dir = app.Run, app.Dir // the config's: the connector reports the ones it last loaded
 		up := upstreamCheck(withOwner(app, cfg, reply), st.DNSName)
 		a := appStatus{NodeStatus: st, Upstream: upstreamStatus{OK: up.Status == statusOK, Message: up.Message}}
 		if pr, ok := processes[app.Slug]; ok {
@@ -994,6 +1017,9 @@ func cmdStatus(args []string) error {
 	}
 	if !out.Daemon {
 		fmt.Printf("Connector: not running. %s.\n", startFix(p))
+		if l := heldLine(out.Update); l != "" {
+			fmt.Println("  " + l)
+		}
 	} else {
 		mode := ""
 		if out.Dev {
@@ -1003,8 +1029,8 @@ func cmdStatus(args []string) error {
 		if v := out.PilotLight; v != nil && v.Expires != nil { // only once the owner has had it: status never sells
 			fmt.Println(pilotLine(v))
 		}
-		if out.PredatesRun && len(runSlugs(out.Apps)) > 0 {
-			fmt.Printf("  The running connector predates --run and doesn't run commands; restart it.\n  Fix (the person): %s\n", restartFix(p))
+		for _, line := range updateLines(out.Update, out.DaemonVersion, time.Now()) {
+			fmt.Println("  " + line)
 		}
 		processes := map[string]ProcessStatus{}
 		for _, a := range out.Apps {
@@ -1015,7 +1041,7 @@ func cmdStatus(args []string) error {
 		if c, ok := envWarning(out.LoginEnvError, processes, runSlugs(out.Apps)); ok {
 			who := ""
 			if c.Actor == actorPerson {
-				who = " (the person)"
+				who = " (you, not an agent)"
 			}
 			fmt.Printf("  %s%s\n  Fix%s: %s\n", strings.ToUpper(c.Message[:1]), c.Message[1:], who, c.Fix)
 		}
@@ -1034,7 +1060,14 @@ func cmdStatus(args []string) error {
 			if a.Shareable {
 				share = "yes"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", a.Name, a.Slug, a.Port, a.State, share, orDash(a.URL), orDash(a.Owner), upText)
+			node := a.State
+			switch a.Cert {
+			case certFetching:
+				node += " (getting certificate)"
+			case certFailed:
+				node += " (no certificate)"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", a.Name, a.Slug, a.Port, node, share, orDash(a.URL), orDash(a.Owner), upText)
 		}
 		w.Flush()
 		sep := "\n"
@@ -1058,13 +1091,16 @@ func cmdStatus(args []string) error {
 			case a.State == "needs-login" && a.Shareable:
 				fmt.Printf("\nLOGIN NEEDED for %s: run `%s`\n", a.Name, reshareCommand(a.Slug))
 			case a.Restart:
-				fmt.Printf("\nLOGIN NEEDED for %s: its node lost its login.\n  Fix (the person): %s.\n", a.Name, restartLoginFix(p))
+				fmt.Printf("\nLOGIN NEEDED for %s: its node lost its login.\n  Fix (you, not an agent): %s.\n", a.Name, restartLoginFix(p))
 			case a.LoginErr != "":
 				fmt.Printf("\nLOGIN FAILED for %s: %s\n", a.Name, a.LoginErr)
 			case a.LoginURL != "":
 				fmt.Printf("\nLOGIN NEEDED for %s: open this link and sign in to your tailnet\n  %s\n", a.Name, a.LoginURL)
 			case a.State == "needs-approval":
 				fmt.Printf("\nAPPROVAL NEEDED for %s: approve its node, %s, in the Tailscale admin console: %s\n", a.Name, a.Slug, consoleMachines)
+			case a.Cert == certFailed:
+				c := certificateCheck(a.Slug, a.DNSName, a.Cert, a.CertErr)
+				fmt.Printf("\nNO HTTPS CERTIFICATE for %s, so the phone can't open it: %s\n  Fix (you, not an agent): %s: %s\n", a.Name, a.CertErr, c.Fix, c.URL)
 			}
 			if a.Error != "" && a.State != "needs-login" {
 				fmt.Printf("\n%s: %s\n", a.Name, a.Error)
@@ -1078,7 +1114,7 @@ func cmdStatus(args []string) error {
 	} else {
 		fmt.Printf("Sharing: owner %s (%q), %d guests, %d invites out", s.Owner, s.OwnerLabel, s.Guests, s.Invites)
 		if s.ReviewInvites > 0 {
-			fmt.Printf(" (%d for App Review; revoke after the review)", s.ReviewInvites)
+			fmt.Printf(" (%d for an app store's review; revoke after the review)", s.ReviewInvites)
 		}
 		fmt.Println(".")
 		if s.Credential == "" {
@@ -1133,7 +1169,7 @@ func printChecks(checks []Check, onlyProblems bool) {
 		fmt.Printf("%s  %s: %s\n", label, scope, c.Message)
 		switch {
 		case c.Fix != "" && c.Actor == actorPerson:
-			fmt.Printf("      fix (the person): %s\n", c.Fix)
+			fmt.Printf("      fix (you, not an agent): %s\n", c.Fix)
 		case c.Fix != "":
 			fmt.Printf("      fix: %s\n", c.Fix)
 		}

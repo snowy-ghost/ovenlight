@@ -164,14 +164,14 @@ enum PushRendering {
 /// The sleep alert's words. The extension shows them, so they live here rather than with
 /// the app's other copy.
 enum PushCopy {
-    static func unreachableTitle(_ computer: String) -> String { "\(computer) can't be reached" }
+    static func unreachableTitle(_ computer: String) -> String { "\(computer) can’t be reached" }
 
     /// The connector names three apps at most and counts the rest (`more`).
     static func unreachableBody(apps: [String], more: Int) -> String {
         let named = Array(apps.prefix(3))
         let others = more + apps.count - named.count
-        guard !named.isEmpty else { return "It may be asleep or offline. Your apps on it aren't live until it's back." }
+        guard !named.isEmpty else { return "It may be asleep or offline. Your apps on it aren’t live until it’s back." }
         let list = (others > 0 ? named + ["\(others) more"] : named).formatted(.list(type: .and))
-        return "It may be asleep or offline. \(list) \(named.count + others == 1 ? "isn't" : "aren't") live until it's back."
+        return "It may be asleep or offline. \(list) \(named.count + others == 1 ? "isn’t" : "aren’t") live until it’s back."
     }
 }

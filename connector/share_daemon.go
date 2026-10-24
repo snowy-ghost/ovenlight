@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -274,9 +273,10 @@ func (st *sharingState) resolvePerson(ref guestRef) (person, name string, err er
 }
 
 // createInvite mints an invite a person asked for, in a terminal or in Ovenlight. A
-// review invite, for Apple's App Review, has the same single-use key for the app's guest
-// tag, but valid for reviewInviteTTL, because the reviewer may test weeks later. Only
-// `share --review` in a terminal asks for one.
+// review invite, for an app store's review, has a key for the same guest tag, but
+// reusable, for up to reviewInviteDevices devices of the reviewer, and valid for
+// reviewInviteTTL, because the review may come weeks later. Only `share --review` in a
+// terminal asks for one.
 func (d *daemon) createInvite(ref guestRef, slug, by string, review bool) (shareResult, error) {
 	if _, _, _, err := d.shareableApp(slug); err != nil {
 		return shareResult{}, err
@@ -290,8 +290,8 @@ func (d *daemon) createInvite(ref guestRef, slug, by string, review bool) (share
 	return d.mintInvite(Invite{ID: newID(), To: to, Person: person, App: slug, RequestedBy: by, Created: time.Now(), Review: review})
 }
 
-// mintInvite creates the invite's single-use guest key and records the invite. The key
-// is preauthorized whatever the tailnet's device approval setting; docs/security.md
+// mintInvite creates the invite's guest key and records the invite. The key is
+// preauthorized whatever the tailnet's device approval setting; docs/security.md
 // (Invites) says why.
 func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	app, cfg, n, err := d.shareableApp(inv.App)
@@ -308,12 +308,12 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	if inv.Review {
 		ttl, desc = reviewInviteTTL, "ovenlight review invite "+inv.ID
 	}
-	key, err := api.CreateAuthKey(ctx, tsapi.KeyRequest{Tags: []string{policy.GuestTag(app.Slug)}, Preauthorized: true, Expiry: ttl,
-		Description: desc})
+	key, err := api.CreateAuthKey(ctx, tsapi.KeyRequest{Tags: []string{policy.GuestTag(app.Slug)}, Reusable: inv.Review, Preauthorized: true,
+		Expiry: ttl, Description: desc})
 	if err != nil {
 		return shareResult{}, fmt.Errorf("couldn't create the invite key: %w", withAuthHint(err))
 	}
-	inv.State, inv.KeyID, inv.KeyHash = inviteSent, key.ID, hashKey(key.Key)
+	inv.State, inv.KeyID, inv.KeyHash, inv.Reusable = inviteSent, key.ID, hashKey(key.Key), key.Reusable
 	inv.Expires = key.Expires
 	if inv.Expires.IsZero() {
 		inv.Expires = time.Now().Add(ttl)
@@ -358,7 +358,8 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 
 var errNoInvite = errors.New("no unused invite")
 
-// cancelInvite withdraws an unused invite and deletes its key. The invite it returns
+// cancelInvite withdraws an open invite and deletes its key. Devices that claimed a
+// review invite before keep the app until they are revoked. The invite it returns
 // keeps its KeyID while the key couldn't be deleted: until the sync manages it, the key
 // can still join the tailnet, though the connector refuses its claim.
 func (d *daemon) cancelInvite(id string) (Invite, error) {
@@ -380,7 +381,7 @@ func (d *daemon) cancelInvite(id string) (Invite, error) {
 		if api, err := d.api(); err == nil {
 			ctx, cancel := apiContext()
 			defer cancel()
-			if inv.KeyID != "" && d.deleteInviteKey(ctx, api, inv) == nil {
+			if inv.KeyID != "" && d.deleteInviteKey(ctx, api, inv, false) == nil {
 				inv.KeyID = ""
 			}
 			// Devices given this app's tag for the invite lose it again.
@@ -393,10 +394,14 @@ func (d *daemon) cancelInvite(id string) (Invite, error) {
 
 // deleteInviteKey deletes the key of an invite that can't be used any more and clears
 // its KeyID, so the sync retries only the ones that failed. A key already gone counts as
-// deleted.
-func (d *daemon) deleteInviteKey(ctx context.Context, api controlAPI, inv Invite) error {
-	if err := api.DeleteKey(ctx, inv.KeyID); err != nil && !tsapi.IsNotFound(err) {
-		log.Printf("invite %s is %s, but deleting its key %s failed (retried every few minutes): %v", inv.ID, inv.State, inv.KeyID, err)
+// deleted only for the sync, which first checks the credential against the device list
+// (see anchorNodes): another tailnet answers 404 for a key that still works. That 404 goes
+// unlogged, since Tailscale drops a single-use key itself as its device joins.
+func (d *daemon) deleteInviteKey(ctx context.Context, api controlAPI, inv Invite, fromSync bool) error {
+	if err := api.DeleteKey(ctx, inv.KeyID); err != nil && !(fromSync && tsapi.IsNotFound(err)) {
+		if !tsapi.IsNotFound(err) {
+			log.Printf("invite %s is %s, but deleting its key %s failed (retried every few minutes): %v", inv.ID, inv.State, inv.KeyID, err)
+		}
 		return err
 	}
 	d.sh.mu.Lock()
@@ -414,7 +419,8 @@ func (d *daemon) deleteInviteKey(ctx context.Context, api controlAPI, inv Invite
 
 const claimReadTimeout = 10 * time.Second
 
-// handleClaim binds the calling guest device to the invite whose key it presents.
+// handleClaim binds the calling guest device to the invite whose key it presents, for app,
+// whose node it reached, or for another shareable app (see claimInvite).
 func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Identity, app App) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, codeBadRequest, "POST only")
@@ -429,8 +435,20 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		writeError(w, http.StatusBadRequest, codeBadRequest, `send {"key": "<the invite's auth key>"}`)
 		return
 	}
+	cfg := d.config()
+	var apps []string
+	for _, a := range cfg.Apps {
+		if a.Shareable {
+			apps = append(apps, a.Slug)
+		}
+	}
+	keyHash := hashKey(body.Key)
 	d.sh.mu.Lock()
-	inv, g, fresh, err := d.sh.st.claimInvite(hashKey(body.Key), app.Slug, caller, time.Now())
+	var was Invite // as it was, to log a claim that settles who it's for
+	if p := d.sh.st.inviteByKey(keyHash); p != nil {
+		was = *p
+	}
+	inv, g, fresh, err := d.sh.st.claimInvite(keyHash, app.Slug, apps, caller, time.Now())
 	var invCopy Invite
 	var guestCopy Guest
 	var retagNeeded bool
@@ -458,9 +476,15 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		return
 	}
 	if fresh {
-		log.Printf("[%s] %s (%s, %s) claimed invite %s", app.Slug, guestCopy.Name, caller.DeviceName, caller.DeviceID, invCopy.ID)
+		if invCopy.Person != was.Person {
+			log.Printf("[%s] invite %s for %q claimed by %s (%s) through %s: now %s's", invCopy.App, invCopy.ID, was.To, caller.DeviceName,
+				caller.DeviceID, app.Slug, guestCopy.Name)
+		} else {
+			log.Printf("[%s] %s (%s, %s) claimed invite %s", invCopy.App, guestCopy.Name, caller.DeviceName, caller.DeviceID, invCopy.ID)
+		}
 		// The key is spent if this device joined with it. If it joined with another
-		// one, deleting this key keeps it from adding a second device.
+		// one, deleting this key keeps it from adding a second device. A review
+		// invite's reusable key stays until its last device claims.
 		go func() {
 			api, err := d.api()
 			if err != nil {
@@ -468,36 +492,40 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 			}
 			ctx, cancel := apiContext()
 			defer cancel()
-			if invCopy.KeyID != "" {
-				d.deleteInviteKey(ctx, api, invCopy)
+			if invCopy.KeyID != "" && invCopy.State == inviteClaimed {
+				d.deleteInviteKey(ctx, api, invCopy, false)
 			}
 			if retagNeeded {
 				d.retag(ctx, api, []string{caller.DeviceID})
 			}
 		}()
 	}
-	writeJSON(w, http.StatusOK, claimView{Name: guestCopy.Name, UserID: guestCopy.UserID(), App: app.Slug, AppName: app.Name,
-		Owner: d.config().OwnerLabel})
+	claimed, _ := cfg.Find(invCopy.App)
+	writeJSON(w, http.StatusOK, claimView{Name: guestCopy.Name, UserID: guestCopy.UserID(), App: claimed.Slug, AppName: claimed.Name,
+		Owner: cfg.OwnerLabel})
 }
 
 // ---------- guests ----------
 
 type guestList struct {
-	Guests    []Guest        `json:"guests"`
-	Invites   []Invite       `json:"invites"`   // waiting for the guest
-	Unclaimed []tsapi.Device `json:"unclaimed"` // guest devices that never claimed an invite; the owner removes them
-	LastSync  time.Time      `json:"lastSync,omitzero"`
-	SyncError string         `json:"syncError,omitempty"`
+	Guests      []Guest        `json:"guests"`
+	Invites     []Invite       `json:"invites"`   // waiting for the guest
+	Unclaimed   []tsapi.Device `json:"unclaimed"` // guest devices that never claimed an invite; the owner removes them
+	OpenedSince time.Time      `json:"openedSince,omitzero"`
+	Tagged      *taggedDevices `json:"taggedDevices,omitempty"`
+	LastSync    time.Time      `json:"lastSync,omitzero"`
+	SyncError   string         `json:"syncError,omitempty"`
 }
 
 func (d *daemon) guestList() guestList {
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
-	return buildGuestList(d.sh.st, d.sh.unclaimed, d.sh.lastSync, d.sh.syncErr)
+	return buildGuestList(d.sh.st, d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr)
 }
 
-func buildGuestList(st sharingState, unclaimed []tsapi.Device, lastSync time.Time, syncErr string) guestList {
-	out := guestList{Guests: []Guest{}, Invites: []Invite{}, Unclaimed: slices.Clone(unclaimed), LastSync: lastSync, SyncError: syncErr}
+func buildGuestList(st sharingState, unclaimed []tsapi.Device, tagged *taggedDevices, lastSync time.Time, syncErr string) guestList {
+	out := guestList{Guests: []Guest{}, Invites: []Invite{}, Unclaimed: slices.Clone(unclaimed), OpenedSince: st.OpenedSince,
+		Tagged: tagged, LastSync: lastSync, SyncError: syncErr}
 	if out.Unclaimed == nil {
 		out.Unclaimed = []tsapi.Device{}
 	}
@@ -514,13 +542,14 @@ type revokeResult struct {
 	Removed  []Guest  `json:"removed"`
 	Deleted  []string `json:"deletedDevices"`
 	Retagged []string `json:"retaggedDevices,omitempty"` // kept for another app, minus this app's tag
-	Canceled []Invite `json:"canceledInvites,omitempty"` // the person's open invites, when removed by person; keyId stays while the key couldn't be deleted
+	Canceled []Invite `json:"canceledInvites,omitempty"` // the person's open invites when removed by person, or the invite named by its ID; keyId stays while the key couldn't be deleted
 	Errors   []string `json:"errors,omitempty"`
 }
 
-// revoke removes guests as matchGuests finds them, and a person's open invites: the connector refuses them at
-// once and ends their open connections, then their devices are deleted from the tailnet,
-// or, if they still hold another of the owner's apps, lose only this app's tag.
+// revoke removes guests as matchGuests finds them, and a person's open invites, or the
+// open invite named by its ID: the connector refuses them at once and ends their open
+// connections, then their devices are deleted from the tailnet, or, if they still hold
+// another of the owner's apps, lose only this app's tag.
 func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	var res revokeResult
 	d.sh.mu.Lock()
@@ -529,7 +558,13 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 		d.sh.mu.Unlock()
 		return res, err
 	}
-	if len(idx) == 0 && !slices.ContainsFunc(d.sh.st.Invites, func(inv Invite) bool {
+	// An invite named by its ID goes too, or a review invite would keep admitting devices,
+	// the removed ones among them once they join again.
+	named := d.sh.st.invite(ref)
+	if byPerson || person != "" || named == nil || !named.open() || (app != "" && named.App != app) {
+		named = nil
+	}
+	if len(idx) == 0 && named == nil && !slices.ContainsFunc(d.sh.st.Invites, func(inv Invite) bool {
 		return person != "" && inv.Person == person && inv.open() && (app == "" || inv.App == app)
 	}) {
 		d.sh.mu.Unlock()
@@ -540,9 +575,13 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	var devices []string
 	if person != "" {
 		canceled = d.sh.st.cancelInvitesOf(person, app)
-		for _, inv := range canceled {
-			devices = append(devices, d.sh.st.reachOf(inv)...)
-		}
+	}
+	if named != nil {
+		named.State = inviteCanceled
+		canceled = append(canceled, *named)
+	}
+	for _, inv := range canceled {
+		devices = append(devices, d.sh.st.reachOf(inv)...)
 	}
 	for _, i := range idx {
 		devices = append(devices, d.sh.st.Guests[i].DeviceID)
@@ -573,7 +612,7 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	ctx, cancel := apiContext()
 	defer cancel()
 	for i, inv := range res.Canceled {
-		if inv.KeyID != "" && d.deleteInviteKey(ctx, api, inv) == nil {
+		if inv.KeyID != "" && d.deleteInviteKey(ctx, api, inv, false) == nil {
 			res.Canceled[i].KeyID = ""
 		}
 	}
@@ -706,7 +745,7 @@ func (d *daemon) makeShareable(slug string) (string, error) {
 	d.mu.Unlock()
 	n.close()
 	n.dropUnusedKey() // an untagged first-login key it never used
-	if err := os.RemoveAll(n.dir); err != nil {
+	if err := clearNodeState(n.dir); err != nil {
 		return "", err
 	}
 	nn := newAppNode(app, d.stateDir, d.dev, d)
@@ -794,6 +833,10 @@ func (d *daemon) syncOnce() string {
 	// Records an unpublished app gained after its reload (an invite minted meanwhile) go
 	// here; the reconcile and spent keys below take care of their devices and keys.
 	d.retireUnpublished()
+	// Before the API, which may fail for days with an expired credential.
+	if err := d.sh.saveOpened(); err != nil {
+		log.Printf("guest sync: saving when guests last opened apps: %v", err)
+	}
 	// No credential isn't a failed sync: status says there is none, and a fresh install
 	// has none until sharing is set up.
 	setErr := func(err error) string {
@@ -825,13 +868,33 @@ func (d *daemon) syncOnce() string {
 	if len(devices) == 0 {
 		return setErr(errors.New("the tailnet's device list came back empty; not trusting it"))
 	}
-	var apps []string
-	for _, app := range d.config().Apps {
-		apps = append(apps, app.Slug)
+	d.mu.Lock()
+	cfg, loaded := d.cfg, d.loaded
+	d.mu.Unlock()
+	// The list speaks only for the apps whose node it holds (see reconcile), counting only
+	// the nodes anchorNodes picks. If it holds none of them, the credential may be another
+	// tailnet's, whose 404s would count spent invite keys as deleted, so the sync stops,
+	// unless a loaded config lists no apps to check.
+	var nodes []NodeStatus
+	for _, n := range d.snapshot() {
+		nodes = append(nodes, n.status())
+	}
+	anchors, what := anchorNodes(nodes)
+	var checked []string
+	for _, st := range anchors {
+		if slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return dev.NodeID == st.DeviceID }) {
+			checked = append(checked, st.Slug)
+		}
+	}
+	if len(anchors) > 0 && len(checked) == 0 {
+		return setErr(fmt.Errorf("the tailnet's device list has none of this computer's %s; is the Tailscale API credential for another tailnet?", what))
+	}
+	if len(anchors) == 0 && (len(cfg.Apps) > 0 || !loaded) {
+		return setErr(fmt.Errorf("this computer's %s aren't connected yet; the guest sync waits for them", what))
 	}
 	d.sh.mu.Lock()
-	res := d.sh.st.reconcile(devices, apps, fetched)
-	d.sh.unclaimed, d.sh.lastSync, d.sh.syncErr = res.Unclaimed, time.Now(), ""
+	res := d.sh.st.reconcile(devices, checked, fetched)
+	d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr = res.Unclaimed, &res.Tagged, time.Now(), ""
 	var saveErr error
 	if res.changed() {
 		saveErr = d.sh.saveLocked()
@@ -855,10 +918,29 @@ func (d *daemon) syncOnce() string {
 		log.Printf("guest sync: %s", e)
 	}
 	for _, inv := range spent {
-		d.deleteInviteKey(ctx, api, inv)
+		d.deleteInviteKey(ctx, api, inv, true)
 	}
 	return fmt.Sprintf("synced with %d devices: %d guests removed, %d invites expired, %d unclaimed",
 		len(devices), len(res.Removed), len(res.Expired), len(res.Unclaimed))
+}
+
+// anchorNodes picks, from the app nodes that know their ID, those a device list must hold
+// one of for the guest sync to trust it, and says what they are. Only a shareable app's
+// node, tagged as its app's, is sure to be in the tailnet its guests and invite keys are
+// in: an unshared app's node may have signed in to another. While no app is shareable,
+// every node counts, so the sync still deletes the devices of guests whose app was
+// unpublished.
+func anchorNodes(apps []NodeStatus) (anchors []NodeStatus, what string) {
+	shared := slices.ContainsFunc(apps, func(st NodeStatus) bool { return st.Shareable })
+	for _, st := range apps {
+		if st.DeviceID != "" && (!shared || slices.Contains(st.Tags, policy.AppTag(st.Slug))) {
+			anchors = append(anchors, st)
+		}
+	}
+	if shared {
+		return anchors, "shareable apps"
+	}
+	return anchors, "apps"
 }
 
 // dropRemovedGuests ends open connections of guests who are no longer admitted.

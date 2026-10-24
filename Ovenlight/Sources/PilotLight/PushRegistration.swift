@@ -204,7 +204,7 @@ final class PushRegistration: NSObject, ObservableObject {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (data, response) = try? await session.cappedData(for: request),
               let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
         switch status {
         case 200: return .registered

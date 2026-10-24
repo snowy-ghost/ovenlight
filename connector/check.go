@@ -69,13 +69,15 @@ func checkPublished(p *paths, slug string) ([]Check, error) {
 	}
 	host, status, problem := tailnetHost(p, app)
 	checks := withPortChoice(checkApp(withOwner(app, cfg, status), host), app)
-	if c := keepWarmDataCheck(app, nodeStatus(app, status)); c != nil {
+	if c := keepWarmDataCheck(app, nodeStatus(app.Slug, status)); c != nil {
 		checks = append(checks, *c)
 	}
 	if c := heldByOther(app, status, problem != nil && problem.ID == "daemon"); c != nil {
 		checks = append([]Check{*c}, checks...)
 	}
-	checks = predatesRunChecks(checks, p, app, status)
+	if c := certificateFinding(p, app.Slug, status); c != nil {
+		checks = append(checks, *c)
+	}
 	if problem == nil {
 		return checks, nil
 	}
@@ -116,7 +118,7 @@ func tailnetHost(p *paths, app App) (string, *controlReply, *Check) {
 	if err != nil {
 		return placeholder, nil, &Check{ID: "tailnet-name", App: app.Slug, Status: statusWarn,
 			Message: err.Error() + ", so this checked the app with a placeholder for its tailnet name, " + placeholder + ", which a dev server that refuses other host names refuses too",
-			Fix:     startFix(p), Actor: actorPerson}
+			Fix:     restartFix(p), Actor: actorPerson}
 	}
 	if host := nodeHost(app, reply); host != "" {
 		return host, reply, nil
@@ -706,7 +708,7 @@ func redirectCheck(page, next, home *url.URL) *Check {
 		c.Message = fmt.Sprintf("GET %s redirects to %s, but the app's node serves only https://%s/", from, target, home.Host)
 		c.Fix = "Redirect to a relative path, such as /app, or trust X-Forwarded-Proto from 127.0.0.1 (in Express, app.set('trust proxy', 'loopback'))."
 	default:
-		c.Message = fmt.Sprintf("GET %s redirects to %s, another website, which Ovenlight opens in a Safari sheet that doesn't come back to the app", from, target)
+		c.Message = fmt.Sprintf("GET %s redirects to %s, another website, which Ovenlight opens in a browser that doesn't come back to the app", from, target)
 		c.Fix = "Keep / on the app. If this is a sign-in, drop it: the connector already says who is calling in the Ovenlight-User-Id header."
 	}
 	return c
@@ -792,19 +794,20 @@ func readStylesheets(app App, host string, page *url.URL, hrefs []string) []styl
 	return sheets
 }
 
-// layoutChecks check that the page fits the phone's screen: Ovenlight's web view is full
-// screen and adds no insets, so the page pads itself with env(safe-area-inset-*).
+// layoutChecks check that the page fits the phone's screen: Ovenlight keeps the top of the
+// screen and runs a page with viewport-fit=cover to the bottom and side edges, adding no
+// insets there, so the page pads itself with env(safe-area-inset-*).
 func layoutChecks(viewport *string, body []byte, sheets []stylesheet) []Check {
 	c := Check{ID: "viewport", Actor: actorAgent}
 	switch {
 	case viewport == nil:
 		c.Status, c.Message = statusFail, `the home page has no <meta name="viewport">, so the phone lays it out 980 px wide and shrinks it to fit`
-		c.Fix = `Add <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"> to the page's <head>, and pad its edges with env(safe-area-inset-top) and the other insets.`
+		c.Fix = `Add <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"> to the page's <head>, and pad its bottom and sides with env(safe-area-inset-bottom), -left and -right.`
 		return []Check{c}
 	case !coversScreen(*viewport):
 		c.Status = statusWarn
-		c.Message = fmt.Sprintf("the viewport (%s) doesn't set viewport-fit=cover. Ovenlight shows the page full screen, under the status bar and the home indicator; with viewport-fit=cover the page fills the screen and env(safe-area-inset-*) tells it how far to pad", clip(*viewport, 80))
-		c.Fix = "Add viewport-fit=cover to the viewport meta tag's content, and pad the page's edges with env(safe-area-inset-top) and the other insets."
+		c.Message = fmt.Sprintf("the viewport (%s) doesn't set viewport-fit=cover, so the page stays inside the safe areas at the sides and gets no env(safe-area-inset-bottom) to pad a fixed bottom bar by; with viewport-fit=cover it runs to the bottom and side edges and env(safe-area-inset-*) tells it how far to pad", clip(*viewport, 80))
+		c.Fix = "Add viewport-fit=cover to the viewport meta tag's content, and pad the page's bottom and sides with env(safe-area-inset-bottom), -left and -right."
 		return []Check{c}
 	}
 	c.Status, c.Message, c.Actor = statusOK, "viewport: "+clip(*viewport, 80), ""
@@ -833,8 +836,8 @@ func safeAreaCheck(body []byte, sheets []stylesheet) Check {
 			return c
 		}
 	}
-	c.Message = "neither the home page nor the stylesheets it links mention safe-area-inset, so its edges may sit under the status bar and the home indicator"
-	c.Fix = "Pad the page's edges with env(safe-area-inset-top), -right, -bottom and -left, for example on body. CSS that a script loads isn't read here; if it pads already, nothing needs to change."
+	c.Message = "neither the home page nor the stylesheets it links mention safe-area-inset, so its bottom and sides may sit under the system bar at the bottom of the screen and the screen's rounded corners"
+	c.Fix = "Pad the page's bottom and sides with env(safe-area-inset-bottom), -left and -right, for example on body. CSS that a script loads isn't read here; if it pads already, nothing needs to change."
 	return c
 }
 
@@ -941,7 +944,7 @@ func iconCheck(app App, host string, d *discovery, site SiteManifest) Check {
 		reason := "neither the web manifest nor an apple-touch-icon names one"
 		switch {
 		case d.manifest != nil && len(d.manifest.Icons) > 0 && d.manifest.bestIcon() == "":
-			reason = "the manifest lists only SVG icons, which iOS can't use"
+			reason = "the manifest lists only SVG icons, which Ovenlight can't use"
 		case d.manifest != nil && d.manifest.bestIcon() != "":
 			reason = "the manifest's icon " + clip(d.manifest.bestIcon(), 80) + " isn't a relative URL"
 		case d.page.TouchIcon != "":

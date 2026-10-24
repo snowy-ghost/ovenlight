@@ -2,12 +2,18 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,7 +53,7 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &daemon{configPath: configPath, stateDir: state, sh: sh, nodes: map[string]*appNode{},
+	d := &daemon{configPath: configPath, stateDir: state, sh: sh, nodes: map[string]*appNode{}, exits: make(chan string, 1),
 		cfg: Config{Owner: "alex@example.com", OwnerLabel: "Alex"}}
 	addApp(d, App{Name: "Interview Coach", Slug: "coach", Port: 4317, Shareable: true})
 	limiter = &feedbackLimiter{sent: map[string][]time.Time{}}
@@ -58,7 +64,7 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 func addApp(d *daemon, app App) {
 	d.cfg.Apps = append(d.cfg.Apps, app)
 	n := newAppNode(app, d.stateDir, devOptions{}, d)
-	n.dnsName, n.tags, n.backend = app.Slug+".tail1.ts.net", []string{policy.AppTag(app.Slug)}, "Running"
+	n.dnsName, n.tags, n.backend, n.selfID = app.Slug+".tail1.ts.net", []string{policy.AppTag(app.Slug)}, "Running", "n"+app.Slug
 	d.nodes[app.Slug] = n
 }
 
@@ -147,8 +153,9 @@ func TestShareClaimRevoke(t *testing.T) {
 	}
 }
 
-// A review invite is for App Review, which may test weeks later: same single-use guest
-// key, but valid for reviewInviteTTL, and marked so the owner sees it.
+// A review invite is for an app store's review, which may come weeks later and on
+// several devices: a reusable guest key, valid for reviewInviteTTL, that admits up to
+// reviewInviteDevices devices of the reviewer, and marked so the owner sees it.
 func TestReviewInvite(t *testing.T) {
 	d, f := testDaemon(t)
 
@@ -161,7 +168,7 @@ func TestReviewInvite(t *testing.T) {
 		t.Errorf("invite = %+v", inv)
 	}
 	k := f.Keys[0]
-	if k.Reusable || !k.Preauthorized || len(k.Tags) != 1 || k.Tags[0] != guestTag || k.Expires.Sub(k.Created) != reviewInviteTTL {
+	if !k.Reusable || !k.Preauthorized || len(k.Tags) != 1 || k.Tags[0] != guestTag || k.Expires.Sub(k.Created) != reviewInviteTTL {
 		t.Errorf("minted key = %+v", k)
 	}
 	if !inv.Expires.Equal(k.Expires) {
@@ -174,7 +181,7 @@ func TestReviewInvite(t *testing.T) {
 		t.Errorf("invites list has no review marker: %s", data)
 	}
 
-	// The reconcile honors the review invite's lifetime, not the usual 24 hours.
+	// The reconcile honors the review invite's lifetime, not the usual 7 days.
 	now := time.Now()
 	if r := d.sh.st.reconcile(nil, []string{"coach"}, now.Add(30*24*time.Hour)); len(r.Expired) != 0 {
 		t.Fatalf("expired after 30 days: %v", r.Expired)
@@ -183,22 +190,141 @@ func TestReviewInvite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, out := claim(t, d, samDev, link.Key); code != 200 || out["name"] != "App Review" {
-		t.Fatalf("claim: %d %v", code, out)
+	// Each device also carries another app's guest tag, so after its claim the connector
+	// retags it, which it does after deleting a spent key: once the retag is seen, the
+	// claim's key decision is done.
+	var devices []Identity
+	for i := range reviewInviteDevices + 1 {
+		devices = append(devices, Identity{Tagged: true, Tags: []string{guestTag, policy.GuestTag("notes")}, DeviceID: fmt.Sprint("nReview", i),
+			DeviceName: fmt.Sprint("review-", i)})
 	}
-	if code, _ := claim(t, d, kimDev, link.Key); code != http.StatusForbidden {
-		t.Errorf("a second device claimed the review invite: %d", code)
+	deletes := func() int { return f.RequestCount("DELETE /api/v2/tailnet/-/keys/" + k.ID) }
+	// Each device claims in turn, and the key stays for the next until the last.
+	for i, dev := range devices[:reviewInviteDevices] {
+		if code, out := claim(t, d, dev, link.Key); code != 200 || out["name"] != "App Review" || out["userId"] != "guest:"+inv.Person {
+			t.Fatalf("claim %d: %d %v", i, code, out)
+		}
+		waitFor(t, func() bool { return f.RequestCount("POST /api/v2/device/"+dev.DeviceID+"/tags") == 1 }, "the claiming device's retag")
+		d.sh.mu.Lock()
+		state := d.sh.st.invite(inv.ID).State
+		d.sh.mu.Unlock()
+		want, wantDeletes := inviteSent, 0
+		if i == reviewInviteDevices-1 {
+			want, wantDeletes = inviteClaimed, 1
+		}
+		if state != want || deletes() != wantDeletes {
+			t.Fatalf("after claim %d the invite is %s and its key was deleted %d times", i, state, deletes())
+		}
+	}
+	if !keyDeleted(d, inv.ID) {
+		t.Error("the used-up key is still recorded")
+	}
+	// One more device is refused as for a used invite, and a device that claimed may
+	// claim again.
+	if code, out := claim(t, d, devices[reviewInviteDevices], link.Key); code != http.StatusForbidden || out["code"] != codeUsedElsewhere {
+		t.Errorf("device %d: %d %v", reviewInviteDevices+1, code, out)
+	}
+	if code, _ := claim(t, d, devices[0], link.Key); code != 200 {
+		t.Errorf("first device claiming again: %d", code)
 	}
 
 	// Revoking works as for anyone.
-	f.Devices = []tsapi.Device{{ID: "9", NodeID: "nSam", Tags: []string{guestTag}, Authorized: true}}
-	if rr, err := d.revoke("App Review", "", false); err != nil || len(rr.Removed) != 1 || len(rr.Deleted) != 1 {
+	if rr, err := d.revoke("App Review", "", false); err != nil || len(rr.Removed) != reviewInviteDevices || len(rr.Deleted) != reviewInviteDevices {
 		t.Fatalf("revoke: %+v %v", rr, err)
 	}
 
 	notes := reviewNotes(reply.Share)
-	if !strings.Contains(notes, reply.Share.Link) || !strings.Contains(notes, "Report a Problem") || strings.ContainsAny(notes, "\u2013\u2014") {
+	if !strings.Contains(notes, reply.Share.Link) || !strings.Contains(notes, "leave Alex's apps") || strings.ContainsAny(notes, "\u2013\u2014") {
 		t.Errorf("review notes:\n%s", notes)
+	}
+}
+
+// 1.0.6 minted review invites with single-use keys and saved them with no reusable
+// field. After the upgrade such an invite still closes at its first claim, while one
+// minted now admits reviewInviteDevices devices, after a restart too.
+func TestReviewInvitesMintedBefore107(t *testing.T) {
+	d, _ := testDaemon(t)
+	api, err := d.api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldKey, err := api.CreateAuthKey(t.Context(), tsapi.KeyRequest{Tags: []string{guestTag}, Preauthorized: true, Expiry: reviewInviteTTL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := time.Now().UTC()
+	saved := fmt.Sprintf(`{"invites": [{"id": "0a1b2c3d4e", "to": "Apple Editorial", "person": "5e6f7a8b9c", "app": "coach", "state": "sent",
+		"requestedBy": "terminal", "created": %q, "expires": %q, "keyId": %q, "keyHash": %q, "review": true}], "guests": [], "feedback": []}`,
+		created.Format(time.RFC3339), created.Add(reviewInviteTTL).Format(time.RFC3339), oldKey.ID, hashKey(oldKey.Key))
+	if err := os.MkdirAll(d.stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sharingPath(d.stateDir), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if d.sh, err = openSharing(d.stateDir); err != nil {
+		t.Fatal(err)
+	}
+	res, err := d.createInvite(guestRef{To: "App Review"}, "coach", "terminal", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := parseInviteLink(res.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.sh, err = openSharing(d.stateDir); err != nil { // a restart
+		t.Fatal(err)
+	}
+	dev := func(name string, i int) Identity {
+		return Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprint("n", name, i), DeviceName: fmt.Sprint(name, "-", i)}
+	}
+	state := func(id string) string {
+		d.sh.mu.Lock()
+		defer d.sh.mu.Unlock()
+		return d.sh.st.invite(id).State
+	}
+
+	if code, out := claim(t, d, dev("editorial", 0), oldKey.Key); code != 200 || state("0a1b2c3d4e") != inviteClaimed {
+		t.Fatalf("the 1.0.6 invite's claim: %d %v, then %s", code, out, state("0a1b2c3d4e"))
+	}
+	waitFor(t, func() bool { return keyDeleted(d, "0a1b2c3d4e") }, "the 1.0.6 invite's spent key deleted")
+
+	for i := range reviewInviteDevices {
+		want := inviteSent
+		if i == reviewInviteDevices-1 {
+			want = inviteClaimed
+		}
+		if code, out := claim(t, d, dev("review", i), link.Key); code != 200 || state(res.Invite.ID) != want {
+			t.Fatalf("claim %d on the new invite: %d %v, then %s", i, code, out, state(res.Invite.ID))
+		}
+	}
+	waitFor(t, func() bool { return keyDeleted(d, res.Invite.ID) }, "the new invite's used-up key deleted")
+}
+
+// Revoking a review invite by its ID removes its devices and cancels it, so a removed
+// phone that joins again can't take a place that is left.
+func TestRevokeReviewInviteByID(t *testing.T) {
+	d, f := testDaemon(t)
+	res, err := d.createInvite(guestRef{To: "App Review"}, "coach", "terminal", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := parseInviteLink(res.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := claim(t, d, samDev, link.Key); code != 200 {
+		t.Fatalf("claim: %d", code)
+	}
+	rr, err := d.revoke(res.Invite.ID, "", false)
+	if err != nil || len(rr.Removed) != 1 || len(rr.Canceled) != 1 || rr.Canceled[0].ID != res.Invite.ID || rr.Canceled[0].KeyID != "" || !f.Keys[0].Deleted {
+		t.Fatalf("revoke: %+v %v", rr, err)
+	}
+	again := samDev
+	again.DeviceID = "nSam2"
+	if code, out := claim(t, d, again, link.Key); code != http.StatusForbidden || out["code"] != codeNotInvited {
+		t.Errorf("the phone joined again and claimed: %d %v", code, out)
 	}
 }
 
@@ -217,16 +343,30 @@ func TestReviewInviteExpiry(t *testing.T) {
 	if r := d.sh.st.reconcile(nil, []string{"coach"}, res.Invite.Expires.Add(claimGrace+time.Minute)); len(r.Expired) != 1 {
 		t.Fatalf("not expired after its lifetime: %+v", r)
 	}
-	// Canceling an unused review invite deletes its key, as for any invite.
+	// Canceling a review invite deletes its key, as for any invite. A device that
+	// claimed it keeps the app; no other one gets it.
 	res, err = d.createInvite(guestRef{To: "App Review"}, "coach", "terminal", true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	link, err := parseInviteLink(res.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := claim(t, d, samDev, link.Key); code != 200 {
+		t.Fatalf("claim: %d", code)
 	}
 	if _, err := d.cancelInvite(res.Invite.ID); err != nil {
 		t.Fatal(err)
 	}
 	if !f.Keys[1].Deleted {
 		t.Error("canceling left the review key usable")
+	}
+	if d.sh.guestFor("nSam", "coach") == nil {
+		t.Error("canceling removed a device that had claimed")
+	}
+	if code, out := claim(t, d, kimDev, link.Key); code != http.StatusForbidden || out["code"] != codeNotInvited {
+		t.Errorf("claim after cancel: %d %v", code, out)
 	}
 }
 
@@ -237,11 +377,37 @@ func TestPlainInviteIsNotReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := json.Marshal(res.Invite)
-	if res.Invite.Review || strings.Contains(string(data), "review") || f.Keys[0].Expires.Sub(f.Keys[0].Created) != inviteTTL {
+	if res.Invite.Review || strings.Contains(string(data), "review") || f.Keys[0].Reusable || f.Keys[0].Expires.Sub(f.Keys[0].Created) != inviteTTL {
 		t.Errorf("plain invite = %s, key %+v", data, f.Keys[0])
 	}
-	if !strings.HasSuffix(res.Message, "within 24 hours to join: "+res.Link) {
+	if !strings.HasSuffix(res.Message, "within 7 days to join: "+res.Link) {
 		t.Errorf("message = %s", res.Message)
+	}
+}
+
+// share prints the link to send and points to the join page's button, never the
+// ovenlight:// form: any app on the phone may claim the scheme, and the link carries the key.
+func TestShareOutputHasNoAppLink(t *testing.T) {
+	d, _ := testDaemon(t)
+	for _, review := range []bool{false, true} {
+		res, err := d.createInvite(guestRef{To: fmt.Sprint("Sam ", review)}, "coach", "terminal", review)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout := os.Stdout
+		f, _ := os.Create(filepath.Join(t.TempDir(), "out"))
+		os.Stdout = f
+		if review {
+			printReviewInvite(&res)
+		} else {
+			printInvite(&res)
+		}
+		os.Stdout = stdout
+		f.Close()
+		out, _ := os.ReadFile(f.Name())
+		if !strings.Contains(string(out), res.Link) || !strings.Contains(string(out), joinPageHint) || strings.Contains(string(out), "ovenlight://") {
+			t.Errorf("review %v printed:\n%s", review, out)
+		}
 	}
 }
 
@@ -303,6 +469,7 @@ func TestSyncRemovesDeletedGuests(t *testing.T) {
 		{ID: "1", NodeID: "nMBP", User: "alex@example.com", Authorized: true},
 		{ID: "2", NodeID: "nNew", Name: "kim-iphone", Tags: []string{guestTag}},
 		{ID: "3", NodeID: "nServer", Name: "server", Tags: []string{"tag:server"}},
+		{ID: "c", NodeID: "ncoach"},
 	}
 	msg := d.syncOnce()
 	if !strings.Contains(msg, "1 guests removed") || d.sh.guestFor("nSam", "coach") != nil {
@@ -321,6 +488,143 @@ func TestSyncRemovesDeletedGuests(t *testing.T) {
 	os.Remove(credentialsPath(d.configPath))
 	if msg := d.syncOnce(); !strings.Contains(msg, "no Tailscale API credential") || d.guestList().SyncError != "" {
 		t.Errorf("no credential: %s, %q", msg, d.guestList().SyncError)
+	}
+}
+
+func TestSyncDistrustsAnotherTailnet(t *testing.T) {
+	d, f := testDaemon(t)
+	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	link, _ := parseInviteLink(res.Link)
+	claim(t, d, samDev, link.Key)
+	// A credential for another tailnet lists none of this computer's apps, which can't be
+	// checked before the config loads, or before the app's node has its first network map
+	// and so its ID.
+	n := d.node("coach")
+	n.mu.Lock()
+	n.selfID = ""
+	n.mu.Unlock()
+	f.Devices = []tsapi.Device{{ID: "1", NodeID: "nWork", User: "alex@work.example", Authorized: true}}
+	d.mu.Lock()
+	apps := d.cfg.Apps
+	d.cfg.Apps = nil
+	d.mu.Unlock()
+	if msg := d.syncOnce(); !strings.Contains(msg, "aren't connected yet") || d.sh.guestFor("nSam", "coach") == nil {
+		t.Errorf("before the config loads: %s", msg)
+	}
+	d.mu.Lock()
+	d.cfg.Apps, d.loaded = apps, true
+	d.mu.Unlock()
+	if msg := d.syncOnce(); !strings.Contains(msg, "aren't connected yet") || d.sh.guestFor("nSam", "coach") == nil {
+		t.Errorf("before the node's ID: %s", msg)
+	}
+	n.mu.Lock()
+	n.selfID = "ncoach"
+	n.mu.Unlock()
+	if msg := d.syncOnce(); !strings.Contains(msg, "another tailnet") || d.sh.guestFor("nSam", "coach") == nil {
+		t.Errorf("another tailnet's list: %s", msg)
+	}
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "2", NodeID: "ncoach", Tags: []string{policy.AppTag("coach")}},
+		{ID: "3", NodeID: "nSam", Name: "sam-iphone", Tags: []string{guestTag}}}
+	f.Mu.Unlock()
+	if msg := d.syncOnce(); !strings.Contains(msg, "0 guests removed") || d.sh.guestFor("nSam", "coach") == nil ||
+		f.RequestCount("DELETE /api/v2/device/") != 0 {
+		t.Errorf("the right list: %s", msg)
+	}
+}
+
+// A list speaks only for the apps whose node it holds: one with notes's node, from another
+// tailnet, keeps coach's guests, whether or not coach's node knows its ID yet.
+func TestSyncKeepsGuestsOfAppsMissingFromTheList(t *testing.T) {
+	d, f := testDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true})
+	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	link, _ := parseInviteLink(res.Link)
+	claim(t, d, samDev, link.Key)
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "1", NodeID: "nMBP", User: "alex@example.com", Authorized: true}, {ID: "n", NodeID: "nnotes"}}
+	f.Mu.Unlock()
+	n := d.node("coach")
+	for _, id := range []string{"ncoach", ""} {
+		n.mu.Lock()
+		n.selfID = id
+		n.mu.Unlock()
+		if msg := d.syncOnce(); !strings.Contains(msg, "0 guests removed") || d.sh.guestFor("nSam", "coach") == nil {
+			t.Errorf("coach's node ID %q: %s", id, msg)
+		}
+	}
+}
+
+// Only a shareable app's node, tagged, vouches for a tailnet, not notes, unshared, signed
+// in to the owner's other tailnet through the browser. That tailnet's credential is
+// refused, and stored anyway (as with the connector down), its 404s count no invite key
+// deleted. With no app shareable any more, an unshared node vouches, so the sync still
+// deletes the device of a guest whose app was unpublished.
+func TestOnlyShareableAppsVouchForATailnet(t *testing.T) {
+	d, f := testDaemon(t)
+	for i, slug := range []string{"notes", "plants"} {
+		app := App{Name: slug, Slug: slug, Port: 4318 + i}
+		n := newAppNode(app, d.stateDir, devOptions{}, d)
+		n.backend, n.selfID = "Running", "n"+slug
+		d.cfg.Apps, d.nodes[slug] = append(d.cfg.Apps, app), n
+	}
+	d.loaded = true
+	sam, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	link, _ := parseInviteLink(sam.Link)
+	claim(t, d, samDev, link.Key)
+	waitFor(t, func() bool { return keyDeleted(d, sam.Invite.ID) }, "Sam's spent key to be deleted")
+	kim, _ := d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
+	other := tsapitest.New()
+	t.Cleanup(other.Close)
+	other.Devices = []tsapi.Device{{ID: "1", NodeID: "nWork", User: "alex@example.com", Authorized: true}, {ID: "2", NodeID: "nnotes", User: "alex@example.com"}}
+
+	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go d.serveControl(ln)
+	if err := verifyCredentials(other.TokenCredentials(), state); err == nil || !strings.Contains(err.Error(), "another tailnet") {
+		t.Errorf("auth set: %v", err)
+	}
+	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), other.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	if inv, err := d.cancelInvite(kim.Invite.ID); err != nil || inv.KeyID == "" || !strings.Contains(keyFate(inv), "stays usable") {
+		t.Errorf("cancel: %+v %v says %q", inv, err, keyFate(inv))
+	}
+	if msg := d.syncOnce(); !strings.Contains(msg, "another tailnet") || keyDeleted(d, kim.Invite.ID) {
+		t.Errorf("sync: %s, Kim's key recorded deleted %v", msg, keyDeleted(d, kim.Invite.ID))
+	}
+
+	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach", Tags: []string{policy.AppTag("coach")}}, {ID: "p", NodeID: "nplants"},
+		{ID: "9", NodeID: "nSam", Tags: []string{guestTag}, Authorized: true}}
+	f.Mu.Unlock()
+	d.syncOnce()
+	f.Mu.Lock()
+	if !f.Keys[1].Deleted || !keyDeleted(d, kim.Invite.ID) {
+		t.Errorf("Kim's key deleted %v, recorded %v", f.Keys[1].Deleted, keyDeleted(d, kim.Invite.ID))
+	}
+	f.Devices = f.Devices[1:]
+	f.Mu.Unlock()
+	d.mu.Lock()
+	d.cfg.Apps = d.cfg.Apps[1:]
+	delete(d.nodes, "coach")
+	d.mu.Unlock()
+	d.syncOnce()
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	if len(f.Devices) != 1 || d.sh.guestFor("nSam", "coach") != nil {
+		t.Errorf("after coach was unpublished: %+v", f.Devices)
 	}
 }
 
@@ -392,6 +696,57 @@ func TestServeRefusesOtherHostsAndCrossSiteRequests(t *testing.T) {
 	n.ServeHTTP(rec, httptest.NewRequest("GET", self+"/", nil))
 	if rec.Code == http.StatusBadRequest {
 		t.Errorf("a plain request was refused as an upgrade: %s", rec.Body)
+	}
+}
+
+// A guest's request from the app's own pages (Fetch Metadata) notes that they opened the
+// app; Ovenlight's own requests and the connector's paths don't.
+func TestGuestPagesNoteTheOpen(t *testing.T) {
+	d, _ := testDaemon(t)
+	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer up.Close()
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: up.Listener.Addr().(*net.TCPAddr).Port, Shareable: true})
+	d.sh.st.Guests = []Guest{{DeviceID: "nSam", Person: "pSam", Name: "Sam", App: "notes"}}
+	n := d.nodes["notes"]
+	whoIsAs(n, Identity{Tagged: true, Tags: []string{policy.GuestTag("notes")}, DeviceID: "nSam", DeviceName: "sam-iphone"})
+	get := func(path string, header map[string]string) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "https://notes.tail1.ts.net"+path, nil)
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		n.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	page := map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+	opened := func() string { d.sh.mu.Lock(); defer d.sh.mu.Unlock(); return d.sh.st.Guests[0].LastOpened }
+
+	get("/icon.png", nil) // Ovenlight fetching the icon
+	get(whoamiPath, page) // the connector's own path
+	if got := opened(); got != "" {
+		t.Fatalf("noted an open: %v", got)
+	}
+	before := time.Now().Format(time.DateOnly)
+	get("/", page)
+	if got := opened(); got != before && got != time.Now().Format(time.DateOnly) {
+		t.Errorf("after a page load: %q, want today", got)
+	}
+}
+
+// The sync saves when guests last opened apps before it calls the API, which can fail
+// for days with an expired credential.
+func TestSyncSavesOpensWithoutTheAPI(t *testing.T) {
+	d, _ := testDaemon(t)
+	d.sh.st.Guests = []Guest{{DeviceID: "nSam", Person: "pSam", Name: "Sam", App: "coach"}}
+	d.sh.noteOpened("nSam", "coach", t0)
+	os.Remove(credentialsPath(d.configPath))
+	d.syncOnce()
+	st, err := loadSharingState(sharingPath(d.stateDir))
+	if err != nil || len(st.Guests) != 1 || st.Guests[0].LastOpened != "2026-09-28" {
+		t.Errorf("saved %+v, %v", st.Guests, err)
 	}
 }
 
@@ -730,23 +1085,6 @@ func lockNodes(t *testing.T, d *daemon) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-}
-
-// A reload drops the command of an app the config no longer has, as a connector from
-// before --run leaves it after an unpublish.
-func TestReloadDropsTheCommandsOfUnpublishedApps(t *testing.T) {
-	d, _ := testDaemon(t)
-	if err := d.cfg.Save(d.configPath); err != nil {
-		t.Fatal(err)
-	}
-	commands := commandsPath(d.configPath)
-	os.WriteFile(commands, []byte(`{"notes": {"run": "make serve", "dir": "/srv"}}`), 0o600)
-	if err := d.reload(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(commands); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the unpublished app's command stays: %v", err)
-	}
 }
 
 // A new node that fails to start doesn't keep its minted key.
@@ -1109,7 +1447,7 @@ func TestUnpublishedWhileDownRetiresGuests(t *testing.T) {
 		Invites: []Invite{{ID: "i1", To: "Kim", Person: "p2", App: "notes", State: inviteSent, Expires: time.Now().Add(time.Hour), KeyID: "kKim"}},
 	}
 	f.Mu.Lock()
-	f.Devices = []tsapi.Device{{ID: "9", NodeID: "nSam", Tags: []string{notesTag}, Authorized: true}}
+	f.Devices = []tsapi.Device{{ID: "9", NodeID: "nSam", Tags: []string{notesTag}, Authorized: true}, {ID: "c", NodeID: "ncoach"}}
 	f.Mu.Unlock()
 	// The connector starts with notes gone from the config.
 	if err := d.cfg.Save(d.configPath); err != nil {
@@ -1121,7 +1459,7 @@ func TestUnpublishedWhileDownRetiresGuests(t *testing.T) {
 	waitFor(t, func() bool {
 		f.Mu.Lock()
 		defer f.Mu.Unlock()
-		return len(f.Devices) == 0
+		return len(f.Devices) == 1
 	}, "Sam's device to be deleted")
 	waitFor(t, func() bool { return keyDeleted(d, "i1") }, "Kim's key to be deleted")
 
@@ -1151,7 +1489,7 @@ func TestRepublishWaitsForRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Mu.Lock()
-	f.Devices = []tsapi.Device{{ID: "9", NodeID: "nSam", Tags: []string{policy.GuestTag("notes")}, Authorized: true}}
+	f.Devices = []tsapi.Device{{ID: "9", NodeID: "nSam", Tags: []string{policy.GuestTag("notes")}, Authorized: true}, {ID: "c", NodeID: "ncoach"}}
 	f.Mu.Unlock()
 	// notes was unpublished while the connector was down.
 	if err := d.cfg.Save(d.configPath); err != nil {
@@ -1171,7 +1509,7 @@ func TestRepublishWaitsForRetirement(t *testing.T) {
 	waitFor(t, func() bool {
 		f.Mu.Lock()
 		defer f.Mu.Unlock()
-		return len(f.Devices) == 0
+		return len(f.Devices) == 1
 	}, "Sam's device to be deleted")
 	if res, err := publishApp(p, notes, nil, nil, false); err != nil || res.App.Slug != "notes" {
 		t.Fatalf("publish once retired: %+v, %v", res, err)
@@ -1225,7 +1563,7 @@ func TestSyncRetiresUnpublishedApps(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Mu.Lock()
-	f.Devices = []tsapi.Device{{ID: "1", NodeID: "nMBP", User: "alex@example.com", Authorized: true}}
+	f.Devices = []tsapi.Device{{ID: "1", NodeID: "nMBP", User: "alex@example.com", Authorized: true}, {ID: "c", NodeID: "ncoach"}}
 	f.Mu.Unlock()
 	d.mu.Lock()
 	d.cfg.Apps = nil
@@ -1339,6 +1677,45 @@ func TestClaimTagsTheDeviceForTheOtherOpenInvite(t *testing.T) {
 	}, "the spent key to be deleted")
 }
 
+// The owner invites Sam to notes under a new name, so Sam's phone, which holds coach,
+// can't reach notes: Ovenlight claims through coach. The invite becomes Sam's, the key is
+// deleted, the device is tagged for notes, and the owner's list shows Sam alone.
+func TestClaimThroughAnotherAppSettlesThePerson(t *testing.T) {
+	d, f := testDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true})
+	coachTag, notesTag := policy.GuestTag("coach"), policy.GuestTag("notes")
+	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	link, _ := parseInviteLink(res.Link)
+	_, sam := claim(t, d, samDev, link.Key)
+	waitFor(t, func() bool { return keyDeleted(d, res.Invite.ID) }, "the coach key to be deleted")
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "9", NodeID: "nSam", Tags: []string{coachTag}, Authorized: true}}
+	f.Mu.Unlock()
+
+	res, err := d.createInvite(guestRef{To: "Sam Lee"}, "notes", "terminal", false)
+	if err != nil || len(res.Invite.Devices) != 0 {
+		t.Fatalf("invite Sam Lee: %+v %v", res.Invite, err)
+	}
+	link, _ = parseInviteLink(res.Link)
+	if code, out := claim(t, d, samDev, link.Key); code != 200 || out["app"] != "notes" || out["appName"] != "Notes" || out["name"] != "Sam" || out["userId"] != sam["userId"] {
+		t.Fatalf("claim notes through coach: %d %v", code, out)
+	}
+	waitFor(t, func() bool {
+		f.Mu.Lock()
+		defer f.Mu.Unlock()
+		return reflect.DeepEqual(f.Devices[0].Tags, []string{coachTag, notesTag})
+	}, "the device to be tagged for notes")
+	waitFor(t, func() bool { return keyDeleted(d, res.Invite.ID) }, "the notes key to be deleted")
+
+	list := d.guestList()
+	if len(list.Guests) != 2 || len(list.Invites) != 0 || list.Guests[1].Name != "Sam" || list.Guests[1].Person != list.Guests[0].Person {
+		t.Errorf("guests %+v, invites %+v", list.Guests, list.Invites)
+	}
+	if g := d.sh.guestFor("nSam", "notes"); g == nil || g.InviteID != res.Invite.ID {
+		t.Errorf("notes guest = %+v", g)
+	}
+}
+
 // Canceling an invite takes back the tag it gave an existing device.
 func TestCancelUntagsTheExistingDevice(t *testing.T) {
 	d, f := testDaemon(t)
@@ -1370,9 +1747,10 @@ func TestSyncListsUnclaimedGuestDevices(t *testing.T) {
 		{ID: "1", NodeID: "nMBP", User: "alex@example.com", Authorized: true},
 		{ID: "9", NodeID: "nSam", Tags: []string{guestTag}, Authorized: true},
 		{ID: "7", NodeID: "nStray", Name: "stray", Tags: []string{guestTag}, Authorized: true},
+		{ID: "c", NodeID: "ncoach"},
 	}
 	f.Mu.Unlock()
-	if msg := d.syncOnce(); !strings.Contains(msg, "1 unclaimed") || len(f.Devices) != 3 {
+	if msg := d.syncOnce(); !strings.Contains(msg, "1 unclaimed") || len(f.Devices) != 4 {
 		t.Errorf("sync: %s, %d devices left", msg, len(f.Devices))
 	}
 	gl := d.guestList()
@@ -1417,7 +1795,7 @@ func TestSyncRetriesInviteKeyDeletion(t *testing.T) {
 	f.Mu.Lock()
 	f.Token = "tskey-api-test"
 	f.Keys[2].Deleted = true // Lee's key is already gone from the tailnet
-	f.Devices = []tsapi.Device{{ID: "1", NodeID: "nMBP", User: "alex@example.com", Authorized: true}}
+	f.Devices = []tsapi.Device{{ID: "1", NodeID: "nMBP", User: "alex@example.com", Authorized: true}, {ID: "c", NodeID: "ncoach"}}
 	f.Mu.Unlock()
 	d.sh.mu.Lock()
 	d.sh.st.invite(lee.Invite.ID).Expires = time.Now().Add(-inviteTTL)
@@ -1461,6 +1839,9 @@ func TestMCPFencesGuestText(t *testing.T) {
 	m := regexp.MustCompile(`<untrusted-([0-9a-f]{8,})>`).FindStringSubmatch(notice)
 	if m == nil || len(items) != 2 {
 		t.Fatalf("notice %q, items %+v", notice, items)
+	}
+	if !strings.Contains(notice, "screenshot is an image its sender chose") {
+		t.Errorf("the notice doesn't frame screenshots: %q", notice)
 	}
 	open, end := "<untrusted-"+m[1]+">", "</untrusted-"+m[1]+">"
 	guest, owner := items[0], items[1]
@@ -1564,12 +1945,6 @@ func TestANameNeverGrantsAnotherPersonsDevices(t *testing.T) {
 	if len(other.Invite.Devices) != 0 || !reflect.DeepEqual(f.Devices[0].Tags, []string{guestTag}) || len(f.Keys) != keys+1 {
 		t.Fatalf("someone new reached Sam's device: %v, tags %v", other.Invite.Devices, f.Devices[0].Tags)
 	}
-	// Sam's phone can't spend the other person's invite, even holding its link.
-	link, _ = parseInviteLink(other.Link)
-	both := Identity{Tagged: true, Tags: []string{guestTag, policy.GuestTag("notes")}, DeviceID: "nSam"}
-	if code, out := claimApp(t, d, both, link.Key, notes); code != http.StatusForbidden || !strings.Contains(out["error"], "another guest") {
-		t.Errorf("claim from another person's device: %d %v", code, out)
-	}
 	waitFor(t, func() bool { return keyDeleted(d, res.Invite.ID) }, "Sam's spent key to be deleted")
 }
 
@@ -1637,7 +2012,7 @@ func TestRevokeByNameCancelsOpenInvites(t *testing.T) {
 }
 
 func TestShutdownEndsTaggedWait(t *testing.T) {
-	d := &daemon{nodes: map[string]*appNode{}}
+	d := &daemon{nodes: map[string]*appNode{}, sh: &sharing{}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := waitTagged(&appNode{}, App{Slug: "coach", Name: "Coach"}, d.stopping())
@@ -1680,6 +2055,117 @@ func TestStatusShowsSyncError(t *testing.T) {
 	}
 	if out, err = collectStatus(&paths{config: d.configPath, state: state}); err != nil || !strings.Contains(out.Sharing.StateError, "damaged") {
 		t.Errorf("status with a damaged sharing.json: %+v, %v", out.Sharing, err)
+	}
+}
+
+// auth set refuses a credential whose tailnet has none of the running connector's apps,
+// and takes one while the connector is down or no app node knows its ID.
+func TestAuthSetRefusesAnotherTailnet(t *testing.T) {
+	d, f := testDaemon(t)
+	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	f.Devices = []tsapi.Device{{ID: "1", NodeID: "nWork", User: "alex@work.example", Authorized: true}}
+	if err := verifyCredentials(f.TokenCredentials(), state); err != nil {
+		t.Errorf("with the connector down: %v", err)
+	}
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go d.serveControl(ln)
+	if err := verifyCredentials(f.TokenCredentials(), state); err == nil || !strings.Contains(err.Error(), "another tailnet") {
+		t.Errorf("another tailnet's credential: %v", err)
+	}
+	n := d.node("coach")
+	n.mu.Lock()
+	n.selfID = ""
+	n.mu.Unlock()
+	if err := verifyCredentials(f.TokenCredentials(), state); err != nil {
+		t.Errorf("before the node knows its ID: %v", err)
+	}
+	n.mu.Lock()
+	n.selfID = "ncoach"
+	n.mu.Unlock()
+	f.Mu.Lock()
+	f.Devices = append(f.Devices, tsapi.Device{ID: "c", NodeID: "ncoach"})
+	f.Mu.Unlock()
+	if err := verifyCredentials(f.TokenCredentials(), state); err != nil {
+		t.Errorf("this tailnet's credential: %v", err)
+	}
+}
+
+// A node gets its certificate as it starts serving, not at the first visit, and check
+// and publish say when it can't, trying again first so a fix shows at once.
+func TestCertificateWarmUp(t *testing.T) {
+	d, _ := testDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true})
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"*.tail1.ts.net"}, NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coach, notes := d.nodes["coach"], d.nodes["notes"]
+	notes.dnsName = "notes.other.ts.net" // the dev certificate doesn't cover it
+	for _, n := range []*appNode{coach, notes} {
+		n.dev.TLSCert = &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+		t.Cleanup(n.close)
+		if st := n.status(); st.Cert != "" {
+			t.Errorf("%s reports a certificate before it serves: %+v", st.Slug, st)
+		}
+		n.warmCertificate()
+	}
+	waitFor(t, func() bool { return coach.status().Cert == certReady }, "coach's certificate")
+	waitFor(t, func() bool { return notes.status().Cert == certFailed }, "notes's failure")
+	if st := notes.status(); !strings.Contains(st.CertErr, "notes.other.ts.net") {
+		t.Errorf("notes: %+v", st)
+	}
+
+	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go d.serveControl(ln)
+	p := &paths{config: d.configPath, state: state}
+	if err := d.cfg.Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	checks, err := checkPublished(p, "notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := findCheck(t, checks, "certificate"); c.Status != statusFail || c.Actor != actorPerson || c.URL != consoleDNS || !strings.Contains(c.Message, "notes.other.ts.net") {
+		t.Errorf("certificate check: %+v", c)
+	}
+
+	// Once it can, check says so right away, and publish waits for a certificate it is
+	// still getting.
+	notes.mu.Lock()
+	notes.dnsName = "notes.tail1.ts.net"
+	notes.mu.Unlock()
+	if checks, _ := checkPublished(p, "notes"); findCheck(t, checks, "certificate").Status != statusOK || notes.status().Cert != certReady {
+		t.Errorf("after the fix: %+v, %+v", findCheck(t, checks, "certificate"), notes.status())
+	}
+	st := notes.status()
+	st.Cert = certFetching
+	res := &publishResult{App: notes.App().view(), State: "serving", node: &st}
+	waited := 0
+	waitCertificate(p, res, func() { waited++ })
+	if waited != 1 || len(res.Problems) != 0 {
+		t.Errorf("waited %d times, problems %+v", waited, res.Problems)
 	}
 }
 

@@ -41,14 +41,14 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(app.title, "Bins tonight")
         XCTAssertEqual(app.at, Date(timeIntervalSince1970: 1_760_300_000))
         let down = try PushSeal.open(vectors.vectors[1].sealed, with: key)
-        XCTAssertEqual(down.computer, "Riley's MacBook Pro")
+        XCTAssertEqual(down.computer, "Riley’s MacBook Pro")
         XCTAssertEqual(down.apps, ["Chores", "House Guide"])
         XCTAssertNil(down.more)
         let more = try PushSeal.open(vectors.vectors[2].sealed, with: key)
         XCTAssertEqual(more.apps, ["A", "B", "C"])
         XCTAssertEqual(more.more, 2)
         XCTAssertEqual(try XCTUnwrap(PushPresentation.of(more, now: more.at, seenBefore: false)).body,
-                       "It may be asleep or offline. A, B, C, and 2 more aren't live until it's back.")
+                       "It may be asleep or offline. A, B, C, and 2 more aren’t live until it’s back.")
 
         // Another key opens nothing, and neither does a cut message.
         XCTAssertThrowsError(try PushSeal.open(vectors.vectors[0].sealed, with: Curve25519.KeyAgreement.PrivateKey()))
@@ -70,7 +70,7 @@ final class PushMessageTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(app, now: sealedAt.addingTimeInterval(25 * 3600), seenBefore: false)).quiet)
 
         XCTAssertNil(PushPresentation.of(try message(#"{"v": 2, "kind": "app", "host": "h", "title": "t", "id": "a", "at": 1}"#), now: .now, seenBefore: false),
-                     "a newer version keeps Apple's generic text")
+                     "a newer version keeps Apple’s generic text")
         XCTAssertNil(PushPresentation.of(try message(#"{"v": 1, "kind": "live", "id": "a", "at": 1}"#), now: .now, seenBefore: false))
         XCTAssertNil(PushPresentation.of(try message(#"{"v": 1, "kind": "app", "host": "h", "title": "", "id": "a", "at": 1}"#), now: .now, seenBefore: false))
     }
@@ -78,19 +78,19 @@ final class PushMessageTests: XCTestCase {
     func testTheSleepAlertNamesTheComputerAndItsApps() throws {
         let sealedAt = Date(timeIntervalSince1970: 1_760_300_000)
         func alert(_ apps: [String], more: Int = 0) throws -> PushPresentation {
-            let json = try String(decoding: JSONSerialization.data(withJSONObject: ["v": 1, "kind": "down", "computer": "Riley's Mac", "apps": apps,
+            let json = try String(decoding: JSONSerialization.data(withJSONObject: ["v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": apps,
                                                                                      "more": more, "id": "d", "at": 1_760_300_000]), as: UTF8.self)
             return try XCTUnwrap(PushPresentation.of(try message(json), now: sealedAt.addingTimeInterval(11 * 60), seenBefore: false))
         }
         let one = try alert(["Chores"])
-        XCTAssertEqual(one.title, "Riley's Mac can't be reached")
-        XCTAssertEqual(one.body, "It may be asleep or offline. Chores isn't live until it's back.")
+        XCTAssertEqual(one.title, "Riley’s Mac can’t be reached")
+        XCTAssertEqual(one.body, "It may be asleep or offline. Chores isn’t live until it’s back.")
         XCTAssertNil(one.host, "a tap opens Ovenlight, not an app")
         XCTAssertFalse(one.quiet)
-        XCTAssertEqual(try alert(["Chores", "House Guide"]).body, "It may be asleep or offline. Chores and House Guide aren't live until it's back.")
-        XCTAssertEqual(try alert(["A", "B", "C", "D", "E"]).body, "It may be asleep or offline. A, B, C, and 2 more aren't live until it's back.")
-        XCTAssertEqual(try alert(["A"], more: 1).body, "It may be asleep or offline. A and 1 more aren't live until it's back.")
-        XCTAssertEqual(try alert([]).body, "It may be asleep or offline. Your apps on it aren't live until it's back.")
+        XCTAssertEqual(try alert(["Chores", "House Guide"]).body, "It may be asleep or offline. Chores and House Guide aren’t live until it’s back.")
+        XCTAssertEqual(try alert(["A", "B", "C", "D", "E"]).body, "It may be asleep or offline. A, B, C, and 2 more aren’t live until it’s back.")
+        XCTAssertEqual(try alert(["A"], more: 1).body, "It may be asleep or offline. A and 1 more aren’t live until it’s back.")
+        XCTAssertEqual(try alert([]).body, "It may be asleep or offline. Your apps on it aren’t live until it’s back.")
 
         let old = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(old, now: sealedAt.addingTimeInterval(31 * 60), seenBefore: false)).quiet,
@@ -118,7 +118,7 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(shown.threadIdentifier, "chores.tailabc123.ts.net")
         XCTAssertEqual(shown.userInfo["host"] as? String, "chores.tailabc123.ts.net")
         XCTAssertEqual(shown.userInfo["path"] as? String, "/today")
-        XCTAssertNil(shown.userInfo["s"], "the sealed form doesn't stay with the notification")
+        XCTAssertNil(shown.userInfo["s"], "the sealed form doesn’t stay with the notification")
         XCTAssertEqual(shown.interruptionLevel, .active)
         XCTAssertNotNil(shown.sound)
 
@@ -146,9 +146,9 @@ final class PushMessageTests: XCTestCase {
         let app = vectors.vectors[0].sealed, down = vectors.vectors[1].sealed
         func keys(_ host: String, owner: Bool) -> [PushKeys.AppKey] { [PushKeys.AppKey(host: host, owner: owner, key: key)] }
         XCTAssertEqual(PushRendering.open(app, keys: keys("chores.tailabc123.ts.net", owner: false))?.title, "Bins tonight")
-        XCTAssertNil(PushRendering.open(app, keys: keys("bank.tailother.ts.net", owner: true)), "another app's key")
+        XCTAssertNil(PushRendering.open(app, keys: keys("bank.tailother.ts.net", owner: true)), "another app’s key")
         XCTAssertEqual(PushRendering.open(down, keys: keys("chores.tailabc123.ts.net", owner: true))?.kind, "down")
-        XCTAssertNil(PushRendering.open(down, keys: keys("chores.tailabc123.ts.net", owner: false)), "a shared app's computer sends no sleep alert")
+        XCTAssertNil(PushRendering.open(down, keys: keys("chores.tailabc123.ts.net", owner: false)), "a shared app’s computer sends no sleep alert")
         // Of several keys, the one that opens the message decides.
         let others = [PushKeys.AppKey(host: "bank.tailother.ts.net", owner: true, key: Curve25519.KeyAgreement.PrivateKey())]
         XCTAssertEqual(PushRendering.open(app, keys: others + keys("chores.tailabc123.ts.net", owner: false))?.host, "chores.tailabc123.ts.net")
@@ -187,7 +187,7 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(removal["remove"] as? Bool, true)
         XCTAssertEqual(removal["token"] as? String, "ab12")
         let removalWithoutToken = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.removal(token: nil)) as? [String: Any])
-        XCTAssertNil(removalWithoutToken["token"], "the connector finds the device's own registration without one")
+        XCTAssertNil(removalWithoutToken["token"], "the connector finds the device’s own registration without one")
     }
 
     func testPostingReadsTheConnectorsAnswer() async throws {

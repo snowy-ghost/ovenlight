@@ -59,8 +59,9 @@ func encoded(v any) *httptest.ResponseRecorder {
 }
 
 // wireFixture is a daemon whose records hold, as stored (key hashes and all), a guest
-// with two devices, a removed guest, an open and a review invite, an unclaimed device
-// and feedback with and without a screenshot.
+// with two devices (one opened the app, one not yet), a removed guest, an open and a
+// review invite, an unclaimed device, feedback with and without a screenshot, and the
+// tailnet's tagged devices.
 func wireFixture(t *testing.T) *daemon {
 	d, _ := wireDaemon(t)
 	day := 24 * time.Hour
@@ -81,7 +82,8 @@ func wireFixture(t *testing.T) *daemon {
 	d.sh.st = sharingState{
 		Invites: []Invite{samPhone, kim, review, lee},
 		Guests: []Guest{
-			{DeviceID: "nSamPhone", Person: "7c2e91a4d0", Name: "Sam", App: "coach", DeviceName: "sam-iphone", InviteID: samPhone.ID, ClaimedAt: claimed},
+			{DeviceID: "nSamPhone", Person: "7c2e91a4d0", Name: "Sam", App: "coach", DeviceName: "sam-iphone", InviteID: samPhone.ID, ClaimedAt: claimed,
+				LastOpened: "2026-09-29"},
 			{DeviceID: "nSamPad", Person: "7c2e91a4d0", Name: "Sam", App: "coach", DeviceName: "sam-ipad", InviteID: "b2c3d4e5f6", ClaimedAt: wireT0},
 			{DeviceID: "nLeePhone", Person: "5d6e7f8091", Name: "Lee", App: "coach", DeviceName: "lee-iphone", InviteID: lee.ID, ClaimedAt: claimed,
 				RemovedAt: &removed, RemovedWhy: "removed by the owner", DeviceGone: true},
@@ -93,10 +95,12 @@ func wireFixture(t *testing.T) *daemon {
 				PageURL: "https://coach.tail1.ts.net/practice?round=2", Note: "The Next button hides behind the keyboard.",
 				Screenshot: "f2a3b4c5d6.png", ScreenshotBytes: 48213},
 		},
+		OpenedSince: wireT0.Add(-30 * day),
 	}
 	guest := []string{policy.GuestTag("coach")}
 	d.sh.unclaimed = []tsapi.Device{{ID: "5550002", NodeID: "nStray", Name: "iphone.tail1.ts.net", Hostname: "iphone",
 		User: "tagged-devices", Tags: guest, Authorized: true, Created: "2026-09-29T08:12:44Z", OS: "iOS", Addresses: []string{"100.101.102.104"}}}
+	d.sh.tagged = &taggedDevices{Apps: 1, Guests: 3, Tailnet: 5}
 	d.sh.lastSync = wireT0.Add(3 * day)
 	d.sh.syncErr = "tailscale api: GET /api/v2/tailnet/-/devices: 401 Unauthorized: API token invalid; run `ovenlight auth set` with a new token"
 	if err := d.sh.saveLocked(); err != nil { // GET /v1/feedback reads the file
@@ -135,7 +139,7 @@ func TestWireFiles(t *testing.T) {
 		removed[i].RemovedAt, removed[i].RemovedWhy = &at, "removed by the owner"
 	}
 	canceled := Invite{ID: "b3c4d5e6f7", To: "Sam", Person: "7c2e91a4d0", App: "coach", State: inviteCanceled, RequestedBy: "ovenlight",
-		Created: wireT0.Add(3 * 24 * time.Hour), Expires: wireT0.Add(4 * 24 * time.Hour)}
+		Created: wireT0.Add(3 * 24 * time.Hour), Expires: wireT0.Add(3*24*time.Hour + inviteTTL)}
 	got["guest-removed"] = encoded(revokeResult{Removed: removed, Deleted: []string{"nSamPhone"}, Retagged: []string{"nSamPad"},
 		Canceled: []Invite{canceled}}.view())
 	got["guest-removed-with-errors"] = encoded(revokeResult{Removed: removed[:1], Errors: []string{
@@ -187,7 +191,7 @@ func appsAnswer(t *testing.T, d *daemon) *httptest.ResponseRecorder {
 	coach := d.cfg.Apps[0] // the port is checked from the config
 	coach.Port = up.Addr().(*net.TCPAddr).Port
 	n.mu.Lock()
-	n.serving = true
+	n.serving, n.cert = true, certReady
 	n.mu.Unlock()
 	notes := App{Name: "Notes", Slug: "notes", Port: down.Addr().(*net.TCPAddr).Port}
 	d.cfg.Apps = []App{coach, notes}
@@ -236,13 +240,16 @@ func siteManifestAnswer(t *testing.T, n *appNode) *httptest.ResponseRecorder {
 }
 
 // claimAnswers claims Sam's invite, then has the refusals answered: the invite used on
-// another device, another person's invite on Sam's phone, a device without the tag.
+// another device, the invite of someone who has had a device on Sam's phone, a device
+// without the tag.
 func claimAnswers(t *testing.T) map[string]*httptest.ResponseRecorder {
-	d, _ := wireDaemon(t)
+	d, f := wireDaemon(t)
 	d.sh.st.Invites = []Invite{sentInvite("i1", "Sam", "coach", "key-sam"), sentInvite("i2", "Kim", "coach", "key-kim")}
+	d.sh.st.Guests = []Guest{{DeviceID: "nKimOld", Person: "p-kim", Name: "Kim", App: "coach", RemovedAt: &t0}} // so Kim's invite stays Kim's
 	for i := range d.sh.st.Invites {
 		d.sh.st.Invites[i].Expires = time.Now().Add(time.Hour)
 	}
+	f.Keys = []tsapitest.FakeKey{{Key: tsapi.Key{ID: "ki1"}}} // Sam's key, which the claim deletes
 	post := func(who Identity, key string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		d.handleClaim(rec, httptest.NewRequest(http.MethodPost, claimPath, strings.NewReader(`{"key": "`+key+`"}`)), who, d.cfg.Apps[0])

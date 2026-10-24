@@ -1,9 +1,10 @@
 # Building apps for Ovenlight
 
 Ovenlight opens web apps that run on the person's own computer, full screen on their
-iPhone, behind Face ID. The connector (`ovenlight`) puts each app on its own HTTPS address
-in the person's Tailscale network (their tailnet) and tells the app who is calling. An app
-can be shared with friends and family, who get that one app and nothing else.
+phone (an iPhone or an Android phone), behind its lock. The connector (`ovenlight`) puts
+each app on its own HTTPS address in the person's Tailscale network (their tailnet) and
+tells the app who is calling. An app can be shared with friends and family, who get that
+one app and nothing else.
 
 `ovenlight guide` and the MCP `guide` tool print this guide. When `ovenlight` isn't on
 `PATH`, the command is `~/Library/Application\ Support/ovenlight/bin/ovenlight` on a Mac,
@@ -26,7 +27,7 @@ Ovenlight already does them, or they break inside it.
   the caller's identity, set by the connector. Use it (and guard the port, below).
   `check` warns when `/` leads to a password login.
 - **Sign in with Google, Apple or any OAuth provider.** The sign-in page opens in a
-  Safari sheet and never returns to the app.
+  browser on top of Ovenlight and never returns to the app.
 - **A cloud database, Docker, a cloud deploy, a domain, TLS.** The app runs on the
   computer, the connector does HTTPS, and the people using it number one to ten.
 
@@ -87,9 +88,9 @@ a foreign `Host` with 400.
 `GET /` must answer with a page, or a redirect to one, that loads even without identity
 headers, since the connector reads it (and the web manifest) to find the app's icon and
 color. And a GET must never change anything: a link on another site can send one.
-Read each request's body in full, or close the connection: the connector reuses its
-connections, so an unread body can pass for a request of its own, with forged identity
-headers.
+Read each request's body in full, or close the connection: the connector asks the app
+to close the connection after a request with a body, but a server that ignores that can
+take an unread body for a request of its own, with forged identity headers.
 
 ## Keep it running
 
@@ -137,11 +138,12 @@ ovenlight publish --slug recipes --run 'PATH=/path/to/node/bin:$PATH npm start'
 A variable exported only in `~/.zshrc` or `~/.bashrc` is missing too, and nothing warns
 about it: keep settings the app needs in a file in its folder, outside the public one.
 
-On Windows, it runs the command with `cmd`, in the environment Windows keeps for the
-person's account, which it reads again when the app is published or restarted: a tool
-installed since, with winget for example, is found after `ovenlight restart <slug>`, and
-what only a PowerShell profile sets is missing. It passes `$PORT` and `$HOST` on as
-`%PORT%` and `%HOST%`, so the commands above work there with a few changes:
+On Windows, it runs the command with `cmd`, without administrator rights, in the
+environment Windows keeps for the person's account, which it reads again when the app is
+published or restarted: a tool installed since, with winget for example, is found after
+`ovenlight restart <slug>`, and what only a PowerShell profile sets is missing. It passes
+`$PORT` and `$HOST` on as `%PORT%` and `%HOST%`, so the commands above work there with a
+few changes:
 
 - A virtual environment's tools are in `.venv\Scripts`, written with backslashes, since
   cmd doesn't take `/` in a program's path.
@@ -169,7 +171,8 @@ pass instead.
 
 The app runs only while the computer is on and awake: a Mac logged in to its desktop, or
 a Linux computer while the person is logged in, unless linger is on (`install.sh` says
-when it isn't). On Windows, it runs from startup, even with nobody signed in.
+when it isn't). On Windows, it runs from startup, even with nobody signed in. On a work,
+school or domain account, it runs only while the person is signed in.
 
 ## Who is calling
 
@@ -190,7 +193,9 @@ pattern that fits (ask when unclear):
   through Ovenlight. Still guard the port (below). To keep some screens owner-only after
   sharing (settings, delete everything), check `Ovenlight-Role` is `owner` on the server.
 - **Shared family data** (a shopping list, a chore chart). Everyone sees the same data.
-  Store `Ovenlight-User` beside each change to show who added it.
+  Store `Ovenlight-User` beside each change to show who added it. Ovenlight keeps pages
+  alive across app switches, so refresh on `visibilitychange`, or stream changes with
+  server-sent events or WebSockets, which pass through the connector.
 - **Each person's own data** (a journal, a workout log). Key every row by
   `Ovenlight-User-Id`. Never take a user ID from the page, a cookie or a query string.
 
@@ -273,8 +278,9 @@ anything that matters on the server.
 
 ## Make it feel native
 
-Ovenlight shows each app in a full-screen web view (WebKit, iOS 18.1 or later, iPhone,
-portrait and landscape) with no browser bar.
+Ovenlight shows each app in a full-screen web view with no browser bar, in portrait and
+landscape: WebKit on an iPhone with iOS 18.1 or later, and Android System WebView
+(Chromium) 144 or later on Android 10 or later.
 
 **The head.**
 
@@ -286,56 +292,67 @@ portrait and landscape) with no browser bar.
 <link rel="manifest" href="/manifest.webmanifest">
 ```
 
-**Safe areas.** The page runs edge to edge, under the status bar and the home indicator,
-and Ovenlight adds no insets. Pad with `env(safe-area-inset-top)`, `-bottom`, `-left` and
-`-right`, which need `viewport-fit=cover`. Paint the top safe area with your header's
-background: the status bar sits on top of your page. Pad a fixed bottom tab bar with
-`env(safe-area-inset-bottom)`, and the page's bottom by the bar's height so it scrolls
-clear.
+**The top of the screen.** Ovenlight keeps the top of the screen, down to just below its
+handle, in your header's color, and your page starts below it. Set `theme-color` to your
+header's color; without one, Ovenlight uses the page's background. Nothing of the page
+sits under the status bar, and `env(safe-area-inset-top)` is 0.
+
+**Safe areas.** `viewport-fit=cover` matters only for the bottom and the sides. With it
+the page runs to the bottom and side edges, under the home indicator, and Ovenlight adds
+no insets there: pad with `env(safe-area-inset-bottom)`, `-left` and `-right`. Pad a fixed
+bottom tab bar with `env(safe-area-inset-bottom)`, and the page's bottom by the bar's
+height so it scrolls clear. A page without `viewport-fit=cover` stays inside the safe
+areas at the sides. Its bottom still runs under the home indicator, and on Android stops
+above three-button navigation, on the page's background. It gets no inset to pad by, so a
+page with a fixed bottom bar needs `viewport-fit=cover`.
 
 **Ovenlight's chrome.** The only thing Ovenlight draws over the app is a small pill at the
 top center, just below the status bar, with the way home and the app's menu (Reload and
-Send Feedback among them). It shows while the app opens, then tucks up under the status
-bar, leaving a small handle just below it. Scrolling up, pulling down at the top, or
-tapping the handle brings it back. While Ovenlight shows a copy of the app
-([below](#when-the-computer-is-away)), the pill also says when the copy was made, and the
-handle becomes a small tag that says so, in the same strip. So:
+Send Feedback among them). It tucks up under the status bar the moment your page appears,
+leaving a small handle above your page. Pulling down at the top of the page or tapping the
+handle brings it back, and scrolling down or tapping the page tucks it away again. It
+stays out while its one-time tip shows, and always while VoiceOver or TalkBack is on.
+While Ovenlight shows a copy of the app ([below](#when-the-computer-is-away)), the pill
+also says when the copy was made, and the handle becomes a small tag that says so. So:
 
-- Put no controls in the strip at the top center just below the status bar, where the
-  handle lives (120 by 20 points), and none needed the moment the app opens anywhere
-  under the pill, which sits there until it tucks away.
 - Let the page itself scroll, not a full-height inner container
   (`height: 100vh; overflow: auto`): Ovenlight watches the page's scrolling, so inside
-  such a container scrolling up and pulling down don't bring the menu back, and only the
-  handle does.
+  such a container pulling down doesn't bring the menu back, and only the handle does.
 - Don't build pull-to-refresh, and don't turn off the page's bounce
   (`overscroll-behavior: none` on the page): pulling down is how people reach the menu,
   and Reload is in it.
+- Put no controls in the top center of the page (120 by 28 points): taps there can go to
+  the handle.
 
-**Navigation.** Swiping from the left edge goes back, as in Safari. Give each screen a
-real history entry (links, `history.pushState`, or `#/route` hashes) so it goes back a
-screen, not out of the app, and keep your own horizontal swipes away from the edges.
+**Navigation.** Back goes back: a swipe from the left edge on iPhone, as in Safari, and
+the back gesture (from either edge) or button on Android. Give each screen a real history
+entry (links, `history.pushState`, or `#/route` hashes) so it goes back a screen, not out
+of the app, and keep your own horizontal swipes away from the edges. On Android, Back
+skips a screen the person never tapped on before the page moved on by itself (Chromium's
+rule), so add an entry as the person moves to a screen, not on load.
 
-**Status bar and color.** The status bar's text follows the phone's light or dark mode,
-not your page, so keep the top of the page light in light mode and dark in dark mode.
-Support both with `prefers-color-scheme` and give `html` a background color, which also
-fills what shows when the page is pulled down. Ovenlight remembers the `theme-color` of
-the first page the app loads (its background without one), for light and dark mode, and
-paints it behind the status bar while the app next opens, so set it to your header's
-color.
+**Status bar and color.** The status bar's text turns light or dark to read on your
+header's color. Support both modes with `prefers-color-scheme` (a `theme-color` for each,
+as in the head above) and give `html` a background color, which also fills what shows when
+the page is pulled down. Ovenlight remembers the `theme-color` of the last page the app
+showed (its background without one), for light and dark mode, and paints the top with it
+while the app next opens.
 
-**Type.** Use the system font at the reader's Dynamic Type size, and size the rest in
-`rem` so it scales:
+**Type.** Use the system font at the reader's text size, and size the rest in `rem` so it
+scales. On iPhone, `-apple-system-body` follows Dynamic Type. Android's WebView ignores it
+and uses the plain font before it, and scales the text by the phone's font size on its
+own:
 
 ```css
-html { font: -apple-system-body; }
+html { font: 17px/1.35 system-ui, sans-serif; font: -apple-system-body; }
 input, textarea, select { font-size: max(16px, 1rem); }  /* under 16px, iOS zooms in on focus */
 ```
 
 **Inputs.** Native controls (`<input type="date">`, `<select>`,
-`<input type="checkbox" switch>`) bring iOS pickers and switches, and
-`<input type="file" accept="image/*">` offers the camera. `alert`, `confirm` and `prompt`
-show as native alerts titled with the app's name.
+`<input type="checkbox" switch>`) bring the phone's own pickers and switches (Android's
+WebView shows a `switch` as a plain checkbox), and `<input type="file" accept="image/*">`
+offers the camera. `alert`, `confirm` and `prompt` show as native alerts titled with the
+app's name.
 
 **Icon and color.** A web manifest gives the app its icon and color in Ovenlight:
 `theme_color`, and in `icons` a 512 by 512 PNG. Use relative URLs: the connector reads
@@ -347,34 +364,48 @@ chooses Refresh Icon.
 
 **Downloads.** A link with `download` (to the app's own address, or a `blob:` or `data:`
 URL the page made) and a page load answered with `Content-Disposition: attachment` open
-the share sheet, where the person saves or sends the file.
+the share sheet, where the person saves or sends the file. On Android they open
+Ovenlight's own Save, Share and Open sheet (a PDF too), and Ovenlight fetches the file
+again as a GET with the page's cookies: serve downloads from GET links that answer the
+same twice, never from a form's POST. A `blob:` file may be up to 32 MB, a `data:` URL up
+to 2 MB.
 
 **Telling it runs in Ovenlight.** The user agent ends in `Ovenlight/<version>`. Use it
 only to adjust presentation: anyone can send that string.
+
+**Android's page script.** On Android, Ovenlight adds a small script to every frame,
+before the page's own. It hides service workers, WebRTC, and the speech and barcode APIs
+listed below, and wraps `getUserMedia`, `URL.createObjectURL` and clicks on
+`<a download>`, so it can stop streams and save files. Don't replace those yourself.
 
 ## What doesn't work
 
 - **Web Push and the Notification API.** Neither works in Ovenlight: an app notifies
   through the connector instead ([below](#notifications)).
 - **Popups and `window.opener`.** `window.open` and `target="_blank"` to the app's own
-  address load in the same view; any other site opens in a Safari sheet.
+  address load in the same view; any other site opens in a browser on top of Ovenlight.
 - **Service workers.** Ovenlight doesn't run them. While the computer is away, Ovenlight
-  shows its own read-only copy instead ([below](#when-the-computer-is-away)).
-- **WebRTC.** Its traffic doesn't go through Ovenlight's connection to the computer; don't
-  build calls or peer-to-peer features on it.
-- **Location.** Ovenlight doesn't ask iOS for location, so `navigator.geolocation`
+  on iPhone shows its own read-only copy instead ([below](#when-the-computer-is-away)).
+  On Android, assume the app is online.
+- **WebRTC.** It isn't available: Ovenlight removes it from pages, since its traffic would
+  go around Ovenlight's connection to the computer. Don't build calls or peer-to-peer
+  features.
+- **Location.** Ovenlight doesn't ask the phone for location, so `navigator.geolocation`
   always fails with a permission error.
+- **Speech recognition and barcode detection.** On Android, `SpeechRecognition` and
+  `BarcodeDetector` aren't available.
 
-The microphone and camera work. iOS asks once; the owner's own apps then get the
-microphone without a second prompt, while the camera and shared apps get WebKit's
-prompt. Nothing gets either while Ovenlight is locked.
+The microphone and camera work. The phone asks once whether Ovenlight may use them. The
+owner's own apps then get the microphone without a second prompt, while for the camera,
+and in shared apps, the person is asked first. Nothing gets either while Ovenlight is
+locked.
 
 ## When the computer is away
 
-While the computer is asleep or offline, Ovenlight shows each person a read-only copy of
-the app, made by the connector from what that person opened. The owner gets one, and
-guests do once the owner allows it. The copy opens at the app's own address, so the page
-finds its storage as the person left it
+While the computer is asleep or offline, Ovenlight on iPhone shows each person a
+read-only copy of the app, made by the connector from what that person opened. The owner
+gets one, and guests do once the owner allows it. The copy opens at the app's own
+address, so the page finds its storage as the person left it
 ([app-contract.md](app-contract.md#keep-warm-copies)). For an app to work well in a copy:
 
 - Decide what a page shows from the identity headers alone: the connector asks for a
@@ -463,13 +494,12 @@ Stop and ask for these in plain words, one at a time, with the exact link or pla
 tap. Don't work around them. Doctor marks the checks only the person can fix with
 `"actor": "person"`, and with a `url` when there's a page for it.
 
-- **Start the connector.** When `ovenlight status` says it isn't running, it also says
-  how: the person runs the install script again, from the folder the connector came in
-  (or `connector/` in the repository), and if it keeps stopping, the reason is at the end
-  of the log that status names. Don't run `ovenlight run` yourself: a connector started
-  from your session stops with it. When status or doctor says to restart it (an app's
-  node lost its login, or the connector is older than the installed binary), the person
-  runs the command shown, too.
+- **Start the connector.** When `ovenlight status` says it isn't running, it also gives
+  the command that starts it, which the person runs in a terminal (on Windows, an
+  administrator PowerShell). If it keeps stopping, the reason is at the end of the log
+  that status names. Don't run `ovenlight run` yourself: a connector started from your
+  session stops with it. When status or doctor says to restart it (an app's node lost its
+  login), the person runs the command shown, too.
 - **A Tailscale account**, with MagicDNS and HTTPS Certificates turned on (admin console,
   DNS page).
 - **Store an API token**: the person runs `ovenlight auth set` in their own terminal and
@@ -481,9 +511,9 @@ tap. Don't work around them. Doctor marks the checks only the person can fix wit
   new one.
 - **Allow a protected folder** when a Mac asks (see Keep it running); after Don't
   Allow, it's in System Settings > Privacy & Security > Files and Folders.
-- **Connect the iPhone.** Install Ovenlight from the App Store, choose Use My Own
-  Computers, then Connect, and sign in with the same Tailscale account. If the tailnet has
-  device approval on, approve the iPhone in the admin console (Machines).
+- **Connect the phone.** Install Ovenlight from the App Store or Google Play, choose Use My
+  Own Computers, then Connect, and sign in with the same Tailscale account. If the tailnet
+  has device approval on, approve the phone in the admin console (Machines).
 - **Change a shared app.** Once an app is shareable, only the person can change its
   port, command or folder, or unpublish it, in a terminal. Give them the command the
   error prints.

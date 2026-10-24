@@ -52,7 +52,7 @@ final class PilotLightStore: ObservableObject {
         let sharing = OwnerSharing.shared
         if let apps { await sharing.refreshIfStale(apps: apps) }
         let waiting = sharing.machines.filter { sent[$0.adminHost] != transaction }
-        guard !waiting.isEmpty, let session = NodeManager.shared.ownerSession(timeout: 30) else { return }
+        guard !waiting.isEmpty, let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
         defer { session.finishTasksAndInvalidate() }
         for machine in waiting {
             let client = AdminClient(host: machine.adminHost, session: session)
@@ -119,7 +119,7 @@ struct PilotLightView: View {
                 break // cancelled, or waiting for approval (Ask to Buy)
             }
         }
-        .alert("Couldn't Subscribe", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .alert("Couldn’t Subscribe", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(failure ?? "")
@@ -141,7 +141,7 @@ struct PilotLightPitch: View {
                 .font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 12) {
-                Label("Hear when your computer can't be reached.", systemImage: "bell.badge")
+                Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")
                 Label("Your apps can notify you and the people you share them with.", systemImage: "app.badge")
                 Label("Sealed on your computer, so nobody in between can read them.", systemImage: "lock")
                 Label("Keeps Ovenlight free and open source.", systemImage: "heart")

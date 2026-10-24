@@ -77,7 +77,7 @@ struct CopyResponder {
     func reply(to head: HTTPHead) -> HTTPReply {
         let host = Discovery.normalizedHost(head.headers["host"].map { $0.hasSuffix(":443") ? String($0.dropLast(4)) : $0 } ?? "")
         guard host == self.host else {
-            return text(421, code: "bad_request", "Use this app's address.")
+            return text(421, code: "bad_request", "Use this app’s address.")
         }
         // A navigation, as the browser says, not a script that asks for HTML, as Turbo and
         // Inertia do: a script must see its write fail.
@@ -88,7 +88,7 @@ struct CopyResponder {
                 : json(503, code: "read_only", "This is a copy of \(appName), so changes are off until \(computer) is back.")
         }
         if head.headers["upgrade"] != nil {
-            return json(503, code: "unavailable", "\(appName)'s computer can't be reached, and a copy can't keep a connection open.")
+            return json(503, code: "unavailable", "\(appName)’s computer can’t be reached, and a copy can’t keep a connection open.")
         }
         if head.target == "/__ovenlight/whoami" {
             var whoami = copy.whoami
@@ -104,7 +104,7 @@ struct CopyResponder {
         if head.target.hasPrefix("/__ovenlight/") {
             return json(404, code: "not_found", "404 page not found")
         }
-        return navigation ? notInCopyPage() : json(404, code: "not_in_copy", "This isn't in the copy of \(appName).")
+        return navigation ? notInCopyPage() : json(404, code: "not_in_copy", "This isn’t in the copy of \(appName).")
     }
 
     private func common(type: String, code: String? = nil) -> [(String, String)] {
@@ -124,7 +124,7 @@ struct CopyResponder {
 
     /// A short page in the copy's own words, for a navigation to a page it doesn't hold.
     private func notInCopyPage() -> HTTPReply {
-        let text = "This page of \(appName) isn't in the copy on this iPhone. It opens once \(computer) is back."
+        let text = "This page of \(appName) isn’t in the copy on this \(ConnectionCopy.device). It opens once \(computer) is back."
             .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
         let page = """

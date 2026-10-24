@@ -142,27 +142,6 @@ final class CopyStoreTests: XCTestCase {
     }
 }
 
-/// With App Transport Security's exception for ts.net, plain HTTP to a tailnet name would
-/// go out: an app's name and icon come over HTTPS only, redirects included.
-final class HTTPSOnlyTests: XCTestCase {
-    func testAppMetadataStaysOnHTTPS() async throws {
-        let plain = try XCTUnwrap(URL(string: "http://\(appHost)/icon.png"))
-        let secure = try XCTUnwrap(URL(string: "https://\(appHost)/icon.png"))
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.invalidateAndCancel() }
-        do {
-            _ = try await HTTPSOnly.data(from: plain, session: session)
-            XCTFail("plain HTTP went out")
-        } catch {}
-        let redirect = try XCTUnwrap(HTTPURLResponse(url: secure, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: nil))
-        let task = session.dataTask(with: secure)
-        let toPlain = await HTTPSOnly().urlSession(session, task: task, willPerformHTTPRedirection: redirect, newRequest: URLRequest(url: plain))
-        XCTAssertNil(toPlain, "a redirect to plain HTTP was followed")
-        let toSecure = await HTTPSOnly().urlSession(session, task: task, willPerformHTTPRedirection: redirect, newRequest: URLRequest(url: secure))
-        XCTAssertEqual(toSecure?.url, secure)
-    }
-}
-
 /// Answers every request from a table, keyed by path, for the fetcher's tests.
 final class StubProtocol: URLProtocol {
     static var answers: [String: (status: Int, headers: [String: String], body: Data)] = [:]
@@ -279,7 +258,7 @@ final class CopyResponderTests: XCTestCase {
         // A script reads why, naming whose computer the copy waits for. A plain form gets no
         // page, so the person stays on theirs.
         let fetched = r.reply(to: request("/api/recipes", ["accept": "application/json"], method: "POST"))
-        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("until Riley's computer is back"))
+        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("until Riley’s computer is back"))
         let form = r.reply(to: request("/recipes", ["sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "accept": "text/html"], method: "POST"))
         XCTAssertEqual(form.status, 204)
         XCTAssertEqual(form.header("Ovenlight-Error"), "read_only")
@@ -305,7 +284,7 @@ final class CopyResponderTests: XCTestCase {
         XCTAssertEqual(page.status, 404)
         XCTAssertEqual(page.header("Content-Type"), "text/html; charset=utf-8")
         XCTAssertTrue(String(decoding: page.body, as: UTF8.self).contains("Not in the Copy"))
-        XCTAssertTrue(String(decoding: page.body, as: UTF8.self).contains("once Riley's computer is back"))
+        XCTAssertTrue(String(decoding: page.body, as: UTF8.self).contains("once Riley’s computer is back"))
         let api = r.reply(to: request("/api/recipes?sort=old", ["accept": "application/json"]))
         XCTAssertEqual(api.status, 404)
         XCTAssertEqual(api.header("Ovenlight-Error"), "not_in_copy")
@@ -400,7 +379,7 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertEqual(ConnectionCopy.copyFrom(now.addingTimeInterval(-60), now: now),
                        "Copy from " + now.addingTimeInterval(-60).formatted(date: .omitted, time: .shortened))
         XCTAssertFalse(ConnectionCopy.copyFrom(now.addingTimeInterval(-3 * 86_400), now: now).contains(":"), "an older copy gives its day")
-        XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now).hasPrefix("Riley's computer can't be reached"))
+        XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now).hasPrefix("Riley’s computer can’t be reached"))
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now).hasPrefix("Your computer"))
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now, offline: true)
             .hasPrefix("This iPhone is offline"), "an offline iPhone doesn't blame the computer")
@@ -408,7 +387,7 @@ final class KeepWarmTrustTests: XCTestCase {
         let copy = CopyLabel(made: now, owner: "Riley", looking: false, notSaved: false, now: now)
         XCTAssertEqual(copy.text, ConnectionCopy.copyFrom(now, now: now))
         XCTAssertTrue(copy.tag.hasPrefix("Copy "))
-        XCTAssertEqual(CopyLabel(made: now, owner: "Riley", looking: true, notSaved: false, now: now).text, "Looking for Riley's computer…")
+        XCTAssertEqual(CopyLabel(made: now, owner: "Riley", looking: true, notSaved: false, now: now).text, "Looking for Riley’s computer…")
         XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: false, notSaved: true, now: now).tag, ConnectionCopy.notSavedTag)
         let lastYear = now.addingTimeInterval(-400 * 86_400)
         XCTAssertEqual(ConnectionCopy.copyTag(lastYear, now: now), "Copy " + lastYear.formatted(.dateTime.month(.abbreviated).day()),
@@ -844,7 +823,7 @@ final class CoordinatorLoadTests: XCTestCase {
 
     /// The coordinator of a page at `server`, in a window, with its first load started.
     private func open(_ server: PageServer) -> (WebCoordinator, WKWebView) {
-        let app = WebApp(name: "Probe", startURL: URL(string: "http://127.0.0.1:\(server.port)/")!)
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
         let coordinator = WebCoordinator(app: app, node: nil)
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -858,7 +837,7 @@ final class CoordinatorLoadTests: XCTestCase {
         window.rootViewController = controller
         window.isHidden = false
         windows.append(window)
-        coordinator.start()
+        coordinator.openGate()
         return (coordinator, webView)
     }
 

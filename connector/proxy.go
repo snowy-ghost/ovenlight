@@ -129,6 +129,9 @@ func fromThisSite(r *http.Request, name string) bool {
 // invite, serves ovenlight.json itself and proxies everything else to the app with
 // verified identity headers.
 func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if n.host != nil {
+		defer n.host.noteRequest()()
+	}
 	start := time.Now()
 	rec := &statusRecorder{ResponseWriter: w}
 	var c caller
@@ -213,6 +216,11 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(rec).Encode(n.siteManifest())
 		return
 	}
+	// The app's own pages in Ovenlight's web view send Fetch Metadata; Ovenlight's checks
+	// and icon fetches don't, and don't count as opening the app.
+	if c.Role == RoleGuest && n.host != nil && r.Header.Get("Sec-Fetch-Site") != "" {
+		n.host.sh.noteOpened(c.DeviceID, n.App().Slug, start)
+	}
 	n.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
 }
 
@@ -226,10 +234,16 @@ func (n *appNode) whoami(c caller) whoamiView {
 }
 
 // rewrite routes the request to the app on 127.0.0.1, keeps the tailnet Host (as
-// `tailscale serve` does) and replaces the identity and client-address headers.
+// `tailscale serve` does) and replaces the identity and client-address headers. A request
+// with a body (ContentLength is -1 when chunked) closes its connection to the app, so an
+// app that answers without reading the body can't take it for a request of its own,
+// with identity headers the caller wrote into it.
 func (n *appNode) rewrite(pr *httputil.ProxyRequest) {
 	pr.SetURL(n.upstream())
 	pr.Out.Host = pr.In.Host
+	if pr.In.ContentLength != 0 {
+		pr.Out.Close = true
+	}
 	c, _ := pr.In.Context().Value(callerKey{}).(caller)
 	applyIdentity(pr.Out.Header, c)
 	pr.SetXForwarded() // after applyIdentity, which drops every client-sent copy

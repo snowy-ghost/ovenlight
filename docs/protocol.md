@@ -1,6 +1,6 @@
 # Protocol
 
-How the Ovenlight iPhone app and the connector talk. Everything runs over the tailnet,
+How Ovenlight and the connector talk. Everything runs over the tailnet,
 through the phone's embedded node, to an app's node:
 
 - **Port 443**: the app, plus a few paths the connector answers itself.
@@ -41,6 +41,16 @@ directions. So:
   Guests never get that header, so a guest-facing change needs another signal, such as
   a new field.
 
+Connector releases keep working with each other's files the same way. After an update, a
+coding agent's `ovenlight mcp` runs the old binary until the agent restarts it, and a
+rollback runs the old binary on files the new one wrote. So the control socket and every
+file in the config and state folders follow these rules too: add fields and commands, and
+never rename, move or reinterpret one. An older binary drops the fields it doesn't know
+when it rewrites a file, so data whose loss matters goes in a file of its own, as
+`commands.json` sits beside `config.json` and `updates-off` beside `update.json`.
+`ovenlight version` prints exactly the bare version, since every installed updater checks
+a new binary with it.
+
 ## Errors
 
 Every error the connector makes carries a code in the `Ovenlight-Error` header. JSON
@@ -56,7 +66,7 @@ text with the header only.
 | Code | Meaning |
 | --- | --- |
 | `not_invited` | a guest device with no claim on this app, or a claim with an unknown, expired, canceled or removed invite |
-| `used_elsewhere` | the invite was already used by another device |
+| `used_elsewhere` | the invite was already used by another device (a review invite, by 10) |
 | `other_person` | the device belongs to another guest |
 | `owner_only` | the admin API refused someone other than the owner; on port 443, a caller who is neither the owner nor a guest of this app |
 | `unknown_caller` | the node doesn't know the calling device yet; worth another try |
@@ -91,18 +101,36 @@ in: [app-contract.md](app-contract.md#discovery-name-icon-and-color).
 ### `POST /__ovenlight/claim`
 
 A guest device binds itself to an invite. Body: `{"key": "<the invite's auth key>"}`.
-The connector matches the key's SHA-256 against its open invites, and the calling device
-must already carry the app's guest tag: either it joined with that key, or the owner
-added the tag to a device the person already has. Claiming again from the same device is
-harmless.
+The connector matches the key's SHA-256 against its open invites. The claim may arrive at
+any of the connector's shareable app nodes:
+
+- At the invite's own app, the calling device must already carry the app's guest tag:
+  either it joined with that key, or the owner added the tag to a device the person
+  already has.
+- At another app, the device must already be a guest there, with a claim on that app.
+  The invite is checked and claimed as at its own app. The connector then adds the
+  invite's app's guest tag to the device, and the app's node appears among its peers
+  once that reaches the network.
+
+A device belongs to one person, so it may claim only that person's invites. One
+exception settles who an invite is for when it's accepted, at whichever app: an invite
+for someone who has never had a device (not even one since removed) becomes the
+device's person's, and the device gets the app under that person's name. Only that
+invite moves. The person invited keeps their other invites, each of which settles the
+same way when claimed, and drops out of the owner's lists once they have no invites
+left. Such an invite gives a device that already has its app nothing: the answer is 200
+with the device's own claim, and the invite stays open. A review invite never settles.
+
+Claiming again from the same device is harmless. A review invite admits up to 10
+devices, and every other invite one.
 
 | Status | Code | Error text | Meaning |
 | --- | --- | --- | --- |
-| 200 | | | claimed: `{"name", "userId", "app", "appName", "owner"}` |
+| 200 | | | claimed: `{"name", "userId", "app", "appName", "owner"}`, naming the invite's app |
 | 400 | `bad_request` | | no key in the body |
-| 403 | `not_invited` | not invited | unknown, expired, canceled or removed |
+| 403 | `not_invited` | not invited | unknown, expired, canceled or removed, or claimed through an app the device doesn't hold |
 | 403 | `used_elsewhere` | this invite was already used by another device | |
-| 403 | `other_person` | not invited: this device already belongs to another guest | a device belongs to one person, so it may claim only that person's invites |
+| 403 | `other_person` | not invited: this device already belongs to another guest | the invite is for someone else |
 | 405 | `bad_request` | POST only | not a POST |
 | 500 | `internal` | the connector couldn't record the claim; try again in a moment | always this text, whatever failed |
 
@@ -225,9 +253,9 @@ CORS preflight the API never grants.
 | --- | --- |
 | `GET /v1/apps` | this connector's apps: `slug`, `name`, `url`, `state`, `online`, `shareable`, `guests`, `keepWarm` (`owner`, `everyone` or `off`) |
 | `POST /v1/invites` | `{"to": "Sam", "app": "<slug>"}` for someone new; for someone already shared with, `{"person": "<ID>", "app": "<slug>"}`, or `{"to": "Sam", "existing": true, "app": "<slug>"}` by name |
-| `DELETE /v1/invites/{id}` | cancel an unused invite |
-| `GET /v1/guests` | `guests` (removed ones too, with `removedAt`), `invites`, `unclaimed`, `lastSync`, `syncError`; `ovenlight guests --json` prints the same |
-| `DELETE /v1/guests/{ref}` | a device ID or invite ID removes that one device; a person ID or name removes every device and open invite of that person. `?app=<slug>` limits it to one app; `?by=person` reads `ref` only as a person ID |
+| `DELETE /v1/invites/{id}` | cancel an open invite: an unused one, or a review invite with places left (devices that claimed it keep the app) |
+| `GET /v1/guests` | `guests` (removed ones too, with `removedAt`; `lastOpened`, the day the device last opened the app, as `2026-10-13` on the computer's calendar, from `openedSince` on), `invites`, `unclaimed`, `openedSince`, `taggedDevices` (`apps`, `guests` and every tagged device in the tailnet, `tailnet`, as of `lastSync`), `lastSync`, `syncError`; `ovenlight guests --json` prints the same |
+| `DELETE /v1/guests/{ref}` | a device ID removes that one device; an invite ID removes the devices that claimed it (several, for a review invite) and cancels the invite if it is still open; a person ID or name removes every device and open invite of that person. `?app=<slug>` limits it to one app; `?by=person` reads `ref` only as a person ID |
 | `GET /v1/feedback` | the inbox, newest first; `?app=<slug>`, `?limit=<n>`. `ovenlight feedback --json`, the MCP server's `feedback_list` and `status --json` (`sharing.latestFeedback`) use the same view |
 | `GET /v1/feedback/{id}/screenshot` | the PNG |
 | `GET /v1/pilot-light` | `active`, `product`, `expires`, `alerts` (this computer's sleep alert) and `devices` (devices that take any app's notifications), read from the stored purchase without checking its signature: the relay checks it |
@@ -235,17 +263,19 @@ CORS preflight the API never grants.
 | `PUT /v1/pilot-light/alerts` | `{"on": false}` turns this computer's sleep alert off, and `true` on |
 | `DELETE /v1/pilot-light` | forgets the purchase |
 
-Open invites are the `invites` of `GET /v1/guests`. Any other route or method gets a
-JSON 404 `not_found`.
+Open invites are the `invites` of `GET /v1/guests`. A review invite stays among them,
+`state` `sent`, while it has places left, even once devices have claimed it. Any other
+route or method gets a JSON 404 `not_found`.
 
 `POST /v1/invites` answers `{"invite": {...}, "link", "appLink", "appName", "owner",
-"devices", "tagErrors", "message"}`: `link` is the universal link and `appLink`
-the same invite as `ovenlight://join?...`. `message` is the text to send, with the link
-in it, as `ovenlight share` prints it. All three carry the key and are shown once.
+"devices", "tagErrors", "message"}`: `link` is the universal link (an App Link on
+Android) and `appLink` the same invite as `ovenlight://join?...`. `message` is the text
+to send, with the link in it, as `ovenlight share` prints it. All three carry the key
+and are shown once.
 `message` is the only invite wording the phone sends: it composes none of its own, and
 without `message` it sends just the link.
 `devices` names the person's devices that can now reach the app, and `tagErrors` those
-that couldn't be tagged yet. Invites for App Review can only be made in a terminal.
+that couldn't be tagged yet. Review invites can only be made in a terminal.
 
 ## The version header
 
@@ -267,7 +297,14 @@ ovenlight://join?v=1&control=&key=&owner=&app=&invite=&host=&name=&to=
 The first is the one to send. Its fields ride in the fragment, which browsers never send
 to a server, so the key never reaches the website. It opens Ovenlight when it's
 installed; otherwise the page offers Open in Ovenlight (the second form) and a way to
-get the app.
+get the app. `ovenlight share` prints only the first, since any app on the phone may
+claim the `ovenlight://` scheme. `POST /v1/invites` answers both.
+On Android, Open in Ovenlight hands the fields over as
+`intent://join#<fields>#Intent;scheme=ovenlight;package=com.snowyghost.ovenlight;end`,
+which reaches Ovenlight as `ovenlight://join#<fields>`. Naming the package keeps any other
+app from taking the invite, and the fragment keeps the key out of the system log, which on
+Android 10 to 12 records a custom-scheme link's query. Ovenlight on Android takes the
+fields from either part.
 The fields are form-encoded (`+` is a space) and may come in any order: the connector
 sorts them by name.
 
@@ -275,7 +312,7 @@ sorts them by name.
 | --- | --- | --- |
 | `v` | yes | `1` |
 | `control` | yes | the owner's control server; must be `https` (debug builds also take `http` on loopback) |
-| `key` | yes | a single-use auth key tagged `tag:ovenlight-guest-<slug>`; ASCII, no whitespace, up to 256 characters |
+| `key` | yes | an auth key tagged `tag:ovenlight-guest-<slug>`, single use (reusable for a review invite); ASCII, no whitespace, up to 256 characters |
 | `app` | yes | the app's slug; letters, digits, `-` and `_`, up to 64 characters |
 | `invite` | yes | the invite's ID on the connector; letters, digits and `-`, up to 64 characters |
 | `host` | yes | the app node's MagicDNS name, a plain DNS name |
@@ -286,8 +323,8 @@ sorts them by name.
 The phone trims labels (`owner`, `name`, `to`), drops control characters, and keeps at
 most 64 characters.
 
-The key is a credential until it is used. It expires after 24 hours (90 days for an App
-Review invite).
+The key is a credential until it is used up: by one device, or by 10 for a review
+invite. It expires after 7 days (90 days for a review invite).
 
 ## Joining, on the phone
 
@@ -306,8 +343,15 @@ Review invite).
    for up to 25 seconds; the invite is then kept for Try Again.
 
 A second invite from the same owner (same control server and network) reuses the node
-and only claims. Accepted invites are saved until claimed, so a relaunch finishes an
-interrupted join.
+and only claims. The node may not reach the invite's app yet: the invite's host is
+absent when the node is connected and has a network map that doesn't list the host at
+all (a host listed as offline is present). Ovenlight then claims through the hosts of
+that owner's other apps on the phone instead, online ones first, one at a time until
+one gives an answer other than a failure to connect, and reads that answer as above.
+After a 200 it waits up to about 30 seconds for the invite's host to appear, as the
+connector tags the device, then adds the app as any claim does. With no other host
+reachable, it claims at the invite's host as before. Accepted invites are saved until
+claimed, so a relaunch finishes an interrupted join.
 
 ## Keep Warm, on the phone
 
@@ -375,9 +419,10 @@ when its host is a `ts.net` name:
 Ovenlight takes a shared app away when:
 
 - the guest node loses its login (the owner deleted the device);
-- `whoami` answers 403 `not_invited` (checked when the app opens, every minute while
-  connected, and on a 403 page). Any other answer from `whoami`, even an error page that
-  says "not invited" without the code, counts as reaching the app;
+- `whoami` answers 403 `not_invited` (checked when the app opens, each time Ovenlight
+  comes to the front, when the owner's app nodes come or go, a minute after a check an app
+  didn't answer, and on a 403 page). Any other answer from `whoami`, even an error page
+  that says "not invited" without the code, counts as reaching the app;
 - the app's node has been missing from the guest node's peers for about 3 minutes while
   others are listed. When the owner stops sharing one app with a guest who keeps
   another, the device loses that app's tag and can no longer reach the node to hear

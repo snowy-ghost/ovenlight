@@ -3,8 +3,8 @@
 # (com.snowyghost.ovenlight.connector) on macOS, a systemd user service (ovenlight) on
 # Linux. From a release, it installs the `ovenlight` binary next to this script; in the
 # source tree, it builds one.
-# Safe to run again: it rebuilds, reinstalls and restarts. Node state and the app list
-# are kept.
+# Safe to run again: it rebuilds, reinstalls and restarts. Node state, the app list and
+# the updater's state are kept.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -77,6 +77,9 @@ else
   echo "building $bin"
   (cd "$here" && go build -trimpath -o "$bin.new" .)
 fi
+# An update's trial and the binary it would roll back to go first, so the connector this
+# installs is never rolled back to it. update.json stays.
+rm -f "$support/update-trial.json" "$bin.prev"
 mv "$bin.new" "$bin"
 
 tmp="$(mktemp)"
@@ -88,7 +91,7 @@ if [ "$os" = Linux ]; then
   systemctl --user enable --quiet "$label"
   # Starts a stopped service, and puts a running one on the new binary.
   systemctl --user restart "$label"
-  echo "installed the $label user service (log: $log; what bypasses it, such as a panic: journalctl --user -u $label)"
+  echo "installed the $label user service (log: $log; what bypasses it, such as a panic: journalctl --user -eu $label)"
   # Linger starts your user's services at boot and keeps them running with nobody logged in.
   user="$(id -un)"
   if [ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null)" != yes ] && ! loginctl enable-linger "$user" 2>/dev/null; then
@@ -111,10 +114,12 @@ else
   else
     mv "$tmp" "$plist"
     launchctl bootout "$domain/$label" 2>/dev/null || true
-    # bootstrap can fail for a moment right after bootout while launchd tears down.
+    # bootstrap can fail for a moment right after bootout while launchd tears down, so only
+    # the last try's error shows: launchctl's own says to try again as root.
     for attempt in 1 2 3 4 5; do
-      launchctl bootstrap "$domain" "$plist" && break
+      err="$(launchctl bootstrap "$domain" "$plist" 2>&1)" && break
       if [ "$attempt" = 5 ]; then
+        echo "$err" >&2
         cat >&2 <<'EOF'
 launchctl bootstrap failed. The connector is a launchd agent of your login session, so it
 runs only while you're logged in to this Mac's desktop: log in there (not only over SSH)
@@ -131,25 +136,27 @@ fi
 
 # Put `ovenlight` on PATH with a link in ~/.local/bin, never over a file this didn't make.
 cmd="$(printf %q "$bin")"
-case ":$PATH:" in
-*":$HOME/.local/bin:"*)
-  if { [ ! -e "$link" ] && [ ! -L "$link" ]; } || [ "$(readlink "$link")" = "$bin" ]; then
-    mkdir -p "$(dirname "$link")"
-    ln -sfn "$bin" "$link"
-    cmd=ovenlight
+if { [ ! -e "$link" ] && [ ! -L "$link" ]; } || [ "$(readlink "$link")" = "$bin" ]; then
+  if mkdir -p "$(dirname "$link")" && ln -sfn "$bin" "$link"; then
     echo "linked $link"
   else
-    echo "left $link alone (it isn't this install's link); run this one as $cmd"
+    echo "couldn't link $link; run ovenlight as $cmd"
   fi
-  ;;
-*)
-  # Printed for the reader to copy, so ~ and $HOME stay literal.
-  # shellcheck disable=SC2088
-  echo "~/.local/bin isn't on your PATH, so neither is ovenlight: run it as $cmd, or add this line to your shell profile ($profile) and run install.sh again:"
-  # shellcheck disable=SC2016
-  echo '  export PATH="$HOME/.local/bin:$PATH"'
-  ;;
-esac
+  case ":$PATH:" in
+  *":$HOME/.local/bin:"*) [ -L "$link" ] && cmd=ovenlight ;;
+  *)
+    # Printed for the reader to copy, so ~ and $HOME stay literal.
+    # shellcheck disable=SC2088
+    echo "~/.local/bin isn't on your PATH yet. Add this line to your shell profile ($profile), then open a new terminal window to run ovenlight (until then, it's ~/.local/bin/ovenlight):"
+    # shellcheck disable=SC2016
+    echo '  export PATH="$HOME/.local/bin:$PATH"'
+    ;;
+  esac
+else
+  echo "left $link alone (it isn't this install's link); run this one as $cmd"
+fi
 echo "next:"
+echo "  turn on MagicDNS and HTTPS certificates for your tailnet, if they aren't on: https://console.tailscale.com/admin/dns"
+echo "  $cmd new \"My App\" --dir ~/src"
 echo "  $cmd publish --port <n> --name \"<App Name>\""
 echo "  $cmd status"

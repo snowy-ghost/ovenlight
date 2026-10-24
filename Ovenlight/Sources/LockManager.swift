@@ -4,7 +4,9 @@ import SwiftUI
 /// Gates the whole app behind Face ID (falling back to the device passcode).
 @MainActor
 final class LockManager: ObservableObject {
-    @Published private(set) var isLocked: Bool
+    @Published private(set) var isLocked: Bool {
+        didSet { if !isLocked { defaults.removeObject(forKey: Self.lockedByHandKey) } }
+    }
     @Published private(set) var isAuthenticating = false
     @Published var lastError: String?
     /// This iPhone has no passcode, so there is nothing to unlock with and Ovenlight stays
@@ -13,14 +15,24 @@ final class LockManager: ObservableObject {
 
     static let lockAfterKey = "lockAfterSeconds"
     static let defaultLockAfter = 60
+    /// Off: no time in the background is that long, and a launch doesn't lock either.
+    static let off = Int.max
 
     /// Seconds in the background before Ovenlight locks again. 0 locks every time.
     @AppStorage(LockManager.lockAfterKey) var lockAfterSeconds = LockManager.defaultLockAfter
 
     /// On a clock that keeps counting while the iPhone sleeps and ignores changes to the
-    /// time of day, so setting the clock back can't skip the lock.
+    /// time of day, so setting the clock back can't skip the lock. It starts over when the
+    /// iPhone restarts, so it's saved with the boot it was read in, and outlives Ovenlight
+    /// being quit in the background.
     private var backgroundedAt: ContinuousClock.Instant?
     private let now: () -> ContinuousClock.Instant
+    private let boot: () -> String?
+    private let defaults: UserDefaults
+    static let backgroundedKey = "backgroundedAt"
+    /// Locked from the home screen or the app menu, Ovenlight stays locked until an unlock,
+    /// whatever the delay, even after iOS quits it in the background or the iPhone restarts.
+    static let lockedByHandKey = "lockedByHand"
     /// Face ID starts by itself at launch and on each return from the background, never
     /// again after the person cancels it; the Face ID sheet itself makes Ovenlight briefly
     /// inactive, and coming back from that is no reason to ask again.
@@ -29,14 +41,55 @@ final class LockManager: ObservableObject {
     /// Whether there is anything to protect yet. A new install stays unlocked until there is.
     private let hasSavedData: () -> Bool
 
-    init(hasSavedData: @escaping () -> Bool = { true }, now: @escaping () -> ContinuousClock.Instant = { .now }) {
+    /// A launch locks unless the lock is off, or Ovenlight was quit in the background within
+    /// the lock delay, since this iPhone last started. A lock by hand holds either way.
+    init(hasSavedData: @escaping () -> Bool = { true }, now: @escaping () -> ContinuousClock.Instant = { .now },
+         boot: @escaping () -> String? = LockManager.bootSession, defaults: UserDefaults = .standard) {
         self.hasSavedData = hasSavedData
         self.now = now
+        self.boot = boot
+        self.defaults = defaults
         isLocked = hasSavedData()
+        if let saved = defaults.data(forKey: Self.backgroundedKey),
+           let backgrounded = try? JSONDecoder().decode(Backgrounded.self, from: saved), let boot = boot(), backgrounded.boot == boot {
+            backgroundedAt = backgrounded.at
+        }
+        if isLocked, !defaults.bool(forKey: Self.lockedByHandKey), lockAfterSeconds == Self.off || backgroundedAt != nil && !lockIsDue {
+            isLocked = false
+        }
+        if !isLocked { defaults.removeObject(forKey: Self.lockedByHandKey) }
     }
 
+    private struct Backgrounded: Codable {
+        var boot: String
+        var at: ContinuousClock.Instant
+    }
+
+    /// This boot of the iPhone: the UUID the kernel makes at each start, or, where the sandbox
+    /// doesn't allow reading it, the boot time (which a clock change can move, locking sooner).
+    /// Nil if neither can be read, and then a launch locks.
+    nonisolated static func bootSession() -> String? {
+        var size = 0
+        if sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1 {
+            var buffer = [CChar](repeating: 0, count: size)
+            if sysctlbyname("kern.bootsessionuuid", &buffer, &size, nil, 0) == 0 { return String(cString: buffer) }
+        }
+        var time = timeval()
+        size = MemoryLayout<timeval>.size
+        guard sysctlbyname("kern.boottime", &time, &size, nil, 0) == 0, time.tv_sec > 0 else { return nil }
+        return "boottime-\(time.tv_sec).\(time.tv_usec)"
+    }
+
+    /// The first time since Ovenlight was last in front counts, so a launch in the background
+    /// doesn't start the delay over.
     func didEnterBackground() {
-        if !isLocked { backgroundedAt = now() }
+        if !isLocked, backgroundedAt == nil {
+            let at = now()
+            backgroundedAt = at
+            if let boot = boot() {
+                defaults.set(try? JSONEncoder().encode(Backgrounded(boot: boot, at: at)), forKey: Self.backgroundedKey)
+            }
+        }
         promptsWhenActive = true
     }
 
@@ -54,10 +107,21 @@ final class LockManager: ObservableObject {
     func willBecomeActive() {
         if lockIsDue { isLocked = true }
         backgroundedAt = nil
+        defaults.removeObject(forKey: Self.backgroundedKey)
     }
 
     func lock() {
         isLocked = true
+        defaults.set(true, forKey: Self.lockedByHandKey)
+    }
+
+    /// Turning the lock off asks first, so someone handed the unlocked iPhone can't. An
+    /// iPhone with no passcode has nothing to ask for, and the confirmation passes.
+    func setLockAfter(_ seconds: Int, confirm: (String) async -> Bool = OwnerAuth.confirm) async {
+        if seconds == Self.off, lockAfterSeconds != Self.off {
+            guard await confirm("Turn off Ovenlight’s lock") else { return }
+        }
+        lockAfterSeconds = seconds
     }
 
     func didBecomeActive() async {
@@ -66,15 +130,14 @@ final class LockManager: ObservableObject {
         await unlock()
     }
 
-    func unlock() async {
+    func unlock(with context: LAContext = LAContext()) async {
         guard isLocked, !isAuthenticating else { return }
         isAuthenticating = true
         defer { isAuthenticating = false }
-        let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
             if let error, Self.isPasscodeNotSet(error) { return openWithoutPasscode() }
-            lastError = error?.localizedDescription ?? "Ovenlight can't ask for your passcode right now."
+            lastError = error?.localizedDescription ?? "Ovenlight can’t ask for your passcode right now."
             return
         }
         do {

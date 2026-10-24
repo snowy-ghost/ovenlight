@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/hostinfo"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 
@@ -57,6 +59,7 @@ type appNode struct {
 	untaggedKey bool
 
 	srv     *tsnet.Server
+	logs    *restartingFile // backend.log, which close() closes so the node's directory can go
 	lc      *local.Client
 	whoIs   func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error) // lc.WhoIs; tests stub it
 	proxy   *httputil.ReverseProxy
@@ -79,6 +82,8 @@ type appNode struct {
 	serving   bool
 	adminUp   bool
 	lastErr   string
+	cert      string // the HTTPS certificate: "" until the node serves, then certFetching, certReady or certFailed
+	certErr   string // why the last try to get it failed
 	meta      *SiteManifest
 	metaAt    time.Time
 	metaErr   error
@@ -99,13 +104,47 @@ type appNode struct {
 // nodeDir is where an app's node keeps its tailnet state.
 func nodeDir(stateDir, slug string) string { return filepath.Join(stateDir, "nodes", slug) }
 
+// clearNodeState deletes a node's state but keeps its certs folder, where tsnet keeps the
+// certificate for the app's name and the ACME account key that renews it. The node that
+// logs in next under the same name serves that certificate rather than asking for one:
+// Let's Encrypt issues only 5 a week for one name.
+func clearNodeState(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, "certs")); errors.Is(err, fs.ErrNotExist) {
+		return os.RemoveAll(dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() != "certs" {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // nodeLoggedIn reports whether the app's node has logged in: its state holds a login
 // profile, which tsnet saves once the node has one, not before.
-func nodeLoggedIn(stateDir, slug string) bool {
+func nodeLoggedIn(stateDir, slug string) bool { return len(nodeIDs(stateDir, slug)) > 0 }
+
+// nodeIDs lists the stable IDs of the devices the app's node has logged in as, from the
+// login profiles in its state. They tell this computer's node from another connector's
+// node for an app of the same slug, which carries the same tag.
+func nodeIDs(stateDir, slug string) []string {
 	data, err := jsonfile.ReadFile(filepath.Join(nodeDir(stateDir, slug), "tailscaled.state"))
 	var state map[string][]byte
-	var profiles map[string]json.RawMessage
-	return err == nil && json.Unmarshal(data, &state) == nil && json.Unmarshal(state["_profiles"], &profiles) == nil && len(profiles) > 0
+	var profiles map[string]struct{ NodeID string }
+	if err != nil || json.Unmarshal(data, &state) != nil || json.Unmarshal(state["_profiles"], &profiles) != nil {
+		return nil
+	}
+	var ids []string
+	for _, p := range profiles {
+		ids = append(ids, p.NodeID)
+	}
+	return ids
 }
 
 func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode {
@@ -190,13 +229,18 @@ func (n *appNode) start() error {
 	if n.App().Shareable && n.authKey == "" && !n.hasState() {
 		tags = []string{policy.AppTag(n.App().Slug)}
 	}
+	var logf func(string, ...any)
+	n.logs, logf = backendLogger(filepath.Join(n.dir, "backend.log"))
+	// Names the app in the device information the node sends Tailscale, as tsnet apps
+	// such as golinks do.
+	hostinfo.SetApp("ovenlight")
 	n.srv = &tsnet.Server{
 		Dir:           n.dir,
 		Hostname:      n.App().Slug,
 		ControlURL:    n.dev.ControlURL,
 		AuthKey:       authKey,
 		AdvertiseTags: tags,
-		Logf:          backendLogger(filepath.Join(n.dir, "backend.log")),
+		Logf:          logf,
 		UserLogf: func(format string, args ...any) {
 			// tsnet's own login hint talks about TS_AUTHKEY; watch() prints a clearer one.
 			if msg := fmt.Sprintf(format, args...); !strings.Contains(msg, "go to: ") {
@@ -205,11 +249,12 @@ func (n *appNode) start() error {
 		},
 	}
 	if err := n.srv.Start(); err != nil {
+		n.logs.Close()
 		return err
 	}
 	lc, err := n.srv.LocalClient()
 	if err != nil {
-		n.srv.Close()
+		n.close()
 		return err
 	}
 	n.lc, n.whoIs = lc, lc.WhoIs
@@ -230,6 +275,9 @@ func (n *appNode) close() {
 		n.srv.Close()
 	}
 	n.copies.Flush()
+	if n.logs != nil {
+		n.logs.Close() // Windows can't delete the directory while it's open
+	}
 }
 
 // watch polls the node's status: quickly while it starts or waits for login, slowly
@@ -456,6 +504,9 @@ func (n *appNode) serve(port int, handler http.Handler, report func(up bool, err
 		ln, err := n.listen(port)
 		if err == nil {
 			n.refreshStatus() // the owner must be known before the first request
+			if port == 443 {
+				n.warmCertificate() // before it reports serving, so status never shows one without the other
+			}
 			report(true, "")
 			if port == 443 {
 				n.logf("serving https://%s/ -> %s", n.DNSName(), n.upstream())
@@ -660,6 +711,8 @@ type NodeStatus struct {
 	KeyExpiry *time.Time `json:"keyExpiry,omitempty"` // nil when the node's key doesn't expire
 	NoStore   []string   `json:"noStore,omitempty"`   // paths the app answered with no-store, which copies leave out
 	Error     string     `json:"error,omitempty"`
+	Cert      string     `json:"certificate,omitempty"`      // fetching, ready or failed, once the node serves HTTPS
+	CertErr   string     `json:"certificateError,omitempty"` // why the last try to get it failed
 }
 
 func (n *appNode) status() NodeStatus {
@@ -670,9 +723,11 @@ func (n *appNode) status() NodeStatus {
 		owner = n.owner
 	}
 	s := NodeStatus{appInfo: n.app.view(), Backend: n.backend, DNSName: n.dnsName, Owner: owner, NodeUser: n.owner, OwnerName: n.ownerName,
-		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: n.lastErr, NoStore: slices.Clone(n.noStore)}
+		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: n.lastErr, Cert: n.cert, CertErr: n.certErr,
+		NoStore: slices.Clone(n.noStore)}
 	switch {
-	case n.serving:
+	// tsnet keeps serving when the node loses its login, though nobody can reach it then.
+	case n.serving && n.backend != "NeedsLogin" && n.backend != "NeedsMachineAuth":
 		s.State = "serving"
 	case n.backend == "NeedsLogin":
 		s.State = "needs-login"
@@ -689,13 +744,84 @@ func (n *appNode) status() NodeStatus {
 	default:
 		s.State = "starting"
 	}
-	if n.dnsName != "" && (n.serving || n.backend == "Running") {
+	if n.dnsName != "" && (s.State == "serving" || n.backend == "Running") {
 		s.URL = "https://" + n.dnsName + "/"
 	}
 	if n.dnsName != "" && n.adminUp {
 		s.AdminURL = fmt.Sprintf("https://%s:%d/", n.dnsName, adminPort)
 	}
 	return s
+}
+
+// Certificate states, as status reports them once the node serves HTTPS.
+const (
+	certFetching = "fetching"
+	certReady    = "ready"
+	certFailed   = "failed"
+)
+
+// certRefresh is how often a node asks for its certificate again once it has one. tsnet
+// answers from its cache, and starts a renewal in the background once one is due, so
+// it happens before anyone opens the app rather than during their visit.
+const certRefresh = 12 * time.Hour
+
+// certTimeout bounds one try. The first certificate can take over half a minute.
+const certTimeout = 5 * time.Minute
+
+// warmCertificate starts keepCertificate, once, as the node starts serving HTTPS.
+func (n *appNode) warmCertificate() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.cert == "" {
+		n.cert = certFetching
+		go n.keepCertificate()
+	}
+}
+
+// keepCertificate gets the node's certificate now, which tsnet would otherwise do only
+// at the first visit, keeping that visit waiting for it, and again every certRefresh. A
+// failure is tried again after a minute, then less often, up to hourly, so a fix in the
+// admin console shows without a restart.
+func (n *appNode) keepCertificate() {
+	retry := time.Minute
+	for {
+		ctx, cancel := context.WithTimeout(n.ctx, certTimeout)
+		err := n.checkCertificate(ctx)
+		cancel()
+		if n.ctx.Err() != nil {
+			return
+		}
+		n.noteCertificate(err)
+		wait := certRefresh
+		if err != nil {
+			wait, retry = retry, min(retry*2, time.Hour)
+		} else {
+			retry = time.Minute
+		}
+		select {
+		case <-n.ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// noteCertificate records how the last try to get the certificate went, for status,
+// once the node serves HTTPS.
+func (n *appNode) noteCertificate(err error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.cert == "" {
+		return
+	}
+	switch {
+	case err == nil && n.cert != certReady:
+		n.logf("HTTPS certificate ready")
+		n.cert, n.certErr = certReady, ""
+	case err != nil && n.certErr != err.Error():
+		n.logf("can't get its HTTPS certificate: %v", err)
+		n.cert, n.certErr = certFailed, err.Error()
+	}
 }
 
 // checkCertificate asks the tailnet for this node's certificate, which is what HTTPS
@@ -717,24 +843,26 @@ func (n *appNode) checkCertificate(ctx context.Context) error {
 }
 
 // backendLogger writes tsnet's verbose backend log to a file in the node's directory,
-// moving it to backend.log.1 whenever it grows past 10 MB.
-func backendLogger(path string) func(string, ...any) {
+// moving it to backend.log.1 whenever it grows past 10 MB. Lines after the file is
+// closed, or when it can't be opened, are dropped.
+func backendLogger(path string) (*restartingFile, func(string, ...any)) {
 	f := &restartingFile{path: path, max: 10 << 20}
 	if err := f.open(0); err != nil {
-		return func(string, ...any) {}
+		f.closed = true
 	}
-	return log.New(f, "", log.LstdFlags|log.Lmicroseconds).Printf
+	return f, log.New(f, "", log.LstdFlags|log.Lmicroseconds).Printf
 }
 
 // restartingFile is a log file that starts over once it would grow past max bytes,
 // keeping the full one as path.1 (replacing an older one there). Several loggers may
-// share one.
+// share one. Once closed, it takes no more writes and never opens the file again.
 type restartingFile struct {
-	path string
-	max  int64
-	mu   sync.Mutex
-	f    *os.File
-	size int64
+	path   string
+	max    int64
+	mu     sync.Mutex
+	f      *os.File
+	size   int64
+	closed bool
 }
 
 func (r *restartingFile) open(flag int) error {
@@ -754,6 +882,9 @@ func (r *restartingFile) open(flag int) error {
 func (r *restartingFile) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return 0, os.ErrClosed
+	}
 	if r.size+int64(len(p)) > r.max {
 		r.f.Close()
 		os.Rename(r.path, r.path+".1") // Windows refuses while another process has it open; O_TRUNC then starts it over in place
@@ -769,5 +900,9 @@ func (r *restartingFile) Write(p []byte) (int, error) {
 func (r *restartingFile) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return nil
+	}
+	r.closed = true
 	return r.f.Close()
 }
