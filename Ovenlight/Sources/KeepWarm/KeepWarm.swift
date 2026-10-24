@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import Network
 import Security
+import WebKit
 
 /// Keep Warm: while an app's computer can't be reached, Ovenlight opens a read-only copy
 /// of the app at its own address, so the page finds the storage it left there. The copy
@@ -79,9 +80,12 @@ final class KeepWarmSession {
     func open(refused: @escaping @Sendable () -> Void = {}) async -> Date? {
         // A fetch under way would replace the copy's files under the page: it ends first.
         await Self.stopFetching(app.dataStoreID)
-        guard server == nil, node.front.isRunning, let copy = CopyStore.shared.copy(for: app.dataStoreID),
+        // Read off the main thread: a manifest can run to megabytes.
+        let id = app.dataStoreID
+        guard server == nil, node.front.isRunning, let copy = await Task.detached(operation: { CopyStore.shared.copy(for: id) }).value,
               copy.manifest.entry(for: app.copyStartTarget) != nil,
-              let server = try? await CopyServer.start(host: app.host, appName: app.name, copy: copy, refused: refused) else { return nil }
+              let server = try? await CopyServer.start(host: app.host, appName: app.name, start: app.copyStartTarget, copy: copy,
+                                                       refused: refused) else { return nil }
         guard self.server == nil else {
             server.stop()
             return nil
@@ -207,6 +211,7 @@ extension ConnectionCopy {
     }
 
     static func lookingFor(owner: String?) -> String { "Looking for \(computer(of: owner))…" }
+    static func tryingAgain(_ app: String) -> String { "Trying \(app) again…" }
     static let lookingTag = "Looking…"
     static let notSaved = "Not saved: this is a copy"
     static let notSavedTag = "Not saved"
@@ -228,13 +233,36 @@ extension ConnectionCopy {
 
     static let copyTitle = "This Is a Copy"
 
-    static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now, offline: Bool = false) -> String {
+    /// `appDown` when the computer answers and the app on it is what doesn't.
+    static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now, offline: Bool = false, appDown: Bool = false) -> String {
         let when = Calendar.current.isDate(made, inSameDayAs: now) ? "at" : "on"
         let copy = "this is \(app) as it was \(when) \(copyTime(made, now: now))"
         if offline {
             return "This \(device) is offline, so \(copy). Changes are off until you’re back online."
         }
+        if appDown {
+            return "\(app) isn’t responding on \(owner.map { "\($0)’s computer" } ?? "your computer"), so \(copy). Changes are off until it’s back."
+        }
         let computer = owner.map { "\($0)’s computer" } ?? "Your computer"
         return "\(computer) can’t be reached, so \(copy). Changes are off until the computer is back."
+    }
+}
+
+/// While a page shows its copy, everything it loads goes to the copy at the app's own
+/// address: a request to another host, another port or the internet is blocked, so no
+/// change leaves the iPhone and the copy can't pass for live. One list per host.
+enum CopyContentRules {
+    static func json(host: String) -> String {
+        let host = NSRegularExpression.escapedPattern(for: Discovery.normalizedHost(host))
+        let rules: [[String: Any]] = [
+            ["trigger": ["url-filter": "^[a-z]+://"], "action": ["type": "block"]],
+            ["trigger": ["url-filter": "^https://([^/@]*@)?" + host + "\\.?(:443)?/"], "action": ["type": "ignore-previous-rules"]],
+        ]
+        return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
+    }
+
+    static func list(for host: String) async -> WKContentRuleList? {
+        try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "copy " + Discovery.normalizedHost(host),
+                                                                         encodedContentRuleList: json(host: host))
     }
 }

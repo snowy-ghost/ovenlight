@@ -40,6 +40,19 @@ enum CopyCertificate {
         return (found as! SecIdentity, der)
     }
 
+    /// Deletes the certificates of hosts not in `hosts` (normalized), as for apps removed: a
+    /// Keychain item outlives the app, and its label names the host.
+    static func sweep(keeping hosts: Set<String>) {
+        var found: CFTypeRef?
+        let query: [CFString: Any] = [kSecClass: kSecClassCertificate, kSecMatchLimit: kSecMatchLimitAll, kSecReturnAttributes: true]
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let items = found as? [[CFString: Any]] else { return }
+        for case let label as String in items.map({ $0[kSecAttrLabel] }) where label.hasPrefix(issuer + " ") {
+            if !hosts.contains(String(label.dropFirst(issuer.count + 1))) {
+                SecItemDelete([kSecClass: kSecClassCertificate, kSecAttrLabel: label] as CFDictionary)
+            }
+        }
+    }
+
     /// The signing key: the one made before, or a new one.
     private static func privateKey() throws -> SecKey {
         var found: CFTypeRef?

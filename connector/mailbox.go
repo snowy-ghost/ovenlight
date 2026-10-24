@@ -294,7 +294,7 @@ func (r *boxRound) plan(ctx context.Context) (decided map[string]bool) {
 			c, ok := d.memberCaller(n, userID)
 			man, err := (*copies.Manifest)(nil), errors.New("no such member")
 			if ok {
-				man, err = n.copies.Rebuild(ctx, userID, host, n.whoami(c), n.replayAs(c))
+				man, err = n.copies.Build(ctx, userID, host, n.whoami(c), n.replayAs(c))
 			}
 			for _, reg := range people[userID] {
 				key := push.BoxManifest + "/" + mailbox.SlotName(reg.key)
@@ -417,7 +417,7 @@ func (r *boxRound) starters(ctx context.Context, n *appNode, app App, host strin
 	if len(invites) == 0 || !ok {
 		return nil
 	}
-	ownerCopy, err := n.copies.Rebuild(ctx, owner, host, n.whoami(oc), n.replayAs(oc))
+	ownerCopy, err := n.copies.Build(ctx, owner, host, n.whoami(oc), n.replayAs(oc))
 	if err != nil {
 		for _, inv := range invites {
 			if key := starterKey(inv, host); key != "" {
@@ -442,7 +442,7 @@ func (r *boxRound) starters(ctx context.Context, n *appNode, app App, host strin
 		id := starterMember(inv.ID)
 		n.copies.SetRequests(id, paths)
 		c := caller{Role: RoleGuest, Guest: &Guest{Person: inv.Person, Name: inv.To, App: app.Slug}}
-		man, err := n.copies.Rebuild(ctx, id, host, n.whoami(c), n.replayAs(c))
+		man, err := n.copies.Build(ctx, id, host, n.whoami(c), n.replayAs(c))
 		if err != nil {
 			r.kept[push.BoxStarter+"/"+name] = true
 			continue

@@ -110,7 +110,8 @@ struct CopyStore: Sendable {
         case none
     }
 
-    struct Copy {
+    /// Read once and never changed, so it goes between threads as it is.
+    struct Copy: @unchecked Sendable {
         let manifest: CopyManifest
         /// The manifest's whoami answer, to answer `whoami` from.
         let whoami: [String: Any]

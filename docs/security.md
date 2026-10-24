@@ -299,8 +299,9 @@ kept as carefully as the app's own:
   again with their own identity headers, so a copy holds only what that person can open
   anyway. It hands a person only bodies their own copy names. Guests get copies only once
   the owner turns them on, in a terminal.
-- **What stays out.** Answers marked `Cache-Control: no-store`, and every path whose query
-  has a parameter that may hold a secret, are never kept. No cookie is sent or kept.
+- **What stays out.** Answers marked `Cache-Control: no-store`, every path whose query has
+  a parameter that may hold a secret, and every redirect to one are never kept. No cookie
+  is sent or kept.
 - **On the computer**, copies are in the state directory, as private as the rest of it
   ([On the computer](#on-the-computer)). A removed guest's copy, any copy the app's
   setting no longer covers, and every copy of an unpublished app are deleted.

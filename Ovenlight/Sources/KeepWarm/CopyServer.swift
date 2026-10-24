@@ -63,16 +63,12 @@ struct HTTPReply {
 struct CopyResponder {
     let host: String
     let appName: String
+    /// The start page's request target, which the copy always holds.
+    let start: String
     let copy: CopyStore.Copy
 
     /// The `Ovenlight-Copy` header on every answer: when the copy was made.
     var made: String { ISO8601DateFormatter().string(from: copy.manifest.made) }
-
-    /// Whose computer the copy waits for, as the person reading it says it.
-    var computer: String {
-        if copy.whoami["role"] as? String == "owner" { return "your computer" }
-        return ConnectionCopy.computer(of: (copy.whoami["owner"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? appName)
-    }
 
     func reply(to head: HTTPHead) -> HTTPReply {
         let host = Discovery.normalizedHost(head.headers["host"].map { $0.hasSuffix(":443") ? String($0.dropLast(4)) : $0 } ?? "")
@@ -85,10 +81,10 @@ struct CopyResponder {
             ?? (head.headers["sec-fetch-dest"] == "document" || head.headers["accept"]?.contains("text/html") == true)
         guard head.method == "GET" || head.method == "HEAD" else {
             return navigation ? notSaved()
-                : json(503, code: "read_only", "This is a copy of \(appName), so changes are off until \(computer) is back.")
+                : json(503, code: "read_only", "This is a copy of \(appName), so changes are off until it’s live again.")
         }
         if head.headers["upgrade"] != nil {
-            return json(503, code: "unavailable", "\(appName)’s computer can’t be reached, and a copy can’t keep a connection open.")
+            return json(503, code: "unavailable", "This is a copy of \(appName), and a copy can’t keep a connection open.")
         }
         if head.target == "/__ovenlight/whoami" {
             var whoami = copy.whoami
@@ -124,9 +120,7 @@ struct CopyResponder {
 
     /// A short page in the copy's own words, for a navigation to a page it doesn't hold.
     private func notInCopyPage() -> HTTPReply {
-        let text = "This page of \(appName) isn’t in the copy on this \(ConnectionCopy.device). It opens once \(computer) is back."
-            .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+        let text = Self.escaped("This page of \(appName) isn’t in the copy on this \(ConnectionCopy.device). It opens once \(appName) is live again.")
         let page = """
         <!doctype html>
         <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -134,9 +128,14 @@ struct CopyResponder {
         <style>body{font:17px -apple-system,system-ui;margin:0;min-height:100vh;display:grid;place-items:center;text-align:center;padding:0 24px}
         h1{font-size:22px;margin:0 0 8px}p{margin:0 0 20px;color:GrayText}a{color:LinkText}</style></head>
         <body><main><h1>Not in the Copy</h1><p>\(text)</p>
-        <a href="/">Go to the Start Page</a></main></body></html>
+        <a href="\(Self.escaped(start))">Go to the Start Page</a></main></body></html>
         """
         return HTTPReply(status: 404, headers: common(type: "text/html; charset=utf-8", code: "not_in_copy"), body: Data(page.utf8))
+    }
+
+    private static func escaped(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 
     /// A change sent by a navigation, as a plain form sends one: no page, so the person stays
@@ -194,10 +193,11 @@ final class CopyServer: @unchecked Sendable {
     }
 
     /// Starts serving `copy` for `host`, with a new certificate.
-    static func start(host: String, appName: String, copy: CopyStore.Copy, refused: @escaping @Sendable () -> Void = {}) async throws -> CopyServer {
+    static func start(host: String, appName: String, start: String, copy: CopyStore.Copy,
+                      refused: @escaping @Sendable () -> Void = {}) async throws -> CopyServer {
         let host = Discovery.normalizedHost(host)
         let (identity, certificate) = try CopyCertificate.identity(for: host)
-        let server = try CopyServer(responder: CopyResponder(host: host, appName: appName, copy: copy), identity: identity,
+        let server = try CopyServer(responder: CopyResponder(host: host, appName: appName, start: start, copy: copy), identity: identity,
                                     certificate: certificate, refused: refused)
         try await server.listen()
         return server
@@ -312,7 +312,7 @@ final class CopyServer: @unchecked Sendable {
                 var mustClose = head.closes
                 if head.headers["transfer-encoding"] != nil {
                     mustClose = true
-                } else if let length = Int(head.headers["content-length"] ?? "0"), length <= Self.maxRequestBody {
+                } else if let length = Int(head.headers["content-length"] ?? "0"), (0...Self.maxRequestBody).contains(length) {
                     while buffer.count < length { buffer.append(try await receive(on: connection)) }
                     buffer.removeFirst(length)
                 } else {

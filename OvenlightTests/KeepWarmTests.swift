@@ -222,7 +222,7 @@ final class CopyResponderTests: XCTestCase {
     private func responder() throws -> CopyResponder {
         let store = temporaryStore(self)
         let copy = try XCTUnwrap(store.copy(for: try saveCopy(recipeBox, in: store)))
-        return CopyResponder(host: appHost, appName: "Recipe Box", copy: copy)
+        return CopyResponder(host: appHost, appName: "Recipe Box", start: "/", copy: copy)
     }
 
     private func request(_ target: String, _ headers: [String: String] = [:], method: String = "GET") -> HTTPHead {
@@ -258,7 +258,7 @@ final class CopyResponderTests: XCTestCase {
         // A script reads why, naming whose computer the copy waits for. A plain form gets no
         // page, so the person stays on theirs.
         let fetched = r.reply(to: request("/api/recipes", ["accept": "application/json"], method: "POST"))
-        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("until Riley’s computer is back"))
+        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("Recipe Box, so changes are off until it’s live again"))
         let form = r.reply(to: request("/recipes", ["sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "accept": "text/html"], method: "POST"))
         XCTAssertEqual(form.status, 204)
         XCTAssertEqual(form.header("Ovenlight-Error"), "read_only")
@@ -284,7 +284,8 @@ final class CopyResponderTests: XCTestCase {
         XCTAssertEqual(page.status, 404)
         XCTAssertEqual(page.header("Content-Type"), "text/html; charset=utf-8")
         XCTAssertTrue(String(decoding: page.body, as: UTF8.self).contains("Not in the Copy"))
-        XCTAssertTrue(String(decoding: page.body, as: UTF8.self).contains("once Riley’s computer is back"))
+        XCTAssertTrue(String(decoding: page.body, as: UTF8.self).contains("once Recipe Box is live again"))
+        XCTAssertTrue(String(decoding: page.body, as: UTF8.self).contains(#"<a href="/">Go to the Start Page</a>"#))
         let api = r.reply(to: request("/api/recipes?sort=old", ["accept": "application/json"]))
         XCTAssertEqual(api.status, 404)
         XCTAssertEqual(api.header("Ovenlight-Error"), "not_in_copy")
@@ -349,6 +350,41 @@ final class CopyCertificateTests: XCTestCase {
         }
         XCTAssertEqual(publicKey(first.certificate), publicKey(second.certificate), "from the one key")
     }
+
+    /// An app gone, its certificate goes, since a Keychain item outlives the app.
+    func testTheCertificatesOfAppsGoneAreSwept() throws {
+        _ = try CopyCertificate.identity(for: appHost)
+        _ = try CopyCertificate.identity(for: "notes.tailabc123.ts.net")
+        func kept(_ host: String) -> Bool {
+            SecItemCopyMatching([kSecClass: kSecClassCertificate, kSecAttrLabel: "\(CopyCertificate.issuer) \(host)"] as CFDictionary, nil) == errSecSuccess
+        }
+        CopyCertificate.sweep(keeping: [appHost])
+        XCTAssertTrue(kept(appHost))
+        XCTAssertFalse(kept("notes.tailabc123.ts.net"))
+    }
+
+    /// While a copy shows, only the app's own address loads.
+    func testCopyContentRulesLetOnlyTheAppsAddressThrough() throws {
+        let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(CopyContentRules.json(host: appHost).utf8)) as? [[String: [String: String]]])
+        func blocked(_ url: String) throws -> Bool {
+            var blocked = false
+            for rule in rules {
+                let pattern = try NSRegularExpression(pattern: try XCTUnwrap(rule["trigger"]?["url-filter"]), options: .caseInsensitive)
+                guard pattern.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil else { continue }
+                blocked = rule["action"]?["type"] == "block"
+            }
+            return blocked
+        }
+        XCTAssertFalse(try blocked("https://\(appHost)/api/recipes"))
+        XCTAssertFalse(try blocked("https://\(appHost.uppercased()):443/"))
+        XCTAssertFalse(try blocked("blob:https://\(appHost)/1f2e"))
+        XCTAssertTrue(try blocked("https://\(appHost):8443/api"), "another port")
+        XCTAssertTrue(try blocked("wss://\(appHost)/socket"), "a socket goes nowhere")
+        XCTAssertTrue(try blocked("https://api.tailabc123.ts.net/items"), "another tailnet name")
+        XCTAssertTrue(try blocked("https://\(appHost).evil.example/"), "a name that only starts like the app's")
+        XCTAssertTrue(try blocked("https://project.supabase.co/rest/v1/items"), "the internet")
+        XCTAssertTrue(try blocked("http://\(appHost)/"))
+    }
 }
 
 final class KeepWarmTrustTests: XCTestCase {
@@ -383,6 +419,10 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now).hasPrefix("Your computer"))
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now, offline: true)
             .hasPrefix("This iPhone is offline"), "an offline iPhone doesn't blame the computer")
+        XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now, appDown: true)
+            .hasPrefix("Recipe Box isn’t responding on Riley’s computer"), "a computer that answers isn't blamed either")
+        XCTAssertEqual(CopyLabel(made: now, owner: "Riley", looking: true, notSaved: false, downApp: "Recipe Box", now: now).text,
+                       "Trying Recipe Box again…")
         // The chrome says it in full, and its handle in short.
         let copy = CopyLabel(made: now, owner: "Riley", looking: false, notSaved: false, now: now)
         XCTAssertEqual(copy.text, ConnectionCopy.copyFrom(now, now: now))
@@ -572,7 +612,7 @@ final class KeepWarmWebTests: XCTestCase {
     private func showCopy(refused: @escaping @Sendable () -> Void = {}) async throws -> CopyServer {
         let store = temporaryStore(self)
         let copy = try XCTUnwrap(store.copy(for: try saveCopy(recipeBox, in: store)))
-        let server = try await CopyServer.start(host: appHost, appName: "Recipe Box", copy: copy, refused: refused)
+        let server = try await CopyServer.start(host: appHost, appName: "Recipe Box", start: "/", copy: copy, refused: refused)
         self.server = server
         front.route(appHost, to: server)
         return server
