@@ -794,12 +794,14 @@ class AppPage(
      * there is one: the page could only fail to change anything. The page stays on screen
      * meanwhile, so this gives up more slowly than the load gate: the node gets 30 seconds to
      * connect, or the phone to come online, and the computer 10 seconds of probes, from a second
-     * in. A page the person is typing in stays.
+     * in. A page the person has touched since it came back stays, and so does one they're typing
+     * in, until the next return checks again.
      */
     private fun checkStillLive() {
         val node = node ?: return
         if (keepWarm?.hasCopy != true || mutableGate.value != AppLoadGate.Ready || copyMade.value != null) return
         liveCheck?.cancel()
+        val back = SystemClock.uptimeMillis()
         liveCheck = scope.launch {
             val start = TimeSource.Monotonic.markNow()
             var probingSince: TimeMark? = null
@@ -819,7 +821,8 @@ class AppPage(
                     if (start.elapsedNow() >= AppLoadGate.nodeTimeout) break
                 }
             }
-            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || isTyping()) return@launch
+            val touched = view.lastTouch?.let { it >= back } == true
+            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || touched || isTyping()) return@launch
             if (showCopy()) watchForLive()
         }
     }

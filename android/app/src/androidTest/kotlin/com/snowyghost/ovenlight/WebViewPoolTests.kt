@@ -1,5 +1,7 @@
 package com.snowyghost.ovenlight
 
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import androidx.compose.runtime.getValue
@@ -326,6 +328,32 @@ class WebViewPoolTests {
         waitFor("the live app") { onMain { page.copyMade.value == null && (page.hasLoadedOnce.value || page.loadError.value != null) } }
         assertNull(onMain { page.loadError.value })
         assertEquals(app.startURL.toString(), onMain { page.view.url })
+    }
+
+    /**
+     * A live page whose computer goes gives way to its copy as it comes back on screen, unless
+     * the person has touched it since: it stays live, and the next return checks again.
+     */
+    @Test
+    fun testATouchedPageStaysLiveWhenItsComputerGoes() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        onMain {
+            page.appeared()
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
+                page.view.dispatchTouchEvent(touch)
+                touch.recycle()
+            }
+        }
+        waitFor("the check's 10 seconds of probes", 20_000) { onMain { !page.checksStillLive } }
+        assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })
+        onMain { page.appeared() }
+        waitFor("the copy, at the next return", 20_000) { onMain { page.copyMade.value != null } }
     }
 
     @Test
