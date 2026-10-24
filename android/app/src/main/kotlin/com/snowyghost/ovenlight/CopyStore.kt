@@ -172,11 +172,17 @@ open class KeySeal(private val key: SecretKey) : CopySeal {
 object KeystoreSeal : CopySeal {
     private const val ALIAS = "keep-warm-copies"
 
-    /** Synchronized: four bodies sealed at once with no key yet would each make one, and each replace the last. */
+    /** How many keys this process has made, so a failed key is deleted only while no newer one replaced it. */
+    private var made = 0
+
+    /**
+     * The key, and which of this process's keys it is. Synchronized: four bodies sealed at once
+     * with no key yet would each make one, and each replace the last.
+     */
     @Synchronized
-    private fun key(create: Boolean): SecretKey? {
+    private fun key(create: Boolean): Pair<SecretKey, Int>? {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it to made }
         if (!create) return null
         val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -184,28 +190,44 @@ object KeystoreSeal : CopySeal {
             .setKeySize(256)
             .setUnlockedDeviceRequired(true)
             .build()
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
+        val key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
+        made++
+        return key to made
     }
 
-    override fun seal(plain: ByteArray, name: String): ByteArray = keystore {
-        val cipher = Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key(create = true)) }
+    /**
+     * Deletes the key gone for good, so the next seal makes a new one, unless another seal
+     * already has. A count, not the keys compared: before Android 12 two keys under one alias
+     * are equal.
+     */
+    @Synchronized
+    private fun forget(number: Int) {
+        if (number == made) runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
+    }
+
+    override fun seal(plain: ByteArray, name: String): ByteArray = keystore(create = true) { key ->
+        val cipher = Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }
         CopySeal.sealed(cipher, plain, name)
     }
 
-    override fun open(sealed: ByteArray, name: String): ByteArray = keystore {
-        val key = key(create = false) ?: throw CopySeal.Gone()
+    override fun open(sealed: ByteArray, name: String): ByteArray = keystore(create = false) { key ->
         CopySeal.opened({ Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key, it) } }, sealed, name)
     }
 
-    /** Keystore's refusals, as the seal's: a key gone for good is deleted, so the next seal makes a new one. */
-    private fun <T> keystore(work: () -> T): T = try {
-        work()
-    } catch (_: KeyPermanentlyInvalidatedException) {
-        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
-        throw CopySeal.Gone()
-    } catch (_: InvalidKeyException) {
-        // UserNotAuthenticatedException among them: the phone is locked.
-        throw CopySeal.Locked()
+    /** Keystore's refusals, as the seal's. */
+    private fun <T> keystore(create: Boolean, work: (SecretKey) -> T): T {
+        var number: Int? = null
+        try {
+            val (key, which) = key(create) ?: throw CopySeal.Gone()
+            number = which
+            return work(key)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            number?.let(::forget)
+            throw CopySeal.Gone()
+        } catch (_: InvalidKeyException) {
+            // UserNotAuthenticatedException among them: the phone is locked.
+            throw CopySeal.Locked()
+        }
     }
 }
 
