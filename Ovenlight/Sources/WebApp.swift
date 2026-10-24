@@ -237,11 +237,14 @@ enum NavigationPolicy {
         // Chrome refuses an address over 2 MB, so no app needs one, and Ovenlight would otherwise
         // load a page's endless popup itself, or hand it to Safari, at gigabytes of memory.
         guard scheme == "data" || url.absoluteString.utf8.count <= maxAddressBytes else { return .refuse }
-        if isPlainHTTPToTailnet(url) { return .refuse }
         switch scheme {
         case "http", "https":
-            if !isMainFrame { return .allow }
-            return Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(appHost) ? .allow : .openExternally(url)
+            // Another host's page leaves for Safari, plain HTTP too: only Ovenlight's own views
+            // have the exception for ts.net.
+            if isMainFrame, Discovery.normalizedHost(url.host ?? "") != Discovery.normalizedHost(appHost) {
+                return .openExternally(url)
+            }
+            return isPlainHTTPToTailnet(url) ? .refuse : .allow
         case "blob":
             // A frame of another site can make one too: the page shows only the app's own.
             return !isMainFrame || blobHost(url) == Discovery.normalizedHost(appHost) ? .allow : .refuse

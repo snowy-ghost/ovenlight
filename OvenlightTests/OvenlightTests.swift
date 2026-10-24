@@ -104,6 +104,9 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(decide("http://alex-mac.example.ts.net/"), .refuse)
         XCTAssertEqual(decide("http://Alex-Mac.example.ts.net.:8080/", mainFrame: false), .refuse)
         XCTAssertEqual(decide("http://127.0.0.1:4317/", mainFrame: false), .allow)
+        // Another host's page leaves for Safari, as before Keep Warm.
+        let nas = URL(string: "http://nas.example.ts.net:5000/")!
+        XCTAssertEqual(decide(nas.absoluteString), .openExternally(nas))
     }
 
     /// An address past 2 MB is neither loaded nor handed on. A data URL is the page's own
