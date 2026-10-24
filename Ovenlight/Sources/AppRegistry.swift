@@ -114,15 +114,15 @@ final class AppRegistry: ObservableObject {
         save()
     }
 
-    /// Adds an app someone shared, once its invite is claimed, or, as a `starter`, while it's
-    /// claimed with its starter copy in `dataStoreID`. An app already listed for that host in
-    /// that membership is returned with its storage kept, and the app its starter copy added
-    /// takes the claim's names in place of the link's and stops being a starter. Every app of
-    /// the membership takes the owner's name as this claim gave it, the same one its
-    /// membership keeps.
+    /// Adds an app someone shared, once its invite is claimed, or, as a starter opening until
+    /// `starterExpires`, while it's claimed with its starter copy in `dataStoreID`. An app
+    /// already listed for that host in that membership is returned with its storage kept, and
+    /// the app its starter copy added takes the claim's names in place of the link's and stops
+    /// being a starter. Every app of the membership takes the owner's name as this claim gave
+    /// it, the same one its membership keeps.
     @discardableResult
     func addShared(name: String, host: String, slug: String, membershipID: String, sharedBy: String, dataStoreID: UUID? = nil,
-                   starter: Bool = false) -> WebApp {
+                   starterExpires: Date? = nil) -> WebApp {
         let host = Discovery.normalizedHost(host)
         let renamed = apps.indices.filter { apps[$0].membershipID == membershipID && apps[$0].sharedBy != sharedBy }
         for index in renamed { apps[index].sharedBy = sharedBy }
@@ -134,15 +134,15 @@ final class AppRegistry: ObservableObject {
                 apps[index].slug = slug
                 save()
             }
-            if apps[index].isStarter, !starter {
-                apps[index].isStarter = false
+            if apps[index].isStarter, starterExpires == nil {
+                apps[index].starterExpires = nil
                 save()
             }
             return apps[index]
         }
         var app = WebApp(name: name, startURL: URL(string: "https://\(host)/")!)
         if let dataStoreID { app.dataStoreID = dataStoreID }
-        app.isStarter = starter
+        app.starterExpires = starterExpires
         app.manifestName = name
         app.slug = slug
         app.membershipID = membershipID

@@ -25,11 +25,13 @@ struct WebApp: Codable, Identifiable, Hashable {
     /// Arrived on its own (shared with this iPhone, or discovered) and not opened yet: its
     /// tile shows the blue dot the Home Screen gives newly installed apps.
     var isNew: Bool
-    /// Added from an invite's starter copy while its claim waits (`GuestManager.openStarter`).
-    /// It's saved with its address under `starterURL`, so a build before 1.1, which needs
-    /// `startURL`, keeps the entry unread and sees only the claim: it would take an app
-    /// already listed for the host as claimed, and drop the claim.
-    var isStarter = false
+    /// For an app added from an invite's starter copy while its claim waits
+    /// (`GuestManager.openStarter`): when the copy stops opening, the invite's expiry. A
+    /// starter is saved with its address under `starterURL`, so a build before 1.1, which
+    /// needs `startURL`, keeps the entry as it is and sees only the claim: it would take an
+    /// app already listed for the host as claimed, and drop the claim. Its save of the
+    /// memberships drops what the claim knew of the starter, which this entry still has.
+    var starterExpires: Date?
 
     init(name: String, startURL: URL, themeColorHex: String? = nil, discovered: Bool = false) {
         self.id = UUID()
@@ -44,6 +46,8 @@ struct WebApp: Codable, Identifiable, Hashable {
 
     /// Shared with this iPhone by someone else, as a guest.
     var isShared: Bool { membershipID != nil }
+
+    var isStarter: Bool { starterExpires != nil }
 
     /// Served by an Ovenlight connector, which answers feedback and whoami.
     var hasConnector: Bool { isShared || discovered }
@@ -60,8 +64,12 @@ extension WebApp {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
-        isStarter = !c.contains(.startURL)
-        startURL = try c.decode(URL.self, forKey: isStarter ? .starterURL : .startURL)
+        if c.contains(.startURL) {
+            startURL = try c.decode(URL.self, forKey: .startURL)
+        } else {
+            startURL = try c.decode(URL.self, forKey: .starterURL)
+            starterExpires = try c.decode(Date.self, forKey: .starterExpires)
+        }
         dataStoreID = try c.decode(UUID.self, forKey: .dataStoreID)
         // A shared app without its membership would count as the owner's own.
         membershipID = try c.decodeIfPresent(String.self, forKey: .membershipID)
@@ -80,6 +88,7 @@ extension WebApp {
         try c.encode(id, forKey: .id)
         try c.encode(name, forKey: .name)
         try c.encode(startURL, forKey: isStarter ? .starterURL : .startURL)
+        try c.encodeIfPresent(starterExpires, forKey: .starterExpires)
         try c.encodeIfPresent(themeColorHex, forKey: .themeColorHex)
         try c.encodeIfPresent(iconFile, forKey: .iconFile)
         try c.encode(dataStoreID, forKey: .dataStoreID)
@@ -92,8 +101,8 @@ extension WebApp {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, startURL, starterURL, themeColorHex, iconFile, dataStoreID, discovered, manifestName, slug, membershipID,
-             sharedBy, isNew
+        case id, name, startURL, starterURL, starterExpires, themeColorHex, iconFile, dataStoreID, discovered, manifestName, slug,
+             membershipID, sharedBy, isNew
     }
 }
 

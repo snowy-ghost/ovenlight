@@ -557,7 +557,8 @@ final class GuestManager: ObservableObject {
         // replace the link's on this app.
         let invite = claim.invite
         registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
-                            sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID, starter: true)
+                            sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID,
+                            starterExpires: starter.expires)
     }
 
     private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {
@@ -677,19 +678,19 @@ final class GuestManager: ObservableObject {
 
     /// After a build before 1.1 ran: it can't read a starter app (`WebApp.isStarter`), so it
     /// saw only the claim, which it may have finished or dropped, and its save of the
-    /// memberships dropped the claim's `dataStoreID`. A starter whose claim is gone goes, and
-    /// a claim that lost its starter gets it back.
+    /// memberships dropped what the claim knew of the starter. A starter without a claim
+    /// goes, and a claim that lost its starter gets it back (`GuestCleanup.claim(of:apps:in:)`).
     private func settleStarters() async {
         guard let registry, registry.readInFull, store.readInFull else { return }
         for app in registry.apps where app.isStarter {
-            guard let id = app.membershipID, let claim = GuestCleanup.claim(of: app, in: store.memberships) else {
+            guard let id = app.membershipID, let claim = GuestCleanup.claim(of: app, apps: registry.apps, in: store.memberships) else {
                 await registry.remove(app.id)
                 continue
             }
             guard claim.dataStoreID == nil else { continue }
             store.update(id) { membership in
                 guard let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == claim.invite.invite }) else { return }
-                membership.pendingClaims[index].dataStoreID = app.dataStoreID
+                membership.pendingClaims[index].link(app)
             }
         }
     }

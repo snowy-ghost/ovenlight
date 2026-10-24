@@ -45,6 +45,7 @@ testAClaimGivesTheStarterAppItsNames           # iPhone only: starter copies are
 testAStarterAppIsSavedWhere10SkipsIt           # iPhone only, as above
 testAClaimEndsTheStarter                       # iPhone only, as above
 testAStarterWaitsOnItsHostsClaim               # iPhone only, as above
+testAStartersClaimGetsBackWhat10Dropped        # iPhone only, as above
 testOnlyAStateWithNoLoginRegistersWithTheKey   # iPhone only, as above: whether a starter may open
 EOF
 }

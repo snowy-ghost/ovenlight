@@ -301,11 +301,13 @@ final class MembershipTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         let starter = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                         membershipID: "m1", sharedBy: "Riley", dataStoreID: UUID(), starter: true)
+                                         membershipID: "m1", sharedBy: "Riley", dataStoreID: UUID(),
+                                         starterExpires: Date(timeIntervalSinceReferenceDate: 800_000_000))
         registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley")
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("apps.json"))) as? [[String: Any]])
         XCTAssertNil(saved[0]["startURL"])
         XCTAssertEqual(saved[0]["starterURL"] as? String, "https://echo-board.taildef456.ts.net/")
+        XCTAssertEqual(saved[0]["starterExpires"] as? Double, 800_000_000, "beside the address, which 1.0 writes back as it was")
         let known: Set = ["id", "name", "startURL", "themeColorHex", "iconFile", "dataStoreID", "discovered", "manifestName", "slug",
                           "membershipID", "sharedBy", "isNew"]
         XCTAssertTrue(Set(saved[1].keys).isSubset(of: known), "\(saved[1].keys)")
@@ -324,7 +326,7 @@ final class MembershipTests: XCTestCase {
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         let store = UUID()
         registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1",
-                           sharedBy: "Riley", dataStoreID: store, starter: true)
+                           sharedBy: "Riley", dataStoreID: store, starterExpires: .now + 3600)
         let claimed = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
                                          membershipID: "m1", sharedBy: "Riley", dataStoreID: store)
         XCTAssertFalse(claimed.isStarter)
@@ -355,11 +357,54 @@ final class GuestCleanupTests: XCTestCase {
 
     func testAStarterWaitsOnItsHostsClaim() {
         var starter = app(notes, in: "a")
-        starter.isStarter = true
-        XCTAssertEqual(GuestCleanup.claim(of: starter, in: [membership("b", claiming: [notes]), membership("a", claiming: [echo, notes])])?.invite.invite,
-                       "i1", "its own membership's claim for its host")
-        XCTAssertNil(GuestCleanup.claim(of: starter, in: [membership("a", claiming: [echo]), membership("b", claiming: [notes])]),
+        starter.starterExpires = .now + 3600
+        XCTAssertEqual(GuestCleanup.claim(of: starter, apps: [starter], in: [membership("b", claiming: [notes]), membership("a", claiming: [echo, notes])])?
+            .invite.invite, "i1", "its own membership's claim for its host")
+        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter], in: [membership("a", claiming: [echo]), membership("b", claiming: [notes])]),
                      "a build before 1.1 finished or dropped it")
+
+        // Two invites for the host: the one linked to its store, else one with no link, never another starter's.
+        var two = membership("a", claiming: [notes, notes])
+        two.pendingClaims[0].dataStoreID = UUID()
+        XCTAssertEqual(GuestCleanup.claim(of: starter, apps: [starter], in: [two])?.invite.invite, "i1")
+        two.pendingClaims[1].dataStoreID = starter.dataStoreID
+        XCTAssertEqual(GuestCleanup.claim(of: starter, apps: [starter], in: [two])?.invite.invite, "i1")
+        two.pendingClaims[1].dataStoreID = UUID()
+        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter], in: [two]))
+
+        // A build before 1.1 claimed one invite for the host, while another still waits.
+        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter, app(notes, in: "a")], in: [membership("a", claiming: [notes])]),
+                     "the app it added holds the host")
+        XCTAssertNotNil(GuestCleanup.claim(of: starter, apps: [starter, app(notes, in: "b")], in: [membership("a", claiming: [notes])]))
+    }
+
+    /// 1.0's save of the memberships drops what a claim knew of its starter. The starter's
+    /// entry, which 1.0 writes back as it was, gives it back: its store and its expiry.
+    @MainActor
+    func testAStartersClaimGetsBackWhat10Dropped() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let expires = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let store = UUID()
+        AppRegistry(directory: dir, session: { _ in nil }).addShared(name: "Notes", host: notes, slug: "notes", membershipID: "a",
+                                                                     sharedBy: "Riley", dataStoreID: store, starterExpires: expires)
+        var m = membership("a", claiming: [notes])
+        m.pendingClaims[0].dataStoreID = store
+        m.pendingClaims[0].starterExpires = expires
+        m.pendingClaims[0].registeredNode = true
+        // As 1.0 saves it: only the fields its PendingClaim has.
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode([m])) as? [[String: Any]])
+        var claims = try XCTUnwrap(saved[0]["pendingClaims"] as? [[String: Any]])
+        claims[0] = claims[0].filter { ["invite", "accepted"].contains($0.key) }
+        saved[0]["pendingClaims"] = claims
+        let rewritten = try JSONDecoder().decode([Membership].self, from: JSONSerialization.data(withJSONObject: saved))
+        XCTAssertNil(rewritten[0].pendingClaims[0].starterExpires)
+
+        let apps = AppRegistry(directory: dir, session: { _ in nil }).apps
+        var claim = try XCTUnwrap(GuestCleanup.claim(of: apps[0], apps: apps, in: rewritten))
+        claim.link(apps[0])
+        XCTAssertEqual(claim.dataStoreID, store)
+        XCTAssertEqual(claim.starterExpires, expires)
     }
 
     func testOrphansHaveNoAppsAndNoInviteWaiting() {
