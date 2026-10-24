@@ -406,8 +406,8 @@ a lost phone, a stolen computer or a compromised app. To report a vulnerability,
 Web apps that serve plain HTTP on `127.0.0.1` work, in any language, and they need no
 login of their own: the connector tells the app who is calling with headers such as
 `Ovenlight-User-Id` and `Ovenlight-Role`. A web manifest gives the app its icon and color
-in Ovenlight. While the app's computer is asleep or offline, Ovenlight on iPhone opens a
-read-only copy of what you last saw, and guests get theirs once you allow it
+in Ovenlight. While the app's computer is asleep or offline, Ovenlight opens a read-only
+copy of what you last saw, and guests get theirs once you allow it
 ([Keep Warm](docs/app-contract.md#keep-warm-copies)). Signing in through Google or another
 OAuth provider doesn't work inside Ovenlight
 ([why](docs/building-apps.md#dont-build-these)), and neither do

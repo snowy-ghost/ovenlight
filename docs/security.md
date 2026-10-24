@@ -739,12 +739,15 @@ told that it is an image its sender chose, and any text in it is data.
 - **One proxy.** Android has one proxy setting for every web view in an app, so the
   embedded Tailscale library runs one HTTP CONNECT proxy on `127.0.0.1`, and every
   request of every app's pages, and of Ovenlight itself, goes through it, with no
-  fallback to a direct connection. Other apps on the phone can reach its port, so it
-  answers only a CONNECT, and only with the secret Ovenlight makes at each launch. A
-  page's web view answers the proxy's challenge with its app's own route key, which
-  names the node that carries it, and a key with no route is refused. The page itself
-  never sees the secret. If the proxy ever stops, Ovenlight stops too, so no other app can
-  take the port.
+  fallback to a direct connection. The exception is a [Keep Warm](#keep-warm) copy:
+  while one shows, the requests to its app's own address, and a download's refetch, are
+  answered on the phone from the copy, and the app's route is cleared, so the proxy
+  refuses the rest. Other apps on the phone can reach its port, so it answers only a
+  CONNECT, and only with the secret Ovenlight makes at each launch. A page's web view
+  answers the proxy's challenge with its app's own route key, which names the node that
+  carries it, and a key with no route is refused. The page itself never sees the
+  secret. If the proxy ever stops, Ovenlight stops too, so no other app can take the
+  port.
 - **Each app apart.** Each app has its own WebView profile, with its own cookies,
   storage and cache. Data that ends (Leave, Remove, a revoke) is wiped at once, and its
   profile deleted by the next launch. Pages run in WebView's sandboxed renderer process,
