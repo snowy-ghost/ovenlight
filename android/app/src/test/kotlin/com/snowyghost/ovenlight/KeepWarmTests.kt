@@ -810,9 +810,10 @@ class KeepWarmTests {
     }
 
     /**
-     * Ovenlight leaving ends every fetch still in its wait: a wait counts only time in front, and
-     * one that hasn't asked never counted as a try, so the return's look and the page back on
-     * screen each start their own. A fetch that has asked runs on.
+     * Ovenlight leaving ends every fetch still in its wait, and starts none until it's back: a
+     * wait counts only time in front, and one that hasn't asked never counted as a try, so the
+     * return's look and the page back on screen each start their own. A fetch that has asked runs
+     * on.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -829,14 +830,23 @@ class KeepWarmTests {
         val asked = mutableListOf<String>()
         KeepWarmSession.refreshIfDue(look, { asked += look.name; null }, this, afterLook = true)
         KeepWarmSession.refreshIfDue(page, { asked += page.name; null }, this)
-        KeepWarmSession.stopWaiting()
-        assertNull("a look's fetch still waits", KeepWarmSession.fetches[look.dataStoreID])
-        assertNull("a page's fetch still waits", KeepWarmSession.fetches[page.dataStoreID])
-        assertSame("the fetch that asked was dropped", under, KeepWarmSession.fetches[asking.dataStoreID])
-        assertTrue("the fetch that asked was cancelled", under!!.isActive)
-        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
-        assertEquals("a fetch asked after Ovenlight left", emptyList<String>(), asked)
-        // Back in front.
+        KeepWarmSession.setAway(true)
+        try {
+            assertNull("a look's fetch still waits", KeepWarmSession.fetches[look.dataStoreID])
+            assertNull("a page's fetch still waits", KeepWarmSession.fetches[page.dataStoreID])
+            assertSame("the fetch that asked was dropped", under, KeepWarmSession.fetches[asking.dataStoreID])
+            assertTrue("the fetch that asked was cancelled", under!!.isActive)
+            // A look that lands, and a page that loads, once Ovenlight has left.
+            KeepWarmSession.refreshIfDue(look, { asked += look.name; null }, this, afterLook = true)
+            KeepWarmSession.refreshIfDue(page, { asked += page.name; null }, this)
+            assertNull("a look's fetch started while Ovenlight was away", KeepWarmSession.fetches[look.dataStoreID])
+            assertNull("a page's fetch started while Ovenlight was away", KeepWarmSession.fetches[page.dataStoreID])
+            advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+            assertEquals("a fetch asked after Ovenlight left", emptyList<String>(), asked)
+        } finally {
+            // Back in front.
+            KeepWarmSession.setAway(false)
+        }
         KeepWarmSession.refreshIfDue(page, { asked += page.name; null }, this)
         assertNotNull("the fetch that ended counted as a try", KeepWarmSession.fetches[page.dataStoreID])
         KeepWarmSession.removing(asking.dataStoreID) {}

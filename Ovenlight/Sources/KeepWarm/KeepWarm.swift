@@ -108,6 +108,8 @@ final class KeepWarmSession {
     /// The stores whose fetch hasn't asked yet, each true when a look started it (see
     /// `refreshIfDue`).
     private static var waits: [UUID: Bool] = [:]
+    /// Whether Ovenlight is in the background, where no fetch waits (see `setAway`).
+    private static var away = false
     /// How many sessions show or open each store's copy, which no new copy may replace
     /// under them. A view the pool drops and the one that replaces it can both count.
     private static var showing: [UUID: Int] = [:]
@@ -217,7 +219,7 @@ final class KeepWarmSession {
     }
 
     /// Brings a new copy of `app` through `makeSession` unless the one here, or the last try,
-    /// is recent, after `KeepWarm.settle` in front (see `stopWaiting`): making the copy, the
+    /// is recent, after `KeepWarm.settle` in front (see `setAway`): making the copy, the
     /// connector asks the app again for every page the copy holds, and a page loading
     /// meanwhile would wait behind them. A page's call replaces a fetch a look started
     /// (`afterLook`) that hasn't asked yet: its app opened meanwhile, and the page's own fetch,
@@ -226,7 +228,7 @@ final class KeepWarmSession {
     /// its first load.
     static func refreshIfDue(app: WebApp, makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now, afterLook: Bool = false) {
         let id = app.dataStoreID
-        guard showing[id] == nil else { return }
+        guard !away, showing[id] == nil else { return }
         if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
         if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
         if let under = fetches[id] {
@@ -270,10 +272,13 @@ final class KeepWarmSession {
         await fetch.value
     }
 
-    /// Ends every fetch that hasn't asked yet, as Ovenlight goes to the background: a wait
-    /// counts only time in front, and a fetch that hasn't asked never counted as a try. The
-    /// return's look and the page back on screen start their own. One that has asked runs on.
-    static func stopWaiting() {
+    /// Ovenlight went to the background (true) or is coming back (false). Going ends every
+    /// fetch that hasn't asked yet, and none starts until Ovenlight is back: a wait counts
+    /// only time in front, and a fetch that hasn't asked never counted as a try. The return's
+    /// look and the page back on screen start their own. One that has asked runs on.
+    static func setAway(_ away: Bool) {
+        self.away = away
+        guard away else { return }
         for id in waits.keys { fetches.removeValue(forKey: id)?.cancel() }
         waits = [:]
     }
