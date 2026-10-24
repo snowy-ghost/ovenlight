@@ -1403,11 +1403,15 @@ func TestMailboxScenarios(t *testing.T) {
 			s.round(0)
 			w := s.sends(owner)
 			w.at = []time.Time{s.clock.now()}
+			indexes := len(s.relay.calls("/v1/box/index"))
 			end := s.clock.now().Add(40 * time.Minute)
 			for s.clock.now().Before(end) {
 				s.write("coach")
 				w.tick(10 * time.Second)
 				w.tick(10 * time.Second)
+			}
+			if n := len(s.relay.calls("/v1/box/index")) - indexes; n > 42 {
+				t.Errorf("40 minutes of writes brought %d rounds", n)
 			}
 			for i := 1; i < len(w.at); i++ {
 				if gap := w.at[i].Sub(w.at[i-1]); gap < mailboxPace {
@@ -1417,12 +1421,45 @@ func TestMailboxScenarios(t *testing.T) {
 			if len(w.at) < 3 {
 				t.Errorf("the storm's writes didn't go at the pace's end: %v", w.at)
 			}
+			// The quiet round comes a minute after the last write, or a minute after the round
+			// before it, whichever is later.
 			last := s.clock.now().Add(-20 * time.Second)
-			for !s.current(owner) && s.clock.now().Before(last.Add(mailboxAfterWrite+10*time.Second)) {
+			for !s.current(owner) && s.clock.now().Before(last.Add(2*mailboxAfterWrite+10*time.Second)) {
 				w.tick(10 * time.Second)
 			}
 			if !s.current(owner) {
-				t.Errorf("the storm's last write didn't go a quiet minute after it: %v", w.at)
+				t.Errorf("the storm's last write didn't go once it was quiet: %v", w.at)
+			}
+		}},
+		{"19 an early send, then a restart", func(t *testing.T, s *scene) {
+			// The ledger keeps that a copy went early, so a restart doesn't let it go early
+			// again within the pace.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			w := s.sends(owner)
+			w.at = []time.Time{s.clock.now()}
+			s.write("coach")
+			for range 12 {
+				w.tick(10 * time.Second)
+			}
+			if len(w.at) != 2 {
+				t.Fatalf("the edit didn't go early: %v", w.at)
+			}
+			box, err := openMailbox(s.d.stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.d.pilot.box = box
+			s.clock.add(time.Minute)
+			s.write("coach")
+			for s.clock.now().Before(w.at[1].Add(mailboxPace + time.Minute)) {
+				w.tick(10 * time.Second)
+			}
+			if len(w.at) != 3 || w.at[2].Sub(w.at[1]) < mailboxPace {
+				t.Errorf("after a restart, sent again early: %v", w.at)
+			}
+			if !s.current(owner) {
+				t.Error("the write after the restart didn't go at the pace's end")
 			}
 		}},
 		{"19 edits a quiet minute apart", func(t *testing.T, s *scene) {

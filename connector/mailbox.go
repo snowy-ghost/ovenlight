@@ -75,7 +75,6 @@ type mailboxState struct {
 	tooLarge map[string]bool
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
-	early    map[string]time.Time   // the slots whose last send went early, when, by key
 	poked    time.Time              // the last poke
 	asked    map[string][]time.Time // the wakes asked in the last hour, by token
 }
@@ -85,7 +84,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, early: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{}}, nil
+	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{}}, nil
 }
 
 // pokeMailbox asks for a round now: something a copy depends on changed.
@@ -261,9 +260,6 @@ func (d *daemon) mailboxRound() {
 		return
 	}
 	r := &boxRound{d: d, now: now, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
-	box.mu.Lock()
-	maps.DeleteFunc(box.early, func(key string, at time.Time) bool { return !r.rec.Slots[key].Sent.Equal(at) })
-	box.mu.Unlock()
 	decided := r.plan(ctx)
 	if ctx.Err() != nil {
 		return
@@ -555,7 +551,7 @@ func (r *boxRound) off(key, app, host string, reg keyed) {
 func (r *boxRound) paced(keys ...string) bool {
 	for _, key := range keys {
 		slot, ok := r.rec.Slots[key]
-		if !ok || slot.Device != nil || r.now.Sub(slot.Sent) >= mailboxPace || r.early(key, slot) {
+		if !ok || slot.Device != nil || r.now.Sub(slot.Sent) >= mailboxPace || r.early(slot) {
 			return false
 		}
 	}
@@ -569,20 +565,24 @@ func (r *boxRound) paced(keys ...string) bool {
 // early is whether a person's copy sent within the pace may go again before the pace
 // ends: its app was written to since the copy's round began, and has been quiet since
 // for mailboxAfterWrite, so the last edit goes before the computer can sleep. One sent
-// early waits for its pace's end, so a slot goes at most twice in one pace. A write not
-// yet quiet brings a round once it is. Starters and revocations keep their own rules.
-func (r *boxRound) early(key string, slot mailbox.Slot) bool {
+// early (slot.Early, in the ledger, so a restart keeps it) waits for its pace's end, so
+// a slot goes at most twice in one pace. A write not yet quiet brings a round once it
+// is, a minute from this one at the soonest, so writes that keep coming bring a round a
+// minute at most. Starters and revocations keep their own rules.
+func (r *boxRound) early(slot mailbox.Slot) bool {
 	box := r.d.pilot.box
 	box.mu.Lock()
-	defer box.mu.Unlock()
 	wrote := box.wrote[slot.App]
-	if slot.Kind != mailbox.KindCopy || slot.Device != nil || wrote.Before(slot.Sent) || box.early[key].Equal(slot.Sent) {
+	box.mu.Unlock()
+	if slot.Kind != mailbox.KindCopy || slot.Device != nil || slot.Early || wrote.Before(slot.Sent) {
 		return false
 	}
 	if quiet := wrote.Round(0).Add(mailboxAfterWrite); r.now.Before(quiet) {
-		if quiet.Before(box.due) {
-			box.due = quiet
+		at := r.now.Add(mailboxAfterWrite)
+		if quiet.After(at) {
+			at = quiet
 		}
+		box.dueBy(at)
 		return false
 	}
 	return true
@@ -762,7 +762,7 @@ func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[strin
 			revocations = append(revocations, t)
 		case lost, changed && r.now.Sub(slot.Sent) >= mailboxPace, !changed && !t.revocation() && r.now.Sub(slot.Sent) >= mailboxRefresh:
 			due = append(due, t)
-		case changed && r.early(t.key, slot):
+		case changed && r.early(slot):
 			due = append(due, t)
 			early[t.key] = true
 		case changed:
@@ -839,12 +839,7 @@ targets:
 				until = time.Time{}
 			}
 			sent = append(sent, sentSlot{t, mailbox.Slot{App: t.app, Host: t.man.Host, Kind: t.man.Kind, Seq: seq, Sum: t.sum(), Sent: r.now,
-				Bodies: t.bodies(), Device: t.device, Until: until}, changed})
-			if early[t.key] {
-				p.box.mu.Lock()
-				p.box.early[t.key] = r.now
-				p.box.mu.Unlock()
-			}
+				Bodies: t.bodies(), Device: t.device, Until: until, Early: early[t.key]}, changed})
 		case isStale(err) && kind == push.BoxStarter:
 			r.retry(t.app) // a lost race
 		case isStale(err), objectRefused(err):

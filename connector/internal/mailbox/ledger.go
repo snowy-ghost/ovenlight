@@ -48,6 +48,9 @@ type Slot struct {
 	// sent again.
 	Sum  string    `json:"sum,omitempty"`
 	Sent time.Time `json:"sent,omitzero"` // when it was last sent, zero before it ever was
+	// Early is a copy last sent within the pace after a write, which waits for the pace's
+	// end before it goes again.
+	Early bool `json:"early,omitempty"`
 	// Bodies are the bodies it names, kept listed until a manifest that drops them lands.
 	Bodies []string `json:"bodies,omitempty"`
 	// Device is who a revocation is sealed for, kept until Until, since its registration
