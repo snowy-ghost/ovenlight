@@ -60,10 +60,12 @@ final class KeepWarmSession {
     let app: WebApp
     let node: MembershipNode
     private var server: CopyServer?
+    /// The open under way (see `open`).
+    private var opening: Task<Date?, Never>?
     /// When each store last asked its computer for a copy, this launch.
     private static var asked: [UUID: Date] = [:]
     /// The fetch under way for each store.
-    private static var fetches: [UUID: Task<Void, Never>] = [:]
+    private(set) static var fetches: [UUID: Task<Void, Never>] = [:]
     /// The stores whose copy a page shows, which no new copy may replace under it.
     private static var showing: Set<UUID> = []
 
@@ -76,23 +78,35 @@ final class KeepWarmSession {
 
     /// Serves the copy at the app's address, closing the app's open connections, and
     /// returns when the copy was made, or nil when there's none to show: no copy, or one
-    /// without the app's start page. `refused` runs for each change the copy turns down.
+    /// without the app's start page. `refused` runs for each change the copy turns down. A
+    /// call while another opens the copy waits for it and returns nil.
     func open(refused: @escaping @Sendable () -> Void = {}) async -> Date? {
-        // A fetch under way would replace the copy's files under the page: it ends first.
-        await Self.stopFetching(app.dataStoreID)
-        // Read off the main thread: a manifest can run to megabytes.
+        if let opening {
+            _ = await opening.value
+            return nil
+        }
+        guard server == nil else { return nil }
+        // From here no new copy may replace the copy's files under the page, and a fetch
+        // under way ends first.
+        Self.showing.insert(app.dataStoreID)
+        let task = Task { await start(refused: refused) }
+        opening = task
+        defer { opening = nil }
+        return await task.value
+    }
+
+    private func start(refused: @escaping @Sendable () -> Void) async -> Date? {
         let id = app.dataStoreID
-        guard server == nil, node.front.isRunning, let copy = await Task.detached(operation: { CopyStore.shared.copy(for: id) }).value,
+        await Self.stopFetching(id)
+        // Read off the main thread: a manifest can run to megabytes.
+        guard node.front.isRunning, let copy = await Task.detached(operation: { CopyStore.shared.copy(for: id) }).value,
               copy.manifest.entry(for: app.copyStartTarget) != nil,
               let server = try? await CopyServer.start(host: app.host, appName: app.name, start: app.copyStartTarget, copy: copy,
-                                                       refused: refused) else { return nil }
-        guard self.server == nil else {
-            server.stop()
+                                                       refused: refused) else {
+            Self.showing.remove(id)
             return nil
         }
         self.server = server
-        Self.showing.insert(app.dataStoreID)
-        Self.fetches.removeValue(forKey: app.dataStoreID)?.cancel()
         node.front.route(app.host, to: server)
         return copy.manifest.made
     }

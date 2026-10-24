@@ -928,3 +928,31 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertTrue(done, "still loading at \(webView.url?.absoluteString ?? "nil")")
     }
 }
+
+/// One app's Keep Warm session as its coordinator opens the copy.
+@MainActor
+final class KeepWarmSessionTests: XCTestCase {
+    /// Two opens at once, as Reload while the load gate's own open runs: one opens the copy,
+    /// the other waits for it, and from the first no new copy is fetched under it.
+    func testOpensAtOnceShareOneAndNoFetchStartsUnderThem() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let first = Task { await session.open() }
+        await Task.yield()
+        // An hour on, when a new copy is due.
+        KeepWarmSession.refreshIfDue(app: app, node: node, now: .now.addingTimeInterval(3600))
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a fetch started under the copy opening")
+        let second = await session.open()
+        let opened = await first.value
+        XCTAssertNotNil(opened)
+        XCTAssertNil(second)
+        XCTAssertTrue(session.isOpen)
+        session.close()
+    }
+}
