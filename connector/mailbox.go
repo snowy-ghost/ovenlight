@@ -200,6 +200,7 @@ type boxRound struct {
 	// up, of builds that failed, and of apps past maxBoxApp.
 	kept     map[string]bool
 	tooLarge map[string]bool
+	down     map[string]bool // apps that answered no build this round
 }
 
 func (d *daemon) mailboxRound() {
@@ -231,7 +232,7 @@ func (d *daemon) mailboxRound() {
 		log.Printf("Pilot Light: the mailbox's ledger: %v", err)
 		return
 	}
-	r := &boxRound{d: d, now: now, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
+	r := &boxRound{d: d, now: now, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}, down: map[string]bool{}}
 	decided := r.plan(ctx)
 	if ctx.Err() != nil {
 		return
@@ -367,13 +368,22 @@ func (r *boxRound) plan(ctx context.Context) (decided map[string]bool) {
 	return decided
 }
 
-// build is a member's copy. One made before the app's last write, which Build hands out
-// for copies.Fresh, brings a round forward to when the next build takes that write in.
+// build is a member's copy. Once one build of an app gets no answer, the app's others
+// this round fail at once, so a hung app can't hold the round to every build's timeout.
+// A copy made before the app's last write, which Build hands out for copies.Fresh, brings
+// a round forward to when the next build takes that write in.
 func (r *boxRound) build(ctx context.Context, n *appNode, userID, host string, c caller) (*copies.Manifest, error) {
+	slug := n.App().Slug
+	if r.down[slug] {
+		return nil, copies.ErrUnavailable
+	}
 	man, err := n.copies.Build(ctx, userID, host, n.whoami(c), n.replayAs(c))
+	if errors.Is(err, copies.ErrUnavailable) {
+		r.down[slug] = true
+	}
 	box := r.d.pilot.box
 	box.mu.Lock()
-	wrote := box.wrote[n.App().Slug]
+	wrote := box.wrote[slug]
 	box.mu.Unlock()
 	if err == nil && man.Made.Before(wrote) {
 		box.dueBy(wrote.Add(copies.Fresh))

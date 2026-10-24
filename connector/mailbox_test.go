@@ -461,6 +461,41 @@ func TestMailboxWakesTwiceAnHour(t *testing.T) {
 	}
 }
 
+// Once an app answers one build no copy, the round asks it for no other.
+func TestMailboxAppDown(t *testing.T) {
+	d, relay, clock, a := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	app := n.App()
+	app.KeepWarm = keepWarmEveryone
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	claimSam(t, d)
+	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
+	register(n, ownerID, phone.body(true))
+	register(n, samDev, tablet.body(true))
+	getAs(n, ownerID, "/")
+	getAs(n, samDev, "/")
+	d.mailboxRound()
+	a.down.Store(true)
+	a.mu.Lock()
+	a.copied = nil
+	a.mu.Unlock()
+	clock.add(mailboxPace)
+	d.mailboxRound()
+	a.mu.Lock()
+	users := map[string]bool{}
+	for _, h := range a.copied {
+		users[h.Get("Ovenlight-User-Id")] = true
+	}
+	a.mu.Unlock()
+	if len(users) != 1 {
+		t.Errorf("builds asked of the app while it was down: %v", users)
+	}
+	if relay.object(slotOf(t, phone)) == nil || relay.object(slotOf(t, tablet)) == nil {
+		t.Error("a copy went while its app was down")
+	}
+}
+
 // An app's size counts its slots kept as last sent, so pacing can't take it past
 // maxBoxApp.
 func TestMailboxAppSize(t *testing.T) {

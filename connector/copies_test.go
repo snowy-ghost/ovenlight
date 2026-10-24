@@ -27,6 +27,7 @@ type copyApp struct {
 	live      []http.Header // and of every other
 	meNoCache atomic.Bool   // /api/me answers with no-cache rather than no-store
 	rootMoved atomic.Bool   // / redirects to /home, which greets
+	down      atomic.Bool   // every path answers 503
 }
 
 func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +38,10 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.live = append(a.live, r.Header.Clone())
 	}
 	a.mu.Unlock()
+	if a.down.Load() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	switch r.URL.Path {
 	case "/":
 		if a.rootMoved.Load() {
