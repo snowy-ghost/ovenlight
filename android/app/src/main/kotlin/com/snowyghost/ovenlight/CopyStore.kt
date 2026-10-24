@@ -118,6 +118,9 @@ interface CopySeal {
     /** A new key in place of the one there was: nothing sealed before opens again. */
     fun newKey()
 
+    /** Whether a key this seal no longer uses is still here, as one made before an update: nothing sealed under it opens. */
+    val hasOldKey: Boolean get() = false
+
     companion object {
         const val NONCE = 12
         const val TAG_BITS = 128
@@ -171,8 +174,8 @@ open class KeySeal(@Volatile private var key: SecretKey) : CopySeal {
  * or use such a key without a screen lock, delete it when the screen lock is removed, and keep
  * refusing it after a face or trust-agent unlock. Only [CopyStore] makes the key, once every
  * copy sealed under the one before has gone. A key keeps its limits through an update to 15,
- * so each kind has its own alias: the first seal after the update finds no key, and every copy
- * goes as an unlocked-only key takes its place.
+ * so each kind has its own alias: the first launch after the update finds the old key, and
+ * every copy goes as an unlocked-only key takes its place.
  */
 class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
     /** Whether the key works only while the phone is unlocked (see the class). */
@@ -200,6 +203,9 @@ class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
             .build()
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
     }
+
+    /** The other kind's key: after an update to Android 15, the one made before it. */
+    override val hasOldKey: Boolean get() = keyStore().containsAlias(alias(!unlockedOnly))
 
     private fun key(): SecretKey = keyStore().getKey(alias(unlockedOnly), null) as? SecretKey ?: throw InvalidKeyException("no key")
 
@@ -235,7 +241,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     private inline fun <T> locked(storeID: UUID, work: () -> T): T = synchronized(locks.computeIfAbsent(storeID) { Any() }, work)
 
-    /** Held by a seal the key refused while it tries again, and makes a new key (see [sealed]). Taken before any store's lock. */
+    /** Held by a seal the key refused while it tries again, and makes a new key (see [sealed]), and by [warm] as it replaces an old key. Taken before any store's lock. */
     private val rekeying = Any()
 
     private fun know(storeID: UUID, known: Known) {
@@ -323,9 +329,19 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * a store whose every file is older than that, such as the bodies of a fetch cut off before
      * its commit, or a copy the key no longer opens. A copy that can't be read yet (from Android
      * 15 it opens only while the phone is unlocked, and below that from the first unlock after a
-     * restart) counts as none until the next commit, or until [copy] opens it.
+     * restart) counts as none until the next commit, or until [copy] opens it. After an update
+     * that left an old key, every copy goes, as none opens again, and a new key takes its place,
+     * as for a broken key ([sealed]).
      */
     fun warm(now: Instant = Instant.now()) {
+        synchronized(rekeying) {
+            runCatching {
+                if (seal.hasOldKey) {
+                    removeAll()
+                    seal.newKey()
+                }
+            }
+        }
         root.listFiles()?.forEach { folder ->
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull() ?: return@forEach
             // A commit or removal meanwhile knows better.

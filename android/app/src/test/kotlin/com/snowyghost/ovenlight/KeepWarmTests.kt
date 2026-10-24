@@ -355,8 +355,8 @@ class KeepWarmTests {
 
     /**
      * Android only: the same, on Android 14. A key keeps its limits through an update to 15, so
-     * there the key made on 14 counts as none: its copies read as none and stay until a seal
-     * finds no key, and then go for a key that works only unlocked.
+     * there the key made on 14 counts as none: its copies read as none, and the first launch
+     * after the update deletes them and the key, for one that works only unlocked.
      */
     @Test
     @Config(sdk = [34])
@@ -366,15 +366,20 @@ class KeepWarmTests {
         val store = temporaryStore(KeystoreSeal(keyguard))
         val id = saveCopy(recipeBox, store)
         assertNotNull(store.copy(id))
+        store.warm()
+        assertTrue("before the update, the launch keeps it", store.exists(id))
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 35)
         val updated = CopyStore(store.root, KeystoreSeal(keyguard))
         assertNull("no copy after the update", updated.copy(id))
+        assertTrue("a read deletes nothing", updated.exists(id))
         assertNull(updated.apply { warm() }.stamp(id))
-        assertTrue("and nothing deleted", updated.exists(id) && recipeBox.all { updated.hasBody(sha(it.body), id) })
-        updated.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID())
-        assertFalse("the copy sealed under the old key goes", updated.directory(id).exists())
+        assertFalse("the launch deletes the copy sealed under the old key", updated.directory(id).exists())
         assertTrue("for a key that works only unlocked", keystore.specs.last().isUnlockedDeviceRequired)
         assertEquals("and the old key goes", setOf(keystore.specs.last().keystoreAlias), keystore.byAlias.keys)
+        val made = keystore.specs.size
+        updated.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID())
+        updated.warm()
+        assertEquals("the next seal and launch keep it", made, keystore.specs.size)
     }
 
     /** Makes the phone's key with [keystore] in Android Keystore's place, and returns the keyguard, locked. */
@@ -949,6 +954,16 @@ class KeepWarmTests {
         KeepWarmSession.refreshIfDue(page, { asked += page.name; null }, this)
         assertNotNull("the fetch that ended counted as a try", KeepWarmSession.fetches[page.dataStoreID])
         KeepWarmSession.removing(asking.dataStoreID) {}
+    }
+
+    /** A copy fetched while the phone's clock ran a day ahead is due once the clock is set right, as the lock counts such a time. */
+    @Test
+    fun testACopyFetchedAheadOfTheClockIsDue() = runTest {
+        val app = sessionApp
+        saveCopy(recipeBox, shared, app.dataStoreID, fetched = Instant.now() + 24.hours.toJavaDuration())
+        KeepWarmSession.refreshIfDue(app, { null }, this)
+        assertNotNull(KeepWarmSession.fetches[app.dataStoreID])
+        testScheduler.advanceUntilIdle()
     }
 
     /** The owner's nodes, whose computers serve [apps], each with a copy an hour old, so due for a new one. */

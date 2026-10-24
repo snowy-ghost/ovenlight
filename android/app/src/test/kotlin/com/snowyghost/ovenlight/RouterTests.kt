@@ -62,6 +62,27 @@ class RouterTests {
         assertEquals(app.id, router.openApp.value?.id)
     }
 
+    /**
+     * Android only: a link to another app while a sign-in tab is over the open app swaps the
+     * app at once, as with no tab up, and the tab closes. The iPhone's sign-in sheet is the open
+     * app's own, never the router's.
+     */
+    @Test
+    fun testALinkUnderASignInTabSwapsTheOpenApp() {
+        val router = Router()
+        val first = WebApp(name = "Coach", startURL = URI("https://coach.example.com/"))
+        val second = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
+        router.open(first)
+        router.appAppeared()
+        router.presentTab(RootSheet.Login(URI("https://login.tailscale.com/a/abc")))
+        router.sheetAppeared()
+        router.handle(URI("ovenlight://open?app=Notes"), apps = listOf(first, second))
+        assertEquals(second.id, router.openOrOpening?.id)
+        assertNull("the tab closes", router.sheet.value)
+        router.sheetDismissed()
+        assertEquals(second.id, router.openApp.value?.id)
+    }
+
     @Test
     fun testLinkedNamesMatchAsIOSMatchesThem() {
         assertTrue("composed either way", sameName("Caf\u00E9", "Cafe\u0301"))
