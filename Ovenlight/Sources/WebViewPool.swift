@@ -228,6 +228,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// an error's own words.
     private(set) var loadFailure: String?
     @Published var hasLoadedOnce = false
+    /// Counts the times the page on screen stopped counting as loaded, so an answer about an
+    /// earlier page can't mark this one loaded (see `didFinish`).
+    private var unloads = 0
     /// The page lays itself out to the bottom and side edges (`viewport-fit=cover`), read as
     /// each page finishes loading and before the first one shows, so it never moves. One that
     /// doesn't stays inside the side safe areas.
@@ -401,6 +404,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if !hasLoadedOnce, !NetworkPath.shared.isSatisfied {
                 // Its copy at once, when it has one, which goes live once the computer answers.
                 if let node, await showCopy() { return await retryQuietly(through: node) }
+                guard !Task.isCancelled else { return }
                 advance(.offline)
                 await NetworkPath.shared.satisfied()
                 guard !Task.isCancelled, gate == .offline else { return }
@@ -692,6 +696,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         firstPage = nil
         copyLanding = nil
         hasLoadedOnce = false
+        unloads += 1
     }
 
     /// A copy on screen looks for its computer, unless the copy shows because the computer
@@ -911,7 +916,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func appIsDown() {
         guard appDownLoads < AppLoadGate.appDownRetries.count else {
             appDownLoads = 0
-            fail(ConnectionCopy.notResponding(app.name, sharedBy: app.sharedBy), "app not responding (502 unavailable)")
+            // The copy, when there is one, which doesn't look for the computer by itself: the
+            // computer answers, and its app is what's down.
+            Task { [weak self] in
+                guard let self else { return }
+                if await showCopy(lookingForLive: false) == false {
+                    fail(ConnectionCopy.notResponding(app.name, sharedBy: app.sharedBy), "app not responding (502 unavailable)")
+                }
+            }
             return
         }
         let delay = AppLoadGate.appDownRetries[appDownLoads]
@@ -919,9 +931,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         Self.log.notice("\(self.app.host, privacy: .public): the app is down, trying again in \(delay) s")
         gateTask?.cancel()
         gateTask = Task { [weak self] in
-            guard (try? await Task.sleep(for: .seconds(delay))) != nil, let self, routeIsCurrent(), nodeMayCarry else { return }
-            navigations = PageNavigations()
-            webView?.load(URLRequest(url: app.startURL))
+            // Where the load was going: the page a copy gave way to keeps its place.
+            guard (try? await Task.sleep(for: .seconds(delay))) != nil, let self else { return }
+            load()
         }
     }
 
@@ -942,9 +954,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         } else if copyLanding == nil {
             copyLanding = webView.url
         }
+        let unloads = unloads
         Self.readCover(of: webView) { [weak self] cover in
-            self?.fitsCover = cover
-            self?.hasLoadedOnce = true
+            guard let self, self.unloads == unloads else { return }
+            fitsCover = cover
+            hasLoadedOnce = true
         }
     }
 
@@ -978,6 +992,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// dropping the view would cancel it.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         hasLoadedOnce = false
+        unloads += 1
         guard gate == .ready || gate == .copy else { return }
         guard webView.window != nil || isDownloading else { return WebViewPool.shared.discard(app.id) }
         if copyMade != nil { Task { _ = await showCopy() } } else { reload() }
