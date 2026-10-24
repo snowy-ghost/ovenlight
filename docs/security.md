@@ -450,7 +450,7 @@ use too.
 - The logs name guests, devices and your login. `uninstall.sh --purge` (or
   `uninstall.ps1 --purge`) deletes them,
   with node state, the config, the stored API credential, guest records, the feedback
-  inbox and the policy backups.
+  inbox, the Keep Warm copies and the policy backups.
 
 ## What goes to Tailscale
 
