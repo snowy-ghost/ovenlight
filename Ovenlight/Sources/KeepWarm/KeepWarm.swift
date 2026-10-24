@@ -77,6 +77,8 @@ final class KeepWarmSession {
     /// returns when the copy was made, or nil when there's none to show: no copy, or one
     /// without the app's start page. `refused` runs for each change the copy turns down.
     func open(refused: @escaping @Sendable () -> Void = {}) async -> Date? {
+        // A fetch under way would replace the copy's files under the page: it ends first.
+        await Self.stopFetching(app.dataStoreID)
         guard server == nil, node.front.isRunning, let copy = CopyStore.shared.copy(for: app.dataStoreID),
               copy.manifest.entry(for: app.copyStartTarget) != nil,
               let server = try? await CopyServer.start(host: app.host, appName: app.name, copy: copy, refused: refused) else { return nil }
@@ -86,6 +88,7 @@ final class KeepWarmSession {
         }
         self.server = server
         Self.showing.insert(app.dataStoreID)
+        Self.fetches.removeValue(forKey: app.dataStoreID)?.cancel()
         node.front.route(app.host, to: server)
         return copy.manifest.made
     }
