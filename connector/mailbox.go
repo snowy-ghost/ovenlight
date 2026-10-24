@@ -252,8 +252,8 @@ func (d *daemon) mailboxRound() {
 		r.failed("sending the mailbox's index", err)
 		return
 	}
-	sent, stale, uploaded := r.send(ctx, jws, conn, set(missing))
-	r.settle(sent, stale, uploaded)
+	sent, stale := r.send(ctx, jws, conn, set(missing))
+	r.settle(sent, stale)
 	r.wake(ctx, jws, conn, sent)
 }
 
@@ -590,11 +590,12 @@ type sentSlot struct {
 // send uploads, revocations first, each manifest and starter that changed, that the
 // relay lacks or that is due for a refresh, each after the bodies it names that the
 // relay lacks. The relay's refusal of one object skips only the objects it is or names.
-// It returns what landed, the manifests the relay held newer ones of with the seq they
-// tried, and the bodies that went up.
-func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[string]bool) (sent []sentSlot, stale map[string]int64, uploaded map[string]bool) {
+// It returns what landed, and the manifests the relay held newer ones of, with the seq
+// they tried.
+func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[string]bool) (sent []sentSlot, stale map[string]int64) {
 	p := r.d.pilot
-	stale, uploaded = map[string]int64{}, map[string]bool{}
+	stale = map[string]int64{}
+	uploaded := map[string]bool{}
 	var revocations, due []*boxTarget
 	for _, t := range r.targets {
 		slot, had := r.rec.Slots[t.key]
@@ -638,7 +639,7 @@ targets:
 				continue targets
 			default:
 				r.failed("uploading a copy's body", err)
-				return sent, stale, uploaded
+				return sent, stale
 			}
 		}
 		slot := r.rec.Slots[t.key]
@@ -683,10 +684,10 @@ targets:
 			p.box.refuse(t, r.now)
 		default:
 			r.failed("uploading a copy", err)
-			return sent, stale, uploaded
+			return sent, stale
 		}
 	}
-	return sent, stale, uploaded
+	return sent, stale
 }
 
 // objectRefused is the relay's refusal of one object rather than of this computer: one
@@ -752,10 +753,10 @@ func (r *boxRound) putBody(ctx context.Context, jws, conn, hash string, chunk ma
 }
 
 // settle records what landed and forgets the slots the mailbox no longer holds, and the
-// bodies none names but those that went up this round, so a round that stopped before
-// their manifests doesn't send them again. A slot with a revocation handed over meanwhile
-// stays, for the next round to seal it.
-func (r *boxRound) settle(sent []sentSlot, stale map[string]int64, uploaded map[string]bool) {
+// bodies that neither they nor this round's targets name: a body stays under its name
+// until its manifest lands, however many rounds that takes. A slot with a revocation
+// handed over meanwhile stays, for the next round to seal it.
+func (r *boxRound) settle(sent []sentSlot, stale map[string]int64) {
 	keep := map[string]bool{}
 	for _, t := range r.targets {
 		keep[t.key] = true
@@ -777,7 +778,12 @@ func (r *boxRound) settle(sent []sentSlot, stale map[string]int64, uploaded map[
 			f.Slots[key] = slot
 		}
 		maps.DeleteFunc(f.Slots, func(key string, _ mailbox.Slot) bool { return !keep[key] && !pending[key] })
-		named := maps.Clone(uploaded)
+		named := map[string]bool{}
+		for _, t := range r.targets {
+			for _, h := range t.bodies() {
+				named[h] = true
+			}
+		}
 		for _, slot := range f.Slots {
 			for _, h := range slot.Bodies {
 				named[h] = true

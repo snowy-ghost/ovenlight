@@ -463,10 +463,13 @@ func TestMailboxRefusals(t *testing.T) {
 	if got := openSlot(t, relay, tablet); got.Kind != mailbox.KindRemoved {
 		t.Fatalf("Sam's revocation waited behind the owner's copy: %+v", got)
 	}
-	// The new start page went up, and isn't sent again once the manifest can land.
+	// The new start page went up, and isn't sent again, however many rounds its manifest
+	// takes to land.
 	if relay.putsOf(push.BoxBody) != bodies+1 {
 		t.Fatalf("bodies sent: %d", relay.putsOf(push.BoxBody)-bodies)
 	}
+	clock.add(time.Minute)
+	d.mailboxRound()
 	relay.mu.Lock()
 	relay.refuseFor = nil
 	relay.mu.Unlock()
