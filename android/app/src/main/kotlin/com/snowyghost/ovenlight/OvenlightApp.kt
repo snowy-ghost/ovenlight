@@ -250,6 +250,8 @@ class AppModel(context: Context) {
 
     /** Ovenlight came to the front (see [AppLifecycle]). */
     private suspend fun didBecomeActive(context: Context) {
+        // At launch, then each time: the launcher's copy stamps, and copies too old go.
+        scope.launch(Dispatchers.IO) { CopyStore.shared.warm() }
         // Again after a browser update ended the connection, which no state change follows.
         connectBrowser(context, nodes.owner.state.value)
         // A launch before the first unlock after a reboot couldn't read the saved lists.

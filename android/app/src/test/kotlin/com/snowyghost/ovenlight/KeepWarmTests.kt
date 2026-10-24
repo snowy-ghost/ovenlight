@@ -149,7 +149,26 @@ class KeepWarmTests {
         assertFalse(store.directory(id).exists())
     }
 
-    /** The launcher's view of a copy: read once, off the main thread, then kept as copies come and go. */
+    /**
+     * The bodies of a fetch cut off before its commit go once they're 30 days old, as a copy
+     * does: no copy says when they came, so their own files do.
+     */
+    @Test
+    fun testBodiesWithNoCopyGoAfter30Days() {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        recipeBox.take(2).forEach { store.writeBody(it.body.toByteArray(), sha(it.body), id) }
+        val written = Instant.now()
+        store.warm(written + CopyStore.maxAge.toJavaDuration() - 1.hours.toJavaDuration())
+        assertTrue("kept until then", store.hasBody(sha(recipeBox[0].body), id))
+        store.warm(written + CopyStore.maxAge.toJavaDuration() + 1.hours.toJavaDuration())
+        assertFalse(store.directory(id).exists())
+    }
+
+    /**
+     * The launcher's view of a copy: read once, off the main thread, then kept as copies come and
+     * go. One too old goes the next time Ovenlight comes to the front.
+     */
     @Test
     fun testStampFollowsTheCopy() {
         val seal = KeySeal.random()
@@ -166,6 +185,8 @@ class KeepWarmTests {
         assertEquals("read from the copy on disk", fetched, launched.stamp(id, fetched)?.fetched)
         assertNotEquals("and tiles drawn before it draw again", drawn, launched.stamped.value)
         assertNull("too old to show", store.stamp(id, fetched + CopyStore.maxAge.toJavaDuration()))
+        launched.warm(fetched + CopyStore.maxAge.toJavaDuration())
+        assertFalse("and deleted", store.directory(id).exists())
         store.remove(id)
         assertNull(store.stamp(id, fetched))
     }

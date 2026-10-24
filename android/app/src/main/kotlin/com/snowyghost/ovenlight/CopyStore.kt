@@ -24,7 +24,6 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -229,7 +228,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * One lock per store, held by [commit] from its check to its rename, by [remove] (and so [removeAll]), and by
-     * [discard] from comparing to deleting: a copy file read and found wanting is deleted only
+     * [discard] and [warm] from comparing to deleting: a copy file read and found wanting is deleted only
      * while it is still the one on disk. Never held while a file is opened, and [stamp] takes none.
      */
     private val locks = ConcurrentHashMap<UUID, Any>()
@@ -319,16 +318,23 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { young(it.fetched, now) }
 
     /**
-     * Reads each store's stamp from disk, once, off the main thread, at launch. A copy that
-     * can't be read yet (from Android 15 it opens only while the phone is unlocked, and below
-     * that from the first unlock after a restart) counts as none until the next commit, or
-     * until [copy] opens it, and one too old is deleted.
+     * Reads the stamp of each store not read yet from disk, off the main thread, as Ovenlight
+     * comes to the front, and deletes what is too old: a copy fetched more than [maxAge] ago, and
+     * a store whose every file is older than that, such as the bodies of a fetch cut off before
+     * its commit, or a copy the key no longer opens. A copy that can't be read yet (from Android
+     * 15 it opens only while the phone is unlocked, and below that from the first unlock after a
+     * restart) counts as none until the next commit, or until [copy] opens it.
      */
     fun warm(now: Instant = Instant.now()) {
         root.listFiles()?.forEach { folder ->
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull() ?: return@forEach
             // A commit or removal meanwhile knows better.
-            stamps.putIfAbsent(id, read(id, now))
+            val known = stamps[id] ?: read(id, now).also { stamps.putIfAbsent(id, it) }
+            // A fetch under way has new files, and its commit waits for the lock.
+            locked(id) {
+                val aged = known is Known.Copy && !young(known.stamp.fetched, now) && stamps[id] == known
+                if (aged || folder.walk().all { !young(Instant.ofEpochMilli(it.lastModified()), now) }) remove(id)
+            }
         }
         mutableStamped.update { it + 1 }
     }
@@ -464,7 +470,6 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
         fun start(context: Context) {
             shared = CopyStore(File(context.noBackupFilesDir, "Ovenlight/copies"), KeystoreSeal(context.getSystemService(KeyguardManager::class.java)))
-            thread(name = "CopyStamps") { shared.warm() }
         }
     }
 }
