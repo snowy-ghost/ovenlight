@@ -41,7 +41,7 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(app.title, "Bins tonight")
         XCTAssertEqual(app.at, Date(timeIntervalSince1970: 1_760_300_000))
         let down = try PushSeal.open(vectors.vectors[1].sealed, with: key)
-        XCTAssertEqual(down.computer, "Riley’s MacBook Pro")
+        XCTAssertEqual(down.computer, "Riley's MacBook Pro")
         XCTAssertEqual(down.apps, ["Chores", "House Guide"])
         XCTAssertNil(down.more)
         let more = try PushSeal.open(vectors.vectors[2].sealed, with: key)
