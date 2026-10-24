@@ -1213,6 +1213,34 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotEqual(coordinator.liveCheck, check, "opened again, the page doesn't check")
     }
 
+    /// A copy shown because the app on its computer isn't responding, down or with pages that
+    /// don't load, doesn't look for the computer by itself, since the computer answers. Opened
+    /// again, it looks once, as Try Again over it does, and as the error screen it stands in
+    /// for tried again.
+    func testACopyOfADownAppLooksAgainWhenReopened() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let (coordinator, webView, holder) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        // The probe answered, and neither the first page nor the two tries after it could
+        // connect, as WebKit reports it.
+        for _ in 0..<3 { coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
+        for _ in 0..<100 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(coordinator.copyMade, "no copy")
+        XCTAssertTrue(coordinator.hasLoadedOnce, "the copy's page didn't load")
+        XCTAssertFalse(coordinator.copyLooksForLive)
+        let shown = coordinator.gateTask
+        webView.removeFromSuperview()
+        holder.addSubview(webView)
+        coordinator.appeared()
+        XCTAssertNotEqual(coordinator.gateTask, shown, "opened again, the copy doesn't look for its computer")
+    }
+
     /// Two opens at once, as Reload while the load gate's own open runs: one opens the copy,
     /// the other waits for it, and from the first no new copy is fetched under it.
     func testOpensAtOnceShareOneAndNoFetchStartsUnderThem() async throws {

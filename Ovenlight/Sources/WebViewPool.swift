@@ -278,7 +278,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The page's latest navigation is a link the person tapped (see `isTap`), not one the
     /// page started itself.
     private var tapped = false
-    private var gateTask: Task<Void, Never>?
+    /// The load gate, or a look for the computer behind Can't Reach or the copy. Not
+    /// private, for tests.
+    var gateTask: Task<Void, Never>?
     /// Each download under way, the file it's written to once WebKit asks where, and whether
     /// the person started it (see `isTap`), who then hears if it fails.
     private var downloads: [ObjectIdentifier: (download: WKDownload, file: URL?, tapped: Bool)] = [:]
@@ -767,12 +769,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return true
     }
 
-    /// A copy on screen looks for its computer, unless the copy shows because the computer
-    /// answers but its pages don't load, where looking would only fail the same way.
+    /// A copy on screen looks for its computer. One that shows because the computer answers
+    /// but its pages don't load looks only for a while, as Try Again over it does, since
+    /// looking on would only fail the same way: each time it comes back on screen it looks
+    /// again, as the error screen it stands in for tried again.
     private func watchForLive() {
-        guard copyMade != nil, copyLooksForLive, let node else { return }
+        guard copyMade != nil, let node else { return }
         gateTask?.cancel()
-        gateTask = Task { [weak self] in await self?.retryQuietly(through: node) }
+        let until = copyLooksForLive ? nil : Date.now.addingTimeInterval(KeepWarm.lookAgain)
+        gateTask = Task { [weak self] in await self?.retryQuietly(through: node, until: until) }
     }
 
     /// The page came on screen, from the launcher or back from another app: one that shows
@@ -862,9 +867,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard let node else { return }
         if case .failed = node.state { Task { await node.restart() } }
         lookingForLive = true
-        gateTask?.cancel()
-        let until = copyLooksForLive ? nil : Date.now.addingTimeInterval(KeepWarm.lookAgain)
-        gateTask = Task { [weak self] in await self?.retryQuietly(through: node, until: until) }
+        watchForLive()
         looking?.cancel()
         looking = Task { [weak self] in
             guard (try? await Task.sleep(for: .seconds(KeepWarm.lookAgain))) != nil else { return }
