@@ -1146,12 +1146,13 @@ final class NodeManager: ObservableObject {
     /// Brings new copies of the apps whose computers answered the last look, when due, so a
     /// copy is as fresh as the last time Ovenlight was open, not only as the last time its
     /// app was. Each node's look runs as it starts and whenever Ovenlight comes to the
-    /// front. Only apps that have a copy: the first comes from opening one.
+    /// front. Only apps that have a copy: the first comes from opening one. The app on
+    /// screen brings its own (see `KeepWarmSession.refreshAfterLook`).
     func refreshCopies() {
         for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
             guard let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
-            KeepWarmSession.refreshIfDue(app: app, node: node)
+            KeepWarmSession.refreshAfterLook(app: app, node: node)
         }
     }
 

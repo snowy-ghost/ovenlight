@@ -1136,6 +1136,29 @@ final class KeepWarmSessionTests: XCTestCase {
         session.close()
     }
 
+    /// As a look finds the computers, at launch or back in front, each app's copy waits for
+    /// the page on screen to settle, and the app on screen or opening brings its own as its
+    /// page loads.
+    func testTheLaunchFetchWaitsAndSkipsTheAppOnScreen() async throws {
+        let shown = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let other = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: other.dataStoreID, fetched: .now.addingTimeInterval(-3600))
+        defer { CopyStore.shared.remove(other.dataStoreID) }
+        let pool = WebViewPool.shared
+        defer { pool.discard(shown.id) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.addSubview(pool.webView(for: shown).0)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        for app in [shown, other] { KeepWarmSession.refreshAfterLook(app: app, node: node) }
+        XCTAssertNil(KeepWarmSession.fetches[shown.dataStoreID], "the app on screen brings its own")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNotNil(KeepWarmSession.fetches[other.dataStoreID], "waiting for the page on screen to settle")
+        await KeepWarmSession.stopFetching(other.dataStoreID)
+    }
+
     /// A view the pool drops while its copy opens, and the one that replaces it: the first
     /// open comes to nothing, and the copy the second shows keeps its address and its guard.
     func testAnOpenClosedMidwayLeavesTheNextCopyAlone() async throws {

@@ -96,6 +96,10 @@ final class WebViewPool: ObservableObject {
         coordinators.values.forEach { $0.presentWaitingDownloads() }
     }
 
+    /// Whether the app's page is in a window: on screen, or opening there under its
+    /// placeholder.
+    func isOnScreen(_ app: WebApp) -> Bool { views[app.id]?.window != nil }
+
     /// Where opening the app is, while it has a view, for Report a Problem.
     func opening(of id: UUID) -> String? {
         coordinators[id].map { WebCoordinator.opening(gate: $0.gate, failure: $0.loadFailure) }

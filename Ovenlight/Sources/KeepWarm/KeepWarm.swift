@@ -194,12 +194,22 @@ final class KeepWarmSession {
     /// Brings a new copy unless the one here, or the last try, is recent, once the page has
     /// had a moment to settle: the connector records the page's own requests as they pass.
     func refreshIfDue(now: Date = .now) {
-        Self.refreshIfDue(app: app, node: node, after: KeepWarm.settle, now: now)
+        Self.refreshIfDue(app: app, node: node, now: now)
+    }
+
+    /// As a look finds the app's computer, at launch and each time Ovenlight comes to the
+    /// front: a new copy when due, unless the app's page is on screen or opening. That page
+    /// brings its own as it loads and comes back on screen, and a fetch now would take its
+    /// turn and miss what it loads.
+    static func refreshAfterLook(app: WebApp, node: MembershipNode, now: Date = .now) {
+        guard !WebViewPool.shared.isOnScreen(app) else { return }
+        refreshIfDue(app: app, node: node, now: now)
     }
 
     /// Brings a new copy of `app` through `node` unless the one here, or the last try, is
-    /// recent.
-    static func refreshIfDue(app: WebApp, node: MembershipNode, after settle: Duration = .zero, now: Date = .now) {
+    /// recent, after `KeepWarm.settle`: making the copy, the connector asks the app again for
+    /// every page the copy holds, and a page loading meanwhile would wait behind them.
+    static func refreshIfDue(app: WebApp, node: MembershipNode, now: Date = .now) {
         let id = app.dataStoreID
         guard showing[id] == nil else { return }
         if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
@@ -207,7 +217,7 @@ final class KeepWarmSession {
         guard fetches[id] == nil else { return }
         let host = app.host, start = app.copyStartTarget
         fetches[id] = Task.detached {
-            if (try? await Task.sleep(for: settle)) != nil, let session = await fetchSession(through: node, for: id) {
+            if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await fetchSession(through: node, for: id) {
                 _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
                 session.invalidateAndCancel()
             }
