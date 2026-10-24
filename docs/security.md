@@ -370,8 +370,8 @@ the screenshot paths, and `status` shows the count and the latest notes.
 The connector keeps everything as you, in the places connector.md's
 [table](connector.md#what-it-installs) lists for each system: the app list with the
 API credential beside it, and the state directory, with each node's keys and
-certificates, the guest and invite records, the feedback inbox, the policy backups and
-the control socket. Only you can read them:
+certificates, the guest and invite records, the feedback inbox, the Keep Warm copies, the
+policy backups and the control socket. Only you can read them:
 
 - **macOS and Linux:** the directories are mode 700 and the files 600, and the connector
   runs with umask 077.

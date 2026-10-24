@@ -19,8 +19,9 @@ directions. So:
 - Add fields; never rename or remove them. Readers ignore fields they don't know. The
   phone decodes each list one record at a time and requires only a few fields of each:
   an app's `slug` and `name`, an invite's `id`, `app`, `state` and `expires`, a guest's
-  `deviceId`, `person`, `app` and `claimedAt`, and a feedback item's `id`, `app` and `at`.
-  A record it can't read costs only that record.
+  `deviceId`, `person`, `app` and `claimedAt`, a feedback item's `id`, `app` and `at`, and
+  a copy entry's `path`, `status`, `headers`, `body` and `size`. A record it can't read
+  costs only that record.
 - Every answer is a view type, never a stored record (most views are in
   `connector/wire.go`), so key IDs, key hashes and other internal fields never go on the
   wire.
@@ -163,14 +164,11 @@ owner runs `ovenlight publish --slug <slug> --keep-warm everyone`:
 ```
 
 `whoami` is what `whoami` answers this person. Each entry is a path with its query, the
-status (a 2xx or a redirect), the headers a copy keeps
-([app-contract.md](app-contract.md#keep-warm-copies)), and the body's SHA-256 and size.
-A path the app fails to answer this time (a server error, 408, 429, or no answer) keeps
-its last answer, for 30 days at most. One it now refuses with any other 4xx drops out of
-the copy. A start page this person opened that the app refuses, or answers with something
-a copy can't keep, and still does 10 minutes later, leaves this person no copy: 404
-`not_found`. Until then it keeps its last answer, and so does every path the app refuses
-meanwhile.
+status (a 2xx or a redirect), the headers a copy keeps, and the body's SHA-256 and size.
+[app-contract.md](app-contract.md#keep-warm-copies) says which paths a copy keeps and how
+they age. If the app refuses this person a start page they opened, or answers it with
+something a copy can't keep, and still does 10 minutes later, the answer is 404
+`not_found`.
 
 | Status | Code | Meaning |
 | --- | --- | --- |
@@ -178,7 +176,7 @@ meanwhile.
 | 404 | `not_found` | no copy for this person (Keep Warm is off for them, or the app refuses them its start page), or the connector predates Keep Warm |
 | 405 | `bad_request` | neither GET nor HEAD |
 | 500 | `internal` | the connector couldn't make the copy |
-| 503 | `unavailable` | the app gave nothing new: no answer, or only server errors, 408s and 429s |
+| 503 | `unavailable` | the app gave nothing new: no answer, only server errors, 408s and 429s, or a start page it has refused for under 10 minutes |
 
 ### `GET /__ovenlight/copy/<sha256>`
 
