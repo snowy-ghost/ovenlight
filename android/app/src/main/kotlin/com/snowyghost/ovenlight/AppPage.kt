@@ -199,6 +199,9 @@ class AppPage(
     /** Checks a live page coming back on screen (see [checkStillLive]). */
     private var liveCheck: Job? = null
 
+    /** Whether the page is checking that its computer is still there; tests ask. */
+    internal val checksStillLive: Boolean get() = liveCheck?.isActive == true
+
     /** Ends Try again's "Looking for" over a copy (see [lookAgain]). */
     private var looking: Job? = null
 
@@ -803,6 +806,14 @@ class AppPage(
             if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || isTyping()) return@launch
             if (showCopy()) watchForLive()
         }
+    }
+
+    /**
+     * Ovenlight left: the check ends, since it would count the time away against the computer,
+     * and the return's [appeared] starts a new one.
+     */
+    internal fun endLiveCheck() {
+        liveCheck?.cancel()
     }
 
     /**

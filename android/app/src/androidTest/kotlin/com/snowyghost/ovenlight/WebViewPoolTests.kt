@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import android.webkit.WebResourceResponse
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -39,6 +40,7 @@ class WebViewPoolTests {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val scope = MainScope()
+    private val clients = FakeClients()
     private lateinit var nodes: NodeManager
     private lateinit var pool: WebViewPool
 
@@ -47,7 +49,7 @@ class WebViewPoolTests {
         runBlocking { withTimeout(30_000) { WebViewSetup.state.first { it == WebViewSetup.State.Ready } } }
         onMain {
             nodes = NodeManager(
-                FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+                clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
                 scope, Dispatchers.IO, System::currentTimeMillis, {},
             )
             pool = WebViewPool(context, nodes, scope, isLocked = MutableStateFlow(false))
@@ -110,6 +112,45 @@ class WebViewPoolTests {
         assertNotSame(page, fresh)
         assertNull("another tailnet's name is refused", fresh.node)
         pool.discard(own.id)
+    }
+
+    /**
+     * A live page back on screen checks that its computer is still there, and Ovenlight leaving
+     * ends the check, which would count the time away: the return starts a new one.
+     */
+    @Test
+    fun testALiveCheckEndsWhenOvenlightLeaves() {
+        val app = WebApp(name = "Recipe Box", startURL = URI("https://laptop.tailabc123.ts.net/"), discovered = true)
+        saveCopy(recipeBox, CopyStore.shared, app.dataStoreID)
+        try {
+            val page = onMain {
+                clients.status[Membership.ownerID] = status(
+                    "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+                    peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":true,"UserID":1}""",
+                )
+                clients.pages["https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+                nodes.rememberOwnerSuffix("tailabc123.ts.net")
+                nodes.enableOwner()
+                pool.page(app).apply {
+                    testAnswers = { WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<h1>Live</h1>".byteInputStream()) }
+                }
+            }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            val (onScreen, away) = onMain {
+                page.appeared()
+                val onScreen = page.checksStillLive
+                pool.timersPaused = true
+                onScreen to page.checksStillLive
+            }
+            assertTrue("checks once on screen", onScreen)
+            assertFalse("and stops once Ovenlight leaves", away)
+        } finally {
+            onMain {
+                pool.timersPaused = false
+                pool.discard(app.id)
+            }
+            CopyStore.shared.remove(app.dataStoreID)
+        }
     }
 
     @Test
