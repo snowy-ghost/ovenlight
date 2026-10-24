@@ -418,7 +418,7 @@ struct PilotLightCard: View {
         if !store.isActive, !store.isLapsing, let line = PilotLightTip.line(for: store.computers, name: { slug, host in
             OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.first { $0.slug == slug }?.name ?? slug
         }) {
-            TipView(PilotLightTip(line: line)) { _ in router.present(.settings) }
+            TipView(PilotLightTip(line: line)) { _ in router.present(.pilotLight) }
                 .padding(.horizontal, 26)
                 .padding(.bottom, 8)
         }

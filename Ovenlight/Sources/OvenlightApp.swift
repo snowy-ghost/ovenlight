@@ -253,6 +253,8 @@ enum RootSheet: Identifiable {
     case sharing
     case addApp
     case settings
+    /// Straight to Pilot Light, from its card.
+    case pilotLight
     case invite(OwnerSharing.Machine, AdminApp)
     case people(machineID: String, slug: String)
 
@@ -264,6 +266,7 @@ enum RootSheet: Identifiable {
         case .sharing: "sharing"
         case .addApp: "add"
         case .settings: "settings"
+        case .pilotLight: "pilot light"
         case .invite(let machine, let app): "invite \(machine.id) \(app.slug)"
         case .people(let machineID, let slug): "people \(machineID) \(slug)"
         }
@@ -436,6 +439,11 @@ struct RootView: View {
             AddAppView()
         case .settings:
             SettingsView()
+        case .pilotLight:
+            NavigationStack {
+                PilotLightView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { router.sheet = nil } } }
+            }
         case .invite(let machine, let app):
             InviteComposer(machine: machine, app: app)
         case .people(let machineID, let slug):
