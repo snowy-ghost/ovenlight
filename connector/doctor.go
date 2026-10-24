@@ -33,7 +33,7 @@ type Check struct {
 	URL     string `json:"url,omitempty"`
 
 	unanswered   string   // the request the app didn't answer, for checkApp
-	startNoStore bool     // the start page answered with no-store, for keepWarmChecks
+	startNoStore bool     // the start page answered with no-store, for appChecks
 	noStore      []string // the paths Message names, which whoever sent the requests chose, for fenceNoStore
 }
 

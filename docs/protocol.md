@@ -382,16 +382,15 @@ when its host is a `ts.net` name:
   when a live page has loaded again. On the Home Screen, an app whose computer doesn't
   answer shows the copy's clock on its icon, where one without a copy dims.
 - While the copy shows because the computer can't be reached, it looks for the computer
-  for a minute after the copy opens, and for a minute each time the app comes back on
-  screen or the iPhone comes back online. The app goes live once the computer answers,
-  back on the page the copy replaced, or the one it opened on for a tapped link, unless
-  the person moved on in the copy. Reload, or Try Again from the copy's label, looks for
-  15 seconds, saying so on the label, and restarts a node that failed. If the computer
-  still doesn't answer, the copy stays as it was. A change the copy turns down makes the
-  label say "Not saved" for a moment, and VoiceOver says it too. A form that sends one
-  stays as it was, with what the person typed. Send Feedback waits for the computer. A
-  copy whose page ends shows again at once, and one that can't load gives way to an error
-  with Try Again.
+  every few seconds for as long as it stays on screen. The app goes live once the
+  computer answers, back on the page the copy replaced, or the one it opened on for a
+  tapped link, unless the person moved on in the copy. Reload, or Try Again from the
+  copy's label, looks for 15 seconds, saying so on the label, and restarts a node that
+  failed. If the computer still doesn't answer, the copy stays as it was. A change the
+  copy turns down makes the label say "Not saved" for a moment, and VoiceOver says it
+  too. A form that sends one stays as it was, with what the person typed. Send Feedback
+  waits for the computer. A copy whose page ends shows again at once, and one that can't
+  load gives way to an error with Try Again.
 - The copy is part of the app's data on the iPhone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one.
 
