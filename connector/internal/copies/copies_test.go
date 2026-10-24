@@ -180,6 +180,8 @@ func recipes(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusFound)
 	case "/away":
 		http.Redirect(w, r, "https://example.com/", http.StatusFound)
+	case "/login":
+		http.Redirect(w, r, "/session?token=abc", http.StatusFound)
 	case "/me":
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte("private"))
@@ -193,7 +195,7 @@ func recipes(w http.ResponseWriter, r *http.Request) {
 func TestBuildReplaysAsTheMember(t *testing.T) {
 	s, _ := storeIn(t)
 	a := newApp(t, recipes)
-	for _, p := range []string{"/app.js", "/old", "/away", "/me", "/broken", "/deleted"} {
+	for _, p := range []string{"/app.js", "/old", "/away", "/login", "/me", "/broken", "/deleted"} {
 		s.Record(t.Context(), "sam", p, "")
 	}
 	man, err := s.Build(t.Context(), "sam", host, map[string]string{"role": "guest"}, a.fetchAs("guest:sam"))
@@ -225,8 +227,8 @@ func TestBuildReplaysAsTheMember(t *testing.T) {
 	if body, _ := os.ReadFile(path); string(body) != "<h1>Recipes for guest:sam</h1>" || home.Size != int64(len(body)) {
 		t.Errorf("body = %q", body)
 	}
-	// Paths that are gone, became no-store or redirect away aren't asked again, but one
-	// that failed is, and the start page, once answered, is kept like the rest.
+	// Paths that are gone, became no-store, or redirect away or to a secret aren't asked
+	// again, but one that failed is, and the start page, once answered, is kept like the rest.
 	if got := paths(s, "sam"); got != "/app.js /old /broken /" {
 		t.Errorf("kept = %v", got)
 	}
@@ -638,19 +640,42 @@ func TestAFailingPathGoesAfterAMonth(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken.Store(true)
+	// The person keeps opening the app, so only the failing path goes.
 	for range 2 {
 		c.add(10 * 24 * time.Hour)
+		s.Record(t.Context(), "sam", "/", "")
 		man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 		if err != nil || entry(man, "/x") == nil || entry(man, "/x").Body != entry(first, "/x").Body {
 			t.Fatalf("the last answer wasn't kept: %+v, %v", man, err)
 		}
 	}
 	c.add(requestTTL - 20*24*time.Hour + time.Hour)
+	s.Record(t.Context(), "sam", "/", "")
 	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 	if err != nil || entry(man, "/x") != nil || paths(s, "sam") != "/" {
 		t.Errorf("after a month: %+v, %v, paths %q", man, err, paths(s, "sam"))
 	}
 	removedSoon(t, filepath.Join(s.dir, "bodies", entry(first, "/x").Body))
+}
+
+// Copies made while the person stays away don't keep their paths: those drop out a month
+// after the person last opened the app.
+func TestPathsGoAMonthAfterThePersonStopsOpeningTheApp(t *testing.T) {
+	s, c := storeIn(t)
+	a := newApp(t, recipes)
+	s.Record(t.Context(), "sam", "/app.js", "")
+	for range 4 {
+		if _, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil {
+			t.Fatal(err)
+		}
+		c.add(10 * 24 * time.Hour)
+	}
+	if _, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil {
+		t.Fatal(err)
+	}
+	if got := paths(s, "sam"); strings.Contains(got, "/app.js") {
+		t.Errorf("paths = %q", got)
+	}
 }
 
 // A last answer stands in for a month at most, even for a path the person keeps opening.

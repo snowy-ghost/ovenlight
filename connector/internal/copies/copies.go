@@ -153,13 +153,13 @@ func newStore(dir string) *Store {
 // not one the app marked no-store, not one too long to keep, and not one whose query may
 // carry a secret, since the paths are kept on disk to replay.
 func Worth(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
-	return !noStore(resp) && keepable(method, u, req, status, resp)
+	return !NoStore(resp) && keepable(method, u, req, status, resp)
 }
 
 // LeftOut reports whether a GET would belong in the member's copy but for the no-store
 // the app marked it with.
 func LeftOut(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
-	return noStore(resp) && keepable(method, u, req, status, resp)
+	return NoStore(resp) && keepable(method, u, req, status, resp)
 }
 
 // keepable is Worth, no-store aside.
@@ -193,9 +193,7 @@ func isRedirect(status int) bool { return status >= 300 && status < 400 }
 
 // NoStore reports whether an answer says it must never be stored, which keeps it out of
 // every copy.
-func NoStore(h http.Header) bool { return noStore(h) }
-
-func noStore(h http.Header) bool {
+func NoStore(h http.Header) bool {
 	for _, v := range h.Values("Cache-Control") {
 		for _, d := range strings.Split(v, ",") {
 			if strings.EqualFold(strings.TrimSpace(d), "no-store") {
@@ -267,6 +265,24 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 // trim drops paths not seen for requestTTL, then, most recently seen first, every query of
 // a path past maxVariants (the path without one isn't a query) and every path past
 // maxRequests.
+// lastOpened is when the member last asked for a page of the app themselves.
+func lastOpened(rs []Request) time.Time {
+	var last time.Time
+	for _, r := range rs {
+		if r.Opened {
+			last = later(last, r.Seen)
+		}
+	}
+	return last
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
 func trim(rs []Request, now time.Time) []Request {
 	rs = slices.DeleteFunc(rs, func(r Request) bool { return now.Sub(r.Seen) > requestTTL })
 	slices.SortStableFunc(rs, func(a, b Request) int { return b.Seen.Compare(a.Seen) })
@@ -372,9 +388,13 @@ func (s *Store) build(ctx context.Context, m *member, prev *Manifest, refusedSin
 		m.Manifest = man
 	}
 	m.Requests = slices.DeleteFunc(m.Requests, func(r Request) bool { return slices.Contains(dropped, r.Path) })
+	// A browser takes cached answers without asking, so a path the app answers counts as
+	// used when the member last opened the app, not when the copy was made: every path
+	// drops out once the member stops opening the app, however often copies are made.
+	visited := lastOpened(m.Requests)
 	for i, r := range m.Requests {
 		if slices.Contains(answered, r.Path) {
-			m.Requests[i].Seen, m.Requests[i].Answered = now, now
+			m.Requests[i].Seen, m.Requests[i].Answered = later(r.Seen, visited), now
 		}
 	}
 	// The start page, always asked, is kept like a path the member used once answered, so
@@ -545,7 +565,7 @@ func (s *Store) fetchOne(ctx context.Context, m *member, r Request, host string,
 		return result{outcome: failed}
 	}
 	headers, ok := keptHeaders(resp, host)
-	if !keptStatus(resp.StatusCode) || noStore(resp.Header) || isStream(resp.Header) || !ok {
+	if !keptStatus(resp.StatusCode) || NoStore(resp.Header) || isStream(resp.Header) || !ok {
 		return result{outcome: gone}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
@@ -582,7 +602,8 @@ func keptHeaders(resp *http.Response, host string) (map[string]string, bool) {
 	}
 	if isRedirect(resp.StatusCode) {
 		loc := resp.Header.Get("Location")
-		if !sameOrigin(loc, host) {
+		u, err := url.Parse(loc)
+		if !sameOrigin(loc, host) || err != nil || secretQuery(u.RawQuery) {
 			return nil, false
 		}
 		h["Location"] = loc
