@@ -29,9 +29,9 @@ import (
 // person's Keep Warm copy of each app on the relay, sealed for each of their phones (see
 // internal/mailbox), plus a starter copy for each open invite, so a phone can open one
 // while this computer can't be reached. One loop sends them, and only it writes the
-// mailbox's ledger. A round builds every copy, sends the relay the full list of objects,
-// uploads what the relay lacks and what changed, then wakes the phones whose copy
-// changed.
+// mailbox's ledger. A round builds each copy that could go, sends the relay the full
+// list of objects, uploads what the relay lacks and what changed, then wakes the phones
+// whose copy changed.
 const (
 	// mailboxBackstop is the longest between rounds.
 	mailboxBackstop = 6 * time.Hour
@@ -62,6 +62,8 @@ type mailboxState struct {
 	hold     time.Time // no round before this: the relay asked for a pause or refused the connector
 	tooLarge map[string]bool
 	refused  map[string]refusal // by object
+	written  map[string]bool    // the apps written through since the last round
+	wide     bool               // something else asked for a round since the last one
 }
 
 func openMailbox(stateDir string) (*mailboxState, error) {
@@ -72,27 +74,62 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}}, nil
 }
 
-// pokeMailbox asks for a round now: something a copy depends on changed.
+// pokeMailbox asks for a round of every app now: something a copy depends on changed.
 func (p *pilot) pokeMailbox() {
 	if p == nil || p.box == nil {
 		return
 	}
+	p.box.mu.Lock()
+	p.box.wide = true
+	p.box.mu.Unlock()
+	p.box.wake()
+}
+
+func (b *mailboxState) wake() {
 	select {
-	case p.box.poke <- struct{}{}:
+	case b.poke <- struct{}{}:
 	default:
 	}
 }
 
-// pokeMailboxSoon asks for a round mailboxAfterWrite from now, after a write through an
-// app: a burst of writes makes one round.
-func (p *pilot) pokeMailboxSoon() {
-	if p == nil || p.box == nil || p.box.soon.Swap(true) {
+// pokeMailboxSoon asks for a round of the app mailboxAfterWrite from now, after a write
+// through it: a burst of writes makes one round.
+func (p *pilot) pokeMailboxSoon(slug string) {
+	if p == nil || p.box == nil {
+		return
+	}
+	b := p.box
+	b.mu.Lock()
+	if b.written == nil {
+		b.written = map[string]bool{}
+	}
+	b.written[slug] = true
+	b.mu.Unlock()
+	if b.soon.Swap(true) {
 		return
 	}
 	time.AfterFunc(mailboxAfterWrite, func() {
-		p.box.soon.Store(false)
-		p.pokeMailbox()
+		b.soon.Store(false)
+		b.mu.Lock()
+		left := len(b.written) > 0 // or a round since took them
+		b.mu.Unlock()
+		if left {
+			b.wake()
+		}
 	})
+}
+
+// scope is the apps a round builds, nil for every app: only those written through since
+// the last round, when nothing else asked for it.
+func (b *mailboxState) scope() map[string]bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	only := b.written
+	if b.wide {
+		only = nil
+	}
+	b.written, b.wide = nil, false
+	return only
 }
 
 func (b *mailboxState) nextRound() time.Time {
@@ -135,6 +172,9 @@ func (d *daemon) mailboxLoop() {
 			if p.now().Round(0).Before(p.box.nextRound()) {
 				continue
 			}
+			p.box.mu.Lock()
+			p.box.wide = true
+			p.box.mu.Unlock()
 		}
 		d.mailboxRound()
 	}
@@ -224,11 +264,17 @@ func (d *daemon) mailboxRound() {
 		return
 	}
 	r := &boxRound{d: d, now: now, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
-	decided := r.plan(ctx)
+	only := box.scope()
+	decided := r.plan(ctx, only)
 	if ctx.Err() != nil {
 		return
 	}
 	box.mu.Lock()
+	for slug, large := range box.tooLarge {
+		if only != nil && !only[slug] {
+			r.tooLarge[slug] = large // not built this round
+		}
+	}
 	box.tooLarge = r.tooLarge
 	box.mu.Unlock()
 	// The slots of apps no longer published go, but for their revocations.
@@ -269,13 +315,15 @@ func settlePending(r *mailbox.Record, now time.Time) {
 	r.Pending = nil
 }
 
-// plan builds every copy the mailbox should hold, and reports the apps it decided for.
-func (r *boxRound) plan(ctx context.Context) (decided map[string]bool) {
+// plan builds the copies the mailbox should hold, of the apps in only or of every app,
+// and reports the apps it decided for. A person sent a copy within the pace on every
+// device isn't built, since none could be sent another.
+func (r *boxRound) plan(ctx context.Context, only map[string]bool) (decided map[string]bool) {
 	d, p := r.d, r.d.pilot
 	decided = map[string]bool{}
 	for _, n := range d.snapshot() {
 		app, host := n.App(), n.DNSName()
-		if host == "" {
+		if host == "" || only != nil && !only[app.Slug] {
 			continue
 		}
 		decided[app.Slug] = true
@@ -298,6 +346,13 @@ func (r *boxRound) plan(ctx context.Context) (decided map[string]bool) {
 		}
 		var objs []*boxTarget
 		for _, userID := range slices.Sorted(maps.Keys(people)) {
+			var keys []string
+			for _, reg := range people[userID] {
+				keys = append(keys, push.BoxManifest+"/"+mailbox.SlotName(reg.key))
+			}
+			if r.paced(keys...) {
+				continue
+			}
 			c, ok := d.memberCaller(n, userID)
 			man, err := (*copies.Manifest)(nil), errors.New("no such member")
 			if ok {
@@ -344,6 +399,22 @@ func (r *boxRound) plan(ctx context.Context) (decided map[string]bool) {
 		}
 	}
 	return decided
+}
+
+// paced is whether every one of the slots was sent a copy within the pace, so none can
+// be sent another yet: they're kept as they are, and a round comes once the pace ends.
+func (r *boxRound) paced(keys ...string) bool {
+	for _, key := range keys {
+		slot, ok := r.rec.Slots[key]
+		if !ok || slot.Device != nil || r.now.Sub(slot.Sent) >= mailboxPace {
+			return false
+		}
+	}
+	for _, key := range keys {
+		r.kept[key] = true
+		r.d.pilot.box.dueBy(r.rec.Slots[key].Sent.Add(mailboxPace))
+	}
+	return true
 }
 
 func wakeFor(reg push.Registration) *push.Device {
@@ -416,7 +487,7 @@ func (r *boxRound) starters(ctx context.Context, n *appNode, app App, host strin
 	d.sh.mu.Lock()
 	var invites []Invite
 	for _, inv := range d.sh.st.Invites {
-		if inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && inv.KeyHash != "" {
+		if inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && inv.KeyHash != "" && !r.paced(starterKey(inv, host)) {
 			invites = append(invites, inv)
 		}
 	}

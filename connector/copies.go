@@ -93,7 +93,7 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 	// A write may change what anyone's copy holds, so the mailbox sends them again.
 	if n.host != nil && n.App().KeepWarm != keepWarmOff && resp.StatusCode < 400 &&
 		req.Method != http.MethodGet && req.Method != http.MethodHead && req.Method != http.MethodOptions {
-		n.host.pilot.pokeMailboxSoon()
+		n.host.pilot.pokeMailboxSoon(n.App().Slug)
 	}
 	if !n.App().keepsCopiesFor(c.Role) {
 		return nil

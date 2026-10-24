@@ -352,6 +352,44 @@ func TestMailboxRevocations(t *testing.T) {
 	}
 }
 
+// A round builds no copy it couldn't send: none of a person sent one within the pace,
+// and after a write only the app written through.
+func TestMailboxBuildsOnlyWhatCanGo(t *testing.T) {
+	d, relay, clock, a := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	getAs(n, ownerID, "/")
+	d.mailboxRound()
+	replays := func() int {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.copied)
+	}
+	built := replays()
+
+	d.cfg.OwnerLabel = "Alexandra"
+	clock.add(2 * time.Minute)
+	d.mailboxRound()
+	if replays() != built || relay.object(slotOf(t, phone)) == nil {
+		t.Fatalf("within the pace: %d replays, manifest held %v", replays()-built, relay.object(slotOf(t, phone)) != nil)
+	}
+	if due := d.pilot.box.nextRound(); !due.Equal(wireT0.Add(mailboxPace)) {
+		t.Errorf("the next round is due %v", due)
+	}
+
+	clock.add(mailboxPace)
+	d.pilot.pokeMailboxSoon("another-app")
+	d.mailboxRound()
+	if replays() != built || relay.object(slotOf(t, phone)) == nil {
+		t.Fatalf("after a write to another app: %d replays", replays()-built)
+	}
+	d.mailboxRound()
+	if replays() == built || bodyOf(t, relay, openSlot(t, relay, phone).Entries[0]) != "<h1>Hello, Alexandra</h1>" {
+		t.Fatal("the next round of every app didn't send the change")
+	}
+}
+
 // putsOf is how many PUTs of a kind of object the relay was sent.
 func (f *fakeRelay) putsOf(kind string) int {
 	f.mu.Lock()
