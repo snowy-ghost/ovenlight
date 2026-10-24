@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import android.security.keystore.UserNotAuthenticatedException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
@@ -229,22 +230,31 @@ class KeepWarmTests {
         assertNotNull("back once the key opens it", CopyStore(store.root, seal).copy(id))
     }
 
-    /** Android only: a seal refused while the phone is locked fails, and leaves every copy and the key as they were. */
+    /**
+     * Android only: a seal refused for the lock fails, and leaves every copy and the key as they
+     * were. Keystore says so itself while keyguard says unlocked, as after a face or trust-agent
+     * unlock on Android 12 to 14.
+     */
     @Test
     fun testASealRefusedWhileLockedDeletesNothing() {
         class Locked(key: SecretKey) : KeySeal(key) {
             var locked = false
+            var refusal: InvalidKeyException? = null
 
             override val isLocked: Boolean get() = locked
 
-            override fun seal(plain: ByteArray, name: String): ByteArray = if (locked) throw InvalidKeyException() else super.seal(plain, name)
+            override fun seal(plain: ByteArray, name: String): ByteArray = refusal?.let { throw it } ?: super.seal(plain, name)
         }
         val seal = Locked(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
         val store = temporaryStore(seal)
         val kept = saveCopy(recipeBox, store)
         seal.locked = true
+        seal.refusal = InvalidKeyException()
         assertThrows(InvalidKeyException::class.java) { store.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID()) }
         seal.locked = false
+        seal.refusal = UserNotAuthenticatedException()
+        assertThrows(UserNotAuthenticatedException::class.java) { store.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID()) }
+        seal.refusal = null
         assertNotNull("the copy, under the same key", store.copy(kept))
     }
 

@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -163,9 +164,12 @@ open class KeySeal(@Volatile private var key: SecretKey) : CopySeal {
 
 /**
  * The phone's seal: an AES-256 key in Android Keystore that works only while the phone is
- * unlocked, as the iPhone's copies are readable only then. Without a screen lock the phone
- * counts as unlocked, as an iPhone without a passcode does. Only [CopyStore] makes the key,
- * once every copy sealed under the one before has gone.
+ * unlocked, as the iPhone's copies are readable only then. From Android 15, a phone without a
+ * screen lock counts as unlocked, as an iPhone without a passcode does. Android 12 to 14 can't
+ * make or use the key without a screen lock, delete it when the screen lock is removed, and
+ * keep refusing it after a face or trust-agent unlock until the next PIN, pattern, password or
+ * strong biometric. Only [CopyStore] makes the key, once every copy sealed under the one
+ * before has gone.
  */
 class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
     override fun seal(plain: ByteArray, name: String): ByteArray {
@@ -377,11 +381,12 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * [plain] sealed as the store's file [name]. A fetch runs only while Ovenlight is in use, so
-     * a key refused twice while the phone is unlocked is missing, or broken for good (as KeyMint
-     * leaves one after a firmware update). Then every copy goes, since none can be read again
-     * and a fetch would count their bodies as here, and a new key takes its place: the next
-     * fetch brings every body again. The second try waits for any new key another seal is
-     * making, so the bodies sealed at once share one.
+     * a key refused twice, and not for the lock, is missing (as Android 12 to 14 leave it once
+     * the screen lock is removed) or broken for good (as KeyMint leaves one after a firmware
+     * update). Then every copy goes, since none can be read again and a fetch would count their
+     * bodies as here, and a new key takes its place: the next fetch brings every body again.
+     * The second try waits for any new key another seal is making, so the bodies sealed at once
+     * share one.
      */
     private fun sealed(plain: ByteArray, storeID: UUID, name: String): ByteArray {
         val under = sealedName(directory(storeID), name)
@@ -393,7 +398,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             try {
                 return seal.seal(plain, under)
             } catch (refusal: GeneralSecurityException) {
-                if (seal.isLocked) throw refusal
+                // The lock's refusal: Keystore's own word for it (which Android 12 to 14 also give
+                // after a face or trust-agent unlock), or any refusal while the phone is locked.
+                if (refusal is UserNotAuthenticatedException || seal.isLocked) throw refusal
             }
             removeAll()
             seal.newKey()
