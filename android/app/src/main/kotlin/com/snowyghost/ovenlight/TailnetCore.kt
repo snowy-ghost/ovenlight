@@ -24,6 +24,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.Credentials
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -172,8 +173,20 @@ object TailnetCore : Platform, TailnetClients {
      * the cap is no answer either, since every fetch here is a small page, manifest, API answer or
      * feedback screenshot.
      */
-    override fun session(routeKey: String, timeoutMillis: Long, totalMillis: Long): Send {
-        val client = client(routeKey)
+    override fun session(routeKey: String, timeoutMillis: Long, totalMillis: Long): Send = session(client(routeKey), timeoutMillis, totalMillis)
+
+    /**
+     * The connector may take half a minute to make a copy, and a body runs to 8 MiB. Copy calls
+     * have their own dispatcher: OkHttp runs 5 calls at once per host, and a fetch's 4 bodies at
+     * once (each held until it's read whole) would leave the app's admin calls, feedback and
+     * probes one between them.
+     */
+    override fun copySession(routeKey: String): Send = session(client(routeKey).dispatcher(copies), 45_000, 120_000)
+
+    private val copies = Dispatcher()
+
+    private fun session(builder: OkHttpClient.Builder, timeoutMillis: Long, totalMillis: Long): Send {
+        val client = builder
             .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
             .writeTimeout(timeoutMillis, TimeUnit.MILLISECONDS)

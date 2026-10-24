@@ -175,6 +175,7 @@ class AppModel(context: Context) {
         nodes.canHear = { TailnetCore.online.value && !lifecycle.inExcursion }
         nodes.owner.launcherApps = { registry.apps }
         nodes.appsForCopies = { registry.apps }
+        nodes.openApp = { router.openApp.value }
         scope.launch {
             registry.appsFlow.drop(1).collect { apps ->
                 router.appsChanged(apps)

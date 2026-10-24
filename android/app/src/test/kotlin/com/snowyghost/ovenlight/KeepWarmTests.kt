@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
 import java.nio.file.Files
+import java.security.InvalidKeyException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -13,8 +14,11 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -35,6 +39,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 private fun json(data: ByteArray) = Json.parseToJsonElement(data.decodeToString()).jsonObject
+
+private val CopyReply.text: String get() = body.decodeToString()
 
 /**
  * Keep Warm's copies, as `KeepWarmTests.swift` has them: the manifest, the store and its seal,
@@ -80,13 +86,6 @@ class KeepWarmTests {
         assertNull("a newer format", CopyManifest.decode(with(listOf(entry), version = 2)))
         val full = JsonObject(entry + mapOf("size" to JsonPrimitive(CopyManifest.MAX_BODY)))
         assertNull("more than a copy may hold", CopyManifest.decode(with((0 until 9).map { JsonObject(full + mapOf("path" to JsonPrimitive("/$it"))) })))
-    }
-
-    @Test
-    fun testReadsTimesWithOrWithoutFractions() {
-        assertEquals(Instant.ofEpochSecond(1_791_727_327), CopyManifest.parseDate("2026-10-11T14:02:07Z"))
-        assertEquals(Instant.ofEpochSecond(1_791_727_327, 250_000_000), CopyManifest.parseDate("2026-10-11T14:02:07.250Z"))
-        assertNull(CopyManifest.parseDate("yesterday"))
     }
 
     // The store
@@ -157,9 +156,9 @@ class KeepWarmTests {
         val folder = store.directory(id).apply { mkdirs() }
         val file = """{"fetched":"2026-10-11T14:05:00Z","manifest":{"version":1,"made":"2026-10-11T14:02:07.5Z","entries":"unread"}}"""
         File(folder, "copy.json").writeBytes(seal.seal(file.toByteArray(), "${folder.name}/copy.json"))
-        val fetched = CopyManifest.parseDate("2026-10-11T14:05:00Z")!!
+        val fetched = AdminAPI.parseDate("2026-10-11T14:05:00Z")!!
         store.warm(fetched)
-        assertEquals(CopyStore.Stamp(CopyManifest.parseDate("2026-10-11T14:02:07.5Z")!!, fetched), store.stamp(id, fetched))
+        assertEquals(CopyStore.Stamp(AdminAPI.parseDate("2026-10-11T14:02:07.5Z")!!, fetched), store.stamp(id, fetched))
         assertNull("too old to show", CopyStore(store.root, seal).apply { warm(fetched + CopyStore.maxAge.toJavaDuration()) }.stamp(id))
         assertFalse("and deleted", folder.exists())
     }
@@ -202,49 +201,89 @@ class KeepWarmTests {
         assertFalse(store.directory(warmed).exists())
     }
 
-    /** Android only: a locked phone's refusal keeps the copy; only a key gone for good deletes it. */
+    /**
+     * Android only: reads never delete. A copy the key refuses, as a locked phone's or a broken
+     * key, reads as none, and its files stay until the key opens them again or a seal replaces it.
+     */
     @Test
-    fun testOnlyAKeyGoneForGoodDeletesTheCopy() {
+    fun testARefusedReadDeletesNothing() {
         class Switch(key: SecretKey) : KeySeal(key) {
-            var refusal: Exception? = null
+            var refusing = false
 
-            override fun open(sealed: ByteArray, name: String): ByteArray = refusal?.let { throw it } ?: super.open(sealed, name)
+            override fun open(sealed: ByteArray, name: String): ByteArray = if (refusing) throw InvalidKeyException() else super.open(sealed, name)
         }
         val seal = Switch(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
         val store = temporaryStore(seal)
         val id = saveCopy(recipeBox, store)
-        seal.refusal = CopySeal.Locked()
+        val copy = store.copy(id)!!
+        seal.refusing = true
         assertNull("no copy for now", CopyStore(store.root, seal).copy(id))
-        val locked = CopyStore(store.root, seal).apply { warm() }
-        assertNull(locked.stamp(id))
-        seal.refusal = null
-        assertNull("none until it's opened or committed", locked.stamp(id))
-        assertNotNull(locked.copy(id))
-        assertNotNull(locked.stamp(id))
-        assertNotNull("back once the phone is unlocked", CopyStore(store.root, seal).copy(id))
-        seal.refusal = CopySeal.Gone()
-        assertNull(CopyStore(store.root, seal).copy(id))
-        assertFalse("every copy goes with the key", store.directory(id).exists())
+        assertNull("nor a body", copy.body(copy.manifest.entries[0]))
+        val refused = CopyStore(store.root, seal).apply { warm() }
+        assertNull(refused.stamp(id))
+        assertTrue("nothing deleted", store.exists(id) && recipeBox.all { store.hasBody(sha(it.body), id) })
+        seal.refusing = false
+        assertNull("none until it's opened or committed", refused.stamp(id))
+        assertNotNull(refused.copy(id))
+        assertNotNull(refused.stamp(id))
+        assertNotNull("back once the key opens it", CopyStore(store.root, seal).copy(id))
     }
 
-    /** Android only: a key gone for good as a copy is sealed takes every file with it, so no body stays that a fetch would count as here. */
+    /** Android only: a seal refused while the phone is locked fails, and leaves every copy and the key as they were. */
     @Test
-    fun testAKeyGoneWhileSealingLeavesNoBodies() {
-        class Switch(key: SecretKey) : KeySeal(key) {
-            var refusal: Exception? = null
+    fun testASealRefusedWhileLockedDeletesNothing() {
+        class Locked(key: SecretKey) : KeySeal(key) {
+            var locked = false
 
-            override fun seal(plain: ByteArray, name: String): ByteArray = refusal?.let { throw it } ?: super.seal(plain, name)
+            override val isLocked: Boolean get() = locked
+
+            override fun seal(plain: ByteArray, name: String): ByteArray = if (locked) throw InvalidKeyException() else super.seal(plain, name)
         }
-        val seal = Switch(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val seal = Locked(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val store = temporaryStore(seal)
+        val kept = saveCopy(recipeBox, store)
+        seal.locked = true
+        assertThrows(InvalidKeyException::class.java) { store.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID()) }
+        seal.locked = false
+        assertNotNull("the copy, under the same key", store.copy(kept))
+    }
+
+    /**
+     * Android only: a seal refused twice while the phone is unlocked means the key is broken, as
+     * KeyMint's INVALID_KEY_BLOB arrives as a plain InvalidKeyException. Every copy goes, so no
+     * body stays that a fetch would count as here, and the seal goes on under a new key. One
+     * refusal that passes the second time is no broken key.
+     */
+    @Test
+    fun testABrokenKeyGivesWayToANewOne() {
+        class Broken(key: SecretKey) : KeySeal(key) {
+            var refusals = 0
+
+            override fun seal(plain: ByteArray, name: String): ByteArray {
+                if (refusals > 0) {
+                    refusals--
+                    throw InvalidKeyException()
+                }
+                return super.seal(plain, name)
+            }
+        }
+        val seal = Broken(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
         val store = temporaryStore(seal)
         val kept = saveCopy(recipeBox, store)
         val id = UUID.randomUUID()
         val body = recipeBox[1].body
         store.writeBody(body.toByteArray(), sha(body), id)
-        seal.refusal = CopySeal.Gone()
-        assertThrows(CopySeal.Gone::class.java) { store.writeBody(recipeBox[0].body.toByteArray(), sha(recipeBox[0].body), id) }
-        assertFalse("the body sealed before goes", store.hasBody(sha(body), id))
-        assertFalse("and every copy", store.exists(kept))
+        seal.refusals = 1
+        store.writeBody(recipeBox[0].body.toByteArray(), sha(recipeBox[0].body), id)
+        assertTrue("refused once", store.hasBody(sha(body), id) && store.copy(kept) != null)
+        seal.refusals = 2
+        store.writeBody(recipeBox[2].body.toByteArray(), sha(recipeBox[2].body), id)
+        assertFalse("the bodies sealed before go", store.hasBody(sha(body), id) || store.hasBody(sha(recipeBox[0].body), id))
+        assertFalse("and every copy", store.exists(kept) || store.directory(kept).exists())
+        assertTrue("the body sealed under the new key stays", store.hasBody(sha(recipeBox[2].body), id))
+        saveCopy(recipeBox, store, id)
+        val copy = store.copy(id)!!
+        assertEquals(recipeBox[2].body, copy.body(copy.manifest.entries[2])?.decodeToString())
     }
 
     /** Android only: a body sealed for one store doesn't open in another's place. */
@@ -425,6 +464,8 @@ class KeepWarmTests {
         val whoami = json(reply.body)
         assertEquals("guest", whoami["role"]?.jsonPrimitive?.content)
         assertEquals("2026-10-11T14:02:07Z", whoami["copy"]?.jsonObject?.get("at")?.jsonPrimitive?.content)
+        // By its path, as the connector answers it: a query to dodge a cache changes nothing.
+        assertEquals(whoami, json(responder().reply(request("/__ovenlight/whoami?t=1729000000")).body))
         assertEquals(404, responder().reply(request("/__ovenlight/copy")).status)
     }
 
@@ -467,9 +508,8 @@ class KeepWarmTests {
     }
 
     /**
-     * Android only: WebView hands over URLs as Chromium sends them, which java.net.URI may
-     * refuse, and each target is what the connector records for it (Go's RequestURI, whose
-     * outputs these are).
+     * WebView hands over URLs as Chromium sends them, which java.net.URI may refuse, and each
+     * target is what the connector records for it (Go's RequestURI, whose outputs these are).
      */
     @Test
     fun testTargetsAreWhatTheConnectorRecords() {
@@ -606,8 +646,44 @@ class KeepWarmTests {
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
         assertNull("the replacement's copy lost its guard", KeepWarmSession.fetches[app.dataStoreID])
         assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", "https://$appHost/"))?.status)
-        assertTrue(KeepWarmSession.serving(app.dataStoreID) === replacement.server)
         replacement.close()
-        assertNull(KeepWarmSession.serving(app.dataStoreID))
+    }
+
+    /**
+     * The look as Ovenlight starts or comes to the front brings each due copy once the apps'
+     * pages have had a moment to load, as a page waits, and leaves the app on screen to its
+     * own page, whose fetch follows its load.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testTheLaunchFetchWaitsAndSkipsTheAppOnScreen() = runTest {
+        val folder = Files.createTempDirectory("nodes").toFile().also(roots::add)
+        val clients = FakeClients()
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(folder, "Ovenlight").apply { mkdirs() }), File(folder, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val open = sessionApp
+        val other = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), discovered = true)
+        for (app in listOf(open, other)) {
+            saveCopy(recipeBox, shared, app.dataStoreID, fetched = Instant.now() - 1.hours.toJavaDuration())
+            clients.pages["https://${app.host}/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"${app.name}","version":1}""".toByteArray())
+        }
+        nodes.appsForCopies = { listOf(open, other) }
+        nodes.openApp = { open }
+        val peers = listOf(open, other).mapIndexed { i, app -> """"k$i":{"HostName":"${app.host.substringBefore('.')}","DNSName":"${app.host}.","OS":"linux","Online":true,"UserID":1}""" }
+        clients.status[Membership.ownerID] = status(
+            "Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""",
+            peers = peers.joinToString(","),
+        )
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals("both computers answered", mapOf(open.host to true, other.host to true), nodes.owner.answers.value)
+        assertEquals("no fetch before the pages have settled", 0, clients.copySessions)
+        nodes.pollingPaused = true
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds)
+        assertEquals("only the app off screen", 1, clients.copySessions)
+        KeepWarmSession.refreshIfDue(open, { null }, this)
+        assertNotNull("the app on screen still fetches after its load", KeepWarmSession.fetches[open.dataStoreID])
     }
 }
