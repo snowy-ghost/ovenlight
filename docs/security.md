@@ -701,15 +701,28 @@ told that it is an image its sender chose, and any text in it is data.
   such as a public address, a carrier's in 100.64.0.0/10 or another VPN's.
 - Ovenlight takes WebRTC away from pages. Its traffic wouldn't go through Ovenlight's
   proxy: through a TURN relay a page could reach any address it names, the phone's own
-  network included. A script at the start of every document, in every frame, removes it.
-  On iPhone, WebKit runs it in a frame's first `about:blank` document too, as the frame is
-  made. On Android it doesn't run there: it strips a new `about:blank` frame as it's made,
-  but a page that sets out to can still find WebRTC in a frame's first, empty document,
-  before the frame's own page loads.
-- From iOS 27.1, pages on iPhone can use WebTransport. The content rules don't cover it,
-  but the data store's SOCKS5 proxy does, and every release route sets that proxy (its
-  node's, or one that refuses every connection). A route without one would need
-  WebTransport removed, as WebRTC is.
+  network included. On iPhone it takes WebTransport away too. On iOS 26, WebKit sends
+  WebTransport straight to the address a page names, past the proxy and the content rules,
+  so a page could reach the phone's own network and show a server of its own the phone's
+  public IP address. On iOS 27, and in Android's WebView behind a proxy, WebTransport fails
+  at once and sends nothing. A script at the start of every document removes them, in every
+  frame's page. On iPhone, WebKit runs it in a frame's first `about:blank` document only when
+  the frame is made without an address to load. On Android it doesn't run there: it strips a
+  new `about:blank` frame as it's made. So a page that sets out to can still find WebRTC in
+  a frame's first, empty document before the frame's own page loads, and on iOS 26
+  WebTransport there or in a worker it starts, and use them to reach the phone's own
+  network and show a server the phone's public IP address. No page script can close this:
+  it needs a way to run Ovenlight's script in those documents, which neither WebView offers.
+- A page's `<link rel=dns-prefetch>` hints have the phone's own DNS look up the names they
+  give, outside the proxy, on iOS 26 and on Android. On iPhone, a content rule drops every
+  hint (with preconnects, which went through the proxy anyway, and `<a ping>` reports), and
+  iOS 27 sends none. On Android nothing can stop them: a page can show the phone's DNS
+  resolver (its network's, or its Private DNS server) names the page chooses, and the
+  server that answers for those names sees which resolver asked. Only the lookup goes outside the proxy, never a connection.
+- Passkeys (WebAuthn) send nothing outside the proxy. On iPhone, iOS 26 turns down every
+  request before it fetches anything, since Ovenlight isn't associated with any app's
+  domain, and iOS 27 fetches a related origin's list only through the proxy. Android's
+  WebView doesn't offer them.
 - While Ovenlight is locked, no page gets the microphone or camera, and an app that an
   `ovenlight://open` link asks for waits for the unlock. Locking also stops any
   microphone or camera stream already running in an open app, on screen or kept in the

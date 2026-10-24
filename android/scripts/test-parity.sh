@@ -26,6 +26,7 @@ testAPageCantAnswerForItsViewport               # WebView has no script world ap
 testAnEndlessAddressGoesNowhere                 # Chromium loads no address past 2 MB, and Android hands on none past 64 KB (testAnOversizedAddressLeavesOvenlightRunning)
 testBlocksLoopbackAndLocalAddressesOnly         # iOS only: WebKit loads loopback and the phone's own address past the proxy; Android's proxy refuses them (proxy_test.go)
 testTheRulesCompile                             # iOS only, as above: WebKit's content rule list
+testPagesAndTheirFramesHaveNoWebTransport       # iOS only: WebKit sends WebTransport past the proxy on iOS 26, Chromium refuses it behind one
 testRedirectsToAddressesComeBackAndNamesFollow  # iOS only, as above: a redirect could take URLSession to them past the proxy
 testSkipsLinksAndIconsOnOtherHosts              # iOS only, as above: a page's link or icon off its own host could name them
 testATakenBackDownloadHoldsItsPlaceForHalfAMinute  # iOS only: WebKit leaks a process assertion for each download a later navigation replaced; Android's DownloadListener holds none
