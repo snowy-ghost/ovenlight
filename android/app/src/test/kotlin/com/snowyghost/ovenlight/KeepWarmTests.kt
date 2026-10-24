@@ -377,9 +377,11 @@ class KeepWarmTests {
         assertTrue("for a key that works only unlocked", keystore.specs.last().isUnlockedDeviceRequired)
         assertEquals("and the old key goes", setOf(keystore.specs.last().keystoreAlias), keystore.byAlias.keys)
         val made = keystore.specs.size
+        val looks = keystore.aliasLooks
         updated.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID())
         updated.warm()
-        assertEquals("the next seal and launch keep it", made, keystore.specs.size)
+        assertEquals("the next seal and return to the front keep it", made, keystore.specs.size)
+        assertEquals("and the return asks Keystore for no old key: only an update leaves one, and it starts Ovenlight anew", looks, keystore.aliasLooks)
     }
 
     /** Makes the phone's key with [keystore] in Android Keystore's place, and returns the keyguard, locked. */
@@ -401,6 +403,9 @@ class KeepWarmTests {
     private class StandInKeystore : Provider("AndroidKeyStore", 1.0, "keeps keys by alias, and the spec each is made with"), AutoCloseable {
         val byAlias = mutableMapOf<String, SecretKey>()
         val specs = mutableListOf<KeyGenParameterSpec>()
+
+        /** How many times a key was looked for by its alias. */
+        var aliasLooks = 0
 
         init {
             putService(object : Service(this, "KeyGenerator", "AES", "", null, null) {
@@ -427,7 +432,7 @@ class KeepWarmTests {
                         byAlias.remove(alias)
                     }
 
-                    override fun engineContainsAlias(alias: String) = alias in byAlias
+                    override fun engineContainsAlias(alias: String) = (alias in byAlias).also { aliasLooks++ }
 
                     override fun engineIsKeyEntry(alias: String) = alias in byAlias
 
