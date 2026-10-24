@@ -5,6 +5,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.GeneralSecurityException
@@ -421,12 +422,19 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     private fun young(fetched: Instant, now: Instant) = java.time.Duration.between(fetched, now).toMillis() < maxAge.inWholeMilliseconds
 
-    /** Replaces [file] whole: a reader sees the old file or the new one, and a fetch cut off leaves the old. */
+    /**
+     * Replaces [file] whole: a reader sees the old file or the new one, and a fetch cut off leaves
+     * the old. The new one is on disk before it takes the name, so a power loss can't leave a
+     * torn body that [hasBody] counts as here.
+     */
     private fun write(file: File, data: ByteArray) {
         file.parentFile?.mkdirs()
         val temporary = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.new")
         try {
-            temporary.writeBytes(data)
+            FileOutputStream(temporary).use {
+                it.write(data)
+                it.fd.sync()
+            }
             Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             temporary.delete()
