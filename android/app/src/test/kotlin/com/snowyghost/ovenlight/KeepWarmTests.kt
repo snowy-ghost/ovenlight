@@ -1,18 +1,28 @@
 package com.snowyghost.ovenlight
 
+import android.app.KeyguardManager
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.UserNotAuthenticatedException
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
 import java.nio.file.Files
 import java.security.InvalidKeyException
+import java.security.Provider
+import java.security.SecureRandom
+import java.security.Security
+import java.security.spec.AlgorithmParameterSpec
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.UUID
 import javax.crypto.KeyGenerator
+import javax.crypto.KeyGeneratorSpi
 import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -39,6 +49,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 private fun json(data: ByteArray) = Json.parseToJsonElement(data.decodeToString()).jsonObject
 
@@ -233,8 +245,8 @@ class KeepWarmTests {
 
     /**
      * Android only: a seal refused for the lock fails, and leaves every copy and the key as they
-     * were. Keystore says so itself while keyguard says unlocked, as after a face or trust-agent
-     * unlock on Android 12 to 14.
+     * were. Keystore says so itself while keyguard says unlocked, as some phones do after a face
+     * unlock.
      */
     @Test
     fun testASealRefusedWhileLockedDeletesNothing() {
@@ -295,6 +307,54 @@ class KeepWarmTests {
         saveCopy(recipeBox, store, id)
         val copy = store.copy(id)!!
         assertEquals(recipeBox[2].body, copy.body(copy.manifest.entries[2])?.decodeToString())
+    }
+
+    /**
+     * Android only: from Android 15 the phone's key works only while the phone is unlocked, and
+     * a refusal while keyguard says locked is the lock's. Below 15, where Android advises against
+     * that limit, the key has none, so keyguard says nothing about a refusal.
+     */
+    @Test
+    @Config(sdk = [35])
+    fun testTheKeyWorksOnlyUnlockedFromAndroid15() = assertKeyUnlockedOnly(true)
+
+    /** Android only: the same, on Android 14. */
+    @Test
+    @Config(sdk = [34])
+    fun testTheKeyHasNoLockLimitBeforeAndroid15() = assertKeyUnlockedOnly(false)
+
+    /** Makes the phone's key, with a stand-in for Android Keystore (which Robolectric lacks) that keeps the spec it's made with. */
+    private fun assertKeyUnlockedOnly(expected: Boolean) {
+        val keyguard = ApplicationProvider.getApplicationContext<Context>().getSystemService(KeyguardManager::class.java)
+        shadowOf(keyguard).setIsDeviceLocked(true)
+        val seal = KeystoreSeal(keyguard)
+        var spec: AlgorithmParameterSpec? = null
+        @Suppress("DEPRECATION") // Android's API has only the constructor with a Double version.
+        val keystore = object : Provider("AndroidKeyStore", 1.0, "keeps the spec a key is made with") {
+            init {
+                putService(object : Service(this, "KeyGenerator", "AES", "", null, null) {
+                    override fun newInstance(constructorParameter: Any?) = object : KeyGeneratorSpi() {
+                        override fun engineInit(random: SecureRandom?) {}
+
+                        override fun engineInit(params: AlgorithmParameterSpec?, random: SecureRandom?) {
+                            spec = params
+                        }
+
+                        override fun engineInit(keysize: Int, random: SecureRandom?) {}
+
+                        override fun engineGenerateKey() = SecretKeySpec(ByteArray(32), "AES")
+                    }
+                })
+            }
+        }
+        Security.addProvider(keystore)
+        try {
+            seal.newKey()
+        } finally {
+            Security.removeProvider(keystore.name)
+        }
+        assertEquals("unlocked only", expected, (spec as KeyGenParameterSpec).isUnlockedDeviceRequired)
+        assertEquals("locked, for the seal", expected, seal.isLocked)
     }
 
     /** Android only: a body sealed for one store doesn't open in another's place. */
