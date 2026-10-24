@@ -92,6 +92,8 @@ struct CopyResponder {
             let body = (try? JSONSerialization.data(withJSONObject: whoami, options: [.sortedKeys])) ?? Data("{}".utf8)
             return HTTPReply(status: 200, headers: common(type: "application/json"), body: body)
         }
+        // no-store also keeps a copy's pages out of WebKit's back-forward cache, from which
+        // one would come back with its scripts running on the live app.
         if !head.target.hasPrefix("/__ovenlight/"), let entry = copy.manifest.entry(for: head.target), let body = copy.body(of: entry) {
             var headers = entry.headers.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
             headers += [("Cache-Control", "no-store"), ("Ovenlight-Copy", made)]

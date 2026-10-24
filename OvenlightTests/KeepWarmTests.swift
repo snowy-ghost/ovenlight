@@ -537,15 +537,17 @@ final class FakeNodeProxy: @unchecked Sendable {
 private final class Browser: NSObject, WKNavigationDelegate {
     let webView: WKWebView
     var certificate: Data?
+    /// Trusted as its coordinator trusts it, in place of `certificate`.
+    var session: KeepWarmSession?
     private let window: UIWindow
     private var finished: CheckedContinuation<Error?, Never>?
 
     struct TimedOut: Error {}
 
-    init(proxy: ProxyConfiguration) {
+    init(proxy: ProxyConfiguration?) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.websiteDataStore.proxyConfigurations = [proxy]
+        configuration.websiteDataStore.proxyConfigurations = proxy.map { [$0] } ?? []
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
@@ -598,7 +600,8 @@ private final class Browser: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                  completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        if let certificate, let credential = KeepWarmTrust.credential(for: challenge, appHost: appHost, certificate: certificate) {
+        if let credential = session?.credential(for: challenge)
+            ?? certificate.flatMap({ KeepWarmTrust.credential(for: challenge, appHost: appHost, certificate: $0) }) {
             completionHandler(.useCredential, credential)
         } else {
             completionHandler(.performDefaultHandling, nil)
@@ -636,9 +639,9 @@ final class KeepWarmWebTests: XCTestCase {
         node.stop()
     }
 
-    private func showCopy(refused: @escaping @Sendable () -> Void = {}) async throws -> CopyServer {
+    private func showCopy(_ answers: [Answer] = recipeBox, refused: @escaping @Sendable () -> Void = {}) async throws -> CopyServer {
         let store = temporaryStore(self)
-        let copy = try XCTUnwrap(store.copy(for: try saveCopy(recipeBox, in: store)))
+        let copy = try XCTUnwrap(store.copy(for: try saveCopy(answers, in: store)))
         let server = try await CopyServer.start(host: appHost, appName: "Recipe Box", start: "/", copy: copy, refused: refused)
         self.server = server
         front.route(appHost, to: server)
@@ -757,6 +760,66 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertEqual(node.connects.count, reached, "nothing reached the computer: \(node.connects)")
         XCTAssertEqual(browser.webView.url?.absoluteString, "https://\(appHost)/", "the empty page keeps the address")
         XCTAssertEqual(browser.webView.backForwardList.backList.count, history, "and adds nothing to history")
+    }
+
+    /// What the copy's page sends as it goes, on `pagehide`, outlives it: a beacon and a
+    /// keepalive fetch reach the copy as the empty page replaces it, and once the address
+    /// goes back they could reach the computer. With the leaving rules on they go nowhere.
+    func testWhatTheCopysPageSendsAsItGoesIsHeldBack() async throws {
+        let refusals = OSAllocatedUnfairLock(initialState: 0)
+        let server = try await showCopy(refused: { refusals.withLock { $0 += 1 } })
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let compiled = await CopyContentRules.leaving.value
+        let leaving = try XCTUnwrap(compiled)
+        func sentAsItGoes() async throws -> Int {
+            let error = await browser.load("https://\(appHost)/")
+            XCTAssertNil(error)
+            _ = try await browser.run("""
+                addEventListener('pagehide', () => {
+                    navigator.sendBeacon('/api/recipes', '{}');
+                    fetch('/api/recipes', { method: 'POST', body: '{}', keepalive: true });
+                });
+                return ''
+                """)
+            let before = refusals.withLock { $0 }
+            let cleared = await browser.clear()
+            XCTAssertNil(cleared)
+            try await Task.sleep(for: .seconds(1))
+            return refusals.withLock { $0 } - before
+        }
+        let sent = try await sentAsItGoes()
+        XCTAssertGreaterThan(sent, 0, "they reach the copy as its page goes")
+        browser.webView.configuration.userContentController.add(leaving)
+        let held = try await sentAsItGoes()
+        XCTAssertEqual(held, 0)
+    }
+
+    /// Back to a page of the copy loads it again, never from WebKit's back-forward cache,
+    /// where its scripts would wake on the live app once the address goes back. A page
+    /// without no-store does come back from the cache.
+    func testCopyPagesStayOutOfTheBackForwardCache() async throws {
+        let server = try await showCopy(recipeBox + [Answer(path: "/list", headers: ["Content-Type": "text/html"], body: "<h1>List</h1>")])
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let pages = try await PageServer(["/a": .init(body: "<h1>A</h1>"), "/b": .init(body: "<h1>B</h1>")])
+        defer { pages.stop() }
+        let plain = Browser(proxy: nil)
+        browsers.append(plain)
+        func restored(in browser: Browser, _ first: String, then second: String) async throws -> Bool {
+            let error = await browser.load(first)
+            XCTAssertNil(error)
+            _ = try await browser.run("window.kept = 'yes'; return ''")
+            let next = await browser.load(second)
+            XCTAssertNil(next)
+            browser.webView.goBack()
+            try await Task.sleep(for: .seconds(1.5))
+            return try await browser.run("return String(window.kept)") == "yes"
+        }
+        let copy = try await restored(in: browser, "https://\(appHost)/", then: "https://\(appHost)/list")
+        XCTAssertFalse(copy)
+        let control = try await restored(in: plain, "http://localhost:\(pages.port)/a", then: "http://localhost:\(pages.port)/b")
+        XCTAssertTrue(control, "the cache is on")
     }
 
     /// No page reaches a tailnet host in plain HTTP, on any port: the front proxy passes only
@@ -1002,5 +1065,34 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(second)
         XCTAssertTrue(session.isOpen)
         session.close()
+    }
+
+    /// A view the pool drops while its copy opens, and the one that replaces it: the first
+    /// open comes to nothing, and the copy the second shows keeps its address and its guard.
+    func testAnOpenClosedMidwayLeavesTheNextCopyAlone() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let dropped = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let replacement = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opening = Task { await dropped.open() }
+        await Task.yield()
+        dropped.close()
+        let made = await replacement.open()
+        XCTAssertNotNil(made)
+        // As the dropped view's coordinator does with an open that ends after it stopped.
+        if await opening.value != nil { dropped.close() }
+        KeepWarmSession.refreshIfDue(app: app, node: node, now: .now.addingTimeInterval(3600))
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the replacement's copy lost its guard")
+        let browser = Browser(proxy: try XCTUnwrap(node.front.configuration))
+        defer { browser.close() }
+        browser.session = replacement
+        let error = await browser.load("https://\(appHost)/")
+        XCTAssertNil(error, "the address goes to the replacement's copy")
+        replacement.close()
     }
 }

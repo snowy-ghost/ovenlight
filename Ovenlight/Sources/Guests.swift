@@ -399,7 +399,7 @@ final class GuestManager: ObservableObject {
             for claim in membership.pendingClaims {
                 // A starter copy past its invite's expiry stops opening, once it's off screen.
                 if let storeID = claim.dataStoreID, let expires = claim.starterExpires, expires < .now,
-                   !KeepWarmSession.showing.contains(storeID) {
+                   KeepWarmSession.showing[storeID] == nil {
                     await KeepWarmSession.stopFetching(storeID)
                     CopyStore.shared.remove(storeID)
                 }

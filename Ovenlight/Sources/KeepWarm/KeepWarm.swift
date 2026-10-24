@@ -60,14 +60,16 @@ final class KeepWarmSession {
     let app: WebApp
     let node: MembershipNode
     private var server: CopyServer?
-    /// The open under way (see `open`).
+    /// The open under way (see `open`), and whether a close came during it.
     private var opening: Task<Date?, Never>?
+    private var abandoned = false
     /// When each store last asked its computer for a copy, this launch.
     private static var asked: [UUID: Date] = [:]
     /// The fetch under way for each store.
     private(set) static var fetches: [UUID: Task<Void, Never>] = [:]
-    /// The stores whose copy a page shows, which no new copy may replace under it.
-    private(set) static var showing: Set<UUID> = []
+    /// How many sessions show or open each store's copy, which no new copy may replace
+    /// under them. A view the pool drops and the one that replaces it can both count.
+    private(set) static var showing: [UUID: Int] = [:]
 
     /// Nil for an app Keep Warm can't serve, or one loaded without a node.
     init?(app: WebApp, node: MembershipNode?) {
@@ -88,7 +90,8 @@ final class KeepWarmSession {
         guard server == nil else { return nil }
         // From here no new copy may replace the copy's files under the page, and a fetch
         // under way ends first.
-        Self.showing.insert(app.dataStoreID)
+        abandoned = false
+        Self.showing[app.dataStoreID, default: 0] += 1
         let task = Task { await start(refused: refused) }
         opening = task
         defer { opening = nil }
@@ -103,7 +106,14 @@ final class KeepWarmSession {
               copy.manifest.entry(for: app.copyStartTarget) != nil,
               let server = try? await CopyServer.start(host: app.host, appName: app.name, start: app.copyStartTarget, copy: copy,
                                                        refused: refused) else {
-            Self.showing.remove(id)
+            Self.stopShowing(id)
+            return nil
+        }
+        // Closed meanwhile, as when the pool drops the view: the address stays as it is,
+        // perhaps with the copy of the view that replaced this one.
+        guard !abandoned else {
+            server.stop()
+            Self.stopShowing(id)
             return nil
         }
         self.server = server
@@ -111,13 +121,19 @@ final class KeepWarmSession {
         return copy.manifest.made
     }
 
-    /// Sends the app's address back to its computer.
+    /// Sends the app's address back to its computer, or, while the copy opens, keeps the
+    /// open from taking it.
     func close() {
+        if opening != nil { abandoned = true }
         guard let server else { return }
         self.server = nil
-        Self.showing.remove(app.dataStoreID)
+        Self.stopShowing(app.dataStoreID)
         node.front.route(app.host, to: nil)
         server.stop()
+    }
+
+    private static func stopShowing(_ id: UUID) {
+        showing[id] = showing[id].flatMap { $0 > 1 ? $0 - 1 : nil }
     }
 
     /// Whether this iPhone has a copy of the app to show.
@@ -156,7 +172,7 @@ final class KeepWarmSession {
     /// recent.
     static func refreshIfDue(app: WebApp, node: MembershipNode, after settle: Duration = .zero, now: Date = .now) {
         let id = app.dataStoreID
-        guard !showing.contains(id) else { return }
+        guard showing[id] == nil else { return }
         if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
         if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
         guard fetches[id] == nil else { return }
@@ -183,7 +199,7 @@ final class KeepWarmSession {
     /// page shows the copy or another fetch is under way (nil then), and ended by the copy
     /// opening, the store going or the caller's cancellation.
     static func fetch<T: Sendable>(for id: UUID, _ work: @escaping @Sendable () async -> T) async -> T? {
-        guard !showing.contains(id), fetches[id] == nil else { return nil }
+        guard showing[id] == nil, fetches[id] == nil else { return nil }
         let task = Task.detached(operation: work)
         let tracked = Task { await withTaskCancellationHandler { _ = await task.value } onCancel: { task.cancel() } }
         fetches[id] = tracked
@@ -278,5 +294,22 @@ enum CopyContentRules {
     static func list(for host: String) async -> WKContentRuleList? {
         try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "copy " + Discovery.normalizedHost(host),
                                                                          encodedContentRuleList: json(host: host))
+    }
+
+    /// While the copy's page gives way to an empty one (see `WebCoordinator.clearCopysPage`),
+    /// nothing but a page loads. What the copy's page sends as it unloads, a beacon or a
+    /// keepalive fetch, outlives it and could otherwise reach the computer once the
+    /// address goes back.
+    static let leavingJSON: String = {
+        let rules: [[String: Any]] = [
+            ["trigger": ["url-filter": ".*"], "action": ["type": "block"]],
+            ["trigger": ["url-filter": ".*", "resource-type": ["document"], "load-context": ["top-frame"]],
+             "action": ["type": "ignore-previous-rules"]],
+        ]
+        return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
+    }()
+
+    static let leaving = Task {
+        try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "copy leaving", encodedContentRuleList: leavingJSON)
     }
 }
