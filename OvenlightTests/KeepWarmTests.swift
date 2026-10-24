@@ -406,6 +406,20 @@ final class CopyCertificateTests: XCTestCase {
 }
 
 final class KeepWarmTrustTests: XCTestCase {
+    /// Live again, the app picks up where the person moved on to in the copy only when the
+    /// copy held that page, else where the copy took over.
+    func testThePageAfterTheCopy() {
+        let replaced = URL(string: "https://\(appHost)/recipes/7")!, landing = URL(string: "https://\(appHost)/")!
+        let list = URL(string: "https://\(appHost)/list")!, logout = URL(string: "https://\(appHost)/logout")!
+        func after(_ replaced: URL?, current: URL) -> URL? {
+            WebCoordinator.pageAfterCopy(replaced: replaced, landing: landing, current: current) { $0 != logout }
+        }
+        XCTAssertEqual(after(replaced, current: list), list, "moved on to a page the copy held")
+        XCTAssertEqual(after(replaced, current: logout), replaced, "a page the copy didn't hold")
+        XCTAssertEqual(after(replaced, current: landing), replaced, "didn't move on")
+        XCTAssertEqual(after(nil, current: logout), landing, "opened with nothing to replace")
+    }
+
     func testOnlyTheCopyServersCertificateForTheAppsHost() throws {
         let ours = try CopyCertificate.identity(for: appHost).certificate
         let other = try CopyCertificate.identity(for: "notes.tailabc123.ts.net").certificate
@@ -820,6 +834,29 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertFalse(copy)
         let control = try await restored(in: plain, "http://localhost:\(pages.port)/a", then: "http://localhost:\(pages.port)/b")
         XCTAssertTrue(control, "the cache is on")
+    }
+
+    /// A view the pool drops while it shows its copy: its page runs on until it's gone, and
+    /// once the address goes back, nothing it tries, a save, a form or a page, goes out.
+    func testADroppedCopysPageLoadsNothing() async throws {
+        let server = try await showCopy()
+        node.accepts = true
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let error = await browser.load("https://\(appHost)/")
+        XCTAssertNil(error)
+        let compiled = await CopyContentRules.dropped.value
+        browser.webView.configuration.userContentController.add(try XCTUnwrap(compiled))
+        front.route(appHost, to: nil)
+        _ = try await browser.run("""
+            setInterval(() => fetch('/api/recipes', { method: 'POST', body: '{}' }).catch(() => {}), 50);
+            document.body.insertAdjacentHTML('beforeend', '<form method="post" action="/recipes"></form>');
+            setTimeout(() => document.querySelector('form').submit(), 100);
+            setTimeout(() => location.assign('/next'), 300);
+            return ''
+            """)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(node.connects.isEmpty, "reached the computer: \(node.connects)")
     }
 
     /// No page reaches a tailnet host in plain HTTP, on any port: the front proxy passes only

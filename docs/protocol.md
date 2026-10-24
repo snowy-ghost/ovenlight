@@ -384,7 +384,7 @@ when its host is a `ts.net` name:
 - While the copy shows because the computer can't be reached, it looks for the computer
   every few seconds for as long as it stays on screen. The app goes live once the
   computer answers, back on the page the copy replaced, or the one it opened on for a
-  tapped link, unless the person moved on in the copy. Reload, or Try Again from the
+  tapped link, unless the person moved on to a page the copy held. Reload, or Try Again from the
   copy's label, looks for 15 seconds, saying so on the label, and restarts a node that
   failed. If the computer still doesn't answer, the copy stays as it was. A change the
   copy turns down makes the label say "Not saved" for a moment, and VoiceOver says it
