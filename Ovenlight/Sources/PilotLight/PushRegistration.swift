@@ -87,6 +87,29 @@ final class PushRegistration: NSObject, ObservableObject {
         if denied != wasDenied { NodeManager.shared.registerForNotifications() }
     }
 
+    static let guestAskedKey = "pilotLight.guestAsked"
+
+    /// A guest is asked for notifications that interrupt only once one has come, quietly, from
+    /// an app someone shared: iOS asks once for all of Ovenlight, and a "Don’t Allow" with no
+    /// reason to say yes would silence every owner for good. The line that comes first names
+    /// the app and its owner. Nil while that isn't so.
+    func guestPrompt(apps: [WebApp]) async -> String? {
+        guard !defaults.bool(forKey: Self.guestAskedKey),
+              await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .provisional else { return nil }
+        for delivered in await UNUserNotificationCenter.current().deliveredNotifications() {
+            guard let host = delivered.request.content.userInfo["host"] as? String,
+                  let app = apps.first(where: { $0.isShared && PushKeys.normalized($0.host) == PushKeys.normalized(host) }) else { continue }
+            return PilotLightCopy.guestPrompt(owner: app.sharedBy ?? "Someone", app: app.name)
+        }
+        return nil
+    }
+
+    /// After the guest's line: the system's own question, once.
+    func askGuest() async {
+        defaults.set(true, forKey: Self.guestAskedKey)
+        await askForFullAuthorization()
+    }
+
     /// After buying Pilot Light, the owner is asked for notifications that interrupt.
     func askForFullAuthorization() async {
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])

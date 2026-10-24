@@ -278,6 +278,8 @@ struct RootView: View {
     @ObservedObject private var guests = GuestManager.shared
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var overlay = OverlayPresenter()
+    /// The line before a guest is asked for notifications (`PushRegistration.guestPrompt`).
+    @State private var guestPrompt: String?
     @Namespace private var launch
 
     var body: some View {
@@ -321,7 +323,12 @@ struct RootView: View {
                 MailboxRefresh.schedule()
             case .active:
                 lock.willBecomeActive()
-                Task { await PushRegistration.shared.readAuthorization() }
+                Task {
+                    await PushRegistration.shared.readAuthorization()
+                    if let line = await PushRegistration.shared.guestPrompt(apps: registry.apps) {
+                        router.afterClear { guestPrompt = line }
+                    }
+                }
                 // A prewarmed launch before the first unlock couldn't read the saved lists.
                 registry.reloadIfFailed()
                 node.memberships.reloadIfFailed()
@@ -390,6 +397,9 @@ struct RootView: View {
             Button("OK", role: .cancel) {}
         } message: { notice in
             Text(notice.message)
+        }
+        .alert(guestPrompt ?? "", isPresented: Binding(get: { guestPrompt != nil }, set: { if !$0 { guestPrompt = nil } })) {
+            Button("Continue") { Task { await PushRegistration.shared.askGuest() } }
         }
     }
 
