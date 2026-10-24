@@ -373,8 +373,8 @@ keeps each person's copy, and the paths they used, in the `copies` folder of its
 directory. It deletes both when the person is removed, when the setting no longer covers
 them, or when you unpublish the app. A copy also goes once it's 30 days old, a path once
 the person hasn't used it for 30 days, and both once the person hasn't opened the app for
-30 days. A guest keeps their copy until Ovenlight on their phone next goes online and
-learns of it, 30 days at most.
+30 days. Each phone keeps its copy, yours as well as a guest's, until Ovenlight there
+next goes online and learns of it, 30 days at most.
 
 ### Keep an app running
 

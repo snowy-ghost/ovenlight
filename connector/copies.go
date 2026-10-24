@@ -55,7 +55,7 @@ func (a App) keepsCopiesFor(r Role) bool {
 func keepWarmLine(name, setting string) string {
 	switch setting {
 	case keepWarmOff:
-		return fmt.Sprintf("Keep Warm is off for %s: no phone keeps a copy of it.", name)
+		return fmt.Sprintf("Keep Warm is off for %s: phones keep no new copy of it, and each deletes the one it has when it next reaches this computer, or after 30 days.", name)
 	case keepWarmEveryone:
 		return fmt.Sprintf("Keep Warm: your phone and your guests' phones keep a copy of %s for when this computer can't be reached. "+
 			"A guest you remove keeps theirs, read-only, until Ovenlight on their phone learns of it, 30 days at most.", name)
@@ -76,8 +76,8 @@ func keepWarmShareLine(app App) string {
 		app.Name, app.Slug)
 }
 
-// guestCopiesGoLine says what becomes of guests' copies once the setting no longer
-// covers them.
+// guestCopiesGoLine says what becomes of guests' copies once only the owner's phones keep
+// one. The line for off says it for every phone.
 const guestCopiesGoLine = "Your guests' phones delete their copies when they next reach this computer, or after 30 days."
 
 // removedGuestCopyLine says what becomes of a removed guest's copy.

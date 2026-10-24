@@ -374,6 +374,34 @@ func TestPublishKeepWarm(t *testing.T) {
 	}
 }
 
+// Turning copies off, or guests' copies alone, says when phones delete the ones they have.
+func TestPublishSaysWhenCopiesGo(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	flags := []string{"--config", filepath.Join(dir, "config.json"), "--state", filepath.Join(dir, "state")}
+	publish := func(setting string) string {
+		t.Helper()
+		if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 1, KeepWarm: keepWarmEveryone}}}).Save(flags[1]); err != nil {
+			t.Fatal(err)
+		}
+		stdout := os.Stdout
+		f, _ := os.Create(filepath.Join(dir, "out"))
+		os.Stdout = f
+		cmdPublish(append([]string{"--slug", "coach", "--keep-warm", setting}, flags...)) // fails its checks, with nothing on port 1
+		os.Stdout = stdout
+		f.Close()
+		out, _ := os.ReadFile(f.Name())
+		return string(out)
+	}
+	if out := publish(keepWarmOwner); !strings.Contains(out, guestCopiesGoLine) {
+		t.Errorf("everyone to owner:\n%s", out)
+	}
+	if out := publish(keepWarmOff); strings.Contains(out, guestCopiesGoLine) ||
+		!strings.Contains(out, "Keep Warm is off for Coach: phones keep no new copy of it, and each deletes the one it has when it next reaches this computer") {
+		t.Errorf("everyone to off:\n%s", out)
+	}
+}
+
 // copyAnswer is the manifest the wire file pins: the owner's copy of a page and a script.
 func copyAnswer(t *testing.T, d *daemon) *httptest.ResponseRecorder {
 	n, _ := serveCopyApp(t, d)
