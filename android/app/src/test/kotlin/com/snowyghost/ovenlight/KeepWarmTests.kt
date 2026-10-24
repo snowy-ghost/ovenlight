@@ -33,48 +33,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-private const val appHost = "recipes.tailabc123.ts.net"
-
-private class Answer(val path: String, val status: Int = 200, val headers: Map<String, String> = emptyMap(), val body: String)
-
-private fun sha(text: String) = CopyManifest.sha256(text.toByteArray())
-
-/** A manifest as the connector writes it, for [answers]. */
-private fun manifest(answers: List<Answer>, made: String = "2026-10-11T14:02:07Z"): ByteArray {
-    val entries = answers.map {
-        JsonObject(
-            mapOf(
-                "path" to JsonPrimitive(it.path), "status" to JsonPrimitive(it.status),
-                "headers" to JsonObject(it.headers.mapValues { (_, value) -> JsonPrimitive(value) }),
-                "body" to JsonPrimitive(sha(it.body)), "size" to JsonPrimitive(it.body.toByteArray().size),
-            ),
-        )
-    }
-    val whoami = JsonObject(
-        mapOf("role" to "guest", "user" to "Sam", "userId" to "guest:p-sam", "app" to "recipes", "appName" to "Recipe Box", "owner" to "Riley")
-            .mapValues { JsonPrimitive(it.value) },
-    )
-    return JsonObject(mapOf("version" to JsonPrimitive(1), "made" to JsonPrimitive(made), "whoami" to whoami, "entries" to JsonArray(entries)))
-        .toString().toByteArray()
-}
-
-/** Saves a copy of [answers] in [store], as the fetcher would. */
-private fun saveCopy(answers: List<Answer>, store: CopyStore, id: UUID = UUID.randomUUID(), fetched: Instant = Instant.now()): UUID {
-    for (answer in answers) store.writeBody(answer.body.toByteArray(), sha(answer.body), id)
-    store.commit(manifest(answers), fetched, id)
-    return id
-}
-
-private val recipeBox = listOf(
-    Answer("/", headers = mapOf("Content-Type" to "text/html; charset=utf-8"), body = """<!doctype html><link rel="stylesheet" href="/style.css"><h1>Recipe Box</h1>"""),
-    Answer("/style.css", headers = mapOf("Content-Type" to "text/css"), body = "h1 { color: rgb(1, 2, 3) }"),
-    Answer(
-        "/api/recipes?sort=new", headers = mapOf("Content-Type" to "application/json", "Content-Security-Policy" to "default-src 'self'"),
-        body = """[{"name":"Soup"}]""",
-    ),
-    Answer("/old", status = 302, headers = mapOf("Location" to "/"), body = ""),
-)
-
 private fun json(data: ByteArray) = Json.parseToJsonElement(data.decodeToString()).jsonObject
 
 /**
