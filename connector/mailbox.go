@@ -232,7 +232,7 @@ func (d *daemon) mailboxRound() {
 		}
 	}
 	conn := p.connectorID()
-	missing, _, err := p.relay.Index(ctx, jws, conn, r.names())
+	missing, err := p.relay.Index(ctx, jws, conn, r.names())
 	p.paid(jws, err)
 	if err != nil {
 		r.failed("sending the mailbox's index", err)
@@ -586,7 +586,7 @@ func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[strin
 			continue
 		}
 		kind, name, _ := strings.Cut(t.key, "/")
-		_, err = p.relay.Put(ctx, jws, conn, kind, name, object, seq, t.expires)
+		err = p.relay.Put(ctx, jws, conn, kind, name, object, seq, t.expires)
 		p.paid(jws, err)
 		var e *push.Error
 		switch {
@@ -634,7 +634,7 @@ func (r *boxRound) putBody(ctx context.Context, jws, conn, hash string, chunk ma
 	if err != nil {
 		return err
 	}
-	_, err = r.d.pilot.relay.Put(ctx, jws, conn, push.BoxBody, chunk.Name, object, 0, time.Time{})
+	err = r.d.pilot.relay.Put(ctx, jws, conn, push.BoxBody, chunk.Name, object, 0, time.Time{})
 	return err
 }
 

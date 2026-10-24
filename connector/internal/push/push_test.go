@@ -398,15 +398,13 @@ func TestVectorsForThePhone(t *testing.T) {
 
 func TestMailboxRelayCalls(t *testing.T) {
 	var puts []*http.Request
-	stale := 2
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPut:
 			body, _ := io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			puts = append(puts, r)
-			if strings.HasPrefix(r.URL.Path, "/v1/box/s/") && stale > 0 || strings.HasPrefix(r.URL.Path, "/v1/box/m/") {
-				stale--
+			if strings.HasPrefix(r.URL.Path, "/v1/box/m/") {
 				w.WriteHeader(http.StatusConflict)
 				w.Write([]byte(`{"error": "newer", "code": "stale"}`))
 				return
@@ -426,23 +424,22 @@ func TestMailboxRelayCalls(t *testing.T) {
 	ctx := context.Background()
 
 	exp := time.UnixMilli(1761244200000)
-	stored, err := r.Put(ctx, "jws", "conn", BoxStarter, "abc", []byte("sealed"), 0, exp)
-	if err != nil || stored.Used != 12 || len(puts) != 3 {
-		t.Fatalf("a starter that lost two races: %+v, %v, %d tries", stored, err, len(puts))
+	if err := r.Put(ctx, "jws", "conn", BoxStarter, "abc", []byte("sealed"), 0, exp); err != nil || len(puts) != 1 {
+		t.Fatalf("a starter: %v, %d tries", err, len(puts))
 	}
 	p := puts[0]
 	if p.Header.Get("Authorization") != "Bearer jws" || p.Header.Get("Ovenlight-Connector") != "conn" || p.Header.Get("Ovenlight-Expires") != "1761244200000" ||
 		p.ContentLength != 6 || p.Header.Get("Ovenlight-Seq") != "" {
 		t.Fatalf("headers: %v", p.Header)
 	}
-	_, err = r.Put(ctx, "jws", "conn", BoxManifest, "m1", []byte("x"), 42, time.Time{})
+	err := r.Put(ctx, "jws", "conn", BoxManifest, "m1", []byte("x"), 42, time.Time{})
 	var e *Error
-	if !errors.As(err, &e) || e.Code != CodeStale || len(puts) != 4 || puts[3].Header.Get("Ovenlight-Seq") != "42" {
+	if !errors.As(err, &e) || e.Code != CodeStale || len(puts) != 2 || puts[1].Header.Get("Ovenlight-Seq") != "42" {
 		t.Fatalf("a stale manifest is tried once: %v, %d", err, len(puts))
 	}
-	missing, st, err := r.Index(ctx, "jws", "conn", nil)
-	if err != nil || !slices.Equal(missing, []string{"c/a"}) || st.Quota != 9 || renewed != "renewed" {
-		t.Fatalf("Index = %v %+v %v, renewed %q", missing, st, err, renewed)
+	missing, err := r.Index(ctx, "jws", "conn", nil)
+	if err != nil || !slices.Equal(missing, []string{"c/a"}) || renewed != "renewed" {
+		t.Fatalf("Index = %v %v, renewed %q", missing, err, renewed)
 	}
 	if _, err := r.Wake(ctx, "jws", "conn", []Device{{Token: "t"}}); !errors.As(err, &e) || e.RetryAfter != time.Minute {
 		t.Fatalf("Wake = %v", err)
