@@ -322,9 +322,14 @@ class Router(
     private val isClear: Boolean
         get() = openApp.value == null && sheet.value == null && !appOnScreen && !sheetOnScreen
 
-    /** Opens an app, closing any sheet first, while its page starts loading. */
+    /**
+     * Opens an app, closing any sheet first, while its page starts loading. An open app swaps
+     * for it at once, and a sign-in or Machines tab over it, the only sheet an open app can have,
+     * closes.
+     */
     fun open(app: WebApp) {
-        if (sheet.value == null && !sheetOnScreen) {
+        if (openApp.value != null || sheet.value == null && !sheetOnScreen) {
+            sheet.value = null
             openApp.value = app
             return
         }
