@@ -1,0 +1,529 @@
+package com.snowyghost.ovenlight
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
+import java.net.URI
+import java.nio.file.Files
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.UUID
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.toJavaDuration
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+private const val appHost = "recipes.tailabc123.ts.net"
+
+private class Answer(val path: String, val status: Int = 200, val headers: Map<String, String> = emptyMap(), val body: String)
+
+private fun sha(text: String) = CopyManifest.sha256(text.toByteArray())
+
+/** A manifest as the connector writes it, for [answers]. */
+private fun manifest(answers: List<Answer>, made: String = "2026-10-11T14:02:07Z"): ByteArray {
+    val entries = answers.map {
+        JsonObject(
+            mapOf(
+                "path" to JsonPrimitive(it.path), "status" to JsonPrimitive(it.status),
+                "headers" to JsonObject(it.headers.mapValues { (_, value) -> JsonPrimitive(value) }),
+                "body" to JsonPrimitive(sha(it.body)), "size" to JsonPrimitive(it.body.toByteArray().size),
+            ),
+        )
+    }
+    val whoami = JsonObject(
+        mapOf("role" to "guest", "user" to "Sam", "userId" to "guest:p-sam", "app" to "recipes", "appName" to "Recipe Box", "owner" to "Riley")
+            .mapValues { JsonPrimitive(it.value) },
+    )
+    return JsonObject(mapOf("version" to JsonPrimitive(1), "made" to JsonPrimitive(made), "whoami" to whoami, "entries" to JsonArray(entries)))
+        .toString().toByteArray()
+}
+
+/** Saves a copy of [answers] in [store], as the fetcher would. */
+private fun saveCopy(answers: List<Answer>, store: CopyStore, id: UUID = UUID.randomUUID(), fetched: Instant = Instant.now()): UUID {
+    for (answer in answers) store.writeBody(answer.body.toByteArray(), sha(answer.body), id)
+    store.commit(manifest(answers), fetched, id)
+    return id
+}
+
+private val recipeBox = listOf(
+    Answer("/", headers = mapOf("Content-Type" to "text/html; charset=utf-8"), body = """<!doctype html><link rel="stylesheet" href="/style.css"><h1>Recipe Box</h1>"""),
+    Answer("/style.css", headers = mapOf("Content-Type" to "text/css"), body = "h1 { color: rgb(1, 2, 3) }"),
+    Answer(
+        "/api/recipes?sort=new", headers = mapOf("Content-Type" to "application/json", "Content-Security-Policy" to "default-src 'self'"),
+        body = """[{"name":"Soup"}]""",
+    ),
+    Answer("/old", status = 302, headers = mapOf("Location" to "/"), body = ""),
+)
+
+private fun json(data: ByteArray) = Json.parseToJsonElement(data.decodeToString()).jsonObject
+
+/**
+ * Keep Warm's copies, as `KeepWarmTests.swift` has them: the manifest, the store and its seal,
+ * the fetch, what a copy answers, and the words. Robolectric for the words, which read the
+ * locale's date patterns.
+ */
+@RunWith(AndroidJUnit4::class)
+class KeepWarmTests {
+    private val roots = mutableListOf<File>()
+
+    /** A temporary copy store, deleted after the test. */
+    private fun temporaryStore(seal: CopySeal = KeySeal.random()): CopyStore {
+        val root = Files.createTempDirectory("copies").toFile().also(roots::add)
+        return CopyStore(root, seal)
+    }
+
+    @After
+    fun tearDown() {
+        roots.forEach { it.deleteRecursively() }
+    }
+
+    // The manifest
+
+    /** An entry this build can't use costs only itself. A newer format, or more than a copy may hold, costs the whole manifest. */
+    @Test
+    fun testLeavesOutWhatItCantUse() {
+        assertEquals(recipeBox.size, CopyManifest.decode(manifest(recipeBox))?.entries?.size)
+        val good = Answer("/", body = "x")
+        for ((bad, why) in listOf(
+            Answer("x", body = "y") to "a relative path", Answer("//evil.example.com/", body = "y") to "another origin",
+            Answer("/missing", status = 404, body = "y") to "an error", Answer("/", body = "y") to "a path again",
+        )) {
+            assertEquals(why, listOf("/"), CopyManifest.decode(manifest(listOf(good, bad)))?.entries?.map { it.path })
+        }
+        val whole = json(manifest(listOf(good)))
+        val entry = (whole["entries"] as JsonArray).single().jsonObject
+        fun with(entries: List<JsonObject>, version: Int = 1) =
+            JsonObject(whole + mapOf("entries" to JsonArray(entries), "version" to JsonPrimitive(version))).toString().toByteArray()
+        for ((key, value) in listOf("body" to JsonPrimitive("ABCD"), "size" to JsonPrimitive(CopyManifest.MAX_BODY + 1), "status" to JsonPrimitive("fine"))) {
+            val bad = JsonObject(entry + mapOf(key to value, "path" to JsonPrimitive("/bad")))
+            assertEquals(key, listOf("/"), CopyManifest.decode(with(listOf(entry, bad)))?.entries?.map { it.path })
+        }
+        assertNull("a newer format", CopyManifest.decode(with(listOf(entry), version = 2)))
+        val full = JsonObject(entry + mapOf("size" to JsonPrimitive(CopyManifest.MAX_BODY)))
+        assertNull("more than a copy may hold", CopyManifest.decode(with((0 until 9).map { JsonObject(full + mapOf("path" to JsonPrimitive("/$it"))) })))
+    }
+
+    @Test
+    fun testReadsTimesWithOrWithoutFractions() {
+        assertEquals(Instant.ofEpochSecond(1_791_727_327), CopyManifest.parseDate("2026-10-11T14:02:07Z"))
+        assertEquals(Instant.ofEpochSecond(1_791_727_327, 250_000_000), CopyManifest.parseDate("2026-10-11T14:02:07.250Z"))
+        assertNull(CopyManifest.parseDate("yesterday"))
+    }
+
+    // The store
+
+    @Test
+    fun testBodiesMustMatchTheirHash() {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        assertThrows(IllegalArgumentException::class.java) { store.writeBody("soup".toByteArray(), sha("stew"), id) }
+        store.writeBody("soup".toByteArray(), sha("soup"), id)
+        assertTrue(store.hasBody(sha("soup"), id))
+        // Through the seal: what's on disk isn't the body.
+        assertFalse(File(store.directory(id), sha("soup")).readBytes().decodeToString().contains("soup"))
+    }
+
+    @Test
+    fun testACopyNeedsEveryBodyAndKeepsOnlyItsOwn() {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        assertThrows("no bodies yet", IllegalArgumentException::class.java) { store.commit(manifest(recipeBox), Instant.now(), id) }
+        store.writeBody("left over".toByteArray(), sha("left over"), id)
+        saveCopy(recipeBox, store, id)
+        val copy = store.copy(id) ?: throw AssertionError("no copy")
+        assertEquals(4, copy.manifest.entries.size)
+        assertEquals("Sam", copy.whoami["user"]?.jsonPrimitive?.content)
+        assertEquals("h1 { color: rgb(1, 2, 3) }", copy.body(copy.manifest.entries[1])?.decodeToString())
+        assertFalse("a body no entry names", store.hasBody(sha("left over"), id))
+    }
+
+    @Test
+    fun testOldCopiesGo() {
+        val store = temporaryStore()
+        val id = saveCopy(recipeBox, store, fetched = Instant.now() - CopyStore.maxAge.toJavaDuration() - java.time.Duration.ofMinutes(1))
+        assertNull(store.copy(id))
+        assertFalse(store.directory(id).exists())
+    }
+
+    /** The launcher's view of a copy: read once, then kept as copies come and go. */
+    @Test
+    fun testStampFollowsTheCopy() {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val id = UUID.randomUUID()
+        assertNull(store.stamp(id))
+        val fetched = Instant.ofEpochSecond(1_791_727_400)
+        saveCopy(recipeBox, store, id, fetched)
+        assertEquals(CopyStore.Stamp(Instant.ofEpochSecond(1_791_727_327), fetched), store.stamp(id, fetched))
+        assertEquals("read from the copy on disk", fetched, CopyStore(store.root, seal).stamp(id, fetched)?.fetched)
+        assertNull("too old to show", store.stamp(id, fetched + CopyStore.maxAge.toJavaDuration()))
+        store.remove(id)
+        assertNull(store.stamp(id, fetched))
+    }
+
+    /**
+     * Tiles draw from the stamp on the main thread, so it reads none of a copy's entries once
+     * the seal is open, and a copy too old to show goes as the stamp finds it.
+     */
+    @Test
+    fun testStampReadsOnlyTheDates() {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val id = UUID.randomUUID()
+        val folder = store.directory(id).apply { mkdirs() }
+        val file = """{"fetched":"2026-10-11T14:05:00Z","manifest":{"version":1,"made":"2026-10-11T14:02:07.5Z","entries":"unread"}}"""
+        File(folder, "copy.json").writeBytes(seal.seal(file.toByteArray(), "copy.json"))
+        val fetched = CopyManifest.parseDate("2026-10-11T14:05:00Z")!!
+        assertEquals(CopyStore.Stamp(CopyManifest.parseDate("2026-10-11T14:02:07.5Z")!!, fetched), store.stamp(id, fetched))
+        assertNull("too old to show", CopyStore(store.root, seal).stamp(id, fetched + CopyStore.maxAge.toJavaDuration()))
+        assertFalse("and deleted", folder.exists())
+    }
+
+    @Test
+    fun testSweepKeepsTheStoresStillInUse() {
+        val store = temporaryStore()
+        val kept = saveCopy(recipeBox, store)
+        val gone = saveCopy(recipeBox, store)
+        store.sweep(setOf(kept))
+        assertNotNull(store.copy(kept))
+        assertNull(store.copy(gone))
+        store.remove(kept)
+        assertNull(store.copy(kept))
+    }
+
+    /** Android only: a file swapped for another, or sealed under another key, reads as no copy. */
+    @Test
+    fun testASealedCopyOpensOnlyWithItsKey() {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val id = saveCopy(recipeBox, store)
+        assertNull("another key", CopyStore(store.root, KeySeal.random()).copy(id))
+        assertNull(CopyStore(store.root, KeySeal.random()).stamp(id))
+        // Each file is sealed under its own name: one moved into another's place doesn't open.
+        val copy = store.copy(id)!!
+        val css = copy.manifest.entries[1]
+        val page = copy.manifest.entries[0]
+        File(store.directory(id), css.body).copyTo(File(store.directory(id), page.body), overwrite = true)
+        assertNull("a body in another's place", store.copy(id)!!.body(page))
+        File(store.directory(id), css.body).copyTo(File(store.directory(id), "copy.json"), overwrite = true)
+        assertNull("a body in the manifest's place", CopyStore(store.root, seal).copy(id))
+        assertTrue("nothing deleted", store.directory(id).exists())
+    }
+
+    /** Android only: a locked phone's refusal keeps the copy; only a key gone for good deletes it. */
+    @Test
+    fun testOnlyAKeyGoneForGoodDeletesTheCopy() {
+        class Switch(key: SecretKey) : KeySeal(key) {
+            var refusal: Exception? = null
+
+            override fun open(sealed: ByteArray, name: String): ByteArray = refusal?.let { throw it } ?: super.open(sealed, name)
+        }
+        val seal = Switch(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val store = temporaryStore(seal)
+        val id = saveCopy(recipeBox, store)
+        seal.refusal = CopySeal.Locked()
+        assertNull("no copy for now", CopyStore(store.root, seal).copy(id))
+        assertNull(CopyStore(store.root, seal).stamp(id))
+        seal.refusal = null
+        assertNotNull("back once the phone is unlocked", CopyStore(store.root, seal).copy(id))
+        seal.refusal = CopySeal.Gone()
+        assertNull(CopyStore(store.root, seal).copy(id))
+        assertFalse("every copy goes with the key", store.directory(id).exists())
+    }
+
+    // The fetch
+
+    /** Answers every request from a table, keyed by path, as the connector would. */
+    private class Stub {
+        val answers = mutableMapOf<String, FetchResponse>()
+        val caps = mutableMapOf<String, Long?>()
+
+        val send: Send = { request ->
+            val path = request.url.encodedPath
+            caps[path] = request.tag(CopyFetcher.Cap::class.java)?.bytes
+            answers[path] ?: FetchResponse(404)
+        }
+
+        fun serve(answers: List<Answer>) {
+            this.answers.clear()
+            this.answers["/__ovenlight/copy"] = FetchResponse(200, manifest(answers))
+            for (answer in answers) this.answers["/__ovenlight/copy/" + sha(answer.body)] = FetchResponse(200, answer.body.toByteArray())
+        }
+    }
+
+    private fun refresh(stub: Stub, store: CopyStore, id: UUID) = runBlocking { CopyFetcher.refresh(appHost, "/", id, stub.send, store) }
+
+    @Test
+    fun testBringsTheCopyAndChecksEachBody() {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        val stub = Stub().apply { serve(recipeBox) }
+        assertEquals(CopyFetcher.Outcome.Updated, refresh(stub, store, id))
+        assertEquals(recipeBox.size, store.copy(id)?.manifest?.entries?.size)
+        // Each read up to its own size, the manifest up to a copy's largest body.
+        assertEquals(CopyManifest.MAX_BODY, stub.caps["/__ovenlight/copy"])
+        assertEquals(recipeBox[1].body.length.toLong(), stub.caps["/__ovenlight/copy/" + sha(recipeBox[1].body)])
+
+        // A body that isn't what its hash names leaves the copy as it was.
+        val changed = recipeBox.map { Answer(it.path, it.status, it.headers, it.body + " (new)") }
+        stub.serve(changed)
+        stub.answers["/__ovenlight/copy/" + sha(changed[1].body)] = FetchResponse(200, "tampered".toByteArray())
+        assertEquals(CopyFetcher.Outcome.Failed, refresh(stub, store, id))
+        val kept = store.copy(id)!!
+        assertEquals(recipeBox[0].body, kept.body(kept.manifest.entries[0])?.decodeToString())
+    }
+
+    /** A copy without its start page is never shown, so it never replaces one. */
+    @Test
+    fun testACopyWithoutItsStartPageIsLeftOut() {
+        val store = temporaryStore()
+        val id = saveCopy(recipeBox, store)
+        val stub = Stub().apply { serve(recipeBox.drop(1)) }
+        assertEquals(CopyFetcher.Outcome.Failed, refresh(stub, store, id))
+        assertEquals(recipeBox.size, store.copy(id)?.manifest?.entries?.size)
+    }
+
+    /** Only the connector's own 404 says there's no copy: any other 404 deletes nothing. */
+    @Test
+    fun testOnlyTheConnectorsNotFoundDeletes() {
+        val store = temporaryStore()
+        val id = saveCopy(recipeBox, store)
+        val stub = Stub()
+        stub.answers["/__ovenlight/copy"] = FetchResponse(404, "Not Found".toByteArray())
+        assertEquals(CopyFetcher.Outcome.Failed, refresh(stub, store, id))
+        assertNotNull(store.copy(id))
+        stub.answers["/__ovenlight/copy"] = FetchResponse(404, """{"error":"none","code":"not_found"}""".toByteArray(), mapOf("Ovenlight-Error" to "not_found"))
+        assertEquals(CopyFetcher.Outcome.Removed, refresh(stub, store, id))
+        assertNull(store.copy(id))
+    }
+
+    // What a copy answers
+
+    private fun responder(): CopyResponder {
+        val store = temporaryStore()
+        val copy = store.copy(saveCopy(recipeBox, store))!!
+        return CopyResponder(appHost, "Recipe Box", "/", copy)
+    }
+
+    private fun request(target: String, headers: Map<String, String> = emptyMap(), method: String = "GET", mainFrame: Boolean = false) =
+        CopyRequest(method, URI("https://$appHost$target"), headers, mainFrame)
+
+    @Test
+    fun testReadsComeFromTheCopy() {
+        val r = responder()
+        val page = r.reply(request("/api/recipes?sort=new"))
+        assertEquals(200, page.status)
+        assertEquals("""[{"name":"Soup"}]""", page.text)
+        assertEquals("default-src 'self'", page.header("Content-Security-Policy"))
+        assertEquals("no-store", page.header("Cache-Control"))
+        assertEquals("2026-10-11T14:02:07Z", page.header("Ovenlight-Copy"))
+        val head = r.reply(request("/", method = "HEAD"))
+        assertEquals(200, head.status)
+        assertTrue("a HEAD gets no body", head.body.isEmpty())
+        // A held redirect: a page goes on with location.replace, which WebView takes where it
+        // takes no 3xx, and a script's request is followed inside the copy.
+        val redirect = r.reply(request("/old", mainFrame = true))
+        assertEquals(200, redirect.status)
+        assertTrue(redirect.text, redirect.text.contains("""location.replace("/")"""))
+        val followed = r.reply(request("/old"))
+        assertEquals(200, followed.status)
+        assertEquals(recipeBox[0].body, followed.text)
+    }
+
+    @Test
+    fun testWritesAndConnectionsAreRefused() {
+        val r = responder()
+        for (method in listOf("POST", "PUT", "PATCH", "DELETE")) {
+            val reply = r.reply(request("/api/recipes", method = method))
+            assertEquals(method, 503, reply.status)
+            assertEquals("read_only", reply.header("Ovenlight-Error"))
+        }
+        val socket = r.reply(request("/ws", mapOf("upgrade" to "websocket")))
+        assertEquals(503, socket.status)
+        assertEquals("unavailable", socket.header("Ovenlight-Error"))
+        // A script reads why. A plain form gets no page, so the person stays on theirs.
+        val fetched = r.reply(request("/api/recipes", mapOf("accept" to "application/json"), method = "POST"))
+        assertTrue(fetched.text.contains("Recipe Box, so changes are off until it’s live again"))
+        val form = r.reply(request("/recipes", mapOf("accept" to "text/html"), method = "POST", mainFrame = true))
+        assertEquals(204, form.status)
+        assertEquals("read_only", form.header("Ovenlight-Error"))
+        assertTrue(form.body.isEmpty())
+        // A script that asks for HTML, as Turbo and Inertia do, still sees its write fail.
+        val turbo = r.reply(request("/recipes", mapOf("accept" to "text/vnd.turbo-stream.html, text/html"), method = "POST"))
+        assertEquals(503, turbo.status)
+        assertEquals("read_only", turbo.header("Ovenlight-Error"))
+    }
+
+    @Test
+    fun testWhoamiSaysItIsACopy() {
+        val reply = responder().reply(request("/__ovenlight/whoami"))
+        val whoami = json(reply.body)
+        assertEquals("guest", whoami["role"]?.jsonPrimitive?.content)
+        assertEquals("2026-10-11T14:02:07Z", whoami["copy"]?.jsonObject?.get("at")?.jsonPrimitive?.content)
+        assertEquals(404, responder().reply(request("/__ovenlight/copy")).status)
+    }
+
+    @Test
+    fun testWhatIsMissingSaysSo() {
+        val r = responder()
+        val page = r.reply(request("/recipes/42", mapOf("accept" to "text/html"), mainFrame = true))
+        assertEquals(404, page.status)
+        assertEquals("text/html; charset=utf-8", page.header("Content-Type"))
+        assertTrue(page.text.contains("Not in the copy"))
+        assertTrue(page.text.contains("in the copy on this phone. It opens once Recipe Box is live again."))
+        assertTrue(page.text.contains("""<a href="/">Go to the start page</a>"""))
+        val api = r.reply(request("/api/recipes?sort=old", mapOf("accept" to "application/json")))
+        assertEquals(404, api.status)
+        assertEquals("not_in_copy", api.header("Ovenlight-Error"))
+    }
+
+    /** The copy answers only the app's own address: anything else goes on, to the cleared route. */
+    @Test
+    fun testOnlyTheAppsOwnHost() {
+        val server = CopyServer(responder())
+        assertEquals(200, server.answer(CopyRequest("GET", URI("https://RECIPES.tailabc123.ts.net.:443/")))?.status)
+        assertNull(server.answer(CopyRequest("GET", URI("https://notes.tailabc123.ts.net/"))))
+        assertNull(server.answer(CopyRequest("GET", URI("https://$appHost:8443/"))))
+    }
+
+    /** While a copy shows, only the app's own address is answered; the route's fence takes the rest. */
+    @Test
+    fun testCopyContentRulesLetOnlyTheAppsAddressThrough() {
+        val server = CopyServer(responder())
+        fun served(url: String) = server.serves(URI(url))
+        assertTrue(served("https://$appHost/api/recipes"))
+        assertTrue(served("https://${appHost.uppercase()}:443/"))
+        assertFalse("another port", served("https://$appHost:8443/api"))
+        assertFalse("a socket goes nowhere", served("wss://$appHost/socket"))
+        assertFalse("another tailnet name", served("https://api.tailabc123.ts.net/items"))
+        assertFalse("a name that only starts like the app's", served("https://$appHost.evil.example/"))
+        assertFalse("the internet", served("https://project.supabase.co/rest/v1/items"))
+        assertFalse(served("http://$appHost/"))
+    }
+
+    /** Live again, the app picks up where the person moved on to in the copy only when the copy held that page, else where the copy took over. */
+    @Test
+    fun testThePageAfterTheCopy() {
+        val replaced = "https://$appHost/recipes/7"
+        val landing = "https://$appHost/"
+        val list = "https://$appHost/list"
+        val logout = "https://$appHost/logout"
+        fun after(replaced: String?, current: String) = AppPage.pageAfterCopy(replaced, landing, current) { it != logout }
+        assertEquals("moved on to a page the copy held", list, after(replaced, list))
+        assertEquals("a page the copy didn't hold", replaced, after(replaced, logout))
+        assertEquals("didn't move on", replaced, after(replaced, landing))
+        assertEquals("opened with nothing to replace", landing, after(null, logout))
+    }
+
+    @Test
+    fun testOnlyAppsWithAConnectorOnTsNet() {
+        assertTrue(KeepWarm.isAvailable(WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)))
+        assertFalse("added by address: no connector to copy from", KeepWarm.isAvailable(WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"))))
+        assertFalse(KeepWarm.isAvailable(WebApp(name = "Elsewhere", startURL = URI("https://recipes.example.com/"), discovered = true)))
+    }
+
+    @Test
+    fun testTheLabelSaysWhen() {
+        val now = Instant.ofEpochSecond(1_791_727_327)
+        val minuteAgo = now.minusSeconds(60)
+        assertEquals(
+            "Copy from " + DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(minuteAgo),
+            ConnectionCopy.copyFrom(minuteAgo, now),
+        )
+        assertFalse("an older copy gives its day", ConnectionCopy.copyFrom(now.minusSeconds(3 * 86_400), now).contains(":"))
+        assertTrue(ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now).startsWith("Riley’s computer can’t be reached"))
+        assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now).startsWith("Your computer"))
+        assertTrue("an offline phone doesn't blame the computer", ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now, offline = true).startsWith("This phone is offline"))
+        assertTrue(
+            "a computer that answers isn't blamed either",
+            ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now, appDown = true).startsWith("Recipe Box isn’t responding on Riley’s computer"),
+        )
+        assertEquals("Trying Recipe Box again…", CopyLabel.of(now, "Riley", looking = true, notSaved = false, downApp = "Recipe Box", now = now).text)
+        // The chrome says it in full, and its handle in short.
+        val copy = CopyLabel.of(now, "Riley", looking = false, notSaved = false, now = now)
+        assertEquals(ConnectionCopy.copyFrom(now, now), copy.text)
+        assertTrue(copy.tag.startsWith("Copy "))
+        assertEquals("Looking for Riley’s computer…", CopyLabel.of(now, "Riley", looking = true, notSaved = false, now = now).text)
+        assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(now, null, looking = false, notSaved = true, now = now).tag)
+        val lastYear = now.minusSeconds(400L * 86_400)
+        assertFalse("the handle gives an older copy's day without its year", ConnectionCopy.copyTag(lastYear, now).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
+        assertTrue("the pill gives it with its year", ConnectionCopy.copyFrom(lastYear, now).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
+    }
+
+    // One app's session
+
+    private lateinit var shared: CopyStore
+
+    @Before
+    fun setUp() {
+        shared = temporaryStore()
+        CopyStore.shared = shared
+    }
+
+    private val sessionApp get() = WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)
+
+    /**
+     * Two opens at once, as Reload while the load gate's own open runs: one opens the copy, the
+     * other waits for it, and from the first no new copy is fetched under it.
+     */
+    @Test
+    fun testOpensAtOnceShareOneAndNoFetchStartsUnderThem() = runTest {
+        val app = sessionApp
+        saveCopy(recipeBox, shared, app.dataStoreID)
+        val session = KeepWarmSession(app, { null }, this)
+        val first = async { session.open() }
+        testScheduler.runCurrent()
+        // An hour on, when a new copy is due.
+        KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
+        assertNull("a fetch started under the copy opening", KeepWarmSession.fetches[app.dataStoreID])
+        val second = session.open()
+        assertNotNull(first.await())
+        assertNull(second)
+        assertTrue(session.isOpen)
+        session.close()
+    }
+
+    /**
+     * A view the pool drops while its copy opens, and the one that replaces it: the first open
+     * comes to nothing, and the copy the second shows keeps its address and its guard.
+     */
+    @Test
+    fun testAnOpenClosedMidwayLeavesTheNextCopyAlone() = runTest {
+        val app = sessionApp
+        saveCopy(recipeBox, shared, app.dataStoreID)
+        val dropped = KeepWarmSession(app, { null }, this)
+        val replacement = KeepWarmSession(app, { null }, this)
+        val opening = async { dropped.open() }
+        testScheduler.runCurrent()
+        dropped.close()
+        assertNotNull(replacement.open())
+        // As the dropped view's page does with an open that ends after it went.
+        if (opening.await() != null) dropped.close()
+        KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
+        assertNull("the replacement's copy lost its guard", KeepWarmSession.fetches[app.dataStoreID])
+        assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", URI("https://$appHost/")))?.status)
+        assertTrue(KeepWarmSession.serving(app.dataStoreID) === replacement.server)
+        replacement.close()
+        assertNull(KeepWarmSession.serving(app.dataStoreID))
+    }
+}
