@@ -806,6 +806,30 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertTrue(browser.webView.backForwardList.backList.isEmpty, "nothing waits in history")
     }
 
+    /// A large write, as a photo's upload, gets the copy's answer every time: the page reads
+    /// read_only, final, and never a dropped connection it could take for the network and
+    /// send again once live.
+    func testARefusedWriteOverTheLimitGetsItsAnswer() async throws {
+        let server = try await showCopy()
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let error = await browser.load("https://\(appHost)/")
+        XCTAssertNil(error)
+        let answers = try await browser.run("""
+            const answers = [];
+            for (let i = 0; i < 20; i++) {
+                try {
+                    const answer = await fetch('/api/photos', { method: 'POST', body: new Blob([new Uint8Array(5e6)]) });
+                    answers.push(answer.headers.get('Ovenlight-Error'));
+                } catch (error) {
+                    answers.push(String(error));
+                }
+            }
+            return answers.join(', ');
+            """)
+        XCTAssertEqual(answers, Array(repeating: "read_only", count: 20).joined(separator: ", "))
+    }
+
     /// Without the trust the coordinator gives it, the copy server's certificate is refused.
     func testTheCopyIsRefusedWithoutItsTrust() async throws {
         _ = try await showCopy()
