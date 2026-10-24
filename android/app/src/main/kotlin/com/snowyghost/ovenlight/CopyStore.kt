@@ -24,7 +24,6 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -171,9 +170,14 @@ open class KeySeal(@Volatile private var key: SecretKey) : CopySeal {
  * unlock after a restart. Android advises the limit only from 15: Android 12 to 14 can't make
  * or use such a key without a screen lock, delete it when the screen lock is removed, and keep
  * refusing it after a face or trust-agent unlock. Only [CopyStore] makes the key, once every
- * copy sealed under the one before has gone.
+ * copy sealed under the one before has gone. A key keeps its limits through an update to 15,
+ * so each kind has its own alias: the first seal after the update finds no key, and every copy
+ * goes as an unlocked-only key takes its place.
  */
 class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
+    /** Whether the key works only while the phone is unlocked (see the class). */
+    private val unlockedOnly = Build.VERSION.SDK_INT >= 35
+
     override fun seal(plain: ByteArray, name: String): ByteArray {
         val cipher = Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
         return CopySeal.sealed(cipher, plain, name)
@@ -185,9 +189,10 @@ class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
     /** False below Android 15, where the key works while the phone is locked. */
     override val isLocked: Boolean get() = unlockedOnly && keyguard.isDeviceLocked
 
-    /** Replaces the key under [ALIAS], and with it a key Keystore can no longer use. */
+    /** Replaces the key, and with it a key Keystore can no longer use. The other kind's goes too. */
     override fun newKey() {
-        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        keyStore().deleteEntry(alias(!unlockedOnly))
+        val spec = KeyGenParameterSpec.Builder(alias(unlockedOnly), KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
@@ -196,14 +201,13 @@ class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
     }
 
-    private fun key(): SecretKey =
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as? SecretKey ?: throw InvalidKeyException("no key")
+    private fun key(): SecretKey = keyStore().getKey(alias(unlockedOnly), null) as? SecretKey ?: throw InvalidKeyException("no key")
+
+    private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     private companion object {
-        const val ALIAS = "keep-warm-copies"
-
-        /** Whether the key works only while the phone is unlocked (see the class). */
-        val unlockedOnly = Build.VERSION.SDK_INT >= 35
+        /** Each kind of key under its own name (see the class). */
+        fun alias(unlockedOnly: Boolean) = if (unlockedOnly) "keep-warm-copies-unlocked" else "keep-warm-copies"
     }
 }
 
@@ -224,7 +228,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * One lock per store, held by [commit] from its check to its rename, by [remove] (and so [removeAll]), and by
-     * [discard] from comparing to deleting: a copy file read and found wanting is deleted only
+     * [discard] and [warm] from comparing to deleting: a copy file read and found wanting is deleted only
      * while it is still the one on disk. Never held while a file is opened, and [stamp] takes none.
      */
     private val locks = ConcurrentHashMap<UUID, Any>()
@@ -314,16 +318,23 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { young(it.fetched, now) }
 
     /**
-     * Reads each store's stamp from disk, once, off the main thread, at launch. A copy that
-     * can't be read yet (from Android 15 it opens only while the phone is unlocked, and below
-     * that from the first unlock after a restart) counts as none until the next commit, or
-     * until [copy] opens it, and one too old is deleted.
+     * Reads the stamp of each store not read yet from disk, off the main thread, as Ovenlight
+     * comes to the front, and deletes what is too old: a copy fetched more than [maxAge] ago, and
+     * a store whose every file is older than that, such as the bodies of a fetch cut off before
+     * its commit, or a copy the key no longer opens. A copy that can't be read yet (from Android
+     * 15 it opens only while the phone is unlocked, and below that from the first unlock after a
+     * restart) counts as none until the next commit, or until [copy] opens it.
      */
     fun warm(now: Instant = Instant.now()) {
         root.listFiles()?.forEach { folder ->
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull() ?: return@forEach
             // A commit or removal meanwhile knows better.
-            stamps.putIfAbsent(id, read(id, now))
+            val known = stamps[id] ?: read(id, now).also { stamps.putIfAbsent(id, it) }
+            // A fetch under way has new files, and its commit waits for the lock.
+            locked(id) {
+                val aged = known is Known.Copy && !young(known.stamp.fetched, now) && stamps[id] == known
+                if (aged || folder.walk().all { !young(Instant.ofEpochMilli(it.lastModified()), now) }) remove(id)
+            }
         }
         mutableStamped.update { it + 1 }
     }
@@ -459,7 +470,6 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
         fun start(context: Context) {
             shared = CopyStore(File(context.noBackupFilesDir, "Ovenlight/copies"), KeystoreSeal(context.getSystemService(KeyguardManager::class.java)))
-            thread(name = "CopyStamps") { shared.warm() }
         }
     }
 }

@@ -90,8 +90,14 @@ class WebViewPool(
         set(value) {
             if (field == value) return
             field = value
-            // Leaving also ends every download: none runs on while the person is elsewhere.
-            if (value) pages.values.forEach { it.downloads.cancel() }
+            // Leaving also ends every download, and every check that a page's computer is still
+            // there: none runs on while the person is elsewhere.
+            if (value) {
+                pages.values.forEach {
+                    it.downloads.cancel()
+                    it.endLiveCheck()
+                }
+            }
             val view = pages.values.firstOrNull()?.view ?: return
             if (value) view.pauseTimers() else view.resumeTimers()
         }
