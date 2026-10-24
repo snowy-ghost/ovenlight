@@ -295,6 +295,9 @@ fun ConnectionCopy.feedbackWhenBack(owner: String?) = "When ${computer(owner)} i
 
 val ConnectionCopy.copyTitle get() = "This is a copy"
 
+/** What tapping the pill's copy label does, for TalkBack. */
+val ConnectionCopy.aboutCopy get() = "Show what this copy is"
+
 /** The time a copy was made today, the day this year, or the day and year before that. */
 fun ConnectionCopy.copyTime(made: Instant, now: Instant = Instant.now()): String = when {
     sameDay(made, now) -> time(made)

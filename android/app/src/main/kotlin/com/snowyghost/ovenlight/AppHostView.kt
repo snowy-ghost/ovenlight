@@ -86,7 +86,12 @@ object NodeActionOverlay {
         data class Failed(val message: String) : Action()
     }
 
-    fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean): Action? {
+    /**
+     * [overCopy]: the app shows its copy, which already says the computer is away, and whose Try
+     * again restarts a failed node, so a failure shows nothing over it.
+     */
+    fun action(state: NodeState, app: WebApp, ownerEnabled: Boolean, overCopy: Boolean = false): Action? {
+        if (overCopy && state is NodeState.Failed) return null
         if (app.isShared) {
             // A lost login means the share ended; Ovenlight removes the app.
             return if (state is NodeState.Failed) Action.Failed(state.message) else null
@@ -136,6 +141,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val cantReach by page.cantReachAlert.collectAsState()
     val neverConnected by page.neverConnected.collectAsState()
     val look by page.look.collectAsState()
+    val copyMade by page.copyMade.collectAsState()
 
     DisposableEffect(page) {
         model.pool.onScreen = app.id
@@ -157,10 +163,12 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val band by animateColorAsState(header ?: plain, tween(250), label = "band")
     val appNode: MembershipNode? = page.node
     val retryNode: () -> Unit = { appNode?.let { node -> model.scope.launch { node.restart() } } }
-    val action = appNode?.let { nodeState?.let { NodeActionOverlay.action(it, app, ownerEnabled) } }
-    // What each cover says goes with it, so one fading out keeps its words.
+    val action = appNode?.let { nodeState?.let { NodeActionOverlay.action(it, app, ownerEnabled, overCopy = loaded) } }
+    // What each cover says goes with it, so one fading out keeps its words. Sign-in and approval
+    // show over the app's copy too, since no looking for the computer gets past them.
     val showing = when {
         error != null -> Cover.Error(error.orEmpty())
+        copyMade != null && action != null -> Cover.Node(action)
         loaded -> Cover.None
         gate == AppLoadGate.Offline -> Cover.Offline
         action != null -> Cover.Node(action)
@@ -182,9 +190,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 factory = { page.attach(activity); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
                 modifier = if (look.cover) Modifier.fillMaxSize() else Modifier.fillMaxSize().windowInsetsPadding(insideBars),
             )
-            // The page takes no touches until it has loaded; the placeholder or overlay over it does.
-            // Its background keeps an empty web view's white from showing as the covers fade.
-            if (!loaded) Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
+            // The page takes no touches until it has loaded, or while sign-in or approval covers its
+            // copy; the placeholder or overlay over it does. Its background keeps an empty web
+            // view's white from showing as the covers fade.
+            if (!loaded || showing is Cover.Node) Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
             AnimatedContent(
                 targetState = showing,
                 transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) },
@@ -328,7 +337,13 @@ private fun LoadErrorView(icon: Int, title: String, message: String, retry: (() 
  */
 @Composable
 private fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, deviceName: String, connect: () -> Unit, retry: () -> Unit, close: () -> Unit) {
-    CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground)) {
+    // A pane, so TalkBack says it as it comes up, over the app's copy among others.
+    val title = when (action) {
+        NodeActionOverlay.Action.SignIn -> ConnectionCopy.signIn(toOpen = app.name)
+        NodeActionOverlay.Action.OwnerApproval -> stringResource(R.string.approve_this_phone)
+        is NodeActionOverlay.Action.Failed -> action.message
+    }
+    CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground).semantics { paneTitle = title }) {
         val card = Modifier.padding(24.dp).widthIn(max = 480.dp)
         // On the page's white the launcher's white card would show only its shadow: a step off white.
         val container = if (isSystemInDarkTheme()) cardColor else MaterialTheme.colorScheme.surfaceContainerLow

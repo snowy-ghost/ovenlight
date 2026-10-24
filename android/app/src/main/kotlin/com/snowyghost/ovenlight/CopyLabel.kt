@@ -1,0 +1,131 @@
+package com.snowyghost.ovenlight
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import java.time.Instant
+import kotlinx.coroutines.delay
+
+/**
+ * What the chrome says while a page shows its app's Keep Warm copy: when the copy was made,
+ * or that Ovenlight is looking for the computer, or that a change wasn't saved. The pill says
+ * it in full, and the handle in short, so the copy shows as one whether the pill is out or
+ * tucked away, and nothing covers the app's own controls.
+ */
+data class CopyLabel(val text: String, val tag: String) {
+    companion object {
+        /** [downApp] names the app when the computer answers and the app on it is what doesn't. */
+        fun of(made: Instant, owner: String?, looking: Boolean, notSaved: Boolean, downApp: String? = null, now: Instant = Instant.now()) = when {
+            looking -> CopyLabel(downApp?.let(ConnectionCopy::tryingAgain) ?: ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag)
+            notSaved -> CopyLabel(ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
+            else -> CopyLabel(ConnectionCopy.copyFrom(made, now), ConnectionCopy.copyTag(made, now))
+        }
+
+        /** Material Symbols' `history`, iPhone's `clock.arrow.circlepath`. */
+        val icon = R.drawable.ic_history
+    }
+}
+
+/** The pill's part for a copy. Tapping it says what the copy is and offers Try again. */
+@Composable
+fun CopyLabelButton(label: CopyLabel, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClickLabel = ConnectionCopy.aboutCopy, onClick = onClick)
+            .semantics { contentDescription = label.text }
+            .heightIn(min = 48.dp)
+            .padding(start = 10.dp, end = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(CopyLabel.icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        Text(
+            label.text, style = MaterialTheme.typography.labelLarge, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
+    }
+}
+
+/**
+ * What TalkBack hears as the page goes to its copy and back, and of a change the copy turned
+ * down: each [say] is announced once, from a live region that's empty in between.
+ */
+@Stable
+class CopyAnnouncer {
+    var text by mutableStateOf("")
+        private set
+
+    suspend fun say(words: String) {
+        text = ""
+        withFrameNanos {}
+        text = words
+        delay(5_000)
+        if (text == words) text = ""
+    }
+}
+
+@Composable
+fun CopyAnnouncements(announcer: CopyAnnouncer) {
+    // A point's size: an empty node, or one without a size, says nothing.
+    Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; if (announcer.text.isNotEmpty()) contentDescription = announcer.text })
+}
+
+/**
+ * The handle's tag for a copy, in the band the handle already takes, on the pill's own surface
+ * so it reads on any band. It keeps to the band at any font size, out of the way of the app's
+ * own controls: its text stops growing at the phone's default size.
+ */
+@Composable
+fun CopyTag(tag: String, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val capped = remember(density) { Density(density.density, minOf(density.fontScale, 1f)) }
+    CompositionLocalProvider(LocalDensity provides capped) {
+        Row(
+            modifier
+                .height(18.dp)
+                .background(colors.surfaceContainer, CircleShape)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(painterResource(CopyLabel.icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(12.dp))
+            Text(tag, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurface, maxLines = 1)
+        }
+    }
+}
