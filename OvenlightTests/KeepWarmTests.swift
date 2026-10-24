@@ -688,7 +688,7 @@ private final class Browser: NSObject, WKNavigationDelegate {
     func clear() async -> Error? {
         await withCheckedContinuation { continuation in
             finished = continuation
-            webView.loadSimulatedRequest(URLRequest(url: webView.url!), responseHTML: "")
+            _ = WebCoordinator.loadEmptyPage(at: webView.url!, in: webView)
         }
     }
 
@@ -991,6 +991,28 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertFalse(copy)
         let control = try await restored(in: plain, "http://localhost:\(pages.port)/a", then: "http://localhost:\(pages.port)/b")
         XCTAssertTrue(control, "the cache is on")
+    }
+
+    /// Back to the empty page that took a copy's place, once the live app has moved on to
+    /// another page, loads the address again, never the empty page from WebKit's
+    /// back-forward cache, where it would show as a blank page.
+    func testTheEmptyPageStaysOutOfTheBackForwardCache() async throws {
+        let server = try await showCopy(recipeBox + [Answer(path: "/list", headers: ["Content-Type": "text/html"], body: "<h1>List</h1>")])
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let first = await browser.load("https://\(appHost)/")
+        XCTAssertNil(first)
+        let cleared = await browser.clear()
+        XCTAssertNil(cleared)
+        _ = try await browser.run("window.kept = 'yes'; return ''")
+        let next = await browser.load("https://\(appHost)/list")
+        XCTAssertNil(next)
+        browser.webView.goBack()
+        try await Task.sleep(for: .seconds(1.5))
+        let kept = try await browser.run("return String(window.kept)")
+        XCTAssertNotEqual(kept, "yes", "the empty page came back from the cache")
+        let shown = try await browser.run("return document.querySelector('h1')?.textContent ?? ''")
+        XCTAssertEqual(shown, "Recipe Box")
     }
 
     /// A view the pool drops while it shows its copy: its page runs on until it's gone, and

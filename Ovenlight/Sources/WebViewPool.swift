@@ -750,8 +750,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         unloads += 1
         navigations = PageNavigations()
         beginOwnLoad()
-        clearing = webView.loadSimulatedRequest(URLRequest(url: page), responseHTML: "")
+        clearing = Self.loadEmptyPage(at: page, in: webView)
         return await withCheckedContinuation { cleared = $0 }
+    }
+
+    /// Loads an empty page at `page` in place of the page there. It says no-store, as the
+    /// copy's pages do: WebKit would otherwise keep it in its back-forward cache, and Back to
+    /// it, once live, would bring back a blank page.
+    static func loadEmptyPage(at page: URL, in webView: WKWebView) -> WKNavigation {
+        let response = HTTPURLResponse(url: page, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "text/html", "Cache-Control": "no-store"])!
+        return webView.loadSimulatedRequest(URLRequest(url: page), response: response, responseData: Data())
     }
 
     /// The empty page loaded, with nothing else on its way, or it didn't (see `clearCopysPage`).
