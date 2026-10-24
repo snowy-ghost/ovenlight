@@ -10,9 +10,10 @@ struct CopyLabel: Equatable {
 
     static let symbol = "clock.arrow.circlepath"
 
-    init(made: Date, owner: String?, looking: Bool, notSaved: Bool, now: Date = .now) {
+    /// `downApp` names the app when the computer answers and the app on it is what doesn't.
+    init(made: Date, owner: String?, looking: Bool, notSaved: Bool, downApp: String? = nil, now: Date = .now) {
         switch true {
-        case looking: (text, tag) = (ConnectionCopy.lookingFor(owner: owner), ConnectionCopy.lookingTag)
+        case looking: (text, tag) = (downApp.map(ConnectionCopy.tryingAgain) ?? ConnectionCopy.lookingFor(owner: owner), ConnectionCopy.lookingTag)
         case notSaved: (text, tag) = (ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
         default: (text, tag) = (ConnectionCopy.copyFrom(made, now: now), ConnectionCopy.copyTag(made, now: now))
         }
@@ -40,7 +41,7 @@ struct CopyLabelButton: View {
         }
         .layoutPriority(1)
         .accessibilityLabel(label.text)
-        .accessibilityHint("Explains the copy, and tries the computer again.")
+        .accessibilityHint("Says what the copy is, and offers Try Again.")
         .accessibilityShowsLargeContentViewer { Label(label.text, systemImage: CopyLabel.symbol) }
     }
 }

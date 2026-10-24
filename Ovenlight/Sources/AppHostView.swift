@@ -155,7 +155,8 @@ private struct AppPage: View {
                 Button("Try Again") { coordinator.reload() }
                 Button("OK", role: .cancel) {}
             } message: { made in
-                Text(ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: made, offline: !network.isSatisfied))
+                Text(ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: made, offline: !network.isSatisfied,
+                                               appDown: !coordinator.copyLooksForLive))
             }
             // VoiceOver reaches the way home first, not after the whole page.
             .accessibilitySortPriority(1)
@@ -269,7 +270,8 @@ private struct AppPage: View {
     /// What the chrome says of the copy on screen, if one is.
     private var copyLabel: CopyLabel? {
         guard let made = coordinator.copyMade, coordinator.hasLoadedOnce else { return nil }
-        return CopyLabel(made: made, owner: app.sharedBy, looking: coordinator.lookingForLive, notSaved: notSaved)
+        return CopyLabel(made: made, owner: app.sharedBy, looking: coordinator.lookingForLive, notSaved: notSaved,
+                         downApp: coordinator.copyLooksForLive ? nil : app.name)
     }
 
     /// Share, for the owner's own apps the connector says are shareable.

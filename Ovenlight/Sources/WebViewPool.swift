@@ -3,6 +3,7 @@ import Combine
 import os
 import SafariServices
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import WebKit
 
 /// Keeps a live web view per recently used app, so switching apps doesn't reload them.
@@ -207,6 +208,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     var usesNode: Bool { node != nil }
     weak var webView: WKWebView? {
         didSet {
+            if let webView, webView !== oldValue {
+                webView.addGestureRecognizer(TouchWatcher { [weak self] in self?.lastTouch = .now })
+            }
             colorWatchers = [
                 webView?.observe(\.themeColor, options: .initial) { [weak self] view, _ in
                     MainActor.assumeIsolated { self?.themeColor = view.themeColor }
@@ -298,8 +302,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// until a live page has, and the page the copy opened on.
     private var returnTo: URL?
     private var copyLanding: URL?
-    /// Whether the copy showing looks for the computer by itself (see `showCopy`).
-    private var copyLooksForLive = true
+    /// Whether the copy showing looks for the computer by itself (see `showCopy`). It
+    /// doesn't when the computer answers and the app on it is what's down.
+    private(set) var copyLooksForLive = true
+    /// The rules that keep a page showing its copy to the app's own address (see `CopyContentRules`).
+    private var copyRules: WKContentRuleList?
+    /// When the person last touched the page, for telling their changes from the page's own
+    /// requests (see `refused`).
+    private var lastTouch = Date.distantPast
     /// Navigations started and not yet ended, and those that were under way when Ovenlight
     /// began a load of its own (see `isCurrent`). Held, not named, so an ended navigation's
     /// identity can't pass to a new one.
@@ -600,8 +610,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard let keepWarm, !stopped else { return false }
         let opening = copyMade == nil
         if opening {
+            // Without its rules no copy shows: the page could reach past it.
+            guard let rules = await CopyContentRules.list(for: app.host) else { return false }
             guard let made = await keepWarm.open(refused: { [weak self] in
-                Task { @MainActor in self?.refusedWrites += 1 }
+                Task { @MainActor in await self?.refused() }
             }) else {
                 // Another call opened it meanwhile, and shows it.
                 return keepWarm.isOpen
@@ -610,6 +622,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 keepWarm.close()
                 return false
             }
+            webView?.configuration.userContentController.add(rules)
+            copyRules = rules
             Self.log.notice("\(self.app.host, privacy: .public): showing its copy")
             copyMade = made
             returnTo = returnTo ?? webView?.backForwardList.currentItem?.url
@@ -642,6 +656,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func leaveCopy() {
         looking?.cancel()
         keepWarm?.close()
+        if let copyRules { webView?.configuration.userContentController.remove(copyRules) }
+        copyRules = nil
         copyMade = nil
         lookingForLive = false
         let current = webView?.backForwardList.currentItem?.url
@@ -704,6 +720,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             guard let self, copyMade == nil, gate == .ready, !stopped, !Task.isCancelled, await !isTyping() else { return }
             if await showCopy() { watchForLive() }
         }
+    }
+
+    /// A change the copy turned down. Only one the person made says "Not saved": within a
+    /// few seconds of their touch on the page, or while they type in it. The page's own
+    /// requests pass without a word, such as a read an app sends as a POST.
+    private func refused() async {
+        if Date.now.timeIntervalSince(lastTouch) >= 10, !(await isTyping()) { return }
+        refusedWrites += 1
     }
 
     /// Whether the person is typing in the page (see `typingScript`).
@@ -1781,5 +1805,22 @@ enum LocalAddressRules {
         guard let list = await compiled.value else { return false }
         view.configuration.userContentController.add(list)
         return true
+    }
+}
+
+/// Notes each touch on a page as it begins, and leaves the touch to the page.
+final class TouchWatcher: UIGestureRecognizer {
+    private let touched: () -> Void
+
+    init(_ touched: @escaping () -> Void) {
+        self.touched = touched
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        touched()
+        state = .failed
     }
 }
