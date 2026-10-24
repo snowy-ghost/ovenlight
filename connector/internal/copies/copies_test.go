@@ -321,7 +321,7 @@ func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 // An app that refuses this person its start page, and still does a while later, has no
 // copy for them: the last one goes with its bodies, and their iPhone, told so, deletes its
 // own. A refusal that doesn't last, as while a build tool empties its folder, costs
-// nothing.
+// nothing. Both hold however many pages the person opened after the start page.
 func TestARefusedStartPageIsNoCopy(t *testing.T) {
 	s, c := storeIn(t)
 	var refused atomic.Bool
@@ -334,6 +334,10 @@ func TestARefusedStartPageIsNoCopy(t *testing.T) {
 	})
 	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
 	s.Record(t.Context(), "sam", "/", "text/html")
+	for i := range maxRequests {
+		c.add(time.Second)
+		s.Record(t.Context(), "sam", "/p"+strconv.Itoa(i), "")
+	}
 	first, err := build()
 	if err != nil {
 		t.Fatal(err)
@@ -354,6 +358,9 @@ func TestARefusedStartPageIsNoCopy(t *testing.T) {
 		man, err := build()
 		if got := errors.Is(err, ErrNoCopy); got != step.noCopy {
 			t.Fatalf("%+v: man = %+v, err = %v", step, man, err)
+		}
+		if n := len(strings.Fields(paths(s, "sam"))); n != maxRequests+1 {
+			t.Errorf("%+v: %d paths kept", step, n)
 		}
 	}
 	if _, ok := s.Body("sam", first.Entries[0].Body); ok {

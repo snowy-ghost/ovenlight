@@ -35,7 +35,7 @@ const Fresh = time.Minute
 // Limits: generous for the small apps Ovenlight runs, and small enough that copies can't
 // fill the computer or the phone.
 const (
-	maxRequests  = 256                 // paths kept per member, the least recently seen dropped first
+	maxRequests  = 256                 // paths kept per member besides the start page, the least recently seen dropped first
 	maxVariants  = 8                   // queries kept per path, so a poll with a changing query can't push the rest out
 	requestTTL   = 30 * 24 * time.Hour // a path the member hasn't used for this long is dropped (see build)
 	seenEvery    = time.Hour           // a path seen again moves up at most this often
@@ -282,23 +282,25 @@ func later(a, b time.Time) time.Time {
 
 // trim drops paths not seen for requestTTL, then, most recently seen first, every query of
 // a path past maxVariants (the path without one isn't a query) and every path past
-// maxRequests.
+// maxRequests. The start page, which every build asks for anyway, goes only with age:
+// whether the member opened it decides whether its refusal ends their copy (see replay).
 func trim(rs []Request, now time.Time) []Request {
 	rs = slices.DeleteFunc(rs, func(r Request) bool { return now.Sub(r.Seen) > requestTTL })
 	slices.SortStableFunc(rs, func(a, b Request) int { return b.Seen.Compare(a.Seen) })
-	variants := map[string]int{}
-	rs = slices.DeleteFunc(rs, func(r Request) bool {
-		base, _, query := strings.Cut(r.Path, "?")
-		if !query {
+	variants, n := map[string]int{}, 0
+	return slices.DeleteFunc(rs, func(r Request) bool {
+		if r.Path == "/" {
 			return false
 		}
-		variants[base]++
-		return variants[base] > maxVariants
+		if base, _, query := strings.Cut(r.Path, "?"); query {
+			variants[base]++
+			if variants[base] > maxVariants {
+				return true
+			}
+		}
+		n++
+		return n > maxRequests
 	})
-	if len(rs) > maxRequests {
-		rs = rs[:maxRequests]
-	}
-	return rs
 }
 
 // Build returns the member's copy: the last one if it was made within Fresh, else one
