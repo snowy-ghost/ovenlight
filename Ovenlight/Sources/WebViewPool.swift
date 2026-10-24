@@ -307,6 +307,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private(set) var copyLooksForLive = true
     /// The rules that keep a page showing its copy to the app's own address (see `CopyContentRules`).
     private var copyRules: WKContentRuleList?
+    /// The empty page that takes the copy's place before the app's address goes back to its
+    /// computer, and what waits for it to load (see `clearCopysPage`).
+    private var clearing: WKNavigation?
+    private var cleared: CheckedContinuation<Bool, Never>?
     /// When the person last touched the page, for telling their changes from the page's own
     /// requests (see `refused`).
     private var lastTouch = Date.distantPast
@@ -343,6 +347,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         watcher?.cancel()
         liveCheck?.cancel()
         looking?.cancel()
+        endClearing(false)
         keepWarm?.close()
         if let activation { NotificationCenter.default.removeObserver(activation) }
         for (download, file, _) in downloads.values {
@@ -487,7 +492,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     guard !Task.isCancelled, gate == .unreachable || gate == .copy else { return }
                     if copyMade != nil {
                         Self.log.notice("\(self.app.host, privacy: .public): its computer is back")
-                        leaveCopy()
+                        // Once the copy's page is gone, the live app loads, whatever started
+                        // meanwhile. Until then the copy stays, and the next probe tries again.
+                        guard await leaveCopy() else { break }
                     }
                     advance(.woke)
                     return load()
@@ -648,12 +655,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return true
     }
 
-    /// Back to the live app: its address goes to its computer again. The next load replaces
-    /// the copy's page outright, even one still loading, since WebKit ignores a reload during
-    /// a first load: with the page the copy replaced, or where the person moved on to in the
-    /// copy. Until it has loaded, the placeholder covers the copy's page, which no longer
-    /// says it's a copy.
-    private func leaveCopy() {
+    /// Back to the live app, once the copy's page is gone (see `clearCopysPage`): its
+    /// address goes to its computer again. The next load replaces the empty page with the
+    /// page the copy replaced, or where the person moved on to in the copy. Until it has
+    /// loaded, the placeholder covers the page. False, the copy still open, when a
+    /// navigation of the page's own took the empty page's place.
+    private func leaveCopy() async -> Bool {
+        guard await clearCopysPage(), copyMade != nil, !stopped else {
+            // The copy's page again, unless a page is already on its way.
+            if copyMade != nil, !stopped, !hasLoadedOnce, clearing == nil, underWay.isEmpty { _ = await showCopy() }
+            return false
+        }
         looking?.cancel()
         keepWarm?.close()
         if let copyRules { webView?.configuration.userContentController.remove(copyRules) }
@@ -666,6 +678,40 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         copyLanding = nil
         hasLoadedOnce = false
         unloads += 1
+        return true
+    }
+
+    /// Replaces the page showing the copy with an empty one at the same address while the
+    /// address still goes to the copy, and returns whether it took the page's place. WebKit
+    /// runs a page's scripts until the next page commits, so an app that retries a failed
+    /// save every second or so would otherwise land a change the copy turned down on the
+    /// live app, made from what the copy showed. All the copy's page sends until it's gone,
+    /// as it unloads too, reaches the copy, and the empty page sends nothing. A navigation
+    /// of the page's own takes the empty page's place, to the copy.
+    private func clearCopysPage() async -> Bool {
+        guard let webView, let page = webView.backForwardList.currentItem?.url else { return true }
+        endClearing(false)
+        hasLoadedOnce = false
+        unloads += 1
+        navigations = PageNavigations()
+        beginOwnLoad()
+        clearing = webView.loadSimulatedRequest(URLRequest(url: page), responseHTML: "")
+        return await withCheckedContinuation { cleared = $0 }
+    }
+
+    /// The empty page loaded, with nothing else on its way, or it didn't (see `clearCopysPage`).
+    private func endClearing(_ loaded: Bool) {
+        clearing = nil
+        cleared?.resume(returning: loaded)
+        cleared = nil
+    }
+
+    /// Whether a navigation's callback is about the empty page's load, which only ends the
+    /// wait for it.
+    private func isClearing(_ navigation: WKNavigation?) -> Bool {
+        guard let clearing, navigation === clearing else { return false }
+        _ = isCurrent(navigation)
+        return true
     }
 
     /// A copy on screen looks for its computer, unless the copy shows because the computer
@@ -912,6 +958,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if isClearing(navigation) { return endClearing(underWay.isEmpty) }
         guard isCurrent(navigation) else { return }
         loadError = nil
         failedLoads = 0
@@ -949,11 +996,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if isClearing(navigation) { return endClearing(false) }
         guard isCurrent(navigation) else { return }
         handle(error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if isClearing(navigation) { return endClearing(false) }
         guard isCurrent(navigation) else { return }
         handle(error)
     }
@@ -964,6 +1013,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// open starts over, unless a download is under way: it runs outside the page, and
     /// dropping the view would cancel it.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        endClearing(false)
         hasLoadedOnce = false
         unloads += 1
         guard gate == .ready || gate == .copy else { return }
@@ -1001,8 +1051,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // A copy that can't load (its server stopped) has nothing to show: Can't Reach, whose
         // Try Again looks for the computer, then the copy, again.
         if copyMade != nil {
-            leaveCopy()
-            fail(ConnectionCopy.cantReachDetail(sharedBy: app.sharedBy), Self.failure(ns))
+            Task { [weak self] in
+                guard let self, await leaveCopy() else { return }
+                fail(ConnectionCopy.cantReachDetail(sharedBy: app.sharedBy), Self.failure(ns))
+            }
             return
         }
         if usesNode && ns.domain == NSURLErrorDomain && Self.retryableThroughNode.contains(ns.code) {
