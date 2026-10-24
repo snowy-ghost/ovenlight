@@ -308,6 +308,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The rules that keep a page showing its copy to the app's own address, and those that
     /// hold back what it sends as it goes (see `CopyContentRules`).
     private var copyRules: (page: WKContentRuleList, leaving: WKContentRuleList, dropped: WKContentRuleList)?
+    /// The copy opening, which every call to show it meanwhile waits for (see `showCopy`).
+    private var copyOpening: Task<Bool, Never>?
     /// The empty page that takes the copy's place before the app's address goes back to its
     /// computer, and what waits for it to load (see `clearCopysPage`).
     private var clearing: WKNavigation?
@@ -617,45 +619,56 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// not to, which the caller starts.
     private func showCopy(lookingForLive: Bool = true, landing: URL? = nil) async -> Bool {
         guard let keepWarm, !stopped else { return false }
-        let opening = copyMade == nil
-        if opening {
-            // Without its rules no copy shows: the page could reach past it.
-            guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value,
-                  let dropped = await CopyContentRules.dropped.value else { return false }
-            guard let made = await keepWarm.open(refused: { [weak self] in
-                Task { @MainActor in await self?.refused() }
-            }) else {
-                // Another call opened it meanwhile, and shows it.
-                return keepWarm.isOpen
-            }
-            guard !Task.isCancelled, !stopped else {
-                keepWarm.close()
-                return false
-            }
-            webView?.configuration.userContentController.add(rules)
-            copyRules = (rules, leaving, dropped)
-            Self.log.notice("\(self.app.host, privacy: .public): showing its copy")
-            copyMade = made
-            returnTo = returnTo ?? webView?.backForwardList.currentItem?.url
-            copyLanding = nil
-            failedLoads = 0
-            appDownLoads = 0
-            copyLooksForLive = lookingForLive
+        if copyMade == nil {
+            // One open for every call meanwhile, such as a Reload that cancels the gate
+            // opening it: each goes on once the copy shows. A call cancelled meanwhile
+            // doesn't close it, since another may be showing it.
+            let opening = copyOpening ?? Task { await openCopy(lookingForLive: lookingForLive, landing: landing) }
+            copyOpening = opening
+            return await opening.value
         }
         loadError = nil
         advance(.showCopy)
-        if opening || !hasLoadedOnce {
-            navigations = PageNavigations()
-            beginOwnLoad()
-            // Where the person was going, or was, in the copy if it was open, when the copy
-            // holds that page.
-            let inCopy = opening ? nil : webView?.backForwardList.currentItem?.url
-            let page = [landing, inCopy, returnTo].compactMap { $0 }.first { keepWarm.holds($0) } ?? app.startURL
-            // Opened where a link was going, the live app picks up there too.
-            if opening, page == landing { returnTo = landing }
-            webView?.load(URLRequest(url: page))
-        }
+        if !hasLoadedOnce { load(inCopy: [landing, webView?.backForwardList.currentItem?.url, returnTo], from: keepWarm) }
         return true
+    }
+
+    private func openCopy(lookingForLive: Bool, landing: URL?) async -> Bool {
+        defer { copyOpening = nil }
+        guard let keepWarm else { return false }
+        // Without its rules no copy shows: the page could reach past it.
+        guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value,
+              let dropped = await CopyContentRules.dropped.value,
+              let made = await keepWarm.open(refused: { [weak self] in Task { @MainActor in await self?.refused() } }) else { return false }
+        guard !stopped else {
+            keepWarm.close()
+            return false
+        }
+        webView?.configuration.userContentController.add(rules)
+        copyRules = (rules, leaving, dropped)
+        Self.log.notice("\(self.app.host, privacy: .public): showing its copy")
+        copyMade = made
+        returnTo = returnTo ?? webView?.backForwardList.currentItem?.url
+        copyLanding = nil
+        failedLoads = 0
+        appDownLoads = 0
+        copyLooksForLive = lookingForLive
+        loadError = nil
+        advance(.showCopy)
+        let page = load(inCopy: [landing, returnTo], from: keepWarm)
+        // Opened where a link was going, the live app picks up there too.
+        if page == landing { returnTo = landing }
+        return true
+    }
+
+    /// Loads the first of `pages` the copy holds, or the start page, and returns it.
+    @discardableResult
+    private func load(inCopy pages: [URL?], from keepWarm: KeepWarmSession) -> URL {
+        navigations = PageNavigations()
+        beginOwnLoad()
+        let page = pages.compactMap { $0 }.first { keepWarm.holds($0) } ?? app.startURL
+        webView?.load(URLRequest(url: page))
+        return page
     }
 
     /// Back to the live app, once the copy's page is gone (see `clearCopysPage`): its
