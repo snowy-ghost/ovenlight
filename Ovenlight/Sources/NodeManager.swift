@@ -948,6 +948,8 @@ final class NodeManager: ObservableObject {
 
     /// The apps whose copies `refreshCopies` keeps fresh, which the app hands over.
     var appsForCopies: () -> [WebApp] = { [] }
+    /// The app open or opening, whose page brings its own copy as it loads (the app sets this).
+    var openApp: () -> WebApp? = { nil }
 
     // MARK: The owner's own tailnet (what the launcher and Settings show)
 
@@ -1162,13 +1164,13 @@ final class NodeManager: ObservableObject {
     /// Brings new copies of the apps whose computers answered the last look, when due, so a
     /// copy is as fresh as the last time Ovenlight was open, not only as the last time its
     /// app was. Each node's look runs as it starts and whenever Ovenlight comes to the
-    /// front. Only apps that have a copy: the first comes from opening one. The app on
-    /// screen brings its own (see `KeepWarmSession.refreshAfterLook`).
+    /// front. Only apps that have a copy: the first comes from opening one. The app open or
+    /// opening brings its own (see `KeepWarmSession.refreshAfterLook`).
     func refreshCopies() {
         for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
             guard let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
-            KeepWarmSession.refreshAfterLook(app: app, makeSession: node.copySession)
+            KeepWarmSession.refreshAfterLook(app: app, openApp: { [weak self] in self?.openApp() }, makeSession: node.copySession)
         }
     }
 

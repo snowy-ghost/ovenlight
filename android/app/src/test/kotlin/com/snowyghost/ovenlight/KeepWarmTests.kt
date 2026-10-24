@@ -713,9 +713,9 @@ class KeepWarmTests {
     }
 
     /**
-     * An app opened while a look's fetch waits, whose page loads only after that wait: the
-     * look's fetch leaves the app to its page and doesn't count as a try, so the page's own
-     * fetch, which holds what this visit asked for, still runs.
+     * An app opened while a look's fetch waits, from a screen still closing as the wait ends,
+     * whose page loads only after it: the look's fetch leaves the app to its page and doesn't
+     * count as a try, so the page's own fetch, which holds what this visit asked for, still runs.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -723,15 +723,23 @@ class KeepWarmTests {
         val clients = FakeClients()
         val app = sessionApp
         val nodes = ownerServing(listOf(app), clients)
+        val router = Router()
+        router.present(RootSheet.Settings())
+        router.sheetAppeared()
+        nodes.openApp = { router.openOrOpening }
         nodes.enableOwner()
         advanceTimeBy(2_500)
         assertEquals("its computer answered", mapOf(app.host to true), nodes.owner.answers.value)
         nodes.pollingPaused = true
-        val half = KeepWarm.settle.inWholeMilliseconds / 2
-        advanceTimeBy(half)
-        nodes.openApp = { app }
-        advanceTimeBy(half + 1)
+        // The look landed at once. Half a second before its wait ends, Settings opens the app,
+        // whose page loads as the screen closes.
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds - 3_000)
+        router.open(app)
+        advanceTimeBy(1_000)
         assertEquals("the look's fetch asked while the app's page loads", 0, clients.copySessions)
+        assertNull("the look's wait hasn't ended", KeepWarmSession.fetches[app.dataStoreID])
+        router.sheetDismissed()
+        assertEquals("the app opened", app, router.openApp.value)
         // The page finishes loading.
         var pageSessions = 0
         KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)

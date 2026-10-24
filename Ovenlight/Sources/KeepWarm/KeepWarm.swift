@@ -206,11 +206,13 @@ final class KeepWarmSession {
     }
 
     /// As a look finds the app's computer, at launch and each time Ovenlight comes to the
-    /// front: a new copy when due, but none if the app's page is on screen or opening as the
-    /// wait ends. That page brings its own as it loads and comes back on screen, and a fetch
+    /// front: a new copy when due, but none if the app is open or opening (`openApp`) as the
+    /// wait ends. Its page brings its own as it loads and comes back on screen, and a fetch
     /// then would take its turn and miss what it loads.
-    static func refreshAfterLook(app: WebApp, makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now) {
-        refreshIfDue(app: app, makeSession: { WebViewPool.shared.isOnScreen(app) ? nil : makeSession() }, now: now, afterLook: true)
+    static func refreshAfterLook(app: WebApp, openApp: @escaping @MainActor () -> WebApp?,
+                                 makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now) {
+        refreshIfDue(app: app, makeSession: { openApp()?.dataStoreID == app.dataStoreID ? nil : makeSession() }, now: now,
+                     afterLook: true)
     }
 
     /// Brings a new copy of `app` through `makeSession` unless the one here, or the last try,

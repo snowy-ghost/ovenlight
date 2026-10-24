@@ -866,7 +866,7 @@ class NodeManager(
     /** The apps whose copies [refreshCopies] keeps fresh, which the app model hands over. */
     var appsForCopies: () -> List<WebApp> = { emptyList() }
 
-    /** The app on screen or opening, whose page brings its own copy once it has loaded (the app model sets this). */
+    /** The app open or opening, whose page brings its own copy once it has loaded (the app model sets this). */
     var openApp: () -> WebApp? = { null }
 
     /** When an offline tile's app opens as its Keep Warm copy: when the copy was made. Asked only for offline tiles. */

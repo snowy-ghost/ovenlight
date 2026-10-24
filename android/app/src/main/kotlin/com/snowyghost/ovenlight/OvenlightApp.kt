@@ -175,7 +175,7 @@ class AppModel(context: Context) {
         nodes.canHear = { TailnetCore.online.value && !lifecycle.inExcursion }
         nodes.owner.launcherApps = { registry.apps }
         nodes.appsForCopies = { registry.apps }
-        nodes.openApp = { router.openApp.value }
+        nodes.openApp = { router.openOrOpening }
         scope.launch {
             registry.appsFlow.drop(1).collect { apps ->
                 router.appsChanged(apps)
@@ -297,6 +297,9 @@ class Router(
     val openApp = MutableStateFlow<WebApp?>(null)
     val sheet = MutableStateFlow<RootSheet?>(null)
 
+    /** The app open, or opening behind a screen that closes first, whose page brings its own copy once it has loaded. */
+    val openOrOpening: WebApp? get() = openApp.value ?: opening
+
     /**
      * The linked app, by name or by ID, that isn't listed yet (discovery may add it in a moment),
      * or that waits for Ovenlight to unlock.
@@ -310,6 +313,9 @@ class Router(
     /** Work waiting for the app and the sheet to be gone. */
     private val whenClear = mutableListOf<() -> Unit>()
 
+    /** The app [open] has made the page of while a screen closes before it. */
+    private var opening: WebApp? = null
+
     private val isClear: Boolean
         get() = openApp.value == null && sheet.value == null && !appOnScreen && !sheetOnScreen
 
@@ -320,8 +326,12 @@ class Router(
             return
         }
         prepare(app)
+        opening = app
         sheet.value = null
-        afterClear { openApp.value = app }
+        afterClear {
+            opening = null
+            openApp.value = app
+        }
     }
 
     /** Whether the join screen shows the invite with this ID. */
