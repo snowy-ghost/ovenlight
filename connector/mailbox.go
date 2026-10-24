@@ -61,8 +61,9 @@ type mailboxState struct {
 	due      time.Time // the next round, at the latest, on the wall clock
 	hold     time.Time // no round before this: the relay asked for a pause or refused the connector
 	tooLarge map[string]bool
-	refused  map[string]refusal   // by object
-	wrote    map[string]time.Time // each app's last write through it
+	refused  map[string]refusal     // by object
+	wrote    map[string]time.Time   // each app's last write through it
+	asked    map[string][]time.Time // the wakes asked in the last hour, by token
 }
 
 func openMailbox(stateDir string) (*mailboxState, error) {
@@ -70,7 +71,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}}, nil
+	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}}, nil
 }
 
 // pokeMailbox asks for a round now: something a copy depends on changed.
@@ -821,17 +822,28 @@ func (r *boxRound) settle(sent []sentSlot, stale map[string]int64) {
 	}
 }
 
-// wake asks the relay to wake the phones whose copy changed, so they fetch it. A wake
-// the relay refuses is lost, and holds back no upload: the phones look at their next
-// opening and in background refresh.
+// wake asks the relay to wake the phones whose copy changed, so they fetch it, but for
+// those asked for twice in the last hour, which the relay would hold back while counting
+// them against the day's wakes. A wake the relay refuses is lost, and holds back no
+// upload: the phones look at their next opening and in background refresh.
 func (r *boxRound) wake(ctx context.Context, jws, conn string, sent []sentSlot) {
-	p := r.d.pilot
+	p, box := r.d.pilot, r.d.pilot.box
 	var devices []push.Device
-	for _, s := range sent {
-		if w := s.target.wake; s.changed && w != nil && !slices.ContainsFunc(devices, func(d push.Device) bool { return d.Token == w.Token }) {
-			devices = append(devices, *w)
+	box.mu.Lock()
+	for token, at := range box.asked {
+		if at = slices.DeleteFunc(at, func(t time.Time) bool { return r.now.Sub(t) >= time.Hour }); len(at) > 0 {
+			box.asked[token] = at
+		} else {
+			delete(box.asked, token)
 		}
 	}
+	for _, s := range sent {
+		if w := s.target.wake; s.changed && w != nil && len(box.asked[w.Token]) < 2 && !slices.ContainsFunc(devices, func(d push.Device) bool { return d.Token == w.Token }) {
+			devices = append(devices, *w)
+			box.asked[w.Token] = append(box.asked[w.Token], r.now)
+		}
+	}
+	box.mu.Unlock()
 	if len(devices) == 0 {
 		return
 	}

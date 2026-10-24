@@ -440,6 +440,27 @@ func TestMailboxRevocationAfterARound(t *testing.T) {
 	}
 }
 
+// A phone is asked to wake at most twice an hour, as the relay would pace it anyway.
+func TestMailboxWakesTwiceAnHour(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	getAs(n, ownerID, "/")
+	for i, name := range []string{"A", "B", "C", "D", "E"} {
+		d.cfg.OwnerLabel = name
+		d.mailboxRound()
+		if got := bodyOf(t, relay, openSlot(t, relay, phone).Entries[0]); got != "<h1>Hello, "+name+"</h1>" {
+			t.Fatalf("copy %d: %q", i, got)
+		}
+		clock.add(mailboxPace)
+	}
+	// Sent at 0, 15, 30, 45 and 60 minutes: woken at 0, 15 and 60.
+	if got := len(relay.calls("/v1/wake")); got != 3 {
+		t.Errorf("wakes asked: %d", got)
+	}
+}
+
 // An app's size counts its slots kept as last sent, so pacing can't take it past
 // maxBoxApp.
 func TestMailboxAppSize(t *testing.T) {
