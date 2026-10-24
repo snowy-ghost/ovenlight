@@ -104,7 +104,7 @@ func openPilot(stateDir string) (*pilot, error) {
 	}
 	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(),
 		poke: make(chan struct{}, 1), tokens: map[string]string{},
-		relay: &push.Relay{Base: relayURL(), HTTP: &http.Client{Timeout: 20 * time.Second}, UserAgent: "ovenlight-connector/" + version()}}
+		relay: &push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector/" + version()}}
 	data, err := jsonfile.ReadFile(p.path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

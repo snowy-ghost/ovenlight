@@ -30,7 +30,8 @@ type fakeRelay struct {
 	seqs map[string]int64
 	// putHook, when set, runs as a box PUT arrives, before the relay answers it.
 	putHook func(name string)
-	// refuseFor, when set, refuses each request it answers an error for, by path.
+	// refuseFor, when set, refuses each request it answers an error for, by path, and
+	// cuts the connection for errCut.
 	refuseFor func(path string) *push.Error
 }
 
@@ -58,6 +59,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		e := f.refuse
 		if f.refuseFor != nil && e == nil {
 			e = f.refuseFor(r.URL.Path)
+		}
+		if e == errCut {
+			panic(http.ErrAbortHandler)
 		}
 		if e != nil {
 			if e.RetryAfter > 0 {
@@ -126,6 +130,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 	t.Cleanup(f.Close)
 	return f
 }
+
+// errCut is refuseFor's answer for a request whose connection breaks.
+var errCut = &push.Error{}
 
 func (f *fakeRelay) setGone(token string) {
 	f.mu.Lock()

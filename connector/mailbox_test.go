@@ -407,6 +407,44 @@ func TestMailboxPaceAndLateWrites(t *testing.T) {
 	}
 }
 
+// A body that doesn't go up holds back only the copies that name it.
+func TestMailboxBodyCutOff(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	app := n.App()
+	app.KeepWarm = keepWarmEveryone
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	claimSam(t, d)
+	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
+	register(n, ownerID, phone.body(true))
+	register(n, samDev, tablet.body(true))
+	getAs(n, ownerID, "/")
+	getAs(n, samDev, "/")
+	cut := false
+	relay.mu.Lock()
+	relay.refuseFor = func(path string) *push.Error {
+		if strings.HasPrefix(path, "/v1/box/c/") && !cut {
+			cut = true
+			return errCut
+		}
+		return nil
+	}
+	relay.mu.Unlock()
+	d.mailboxRound()
+	if got := len(relay.objects(push.BoxManifest)); got != 1 {
+		t.Fatalf("manifests after one body was cut off: %d", got)
+	}
+	if due := d.pilot.box.nextRound(); due.After(clock.now().Add(mailboxRetry)) {
+		t.Errorf("the next round is due %v", due)
+	}
+	clock.add(mailboxRetry)
+	d.mailboxRound()
+	if openSlot(t, relay, phone).Kind != mailbox.KindCopy || openSlot(t, relay, tablet).Kind != mailbox.KindCopy {
+		t.Fatal("the copy cut off didn't follow")
+	}
+}
+
 // putsOf is how many PUTs of a kind of object the relay was sent.
 func (f *fakeRelay) putsOf(kind string) int {
 	f.mu.Lock()

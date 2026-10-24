@@ -637,6 +637,11 @@ targets:
 			case errors.Is(err, os.ErrNotExist), isStale(err):
 				p.box.dueBy(r.now.Add(time.Minute)) // gone from disk since the build, or a lost race
 				continue targets
+			case !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
+				// This body didn't go, too slow for the uplink or cut off: the rest may.
+				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
+				p.box.dueBy(r.now.Add(mailboxRetry))
+				continue targets
 			default:
 				r.failed("uploading a copy's body", err)
 				return sent, stale

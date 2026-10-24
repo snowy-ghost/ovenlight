@@ -67,7 +67,6 @@ func (e *Error) Error() string {
 // StoreKit signed it, and the connector's ID.
 type Relay struct {
 	Base      string
-	HTTP      *http.Client
 	UserAgent string
 	// Renewed takes the newer signed transaction the relay answers with when Apple holds
 	// one, so the connector keeps it in place of its own.
@@ -122,7 +121,15 @@ func (r *Relay) post(ctx context.Context, path string, body, reply any) error {
 	return r.do(ctx, http.MethodPost, path, data, http.Header{"Content-Type": {"application/json"}}, reply)
 }
 
+// requestTimeout is how long a request to the relay may take: 20 seconds, plus what its
+// body needs at 32 KiB a second, so an 8 MiB body has over four minutes on a slow uplink.
+func requestTimeout(size int) time.Duration {
+	return 20*time.Second + time.Duration(size)*time.Second/(32<<10)
+}
+
 func (r *Relay) do(ctx context.Context, method, path string, data []byte, header http.Header, reply any) error {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout(len(data)))
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, r.Base+path, bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -133,11 +140,7 @@ func (r *Relay) do(ctx context.Context, method, path string, data []byte, header
 	if r.UserAgent != "" {
 		req.Header.Set("User-Agent", r.UserAgent)
 	}
-	client := r.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
