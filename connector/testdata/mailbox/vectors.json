@@ -1,0 +1,42 @@
+{
+  "comment": "Test vectors for Pilot Light's mailbox. Every key here is a test key and opens nothing real. Binary values are standard base64, names unpadded base64url.",
+  "device": {
+    "privateKey": "CD37zN2DNJoIAOaX2uyhitEBcbtsKjVMf+yykO5rtmM=",
+    "publicKey": "naiRtMQaCCwflUvFBLWwTdhe7FioZQHJ+eb+rVljHAY=",
+    "slot": "2lUPejTfz7ISgZwR31XTjA"
+  },
+  "manifests": [
+    {
+      "kind": "copy",
+      "plain": "{\"version\":1,\"kind\":\"copy\",\"host\":\"chores.tailabc123.ts.net\",\"seq\":1761244200000,\"made\":\"2026-10-23T18:30:00Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"Sam\",\"userId\":\"guest:5ac9f2d1e0\",\"app\":\"chores\",\"appName\":\"Chores\",\"owner\":\"Riley\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"5a7d034b529c36ac08b26ba0da6ff55b77d45bb36f4f5b73743886b90d016f6a\",\"size\":56,\"chunk\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"oVdiudLfo69dEUTAHzcM2H30xXEzh4x3GUXy/ARFdWI=\"}]}",
+      "sealed": "8yUyGlDAuSH9QxByzFMObB23rE6eckqbVHcoFY1zsWCggOC8AzjBCziGcR8Vdn1sA6tB6Z4Sc6TxQrSldhPDXQbSxBy81wAebeU5iANwnIoLNFH681eN3H2VklIzrSdlzKlFPghNwzFiM60dEyA341DLJO2qHSJcYsk3JavLQU/gOTDbJENA6H3p/iYF/pYySijauN8Q5vwPK97w8GLt3z9HHU3NAXnehII8MwNVfSWbVwDYN/v/2ZwL0rsP2Gw8JqDDmtRQGNsB+sV7gzW1qn0GLkjAZxFtPUqlrKL89Q0XUDVosXGs5GsxwfoPIC9LcNUDgJA7FGXkorQGlu8bCjX0qi77TJXzp4ObnHrsriEGEjmiXTCcRPj12ZSf21xL4tIdmNEro8mtu0Q73d9q9ymJEiXTeEondPhGeu3exZlSrLWOY6mP33Q9RpJGM7Y8EO7xkjgAyXS5i6ir+YnWVjfcIDVuI33BVSWeDeZFsKPIS0JEvclmuSXn691cObBypdi55eA5pc1Tk8+p85pSCdZwwUfT09jtG3VRDrt4Rm5rqwaou6QxzLBSB1XRaz7fnJAmrl37GuMdUKyMEmSkpDhY9va6+Yarg6IdddvCV9c0njZ1ymZBvdxKjUOZIJDsIjfdsku17nG0tPEtVTYbINa+Em6URUa5KVFNYJb87f72jIKbajoKMIfjve96WI1vtnGR21R6lrA8NQ=="
+    },
+    {
+      "kind": "removed",
+      "plain": "{\"version\":1,\"kind\":\"removed\",\"host\":\"chores.tailabc123.ts.net\",\"seq\":1761244260000,\"made\":\"2026-10-23T18:31:00Z\",\"whoami\":null,\"entries\":[]}",
+      "sealed": "2tYFsAs+HsuwyB3MBAtbxxD+SEZ/bSfdv6aFXAISbAo9WlpbqL7WWAuGYGLjEbYyTxPeX5zHcmj8r3queLrPzMo5EYdSFZW7NBE3VyQDiQLOsoYhFViB5gNkUEjC5o5GEVjkukyzXwQRjKjrfyIVWfVZq1V8gYZcnww3Wfp+b6WhrQk4Vqgpu/EMsyzciih+zM9EOggPBNn090XhOCF28Odv9rG/rm/NGPfGMAF0o3ZidmC1aZUtIyrUnZwx"
+    },
+    {
+      "kind": "off",
+      "plain": "{\"version\":1,\"kind\":\"off\",\"host\":\"chores.tailabc123.ts.net\",\"seq\":1761244320000,\"made\":\"2026-10-23T18:32:00Z\",\"whoami\":null,\"entries\":[]}",
+      "sealed": "GKCt8Ag4v32nx/HVV8Wt+qV9BqGw8h7iZqSbGWNPxSMhsp0Ns62TDfv8eM5gbojIkg+GHmWvfnbrQ3Xw+CkwvvXz8jGKpGjkZz/L/WTIDWMj7ArwSUfY0EO5K77raeVqlHUKsoRC52Au+5brjLDdJxCojW883Wi93jVaTn/rXHdR1exaltnZqrpoPoAejzBmTAuM0N/0u9fFItf68PtVLtnbSr0qve1MOw//LA0m+XLztgBRKUBC0Y4="
+    }
+  ],
+  "body": {
+    "plain": "<!doctype html><title>Chores</title><p>Bins tonight.</p>",
+    "sha256": "5a7d034b529c36ac08b26ba0da6ff55b77d45bb36f4f5b73743886b90d016f6a",
+    "key": "oVdiudLfo69dEUTAHzcM2H30xXEzh4x3GUXy/ARFdWI=",
+    "sealed": "X4f7KypFe+NOMAmk1dOCbXaEqZp5dIc6HKMx/plRg7uwm6Wir4jzVbQOI3HKaewDh0eETNZM4iJP/F0ePOBqrsdNr/lQQKbs4qGpJ9fZGWzOGsbO"
+  },
+  "starter": {
+    "authKey": "tskey-auth-kTESTCNTRL-NotARealKeyOnlyForTheMailboxVectors",
+    "keyHash": "6d55da874c64020705d63b338fd2cb55093fea229c75d1d1987d4c43b443641e",
+    "host": "chores.tailabc123.ts.net",
+    "signingKey": "tvnueX3C7jpU8KK3qvBfQ666-HH8gQTTXRYK_-rs_jE",
+    "name": "xAwyWS2i_CQYbD-dgSNVFw",
+    "key": "z4gZjdeUoerSCLIRo6tLKIo7rO4qjG5SCZ3BU1oz4zU=",
+    "plain": "{\"version\":1,\"kind\":\"starter\",\"host\":\"chores.tailabc123.ts.net\",\"seq\":1761244380000,\"made\":\"2026-10-23T18:30:00Z\",\"expires\":\"2026-10-30T19:30:00Z\",\"whoami\":{\"role\":\"guest\",\"user\":\"Sam\",\"userId\":\"guest:5ac9f2d1e0\",\"app\":\"chores\",\"appName\":\"Chores\",\"owner\":\"Riley\"},\"entries\":[{\"path\":\"/\",\"status\":200,\"headers\":{\"Content-Type\":\"text/html; charset=utf-8\"},\"body\":\"5a7d034b529c36ac08b26ba0da6ff55b77d45bb36f4f5b73743886b90d016f6a\",\"size\":56,\"chunk\":\"AAECAwQFBgcICQoLDA0ODw\",\"key\":\"oVdiudLfo69dEUTAHzcM2H30xXEzh4x3GUXy/ARFdWI=\"}]}",
+    "object": "kw9G+kBD+bOYHF11vLiPJ4INmU/GtFirJKejWtiRcM+zRu/9X6J/YHcNXI4hJ5Sf1XbqNNTJmd81yiCrPMgv5aIVI7/uSpfdyyYkrsJ6LqFOKhQbvvEnDyzVq0lkXWJxy89f3R0ue5GLEIL+gpucwQ9VNBuxcWRpPloWBG6QCDq/ZBvKNpIs6sMudIrRwB3aKWdUZ6qVkJs0Nwcv25mGoc1DVDrUYe3qc83fn3m35mdvR1ytsuQaHIJ8YbQJeDK+2J8bkck3hfMIR/2Fnp2jlWA76kNTh0chhWOQz4VvUDUAQMqOAka0uIDxnWmo0/ci3X4mDwxhFm6Bgy4tTFvzDHjIhsp7YFYs59yEoSDkmlT1QiT53nWqQ86iRXXDDJ3VkVgd5OiZmBE3SDdPltrd7MGaxOQ+peDNzDABHQ1kAk/wXxe68PjwsB8fB44VNNzDlp7oF+sX+yT//c7yMzQM85oLyh8F9rf8E1ZATKTXIi581Anfx2fBo79R//b7UUwXG7XNxM+lbArxx47jaHCj6JTs9RHqRJXFp2ZqabgzSHMkPiSq9EBn1RNIGrLpbC0LIgk9xmMO1IEDySo/TmP/kVx3Uns9yNueZNfBxrcUjhTwMDduxR7Kv++byzYCokjRR+a7PmQ5Vb3gz084uM3aNhddMm+NxQy7QIh2zEbbrFqK8sUmSVwEdKU+H0+xuGMNesreT9Df6lCCRJRVpB6YaiCL3qO/AqdiXInXxmJaKPVzg+kHTc6dWNGD32we7apzAO9SfRA5c6T3z4UqWUkz3YF2JaGNU9J+5D6WeyInLvD8uB9PKUrMEyUY",
+    "forged": "PqtMne6QQOCEDYAHwU/asPaVkwMJgedayh6pchxwyqFMPeSxXHoSPHDOJglPMfiERRIV3Bekmuz9yzfvmgRrp5U18hOyYYspjh20AO4HX5yxPDk961jFrUF5QGHUlwlQYI3aNU7KxCASMC5snmrWXvCwbw6SYoZKJy5YX3NjSzRXZ+EN1q4ODVY2Z3urtkLI4Q38b2ozHcfNAegzRLNjCFhRFljNOpzGN3TftUMg4lEumoT8Q/QwLuubFObPbpbJKNGsV/qKfr+RS+F0c7phXjOglu4bEz3fZ5T80pPgbrBNjU0n9cC2XgPag0K8DB0XnilZupGuKx9MspCr/iGkPDOYBHOthKC0SS1TDtcM8YbzEcFGcN4g67qxIAJcg+2Usg5ZE3UUQSwXThn22i3S/pS54m+f7nT3AlYJiZtW9P+dVQHxnZJ8x512Mp5hQLZAdiBkMoUkT4piMULspnoJJkhe99StZAlR0raTCOX6g07zfFXwr4KhY1RwTmYar25OsY3m8ExYX2/1OH93ycImdXZhCzbXVWYSfM7QAVZybzG6Z4OuCIU8/2BXGS5yrebd04r0hvzMiN9u6SVAiRrZ+FkvJTitN9g6irGIb3S0qOSoYdRWxF+VKKYj9pruNBhxcRzM6rzKK6PTDt0nmUPexISwFBXaH2X4xsonaBZbg6gD3lMO0mCbRkEvbir+3S5yHmHkDmOxsJJW8nOrrkRV2a89h7jaEn6Nl1GEoMluufxczIcbMlb3UF+uQJQKmkborrau1UAAOhH/ovAbp5ERHmcG4Rx3kpRl2u9ELMHCAaw3vDxWn7Bp4zy+"
+  }
+}
