@@ -96,8 +96,9 @@ final class PushRegistration: NSObject, ObservableObject {
     func guestPrompt(apps: [WebApp]) async -> String? {
         guard !defaults.bool(forKey: Self.guestAskedKey),
               await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .provisional else { return nil }
+        let keys = PushKeys.all()
         for delivered in await UNUserNotificationCenter.current().deliveredNotifications() {
-            guard let host = delivered.request.content.userInfo["host"] as? String,
+            guard let host = PushRendering.target(of: delivered.request.content.userInfo, keys: keys)?.host,
                   let app = apps.first(where: { $0.isShared && PushKeys.normalized($0.host) == PushKeys.normalized(host) }) else { continue }
             return PilotLightCopy.guestPrompt(owner: app.sharedBy ?? "Someone", app: app.name)
         }
@@ -331,7 +332,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
         if UserDefaults.standard.bool(forKey: "pushLog") {
             let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all(),
                                               seen: PushSeen(defaults: .standard), now: .now)
-            let line = [shown.title, shown.subtitle, shown.body, shown.userInfo["path"] as? String ?? ""].joined(separator: "\t") + "\n"
+            let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all())?.path ?? ""].joined(separator: "\t") + "\n"
             let log = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("push-log.txt")
             if let handle = try? FileHandle(forWritingTo: log) {
                 handle.seekToEndOfFile()
@@ -347,12 +348,11 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
 
     /// A tap on an app's notification opens the app at its page, once Ovenlight is unlocked.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let info = response.notification.request.content.userInfo
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier, let host = info["host"] as? String else { return }
-        let path = info["path"] as? String
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let tap = PushRendering.target(of: response.notification.request.content.userInfo, keys: PushKeys.all()) else { return }
         await MainActor.run {
-            guard let router else { return pendingTap = (host, path) }
-            router.openNotification(host: host, path: path, apps: apps())
+            guard let router else { return pendingTap = tap }
+            router.openNotification(host: tap.host, path: tap.path, apps: apps())
         }
     }
 }

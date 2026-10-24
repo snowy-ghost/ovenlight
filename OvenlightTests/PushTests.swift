@@ -65,7 +65,7 @@ final class PushMessageTests: XCTestCase {
         let app = try message(#"{"v": 1, "kind": "app", "host": "chores.example.ts.net", "app": "Chores", "title": "Bins", "body": "Tonight", "path": "/today", "id": "a", "at": 1760300000}"#)
         let shown = try XCTUnwrap(PushPresentation.of(app, now: sealedAt.addingTimeInterval(60), seenBefore: false))
         XCTAssertEqual(shown, PushPresentation(title: "Bins", subtitle: "Chores", body: "Tonight", thread: "chores.example.ts.net",
-                                               host: "chores.example.ts.net", path: "/today", quiet: false))
+                                               quiet: false))
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(app, now: sealedAt.addingTimeInterval(60), seenBefore: true)).quiet)
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(app, now: sealedAt.addingTimeInterval(25 * 3600), seenBefore: false)).quiet)
 
@@ -85,7 +85,6 @@ final class PushMessageTests: XCTestCase {
         let one = try alert(["Chores"])
         XCTAssertEqual(one.title, "Riley’s Mac can’t be reached")
         XCTAssertEqual(one.body, "It may be asleep or offline. Chores isn’t live until it’s back.")
-        XCTAssertNil(one.host, "a tap opens Ovenlight, not an app")
         XCTAssertFalse(one.quiet)
         XCTAssertEqual(try alert(["Chores", "House Guide"]).body, "It may be asleep or offline. Chores and House Guide aren’t live until it’s back.")
         XCTAssertEqual(try alert(["A", "B", "C", "D", "E"]).body, "It may be asleep or offline. A, B, C, and 2 more aren’t live until it’s back.")
@@ -116,9 +115,10 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(shown.subtitle, "Chores")
         XCTAssertEqual(shown.body, "Green bin out by 8. Thanks!")
         XCTAssertEqual(shown.threadIdentifier, "chores.tailabc123.ts.net")
-        XCTAssertEqual(shown.userInfo["host"] as? String, "chores.tailabc123.ts.net")
-        XCTAssertEqual(shown.userInfo["path"] as? String, "/today")
-        XCTAssertNil(shown.userInfo["s"], "the sealed form doesn’t stay with the notification")
+        XCTAssertEqual(shown.userInfo as? [String: String], ["s": vectors.vectors[0].sealed], "only the sealed form stays, for a tap")
+        let tap = try XCTUnwrap(PushRendering.target(of: shown.userInfo, keys: keys))
+        XCTAssertEqual(tap.host, "chores.tailabc123.ts.net")
+        XCTAssertEqual(tap.path, "/today")
         XCTAssertEqual(shown.interruptionLevel, .active)
         XCTAssertNotNil(shown.sound)
 
@@ -135,7 +135,25 @@ final class PushMessageTests: XCTestCase {
             XCTAssertEqual(kept.body, "New notification")
             XCTAssertEqual(kept.interruptionLevel, .passive)
             XCTAssertNil(kept.sound)
+            XCTAssertTrue(kept.userInfo.isEmpty)
         }
+    }
+
+    /// A tap opens only what a key opens: a host and path the relay adds in the clear open
+    /// nothing, with or without a sealed message, and the sleep alert opens no app.
+    func testATapOpensOnlyWhatAKeyOpens() throws {
+        let vectors = try PushVectors.load()
+        let keys = [PushKeys.AppKey(host: "chores.tailabc123.ts.net", owner: true, key: try vectors.key())]
+        let plain: [AnyHashable: Any] = ["host": "chores.tailabc123.ts.net", "path": "/delete?id=1"]
+        XCTAssertNil(PushRendering.target(of: plain, keys: keys))
+        XCTAssertNil(PushRendering.target(of: plain.merging(["s": "AAAA"]) { $1 }, keys: keys))
+        XCTAssertNil(PushRendering.target(of: ["s": vectors.vectors[1].sealed], keys: keys), "the sleep alert opens Ovenlight, not an app")
+        let sealed = PushRendering.target(of: plain.merging(["s": vectors.vectors[0].sealed]) { $1 }, keys: keys)
+        XCTAssertEqual(sealed?.path, "/today", "the sealed page wins over the clear one")
+
+        let delivered = UNMutableNotificationContent()
+        delivered.userInfo = plain
+        XCTAssertTrue(PushRendering.content(for: delivered, keys: keys, seen: PushSeen(defaults: .standard), now: .now).userInfo.isEmpty)
     }
 
     /// A connector holds only its own apps' keys: a message that opens with one app's key

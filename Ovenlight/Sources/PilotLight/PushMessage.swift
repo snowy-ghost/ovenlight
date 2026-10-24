@@ -65,9 +65,6 @@ struct PushPresentation: Equatable {
     var body: String
     /// Groups an app's notifications together.
     var thread: String
-    /// Where a tap opens: the app's host and a path on it.
-    var host: String?
-    var path: String?
     var quiet: Bool
 
     /// How old a message may be and still interrupt: a day for an app's, which waits at
@@ -85,16 +82,16 @@ struct PushPresentation: Equatable {
         case "app":
             guard let host = message.host, let title = message.title, !title.isEmpty else { return nil }
             return PushPresentation(title: title, subtitle: message.app ?? "", body: message.body ?? "", thread: host,
-                                    host: host, path: message.path, quiet: seenBefore || age > appNews)
+                                    quiet: seenBefore || age > appNews)
         case "down":
             let computer = message.computer.flatMap { $0.isEmpty ? nil : $0 } ?? "Your computer"
             return PushPresentation(title: PushCopy.unreachableTitle(computer),
                                     subtitle: "", body: PushCopy.unreachableBody(apps: message.apps ?? [], more: message.more ?? 0),
-                                    thread: "computers", host: nil, path: nil, quiet: seenBefore || age > alertNews)
+                                    thread: "computers", quiet: seenBefore || age > alertNews)
         case "test":
             guard let title = message.title, !title.isEmpty else { return nil }
             return PushPresentation(title: title, subtitle: "", body: message.body ?? "", thread: "pilot-light",
-                                    host: nil, path: nil, quiet: seenBefore || age > appNews)
+                                    quiet: seenBefore || age > appNews)
         default:
             return nil
         }
@@ -138,15 +135,26 @@ enum PushRendering {
         return nil
     }
 
+    /// Where a tap on a notification opens: the app and page its sealed message names, once
+    /// that app's own key opens it. A host or path the relay could add in the clear counts
+    /// for nothing, so a relay can't choose what a tap opens.
+    static func target(of userInfo: [AnyHashable: Any], keys: [PushKeys.AppKey]) -> (host: String, path: String?)? {
+        guard let sealed = userInfo["s"] as? String, let message = open(sealed, keys: keys), message.kind == "app",
+              let host = message.host else { return nil }
+        return (host, message.path)
+    }
+
     /// The notification as it shows: the sealed message opened and laid out, or what Apple
     /// delivered when it can't be (no key yet, before the first unlock, or a message from
-    /// a newer connector). That one comes quietly: anyone holding this iPhone's token, a
-    /// subscriber it once took notifications from among them, could send it.
+    /// a newer connector). That one comes quietly and opens nothing: anyone holding this
+    /// iPhone's token, a subscriber it once took notifications from among them, could send
+    /// it. The sealed form stays with a message that opens, for a tap to open again.
     static func content(for delivered: UNNotificationContent, keys: [PushKeys.AppKey], seen: PushSeen,
                         now: Date) -> UNNotificationContent {
         let content = (delivered.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
         guard let sealed = delivered.userInfo["s"] as? String, let message = open(sealed, keys: keys),
               let shown = PushPresentation.of(message, now: now, seenBefore: seen.note(message.id, now: now)) else {
+            content.userInfo = [:]
             content.sound = nil
             content.interruptionLevel = .passive
             return content
@@ -155,10 +163,7 @@ enum PushRendering {
         content.subtitle = shown.subtitle
         content.body = shown.body
         content.threadIdentifier = shown.thread
-        var info: [AnyHashable: Any] = [:]
-        if let host = shown.host { info["host"] = host }
-        if let path = shown.path { info["path"] = path }
-        content.userInfo = info
+        content.userInfo = ["s": sealed]
         if shown.quiet {
             content.sound = nil
             content.interruptionLevel = .passive
