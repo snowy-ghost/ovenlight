@@ -694,7 +694,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// navigation of the page's own took the empty page's place.
     private func leaveCopy() async -> Bool {
         guard await clearCopysPage(), copyMade != nil, !stopped else {
-            if let copyRules { webView?.configuration.userContentController.remove(copyRules.leaving) }
+            // A clearing that took this one's place keeps the rules on.
+            if let copyRules, clearing == nil { webView?.configuration.userContentController.remove(copyRules.leaving) }
             // The copy's page again, unless a page is already on its way.
             if copyMade != nil, !stopped, !hasLoadedOnce, clearing == nil, underWay.isEmpty { _ = await showCopy() }
             return false
