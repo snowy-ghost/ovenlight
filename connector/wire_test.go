@@ -156,7 +156,11 @@ func TestWireFiles(t *testing.T) {
 	got["site-manifest"] = siteManifestAnswer(t, n)
 	got["copy"] = copyAnswer(t, d)
 	expires := wireT0.Add(30 * 24 * time.Hour).Truncate(time.Millisecond)
-	got["pilot-light"] = encoded(pilotView{Active: true, Product: "com.snowyghost.ovenlight.pilotlight.monthly", Expires: &expires, Alerts: true, Devices: 2})
+	got["pilot-light"] = encoded(pilotView{Active: true, Product: "com.snowyghost.ovenlight.pilotlight.monthly", Expires: &expires, Alerts: true, Devices: 2,
+		Apps: []appCounts{
+			{Slug: "coach", Refused: 2, Waits: []claimWait{{Name: "Sam", Seconds: 5400, At: wireT0.UTC().Truncate(time.Second)}}, Missing: 1, Old: 3},
+			{Slug: "chores", Waits: []claimWait{}, CopiesOff: 4},
+		}})
 
 	for name, rec := range wireErrors(t) {
 		got[name] = rec

@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 )
@@ -351,6 +353,12 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	}
 	link := InviteLink{Control: d.controlURL(), Key: key.Key, Owner: cfg.OwnerLabel, App: app.Slug, Invite: inv.ID,
 		Host: n.DNSName(), Name: app.Name, To: inv.To}
+	if d.pilot != nil {
+		if signer, err := d.pilot.signer(); err == nil {
+			link.Sign = mailbox.SigningKeyText(signer.Public().(ed25519.PublicKey))
+		}
+		d.pilot.pokeMailbox() // its starter copy
+	}
 	res.Link, res.AppLink = link.String(), link.AppLink()
 	res.Message = inviteMessage(&res)
 	return res, nil
@@ -389,6 +397,8 @@ func (d *daemon) cancelInvite(id string) (Invite, error) {
 		}
 	}
 	log.Printf("invite %s for %q canceled", id, inv.To)
+	d.sweepCopies() // its starter copy
+	d.pilot.pokeMailbox()
 	return inv, nil
 }
 
@@ -430,6 +440,9 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 	http.NewResponseController(w).SetReadDeadline(time.Now().Add(claimReadTimeout))
 	var body struct {
 		Key string `json:"key"`
+		// Waited is how long, in seconds, the guest's phone has waited to claim, since it
+		// accepted the invite.
+		Waited int64 `json:"waited"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil || body.Key == "" {
 		writeError(w, http.StatusBadRequest, codeBadRequest, `send {"key": "<the invite's auth key>"}`)
@@ -481,6 +494,11 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 				caller.DeviceID, app.Slug, guestCopy.Name)
 		} else {
 			log.Printf("[%s] %s (%s, %s) claimed invite %s", invCopy.App, guestCopy.Name, caller.DeviceName, caller.DeviceID, invCopy.ID)
+		}
+		if d.pilot != nil {
+			d.pilot.counts.waited(invCopy.App, guestCopy.Name, time.Duration(min(max(body.Waited, 0), int64(maxWait/time.Second)))*time.Second)
+			d.sweepCopies() // the invite's starter copy, once it's used up
+			d.pilot.pokeMailbox()
 		}
 		// The key is spent if this device joined with it. If it joined with another
 		// one, deleting this key keeps it from adding a second device. A review
@@ -604,6 +622,7 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	}
 	d.sweepCopies()
 	d.sweepPush()
+	d.pilot.pokeMailbox()
 	api, err := d.api()
 	if err != nil {
 		res.Errors = append(res.Errors, "blocked here, but can't change the devices in the tailnet: "+err.Error())

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -55,6 +56,9 @@ type pilotState struct {
 	Transaction string `json:"transaction,omitempty"`
 	// Connector is this connector's ID with the relay, made once.
 	Connector string `json:"connector"`
+	// Sign is the seed of this connector's Ed25519 key, made once, which signs the
+	// starter copies its invite links open (see mailbox.go).
+	Sign      string `json:"sign"`
 	AlertsOff bool   `json:"alertsOff,omitempty"`
 	// Watched is the purchase the relay last took a watch for the sleep alert under, until
 	// it stops watching: a stop must name the same purchase, even after the stored one is
@@ -83,6 +87,12 @@ type pilot struct {
 	// refused is a purchase the relay turned down (403 or 402, say): asked again only
 	// hourly, or once it changes or the owner's devices do.
 	refused string
+	// unpaid is the purchase the relay last answered 402 not_subscribed for, and when,
+	// until it takes one: notify asks again after notifyRefusalKept, uploads hourly.
+	unpaid   string
+	unpaidAt time.Time
+	box      *mailboxState // the mailbox loop's (mailbox.go)
+	counts   *pilotCounts  // what the owner's card shows (pilot_counts.go)
 	// loopDone closes once the heartbeat loop has sent its last check-in or stop.
 	loopDone chan struct{}
 }
@@ -105,15 +115,49 @@ func openPilot(stateDir string) (*pilot, error) {
 			return nil, fmt.Errorf("%s is damaged (%v); move it aside and restart, then open Ovenlight on your iPhone so it sends your Pilot Light purchase again", p.path, err)
 		}
 	}
-	if p.st.Connector == "" {
-		b := make([]byte, 16)
-		rand.Read(b)
-		p.st.Connector = base64.RawURLEncoding.EncodeToString(b)
+	if p.st.Connector == "" || p.st.Sign == "" {
+		if p.st.Connector == "" {
+			b := make([]byte, 16)
+			rand.Read(b)
+			p.st.Connector = base64.RawURLEncoding.EncodeToString(b)
+		}
+		if p.st.Sign == "" {
+			p.st.Sign = base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(randomSeed()).Seed())
+		}
 		if err := jsonfile.Save(p.path, p.st); err != nil {
 			return nil, err
 		}
 	}
+	if _, err := p.signer(); err != nil {
+		return nil, fmt.Errorf("%s holds a damaged signing key (%v); move it aside and restart, then open Ovenlight on your iPhone so it sends your Pilot Light purchase again", p.path, err)
+	}
+	p.relay.Renewed = func(jws string) {
+		if err := p.setTransaction(jws); err != nil {
+			log.Printf("Pilot Light: keeping the renewal the relay sent: %v", err)
+		}
+	}
+	if p.box, err = openMailbox(stateDir); err != nil {
+		return nil, err
+	}
+	p.counts = openCounts(stateDir, func() time.Time { return p.now() })
 	return p, nil
+}
+
+func randomSeed() []byte {
+	b := make([]byte, ed25519.SeedSize)
+	rand.Read(b)
+	return b
+}
+
+// signer is the connector's Ed25519 key, whose public half every invite link carries.
+func (p *pilot) signer() (ed25519.PrivateKey, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	seed, err := base64.StdEncoding.DecodeString(p.st.Sign)
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, errors.New("not an Ed25519 seed")
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
 }
 
 // relayURL is Pilot Light's relay, or with OVENLIGHT_DEV=1 OVENLIGHT_RELAY_URL's: the
@@ -137,24 +181,27 @@ func checkInEvery() time.Duration {
 // pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
 // show it.
 type pilotView struct {
-	// Active is whether the connector sends: the purchase covers now, or it's in the three
-	// days' grace the relay gives a renewal the owner's iPhone hasn't sent on yet (Grace).
-	Active  bool       `json:"active"`
-	Grace   bool       `json:"grace,omitempty"`
+	// Active is whether the connector sends: a purchase is stored and the relay hasn't
+	// turned it down. Past Expires, the relay asks Apple whether it renewed.
+	Active bool `json:"active"`
+	// Refused is a stored purchase the relay turned down, the last time it was asked.
+	Refused bool       `json:"refused,omitempty"`
 	Product string     `json:"product,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
 	Alerts  bool       `json:"alerts"`  // this computer's sleep alert
 	Devices int        `json:"devices"` // devices registered for any app's notifications
+	// Apps are each app's counts over the last week (see pilot_counts.go).
+	Apps []appCounts `json:"apps"`
 }
 
 func (p *pilot) view() pilotView {
 	p.mu.Lock()
-	jws, alertsOff := p.st.Transaction, p.st.AlertsOff
+	jws, alertsOff, unpaid := p.st.Transaction, p.st.AlertsOff, p.unpaid
 	p.mu.Unlock()
-	v := pilotView{Alerts: !alertsOff}
+	v := pilotView{Alerts: !alertsOff, Apps: []appCounts{}}
 	if tx, err := push.ReadTransaction(jws); err == nil {
-		now := p.now()
-		v.Active, v.Grace, v.Product, v.Expires = tx.Usable(now), tx.Usable(now) && !tx.Active(now), tx.Product, &tx.Expires
+		v.Refused = unpaid == jws
+		v.Active, v.Product, v.Expires = !v.Refused, tx.Product, &tx.Expires
 	}
 	seen := map[string]bool{}
 	for _, reg := range p.reg.All() {
@@ -164,13 +211,50 @@ func (p *pilot) view() pilotView {
 	return v
 }
 
-// current is the stored purchase and whether the relay takes it now, its grace included.
-func (p *pilot) current() (jws string, usable bool) {
+// pilotView is the view with each published app's counts.
+func (d *daemon) pilotView() pilotView {
+	v := d.pilot.view()
+	var slugs []string
+	for _, app := range d.config().Apps {
+		slugs = append(slugs, app.Slug)
+	}
+	v.Apps = d.pilot.counts.view(slugs)
+	tooLarge := d.pilot.box.tooLargeApps()
+	for i := range v.Apps {
+		v.Apps[i].TooLarge = tooLarge[v.Apps[i].Slug]
+	}
+	return v
+}
+
+// current is the stored purchase, and whether the relay turned it down (402) within
+// the last kept: the connector sends under any purchase stored, and the relay decides,
+// asking Apple about one whose expiry has passed.
+func (p *pilot) current(kept time.Duration) (jws string, refused bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	tx, err := push.ReadTransaction(p.st.Transaction)
-	return p.st.Transaction, err == nil && tx.Usable(p.now())
+	if _, err := push.ReadTransaction(p.st.Transaction); err != nil {
+		return "", false
+	}
+	return p.st.Transaction, p.unpaid == p.st.Transaction && p.now().Sub(p.unpaidAt) < kept
 }
+
+// paid notes how the relay answered a request under jws: a 402 not_subscribed is kept,
+// and anything it took clears one.
+func (p *pilot) paid(jws string, err error) {
+	var e *push.Error
+	unpaid := errors.As(err, &e) && e.Code == push.CodeNotSubscribed
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case unpaid:
+		p.unpaid, p.unpaidAt = jws, p.now()
+	case err == nil && p.unpaid == jws:
+		p.unpaid = ""
+	}
+}
+
+// notifyRefusalKept is how long notify answers a relay's 402 itself before asking again.
+const notifyRefusalKept = 10 * time.Minute
 
 // setTransaction keeps jws if it runs later than the one stored.
 func (p *pilot) setTransaction(jws string) error {
@@ -190,6 +274,7 @@ func (p *pilot) setTransaction(jws string) error {
 	}
 	p.st = st
 	p.pokeHeartbeat()
+	p.pokeMailbox()
 	return nil
 }
 
@@ -245,6 +330,12 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		Key     string `json:"key"`
 		Enabled *bool  `json:"enabled"`
 		Remove  bool   `json:"remove"`
+		// Misses are the openings since the last registration that found no copy, or an
+		// old one, while this computer couldn't be reached.
+		Misses struct {
+			None int `json:"none"`
+			Old  int `json:"old"`
+		} `json:"misses"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, codeBadRequest, `send {"token", "sandbox", "key", "enabled"}`)
@@ -264,6 +355,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 			return
 		}
 		p.pokeHeartbeat()
+		p.pokeMailbox()
 		writeJSON(w, http.StatusOK, struct{}{})
 		return
 	}
@@ -291,7 +383,9 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		if reg.Owner {
 			p.pokeHeartbeat()
 		}
+		p.pokeMailbox()
 	}
+	p.counts.missed(slug, body.Misses.None, body.Misses.Old, n.App().keepsCopiesFor(c.Role))
 	writeJSON(w, http.StatusOK, struct{}{})
 }
 
@@ -303,10 +397,10 @@ func (d *daemon) pilotRoutes(mux *http.ServeMux) {
 			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
 			return
 		}
-		writeJSON(w, http.StatusOK, d.pilot.view())
+		writeJSON(w, http.StatusOK, d.pilotView())
 	}
 	mux.HandleFunc("GET /v1/pilot-light", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, d.pilot.view())
+		writeJSON(w, http.StatusOK, d.pilotView())
 	})
 	mux.HandleFunc("PUT /v1/pilot-light", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -365,9 +459,14 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	case !everyone && len(to) == 0:
 		return 0, &notifyError{http.StatusBadRequest, codeBadRequest, "say who it's for, or everyone", 0}
 	}
-	jws, active := p.current()
-	if !active {
+	jws, refused := p.current(notifyRefusalKept)
+	switch {
+	case jws == "":
+		p.counts.refused(slug)
 		return 0, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
+	case refused:
+		p.counts.refused(slug)
+		return 0, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
 	}
 	if n.DNSName() == "" {
 		// The iPhone shows a message only as the app whose host it names.
@@ -408,9 +507,14 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		return 0, nil
 	}
 	results, err := p.relay.Send(ctx, jws, p.connectorID(), outs)
+	p.paid(jws, err)
 	sent := p.settle(sentTo, results)
 	if err != nil {
-		return sent, relayRefusal(err)
+		err = relayRefusal(err)
+		if ne := (*notifyError)(nil); errors.As(err, &ne) && ne.code == codeNotSubscribed {
+			p.counts.refused(slug)
+		}
+		return sent, err
 	}
 	return sent, nil
 }
@@ -513,10 +617,14 @@ func (d *daemon) sweepPush() {
 	for _, n := range d.snapshot() {
 		owners[n.App().Slug] = n.ownerLogin()
 	}
-	err := d.pilot.reg.Keep(func(reg push.Registration) bool {
+	keep := func(reg push.Registration) bool {
 		app, ok := cfg.Find(reg.App)
 		return ok && d.stillReaches(reg, app, owners[reg.App])
-	})
+	}
+	// The mailbox learns of each first, so a round that finds the registration gone also
+	// finds its revocation.
+	d.pilot.revokeCopies(slices.DeleteFunc(d.pilot.reg.All(), keep))
+	err := d.pilot.reg.Keep(keep)
 	if err != nil {
 		log.Printf("notifications: forgetting devices that no longer reach their apps: %v", err)
 	}
@@ -549,7 +657,8 @@ func (d *daemon) heartbeatLoop() {
 
 func (d *daemon) heartbeat() {
 	p := d.pilot
-	jws, usable := p.current()
+	jws, _ := p.current(0)
+	usable := jws != ""
 	p.mu.Lock()
 	alertsOff, watched, last, refused := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused
 	p.mu.Unlock()
@@ -599,6 +708,7 @@ func (d *daemon) heartbeat() {
 // and records the outcome. It reports whether the relay took it.
 func (p *pilot) checkIn(ctx context.Context, jws string, down []push.Outgoing, now time.Time) bool {
 	watching, err := p.relay.Heartbeat(ctx, jws, p.connectorID(), p.every, down)
+	p.paid(jws, err)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastBeat = now
@@ -614,7 +724,7 @@ func (p *pilot) checkIn(ctx context.Context, jws string, down []push.Outgoing, n
 		log.Printf("Pilot Light: the relay refused a check-in: %v", err)
 		if len(down) == 0 {
 			// A purchase the relay no longer takes has no alert to stop: it sends none
-			// for one past its grace.
+			// for one that doesn't count.
 			st.Watched = ""
 		} else {
 			p.refused = jws

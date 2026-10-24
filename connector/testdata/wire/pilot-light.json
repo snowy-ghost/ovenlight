@@ -3,5 +3,29 @@
   "product": "com.snowyghost.ovenlight.pilotlight.monthly",
   "expires": "2026-10-28T12:04:05.123-07:00",
   "alerts": true,
-  "devices": 2
+  "devices": 2,
+  "apps": [
+    {
+      "slug": "coach",
+      "refused": 2,
+      "waits": [
+        {
+          "name": "Sam",
+          "seconds": 5400,
+          "at": "2026-09-28T19:04:05Z"
+        }
+      ],
+      "missing": 1,
+      "old": 3,
+      "copiesOff": 0
+    },
+    {
+      "slug": "chores",
+      "refused": 0,
+      "waits": [],
+      "missing": 0,
+      "old": 0,
+      "copiesOff": 4
+    }
+  ]
 }

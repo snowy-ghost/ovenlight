@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -24,21 +25,34 @@ type fakeRelay struct {
 	requests []relayCall
 	gone     map[string]bool
 	refuse   *push.Error
+	// box is the mailbox's objects, by kind/name, with each manifest's seq.
+	box  map[string][]byte
+	seqs map[string]int64
+	// putHook, when set, runs as a box PUT arrives, before the relay answers it.
+	putHook func(name string)
 }
 
 type relayCall struct {
 	Path string
 	Body map[string]any
+	Seq  string // a box PUT's Ovenlight-Seq
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
-	f := &fakeRelay{gone: map[string]bool{}}
+	f := &fakeRelay{gone: map[string]bool{}, box: map[string][]byte{}, seqs: map[string]int64{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		hook := f.putHook
+		f.mu.Unlock()
+		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && hook != nil && r.Method == http.MethodPut {
+			hook(name)
+		}
+		raw, _ := io.ReadAll(r.Body)
 		var body map[string]any
-		json.NewDecoder(r.Body).Decode(&body)
+		json.Unmarshal(raw, &body)
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.requests = append(f.requests, relayCall{r.URL.Path, body})
+		f.requests = append(f.requests, relayCall{r.URL.Path, body, r.Header.Get("Ovenlight-Seq")})
 		if e := f.refuse; e != nil {
 			if e.RetryAfter > 0 {
 				w.Header().Set("Retry-After", fmt.Sprint(int(e.RetryAfter/time.Second)))
@@ -60,7 +74,46 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		case "/v1/heartbeat":
 			json.NewEncoder(w).Encode(map[string]bool{"watching": len(body["down"].([]any)) > 0})
+		case "/v1/box/index":
+			missing := []string{}
+			listed := map[string]bool{}
+			for _, name := range body["names"].([]any) {
+				listed[name.(string)] = true
+				if _, ok := f.box[name.(string)]; !ok {
+					missing = append(missing, name.(string))
+				}
+			}
+			for name := range f.box {
+				if !listed[name] {
+					delete(f.box, name)
+					delete(f.seqs, name)
+				}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"missing": missing, "used": 0, "quota": 1 << 30})
+		case "/v1/wake":
+			var results []push.Result
+			for _, d := range body["devices"].([]any) {
+				res := push.Result{Status: push.StatusSent}
+				if f.gone[d.(map[string]any)["token"].(string)] {
+					res = push.Result{Status: push.StatusGone}
+				}
+				results = append(results, res)
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		default:
+			if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && r.Method == http.MethodPut {
+				if seq, err := strconv.ParseInt(r.Header.Get("Ovenlight-Seq"), 10, 64); err == nil {
+					if seq <= f.seqs[name] {
+						w.WriteHeader(http.StatusConflict)
+						w.Write([]byte(`{"error": "stale", "code": "stale"}`))
+						return
+					}
+					f.seqs[name] = seq
+				}
+				f.box[name] = raw
+				w.Write([]byte(`{"used": 0, "quota": 1073741824}`))
+				return
+			}
 			w.Write([]byte("{}"))
 		}
 	}))
@@ -115,6 +168,7 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 	clock := &testClock{t: wireT0}
 	p.relay.Base, p.now = relay.URL, clock.now
 	d.pilot = p
+	t.Cleanup(p.counts.flush) // before the state directory goes
 	return d, relay, clock
 }
 
@@ -406,6 +460,22 @@ func TestNotify(t *testing.T) {
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) || !strings.Contains(err.Error(), "Opening Ovenlight") {
 		t.Errorf("refused purchase: %v", err)
 	}
+	// The refusal is kept for ten minutes: notify answers it without asking the relay.
+	relay.setRefuse(nil)
+	asked := len(relay.calls("/v1/send"))
+	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) || len(relay.calls("/v1/send")) != asked {
+		t.Errorf("a refusal kept: %v, %d sends", err, len(relay.calls("/v1/send"))-asked)
+	}
+	if v := d.pilotView(); !v.Refused || v.Active || v.Apps[0].Refused != 3 {
+		t.Errorf("view after a refusal: %+v", v)
+	}
+	clock.add(notifyRefusalKept)
+	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); err != nil {
+		t.Errorf("asked again after the refusal: %v", err)
+	}
+	if v := d.pilotView(); v.Refused || !v.Active {
+		t.Errorf("view once the relay takes it again: %+v", v)
+	}
 	relay.setRefuse(&push.Error{Status: 429, Code: push.CodeRateLimited, Message: "slow", RetryAfter: 90 * time.Second})
 	var ne *notifyError
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 429, codeRateLimited) || !asNotify(err, &ne) || ne.wait != 90*time.Second {
@@ -417,16 +487,16 @@ func TestNotify(t *testing.T) {
 		t.Errorf("relay down: %v", err)
 	}
 
-	// A purchase a day past its expiry still sends, in the relay's grace for a renewal the
-	// iPhone hasn't sent on (here it reaches for the relay, which is down), and three days
-	// past it stops.
-	clock.add(31 * 24 * time.Hour)
+	// Past its expiry, a purchase still sends: the relay asks Apple whether it renewed
+	// (here it reaches for the relay, which is down). Only no purchase at all is refused
+	// here.
+	clock.add(90 * 24 * time.Hour)
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 503, codeUnavailable) {
-		t.Errorf("in the grace: %v", err)
+		t.Errorf("past the expiry: %v", err)
 	}
-	clock.add(3 * 24 * time.Hour)
+	d.pilot.forgetTransaction()
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) {
-		t.Errorf("past the grace: %v", err)
+		t.Errorf("no purchase: %v", err)
 	}
 }
 
@@ -772,13 +842,14 @@ func TestResolvePeople(t *testing.T) {
 
 func TestPilotLine(t *testing.T) {
 	exp := time.Date(2026, 11, 12, 10, 0, 0, 0, time.Local)
+	past := time.Date(2020, 1, 1, 10, 0, 0, 0, time.Local)
 	for v, want := range map[*pilotView]string{
 		nil: "predates it",
 		{}:  "Pilot Light: off.",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:              "on until 12 Nov 2026, the sleep alert is on, 1 device takes notifications.",
-		{Active: true, Expires: &exp, Devices: 2}:                            "the sleep alert is off (ovenlight pilot-light alerts on), 2 devices",
-		{Expires: &exp, Devices: 2}:                                          "ended 12 Nov 2026. Opening Ovenlight on the iPhone that bought it sends a renewal. 2 devices take notifications.",
-		{Active: true, Grace: true, Expires: &exp, Alerts: true, Devices: 1}: "renewal hasn't arrived since 12 Nov 2026. Opening Ovenlight on the iPhone that bought it sends it. The sleep alert is on, 1 device",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 device takes notifications.",
+		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (ovenlight pilot-light alerts on), 2 devices",
+		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the iPhone that bought it sends a renewal. 2 devices take notifications.",
+		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the App Store. The sleep alert is on, 1 device",
 	} {
 		if got := pilotLine(v); !strings.Contains(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)

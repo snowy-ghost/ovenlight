@@ -1084,6 +1084,11 @@ func cmdStatus(args []string) error {
 				sep = ""
 			}
 		}
+		sep = "\n"
+		for _, line := range countLines(out.PilotLight, out.Apps) {
+			fmt.Printf("%s%s\n", sep, line)
+			sep = ""
+		}
 		for _, a := range out.Apps {
 			switch {
 			case a.NoServer:

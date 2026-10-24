@@ -98,8 +98,14 @@ class AdminAPITests {
                 // Pilot Light's state, which only the iPhone reads for now: its shape stays put.
                 name == "pilot-light" -> {
                     val state = json(data).jsonObject
-                    assertEquals(listOf("active", "alerts", "devices", "expires", "product"), state.keys.sorted())
+                    assertEquals(listOf("active", "alerts", "apps", "devices", "expires", "product"), state.keys.sorted())
                     assertNotNull(string(data, "expires"))
+                    val apps = state["apps"] as JsonArray
+                    assertEquals(listOf("coach", "chores"), apps.map { (it.jsonObject["slug"] as JsonPrimitive).content })
+                    assertEquals(
+                        listOf("copiesOff", "missing", "old", "refused", "slug", "waits"),
+                        apps[0].jsonObject.keys.sorted(),
+                    )
                 }
                 name == "whoami-guest" || name == "whoami-owner" -> assertEquals(Reach.Reached, GuestProbe.classify(200, body = data))
                 // The phone reads only the status; the answer stays an object with the item's ID.

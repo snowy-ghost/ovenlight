@@ -1,0 +1,177 @@
+package main
+
+import (
+	"encoding/json"
+	"log"
+	"maps"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+)
+
+// The counts behind the owner's Pilot Light card: for each app and day, the
+// notifications refused for want of a purchase, the claims that waited for this computer,
+// and the times a person's phone had no copy, or an old one, while it couldn't reach it.
+// They stay on this computer in <state>/pilot-counts.json, for countsKept.
+const (
+	countsKept  = 30 * 24 * time.Hour
+	countsShown = 7 // days, today included
+	countsSave  = time.Minute
+	// maxWait is the longest claim wait counted: an invite lasts a week, plus its grace.
+	maxWait = 8 * 24 * time.Hour
+	// minWait is the shortest: a claim that waited less didn't wait for this computer.
+	minWait = time.Minute
+	// maxMisses is the most misses one registration counts, so no phone can inflate them.
+	maxMisses = 100
+)
+
+// claimWait is one claim that waited for this computer: whose, how long, and when it
+// landed.
+type claimWait struct {
+	Name    string    `json:"name"`
+	Seconds int64     `json:"seconds"`
+	At      time.Time `json:"at"`
+}
+
+type dayCounts struct {
+	Refused   int         `json:"refused,omitempty"`
+	Waits     []claimWait `json:"waits,omitempty"`
+	Missing   int         `json:"missing,omitempty"`
+	Old       int         `json:"old,omitempty"`
+	CopiesOff int         `json:"copiesOff,omitempty"`
+}
+
+// appCounts is one app's counts over the last countsShown days, as pilotView shows them.
+// Missing and Old are for people whose copies the app keeps, CopiesOff for those it
+// doesn't, which `--keep-warm everyone` changes for free.
+type appCounts struct {
+	Slug      string      `json:"slug"`
+	Refused   int         `json:"refused"`
+	Waits     []claimWait `json:"waits"`
+	Missing   int         `json:"missing"`
+	Old       int         `json:"old"`
+	CopiesOff int         `json:"copiesOff"`
+	// TooLarge is an app the mailbox leaves out, its bodies past maxBoxApp.
+	TooLarge bool `json:"tooLarge,omitempty"`
+}
+
+// pilotCounts is the counts, saved at most once every countsSave and at shutdown.
+type pilotCounts struct {
+	path string
+	now  func() time.Time
+
+	mu    sync.Mutex
+	days  map[string]map[string]*dayCounts // slug -> day (2006-01-02, this computer's calendar) -> counts
+	saved time.Time
+	save  *time.Timer
+}
+
+func openCounts(stateDir string, now func() time.Time) *pilotCounts {
+	c := &pilotCounts{path: filepath.Join(stateDir, "pilot-counts.json"), now: now, days: map[string]map[string]*dayCounts{}}
+	// Counts that can't be read start over: they only inform.
+	if data, err := jsonfile.ReadFile(c.path); err == nil && json.Unmarshal(data, &c.days) != nil {
+		c.days = map[string]map[string]*dayCounts{}
+	}
+	return c
+}
+
+func (c *pilotCounts) add(slug string, change func(*dayCounts)) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	day := c.now().Format(time.DateOnly)
+	if c.days[slug] == nil {
+		c.days[slug] = map[string]*dayCounts{}
+	}
+	if c.days[slug][day] == nil {
+		c.days[slug][day] = &dayCounts{}
+	}
+	change(c.days[slug][day])
+	if c.save == nil {
+		c.save = time.AfterFunc(max(0, countsSave-time.Since(c.saved)), c.flush)
+	}
+}
+
+// refused counts a notification refused for want of a purchase.
+func (c *pilotCounts) refused(slug string) { c.add(slug, func(d *dayCounts) { d.Refused++ }) }
+
+// waited counts a fresh claim that waited, from minWait up, for at most maxWait.
+func (c *pilotCounts) waited(slug, name string, waited time.Duration) {
+	if waited < minWait {
+		return
+	}
+	at := c.now().UTC().Truncate(time.Second)
+	c.add(slug, func(d *dayCounts) {
+		d.Waits = append(d.Waits, claimWait{Name: name, Seconds: int64(min(waited, maxWait) / time.Second), At: at})
+	})
+}
+
+// missed counts the openings a phone found no copy (none) or an old one: as missing and
+// old when the app keeps copies for that person, else as copiesOff.
+func (c *pilotCounts) missed(slug string, none, old int, kept bool) {
+	none, old = min(max(none, 0), maxMisses), min(max(old, 0), maxMisses)
+	if none+old == 0 {
+		return
+	}
+	c.add(slug, func(d *dayCounts) {
+		if kept {
+			d.Missing, d.Old = d.Missing+none, d.Old+old
+		} else {
+			d.CopiesOff += none + old
+		}
+	})
+}
+
+// flush saves the counts, the ones older than countsKept left out.
+func (c *pilotCounts) flush() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.save != nil {
+		c.save.Stop()
+		c.save = nil
+	}
+	oldest := c.now().Add(-countsKept).Format(time.DateOnly)
+	for slug, days := range c.days {
+		maps.DeleteFunc(days, func(day string, _ *dayCounts) bool { return day < oldest })
+		if len(days) == 0 {
+			delete(c.days, slug)
+		}
+	}
+	if err := jsonfile.Save(c.path, c.days); err != nil {
+		log.Printf("Pilot Light: saving the counts: %v", err)
+	}
+	c.saved = time.Now()
+}
+
+// view is the counts of each app over the last countsShown days, in the order given.
+func (c *pilotCounts) view(slugs []string) []appCounts {
+	out := []appCounts{}
+	if c == nil {
+		return out
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	today := c.now()
+	from := today.AddDate(0, 0, 1-countsShown).Format(time.DateOnly)
+	for _, slug := range slugs {
+		a := appCounts{Slug: slug, Waits: []claimWait{}}
+		for _, day := range slices.Sorted(maps.Keys(c.days[slug])) {
+			if day < from {
+				continue
+			}
+			d := c.days[slug][day]
+			a.Refused, a.Missing, a.Old, a.CopiesOff = a.Refused+d.Refused, a.Missing+d.Missing, a.Old+d.Old, a.CopiesOff+d.CopiesOff
+			a.Waits = append(a.Waits, d.Waits...)
+		}
+		out = append(out, a)
+	}
+	return out
+}

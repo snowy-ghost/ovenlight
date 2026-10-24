@@ -140,6 +140,7 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	go d.serveControl(ln)
 	go d.syncLoop()
 	go d.heartbeatLoop()
+	go d.mailboxLoop()
 	if d.trial != nil {
 		d.trial.attach(d)
 	}
@@ -243,6 +244,9 @@ func (d *daemon) shutdown() {
 	}
 	d.mu.Unlock()
 	procs.Wait()
+	if d.pilot != nil {
+		d.pilot.counts.flush()
+	}
 	if err := d.sh.saveOpened(); err != nil {
 		log.Printf("saving when guests last opened apps: %v", err)
 	}
@@ -343,6 +347,7 @@ func (d *daemon) reload() error {
 	d.deleteUnpublishedCopies()
 	d.sweepCopies()
 	d.sweepPush()
+	d.pilot.pokeMailbox() // an app published or unpublished, or its Keep Warm changed
 	return nil
 }
 
@@ -551,7 +556,7 @@ func (d *daemon) handleControl(conn net.Conn) {
 		reply.Processes = d.procs.status()
 		reply.EnvError = d.procs.envError()
 		if d.pilot != nil {
-			v := d.pilot.view()
+			v := d.pilotView()
 			reply.PilotLight = &v
 		}
 	case "notify", "pilot-light":

@@ -90,6 +90,11 @@ func removedGuestCopyLine(name, app string) string {
 func (n *appNode) recordForCopy(resp *http.Response) error {
 	req := resp.Request
 	c, _ := req.Context().Value(callerKey{}).(caller)
+	// A write may change what anyone's copy holds, so the mailbox sends them again.
+	if n.host != nil && n.App().KeepWarm != keepWarmOff && resp.StatusCode < 400 &&
+		req.Method != http.MethodGet && req.Method != http.MethodHead && req.Method != http.MethodOptions {
+		n.host.pilot.pokeMailboxSoon()
+	}
 	if !n.App().keepsCopiesFor(c.Role) {
 		return nil
 	}
@@ -224,7 +229,8 @@ func (d *daemon) deleteUnpublishedCopies() {
 }
 
 // sweepCopies deletes the copies the apps' settings and the guest list no longer allow:
-// those of apps whose Keep Warm is off, and of guests removed or no longer kept. With no
+// those of apps whose Keep Warm is off, of guests removed or no longer kept, and the
+// starter copies of invites no longer open. With no
 // config file read, it deletes nothing.
 func (d *daemon) sweepCopies() {
 	d.mu.Lock()
@@ -238,11 +244,17 @@ func (d *daemon) sweepCopies() {
 		return
 	}
 	d.sh.mu.Lock()
-	guests := slices.Clone(d.sh.st.Guests)
+	guests, invites := slices.Clone(d.sh.st.Guests), slices.Clone(d.sh.st.Invites)
 	d.sh.mu.Unlock()
 	for _, n := range nodes {
 		app, owner := n.App(), n.ownerLogin()
 		n.copies.Keep(func(userID string) bool {
+			// A starter copy (mailbox.go) stays while its invite is open.
+			if id, ok := strings.CutPrefix(userID, "invite:"); ok {
+				return app.Shareable && app.KeepWarm != keepWarmOff && slices.ContainsFunc(invites, func(inv Invite) bool {
+					return inv.ID == id && inv.App == app.Slug && inv.open()
+				})
+			}
 			if strings.HasPrefix(userID, "guest:") {
 				return app.keepsCopiesFor(RoleGuest) && slices.ContainsFunc(guests, func(g Guest) bool {
 					return g.App == app.Slug && g.Active() && g.UserID() == userID

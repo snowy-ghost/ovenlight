@@ -11,7 +11,7 @@ import (
 
 // InviteLink is what a guest's Ovenlight needs to join the owner's tailnet and claim the
 // invite. It travels as a universal link,
-// https://ovenlight.app/join#v=1&control=...&key=...&owner=...&app=...&invite=...&host=...&name=...&to=...
+// https://ovenlight.app/join#v=1&control=...&key=...&owner=...&app=...&invite=...&host=...&name=...&sign=...&to=...
 // or, when that doesn't open the app, as ovenlight://join? with the same query.
 type InviteLink struct {
 	Control string // control server URL
@@ -22,6 +22,9 @@ type InviteLink struct {
 	Host    string // the app node's MagicDNS name, where Ovenlight claims and opens the app
 	Name    string // app name
 	To      string // the guest's name as the owner typed it
+	// Sign is the connector's Ed25519 public key in unpadded base64url: the phone opens
+	// only a starter copy (see mailbox.go) it signed. A link without it gets none.
+	Sign string
 }
 
 // joinPage is the universal link's page. The phone opens Ovenlight for it when Ovenlight
@@ -40,6 +43,9 @@ func (l InviteLink) query() string {
 	q.Set("host", l.Host)
 	q.Set("name", l.Name)
 	q.Set("to", l.To)
+	if l.Sign != "" {
+		q.Set("sign", l.Sign)
+	}
 	return q.Encode()
 }
 

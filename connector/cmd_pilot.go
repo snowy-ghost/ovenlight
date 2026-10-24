@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,7 +54,7 @@ func (d *daemon) handlePilotControl(req controlRequest, reply controlReply) cont
 			}
 		}
 	}
-	v := d.pilot.view()
+	v := d.pilotView()
 	reply.PilotLight = &v
 	return reply
 }
@@ -197,14 +198,75 @@ func pilotLine(v *pilotView) string {
 		alert = "the sleep alert is off (ovenlight pilot-light alerts on)"
 	}
 	switch {
-	case v.Active && v.Grace:
-		return fmt.Sprintf("Pilot Light: on for now, though its renewal hasn't arrived since %s. Opening Ovenlight on the iPhone that bought it sends it. %s, %s.",
-			v.Expires.Local().Format("2 Jan 2006"), upperFirst(alert), devices)
-	case v.Active:
+	case v.Active && v.Expires.After(time.Now()):
 		return fmt.Sprintf("Pilot Light: on until %s, %s, %s.", v.Expires.Local().Format("2 Jan 2006"), alert, devices)
+	case v.Active:
+		return fmt.Sprintf("Pilot Light: on, renewing: the purchase this computer holds ran to %s, and Pilot Light's relay checks its renewal with the App Store. %s, %s.",
+			v.Expires.Local().Format("2 Jan 2006"), upperFirst(alert), devices)
 	case v.Expires != nil:
-		return fmt.Sprintf("Pilot Light: ended %s. Opening Ovenlight on the iPhone that bought it sends a renewal. %s.",
+		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer takes the purchase this computer holds, which ran to %s. Opening Ovenlight on the iPhone that bought it sends a renewal. %s.",
 			v.Expires.Local().Format("2 Jan 2006"), upperFirst(devices))
 	}
 	return "Pilot Light: off. The owner subscribes in Ovenlight on their iPhone, under Settings."
+}
+
+// countLines say, for each app with any, what Pilot Light's counts saw over the last
+// week, with or without a purchase.
+func countLines(v *pilotView, apps []appStatus) []string {
+	if v == nil {
+		return nil
+	}
+	var lines []string
+	for _, a := range v.Apps {
+		i := slices.IndexFunc(apps, func(s appStatus) bool { return s.Slug == a.Slug })
+		if i < 0 {
+			continue
+		}
+		var said []string
+		if a.Refused > 0 {
+			said = append(said, fmt.Sprintf("%s weren't sent, for want of Pilot Light", plural(a.Refused, "notification")))
+		}
+		if len(a.Waits) > 0 {
+			longest := slices.MaxFunc(a.Waits, func(x, y claimWait) int { return cmp.Compare(x.Seconds, y.Seconds) })
+			said = append(said, fmt.Sprintf("%s waited for this computer to accept an invite, the longest %s",
+				plural(len(a.Waits), "person"), humanDuration(roughly(time.Duration(longest.Seconds)*time.Second))))
+		}
+		if a.Missing+a.Old > 0 {
+			said = append(said, fmt.Sprintf("while this computer couldn't be reached, phones opened it %s with no copy and %s with an old one",
+				plural(a.Missing, "time"), plural(a.Old, "time")))
+		}
+		if a.CopiesOff > 0 {
+			said = append(said, fmt.Sprintf("phones opened it %s with no copy, since Keep Warm keeps none for those people (free to change: ovenlight publish --slug %s --keep-warm everyone)",
+				plural(a.CopiesOff, "time"), a.Slug))
+		}
+		if a.TooLarge {
+			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB", maxBoxApp>>20))
+		}
+		for j := 1; j < len(said); j++ {
+			said[j] = upperFirst(said[j])
+		}
+		if len(said) > 0 {
+			lines = append(lines, fmt.Sprintf("%s, the last %d days: %s.", apps[i].Name, countsShown, strings.Join(said, ". ")))
+		}
+	}
+	return lines
+}
+
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	if noun == "person" {
+		return fmt.Sprintf("%d people", n)
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// roughly rounds a wait to what a person would say: whole hours from two hours, else
+// whole minutes.
+func roughly(d time.Duration) time.Duration {
+	if d >= 2*time.Hour {
+		return d.Round(time.Hour)
+	}
+	return max(time.Minute, d.Round(time.Minute))
 }

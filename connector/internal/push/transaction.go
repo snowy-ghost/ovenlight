@@ -48,12 +48,3 @@ func ReadTransaction(jws string) (Transaction, error) {
 
 // Active reports whether the purchase covers now, as far as the connector can tell.
 func (t Transaction) Active(now time.Time) bool { return !t.Revoked && now.Before(t.Expires) }
-
-// Grace is how long past its expiry the relay still takes a purchase, for a renewal the
-// owner's iPhone hasn't sent on yet.
-const Grace = 72 * time.Hour
-
-// Usable reports whether the relay takes the purchase now: active, or in its grace.
-func (t Transaction) Usable(now time.Time) bool {
-	return !t.Revoked && now.Before(t.Expires.Add(Grace))
-}
