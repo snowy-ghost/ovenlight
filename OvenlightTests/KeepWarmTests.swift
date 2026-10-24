@@ -189,6 +189,15 @@ final class StubProtocol: URLProtocol {
     }
 }
 
+/// Never answers, as a computer still making the copy: a fetch through it stays under way
+/// until it's cancelled.
+final class SilentProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {}
+    override func stopLoading() {}
+}
+
 final class CopyFetcherTests: XCTestCase {
     private func serve(_ answers: [Answer]) throws {
         StubProtocol.answers = ["/__ovenlight/copy": (200, [:], try manifest(answers))]
@@ -1214,6 +1223,36 @@ final class KeepWarmSessionTests: XCTestCase {
         KeepWarmSession.refreshIfDue(app: app) { nil }
         XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the page's own fetch was dropped")
         await KeepWarmSession.stopFetching(app.dataStoreID)
+    }
+
+    /// Ovenlight going to the background ends every fetch still in its wait: a wait counts
+    /// only time in front, and one that hasn't asked never counted as a try, so the return's
+    /// look and the page back on screen each start their own. A fetch that has asked runs on.
+    func testAWaitCountsOnlyTimeInFront() async throws {
+        let asking = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let look = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!, discovered: true)
+        let page = WebApp(name: "Garden", startURL: URL(string: "https://garden.tailabc123.ts.net/")!, discovered: true)
+        // Its computer is making the copy.
+        let making = URLSessionConfiguration.ephemeral
+        making.protocolClasses = [SilentProtocol.self]
+        KeepWarmSession.refreshIfDue(app: asking) { URLSession(configuration: making) }
+        try await Task.sleep(for: KeepWarm.settle + .milliseconds(500))
+        let under = try XCTUnwrap(KeepWarmSession.fetches[asking.dataStoreID], "the fetch that asked isn't under way")
+        var asked: [String] = []
+        KeepWarmSession.refreshAfterLook(app: look, openApp: { nil }) { asked.append(look.name); return nil }
+        KeepWarmSession.refreshIfDue(app: page) { asked.append(page.name); return nil }
+        let waiting = [look, page].compactMap { KeepWarmSession.fetches[$0.dataStoreID] }
+        KeepWarmSession.stopWaiting()
+        XCTAssertNil(KeepWarmSession.fetches[look.dataStoreID], "a look's fetch still waits")
+        XCTAssertNil(KeepWarmSession.fetches[page.dataStoreID], "a page's fetch still waits")
+        XCTAssertEqual(KeepWarmSession.fetches[asking.dataStoreID], under, "the fetch that asked was dropped")
+        XCTAssertFalse(under.isCancelled, "the fetch that asked was cancelled")
+        for fetch in waiting { await fetch.value }
+        XCTAssertEqual(asked, [], "a fetch asked after Ovenlight left")
+        // Back in front.
+        KeepWarmSession.refreshIfDue(app: page) { asked.append(page.name); return nil }
+        XCTAssertNotNil(KeepWarmSession.fetches[page.dataStoreID], "the fetch that ended counted as a try")
+        for app in [asking, page] { await KeepWarmSession.stopFetching(app.dataStoreID) }
     }
 
     /// An app opened as Ovenlight starts, before it has read the copies it saved earlier (see

@@ -287,6 +287,7 @@ struct RootView: View {
             switch phase {
             case .background:
                 lock.didEnterBackground()
+                KeepWarmSession.stopWaiting()
             case .active:
                 lock.willBecomeActive()
                 // A prewarmed launch before the first unlock couldn't read the saved lists.

@@ -139,6 +139,7 @@ class AppModel(context: Context) {
         scope, SystemClock::elapsedRealtime, setAway = {
             nodes.pollingPaused = it
             pool.timersPaused = it
+            if (it) KeepWarmSession.stopWaiting()
         }, closeNodes = nodes::closeAll,
         cameToFront = { didBecomeActive(context) },
     )

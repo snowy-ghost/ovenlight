@@ -332,8 +332,9 @@ one someone shared, when its host is a `ts.net` name:
   it has, or its last try, is under 10 minutes old. Whenever Ovenlight looks at a
   network's computers (as it starts, and each time it comes to the front), it does the
   same, 10 seconds later, for every app it has a copy of whose computer answers, except
-  an app that's open or opening, whose page asks for its own. So a copy is as fresh as
-  the last time Ovenlight was open. It fetches the bodies it
+  an app that's open or opening, whose page asks for its own. Leaving Ovenlight within
+  those 10 seconds ends the wait without asking. So a copy is as fresh as the last time
+  Ovenlight was open. It fetches the bodies it
   lacks, checks each against its hash, and swaps the new manifest in only once it has
   them all and it holds the app's start page. An entry it can't read costs only that
   entry. A 404 `not_found` deletes the copy it had, and any other failure keeps it.
