@@ -389,6 +389,13 @@ final class GuestManager: ObservableObject {
         if store[id] != nil, GuestCleanup.isRegistering(membership, with: inviteID) { await nodes.guestNode(id)?.stop() }
     }
 
+    /// Removes an app from the launcher. A starter withdraws its invite with it, so its claim
+    /// can't open it again: like any app someone shared, it takes a new invite to come back.
+    func remove(_ app: WebApp) async {
+        if let invite = app.starterInvite { await cancel(invite) }
+        await registry?.remove(app.id)
+    }
+
     /// Finishes joins interrupted by a relaunch or a lost connection.
     func resumePending() async {
         await settleStarters()
@@ -555,7 +562,7 @@ final class GuestManager: ObservableObject {
         let invite = pendingInvite(inviteID, in: membershipID)
         let host = invite.map { Discovery.normalizedHost($0.host) }
         // The app this invite's starter copy added isn't one already here: a final failure takes it.
-        let starter = starterApp(for: inviteID)
+        let starter = registry?.apps.first { $0.starterInvite == inviteID && $0.membershipID == membershipID }
         let existing = error == .wrongNetwork ? nil : registry?.apps.first {
             !$0.isStarter && $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host
         }

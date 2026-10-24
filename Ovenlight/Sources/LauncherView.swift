@@ -106,7 +106,7 @@ struct LauncherView: View {
             Button("Cancel", role: .cancel) {}
             Button("Remove App", role: .destructive) {
                 removals += 1
-                Task { await registry.remove(app.id) }
+                Task { await GuestManager.shared.remove(app) }
             }
         } message: { app in
             Text(app.sharedBy.map(ConnectionCopy.removeSharedDetail)

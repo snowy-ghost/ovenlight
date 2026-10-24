@@ -47,6 +47,7 @@ testAClaimEndsTheStarter                       # iPhone only, as above
 testAStarterWaitsOnItsInvitesClaim             # iPhone only, as above
 testAStarterFindsItsClaimAfter10SavesTheMemberships  # iPhone only, as above
 testAStarterAnotherInviteClaimedKeepsItsCopy   # iPhone only, as above
+testRemovingAStarterWithdrawsItsInvite         # iPhone only, as above
 testOnlyAStateWithNoLoginRegistersWithTheKey   # iPhone only, as above: whether a starter may open
 EOF
 }

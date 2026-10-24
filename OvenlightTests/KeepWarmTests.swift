@@ -1153,14 +1153,15 @@ final class KeepWarmSessionTests: XCTestCase {
 /// A starter copy and the app it becomes.
 @MainActor
 final class StarterCopyTests: XCTestCase {
+    private func invite() -> InviteLink {
+        InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "recipes",
+                   invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam")
+    }
+
     /// Two invites for one host, the first with its starter copy open: the second's claim
     /// landing makes the starter the app, and the first's expiry or withdrawal leaves that
     /// app and its copy alone.
     func testAStarterAnotherInviteClaimedKeepsItsCopy() async throws {
-        func invite() -> InviteLink {
-            InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "recipes",
-                       invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam")
-        }
         let guests = GuestManager.shared
         let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
         NetworkPath.shared.pretend(satisfied: false)
@@ -1182,9 +1183,29 @@ final class StarterCopyTests: XCTestCase {
         XCTAssertNil(guests.starterApp(for: first.invite))
         await guests.resumePending()
         XCTAssertNotNil(CopyStore.shared.stamp(for: storeID), "the first invite's expiry took the app's copy")
+        XCTAssertNotNil(guests.membershipID(for: first.invite), "the first invite went before its withdrawal")
         await guests.cancel(first.invite)
         XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "withdrawing the first invite took the app")
         XCTAssertNotNil(CopyStore.shared.stamp(for: storeID))
         await guests.leave(membershipID)
+    }
+
+    /// Removing a starter app withdraws its invite, so its claim can't open it again.
+    func testRemovingAStarterWithdrawsItsInvite() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let waiting = invite()
+        await guests.accept(waiting)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: waiting.invite))
+        let starter = registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID,
+                                         sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600,
+                                         starterInvite: waiting.invite)
+        await guests.remove(starter)
+        XCTAssertNil(guests.membershipID(for: waiting.invite), "its claim still waits, to open the starter again")
+        await guests.resumePending()
+        XCTAssertFalse(registry.apps.contains { $0.membershipID == membershipID })
+        await NodeManager.shared.removeGuest(membershipID)
     }
 }
