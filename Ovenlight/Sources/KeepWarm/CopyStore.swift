@@ -173,7 +173,8 @@ struct CopyStore: Sendable {
                 return nil
             }
             // A commit or removal meanwhile knows better.
-            stamps.withLock { if $0[storeID] == nil { $0[storeID] = known } }
+            let found = known
+            stamps.withLock { if $0[storeID] == nil { $0[storeID] = found } }
         }
         guard case .copy(let stamp) = known, now.timeIntervalSince(stamp.fetched) < Self.maxAge else { return nil }
         return stamp
