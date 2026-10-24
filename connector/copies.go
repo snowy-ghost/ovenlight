@@ -224,8 +224,9 @@ func (d *daemon) deleteUnpublishedCopies() {
 }
 
 // sweepCopies deletes the copies the apps' settings and the guest list no longer allow:
-// those of apps whose Keep Warm is off, and of guests removed or no longer kept. With no
-// config file read, it deletes nothing.
+// those of apps whose Keep Warm is off, and of guests removed or no longer kept. Each
+// store also ages the rest (copies.Store.Keep). With no config file read, it deletes
+// nothing.
 func (d *daemon) sweepCopies() {
 	d.mu.Lock()
 	loaded := d.loaded

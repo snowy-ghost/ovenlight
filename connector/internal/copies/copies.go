@@ -37,7 +37,7 @@ const Fresh = time.Minute
 const (
 	maxRequests  = 256                 // paths kept per member besides the start page, the least recently seen dropped first
 	maxVariants  = 8                   // queries kept per path, so a poll with a changing query can't push the rest out
-	requestTTL   = 30 * 24 * time.Hour // a path the member hasn't used for this long is dropped (see build)
+	requestTTL   = 30 * 24 * time.Hour // a path the member hasn't used, or a copy made, this long ago is dropped (see build and Keep)
 	seenEvery    = time.Hour           // a path seen again moves up at most this often
 	maxBody      = 8 << 20
 	maxCopy      = 32 << 20
@@ -669,27 +669,43 @@ func isHash(s string) bool {
 }
 
 // Keep deletes the copies of every member keep doesn't name. A build under way for one
-// stops, and keeps nothing.
+// stops, and keeps nothing. It also ages the others, whose devices may never ask again:
+// their paths not seen for requestTTL go, and a copy made longer ago, and then a member
+// left with neither. A member whose build is under way is in use, and left as it is.
 func (s *Store) Keep(keep func(userID string) bool) {
 	s.files.Lock()
-	defer s.files.Unlock()
 	s.mu.Lock()
 	s.loadLocked()
+	now := s.Now()
 	var gone []string
+	aged := false
 	for id, m := range s.members {
-		if !keep(id) {
-			gone = append(gone, id)
-			delete(s.members, id)
-			if m.stop != nil {
-				m.stop()
+		if m.building == nil {
+			n := len(m.Requests)
+			if m.Requests = trim(m.Requests, now); len(m.Requests) < n {
+				s.changedLocked(m)
 			}
+			if m.Manifest != nil && now.Sub(m.Manifest.Made) > requestTTL {
+				m.Manifest, aged = nil, true
+				s.changedLocked(m)
+			}
+		}
+		if keep(id) && (m.building != nil || len(m.Requests) > 0 || m.Manifest != nil) {
+			continue
+		}
+		gone = append(gone, id)
+		delete(s.members, id)
+		if m.stop != nil {
+			m.stop()
 		}
 	}
 	s.mu.Unlock()
 	for _, id := range gone {
 		jsonfile.Remove(s.memberPath(id))
 	}
-	if len(gone) > 0 {
+	s.files.Unlock()
+	if len(gone) > 0 || aged {
+		s.Flush() // first, as a build does, so no saved copy names a body that's gone
 		s.collect()
 	}
 }
