@@ -271,6 +271,31 @@ class KeepWarmTests {
         assertEquals(recipeBox[0].body, copy.body(copy.manifest.entries[0])?.decodeToString())
     }
 
+    /** Android only: a copy file that fails its tag is deleted only while it's the one on disk, never one a commit put in place since. */
+    @Test
+    fun testABadCopyFileNeverTakesOneCommittedSince() {
+        lateinit var store: CopyStore
+        val id = UUID.randomUUID()
+        var committed = false
+        val seal = object : KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()) {
+            // The fetch lands between reading the bad file and deleting it.
+            override fun open(sealed: ByteArray, name: String): ByteArray {
+                if (name.endsWith("/copy.json") && !committed) {
+                    committed = true
+                    store.commit(manifest(recipeBox), Instant.now(), id)
+                }
+                return super.open(sealed, name)
+            }
+        }
+        store = temporaryStore(seal)
+        for (answer in recipeBox) store.writeBody(answer.body.toByteArray(), sha(answer.body), id)
+        File(store.directory(id), "copy.json").writeBytes(ByteArray(64))
+        assertNull("the bad file read as no copy", store.copy(id))
+        val copy = store.copy(id)
+        assertNotNull("and the commit since was kept", copy)
+        assertEquals(recipeBox[0].body, copy!!.body(copy.manifest.entries[0])?.decodeToString())
+    }
+
     // The fetch
 
     /** Answers every request from a table, keyed by path, as the connector would. */
@@ -461,6 +486,7 @@ class KeepWarmTests {
         assertEquals("/x%01%7C", target("/x%01|"))
         assertEquals("/x%+1|", target("/x%+1|"))
         assertEquals("/x%-1|", target("/x%-1|"))
+        assertEquals("non-ASCII digits are no escape", "/x%\u0661\u0662|", target("/x%\u0661\u0662|"))
         val held = responder(recipeBox + Answer("/api/items?filter={%22done%22:false}", headers = mapOf("Content-Type" to "application/json"), body = "[]"))
         assertEquals("[]", CopyServer(held).answer(CopyRequest("GET", "https://$appHost/api/items?filter={%22done%22:false}"))?.text)
     }

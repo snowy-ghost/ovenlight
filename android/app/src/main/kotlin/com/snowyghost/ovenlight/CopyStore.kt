@@ -246,6 +246,15 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     private val mutableStamped = MutableStateFlow(0)
     val stamped: StateFlow<Int> = mutableStamped
 
+    /**
+     * One lock per store, held by [commit] from its check to its rename, by [remove] (and so [removeAll]), and by
+     * [discard] from comparing to deleting: a copy file read and found wanting is deleted only
+     * while it is still the one on disk. Never held while a file is opened, and [stamp] takes none.
+     */
+    private val locks = ConcurrentHashMap<UUID, Any>()
+
+    private inline fun <T> locked(storeID: UUID, work: () -> T): T = synchronized(locks.computeIfAbsent(storeID) { Any() }, work)
+
     private fun know(storeID: UUID, known: Known) {
         if (stamps.put(storeID, known) != known) mutableStamped.update { it + 1 }
     }
@@ -268,36 +277,44 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     private fun copyFile(storeID: UUID) = File(directory(storeID), COPY_FILE)
 
+    /** A copy file as read from disk, and opened. */
+    private class Opened(val sealed: ByteArray, val plain: ByteArray)
+
     /**
      * The store's copy file opened, or null: none, one this seal didn't make, or one the phone
      * can't open while it's locked. A key gone for good takes every copy with it.
      */
-    private fun opened(storeID: UUID): ByteArray? {
-        val file = copyFile(storeID)
-        val sealed = runCatching { file.readBytes() }.getOrNull() ?: return null
+    private fun opened(storeID: UUID): Opened? {
+        val sealed = runCatching { copyFile(storeID).readBytes() }.getOrNull() ?: return null
         return try {
-            seal.open(sealed, sealedName(directory(storeID), COPY_FILE))
+            Opened(sealed, seal.open(sealed, sealedName(directory(storeID), COPY_FILE)))
         } catch (_: CopySeal.Gone) {
             removeAll()
             null
         } catch (_: AEADBadTagException) {
             // Not sealed here (a locked phone comes as Locked): its bodies won't open either, and a
             // fetch would count them as here.
-            remove(storeID)
+            discard(storeID, sealed)
             null
         } catch (_: Exception) {
             null
         }
     }
 
+    /** Deletes the store's copy if [sealed] is still its copy file, not one a commit put in place since. */
+    private fun discard(storeID: UUID, sealed: ByteArray) = locked(storeID) {
+        if (runCatching { copyFile(storeID).readBytes() }.getOrNull()?.contentEquals(sealed) == true) remove(storeID)
+    }
+
     /** The store's copy, unless there's none or it's too old, which is then deleted. */
     fun copy(storeID: UUID, now: Instant = Instant.now()): Copy? {
-        val file = opened(storeID)?.let { runCatching { Json.parseToJsonElement(it.decodeToString()).jsonObject }.getOrNull() } ?: return null
+        val opened = opened(storeID) ?: return null
+        val file = runCatching { Json.parseToJsonElement(opened.plain.decodeToString()).jsonObject }.getOrNull() ?: return null
         val fetched = (file["fetched"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(CopyManifest::parseDate) ?: return null
         val raw = file["manifest"] as? JsonObject ?: return null
         val manifest = CopyManifest.decode(raw.toString().toByteArray()) ?: return null
         if (!young(fetched, now)) {
-            remove(storeID)
+            discard(storeID, opened.sealed)
             return null
         }
         know(storeID, Known.Copy(Stamp(manifest.made, fetched)))
@@ -334,12 +351,13 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     }
 
     private fun read(storeID: UUID, now: Instant): Known {
-        val file = opened(storeID)?.let { runCatching { stampJson.decodeFromString<StampFile>(it.decodeToString()) }.getOrNull() }
+        val opened = opened(storeID)
+        val file = opened?.let { runCatching { stampJson.decodeFromString<StampFile>(it.plain.decodeToString()) }.getOrNull() }
         val made = file?.manifest?.takeIf { it.version == CopyManifest.VERSION }?.made?.let(CopyManifest::parseDate)
         val fetched = file?.fetched?.let(CopyManifest::parseDate)
-        if (made == null || fetched == null) return Known.None
+        if (opened == null || made == null || fetched == null) return Known.None
         if (!young(fetched, now)) {
-            remove(storeID)
+            discard(storeID, opened.sealed)
             return Known.None
         }
         return Known.Copy(Stamp(made, fetched))
@@ -359,15 +377,18 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     /** Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here. Bodies it doesn't name then go. */
     fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID) {
         val decoded = CopyManifest.decode(manifest)
-        require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
         val file = """{"fetched":"${CopyManifest.formatDate(fetched)}","manifest":""".toByteArray() + manifest + "}".toByteArray()
-        write(copyFile(storeID), sealed(file, storeID, COPY_FILE))
-        know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS))))
-        val named = decoded.entries.map { it.body }.toSet()
-        directory(storeID).listFiles()?.filter { it.name != COPY_FILE && it.name !in named }?.forEach { it.delete() }
+        val sealedFile = sealed(file, storeID, COPY_FILE)
+        locked(storeID) {
+            require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
+            write(copyFile(storeID), sealedFile)
+            know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS))))
+            val named = decoded.entries.map { it.body }.toSet()
+            directory(storeID).listFiles()?.filter { it.name != COPY_FILE && it.name !in named }?.forEach { it.delete() }
+        }
     }
 
-    fun remove(storeID: UUID) {
+    fun remove(storeID: UUID) = locked(storeID) {
         directory(storeID).deleteRecursively()
         know(storeID, Known.None)
     }
@@ -376,9 +397,13 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     fun sweep(keeping: Set<UUID>) {
         root.listFiles()?.forEach { folder ->
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull()
-            if (id == null || id !in keeping) {
+            if (id == null) {
                 folder.deleteRecursively()
-                id?.let { know(it, Known.None) }
+            } else if (id !in keeping) {
+                locked(id) {
+                    folder.deleteRecursively()
+                    know(id, Known.None)
+                }
             }
         }
     }
@@ -395,10 +420,12 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         throw e
     }
 
+    /** Every copy goes, each store under its lock, so a commit under way is never cut in half. */
     private fun removeAll() {
-        root.deleteRecursively()
-        stamps.clear()
-        mutableStamped.update { it + 1 }
+        root.listFiles()?.forEach { folder ->
+            val id = runCatching { UUID.fromString(folder.name) }.getOrNull()
+            if (id == null) folder.deleteRecursively() else remove(id)
+        }
     }
 
     private fun young(fetched: Instant, now: Instant) = java.time.Duration.between(fetched, now).toMillis() < maxAge.inWholeMilliseconds
