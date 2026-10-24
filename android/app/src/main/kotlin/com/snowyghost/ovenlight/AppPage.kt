@@ -714,8 +714,8 @@ class AppPage(
             delay(KeepWarm.drain)
             KeepWarmSession.untilLive(app.dataStoreID)
             if (copyMade.value == null || destroyed) return false
-            // The address the empty page took is the copy's, without its fragment.
-            val current = view.url.takeIf { it != before?.let(::withoutFragment) } ?: before
+            // The empty page's address stands for the page it replaced, fragment and all.
+            val current = view.url.takeIf { it != clearingPage } ?: before
             returnTo = pageAfterCopy(replaced = returnTo, landing = copyLanding, current = current, held = keepWarm::holds) ?: app.startURL.toString()
             looking?.cancel()
             keepWarm.close()
@@ -732,17 +732,20 @@ class AppPage(
     }
 
     /**
-     * Replaces the page showing the copy with an empty one at the same address while the
-     * address still goes to the copy, and returns whether it loaded. WebView runs a page's
-     * scripts until the next page commits, so an app that retries a failed save every second or
-     * so would otherwise land a change the copy turned down on the live app, made from what the
-     * copy showed. Once the copy is leaving it answers every page with an empty one and
-     * everything else with a refusal, and the empty page sends nothing. A navigation of the
-     * page's own meanwhile gets an empty page too.
+     * Replaces the page showing the copy with an empty one while the address still goes to the
+     * copy, and returns whether it loaded. WebView runs a page's scripts until the next page
+     * commits, so an app that retries a failed save every second or so would otherwise land a
+     * change the copy turned down on the live app, made from what the copy showed. Once the copy
+     * is leaving it answers every page with an empty one and everything else with a refusal, and
+     * the empty page sends nothing. A navigation of the page's own meanwhile gets an empty page
+     * too. The empty page takes the page's own address when the copy answers it, else the start
+     * page's: a document the page moved to elsewhere, such as a blob: one it made, would load
+     * again in its place, or not at all.
      */
     private suspend fun clearCopysPage(): Boolean {
         val server = keepWarm?.server ?: return true
-        val page = view.url?.takeIf { it != "about:blank" } ?: return true
+        val current = view.url ?: return true
+        val page = current.takeIf { KeepWarm.address(it)?.let(server::serves) == true } ?: app.startURL.toString()
         endClearing(false)
         server.leaving = true
         loaded.value = false

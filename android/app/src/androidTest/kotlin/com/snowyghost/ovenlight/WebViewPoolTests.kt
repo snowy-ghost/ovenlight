@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.net.URI
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -222,6 +224,39 @@ class WebViewPoolTests {
         appIsUp.set(true)
         onMain { pool.onScreen = app.id }
         waitFor("the live app") { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * A copy's page that moved to a blob: document it made gives way as any copy page does,
+     * under an empty page the copy answers: the first look that finds the computer goes live,
+     * and nothing the document sends reaches the computer once the address is back.
+     */
+    @Test
+    fun testABlobPageGoesBeforeItsAddress() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val reached = Collections.synchronizedList(mutableListOf<String>())
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = reachable::get) { request ->
+            when {
+                copyMade.value != null -> null
+                // The live page takes a moment, which the document would have to send in.
+                request.isForMainFrame && request.method == "GET" -> live().also { Thread.sleep(1_000) }
+                else -> live().also { reached += "${request.method} ${request.url}" }
+            }
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val document = "<h1>Report</h1><script>setInterval(() => fetch(location.origin + '/api/recipes', { method: 'POST', body: '{}' }).catch(() => {}), 50)</script>"
+        onMain { page.view.evaluateJavascript("location.href = URL.createObjectURL(new Blob([${JSONObject.quote(document)}], { type: 'text/html' }))", null) }
+        waitFor("the blob document") { onMain { page.view.url }?.startsWith("blob:") == true }
+        Thread.sleep(500)
+        reachable.set(true)
+        // Try again, so the look starts now.
+        onMain { page.reload() }
+        waitFor("the live app at the first look", 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        Thread.sleep(1_000)
+        assertEquals("reached the computer", emptyList<String>(), reached.toList())
     }
 
     @Test
