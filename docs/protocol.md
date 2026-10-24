@@ -176,7 +176,7 @@ something a copy can't keep, and still does 10 minutes later, the answer is 404
 | 404 | `not_found` | no copy for this person (Keep Warm is off for them, they haven't opened the app for 30 days, or the app refuses them its start page), or the connector predates Keep Warm |
 | 405 | `bad_request` | neither GET nor HEAD |
 | 500 | `internal` | the connector couldn't make the copy |
-| 503 | `unavailable` | the app gave nothing new: no answer, only server errors, 408s and 429s, or a start page it has refused for under 10 minutes |
+| 503 | `unavailable` | the app gave nothing new: no answer, only server errors, 408s and 429s, or a start page it has refused for under 10 minutes, with nothing else answered |
 
 ### `GET /__ovenlight/copy/<sha256>`
 
