@@ -534,6 +534,8 @@ final class FakeNodeProxy: @unchecked Sendable {
 private final class Browser: NSObject, WKNavigationDelegate {
     let webView: WKWebView
     var certificate: Data?
+    /// Trusted as its coordinator trusts it, in place of `certificate`.
+    var session: KeepWarmSession?
     private let window: UIWindow
     private var finished: CheckedContinuation<Error?, Never>?
 
@@ -595,7 +597,8 @@ private final class Browser: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                  completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        if let certificate, let credential = KeepWarmTrust.credential(for: challenge, appHost: appHost, certificate: certificate) {
+        if let credential = session?.credential(for: challenge)
+            ?? certificate.flatMap({ KeepWarmTrust.credential(for: challenge, appHost: appHost, certificate: $0) }) {
             completionHandler(.useCredential, credential)
         } else {
             completionHandler(.performDefaultHandling, nil)
@@ -999,5 +1002,34 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(second)
         XCTAssertTrue(session.isOpen)
         session.close()
+    }
+
+    /// A view the pool drops while its copy opens, and the one that replaces it: the first
+    /// open comes to nothing, and the copy the second shows keeps its address and its guard.
+    func testAnOpenClosedMidwayLeavesTheNextCopyAlone() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let dropped = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let replacement = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opening = Task { await dropped.open() }
+        await Task.yield()
+        dropped.close()
+        let made = await replacement.open()
+        XCTAssertNotNil(made)
+        // As the dropped view's coordinator does with an open that ends after it stopped.
+        if await opening.value != nil { dropped.close() }
+        KeepWarmSession.refreshIfDue(app: app, node: node, now: .now.addingTimeInterval(3600))
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the replacement's copy lost its guard")
+        let browser = Browser(proxy: try XCTUnwrap(node.front.configuration))
+        defer { browser.close() }
+        browser.session = replacement
+        let error = await browser.load("https://\(appHost)/")
+        XCTAssertNil(error, "the address goes to the replacement's copy")
+        replacement.close()
     }
 }
