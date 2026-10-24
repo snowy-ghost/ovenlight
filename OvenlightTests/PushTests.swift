@@ -237,6 +237,24 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNotNil(PushKeys.accessGroup, "the group the extension shares")
     }
 
+    /// Keys of apps a build before 1.1 removed go at launch, and the owner's connector is
+    /// told to forget this iPhone.
+    func testTheKeysOfAppsGoneAreSwept() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        for (host, owner) in [("chores.example.ts.net", true), ("gone.example.ts.net", true), ("guide.other.ts.net", false),
+                              (PushKeys.selfHost, false)] {
+            XCTAssertNotNil(PushKeys.key(for: host, owner: owner, create: true))
+        }
+        let kept = WebApp(name: "Chores", startURL: URL(string: "https://Chores.Example.ts.net./")!)
+        PushRegistration(defaults: defaults).sweep(keeping: [kept], memberships: [])
+        XCTAssertEqual(Set(PushKeys.all().map(\.host)), ["chores.example.ts.net", PushKeys.selfHost])
+        let owed = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey).flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(Array(owed.keys), ["gone.example.ts.net"], "a guest's network that's gone forgot this iPhone with it")
+    }
+
     func testANotificationsPageStaysOnItsApp() throws {
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!)
         XCTAssertEqual(Router.page("/today?x=1#y", of: app)?.absoluteString, "https://chores.example.ts.net/today?x=1#y")

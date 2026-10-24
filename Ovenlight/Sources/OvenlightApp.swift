@@ -396,6 +396,9 @@ struct RootView: View {
             // Leftovers from apps removed while their web view was still closing.
             try? await Task.sleep(for: .seconds(5))
             await registry.sweepUnusedDataStores()
+            if registry.readInFull, node.memberships.readInFull {
+                PushRegistration.shared.sweep(keeping: registry.apps, memberships: node.memberships.memberships)
+            }
         }
         .sheet(item: $router.sheet, onDismiss: router.sheetDismissed) { sheet in
             content(for: sheet)

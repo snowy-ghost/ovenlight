@@ -142,14 +142,32 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Ovenlight looks until it can be: a computer asleep when the app goes would otherwise
     /// keep notifying, and would seal the sleep alert for the key that's gone.
     func forget(_ app: WebApp) {
-        let host = PushKeys.normalized(app.host)
+        let registered = app.hasConnector && PushKeys.key(for: app.host, owner: !app.isShared, create: false) != nil
+        forget(host: app.host, telling: registered, through: app.membershipID)
+    }
+
+    /// Forgets, as `forget` does, each key whose app is gone: a build before 1.1 removes an
+    /// app without either, and its connector's notifications would go on opening as the app.
+    /// A guest's key is told through the membership of its network, if one is left.
+    func sweep(keeping apps: [WebApp], memberships: [Membership]) {
+        let hosts = Set(apps.map { PushKeys.normalized($0.host) })
+        for key in PushKeys.all() where key.host != PushKeys.selfHost && !hosts.contains(key.host) {
+            let membership = memberships.first { $0.networkDomain == InviteLink.networkDomain(of: key.host) }
+            forget(host: key.host, telling: key.owner || membership != nil, through: key.owner ? nil : membership?.id)
+        }
+    }
+
+    /// `telling`: its connector has this iPhone's registration, which goes through the
+    /// membership's node, or the owner's for nil.
+    private func forget(host: String, telling: Bool, through membershipID: String?) {
+        let host = PushKeys.normalized(host)
         sent[host] = nil
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
         defer { PushKeys.delete(host: host) }
-        guard app.hasConnector, PushKeys.key(for: host, owner: !app.isShared, create: false) != nil else { return }
+        guard telling else { return }
         var all = pending
         all[host] = Pending(body: Self.removal(token: token ?? defaults.string(forKey: Self.lastTokenKey)),
-                            membershipID: app.membershipID, since: .now)
+                            membershipID: membershipID, since: .now)
         pending = all
         retryPending()
     }
