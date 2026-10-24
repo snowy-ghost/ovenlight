@@ -541,10 +541,10 @@ private final class Browser: NSObject, WKNavigationDelegate {
 
     struct TimedOut: Error {}
 
-    init(proxy: ProxyConfiguration) {
+    init(proxy: ProxyConfiguration?) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.websiteDataStore.proxyConfigurations = [proxy]
+        configuration.websiteDataStore.proxyConfigurations = proxy.map { [$0] } ?? []
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
@@ -636,9 +636,9 @@ final class KeepWarmWebTests: XCTestCase {
         node.stop()
     }
 
-    private func showCopy(refused: @escaping @Sendable () -> Void = {}) async throws -> CopyServer {
+    private func showCopy(_ answers: [Answer] = recipeBox, refused: @escaping @Sendable () -> Void = {}) async throws -> CopyServer {
         let store = temporaryStore(self)
-        let copy = try XCTUnwrap(store.copy(for: try saveCopy(recipeBox, in: store)))
+        let copy = try XCTUnwrap(store.copy(for: try saveCopy(answers, in: store)))
         let server = try await CopyServer.start(host: appHost, appName: "Recipe Box", start: "/", copy: copy, refused: refused)
         self.server = server
         front.route(appHost, to: server)
@@ -757,6 +757,33 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertEqual(node.connects.count, reached, "nothing reached the computer: \(node.connects)")
         XCTAssertEqual(browser.webView.url?.absoluteString, "https://\(appHost)/", "the empty page keeps the address")
         XCTAssertEqual(browser.webView.backForwardList.backList.count, history, "and adds nothing to history")
+    }
+
+    /// Back to a page of the copy loads it again, never from WebKit's back-forward cache,
+    /// where its scripts would wake on the live app once the address goes back. A page
+    /// without no-store does come back from the cache.
+    func testCopyPagesStayOutOfTheBackForwardCache() async throws {
+        let server = try await showCopy(recipeBox + [Answer(path: "/list", headers: ["Content-Type": "text/html"], body: "<h1>List</h1>")])
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let pages = try await PageServer(["/a": .init(body: "<h1>A</h1>"), "/b": .init(body: "<h1>B</h1>")])
+        defer { pages.stop() }
+        let plain = Browser(proxy: nil)
+        browsers.append(plain)
+        func restored(in browser: Browser, _ first: String, then second: String) async throws -> Bool {
+            let error = await browser.load(first)
+            XCTAssertNil(error)
+            _ = try await browser.run("window.kept = 'yes'; return ''")
+            let next = await browser.load(second)
+            XCTAssertNil(next)
+            browser.webView.goBack()
+            try await Task.sleep(for: .seconds(1.5))
+            return try await browser.run("return String(window.kept)") == "yes"
+        }
+        let copy = try await restored(in: browser, "https://\(appHost)/", then: "https://\(appHost)/list")
+        XCTAssertFalse(copy)
+        let control = try await restored(in: plain, "http://localhost:\(pages.port)/a", then: "http://localhost:\(pages.port)/b")
+        XCTAssertTrue(control, "the cache is on")
     }
 
     /// No page reaches a tailnet host in plain HTTP, on any port: the front proxy passes only
