@@ -568,6 +568,7 @@ ran (`connector\uninstall.ps1` in a clone).
 since other services of yours may need it: `loginctl disable-linger` turns it off.
 
 `--purge` deletes node state, the config, the stored API credential, guest records, the
-feedback inbox, the policy backups, the updater's record and settings, and the logs.
+feedback inbox, the Keep Warm copies, the policy backups, the updater's record and
+settings, and the logs.
 Without it, all of that stays, so a reinstall needs no new logins and keeps updates off if
 you turned them off.
