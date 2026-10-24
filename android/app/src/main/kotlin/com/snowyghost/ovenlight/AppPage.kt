@@ -765,13 +765,15 @@ class AppPage(
     }
 
     /**
-     * A copy on screen looks for its computer, unless the copy shows because the computer
-     * answers but its pages don't load, where looking would only fail the same way.
+     * A copy on screen looks for its computer. One that shows because the computer answers but
+     * its pages don't load looks once, for as long as Try again does, as reopening the app's
+     * error screen tried again: looking on would only fail the same way.
      */
     private fun watchForLive() {
-        if (copyMade.value == null || !copyLooksForLive || node == null || leavingCopy) return
+        if (copyMade.value == null || node == null || leavingCopy) return
+        val until = if (copyLooksForLive) null else TimeSource.Monotonic.markNow() + KeepWarm.lookAgain
         gateJob?.cancel()
-        gateJob = scope.launch { retryQuietly() }
+        gateJob = scope.launch { retryQuietly(until) }
     }
 
     /**
@@ -849,10 +851,7 @@ class AppPage(
             delay(KeepWarm.lookAgain)
             mutableLookingForLive.value = false
         }
-        if (leavingCopy) return
-        gateJob?.cancel()
-        val until = if (copyLooksForLive) null else TimeSource.Monotonic.markNow() + KeepWarm.lookAgain
-        gateJob = scope.launch { retryQuietly(until) }
+        watchForLive()
     }
 
     // Leaving

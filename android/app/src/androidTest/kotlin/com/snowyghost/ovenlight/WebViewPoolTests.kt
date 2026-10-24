@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.net.URI
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -197,6 +198,30 @@ class WebViewPoolTests {
             listOf(opened, closed, page.checksStillLive)
         }
         assertEquals("checks while open, not once closed, and again once reopened", listOf(true, false, true), checks)
+    }
+
+    /**
+     * A copy shown because the app on its computer is down doesn't look for the computer by
+     * itself, but it looks once each time it comes back on screen, as reopening the error screen
+     * tried again, and goes live once the app is back.
+     */
+    @Test
+    fun testACopyOfADownAppLooksAgainWhenReopened() {
+        val app = recipes()
+        val appIsUp = AtomicBoolean(false)
+        val page = open(app) {
+            when {
+                copyMade.value != null -> null
+                appIsUp.get() -> live()
+                // The connector's answer for an app that isn't running.
+                else -> WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", mapOf(ConnectorError.header to "unavailable", "Cache-Control" to "no-store"), "unavailable".byteInputStream())
+            }
+        }
+        waitFor("the copy, after the app-down tries", 30_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertFalse(onMain { page.copyLooksForLive })
+        appIsUp.set(true)
+        onMain { pool.onScreen = app.id }
+        waitFor("the live app") { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
     }
 
     @Test
