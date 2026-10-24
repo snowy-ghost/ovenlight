@@ -305,8 +305,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Whether the copy showing looks for the computer by itself (see `showCopy`). It
     /// doesn't when the computer answers and the app on it is what's down.
     private(set) var copyLooksForLive = true
-    /// The rules that keep a page showing its copy to the app's own address (see `CopyContentRules`).
-    private var copyRules: WKContentRuleList?
+    /// The rules that keep a page showing its copy to the app's own address, and those that
+    /// hold back what it sends as it goes (see `CopyContentRules`).
+    private var copyRules: (page: WKContentRuleList, leaving: WKContentRuleList)?
     /// The empty page that takes the copy's place before the app's address goes back to its
     /// computer, and what waits for it to load (see `clearCopysPage`).
     private var clearing: WKNavigation?
@@ -618,7 +619,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let opening = copyMade == nil
         if opening {
             // Without its rules no copy shows: the page could reach past it.
-            guard let rules = await CopyContentRules.list(for: app.host) else { return false }
+            guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value else { return false }
             guard let made = await keepWarm.open(refused: { [weak self] in
                 Task { @MainActor in await self?.refused() }
             }) else {
@@ -630,7 +631,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 return false
             }
             webView?.configuration.userContentController.add(rules)
-            copyRules = rules
+            copyRules = (rules, leaving)
             Self.log.notice("\(self.app.host, privacy: .public): showing its copy")
             copyMade = made
             returnTo = returnTo ?? webView?.backForwardList.currentItem?.url
@@ -662,13 +663,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// navigation of the page's own took the empty page's place.
     private func leaveCopy() async -> Bool {
         guard await clearCopysPage(), copyMade != nil, !stopped else {
+            if let copyRules { webView?.configuration.userContentController.remove(copyRules.leaving) }
             // The copy's page again, unless a page is already on its way.
             if copyMade != nil, !stopped, !hasLoadedOnce, clearing == nil, underWay.isEmpty { _ = await showCopy() }
             return false
         }
         looking?.cancel()
         keepWarm?.close()
-        if let copyRules { webView?.configuration.userContentController.remove(copyRules) }
+        if let copyRules {
+            webView?.configuration.userContentController.remove(copyRules.page)
+            webView?.configuration.userContentController.remove(copyRules.leaving)
+        }
         copyRules = nil
         copyMade = nil
         lookingForLive = false
@@ -685,12 +690,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// address still goes to the copy, and returns whether it took the page's place. WebKit
     /// runs a page's scripts until the next page commits, so an app that retries a failed
     /// save every second or so would otherwise land a change the copy turned down on the
-    /// live app, made from what the copy showed. All the copy's page sends until it's gone,
-    /// as it unloads too, reaches the copy, and the empty page sends nothing. A navigation
-    /// of the page's own takes the empty page's place, to the copy.
+    /// live app, made from what the copy showed. All the copy's page sends until it's gone
+    /// reaches the copy, what it sends as it unloads goes nowhere (see
+    /// `CopyContentRules.leaving`), and the empty page sends nothing. A navigation of the
+    /// page's own takes the empty page's place, to the copy.
     private func clearCopysPage() async -> Bool {
         guard let webView, let page = webView.backForwardList.currentItem?.url else { return true }
         endClearing(false)
+        if let copyRules { webView.configuration.userContentController.add(copyRules.leaving) }
         hasLoadedOnce = false
         unloads += 1
         navigations = PageNavigations()

@@ -759,6 +759,39 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertEqual(browser.webView.backForwardList.backList.count, history, "and adds nothing to history")
     }
 
+    /// What the copy's page sends as it goes, on `pagehide`, outlives it: a beacon and a
+    /// keepalive fetch reach the copy as the empty page replaces it, and once the address
+    /// goes back they could reach the computer. With the leaving rules on they go nowhere.
+    func testWhatTheCopysPageSendsAsItGoesIsHeldBack() async throws {
+        let refusals = OSAllocatedUnfairLock(initialState: 0)
+        let server = try await showCopy(refused: { refusals.withLock { $0 += 1 } })
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let compiled = await CopyContentRules.leaving.value
+        let leaving = try XCTUnwrap(compiled)
+        func sentAsItGoes() async throws -> Int {
+            let error = await browser.load("https://\(appHost)/")
+            XCTAssertNil(error)
+            _ = try await browser.run("""
+                addEventListener('pagehide', () => {
+                    navigator.sendBeacon('/api/recipes', '{}');
+                    fetch('/api/recipes', { method: 'POST', body: '{}', keepalive: true });
+                });
+                return ''
+                """)
+            let before = refusals.withLock { $0 }
+            let cleared = await browser.clear()
+            XCTAssertNil(cleared)
+            try await Task.sleep(for: .seconds(1))
+            return refusals.withLock { $0 } - before
+        }
+        let sent = try await sentAsItGoes()
+        XCTAssertGreaterThan(sent, 0, "they reach the copy as its page goes")
+        browser.webView.configuration.userContentController.add(leaving)
+        let held = try await sentAsItGoes()
+        XCTAssertEqual(held, 0)
+    }
+
     /// Back to a page of the copy loads it again, never from WebKit's back-forward cache,
     /// where its scripts would wake on the live app once the address goes back. A page
     /// without no-store does come back from the cache.

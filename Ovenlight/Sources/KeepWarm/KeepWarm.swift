@@ -273,4 +273,21 @@ enum CopyContentRules {
         try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "copy " + Discovery.normalizedHost(host),
                                                                          encodedContentRuleList: json(host: host))
     }
+
+    /// While the copy's page gives way to an empty one (see `WebCoordinator.clearCopysPage`),
+    /// nothing but a page loads. What the copy's page sends as it unloads, a beacon or a
+    /// keepalive fetch, outlives it and could otherwise reach the computer once the
+    /// address goes back.
+    static let leavingJSON: String = {
+        let rules: [[String: Any]] = [
+            ["trigger": ["url-filter": ".*"], "action": ["type": "block"]],
+            ["trigger": ["url-filter": ".*", "resource-type": ["document"], "load-context": ["top-frame"]],
+             "action": ["type": "ignore-previous-rules"]],
+        ]
+        return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
+    }()
+
+    static let leaving = Task {
+        try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "copy leaving", encodedContentRuleList: leavingJSON)
+    }
 }
