@@ -558,8 +558,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// could only fail to change anything.
     private func giveUp(_ event: AppLoadGate.Event = .gaveUp, copy: Bool = true) async {
         guard !Task.isCancelled else { return }
+        // A copy another call opened meanwhile, such as a tapped link's, stays, and that call
+        // looks for the computer.
+        guard copyMade == nil else { return }
         Self.log.notice("\(self.app.host, privacy: .public): \(event == .gaveUp ? "unreachable" : "not connected", privacy: .public)")
-        if copy, copyMade == nil, await showCopy() { return }
+        if copy, await showCopy() { return }
         guard !Task.isCancelled else { return }
         // The mailbox may have a copy its computer left there.
         if copy, keepWarm != nil { MailboxRefresh.fetchIfDue(app) }
