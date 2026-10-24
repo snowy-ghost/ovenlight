@@ -31,10 +31,11 @@ type Record struct {
 	Pending []Revocation `json:"pending,omitempty"`
 }
 
-// Chunk is a body's object name and key, in standard base64.
+// Chunk is a body's object name and key, in standard base64, and its size.
 type Chunk struct {
 	Name string `json:"name"`
 	Key  string `json:"key"`
+	Size int64  `json:"size"`
 }
 
 // Slot is one manifest or starter as last sent.

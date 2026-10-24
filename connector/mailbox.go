@@ -336,7 +336,7 @@ func (r *boxRound) plan(ctx context.Context) (decided map[string]bool) {
 			}
 		}
 		objs = append(objs, r.starters(ctx, n, app, host)...)
-		if bodiesSize(objs) > maxBoxApp {
+		if r.bodiesSize(app.Slug, objs) > maxBoxApp {
 			r.tooLarge[app.Slug] = true
 			for _, t := range objs {
 				r.kept[t.key] = true
@@ -422,7 +422,7 @@ func (r *boxRound) entries(man *copies.Manifest, store *copies.Store, userID str
 	for _, e := range man.Entries {
 		chunk, ok := r.rec.Bodies[e.Body]
 		if !ok {
-			chunk = mailbox.Chunk{Name: mailbox.NewName(), Key: base64.StdEncoding.EncodeToString(mailbox.NewKey())}
+			chunk = mailbox.Chunk{Name: mailbox.NewName(), Key: base64.StdEncoding.EncodeToString(mailbox.NewKey()), Size: e.Size}
 			r.rec.Bodies[e.Body] = chunk
 		}
 		if _, ok := r.sources[e.Body]; !ok {
@@ -433,17 +433,25 @@ func (r *boxRound) entries(man *copies.Manifest, store *copies.Store, userID str
 	return out
 }
 
-// bodiesSize is the bytes of the distinct bodies the targets name.
-func bodiesSize(targets []*boxTarget) int64 {
-	seen := map[string]bool{}
-	var size int64
+// bodiesSize is the bytes of the distinct bodies the app's targets name, and its slots
+// kept as last sent, paced ones among them.
+func (r *boxRound) bodiesSize(app string, targets []*boxTarget) int64 {
+	sizes := map[string]int64{}
 	for _, t := range targets {
 		for _, e := range t.man.Entries {
-			if !seen[e.Body] {
-				seen[e.Body] = true
-				size += e.Size
+			sizes[e.Body] = e.Size
+		}
+	}
+	for key := range r.kept {
+		if slot := r.rec.Slots[key]; slot.App == app {
+			for _, h := range slot.Bodies {
+				sizes[h] = r.rec.Bodies[h].Size
 			}
 		}
+	}
+	var size int64
+	for _, s := range sizes {
+		size += s
 	}
 	return size
 }

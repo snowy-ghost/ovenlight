@@ -440,6 +440,25 @@ func TestMailboxRevocationAfterARound(t *testing.T) {
 	}
 }
 
+// An app's size counts its slots kept as last sent, so pacing can't take it past
+// maxBoxApp.
+func TestMailboxAppSize(t *testing.T) {
+	r := &boxRound{
+		rec: mailbox.Record{
+			Bodies: map[string]mailbox.Chunk{"a": {Size: 40 << 20}, "b": {Size: 30 << 20}},
+			Slots:  map[string]mailbox.Slot{"m/x": {App: "coach", Bodies: []string{"a"}}, "m/y": {App: "other", Bodies: []string{"b"}}},
+		},
+		kept: map[string]bool{"m/x": true, "m/y": true},
+	}
+	built := &boxTarget{man: mailbox.Manifest{Entries: []mailbox.Entry{{Entry: copies.Entry{Body: "a", Size: 40 << 20}}, {Entry: copies.Entry{Body: "c", Size: 30 << 20}}}}}
+	if got := r.bodiesSize("coach", []*boxTarget{built}); got != 70<<20 {
+		t.Errorf("coach's bodies: %d MiB", got>>20)
+	}
+	if got := r.bodiesSize("coach", nil); got != 40<<20 {
+		t.Errorf("coach's paced bodies: %d MiB", got>>20)
+	}
+}
+
 // A body that doesn't go up holds back only the copies that name it.
 func TestMailboxBodyCutOff(t *testing.T) {
 	d, relay, clock, _ := mailboxDaemon(t)
