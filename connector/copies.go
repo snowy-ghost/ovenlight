@@ -85,16 +85,18 @@ func removedGuestCopyLine(name, app string) string {
 	return fmt.Sprintf("%s's phone deletes its copy of %s when Ovenlight there learns of it, 30 days at most.", name, app)
 }
 
-// recordForCopy is the proxy's ModifyResponse: it notes a GET the caller's copy should
-// keep, and one it leaves out only for its no-store. A no-store start page is still
-// recorded, as one the caller opened: no phone shows a copy without it, so the build ends
-// their copy (see copies.Store.Build) rather than ask the app for every other path.
+// recordForCopy is the proxy's ModifyResponse: it notes that the caller opened the app,
+// whatever the request and its answer, then a GET the caller's copy should keep, and one
+// it leaves out only for its no-store. A no-store start page is still recorded, as one the
+// caller opened: no phone shows a copy without it, so the build ends their copy (see
+// copies.Store.Build) rather than ask the app for every other path.
 func (n *appNode) recordForCopy(resp *http.Response) error {
 	req := resp.Request
 	c, _ := req.Context().Value(callerKey{}).(caller)
 	if !n.App().keepsCopiesFor(c.Role) {
 		return nil
 	}
+	n.copies.Opened(req.Context(), c.userID())
 	switch {
 	case copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header):
 		n.copies.Record(req.Context(), c.userID(), req.URL.RequestURI(), req.Header.Get("Accept"))

@@ -159,6 +159,24 @@ func TestCopyOfWhatTheOwnerOpened(t *testing.T) {
 	}
 }
 
+// Every request of the person's counts as opening the app, kept in their copy or not:
+// someone whose page stays loaded, asking only for data marked no-store, keeps their copy
+// past 30 days.
+func TestEveryRequestCountsAsOpeningTheApp(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, _ := serveCopyApp(t, d)
+	var day atomic.Int64
+	n.copies.Now = func() time.Time { return wireT0.Add(time.Duration(day.Load()) * 24 * time.Hour) }
+	getAs(n, ownerID, "/")
+	getAs(n, ownerID, "/app.js")
+	for ; day.Load() <= 31; day.Add(1) {
+		getAs(n, ownerID, "/api/me")
+		if man := manifestOf(t, getAs(n, ownerID, copyPath)); entryAt(man, "/app.js") == nil {
+			t.Fatalf("day %d: %+v", day.Load(), man)
+		}
+	}
+}
+
 // A start page the app marks no-store leaves no copy a phone would show. Once that has
 // lasted 10 minutes, as for any start page the app refuses, the owner is told there's no
 // copy, and the app is asked for nothing more.
