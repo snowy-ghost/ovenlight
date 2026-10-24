@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
@@ -354,9 +355,9 @@ func TestMailboxRevocations(t *testing.T) {
 	}
 }
 
-// A round builds no copy it couldn't send: none of a person sent one within the pace,
-// and after a write only the app written through.
-func TestMailboxBuildsOnlyWhatCanGo(t *testing.T) {
+// A round builds no copy it couldn't send, none of a person sent one within the pace,
+// and sends none made before a write without another round to follow.
+func TestMailboxPaceAndLateWrites(t *testing.T) {
 	d, relay, clock, a := mailboxDaemon(t)
 	n := d.nodes["coach"]
 	phone := newDevice(t, "a1")
@@ -381,14 +382,28 @@ func TestMailboxBuildsOnlyWhatCanGo(t *testing.T) {
 	}
 
 	clock.add(mailboxPace)
-	d.pilot.pokeMailboxSoon("another-app")
-	d.mailboxRound()
-	if replays() != built || relay.object(slotOf(t, phone)) == nil {
-		t.Fatalf("after a write to another app: %d replays", replays()-built)
-	}
 	d.mailboxRound()
 	if replays() == built || bodyOf(t, relay, openSlot(t, relay, phone).Entries[0]) != "<h1>Hello, Alexandra</h1>" {
-		t.Fatal("the next round of every app didn't send the change")
+		t.Fatal("the round after the pace didn't send the change")
+	}
+
+	// A write lands after a round built the copy, and the round it pokes gets that copy
+	// back from Build: another round follows once Build makes a new one.
+	clock.add(mailboxPace + time.Minute)
+	d.mailboxRound()
+	clock.add(20 * time.Second)
+	d.pilot.pokeMailboxSoon("coach")
+	wrote := clock.now()
+	d.cfg.OwnerLabel = "Al"
+	clock.add(20 * time.Second)
+	d.mailboxRound()
+	if due := d.pilot.box.nextRound(); due.After(wrote.Add(copies.Fresh)) {
+		t.Fatalf("the next round is due %v, %v after the write", due, due.Sub(wrote))
+	}
+	clock.add(copies.Fresh)
+	d.mailboxRound()
+	if got := bodyOf(t, relay, openSlot(t, relay, phone).Entries[0]); got != "<h1>Hello, Al</h1>" {
+		t.Fatalf("after the write: %q", got)
 	}
 }
 
