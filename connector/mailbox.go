@@ -51,9 +51,9 @@ const (
 	roundTimeout = 10 * time.Minute
 )
 
-// planTimeout is how long a round builds copies, half of roundTimeout: what a hung app
-// leaves unbuilt stays as it was sent, and the index and uploads, revocations first, have
-// the rest.
+// planTimeout is how long a round builds copies, half of roundTimeout, shared out among
+// the apps: what a hung app leaves unbuilt stays as it was sent, and the index and
+// uploads, revocations first, have the rest.
 var planTimeout = roundTimeout / 2
 
 // mailboxState is the loop's.
@@ -238,9 +238,7 @@ func (d *daemon) mailboxRound() {
 		return
 	}
 	r := &boxRound{d: d, now: now, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
-	planning, stop := context.WithTimeout(ctx, planTimeout)
-	decided := r.plan(planning)
-	stop()
+	decided := r.plan(ctx)
 	if ctx.Err() != nil {
 		return
 	}
@@ -292,16 +290,20 @@ func settlePending(r *mailbox.Record, now time.Time) {
 // plan builds the copies the mailbox should hold, and reports the apps it decided for. A
 // person sent a copy within the pace on every device isn't built, since none could be
 // sent another.
-func (r *boxRound) plan(ctx context.Context) (decided map[string]bool) {
+func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 	d, p := r.d, r.d.pilot
 	decided = map[string]bool{}
-	for _, n := range d.snapshot() {
+	nodes := d.snapshot()
+	for _, n := range nodes {
 		app, host := n.App(), n.DNSName()
 		if host == "" {
 			r.retry(app.Slug)
 			continue
 		}
 		decided[app.Slug] = true
+		// Each app builds within its share of planTimeout, so a hung one holds back no other.
+		ctx, stop := context.WithTimeout(round, planTimeout/time.Duration(len(nodes)))
+		defer stop()
 		owner := n.ownerLogin()
 		people := map[string][]keyed{}
 		for _, reg := range sealable(p.reg.For(app.Slug, func(reg push.Registration) bool { return d.stillReaches(reg, app, owner) })) {

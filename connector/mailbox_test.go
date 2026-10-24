@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -486,6 +487,46 @@ func TestMailboxOnePersonFails(t *testing.T) {
 	}
 	if openSlot(t, relay, tablet).Kind != mailbox.KindCopy {
 		t.Error("Sam's last copy went")
+	}
+}
+
+// A hung app uses only its share of the round's building time: an app after it still
+// builds and sends.
+func TestMailboxHungAppHoldsNoOther(t *testing.T) {
+	d, relay, clock, a := mailboxDaemon(t)
+	addApp(d, App{Name: "Zeta", Slug: "zeta", Shareable: true})
+	z := d.nodes["zeta"]
+	other := &copyApp{}
+	srv := httptest.NewServer(other)
+	t.Cleanup(srv.Close)
+	app := z.App()
+	app.Port = srv.Listener.Addr().(*net.TCPAddr).Port
+	z.setApp(app)
+	d.cfg.Apps[1] = app
+	z.setOwner(d.cfg.Owner)
+	z.copies.Now = clock.now
+	t.Cleanup(z.copies.Flush)
+	coach, zeta := newDevice(t, "a1"), newDevice(t, "b2")
+	register(d.nodes["coach"], ownerID, coach.body(true))
+	getAs(d.nodes["coach"], ownerID, "/")
+	whoIsAs(z, ownerID)
+	z.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "https://zeta.tail1.ts.net"+pushPath, strings.NewReader(zeta.body(true))))
+	z.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://zeta.tail1.ts.net/", nil))
+	d.mailboxRound()
+
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	a.mu.Lock()
+	a.hang = hang
+	a.mu.Unlock()
+	was := planTimeout
+	planTimeout = 400 * time.Millisecond
+	t.Cleanup(func() { planTimeout = was })
+	d.cfg.OwnerLabel = "Alexandra"
+	clock.add(mailboxPace)
+	d.mailboxRound()
+	if got := bodyOf(t, relay, openSlot(t, relay, zeta).Entries[0]); got != "<h1>Hello, Alexandra</h1>" {
+		t.Fatalf("the app after the hung one: %q", got)
 	}
 }
 
