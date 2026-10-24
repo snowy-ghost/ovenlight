@@ -769,6 +769,37 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 		}})
 	}
+	for _, invite := range []bool{false, true} {
+		// With an invite open, the starter's builds come between the owner's and its upload.
+		cases = append(cases, scenario{fmt.Sprintf("8 busy app, an invite open %v", invite), func(t *testing.T, s *scene) {
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			if invite {
+				s.invite("coach", "Lee")
+			}
+			s.round(0)
+			a := s.apps["coach"]
+			a.mu.Lock()
+			a.afterCopy = func(path string) {
+				if path == "/" {
+					s.write("coach")
+				}
+			}
+			a.mu.Unlock()
+			last := s.start(owner)
+			s.write("coach")
+			for range 3 {
+				s.round(mailboxPace)
+				if got := s.start(owner); got == last {
+					t.Fatalf("the busy app's copy didn't go: %q", got)
+				} else {
+					last = got
+				}
+			}
+			a.mu.Lock()
+			a.afterCopy = nil
+			a.mu.Unlock()
+		}})
+	}
 	cases = append(cases, []scenario{
 		{"4 manifests that don't land", func(t *testing.T, s *scene) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -874,30 +905,45 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			s.refuseFor(nil)
 		}},
-		{"8 busy app", func(t *testing.T, s *scene) {
+		{"7 a round cut off wakes what landed", func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
 			s.round(0)
-			a := s.apps["coach"]
-			a.mu.Lock()
-			a.afterCopy = func(path string) {
-				if path == "/" {
-					s.write("coach")
+			was := roundTimeout
+			roundTimeout = time.Second
+			t.Cleanup(func() { roundTimeout = was })
+			// The round's second manifest outlasts it.
+			manifests, stalled := 0, ""
+			s.relay.mu.Lock()
+			s.relay.putHook = func(name string) {
+				if strings.HasPrefix(name, push.BoxManifest+"/") {
+					s.relay.mu.Lock()
+					if manifests++; manifests == 2 {
+						stalled = name
+					}
+					stall := stalled == name
+					s.relay.mu.Unlock()
+					if stall {
+						time.Sleep(2 * time.Second)
+					}
 				}
 			}
-			a.mu.Unlock()
-			last := s.start(owner)
+			s.relay.mu.Unlock()
+			wakes := len(s.relay.calls("/v1/wake"))
 			s.write("coach")
-			for range 3 {
-				s.round(mailboxPace)
-				if got := s.start(owner); got == last {
-					t.Fatalf("the busy app's copy didn't go: %q", got)
-				} else {
-					last = got
-				}
+			s.round(mailboxPace)
+			s.relay.mu.Lock()
+			s.relay.putHook = nil
+			landed := owner
+			if stalled == slotOf(t, owner.device) {
+				landed = tablet
 			}
-			a.mu.Lock()
-			a.afterCopy = nil
-			a.mu.Unlock()
+			s.relay.mu.Unlock()
+			if w := s.relay.calls("/v1/wake"); len(w) != wakes+1 || !strings.Contains(fmt.Sprint(w[len(w)-1].Body), landed.token) {
+				t.Errorf("wakes after the round was cut off: %v", w[wakes:])
+			}
 		}},
 		{"9 writes and earlier copies", func(t *testing.T, s *scene) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -986,6 +1032,9 @@ func TestMailboxScenarios(t *testing.T) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			sam := s.guest("coach", "Sam", samDev)
 			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.guest("coach", "Kim", kimDev)
+			s.phone("coach", kimDev, "Kim", "c3", true)
+			s.invite("coach", "Ann")
 			zeta := s.phone("zeta", ownerID, "Alex", "f6", true)
 			lee := s.invite("zeta", "Lee")
 			s.round(0)
@@ -999,7 +1048,12 @@ func TestMailboxScenarios(t *testing.T) {
 			tablet.want = mailbox.KindRemoved
 			for range 3 {
 				s.write("zeta")
+				// The hung app's first build holds back the uploads, its others don't.
+				start := time.Now()
 				s.round(mailboxPace)
+				if took := time.Since(start); took >= 2*buildWait {
+					t.Errorf("the round took %v with coach hung", took)
+				}
 				if !s.current(zeta) || !s.starterCurrent(lee) || s.manifest(tablet).Kind != mailbox.KindRemoved || s.start(owner) != last {
 					t.Fatalf("with coach hung: zeta's copy %v, its starter %v, Sam's slot %s", s.current(zeta), s.starterCurrent(lee), s.manifest(tablet).Kind)
 				}
@@ -1049,12 +1103,24 @@ func TestMailboxScenarios(t *testing.T) {
 			a.mu.Lock()
 			a.hang, a.hangFor = hang, "Sam"
 			a.mu.Unlock()
+			// Those after Sam the first time wait for a retry, and then go before him.
+			retries := 0
 			for range 3 {
 				s.write("coach")
 				s.round(mailboxPace)
+				if !s.current(owner) || !s.current(kim) || !s.starterCurrent(lee) {
+					if due := s.d.pilot.box.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
+						t.Fatalf("those after Sam wait %v", due.Sub(s.clock.now()))
+					}
+					retries++
+					s.round(mailboxRetry)
+				}
 				if !s.current(owner) || !s.current(kim) || !s.starterCurrent(lee) || s.start(tablet) != tablet.kept {
 					t.Fatalf("with Sam's builds hung: owner %v, Kim %v, starter %v", s.current(owner), s.current(kim), s.starterCurrent(lee))
 				}
+			}
+			if retries > 1 {
+				t.Errorf("retries for those after Sam: %d", retries)
 			}
 			a.mu.Lock()
 			a.hang, a.hangFor = nil, ""

@@ -48,16 +48,18 @@ const (
 	mailboxRetry = 5 * time.Minute
 	// maxBoxApp is the most of one app's bodies the mailbox holds: an app past it is
 	// left out, and status says so.
-	maxBoxApp    = 64 << 20
-	roundTimeout = 10 * time.Minute
+	maxBoxApp = 64 << 20
+	// wakeTimeout is how long the wake has, after the round, however much it had left.
+	wakeTimeout = 30 * time.Second
 )
 
-// A round builds copies for planTimeout, half of roundTimeout, and the index and uploads
-// have the rest. A round waits buildWait at most for one build, though copies.Store gives
-// up on a build after half that.
+// A round has roundTimeout. It builds copies for planTimeout, half of it, and the index
+// and uploads have the rest. It waits buildWait at most for one build, though
+// copies.Store gives up on a build after half that.
 var (
-	planTimeout = roundTimeout / 2
-	buildWait   = time.Minute
+	roundTimeout = 10 * time.Minute
+	planTimeout  = roundTimeout / 2
+	buildWait    = time.Minute
 )
 
 // mailboxState is the loop's.
@@ -229,15 +231,17 @@ func (d *daemon) mailboxRound() {
 	if held || jws == "" || !loaded {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), roundTimeout)
-	defer cancel()
+	live, stop := context.WithCancel(context.Background())
+	defer stop()
 	go func() {
 		select {
 		case <-d.stopping():
-			cancel()
-		case <-ctx.Done():
+			stop()
+		case <-live.Done():
 		}
 	}()
+	ctx, cancel := context.WithTimeout(live, roundTimeout)
+	defer cancel()
 	if err := box.ledger.Edit(func(r *mailbox.Record) { settlePending(r, now) }); err != nil {
 		log.Printf("Pilot Light: the mailbox's ledger: %v", err)
 		return
@@ -270,7 +274,11 @@ func (d *daemon) mailboxRound() {
 	}
 	sent := r.send(ctx, jws, conn, set(missing))
 	r.settle(sent)
-	r.wake(ctx, jws, conn, sent)
+	// Its own time, so a round cut off still wakes the phones whose copies landed: the
+	// next round finds them unchanged.
+	waking, done := context.WithTimeout(live, wakeTimeout)
+	defer done()
+	r.wake(waking, jws, conn, sent)
 }
 
 // settlePending turns the revocations handed over into slots, for the devices that had
@@ -308,11 +316,12 @@ type job struct {
 }
 
 // plan builds the copies the mailbox should hold, and reports the apps it decided for.
-// Each app builds on its own, so a hung one holds back no other. Within an app, the
-// people and starters a round tried longest ago go first, each build waits buildWait at
-// most, and building stops at planTimeout: whoever that leaves out stays as last sent and
-// goes first next round. A person sent a copy within the pace on every device isn't
-// built, since none could be sent another.
+// Each app builds on its own. Within an app, the people and starters a round tried
+// longest ago go first, each build waits buildWait at most, an app that answers a build
+// nothing builds no more, and building stops at planTimeout. Whoever that leaves out
+// stays as last sent and goes first next round, so a hung app holds back neither the
+// others nor, for long, their uploads. A person sent a copy within the pace on every
+// device isn't built, since none could be sent another.
 func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 	d, box := r.d, r.d.pilot.box
 	decided = map[string]bool{}
@@ -365,10 +374,24 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 	var wg sync.WaitGroup
 	for _, jobs := range apps {
 		wg.Go(func() {
+			var owned *copies.Manifest // the owner's copy this round, which starters match against
 			for _, j := range jobs {
-				if building.Err() == nil {
-					r.build(building, j)
-					j.tried = building.Err() == nil // one the deadline cut short goes first next round
+				if building.Err() != nil {
+					return
+				}
+				j.owner = owned
+				r.build(building, j)
+				j.tried = building.Err() == nil // one the deadline cut short goes first next round
+				switch {
+				case j.inv != nil && j.owner != nil:
+					owned = j.owner
+				case j.inv == nil && j.regs[0].Owner && j.man != nil:
+					owned = j.man
+				}
+				// An app that answered no request holds back no upload by making everyone after
+				// wait too: they go first next round.
+				if j.tried && (errors.Is(j.err, copies.ErrNoAnswer) || errors.Is(j.err, context.DeadlineExceeded)) {
+					return
 				}
 			}
 		})
@@ -376,9 +399,10 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 	wg.Wait()
 	tried := map[string]time.Time{}
 	for _, app := range slices.Sorted(maps.Keys(apps)) {
-		for _, j := range apps[app] {
+		for i, j := range apps[app] {
+			// In the order tried, so one slow to build sinks behind the rest.
 			if tried[j.key] = box.tried[j.key]; j.tried {
-				tried[j.key] = r.now
+				tried[j.key] = r.now.Add(time.Duration(i))
 			}
 		}
 		r.decide(app, apps[app])
@@ -404,34 +428,40 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 }
 
 // build makes the job's copy, each build within buildWait. A starter is built as the
-// person invited, after the owner's copy it's matched against.
+// person invited, after the owner's copy it's matched against, which it builds only when
+// the round has none: a second build of the owner's would leave the owner's job naming
+// bodies the store no longer keeps.
 func (r *boxRound) build(ctx context.Context, j *job) {
-	n, userID := j.n, j.userID
-	if j.inv != nil {
-		userID = n.ownerLogin()
-	}
-	c, ok := r.d.memberCaller(n, userID)
-	if !ok {
-		j.err = errors.New("no such member")
-		return
-	}
-	once := func(userID string, c caller) (*copies.Manifest, error) {
+	n, owner := j.n, j.n.ownerLogin()
+	once := func(userID string) (*copies.Manifest, error) {
+		c, ok := r.d.memberCaller(n, userID)
+		if !ok {
+			return nil, errors.New("no such member")
+		}
 		ctx, cancel := context.WithTimeout(ctx, buildWait)
 		defer cancel()
 		return n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
 	}
-	if j.man, j.err = once(userID, c); j.inv == nil || j.err != nil {
+	if j.inv == nil {
+		j.man, j.err = once(j.userID)
 		return
 	}
-	j.owner = j.man
+	if j.owner == nil {
+		if j.owner, j.err = once(owner); j.err != nil {
+			return
+		}
+	}
 	var paths []copies.Request
-	for _, req := range n.copies.Requests(userID) {
+	for _, req := range n.copies.Requests(owner) {
 		if !strings.Contains(req.Path, "?") {
 			paths = append(paths, copies.Request{Path: req.Path, Accept: req.Accept, Seen: req.Seen, Answered: req.Answered, Opened: req.Opened})
 		}
 	}
 	n.copies.SetRequests(j.userID, paths)
-	j.man, j.err = once(j.userID, caller{Role: RoleGuest, Guest: &Guest{Person: j.inv.Person, Name: j.inv.To, App: n.App().Slug}})
+	c := caller{Role: RoleGuest, Guest: &Guest{Person: j.inv.Person, Name: j.inv.To, App: n.App().Slug}}
+	ctx, cancel := context.WithTimeout(ctx, buildWait)
+	defer cancel()
+	j.man, j.err = n.copies.Build(ctx, j.userID, j.host, n.whoami(c), n.replayAs(c))
 }
 
 // decide turns an app's builds into what the mailbox should hold. A person the app
