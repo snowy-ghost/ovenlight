@@ -38,6 +38,17 @@ struct CopyManifest: Decodable, Equatable {
     /// doesn't keep, a body that isn't a hash or is too large, a path seen before) is left
     /// out, and costs only itself.
     static func decode(_ data: Data) -> CopyManifest? {
+        guard var manifest = try? decoder().decode(CopyManifest.self, from: data), manifest.version == version else { return nil }
+        var paths = Set<String>()
+        manifest.entries = manifest.entries.filter { entry in
+            entry.path.hasPrefix("/") && !entry.path.hasPrefix("//") && (200..<400).contains(entry.status)
+                && isHash(entry.body) && (0...maxBody).contains(entry.size) && paths.insert(entry.path).inserted
+        }
+        return manifest.entries.reduce(0) { $0 + $1.size } <= maxTotal ? manifest : nil
+    }
+
+    /// Reads dates as RFC 3339 (see `parseDate`).
+    static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let text = try decoder.singleValueContainer().decode(String.self)
@@ -46,13 +57,7 @@ struct CopyManifest: Decodable, Equatable {
             }
             return date
         }
-        guard var manifest = try? decoder.decode(CopyManifest.self, from: data), manifest.version == version else { return nil }
-        var paths = Set<String>()
-        manifest.entries = manifest.entries.filter { entry in
-            entry.path.hasPrefix("/") && !entry.path.hasPrefix("//") && (200..<400).contains(entry.status)
-                && isHash(entry.body) && (0...maxBody).contains(entry.size) && paths.insert(entry.path).inserted
-        }
-        return manifest.entries.reduce(0) { $0 + $1.size } <= maxTotal ? manifest : nil
+        return decoder
     }
 
     /// RFC 3339, with or without fractional seconds.
@@ -136,16 +141,34 @@ struct CopyStore: Sendable {
         return Copy(manifest: manifest, whoami: whoami, fetched: fetched, directory: directory(for: storeID))
     }
 
+    /// What `stamp` reads of `copy.json`, which `commit` checked whole: on the main thread,
+    /// as tiles draw, so none of its entries.
+    private struct StampFile: Decodable {
+        struct Manifest: Decodable {
+            let version: Int
+            let made: Date
+        }
+        let fetched: Date
+        let manifest: Manifest
+    }
+
     /// When the store's copy was made and fetched, if it has one young enough to show,
-    /// reading the whole copy only the first time. A copy that can't be read yet (its files
-    /// open only once the iPhone is unlocked) is read again next time.
+    /// read from the file only the first time. A copy that can't be read yet (its files
+    /// open only once the iPhone is unlocked) is read again next time, and one too old is
+    /// deleted.
     func stamp(for storeID: UUID, now: Date = .now) -> Stamp? {
         var known = stamps.withLock { $0[storeID] }
         if known == nil {
             if !FileManager.default.fileExists(atPath: copyFile(storeID).path) {
                 known = Known.none
-            } else if let copy = copy(for: storeID, now: now) {
-                known = .copy(Stamp(made: copy.manifest.made, fetched: copy.fetched))
+            } else if let data = try? Data(contentsOf: copyFile(storeID)),
+                      let file = try? CopyManifest.decoder().decode(StampFile.self, from: data),
+                      file.manifest.version == CopyManifest.version {
+                guard now.timeIntervalSince(file.fetched) < Self.maxAge else {
+                    remove(storeID)
+                    return nil
+                }
+                known = .copy(Stamp(made: file.manifest.made, fetched: file.fetched))
             } else {
                 return nil
             }

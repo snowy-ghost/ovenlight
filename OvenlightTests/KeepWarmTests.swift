@@ -131,6 +131,22 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertNil(store.stamp(for: id, now: fetched))
     }
 
+    /// Tiles draw from the stamp on the main thread, so it reads none of a copy's entries,
+    /// and a copy too old to show goes as the stamp finds it.
+    func testStampReadsOnlyTheDates() throws {
+        let store = temporaryStore(self)
+        let id = UUID()
+        let folder = store.directory(for: id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"fetched":"2026-10-11T14:05:00Z","manifest":{"version":1,"made":"2026-10-11T14:02:07.5Z","entries":"unread"}}"#.utf8)
+            .write(to: folder.appendingPathComponent("copy.json"))
+        let fetched = try XCTUnwrap(CopyManifest.parseDate("2026-10-11T14:05:00Z"))
+        XCTAssertEqual(store.stamp(for: id, now: fetched),
+                       CopyStore.Stamp(made: try XCTUnwrap(CopyManifest.parseDate("2026-10-11T14:02:07.5Z")), fetched: fetched))
+        XCTAssertNil(CopyStore(root: store.root).stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "and deleted")
+    }
+
     func testSweepKeepsTheStoresStillInUse() throws {
         let store = temporaryStore(self)
         let kept = try saveCopy(recipeBox, in: store), gone = try saveCopy(recipeBox, in: store)
