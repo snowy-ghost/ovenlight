@@ -850,4 +850,3 @@ func TestOneStorePerFolder(t *testing.T) {
 		t.Error("a deleted store was handed out again")
 	}
 }
-

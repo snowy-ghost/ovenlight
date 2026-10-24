@@ -178,7 +178,9 @@ func TestMailboxRound(t *testing.T) {
 	}
 
 	// A lost ledger starts over above the relay's seq, which follows the clock.
-	d.pilot.box.ledger.Edit(func(r *mailbox.Record) { *r = mailbox.Record{Bodies: map[string]mailbox.Chunk{}, Slots: map[string]mailbox.Slot{}} })
+	d.pilot.box.ledger.Edit(func(r *mailbox.Record) {
+		*r = mailbox.Record{Bodies: map[string]mailbox.Chunk{}, Slots: map[string]mailbox.Slot{}}
+	})
 	clock.add(time.Minute)
 	d.mailboxRound()
 	if after := openSlot(t, relay, phone); bodyOf(t, relay, after.Entries[0]) != "<h1>Hello, Alexandra</h1>" {

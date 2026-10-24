@@ -164,7 +164,7 @@ func TestVectorsForThePhone(t *testing.T) {
 		name, key := Starter(keyHash, host)
 		expires := made.Add(7*24*time.Hour + time.Hour)
 		starter := Manifest{Version: 1, Kind: KindStarter, Host: host, Seq: 1761244380000, Made: made, Expires: &expires,
-			Whoami: json.RawMessage(`{"role":"guest","user":"Sam","userId":"guest:5ac9f2d1e0","app":"chores","appName":"Chores","owner":"Riley"}`),
+			Whoami:  json.RawMessage(`{"role":"guest","user":"Sam","userId":"guest:5ac9f2d1e0","app":"chores","appName":"Chores","owner":"Riley"}`),
 			Entries: []Entry{entry}}
 		plain, _ := json.Marshal(starter)
 		object, _ := SealStarter(key, signer, plain)
