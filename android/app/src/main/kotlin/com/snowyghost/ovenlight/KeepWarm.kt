@@ -252,7 +252,7 @@ class KeepWarmSession(
 
         /** A session for an app Keep Warm can serve, or null, as for one loaded without a node. */
         fun create(app: WebApp, node: MembershipNode?, scope: CoroutineScope): KeepWarmSession? =
-            if (node == null || !KeepWarm.isAvailable(app)) null else KeepWarmSession(app, { node.makeSession(45_000, 120_000) }, scope)
+            if (node == null || !KeepWarm.isAvailable(app)) null else KeepWarmSession(app, node::copySession, scope)
 
         /**
          * Runs [route], which sends a store's address to its computer, once no dropped view of

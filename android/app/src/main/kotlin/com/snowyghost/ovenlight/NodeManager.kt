@@ -215,6 +215,9 @@ interface TailnetClients {
     /** Sends requests through the proxy with a route key (app-<store> or node-<membership>). */
     fun session(routeKey: String, timeoutMillis: Long, totalMillis: Long): Send
 
+    /** A [session] for Keep Warm's copy downloads, whose calls never hold up the others. */
+    fun copySession(routeKey: String): Send
+
     /** The membership is gone: its node- key routes nowhere any more. */
     fun forget(membershipID: String)
 }
@@ -643,6 +646,9 @@ class MembershipNode(
     /** A session through the node with its own timeouts, for claims, admin calls and feedback uploads. */
     fun makeSession(timeoutMillis: Long, totalMillis: Long = timeoutMillis * 2): Send? =
         if (node == null) null else clients.session(routeKey, timeoutMillis, totalMillis)
+
+    /** A session through the node for Keep Warm's copy downloads (see [TailnetClients.copySession]). */
+    fun copySession(): Send? = if (node == null) null else clients.copySession(routeKey)
 }
 
 /**
@@ -877,7 +883,7 @@ class NodeManager(
             if (!KeepWarm.isAvailable(app) || CopyStore.shared.stamp(app.dataStoreID) == null) continue
             val node = node(app) ?: continue
             if (node.state.value != NodeState.Ready || node.answers.value?.get(Discovery.normalizedHost(app.host)) != true) continue
-            KeepWarmSession.refreshIfDue(app, { node.makeSession(45_000, 120_000) }, scope)
+            KeepWarmSession.refreshIfDue(app, node::copySession, scope)
         }
     }
 

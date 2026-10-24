@@ -90,6 +90,8 @@ class FakeClients : TailnetClients {
         respond?.invoke(request) ?: pages[request.url.toString()]
     }
 
+    override fun copySession(routeKey: String): Send = session(routeKey, 45_000, 120_000)
+
     override fun forget(membershipID: String) {
         forgotten += membershipID
     }
