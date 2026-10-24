@@ -239,6 +239,9 @@ class KeepWarmSession(
         /** The fetch under way for each store. */
         val fetches = mutableMapOf<UUID, Job>()
 
+        /** The fetches a look started that still wait out [KeepWarm.settle], which a page's call replaces. */
+        private val lookWaits = mutableSetOf<Job>()
+
         /**
          * How many sessions show or open each store's copy, which no new copy may replace under
          * them. A view the pool drops and the one that replaces it can both count.
@@ -272,29 +275,41 @@ class KeepWarmSession(
             if (count > 1) showing[id] = count - 1 else showing.remove(id)
         }
 
-        /** Brings a new copy of [app] through [makeSession], once [KeepWarm.settle] has passed, unless the one here, or the last try, is recent. */
-        fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now()) {
+        /**
+         * Brings a new copy of [app] through [makeSession], once [KeepWarm.settle] has passed,
+         * unless the one here, or the last try, is recent. A page's call replaces a fetch a look
+         * started ([afterLook]) that still waits: its app opened meanwhile, and the page's own
+         * fetch, after its load, holds what that load asked for.
+         */
+        fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now(), afterLook: Boolean = false) {
             val id = app.dataStoreID
             if (showing[id] != null || going.containsKey(id)) return
             if (asked[id]?.let { recent(it, now) } == true) return
             if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
-            if (fetches[id] != null) return
+            fetches[id]?.let { under ->
+                if (afterLook || under !in lookWaits) return
+                // Still in its wait, so it hasn't counted as a try.
+                under.cancel()
+            }
             val host = Discovery.normalizedHost(app.host)
             val start = app.copyStartTarget
             lateinit var job: Job
             job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     delay(KeepWarm.settle)
+                    lookWaits -= job
                     // A session through the node as it is once the wait is over, and the try counts from here.
                     val send = makeSession() ?: return@launch
                     asked[id] = Instant.now()
                     val outcome = withContext(Dispatchers.IO) { CopyFetcher.refresh(host, start, id, send, CopyStore.shared) }
                     OvenlightLog.i("$host: copy ${outcome.name.lowercase().replace("updated", "fetched")}")
                 } finally {
+                    lookWaits -= job
                     if (fetches[id] === job) fetches.remove(id)
                 }
             }
             fetches[id] = job
+            if (afterLook) lookWaits += job
             job.start()
         }
 

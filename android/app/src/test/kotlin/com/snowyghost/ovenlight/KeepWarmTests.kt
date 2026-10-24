@@ -19,6 +19,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -667,25 +668,11 @@ class KeepWarmTests {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testTheLaunchFetchWaitsAndSkipsTheAppOnScreen() = runTest {
-        val folder = Files.createTempDirectory("nodes").toFile().also(roots::add)
         val clients = FakeClients()
-        val nodes = NodeManager(
-            clients, MemoryStore(), MembershipStore(File(folder, "Ovenlight").apply { mkdirs() }), File(folder, "tailscale"),
-            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
-        )
         val open = sessionApp
         val other = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), discovered = true)
-        for (app in listOf(open, other)) {
-            saveCopy(recipeBox, shared, app.dataStoreID, fetched = Instant.now() - 1.hours.toJavaDuration())
-            clients.pages["https://${app.host}/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"${app.name}","version":1}""".toByteArray())
-        }
-        nodes.appsForCopies = { listOf(open, other) }
+        val nodes = ownerServing(listOf(open, other), clients)
         nodes.openApp = { open }
-        val peers = listOf(open, other).mapIndexed { i, app -> """"k$i":{"HostName":"${app.host.substringBefore('.')}","DNSName":"${app.host}.","OS":"linux","Online":true,"UserID":1}""" }
-        clients.status[Membership.ownerID] = status(
-            "Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""",
-            peers = peers.joinToString(","),
-        )
         nodes.enableOwner()
         advanceTimeBy(2_500)
         assertEquals("both computers answered", mapOf(open.host to true, other.host to true), nodes.owner.answers.value)
@@ -695,5 +682,51 @@ class KeepWarmTests {
         assertEquals("only the app off screen", 1, clients.copySessions)
         KeepWarmSession.refreshIfDue(open, { null }, this)
         assertNotNull("the app on screen still fetches after its load", KeepWarmSession.fetches[open.dataStoreID])
+    }
+
+    /**
+     * An app opened while the look's fetch waits: its page's own fetch, after its load, takes
+     * the look's place, so the look's doesn't run while the page loads, and the page's isn't
+     * dropped for it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAPagesFetchReplacesOneStillWaiting() = runTest {
+        val clients = FakeClients()
+        val app = sessionApp
+        val nodes = ownerServing(listOf(app), clients)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals("its computer answered", mapOf(app.host to true), nodes.owner.answers.value)
+        nodes.pollingPaused = true
+        val half = KeepWarm.settle.inWholeMilliseconds / 2
+        advanceTimeBy(half)
+        var pageSessions = 0
+        KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
+        advanceTimeBy(half + 1)
+        assertEquals("the look's fetch gave way", 0, clients.copySessions)
+        advanceTimeBy(half)
+        assertEquals("the page's own came once its page had settled", 1, pageSessions)
+    }
+
+    /** The owner's nodes, whose computers serve [apps], each with a copy an hour old, so due for a new one. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.ownerServing(apps: List<WebApp>, clients: FakeClients): NodeManager {
+        val folder = Files.createTempDirectory("nodes").toFile().also(roots::add)
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(folder, "Ovenlight").apply { mkdirs() }), File(folder, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        for (app in apps) {
+            saveCopy(recipeBox, shared, app.dataStoreID, fetched = Instant.now() - 1.hours.toJavaDuration())
+            clients.pages["https://${app.host}/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"${app.name}","version":1}""".toByteArray())
+        }
+        nodes.appsForCopies = { apps }
+        val peers = apps.mapIndexed { i, app -> """"k$i":{"HostName":"${app.host.substringBefore('.')}","DNSName":"${app.host}.","OS":"linux","Online":true,"UserID":1}""" }
+        clients.status[Membership.ownerID] = status(
+            "Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""",
+            peers = peers.joinToString(","),
+        )
+        return nodes
     }
 }
