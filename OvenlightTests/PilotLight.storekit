@@ -86,7 +86,7 @@
           },
           "localizations" : [
             {
-              "description" : "Notifications from your apps, and an alert when your computer can't be reached.",
+              "description" : "Notifications and apps that open while computers sleep.",
               "displayName" : "Pilot Light",
               "locale" : "en_US"
             }
@@ -113,7 +113,7 @@
           },
           "localizations" : [
             {
-              "description" : "Notifications from your apps, and an alert when your computer can't be reached.",
+              "description" : "Notifications and apps that open while computers sleep.",
               "displayName" : "Pilot Light",
               "locale" : "en_US"
             }
