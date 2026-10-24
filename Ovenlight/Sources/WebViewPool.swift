@@ -646,7 +646,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func openCopy(lookingForLive: Bool, landing: URL?) async -> Bool {
         defer { copyOpening = nil }
         // An app with no copy goes on to Can't Reach at once, with no rules to compile.
-        guard let keepWarm, keepWarm.hasCopy else { return false }
+        guard let keepWarm, await keepWarm.hasCopy else { return false }
         // Without its rules no copy shows: the page could reach past it.
         guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value,
               let dropped = await CopyContentRules.dropped.value, !stopped,
@@ -784,9 +784,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// probes, from a second in, as Ovenlight checks that the node outlived the time away
     /// (see `NodeManager.didBecomeActive`). A page the person is typing in stays.
     private func checkStillLive() {
-        guard let node, keepWarm?.hasCopy == true, gate == .ready, copyMade == nil else { return }
+        guard let node, keepWarm != nil, gate == .ready, copyMade == nil else { return }
         liveCheck?.cancel()
         liveCheck = Task { [weak self] in
+            guard await self?.keepWarm?.hasCopy == true else { return }
             let start = ContinuousClock.now
             var probingSince: ContinuousClock.Instant?
             checking: while true {
@@ -1078,8 +1079,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if hasLoadedOnce {
             if tapped, ns.domain == NSURLErrorDomain,
                Self.unreachable.contains(ns.code) || usesNode && Self.retryableThroughNode.contains(ns.code) {
-                if copyMade == nil, keepWarm?.hasCopy == true {
-                    // The copy instead, opened where the link was going when it holds that page.
+                if copyMade == nil, keepWarm != nil {
+                    // The copy instead, when there is one, opened where the link was going when
+                    // it holds that page.
                     let target = ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL
                     Task { [weak self] in
                         guard let self else { return }

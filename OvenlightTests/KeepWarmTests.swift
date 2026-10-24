@@ -1166,6 +1166,37 @@ final class KeepWarmSessionTests: XCTestCase {
         await KeepWarmSession.stopFetching(other.dataStoreID)
     }
 
+    /// An app opened just after a look found its computer: the look's fetch, still waiting to
+    /// ask, gives way to the page's own, which waits for this page and holds what it asks for.
+    func testAPagesFetchReplacesOneStillWaiting() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-3600))
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        KeepWarmSession.refreshAfterLook(app: app, node: node)
+        let look = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID])
+        try XCTUnwrap(KeepWarmSession(app: app, node: node)).refreshIfDue()
+        let page = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID])
+        XCTAssertNotEqual(page, look, "the page's fetch was dropped")
+        await look.value
+        XCTAssertEqual(KeepWarmSession.fetches[app.dataStoreID], page, "the look's fetch, ending, took the page's with it")
+        await KeepWarmSession.stopFetching(app.dataStoreID)
+    }
+
+    /// An app opened as Ovenlight starts, before it has read the copies it saved earlier (see
+    /// `CopyStore.warm`), as from a link while the phone is offline: opening asks for its copy
+    /// and gets it, rather than You're Offline.
+    func testOpeningFindsACopyNotReadYet() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        // Saved by an earlier launch.
+        try saveCopy(recipeBox, in: CopyStore(root: CopyStore.shared.root), id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        XCTAssertNil(CopyStore.shared.stamp(for: app.dataStoreID), "read already")
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: MembershipNode(id: "keep-warm-session-test") { nil }))
+        let found = await session.hasCopy
+        XCTAssertTrue(found, "taken for no copy")
+    }
+
     /// A view the pool drops while its copy opens, and the one that replaces it: the first
     /// open comes to nothing, and the copy the second shows keeps its address and its guard.
     func testAnOpenClosedMidwayLeavesTheNextCopyAlone() async throws {
