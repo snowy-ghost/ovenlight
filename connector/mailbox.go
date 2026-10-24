@@ -43,7 +43,8 @@ const (
 	// mailboxRefresh is how old a copy sent unchanged may get before it's sent again,
 	// so a phone doesn't count a current copy as old.
 	mailboxRefresh = 12 * time.Hour
-	// mailboxRetry is the wait after the relay couldn't be reached.
+	// mailboxRetry is the wait before trying again what a round couldn't do: reach the
+	// relay, or, within the hour after a write, build or upload an app's copies.
 	mailboxRetry = 5 * time.Minute
 	// maxBoxApp is the most of one app's bodies the mailbox holds: an app past it is
 	// left out, and status says so.
@@ -51,16 +52,20 @@ const (
 	roundTimeout = 10 * time.Minute
 )
 
-// planTimeout is how long a round builds copies, half of roundTimeout, shared out among
-// the apps: what a hung app leaves unbuilt stays as it was sent, and the index and
-// uploads, revocations first, have the rest.
-var planTimeout = roundTimeout / 2
+// A round builds copies for planTimeout, half of roundTimeout, and the index and uploads
+// have the rest. A round waits buildWait at most for one build, though copies.Store gives
+// up on a build after half that.
+var (
+	planTimeout = roundTimeout / 2
+	buildWait   = time.Minute
+)
 
 // mailboxState is the loop's.
 type mailboxState struct {
 	ledger *mailbox.Ledger
 	poke   chan struct{}
-	soon   atomic.Bool // a round is due mailboxAfterWrite after a write
+	soon   atomic.Bool          // a round is due mailboxAfterWrite after a write
+	tried  map[string]time.Time // the loop's own: when a round last built each job, by its key
 
 	mu       sync.Mutex
 	due      time.Time // the next round, at the latest, on the wall clock
@@ -76,7 +81,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}}, nil
+	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{}}, nil
 }
 
 // pokeMailbox asks for a round now: something a copy depends on changed.
@@ -202,8 +207,8 @@ type boxRound struct {
 	sources map[string]bodySource // by SHA-256
 	targets []*boxTarget
 	// kept are the slots this round leaves as they were sent: of apps whose node isn't
-	// up, of builds that failed or are paced, of apps past maxBoxApp, and of devices
-	// sweepPush is yet to revoke.
+	// up, of builds that failed, were paced or didn't get their turn, of apps past
+	// maxBoxApp, and of devices sweepPush is yet to revoke.
 	kept     map[string]bool
 	tooLarge map[string]bool
 }
@@ -254,7 +259,7 @@ func (d *daemon) mailboxRound() {
 		}
 	}
 	for _, reg := range sealable(slices.DeleteFunc(p.reg.All(), d.reachesApp(cfg))) {
-		r.kept[push.BoxManifest+"/"+mailbox.SlotName(reg.key)] = true
+		r.kept[slotKey(reg)] = true
 	}
 	conn := p.connectorID()
 	missing, err := p.relay.Index(ctx, jws, conn, r.names())
@@ -287,27 +292,41 @@ func settlePending(r *mailbox.Record, now time.Time) {
 	r.Pending = nil
 }
 
-// plan builds the copies the mailbox should hold, and reports the apps it decided for. A
-// person sent a copy within the pace on every device isn't built, since none could be
-// sent another.
+// job is one build a round may make: a person's copy of an app, for their devices, or an
+// open invite's starter. One the round didn't get to has neither man nor err.
+type job struct {
+	n      *appNode
+	host   string
+	key    string // in tried
+	userID string // the person, or the invite's pseudo-person
+	regs   []keyed
+	inv    *Invite
+	man    *copies.Manifest
+	owner  *copies.Manifest // a starter's: the owner's copy, which it holds only what matches of
+	err    error
+	tried  bool
+}
+
+// plan builds the copies the mailbox should hold, and reports the apps it decided for.
+// Each app builds on its own, so a hung one holds back no other. Within an app, the
+// people and starters a round tried longest ago go first, each build waits buildWait at
+// most, and building stops at planTimeout: whoever that leaves out stays as last sent and
+// goes first next round. A person sent a copy within the pace on every device isn't
+// built, since none could be sent another.
 func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
-	d, p := r.d, r.d.pilot
+	d, box := r.d, r.d.pilot.box
 	decided = map[string]bool{}
-	nodes := d.snapshot()
-	for _, n := range nodes {
+	apps := map[string][]*job{}
+	for _, n := range d.snapshot() {
 		app, host := n.App(), n.DNSName()
 		if host == "" {
 			r.retry(app.Slug)
 			continue
 		}
 		decided[app.Slug] = true
-		// Each app builds within its share of planTimeout, so a hung one holds back no other.
-		ctx, stop := context.WithTimeout(round, planTimeout/time.Duration(len(nodes)))
-		defer stop()
 		owner := n.ownerLogin()
 		people := map[string][]keyed{}
-		for _, reg := range sealable(p.reg.For(app.Slug, func(reg push.Registration) bool { return d.stillReaches(reg, app, owner) })) {
-			key := push.BoxManifest + "/" + mailbox.SlotName(reg.key)
+		for _, reg := range sealable(d.pilot.reg.For(app.Slug, func(reg push.Registration) bool { return d.stillReaches(reg, app, owner) })) {
 			role := RoleGuest
 			if reg.Owner {
 				role = RoleOwner
@@ -317,52 +336,54 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 				continue
 			}
 			// Keep Warm keeps no copy for them now: a phone that had one hears so.
-			r.off(key, app.Slug, host, reg)
+			r.off(slotKey(reg), app.Slug, host, reg)
 		}
-		var objs []*boxTarget
+		var jobs []*job
 		for _, userID := range slices.Sorted(maps.Keys(people)) {
 			var keys []string
 			for _, reg := range people[userID] {
-				keys = append(keys, push.BoxManifest+"/"+mailbox.SlotName(reg.key))
+				keys = append(keys, slotKey(reg))
 			}
-			if r.paced(keys...) {
-				continue
+			if !r.paced(keys...) {
+				jobs = append(jobs, &job{n: n, host: host, key: app.Slug + " " + userID, userID: userID, regs: people[userID]})
 			}
-			c, ok := d.memberCaller(n, userID)
-			man, err := (*copies.Manifest)(nil), errors.New("no such member")
-			if ok {
-				man, err = r.build(ctx, n, userID, host, c)
-			}
-			for _, reg := range people[userID] {
-				key := push.BoxManifest + "/" + mailbox.SlotName(reg.key)
-				switch {
-				case errors.Is(err, copies.ErrNoCopy):
-					// The app refuses them their start page: their phones wipe their copy, as a
-					// direct copy's 404 makes them.
-					r.off(key, app.Slug, host, reg)
-					continue
-				case err != nil:
-					r.kept[key] = true // keeps what it was last sent
-					continue
+		}
+		if app.Shareable && app.KeepWarm != keepWarmOff {
+			d.sh.mu.Lock()
+			for _, inv := range d.sh.st.Invites {
+				if key := starterKey(inv, host); inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && key != "" && !r.paced(key) {
+					jobs = append(jobs, &job{n: n, host: host, key: key, userID: starterMember(inv.ID), inv: &inv})
 				}
-				pushKey := reg.key
-				objs = append(objs, &boxTarget{key: key, app: app.Slug,
-					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: host, Made: man.Made, Whoami: man.Whoami, Entries: r.entries(man, n.copies, userID)},
-					seal: func(plain []byte) ([]byte, error) { return mailbox.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration)})
 			}
+			d.sh.mu.Unlock()
 		}
-		objs = append(objs, r.starters(ctx, n, app, host)...)
-		if r.bodiesSize(app.Slug, objs) > maxBoxApp {
-			r.tooLarge[app.Slug] = true
-			for _, t := range objs {
-				r.kept[t.key] = true
-			}
-			continue
-		}
-		for _, t := range objs {
-			r.add(t)
-		}
+		slices.SortStableFunc(jobs, func(x, y *job) int { return box.tried[x.key].Compare(box.tried[y.key]) })
+		apps[app.Slug] = jobs
 	}
+	building, stop := context.WithTimeout(round, planTimeout)
+	defer stop()
+	var wg sync.WaitGroup
+	for _, jobs := range apps {
+		wg.Go(func() {
+			for _, j := range jobs {
+				if building.Err() == nil {
+					r.build(building, j)
+					j.tried = building.Err() == nil // one the deadline cut short goes first next round
+				}
+			}
+		})
+	}
+	wg.Wait()
+	tried := map[string]time.Time{}
+	for _, app := range slices.Sorted(maps.Keys(apps)) {
+		for _, j := range apps[app] {
+			if tried[j.key] = box.tried[j.key]; j.tried {
+				tried[j.key] = r.now
+			}
+		}
+		r.decide(app, apps[app])
+	}
+	box.tried = tried
 	// Revocations go until they're kept no longer, whatever became of their app.
 	for key, slot := range r.rec.Slots {
 		if slot.Device != nil && r.now.Before(slot.Until) {
@@ -382,17 +403,88 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 	return decided
 }
 
-// build is a member's copy.
-func (r *boxRound) build(ctx context.Context, n *appNode, userID, host string, c caller) (*copies.Manifest, error) {
-	man, err := n.copies.Build(ctx, userID, host, n.whoami(c), n.replayAs(c))
-	if err != nil && !errors.Is(err, copies.ErrNoCopy) {
-		r.retry(n.App().Slug)
+// build makes the job's copy, each build within buildWait. A starter is built as the
+// person invited, after the owner's copy it's matched against.
+func (r *boxRound) build(ctx context.Context, j *job) {
+	n, userID := j.n, j.userID
+	if j.inv != nil {
+		userID = n.ownerLogin()
 	}
-	return man, err
+	c, ok := r.d.memberCaller(n, userID)
+	if !ok {
+		j.err = errors.New("no such member")
+		return
+	}
+	once := func(userID string, c caller) (*copies.Manifest, error) {
+		ctx, cancel := context.WithTimeout(ctx, buildWait)
+		defer cancel()
+		return n.copies.Build(ctx, userID, j.host, n.whoami(c), n.replayAs(c))
+	}
+	if j.man, j.err = once(userID, c); j.inv == nil || j.err != nil {
+		return
+	}
+	j.owner = j.man
+	var paths []copies.Request
+	for _, req := range n.copies.Requests(userID) {
+		if !strings.Contains(req.Path, "?") {
+			paths = append(paths, copies.Request{Path: req.Path, Accept: req.Accept, Seen: req.Seen, Answered: req.Answered, Opened: req.Opened})
+		}
+	}
+	n.copies.SetRequests(j.userID, paths)
+	j.man, j.err = once(j.userID, caller{Role: RoleGuest, Guest: &Guest{Person: j.inv.Person, Name: j.inv.To, App: n.App().Slug}})
 }
 
-// retry brings a round in mailboxRetry when this one couldn't build the app's copies
-// within the hour after a write through it, so the write needn't wait for the backstop.
+// decide turns an app's builds into what the mailbox should hold. A person the app
+// refuses their start page gets the off record on each device, as a direct copy's 404
+// wipes it, and a starter it refuses goes. Every other failure, and every job the round
+// didn't get to, keeps what was last sent, and brings a retry after a write.
+func (r *boxRound) decide(app string, jobs []*job) {
+	var objs []*boxTarget
+	for _, j := range jobs {
+		failed := j.man == nil && !errors.Is(j.err, copies.ErrNoCopy)
+		if failed {
+			r.retry(app)
+		}
+		if j.inv != nil {
+			if failed {
+				r.kept[j.key] = true
+			} else if t := r.starter(j); t != nil {
+				objs = append(objs, t)
+			}
+			continue
+		}
+		for _, reg := range j.regs {
+			key := slotKey(reg)
+			switch {
+			case errors.Is(j.err, copies.ErrNoCopy):
+				r.off(key, app, j.host, reg)
+			case failed:
+				r.kept[key] = true
+			default:
+				pushKey := reg.key
+				objs = append(objs, &boxTarget{key: key, app: app,
+					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: j.man.Made, Whoami: j.man.Whoami, Entries: r.entries(j.man, j.n.copies, j.userID)},
+					seal: func(plain []byte) ([]byte, error) { return mailbox.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration)})
+			}
+		}
+	}
+	if r.bodiesSize(app, objs) > maxBoxApp {
+		r.tooLarge[app] = true
+		for _, t := range objs {
+			r.kept[t.key] = true
+		}
+		return
+	}
+	for _, t := range objs {
+		r.add(t)
+	}
+}
+
+func slotKey(reg keyed) string { return push.BoxManifest + "/" + mailbox.SlotName(reg.key) }
+
+// retry brings a round in mailboxRetry when this one left some of the app's copies
+// undone within the hour after a write through it, so the write needn't wait for the
+// backstop, and an app that stays down brings no more.
 func (r *boxRound) retry(slug string) {
 	box := r.d.pilot.box
 	box.mu.Lock()
@@ -486,91 +578,38 @@ func (r *boxRound) bodiesSize(app string, targets []*boxTarget) int64 {
 	return size
 }
 
-// starters are the app's starter copies, one for each open invite, built as the person
-// invited: the start page, where it redirects, and the owner's paths without a query that
-// aren't pages and answer that person exactly as they answer the owner. The owner's
-// searches and personal pages never reach someone invited, nor the path of any page the
-// owner opened, since an app may answer every path with its one page. An app whose Keep
-// Warm is off has none.
-func (r *boxRound) starters(ctx context.Context, n *appNode, app App, host string) []*boxTarget {
-	d := r.d
-	if !app.Shareable || app.KeepWarm == keepWarmOff {
+// starter is a built starter copy: the start page, where it redirects, and the owner's
+// paths without a query that aren't pages and answer the person invited exactly as they
+// answer the owner. The owner's searches and personal pages never reach someone invited,
+// nor the path of any page the owner opened, since an app may answer every path with its
+// one page. One without its start page goes.
+func (r *boxRound) starter(j *job) *boxTarget {
+	signer, err := r.d.pilot.signer()
+	if j.man == nil || err != nil {
 		return nil
 	}
-	signer, err := d.pilot.signer()
-	if err != nil {
+	hash, _ := hex.DecodeString(j.inv.KeyHash) // starterKey checked it
+	_, key := mailbox.Starter([32]byte(hash), j.host)
+	start := map[string]bool{"/": true}
+	for _, e := range j.man.Entries {
+		if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
+			start[u.Path] = true
+		}
+	}
+	same := *j.man
+	same.Entries = slices.DeleteFunc(slices.Clone(j.man.Entries), func(e copies.Entry) bool {
+		return !start[e.Path] && (isPage(e) || !slices.ContainsFunc(j.owner.Entries, func(o copies.Entry) bool {
+			return o.Path == e.Path && o.Status == e.Status && o.Body == e.Body && maps.Equal(o.Headers, e.Headers)
+		}))
+	})
+	if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) {
 		return nil
 	}
-	d.sh.mu.Lock()
-	var invites []Invite
-	for _, inv := range d.sh.st.Invites {
-		if inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && inv.KeyHash != "" && !r.paced(starterKey(inv, host)) {
-			invites = append(invites, inv)
-		}
-	}
-	d.sh.mu.Unlock()
-	owner := n.ownerLogin()
-	oc, ok := d.memberCaller(n, owner)
-	if len(invites) == 0 || !ok {
-		return nil
-	}
-	ownerCopy, err := r.build(ctx, n, owner, host, oc)
-	if errors.Is(err, copies.ErrNoCopy) {
-		return nil // nothing answers the person invited as it does the owner
-	}
-	if err != nil {
-		for _, inv := range invites {
-			if key := starterKey(inv, host); key != "" {
-				r.kept[key] = true
-			}
-		}
-		return nil
-	}
-	var paths []copies.Request
-	for _, req := range n.copies.Requests(owner) {
-		if !strings.Contains(req.Path, "?") {
-			paths = append(paths, copies.Request{Path: req.Path, Accept: req.Accept, Seen: req.Seen, Answered: req.Answered, Opened: req.Opened})
-		}
-	}
-	var out []*boxTarget
-	for _, inv := range invites {
-		hash, err := hex.DecodeString(inv.KeyHash)
-		if err != nil || len(hash) != sha256.Size {
-			continue
-		}
-		name, key := mailbox.Starter([32]byte(hash), host)
-		id := starterMember(inv.ID)
-		n.copies.SetRequests(id, paths)
-		c := caller{Role: RoleGuest, Guest: &Guest{Person: inv.Person, Name: inv.To, App: app.Slug}}
-		man, err := r.build(ctx, n, id, host, c)
-		if err != nil {
-			if !errors.Is(err, copies.ErrNoCopy) { // a starter the app refuses goes
-				r.kept[push.BoxStarter+"/"+name] = true
-			}
-			continue
-		}
-		start := map[string]bool{"/": true}
-		for _, e := range man.Entries {
-			if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
-				start[u.Path] = true
-			}
-		}
-		same := *man
-		same.Entries = slices.DeleteFunc(slices.Clone(man.Entries), func(e copies.Entry) bool {
-			return !start[e.Path] && (isPage(e) || !slices.ContainsFunc(ownerCopy.Entries, func(o copies.Entry) bool {
-				return o.Path == e.Path && o.Status == e.Status && o.Body == e.Body && maps.Equal(o.Headers, e.Headers)
-			}))
-		})
-		if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) {
-			continue
-		}
-		expires := inv.Expires.Add(claimGrace).UTC()
-		out = append(out, &boxTarget{key: push.BoxStarter + "/" + name, app: app.Slug, expires: expires,
-			man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: host, Made: man.Made, Expires: &expires, Whoami: man.Whoami,
-				Entries: r.entries(&same, n.copies, id)},
-			seal: func(plain []byte) ([]byte, error) { return mailbox.SealStarter(key, signer, plain) }})
-	}
-	return out
+	expires := j.inv.Expires.Add(claimGrace).UTC()
+	return &boxTarget{key: j.key, app: j.n.App().Slug, expires: expires,
+		man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: j.host, Made: j.man.Made, Expires: &expires, Whoami: j.man.Whoami,
+			Entries: r.entries(&same, j.n.copies, j.userID)},
+		seal: func(plain []byte) ([]byte, error) { return mailbox.SealStarter(key, signer, plain) }}
 }
 
 // isPage is an answer a browser shows as a page, or may: HTML, or of no declared type.
@@ -684,13 +723,13 @@ targets:
 				p.box.refuse(t, r.now)
 				continue targets
 			case errors.Is(err, os.ErrNotExist), isStale(err):
-				p.box.dueBy(r.now.Add(time.Minute)) // gone from disk since the build, or a lost race
+				r.retry(t.app) // gone from disk since the build, or a lost race
 				continue targets
 			case !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
 				// This body didn't go, too slow for the uplink or cut off: the rest may.
 				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
 				cut[h] = true
-				p.box.dueBy(r.now.Add(mailboxRetry))
+				r.retry(t.app)
 				continue targets
 			default:
 				r.failed("uploading a copy's body", err)
@@ -728,7 +767,7 @@ targets:
 			sent = append(sent, sentSlot{t, mailbox.Slot{App: t.app, Host: t.man.Host, Kind: t.man.Kind, Seq: seq, Sum: t.sum(), Sent: r.now,
 				Bodies: t.bodies(), Device: t.device, Until: until}, changed})
 		case isStale(err) && kind == push.BoxStarter:
-			p.box.dueBy(r.now.Add(time.Minute)) // a lost race
+			r.retry(t.app) // a lost race
 		case isStale(err), objectRefused(err):
 			// A manifest's 409 is the relay holding a higher seq, which only a clock set back
 			// gives: the clock overtakes it in time.
@@ -900,25 +939,23 @@ func (r *boxRound) wake(ctx context.Context, jws, conn string, sent []sentSlot) 
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box
 	var e *push.Error
+	wait, hold := mailboxRetry, false
 	switch {
 	case !errors.As(err, &e) || e.Status >= 500:
-		log.Printf("Pilot Light: %s: %v", what, err)
-		box.dueBy(r.now.Add(mailboxRetry))
 	case e.Code == push.CodeNotSubscribed:
-		log.Printf("Pilot Light: the relay doesn't take this computer's purchase for the mailbox: %v", err)
-		box.dueBy(r.now.Add(time.Hour))
+		what, wait = "the relay doesn't take this computer's purchase for the mailbox", time.Hour
 	case e.Status == http.StatusTooManyRequests:
-		box.mu.Lock()
-		box.hold = r.now.Add(max(e.RetryAfter, time.Minute))
-		box.mu.Unlock()
-		box.dueBy(r.now.Add(max(e.RetryAfter, time.Minute)))
+		wait, hold = max(e.RetryAfter, time.Minute), true
 	default:
-		log.Printf("Pilot Light: %s: %v", what, err)
-		box.mu.Lock()
-		box.hold = r.now.Add(time.Hour)
-		box.mu.Unlock()
-		box.dueBy(r.now.Add(time.Hour))
+		wait, hold = time.Hour, true
 	}
+	log.Printf("Pilot Light: %s: %v", what, err)
+	box.mu.Lock()
+	if hold {
+		box.hold = r.now.Add(wait)
+	}
+	box.mu.Unlock()
+	box.dueBy(r.now.Add(wait))
 }
 
 func set(names []string) map[string]bool {

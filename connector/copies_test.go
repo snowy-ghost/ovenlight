@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,14 +24,17 @@ import (
 // remembers the copy requests it was sent.
 type copyApp struct {
 	mu        sync.Mutex
-	copied    []http.Header // the headers of each request marked as a copy's
-	live      []http.Header // and of every other
-	meNoCache atomic.Bool   // /api/me answers with no-cache rather than no-store
-	rootMoved atomic.Bool   // / redirects to /home, which greets
-	down      atomic.Bool   // every path answers 503
-	refuses   string        // the user whose start page is 403
-	fails     string        // the user every path answers 500
-	hang      chan struct{} // while set, every path waits for it to close
+	copied    []http.Header     // the headers of each request marked as a copy's
+	live      []http.Header     // and of every other
+	meNoCache atomic.Bool       // /api/me answers with no-cache rather than no-store
+	rootMoved atomic.Bool       // / redirects to /home, which greets
+	down      atomic.Bool       // every path answers 503
+	refuses   string            // the user whose start page is 403
+	fails     string            // the user every path answers 500
+	hang      chan struct{}     // while set, every path waits for it to close
+	hangFor   string            // with hang, only this user's paths wait
+	writes    atomic.Int64      // the writes answered, which the start page counts once there are any
+	afterCopy func(path string) // when set, runs as each copy request is answered
 }
 
 func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -40,8 +44,17 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.live = append(a.live, r.Header.Clone())
 	}
-	refuses, fails, hang := a.refuses, a.fails, a.hang
+	refuses, fails, hang, after := a.refuses, a.fails, a.hang, a.afterCopy
+	if a.hangFor != "" && r.Header.Get("Ovenlight-User") != a.hangFor {
+		hang = nil
+	}
 	a.mu.Unlock()
+	if after != nil && r.Header.Get(copyHeader) != "" {
+		defer after(r.URL.Path)
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		a.writes.Add(1)
+	}
 	if hang != nil {
 		select {
 		case <-hang:
@@ -70,6 +83,9 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/home":
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + "</h1>"))
+		if n := a.writes.Load(); n > 0 {
+			fmt.Fprintf(w, "<p>%d writes</p>", n)
+		}
 	case "/app.js":
 		w.Header().Set("Content-Type", "text/javascript")
 		w.Write([]byte("start()"))
