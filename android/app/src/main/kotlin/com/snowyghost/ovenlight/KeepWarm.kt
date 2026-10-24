@@ -102,7 +102,9 @@ object KeepWarm {
         var i = 0
         while (i < text.length) {
             if (text[i] == '%') {
-                out.write(text.substring(i + 1, i + 3).toInt(16))
+                // Two hex digits, as Go's unhex takes: toInt(16) would also take "+1" and "-1".
+                val (high, low) = text.substring(i + 1, i + 3).map { it.digitToIntOrNull(16) ?: throw IllegalArgumentException("bad escape") }
+                out.write(high * 16 + low)
                 i += 3
             } else {
                 text[i].toString().toByteArray().forEach { out.write(it.toInt()) }

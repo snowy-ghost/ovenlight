@@ -437,6 +437,10 @@ class KeepWarmTests {
         assertEquals("/%7Bx%7D", target("/%7Bx%7D"))
         assertEquals("/caf%C3%A9?q=%C3%A9", target("/caf%C3%A9?q=%C3%A9"))
         assertEquals("/", target(""))
+        // Go refuses a signed escape (400), so it's left as sent, matching nothing the connector records.
+        assertEquals("/x%01%7C", target("/x%01|"))
+        assertEquals("/x%+1|", target("/x%+1|"))
+        assertEquals("/x%-1|", target("/x%-1|"))
         val held = responder(recipeBox + Answer("/api/items?filter={%22done%22:false}", headers = mapOf("Content-Type" to "application/json"), body = "[]"))
         assertEquals("[]", CopyServer(held).answer(CopyRequest("GET", "https://$appHost/api/items?filter={%22done%22:false}"))?.text)
     }
