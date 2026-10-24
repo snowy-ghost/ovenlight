@@ -90,7 +90,10 @@ class FakeClients : TailnetClients {
         respond?.invoke(request) ?: pages[request.url.toString()]
     }
 
-    override fun copySession(routeKey: String): Send = session(routeKey, 45_000, 120_000)
+    /** How many copy sessions were made: a copy fetch makes one once its wait is over. */
+    var copySessions = 0
+
+    override fun copySession(routeKey: String): Send = session(routeKey, 45_000, 120_000).also { copySessions++ }
 
     override fun forget(membershipID: String) {
         forgotten += membershipID

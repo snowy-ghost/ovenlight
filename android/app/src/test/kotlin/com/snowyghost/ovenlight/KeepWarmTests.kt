@@ -14,8 +14,11 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -648,5 +651,43 @@ class KeepWarmTests {
         assertNull("the replacement's copy lost its guard", KeepWarmSession.fetches[app.dataStoreID])
         assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", "https://$appHost/"))?.status)
         replacement.close()
+    }
+
+    /**
+     * The look as Ovenlight starts or comes to the front brings each due copy once the apps'
+     * pages have had a moment to load, as a page waits, and leaves the app on screen to its
+     * own page, whose fetch follows its load.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testTheLaunchFetchWaitsAndSkipsTheAppOnScreen() = runTest {
+        val folder = Files.createTempDirectory("nodes").toFile().also(roots::add)
+        val clients = FakeClients()
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(File(folder, "Ovenlight").apply { mkdirs() }), File(folder, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val open = sessionApp
+        val other = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), discovered = true)
+        for (app in listOf(open, other)) {
+            saveCopy(recipeBox, shared, app.dataStoreID, fetched = Instant.now() - 1.hours.toJavaDuration())
+            clients.pages["https://${app.host}/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"${app.name}","version":1}""".toByteArray())
+        }
+        nodes.appsForCopies = { listOf(open, other) }
+        nodes.openApp = { open }
+        val peers = listOf(open, other).mapIndexed { i, app -> """"k$i":{"HostName":"${app.host.substringBefore('.')}","DNSName":"${app.host}.","OS":"linux","Online":true,"UserID":1}""" }
+        clients.status[Membership.ownerID] = status(
+            "Running", self = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},""",
+            peers = peers.joinToString(","),
+        )
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals("both computers answered", mapOf(open.host to true, other.host to true), nodes.owner.answers.value)
+        assertEquals("no fetch before the pages have settled", 0, clients.copySessions)
+        nodes.pollingPaused = true
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds)
+        assertEquals("only the app off screen", 1, clients.copySessions)
+        KeepWarmSession.refreshIfDue(open, { null }, this)
+        assertNotNull("the app on screen still fetches after its load", KeepWarmSession.fetches[open.dataStoreID])
     }
 }

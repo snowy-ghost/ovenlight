@@ -10,7 +10,6 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -231,7 +230,7 @@ class KeepWarmSession(
      * Brings a new copy unless the one here, or the last try, is recent, once the page has had
      * a moment to settle: the connector records the page's own requests as they pass.
      */
-    fun refreshIfDue(now: Instant = Instant.now()) = refreshIfDue(app, makeSession, scope, KeepWarm.settle, now)
+    fun refreshIfDue(now: Instant = Instant.now()) = refreshIfDue(app, makeSession, scope, now)
 
     companion object {
         /** When each store last asked its computer for a copy, this launch. */
@@ -273,8 +272,8 @@ class KeepWarmSession(
             if (count > 1) showing[id] = count - 1 else showing.remove(id)
         }
 
-        /** Brings a new copy of [app] through [makeSession] unless the one here, or the last try, is recent. */
-        fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, settle: Duration = Duration.ZERO, now: Instant = Instant.now()) {
+        /** Brings a new copy of [app] through [makeSession], once [KeepWarm.settle] has passed, unless the one here, or the last try, is recent. */
+        fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now()) {
             val id = app.dataStoreID
             if (showing[id] != null || going.containsKey(id)) return
             if (asked[id]?.let { recent(it, now) } == true) return
@@ -285,7 +284,7 @@ class KeepWarmSession(
             lateinit var job: Job
             job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    delay(settle)
+                    delay(KeepWarm.settle)
                     // A session through the node as it is once the wait is over, and the try counts from here.
                     val send = makeSession() ?: return@launch
                     asked[id] = Instant.now()

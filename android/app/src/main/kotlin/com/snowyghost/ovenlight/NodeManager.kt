@@ -866,6 +866,9 @@ class NodeManager(
     /** The apps whose copies [refreshCopies] keeps fresh, which the app model hands over. */
     var appsForCopies: () -> List<WebApp> = { emptyList() }
 
+    /** The app on screen or opening, whose page brings its own copy once it has loaded (the app model sets this). */
+    var openApp: () -> WebApp? = { null }
+
     /** When an offline tile's app opens as its Keep Warm copy: when the copy was made. Asked only for offline tiles. */
     fun copyMade(of: WebApp): Instant? = if (KeepWarm.isAvailable(of)) CopyStore.shared.stamp(of.dataStoreID)?.made else null
 
@@ -875,12 +878,15 @@ class NodeManager(
     /**
      * Brings new copies of the apps whose computers answered the last look, when due, so a copy
      * is as fresh as the last time Ovenlight was open, not only as the last time its app was.
-     * Each node's look runs as it starts and whenever Ovenlight comes to the front. Only apps
-     * that have a copy: the first comes from opening one.
+     * Each node's look runs as it starts and whenever Ovenlight comes to the front, and each
+     * fetch waits as a page's does, so the pages loading go first. Only apps that
+     * have a copy: the first comes from opening one. Not the [openApp], whose page's own fetch
+     * follows its load and so holds what this visit asked for.
      */
     fun refreshCopies() {
+        val open = openApp()?.dataStoreID
         for (app in appsForCopies()) {
-            if (!KeepWarm.isAvailable(app) || CopyStore.shared.stamp(app.dataStoreID) == null) continue
+            if (!KeepWarm.isAvailable(app) || app.dataStoreID == open || CopyStore.shared.stamp(app.dataStoreID) == null) continue
             val node = node(app) ?: continue
             if (node.state.value != NodeState.Ready || node.answers.value?.get(Discovery.normalizedHost(app.host)) != true) continue
             KeepWarmSession.refreshIfDue(app, node::copySession, scope)
