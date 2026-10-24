@@ -229,14 +229,14 @@ What a copy keeps:
   headers (`Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`, `Permissions-Policy` and the `Cross-Origin-*` three). No cookie is
   sent or kept.
-- **Limits:** each person's 256 most recently used paths, at most 8 queries of one path,
-  up to 8 MB an answer and 32 MB a copy, with the start page (`/`) kept first. A path
-  counts as used each time the person's devices ask for it. Since a browser takes cached
-  answers without asking, a path the app answers for a new copy also counts as used when
-  the person last opened the app. So a path stays while the person keeps opening the app
-  and the app keeps answering it, and drops out 30 days after either stops. A copy holds
-  one answer for each path and query, asked with the `Accept` the person sent last, and
-  answers only those.
+- **Limits:** each person's start page (`/`) and their 256 most recently used other
+  paths, at most 8 queries of one path, up to 8 MB an answer and 32 MB a copy, with the
+  start page kept first. A path counts as used each time the person's devices ask for
+  it. Since a browser takes cached answers without asking, a path the app answers for a
+  new copy also counts as used when the person last opened the app. So a path stays
+  while the person keeps opening the app and the app keeps answering it, and drops out
+  30 days after either stops. A copy holds one answer for each path and query, asked
+  with the `Accept` the person sent last, and answers only those.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that
