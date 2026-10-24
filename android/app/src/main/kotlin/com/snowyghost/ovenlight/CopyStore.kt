@@ -17,6 +17,7 @@ import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -256,6 +257,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             seal.open(sealed, sealedName(directory(storeID), COPY_FILE))
         } catch (_: CopySeal.Gone) {
             removeAll()
+            null
+        } catch (_: AEADBadTagException) {
+            // Not sealed here (a locked phone comes as Locked): its bodies won't open either, and a
+            // fetch would count them as here.
+            remove(storeID)
             null
         } catch (_: Exception) {
             null

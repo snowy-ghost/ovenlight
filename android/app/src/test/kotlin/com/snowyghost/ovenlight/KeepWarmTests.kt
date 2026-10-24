@@ -176,14 +176,15 @@ class KeepWarmTests {
         assertNull(store.copy(kept))
     }
 
-    /** Android only: a file swapped for another, or sealed under another key, reads as no copy. */
+    /**
+     * Android only: a body swapped for another reads as missing, and a copy file sealed under
+     * another key, or in another's place, reads as no copy and takes its store with it.
+     */
     @Test
     fun testASealedCopyOpensOnlyWithItsKey() {
         val seal = KeySeal.random()
         val store = temporaryStore(seal)
         val id = saveCopy(recipeBox, store)
-        assertNull("another key", CopyStore(store.root, KeySeal.random()).copy(id))
-        assertNull(CopyStore(store.root, KeySeal.random()).apply { warm() }.stamp(id))
         // Each file is sealed under its own name: one moved into another's place doesn't open.
         val copy = store.copy(id)!!
         val css = copy.manifest.entries[1]
@@ -192,7 +193,13 @@ class KeepWarmTests {
         assertNull("a body in another's place", store.copy(id)!!.body(page))
         File(store.directory(id), css.body).copyTo(File(store.directory(id), "copy.json"), overwrite = true)
         assertNull("a body in the manifest's place", CopyStore(store.root, seal).copy(id))
-        assertTrue("nothing deleted", store.directory(id).exists())
+        assertFalse(store.directory(id).exists())
+        val opened = saveCopy(recipeBox, store)
+        assertNull("another key", CopyStore(store.root, KeySeal.random()).copy(opened))
+        assertFalse(store.directory(opened).exists())
+        val warmed = saveCopy(recipeBox, store)
+        assertNull("another key, at launch", CopyStore(store.root, KeySeal.random()).apply { warm() }.stamp(warmed))
+        assertFalse(store.directory(warmed).exists())
     }
 
     /** Android only: a locked phone's refusal keeps the copy; only a key gone for good deletes it. */
@@ -249,6 +256,19 @@ class KeepWarmTests {
         assertNotNull(store.copy(other)!!.body(css))
         File(store.directory(one), css.body).copyTo(File(store.directory(other), css.body), overwrite = true)
         assertNull(store.copy(other)!!.body(css))
+    }
+
+    /** Android only: a copy that doesn't open where it is goes, bodies and all, so the next fetch brings every body again. */
+    @Test
+    fun testACopyThatFailsItsTagGoesWhole() {
+        val store = temporaryStore()
+        val (one, other) = saveCopy(recipeBox, store) to UUID.randomUUID()
+        store.directory(one).copyRecursively(store.directory(other))
+        assertNull(store.copy(other))
+        assertFalse("its bodies went with it", store.directory(other).exists())
+        assertEquals(CopyFetcher.Outcome.Updated, refresh(Stub().apply { serve(recipeBox) }, store, other))
+        val copy = store.copy(other)!!
+        assertEquals(recipeBox[0].body, copy.body(copy.manifest.entries[0])?.decodeToString())
     }
 
     // The fetch
