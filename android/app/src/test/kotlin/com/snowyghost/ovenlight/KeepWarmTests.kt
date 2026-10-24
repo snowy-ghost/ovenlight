@@ -687,7 +687,7 @@ class KeepWarmTests {
     /**
      * An app opened while the look's fetch waits: its page's own fetch, after its load, takes
      * the look's place, so the look's doesn't run while the page loads, and the page's isn't
-     * dropped for it.
+     * dropped for it. The page's own keeps its place as the page loads again.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -703,10 +703,40 @@ class KeepWarmTests {
         advanceTimeBy(half)
         var pageSessions = 0
         KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
+        val page = KeepWarmSession.fetches[app.dataStoreID]
+        KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
+        assertEquals("the page's fetch started its wait again", page, KeepWarmSession.fetches[app.dataStoreID])
         advanceTimeBy(half + 1)
         assertEquals("the look's fetch gave way", 0, clients.copySessions)
         advanceTimeBy(half)
         assertEquals("the page's own came once its page had settled", 1, pageSessions)
+    }
+
+    /**
+     * An app opened while a look's fetch waits, whose page loads only after that wait: the
+     * look's fetch leaves the app to its page and doesn't count as a try, so the page's own
+     * fetch, which holds what this visit asked for, still runs.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testALooksFetchLeavesAnAppOpenedWhileItWaits() = runTest {
+        val clients = FakeClients()
+        val app = sessionApp
+        val nodes = ownerServing(listOf(app), clients)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals("its computer answered", mapOf(app.host to true), nodes.owner.answers.value)
+        nodes.pollingPaused = true
+        val half = KeepWarm.settle.inWholeMilliseconds / 2
+        advanceTimeBy(half)
+        nodes.openApp = { app }
+        advanceTimeBy(half + 1)
+        assertEquals("the look's fetch asked while the app's page loads", 0, clients.copySessions)
+        // The page finishes loading.
+        var pageSessions = 0
+        KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        assertEquals("the page's own fetch was dropped", 1, pageSessions)
     }
 
     /** The owner's nodes, whose computers serve [apps], each with a copy an hour old, so due for a new one. */

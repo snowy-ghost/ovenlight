@@ -880,17 +880,15 @@ class NodeManager(
      * is as fresh as the last time Ovenlight was open, not only as the last time its app was.
      * Each node's look runs as it starts and whenever Ovenlight comes to the front, and each
      * fetch waits as a page's does, so the pages loading go first. Only apps that
-     * have a copy: the first comes from opening one. Not the [openApp], whose page's own fetch
-     * follows its load and so holds what this visit asked for, and an app opened during the
-     * wait has its page's fetch take the place of this one.
+     * have a copy: the first comes from opening one. None if the app is the [openApp] as the
+     * wait ends: its page's own fetch follows its load, and so holds what this visit asked for.
      */
     fun refreshCopies() {
-        val open = openApp()?.dataStoreID
         for (app in appsForCopies()) {
-            if (!KeepWarm.isAvailable(app) || app.dataStoreID == open || CopyStore.shared.stamp(app.dataStoreID) == null) continue
+            if (!KeepWarm.isAvailable(app) || CopyStore.shared.stamp(app.dataStoreID) == null) continue
             val node = node(app) ?: continue
             if (node.state.value != NodeState.Ready || node.answers.value?.get(Discovery.normalizedHost(app.host)) != true) continue
-            KeepWarmSession.refreshIfDue(app, node::copySession, scope, afterLook = true)
+            KeepWarmSession.refreshIfDue(app, { if (openApp()?.dataStoreID == app.dataStoreID) null else node.copySession() }, scope, afterLook = true)
         }
     }
 

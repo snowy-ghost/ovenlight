@@ -239,7 +239,7 @@ class KeepWarmSession(
         /** The fetch under way for each store. */
         val fetches = mutableMapOf<UUID, Job>()
 
-        /** The fetches a look started that still wait out [KeepWarm.settle], which a page's call replaces. */
+        /** The fetches a look started that haven't asked yet (see [refreshIfDue]). */
         private val lookWaits = mutableSetOf<Job>()
 
         /**
@@ -278,8 +278,10 @@ class KeepWarmSession(
         /**
          * Brings a new copy of [app] through [makeSession], once [KeepWarm.settle] has passed,
          * unless the one here, or the last try, is recent. A page's call replaces a fetch a look
-         * started ([afterLook]) that still waits: its app opened meanwhile, and the page's own
-         * fetch, after its load, holds what that load asked for.
+         * started ([afterLook]) that hasn't asked yet: its app opened meanwhile, and the page's own
+         * fetch, after its load, holds what that load asked for. It never replaces a page's own,
+         * so a page that loads itself again every few seconds still gets its fetch 10 seconds
+         * after its first load.
          */
         fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now(), afterLook: Boolean = false) {
             val id = app.dataStoreID
@@ -288,7 +290,7 @@ class KeepWarmSession(
             if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
             fetches[id]?.let { under ->
                 if (afterLook || under !in lookWaits) return
-                // Still in its wait, so it hasn't counted as a try.
+                // It hasn't asked, so it hasn't counted as a try.
                 under.cancel()
             }
             val host = Discovery.normalizedHost(app.host)
@@ -297,9 +299,9 @@ class KeepWarmSession(
             job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     delay(KeepWarm.settle)
-                    lookWaits -= job
                     // A session through the node as it is once the wait is over, and the try counts from here.
                     val send = makeSession() ?: return@launch
+                    lookWaits -= job
                     asked[id] = Instant.now()
                     val outcome = withContext(Dispatchers.IO) { CopyFetcher.refresh(host, start, id, send, CopyStore.shared) }
                     OvenlightLog.i("$host: copy ${outcome.name.lowercase().replace("updated", "fetched")}")
