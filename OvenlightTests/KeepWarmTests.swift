@@ -291,6 +291,7 @@ final class CopyResponderTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: reply.body) as? [String: Any])
         XCTAssertEqual(json["role"] as? String, "guest")
         XCTAssertEqual((json["copy"] as? [String: Any])?["at"] as? String, "2026-10-11T14:02:07Z")
+        XCTAssertEqual(try responder().reply(to: request("/__ovenlight/whoami?t=1791727327")).status, 200, "by its path, as the connector answers it")
         XCTAssertEqual(try responder().reply(to: request("/__ovenlight/copy")).status, 404)
     }
 

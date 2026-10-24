@@ -87,7 +87,8 @@ struct CopyResponder {
             return json(503, code: "unavailable", "This is a copy of \(appName), and a copy can’t keep a connection open.")
         }
         let target = KeepWarm.target(head.target)
-        if target == "/__ovenlight/whoami" {
+        // By its path, as the connector answers it.
+        if target.prefix(while: { $0 != "?" }) == "/__ovenlight/whoami" {
             var whoami = copy.whoami
             whoami["copy"] = ["at": made]
             let body = (try? JSONSerialization.data(withJSONObject: whoami, options: [.sortedKeys])) ?? Data("{}".utf8)
