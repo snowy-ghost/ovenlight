@@ -54,6 +54,7 @@ class AdminAPITests {
                     val apps = AdminAPI.decodeEach(AdminApp.decoder, data).elements
                     assertEquals(count(data), apps.size)
                     assertEquals(listOf("coach.tail1.ts.net", null), apps.map { it.host })
+                    assertEquals(listOf("owner", "owner"), apps.map { it.keepWarm })
                 }
                 name == "guests" -> {
                     val list = AdminAPI.decode(AdminGuestList.decoder, data)
@@ -88,12 +89,10 @@ class AdminAPITests {
                 name == "feedback" ->
                     assertEquals(listOf(true, false), AdminAPI.decodeEach(AdminFeedback.decoder, data).elements.map { it.hasScreenshot })
                 name == "claim" -> assertTrue(name, Claim.interpret(200, body = data) is Claim.Step.Claimed)
-                // A Keep Warm copy's manifest, which only the iPhone reads for now: its shape stays put.
                 name == "copy" -> {
-                    val manifest = json(data).jsonObject
-                    val entries = manifest["entries"] as JsonArray
-                    assertEquals(listOf("/", "/app.js"), entries.map { (it.jsonObject["path"] as JsonPrimitive).content })
-                    assertEquals("owner", (manifest["whoami"]!!.jsonObject["role"] as JsonPrimitive).content)
+                    val manifest = CopyManifest.decode(data) ?: throw AssertionError("copy: no manifest")
+                    assertEquals(listOf("/", "/app.js"), manifest.entries.map { it.path })
+                    assertEquals("owner", (json(data).jsonObject["whoami"]!!.jsonObject["role"] as JsonPrimitive).content)
                 }
                 name == "whoami-guest" || name == "whoami-owner" -> assertEquals(Reach.Reached, GuestProbe.classify(200, body = data))
                 // The phone reads only the status; the answer stays an object with the item's ID.
