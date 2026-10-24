@@ -1255,6 +1255,19 @@ final class KeepWarmSessionTests: XCTestCase {
         for app in [asking, page] { await KeepWarmSession.stopFetching(app.dataStoreID) }
     }
 
+    /// A live check under way as Ovenlight leaves ends: its clock would count the time away,
+    /// and give the page to its copy the moment Ovenlight is back. The return starts its own.
+    func testALiveCheckEndsWhenOvenlightLeaves() {
+        let coordinator = WebCoordinator(app: WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true),
+                                         node: nil)
+        defer { coordinator.stop() }
+        let check = Task { _ = try? await Task.sleep(for: .seconds(60)) }
+        coordinator.liveCheck = check
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        XCTAssertTrue(check.isCancelled, "the check ran on while Ovenlight was away")
+    }
+
     /// An app opened as Ovenlight starts, before it has read the copies it saved earlier (see
     /// `CopyStore.warm`), as from a link while the phone is offline: opening asks for its copy
     /// and gets it, rather than You're Offline.
