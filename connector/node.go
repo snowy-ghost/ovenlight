@@ -314,8 +314,15 @@ func (n *appNode) refreshStatus() bool {
 	return n.applyStatus(st)
 }
 
-// applyStatus records the node's status, as refreshStatus reads it.
+// applyStatus records the node's status, as refreshStatus reads it. A node's first name
+// brings a mailbox round, since a round before it left the app's copies as they were.
 func (n *appNode) applyStatus(st *ipnstate.Status) bool {
+	named := false
+	defer func() {
+		if named && n.host != nil {
+			n.host.pilot.pokeMailbox()
+		}
+	}()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if st.BackendState != n.backend {
@@ -353,7 +360,9 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 		n.keyID = "" // logged in, so the key is spent
 	}
 	if st.Self != nil {
-		n.dnsName = strings.TrimSuffix(st.Self.DNSName, ".")
+		name := strings.TrimSuffix(st.Self.DNSName, ".")
+		named = n.dnsName == "" && name != ""
+		n.dnsName = name
 		n.selfID = string(st.Self.ID)
 		n.keyExpiry = st.Self.KeyExpiry
 		n.tags = nil
