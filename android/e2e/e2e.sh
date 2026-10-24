@@ -5,7 +5,7 @@
 # connector runs from this run's folder with its own HOME, config and state, logs in only to
 # the local Headscale, and stops by its recorded pid.
 #
-#   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | shortcuts | conditions | perf] [avd]
+#   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | shortcuts | conditions | perf | keepwarm] [avd]
 #
 # gates runs Phase 1's checks G2 to G5 through the debug lab. signin goes through the
 # launcher's Connect card and the sign-in page in Chrome's Custom Tab, approves the phone
@@ -62,6 +62,11 @@
 # leaves one activity and no more web views than the pool keeps, and, at Home, that
 # Ovenlight holds no wake lock, with its alarms, jobs, freezer state and CPU time over two
 # minutes. On a debuggable build: ORG_GRADLE_PROJECT_minify=true comes nearer a release.
+# keepwarm opens Recipes live and waits for its Keep Warm copy, then stops the connector: Recipes
+# opens its copy at its own address, with the page's storage, its writes refused and whoami
+# saying it's a copy, and goes live once the connector is back. A copy left for Home goes live
+# on return, and in airplane mode a cold open shows the copy at once and says the phone is
+# offline.
 # Each writes what it saw to
 # android/e2e/out/: gates.txt, logs and screenshots.
 #
@@ -152,7 +157,7 @@ until_ok() {
 }
 
 [[ -x $HS ]] || fail "no headscale at $HS"
-[[ $SCENARIO =~ ^(gates|signin|screens|app|chrome|downloads|upload|return|guests|sharing|shortcuts|conditions|perf)$ ]] || fail "unknown scenario $SCENARIO"
+[[ $SCENARIO =~ ^(gates|signin|screens|app|chrome|downloads|upload|return|guests|sharing|shortcuts|conditions|perf|keepwarm)$ ]] || fail "unknown scenario $SCENARIO"
 [[ -z ${OVENLIGHT_E2E_CONDITION:-} || $OVENLIGHT_E2E_CONDITION =~ ^(dark|font|threebutton|landscape)$ ]] || fail "unknown condition $OVENLIGHT_E2E_CONDITION"
 
 say "the test CA in $CA, made once, and a *.$BASE certificate for this run"
@@ -278,12 +283,16 @@ for app in $apps; do
   c publish --config $D/config.json --state $D/st --port $(port) --name "$name" --slug $app \
     --run "python3 $ROOT/android/e2e/app.py" --dir "$D/$app" >> $D/publish.log 2>&1 || fail "publish $app: $(cat $D/publish.log)"
 done
-( exec env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight run --config $D/config.json --state $D/st \
-    --control-url $CTRL --auth-key $KEY --dev-tls-cert $D/leaf.pem --dev-tls-key $D/leaf.key \
-    --dev-headscale $HS --dev-headscale-config $D/headscale.yaml >> $D/connector.log 2>&1 ) &
-connector_pid=$!
-until_ok 120 sh -c "env HOME=$D/home $D/ovenlight status --config $D/config.json --state $D/st --json | grep -c '\"state\": \"serving\"' | grep -qx $(wc -w <<<"$apps" | tr -d ' ')" ||
-  fail "the connector didn't serve every app"
+# Starts the connector, and waits until it serves every app. keepwarm stops and starts it again.
+start_connector() {
+  ( exec env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight run --config $D/config.json --state $D/st \
+      --control-url $CTRL --auth-key $KEY --dev-tls-cert $D/leaf.pem --dev-tls-key $D/leaf.key \
+      --dev-headscale $HS --dev-headscale-config $D/headscale.yaml >> $D/connector.log 2>&1 ) &
+  connector_pid=$!
+  until_ok 120 sh -c "env HOME=$D/home $D/ovenlight status --config $D/config.json --state $D/st --json | grep -c '\"state\": \"serving\"' | grep -qx $(wc -w <<<"$apps" | tr -d ' ')" ||
+    fail "the connector didn't serve every app"
+}
+start_connector
 
 say "$AVD, booted from ready with a network capture, and the app"
 for p in ${OVENLIGHT_E2E_PORTS:-$(seq 5554 2 5582)}; do
@@ -750,6 +759,108 @@ if [[ $SCENARIO == app ]]; then
   done
   [[ -n $opened ]] || { shot app-down-retry-failed; fail "Try again didn't open Pantry: $(screen_text | tr '\n' '|')"; }
   note "a stopped Pantry said it isn't running, with Try again, which opened it once it ran again"
+  say "PASSED"
+  exit 0
+fi
+
+if [[ $SCENARIO == keepwarm ]]; then
+  say "keepwarm: Recipes opens live, and its copy comes to the phone"
+  # The page says on screen what it found: where it is, what its storage kept from before, a
+  # write's answer, and whoami's word on whether it's a copy.
+  cat > $D/recipes/index.html <<'EOF'
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recipe Box</title>
+<style>p { margin: 16px; font-size: 18px; }</style></head>
+<body><h1>Recipe Box</h1><p id="origin"></p><p id="kept"></p><p id="data">data waiting</p><p id="save">save waiting</p><p id="copy">whoami waiting</p>
+<script>
+const show = (id, text) => document.getElementById(id).textContent = text;
+show("origin", "origin " + location.origin);
+show("kept", "kept " + localStorage.getItem("kept"));
+localStorage.setItem("kept", "yes");
+fetch("/data.json").then(r => r.json()).then(j => show("data", "data " + j.dish), () => show("data", "data failed"));
+fetch("/save", { method: "POST", body: "{}" }).then(r => show("save", "save " + r.status + " " + r.headers.get("Ovenlight-Error")), () => show("save", "save failed"));
+fetch("/__ovenlight/whoami").then(r => r.json()).then(j => show("copy", j.copy ? "copy at " + j.copy.at : "live"), () => show("copy", "whoami failed"));
+</script></body></html>
+EOF
+  printf '%s\n' '{"dish": "Soup"}' > $D/recipes/data.json
+  # Waits up to $1 seconds for a line of the screen's text matching the regular expression $2.
+  await_matching() {
+    for i in $(seq 1 $1); do screen_text | grep -E -- "$2" >/dev/null && return 0; sleep 1; done
+    return 1
+  }
+  # Back to the launcher, from Recipes.
+  to_launcher() {
+    a shell input keyevent KEYCODE_BACK; sleep 2
+    await_text 10 Pantry || fail "Back didn't close Recipes: $(screen_text | tr '\n' '|')"
+  }
+  # The page on screen is live, within $1 seconds; prints how long it took.
+  live_within() {
+    local start=$SECONDS
+    await_text $1 live || return 1
+    printf '%s\n' $((SECONDS - start))
+  }
+
+  a shell "am start -W -n $PKG/.MainActivity --ei keepWarmSettleSeconds 2" >/dev/null
+  owner_launcher
+  since_fetch=$(a shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')
+  tap_text Recipes
+  close_tip
+  await_text 40 "Recipe Box" "data Soup" live || { shot keepwarm-live-failed; fail "Recipes never loaded live: $(screen_text | tr '\n' '|')"; }
+  fetched=
+  for i in $(seq 1 60); do
+    if a logcat -d -T "$since_fetch" -s Ovenlight 2>/dev/null | LC_ALL=C grep -F 'recipes.e2e.ts.net: copy fetched' >/dev/null; then fetched=1; break; fi
+    sleep 1
+  done
+  [[ -n $fetched ]] || fail "no copy of Recipes came: $(a logcat -d -T "$since_fetch" -s Ovenlight 2>/dev/null | tail -20)"
+  note "Recipes opened live, and its copy came"
+
+  say "keepwarm: with the connector stopped, Recipes opens its copy, at its own address"
+  to_launcher
+  stop_connector
+  # The tile's "Copy from" is a state description, which uiautomator's dump leaves out: the
+  # screenshot shows its badge.
+  sleep 10; shot keepwarm-tile
+  tap_text Recipes
+  await_matching 60 '^copy at ' || { shot keepwarm-copy-failed; fail "Recipes never opened its copy: $(screen_text | tr '\n' '|')"; }
+  await_text 10 "origin https://recipes.e2e.ts.net" "kept yes" "data Soup" "save 503 read_only" ||
+    fail "the copy isn't the app as it was: $(screen_text | tr '\n' '|')"
+  await_matching 10 '^Copy (from )?' || fail "the screen doesn't say it's a copy: $(screen_text | tr '\n' '|')"
+  shot keepwarm-copy
+  note "the copy: $(screen_text | grep -E '^(copy at|Copy )' | tr '\n' '|')"
+
+  say "keepwarm: the connector back, and the copy goes live"
+  start_connector
+  took=$(live_within 10) || { shot keepwarm-live-again-failed; fail "Recipes didn't go live within 10 s: $(screen_text | tr '\n' '|')"; }
+  note "live again $took s after the connector served"
+
+  say "keepwarm: a copy left for Home goes live on return"
+  to_launcher
+  stop_connector
+  tap_text Recipes
+  await_matching 60 '^copy at ' || fail "Recipes never opened its copy again: $(screen_text | tr '\n' '|')"
+  a shell input keyevent KEYCODE_HOME; sleep 2
+  start_connector
+  back_through icon
+  took=$(live_within 20) || { shot keepwarm-return-failed; fail "Recipes wasn't live on return: $(screen_text | tr '\n' '|')"; }
+  note "live $took s after coming back"
+
+  say "keepwarm: in airplane mode the copy opens at once, and says the phone is offline"
+  # A cold open: a page already live in the pool stays, and is checked as usual.
+  to_launcher
+  end_in_background
+  a shell cmd connectivity airplane-mode enable; sleep 3
+  back_through icon
+  if ! await_text 20 Recipes Pantry; then a shell cmd connectivity airplane-mode disable; fail "no launcher after a cold start: $(screen_text | tr '\n' '|')"; fi
+  tap_text Recipes
+  if ! await_matching 5 '^copy at '; then a shell cmd connectivity airplane-mode disable; fail "no copy at once in airplane mode: $(screen_text | tr '\n' '|')"; fi
+  # Over a copy, the handle says the copy's time before "Show app menu".
+  tap_matching 'Show app menu$' || true
+  sleep 1
+  tap_matching '^Copy from ' || { a shell cmd connectivity airplane-mode disable; fail "no copy label in the pill: $(screen_text | tr '\n' '|')"; }
+  if ! await_matching 5 '^This phone is offline, so '; then a shell cmd connectivity airplane-mode disable; fail "the copy didn't say the phone is offline: $(screen_text | tr '\n' '|')"; fi
+  shot keepwarm-offline
+  note "offline: $(screen_text | grep -E '^This phone is offline' | head -1)"
+  a shell cmd connectivity airplane-mode disable
   say "PASSED"
   exit 0
 fi
