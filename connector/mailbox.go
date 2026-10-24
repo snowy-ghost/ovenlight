@@ -760,7 +760,12 @@ func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[strin
 		case p.box.refusedLately(t, r.now):
 		case t.revocation() && (lost || changed):
 			revocations = append(revocations, t)
-		case lost, changed && r.now.Sub(slot.Sent) >= mailboxPace, !changed && !t.revocation() && r.now.Sub(slot.Sent) >= mailboxRefresh:
+		case lost:
+			// A copy the relay lost goes again, and if it went early within the pace it
+			// stays marked so.
+			due = append(due, t)
+			early[t.key] = slot.Early && r.now.Sub(slot.Sent) < mailboxPace
+		case changed && r.now.Sub(slot.Sent) >= mailboxPace, !changed && !t.revocation() && r.now.Sub(slot.Sent) >= mailboxRefresh:
 			due = append(due, t)
 		case changed && r.early(slot):
 			due = append(due, t)

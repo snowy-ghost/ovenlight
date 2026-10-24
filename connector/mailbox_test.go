@@ -1462,6 +1462,40 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Error("the write after the restart didn't go at the pace's end")
 			}
 		}},
+		{"19 an early send the relay lost", func(t *testing.T, s *scene) {
+			// A copy that went early and that the relay lost goes again, when a new device
+			// has its person built, still marked early, so the next write waits for the
+			// pace's end.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			w := s.sends(owner)
+			w.at = []time.Time{s.clock.now()}
+			s.write("coach")
+			for range 12 {
+				w.tick(10 * time.Second)
+			}
+			if len(w.at) != 2 {
+				t.Fatalf("the edit didn't go early: %v", w.at)
+			}
+			s.relay.mu.Lock()
+			delete(s.relay.box, slotOf(t, owner.device))
+			s.relay.mu.Unlock()
+			s.clock.add(time.Minute)
+			s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+			s.d.pilot.pokeMailbox()
+			w.tick(0)
+			if len(w.at) != 3 {
+				t.Fatalf("the lost copy didn't go again: %v", w.at)
+			}
+			s.clock.add(time.Minute)
+			s.write("coach")
+			for s.clock.now().Before(w.at[2].Add(mailboxPace + time.Minute)) {
+				w.tick(10 * time.Second)
+			}
+			if len(w.at) != 4 || w.at[3].Sub(w.at[2]) < mailboxPace {
+				t.Errorf("after the relay lost it, sent again early: %v", w.at)
+			}
+		}},
 		{"19 edits a quiet minute apart", func(t *testing.T, s *scene) {
 			// Edits 70 seconds apart go early once a pace: after the first, a quiet minute
 			// later, then at the pace's end, so the relay's writes stay bounded.
