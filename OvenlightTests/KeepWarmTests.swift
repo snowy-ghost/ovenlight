@@ -1166,6 +1166,23 @@ final class KeepWarmSessionTests: XCTestCase {
         await KeepWarmSession.stopFetching(other.dataStoreID)
     }
 
+    /// An app opened just after a look found its computer: the look's fetch, still waiting to
+    /// ask, gives way to the page's own, which waits for this page and holds what it asks for.
+    func testAPagesFetchReplacesOneStillWaiting() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-3600))
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        KeepWarmSession.refreshAfterLook(app: app, node: node)
+        let look = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID])
+        try XCTUnwrap(KeepWarmSession(app: app, node: node)).refreshIfDue()
+        let page = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID])
+        XCTAssertNotEqual(page, look, "the page's fetch was dropped")
+        await look.value
+        XCTAssertEqual(KeepWarmSession.fetches[app.dataStoreID], page, "the look's fetch, ending, took the page's with it")
+        await KeepWarmSession.stopFetching(app.dataStoreID)
+    }
+
     /// An app opened as Ovenlight starts, before it has read the copies it saved earlier (see
     /// `CopyStore.warm`), as from a link while the phone is offline: opening asks for its copy
     /// and gets it, rather than You're Offline.
