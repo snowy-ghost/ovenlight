@@ -163,7 +163,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val band by animateColorAsState(header ?: plain, tween(250), label = "band")
     val appNode: MembershipNode? = page.node
     val retryNode: () -> Unit = { appNode?.let { node -> model.scope.launch { node.restart() } } }
-    val action = appNode?.let { nodeState?.let { NodeActionOverlay.action(it, app, ownerEnabled, overCopy = loaded) } }
+    val action = appNode?.let { nodeState?.let { NodeActionOverlay.action(it, app, ownerEnabled, overCopy = copyMade != null) } }
     // What each cover says goes with it, so one fading out keeps its words. Sign-in and approval
     // show over the app's copy too, since no looking for the computer gets past them.
     val showing = when {

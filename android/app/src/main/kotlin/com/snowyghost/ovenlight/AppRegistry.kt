@@ -44,7 +44,7 @@ class AppRegistry(
         suspend fun clear(store: UUID)
 
         /** Deletes the data store itself, now or, while a web view still uses it, at the next launch. */
-        fun delete(store: UUID)
+        suspend fun delete(store: UUID)
 
         /** Every data store there is. */
         suspend fun stores(): List<UUID>

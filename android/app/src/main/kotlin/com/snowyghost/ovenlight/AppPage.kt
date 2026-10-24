@@ -216,8 +216,13 @@ class AppPage(
     /** The copy is giving way to the live app (see [leaveCopy]), which nothing else may start meanwhile. */
     private var leavingCopy = false
 
-    /** The empty page that takes the copy's place, and whether its load has started (see [clearCopysPage]). */
+    /**
+     * The empty page that takes the copy's place, its address, and whether its load has started
+     * (see [clearCopysPage]). Only that address counts: a copy page answered before the copy
+     * was leaving may commit late.
+     */
     private var clearing: CompletableDeferred<Boolean>? = null
+    private var clearingPage: String? = null
     private var clearingStarted = false
 
     /**
@@ -240,10 +245,12 @@ class AppPage(
         WebViewCompat.setProfile(view, profileName)
         WebViewSetup.configure(view)
         if (node != null) {
-            // Not while a view of the same store, just dropped, may still send from its copy.
+            // Not while a view of the same store, just dropped, may still send from its copy. A
+            // copy opening meanwhile clears the route again before its first page loads, and if
+            // it fails to open, the view still has its route.
             Core.clearRoute(routeKey)
             KeepWarmSession.routeLive(app.dataStoreID) {
-                if (!destroyed && keepWarm?.isOpen != true && copyOpening == null) Core.setRoute(routeKey, node.id)
+                if (!destroyed && keepWarm?.isOpen != true) Core.setRoute(routeKey, node.id)
             }
         } else {
             Core.clearRoute(routeKey)
@@ -746,6 +753,7 @@ class AppPage(
         unloads += 1
         val done = CompletableDeferred<Boolean>()
         clearing = done
+        clearingPage = withoutFragment(page)
         clearingStarted = false
         loadAnew(page, keepFragment = false)
         val cleared = withTimeoutOrNull(CLEARING_WAIT) { done.await() } ?: false
@@ -889,7 +897,7 @@ class AppPage(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
-            if (clearing != null) clearingStarted = true
+            if (clearing != null && url?.let(::withoutFragment) == clearingPage) clearingStarted = true
             bridge.documentStarted()
             edges.pageStarted(url)
             capture.documentChanged()
@@ -898,9 +906,9 @@ class AppPage(
         override fun onPageFinished(view: WebView, url: String?) {
             edges.pageFinished(url)
             bridge.documentFinished()
-            // The empty page that took the copy's place, or one that took its place, only ends the wait for it.
+            // The empty page that took the copy's place only ends the wait for it.
             if (clearing != null) {
-                if (clearingStarted) endClearing(true)
+                if (clearingStarted && url?.let(::withoutFragment) == clearingPage) endClearing(true)
                 return
             }
             if (navigationFailed || url == null || url == "about:blank" || destroyed) return

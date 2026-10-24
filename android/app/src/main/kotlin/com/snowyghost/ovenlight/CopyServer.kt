@@ -14,7 +14,8 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 /** A request a copy answers: the page's own, as WebView hands it over, or a download's refetch. */
 data class CopyRequest(
     val method: String,
-    val url: URI,
+    /** As WebView hands it over, which java.net.URI may refuse (see [KeepWarm.address]). */
+    val url: String,
     /** Names as sent; the responder reads them without regard to case. */
     val headers: Map<String, String> = emptyMap(),
     /** The page itself loads: a navigation, not a script, which must see its write fail. */
@@ -54,7 +55,7 @@ class CopyResponder(
             return if (navigation) notSaved() else json(503, "read_only", "This is a copy of $appName, so changes are off until it’s live again.")
         }
         if (request.header("Upgrade") != null) return json(503, "unavailable", "This is a copy of $appName, and a copy can’t keep a connection open.")
-        val reply = read(KeepWarm.target(request.url), navigation)
+        val reply = read(KeepWarm.address(request.url)?.target ?: return notInCopy(navigation), navigation)
         return if (request.method == "HEAD") CopyReply(reply.status, reply.headers, ByteArray(0)) else reply
     }
 
@@ -75,9 +76,11 @@ class CopyResponder(
             val location = entry.headers.entries.firstOrNull { it.key.equals("Location", ignoreCase = true) }?.value ?: return notInCopy(navigation)
             // The page goes on to where the redirect went, leaving no history entry for this path.
             if (navigation) return replacingPage(location)
-            path = runCatching { URI("https://$host$path").resolve(location) }.getOrNull()
-                ?.takeIf { it.scheme == "https" && Discovery.normalizedHost(it.host.orEmpty()) == host && it.port in setOf(-1, 443) }
-                ?.let(KeepWarm::target) ?: return notInCopy(navigation)
+            // Against the path alone: a query a copy names may hold what java.net.URI refuses.
+            path = runCatching { URI("https://$host${path.substringBefore('?')}").resolve(location) }.getOrNull()
+                ?.let { KeepWarm.address(it.toString()) }
+                ?.takeIf { it.scheme == "https" && Discovery.normalizedHost(it.host) == host && it.port in setOf(-1, 443) }
+                ?.target ?: return notInCopy(navigation)
         }
         return notInCopy(navigation)
     }
@@ -141,11 +144,11 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
     var leaving = false
 
     /** Whether the copy answers [url]: the app's own host, on 443, over https. */
-    fun serves(url: URI): Boolean =
-        url.scheme.equals("https", ignoreCase = true) && Discovery.normalizedHost(url.host.orEmpty()) == responder.host && url.port in setOf(-1, 443)
+    fun serves(address: KeepWarm.Address): Boolean =
+        address.scheme == "https" && Discovery.normalizedHost(address.host) == responder.host && address.port in setOf(-1, 443)
 
     fun answer(request: CopyRequest): CopyReply? {
-        if (!serves(request.url)) return null
+        if (!serves(KeepWarm.address(request.url) ?: return null)) return null
         if (leaving) {
             return if (request.mainFrame) CopyReply(200, listOf("Content-Type" to "text/html", "Cache-Control" to "no-store"), ByteArray(0))
             else CopyReply(503, listOf("Content-Type" to "application/json", "Cache-Control" to "no-store", ConnectorError.header to "read_only"), ByteArray(0))
@@ -158,7 +161,7 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
      * worker's requests come without a frame, so there a GET that asks for a page counts as one.
      */
     fun answer(request: WebResourceRequest, serviceWorker: Boolean = false): WebResourceResponse? {
-        val url = runCatching { URI(request.url.toString()) }.getOrNull() ?: return null
+        val url = request.url.toString()
         val headers = request.requestHeaders.orEmpty()
         val mainFrame = if (serviceWorker) {
             request.method == "GET" && headers.entries.any { it.key.equals("Accept", ignoreCase = true) && "text/html" in it.value }
@@ -174,7 +177,7 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
     /** A download's refetch, answered from the copy, as the page would have had it. */
     val downloads = Interceptor { chain ->
         val request = chain.request()
-        val reply = answer(CopyRequest(request.method, request.url.toUri(), request.headers.toMap()))
+        val reply = answer(CopyRequest(request.method, request.url.toString(), request.headers.toMap()))
             ?: CopyReply(503, emptyList(), ByteArray(0))
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(reply.status).message(reason(reply.status))
             .apply { reply.headers.forEach { (name, value) -> addHeader(name, value) } }

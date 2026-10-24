@@ -25,6 +25,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -123,7 +124,7 @@ class KeepWarmTests {
         assertFalse(store.directory(id).exists())
     }
 
-    /** The launcher's view of a copy: read once, then kept as copies come and go. */
+    /** The launcher's view of a copy: read once, off the main thread, then kept as copies come and go. */
     @Test
     fun testStampFollowsTheCopy() {
         val seal = KeySeal.random()
@@ -133,7 +134,12 @@ class KeepWarmTests {
         val fetched = Instant.ofEpochSecond(1_791_727_400)
         saveCopy(recipeBox, store, id, fetched)
         assertEquals(CopyStore.Stamp(Instant.ofEpochSecond(1_791_727_327), fetched), store.stamp(id, fetched))
-        assertEquals("read from the copy on disk", fetched, CopyStore(store.root, seal).stamp(id, fetched)?.fetched)
+        val launched = CopyStore(store.root, seal)
+        val drawn = launched.stamped.value
+        assertNull("nothing read before warm", launched.stamp(id, fetched))
+        launched.warm(fetched)
+        assertEquals("read from the copy on disk", fetched, launched.stamp(id, fetched)?.fetched)
+        assertNotEquals("and tiles drawn before it draw again", drawn, launched.stamped.value)
         assertNull("too old to show", store.stamp(id, fetched + CopyStore.maxAge.toJavaDuration()))
         store.remove(id)
         assertNull(store.stamp(id, fetched))
@@ -150,10 +156,11 @@ class KeepWarmTests {
         val id = UUID.randomUUID()
         val folder = store.directory(id).apply { mkdirs() }
         val file = """{"fetched":"2026-10-11T14:05:00Z","manifest":{"version":1,"made":"2026-10-11T14:02:07.5Z","entries":"unread"}}"""
-        File(folder, "copy.json").writeBytes(seal.seal(file.toByteArray(), "copy.json"))
+        File(folder, "copy.json").writeBytes(seal.seal(file.toByteArray(), "${folder.name}/copy.json"))
         val fetched = CopyManifest.parseDate("2026-10-11T14:05:00Z")!!
+        store.warm(fetched)
         assertEquals(CopyStore.Stamp(CopyManifest.parseDate("2026-10-11T14:02:07.5Z")!!, fetched), store.stamp(id, fetched))
-        assertNull("too old to show", CopyStore(store.root, seal).stamp(id, fetched + CopyStore.maxAge.toJavaDuration()))
+        assertNull("too old to show", CopyStore(store.root, seal).apply { warm(fetched + CopyStore.maxAge.toJavaDuration()) }.stamp(id))
         assertFalse("and deleted", folder.exists())
     }
 
@@ -169,14 +176,15 @@ class KeepWarmTests {
         assertNull(store.copy(kept))
     }
 
-    /** Android only: a file swapped for another, or sealed under another key, reads as no copy. */
+    /**
+     * Android only: a body swapped for another reads as missing, and a copy file sealed under
+     * another key, or in another's place, reads as no copy and takes its store with it.
+     */
     @Test
     fun testASealedCopyOpensOnlyWithItsKey() {
         val seal = KeySeal.random()
         val store = temporaryStore(seal)
         val id = saveCopy(recipeBox, store)
-        assertNull("another key", CopyStore(store.root, KeySeal.random()).copy(id))
-        assertNull(CopyStore(store.root, KeySeal.random()).stamp(id))
         // Each file is sealed under its own name: one moved into another's place doesn't open.
         val copy = store.copy(id)!!
         val css = copy.manifest.entries[1]
@@ -185,7 +193,13 @@ class KeepWarmTests {
         assertNull("a body in another's place", store.copy(id)!!.body(page))
         File(store.directory(id), css.body).copyTo(File(store.directory(id), "copy.json"), overwrite = true)
         assertNull("a body in the manifest's place", CopyStore(store.root, seal).copy(id))
-        assertTrue("nothing deleted", store.directory(id).exists())
+        assertFalse(store.directory(id).exists())
+        val opened = saveCopy(recipeBox, store)
+        assertNull("another key", CopyStore(store.root, KeySeal.random()).copy(opened))
+        assertFalse(store.directory(opened).exists())
+        val warmed = saveCopy(recipeBox, store)
+        assertNull("another key, at launch", CopyStore(store.root, KeySeal.random()).apply { warm() }.stamp(warmed))
+        assertFalse(store.directory(warmed).exists())
     }
 
     /** Android only: a locked phone's refusal keeps the copy; only a key gone for good deletes it. */
@@ -201,12 +215,60 @@ class KeepWarmTests {
         val id = saveCopy(recipeBox, store)
         seal.refusal = CopySeal.Locked()
         assertNull("no copy for now", CopyStore(store.root, seal).copy(id))
-        assertNull(CopyStore(store.root, seal).stamp(id))
+        val locked = CopyStore(store.root, seal).apply { warm() }
+        assertNull(locked.stamp(id))
         seal.refusal = null
+        assertNull("none until it's opened or committed", locked.stamp(id))
+        assertNotNull(locked.copy(id))
+        assertNotNull(locked.stamp(id))
         assertNotNull("back once the phone is unlocked", CopyStore(store.root, seal).copy(id))
         seal.refusal = CopySeal.Gone()
         assertNull(CopyStore(store.root, seal).copy(id))
         assertFalse("every copy goes with the key", store.directory(id).exists())
+    }
+
+    /** Android only: a key gone for good as a copy is sealed takes every file with it, so no body stays that a fetch would count as here. */
+    @Test
+    fun testAKeyGoneWhileSealingLeavesNoBodies() {
+        class Switch(key: SecretKey) : KeySeal(key) {
+            var refusal: Exception? = null
+
+            override fun seal(plain: ByteArray, name: String): ByteArray = refusal?.let { throw it } ?: super.seal(plain, name)
+        }
+        val seal = Switch(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val store = temporaryStore(seal)
+        val kept = saveCopy(recipeBox, store)
+        val id = UUID.randomUUID()
+        val body = recipeBox[1].body
+        store.writeBody(body.toByteArray(), sha(body), id)
+        seal.refusal = CopySeal.Gone()
+        assertThrows(CopySeal.Gone::class.java) { store.writeBody(recipeBox[0].body.toByteArray(), sha(recipeBox[0].body), id) }
+        assertFalse("the body sealed before goes", store.hasBody(sha(body), id))
+        assertFalse("and every copy", store.exists(kept))
+    }
+
+    /** Android only: a body sealed for one store doesn't open in another's place. */
+    @Test
+    fun testABodyOpensOnlyInItsOwnStore() {
+        val store = temporaryStore()
+        val (one, other) = saveCopy(recipeBox, store) to saveCopy(recipeBox, store)
+        val css = store.copy(one)!!.manifest.entries[1]
+        assertNotNull(store.copy(other)!!.body(css))
+        File(store.directory(one), css.body).copyTo(File(store.directory(other), css.body), overwrite = true)
+        assertNull(store.copy(other)!!.body(css))
+    }
+
+    /** Android only: a copy that doesn't open where it is goes, bodies and all, so the next fetch brings every body again. */
+    @Test
+    fun testACopyThatFailsItsTagGoesWhole() {
+        val store = temporaryStore()
+        val (one, other) = saveCopy(recipeBox, store) to UUID.randomUUID()
+        store.directory(one).copyRecursively(store.directory(other))
+        assertNull(store.copy(other))
+        assertFalse("its bodies went with it", store.directory(other).exists())
+        assertEquals(CopyFetcher.Outcome.Updated, refresh(Stub().apply { serve(recipeBox) }, store, other))
+        val copy = store.copy(other)!!
+        assertEquals(recipeBox[0].body, copy.body(copy.manifest.entries[0])?.decodeToString())
     }
 
     // The fetch
@@ -277,14 +339,14 @@ class KeepWarmTests {
 
     // What a copy answers
 
-    private fun responder(): CopyResponder {
+    private fun responder(answers: List<Answer> = recipeBox): CopyResponder {
         val store = temporaryStore()
-        val copy = store.copy(saveCopy(recipeBox, store))!!
+        val copy = store.copy(saveCopy(answers, store))!!
         return CopyResponder(appHost, "Recipe Box", "/", copy)
     }
 
     private fun request(target: String, headers: Map<String, String> = emptyMap(), method: String = "GET", mainFrame: Boolean = false) =
-        CopyRequest(method, URI("https://$appHost$target"), headers, mainFrame)
+        CopyRequest(method, "https://$appHost$target", headers, mainFrame)
 
     @Test
     fun testReadsComeFromTheCopy() {
@@ -359,16 +421,16 @@ class KeepWarmTests {
     @Test
     fun testOnlyTheAppsOwnHost() {
         val server = CopyServer(responder())
-        assertEquals(200, server.answer(CopyRequest("GET", URI("https://RECIPES.tailabc123.ts.net.:443/")))?.status)
-        assertNull(server.answer(CopyRequest("GET", URI("https://notes.tailabc123.ts.net/"))))
-        assertNull(server.answer(CopyRequest("GET", URI("https://$appHost:8443/"))))
+        assertEquals(200, server.answer(CopyRequest("GET", "https://RECIPES.tailabc123.ts.net.:443/"))?.status)
+        assertNull(server.answer(CopyRequest("GET", "https://notes.tailabc123.ts.net/")))
+        assertNull(server.answer(CopyRequest("GET", "https://$appHost:8443/")))
     }
 
     /** While a copy shows, only the app's own address is answered; the route's fence takes the rest. */
     @Test
     fun testCopyContentRulesLetOnlyTheAppsAddressThrough() {
         val server = CopyServer(responder())
-        fun served(url: String) = server.serves(URI(url))
+        fun served(url: String) = KeepWarm.address(url)?.let(server::serves) == true
         assertTrue(served("https://$appHost/api/recipes"))
         assertTrue(served("https://${appHost.uppercase()}:443/"))
         assertFalse("another port", served("https://$appHost:8443/api"))
@@ -377,6 +439,30 @@ class KeepWarmTests {
         assertFalse("a name that only starts like the app's", served("https://$appHost.evil.example/"))
         assertFalse("the internet", served("https://project.supabase.co/rest/v1/items"))
         assertFalse(served("http://$appHost/"))
+    }
+
+    /**
+     * Android only: WebView hands over URLs as Chromium sends them, which java.net.URI may
+     * refuse, and each target is what the connector records for it (Go's RequestURI, whose
+     * outputs these are).
+     */
+    @Test
+    fun testTargetsAreWhatTheConnectorRecords() {
+        fun target(request: String) = KeepWarm.address("https://$appHost$request#part")?.target
+        assertEquals("/api/items?filter={%22done%22:false}|x^`", target("/api/items?filter={%22done%22:false}|x^`"))
+        assertEquals("/a%7Cb%5Ec", target("/a|b^c"))
+        assertEquals("/a%7Cb/c%21%27%28%29%2A", target("/a|b%2Fc!'()*"))
+        assertEquals("/plain/path!$&'()*+,;=:@[]", target("/plain/path!$&'()*+,;=:@[]"))
+        assertEquals("/a?", target("/a?"))
+        assertEquals("/%7Bx%7D", target("/%7Bx%7D"))
+        assertEquals("/caf%C3%A9?q=%C3%A9", target("/caf%C3%A9?q=%C3%A9"))
+        assertEquals("/", target(""))
+        // Go refuses a signed escape (400), so it's left as sent, matching nothing the connector records.
+        assertEquals("/x%01%7C", target("/x%01|"))
+        assertEquals("/x%+1|", target("/x%+1|"))
+        assertEquals("/x%-1|", target("/x%-1|"))
+        val held = responder(recipeBox + Answer("/api/items?filter={%22done%22:false}", headers = mapOf("Content-Type" to "application/json"), body = "[]"))
+        assertEquals("[]", CopyServer(held).answer(CopyRequest("GET", "https://$appHost/api/items?filter={%22done%22:false}"))?.text)
     }
 
     /** Live again, the app picks up where the person moved on to in the copy only when the copy held that page, else where the copy took over. */
@@ -461,6 +547,20 @@ class KeepWarmTests {
         session.close()
     }
 
+    /** Android only: while a store's data goes, no fetch starts that could bring its copy back. */
+    @Test
+    fun testNoFetchStartsWhileAStoreGoes() = runTest {
+        val app = sessionApp
+        KeepWarmSession.removing(app.dataStoreID) {
+            KeepWarmSession.removing(app.dataStoreID) {}
+            KeepWarmSession.refreshIfDue(app, { null }, this@runTest)
+            assertNull("a fetch started under the removal, once another of the store's ended", KeepWarmSession.fetches[app.dataStoreID])
+        }
+        KeepWarmSession.refreshIfDue(app, { null }, this)
+        assertNotNull("and one starts once it's gone", KeepWarmSession.fetches[app.dataStoreID])
+        testScheduler.advanceUntilIdle()
+    }
+
     /**
      * A view the pool drops while its copy opens, and the one that replaces it: the first open
      * comes to nothing, and the copy the second shows keeps its address and its guard.
@@ -479,7 +579,7 @@ class KeepWarmTests {
         if (opening.await() != null) dropped.close()
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
         assertNull("the replacement's copy lost its guard", KeepWarmSession.fetches[app.dataStoreID])
-        assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", URI("https://$appHost/")))?.status)
+        assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", "https://$appHost/"))?.status)
         assertTrue(KeepWarmSession.serving(app.dataStoreID) === replacement.server)
         replacement.close()
         assertNull(KeepWarmSession.serving(app.dataStoreID))

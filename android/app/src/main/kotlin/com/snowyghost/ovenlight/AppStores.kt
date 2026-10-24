@@ -38,18 +38,17 @@ class WebProfiles(private val context: Context, private val discard: (UUID) -> U
         val name = profileName(store)
         // A view still showing it routes nowhere from now on.
         Core.clearRoute(ProxyChallenge.routeKey(name))
-        // Its copy goes with it, after any fetch under way, which could bring it back.
-        KeepWarmSession.stopFetching(store)
-        withContext(Dispatchers.IO) { CopyStore.shared.remove(store) }
+        // Its copy goes with it, with no fetch under way that could bring it back.
+        KeepWarmSession.removing(store) { withContext(Dispatchers.IO) { CopyStore.shared.remove(store) } }
         ProfileDeletions.enqueue(context, name)
         if (!ready()) return
         val profile = ProfileStore.getInstance().getProfile(name) ?: return
         suspendCancellableCoroutine { done -> WebStorageCompat.deleteBrowsingData(profile.webStorage) { if (done.isActive) done.resume(Unit) } }
     }
 
-    override fun delete(store: UUID) {
+    override suspend fun delete(store: UUID) {
         val name = profileName(store)
-        CopyStore.shared.remove(store)
+        KeepWarmSession.removing(store) { withContext(Dispatchers.IO) { CopyStore.shared.remove(store) } }
         val deleted = WebViewSetup.state.value == WebViewSetup.State.Ready &&
             runCatching { ProfileStore.getInstance().deleteProfile(name) }.getOrDefault(false)
         if (!deleted) ProfileDeletions.enqueue(context, name)
