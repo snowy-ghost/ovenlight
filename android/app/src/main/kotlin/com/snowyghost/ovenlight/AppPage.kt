@@ -293,6 +293,7 @@ class AppPage(
 
     internal fun offScreen() {
         shown = false
+        endLiveCheck()
         edges.takenAway()
         view.onPause()
         capture.stop()
@@ -809,8 +810,9 @@ class AppPage(
     }
 
     /**
-     * Ovenlight left: the check ends, since it would count the time away against the computer,
-     * and the return's [appeared] starts a new one.
+     * The page left the screen, or Ovenlight left: the check ends, since off screen it would
+     * swap a pooled page for its copy, and away it would count the time away against the
+     * computer. The next [appeared] starts a new one.
      */
     internal fun endLiveCheck() {
         liveCheck?.cancel()
