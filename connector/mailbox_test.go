@@ -457,9 +457,10 @@ func TestPilotCounts(t *testing.T) {
 	phone := newDevice(t, "a1")
 
 	// Misses come with a registration: missing and old for a copy the app keeps, copiesOff
-	// for one it doesn't.
+	// for one it doesn't. A device counts at most maxMisses a day, however often it registers.
 	register(n, ownerID, `{"token": "`+phone.token+`", "key": "`+phone.key+`", "enabled": true, "misses": {"none": 2, "old": 1}}`)
 	register(n, ownerID, `{"token": "`+phone.token+`", "key": "`+phone.key+`", "enabled": true, "misses": {"none": 1000}}`)
+	register(n, ownerID, `{"token": "`+phone.token+`", "key": "`+phone.key+`", "enabled": true, "misses": {"old": 50}}`)
 
 	// A claim counts its wait from a minute up, at most 8 days.
 	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
@@ -476,7 +477,7 @@ func TestPilotCounts(t *testing.T) {
 		t.Fatalf("apps: %+v", v.Apps)
 	}
 	a := v.Apps[0]
-	if a.Slug != "coach" || a.Missing != 2+maxMisses || a.Old != 1 || a.CopiesOff != 3 || len(a.Waits) != 1 ||
+	if a.Slug != "coach" || a.Missing != maxMisses-1 || a.Old != 1 || a.CopiesOff != 3 || len(a.Waits) != 1 ||
 		a.Waits[0].Name != "Sam" || a.Waits[0].Seconds != int64(maxWait/time.Second) {
 		t.Fatalf("counts: %+v", a)
 	}
@@ -484,6 +485,13 @@ func TestPilotCounts(t *testing.T) {
 	if len(lines) != 1 || !strings.Contains(lines[0], "1 person waited for this computer to accept an invite, the longest 8 days") ||
 		!strings.Contains(lines[0], "--keep-warm everyone") {
 		t.Errorf("status: %q", lines)
+	}
+
+	// The next day it counts again.
+	clock.add(24 * time.Hour)
+	register(n, ownerID, `{"token": "`+phone.token+`", "key": "`+phone.key+`", "enabled": true, "misses": {"none": 1}}`)
+	if a = d.pilotView().Apps[0]; a.Missing != maxMisses {
+		t.Fatalf("the next day: %+v", a)
 	}
 
 	// Saved, they come back, and a week on they're no longer shown.

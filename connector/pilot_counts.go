@@ -24,7 +24,8 @@ const (
 	maxWait = 8 * 24 * time.Hour
 	// minWait is the shortest: a claim that waited less didn't wait for this computer.
 	minWait = time.Minute
-	// maxMisses is the most misses one registration counts, so no phone can inflate them.
+	// maxMisses is the most misses one device counts in a day, so a phone can't inflate
+	// them by registering again and again.
 	maxMisses = 100
 )
 
@@ -42,6 +43,8 @@ type dayCounts struct {
 	Missing   int         `json:"missing,omitempty"`
 	Old       int         `json:"old,omitempty"`
 	CopiesOff int         `json:"copiesOff,omitempty"`
+	// Devices is the misses each device counted that day, by its tailnet ID.
+	Devices map[string]int `json:"devices,omitempty"`
 }
 
 // appCounts is one app's counts over the last countsShown days, as pilotView shows them.
@@ -111,14 +114,22 @@ func (c *pilotCounts) waited(slug, name string, waited time.Duration) {
 	})
 }
 
-// missed counts the openings a phone found no copy (none) or an old one: as missing and
-// old when the app keeps copies for that person, else as copiesOff.
-func (c *pilotCounts) missed(slug string, none, old int, kept bool) {
-	none, old = min(max(none, 0), maxMisses), min(max(old, 0), maxMisses)
+// missed counts the openings a device found no copy (none) or an old one, up to
+// maxMisses a day: as missing and old when the app keeps copies for that person, else as
+// copiesOff.
+func (c *pilotCounts) missed(slug, device string, none, old int, kept bool) {
+	none, old = max(none, 0), max(old, 0)
 	if none+old == 0 {
 		return
 	}
 	c.add(slug, func(d *dayCounts) {
+		if d.Devices == nil {
+			d.Devices = map[string]int{}
+		}
+		left := maxMisses - d.Devices[device]
+		none = min(none, left)
+		old = min(old, left-none)
+		d.Devices[device] += none + old
 		if kept {
 			d.Missing, d.Old = d.Missing+none, d.Old+old
 		} else {
