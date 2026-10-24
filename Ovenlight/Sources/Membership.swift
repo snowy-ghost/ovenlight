@@ -75,19 +75,9 @@ extension Membership {
 struct PendingClaim: Codable, Equatable {
     var invite: InviteLink
     var accepted: Date
-    /// The data store of the app added from the invite's starter copy while its computer
-    /// couldn't be reached, which the claim keeps, and when that copy stops opening.
-    var dataStoreID: UUID?
-    var starterExpires: Date?
     /// This invite's key registered the node, so the owner's network took the link: only
     /// then may its starter copy open (`Mailbox.openStarter`).
     var registeredNode: Bool?
-
-    /// Links the claim to its starter app again, after a build before 1.1 dropped the link.
-    mutating func link(_ starter: WebApp) {
-        dataStoreID = starter.dataStoreID
-        starterExpires = starter.starterExpires
-    }
 }
 
 /// The guest memberships, saved as JSON in Application Support, protected until the first
@@ -258,18 +248,14 @@ extension URL {
 
 /// What to clean up when access ends. Pure, so the rules are tested apart from WebKit.
 enum GuestCleanup {
-    /// The claim a starter app (`WebApp.isStarter`) waits on: its membership's for its host,
-    /// the one linked to its store, else one a build before 1.1 left with no link. None once
-    /// another app holds the host, which that build added when it claimed one of the host's
-    /// invites.
+    /// The claim a starter app (`WebApp.isStarter`) waits on: its membership's for the invite
+    /// it opened for (`WebApp.starterInvite`). None once another app holds the host, which a
+    /// build before 1.1 added when it claimed one of the host's invites.
     static func claim(of starter: WebApp, apps: [WebApp], in memberships: [Membership]) -> PendingClaim? {
         let host = Discovery.normalizedHost(starter.host)
         guard !apps.contains(where: { !$0.isStarter && $0.membershipID == starter.membershipID && Discovery.normalizedHost($0.host) == host })
         else { return nil }
-        let claims = memberships.first { $0.id == starter.membershipID }?.pendingClaims.filter {
-            Discovery.normalizedHost($0.invite.host) == host
-        } ?? []
-        return claims.first { $0.dataStoreID == starter.dataStoreID } ?? claims.first { $0.dataStoreID == nil }
+        return memberships.first { $0.id == starter.membershipID }?.pendingClaims.first { $0.invite.invite == starter.starterInvite }
     }
 
     /// Memberships with no app left and no invite waiting: their node leaves.

@@ -44,8 +44,9 @@ testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or
 testAClaimGivesTheStarterAppItsNames           # iPhone only: starter copies are Pilot Light's mailbox
 testAStarterAppIsSavedWhere10SkipsIt           # iPhone only, as above
 testAClaimEndsTheStarter                       # iPhone only, as above
-testAStarterWaitsOnItsHostsClaim               # iPhone only, as above
-testAStartersClaimGetsBackWhat10Dropped        # iPhone only, as above
+testAStarterWaitsOnItsInvitesClaim             # iPhone only, as above
+testAStarterFindsItsClaimAfter10SavesTheMemberships  # iPhone only, as above
+testAStarterAnotherInviteClaimedKeepsItsCopy   # iPhone only, as above
 testOnlyAStateWithNoLoginRegistersWithTheKey   # iPhone only, as above: whether a starter may open
 EOF
 }

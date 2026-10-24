@@ -305,10 +305,8 @@ final class GuestManager: ObservableObject {
     }
 
     /// The app added from the invite's starter copy, while its claim waits.
-    func starterApp(for invite: InviteLink) -> WebApp? {
-        guard let id = membershipID(for: invite.invite),
-              let storeID = store[id]?.pendingClaims.first(where: { $0.invite.invite == invite.invite })?.dataStoreID else { return nil }
-        return registry?.apps.first { $0.dataStoreID == storeID }
+    func starterApp(for inviteID: String) -> WebApp? {
+        registry?.apps.first { $0.starterInvite == inviteID }
     }
 
     /// A look found these hosts answering: the claims waiting on them go on.
@@ -384,9 +382,7 @@ final class GuestManager: ObservableObject {
     func cancel(_ inviteID: String) async {
         phases[inviteID] = nil
         guard let id = membershipID(for: inviteID), let membership = store[id] else { return }
-        let starter = membership.pendingClaims.first { $0.invite.invite == inviteID }.flatMap { claim in
-            registry?.apps.first { $0.dataStoreID == claim.dataStoreID }
-        }
+        let starter = starterApp(for: inviteID)
         store.update(id) { $0.pendingClaims.removeAll { $0.invite.invite == inviteID } }
         if let starter { await registry?.remove(starter.id) }
         await collectOrphans()
@@ -396,16 +392,14 @@ final class GuestManager: ObservableObject {
     /// Finishes joins interrupted by a relaunch or a lost connection.
     func resumePending() async {
         await settleStarters()
+        // A starter copy past its invite's expiry stops opening, once it's off screen.
+        for app in registry?.apps ?? [] {
+            guard let expires = app.starterExpires, expires < .now, KeepWarmSession.showing[app.dataStoreID] == nil else { continue }
+            await KeepWarmSession.stopFetching(app.dataStoreID)
+            CopyStore.shared.remove(app.dataStoreID)
+        }
         for membership in store.memberships {
-            for claim in membership.pendingClaims {
-                // A starter copy past its invite's expiry stops opening, once it's off screen.
-                if let storeID = claim.dataStoreID, let expires = claim.starterExpires, expires < .now,
-                   KeepWarmSession.showing[storeID] == nil {
-                    await KeepWarmSession.stopFetching(storeID)
-                    CopyStore.shared.remove(storeID)
-                }
-                resume(claim.invite.invite, in: membership.id)
-            }
+            for claim in membership.pendingClaims { resume(claim.invite.invite, in: membership.id) }
         }
     }
 
@@ -516,10 +510,8 @@ final class GuestManager: ObservableObject {
         switch outcome {
         case .claimed(let response):
             let (owner, appName, slug) = response.names(for: invite)
-            let starter = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }?.dataStoreID
-            // The app added from the starter copy is the one returned, its storage kept.
-            let app = registry?.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner,
-                                          dataStoreID: starter)
+            // A starter app for the host, whichever invite opened it, is the one returned, its storage kept.
+            let app = registry?.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner)
             store.update(membershipID) {
                 $0.pendingClaims.removeAll { $0.invite.invite == inviteID }
                 $0.ownerName = owner
@@ -540,7 +532,7 @@ final class GuestManager: ObservableObject {
     /// mailbox and the link's signing key signed it, so it opens while the claim waits for
     /// the computer. Not for an app already here, which keeps its own storage.
     private func openStarter(_ inviteID: String, in membershipID: String) async {
-        guard let claim = store[membershipID]?.pendingClaims.first(where: { $0.invite.invite == inviteID }), claim.dataStoreID == nil,
+        guard let claim = store[membershipID]?.pendingClaims.first(where: { $0.invite.invite == inviteID }),
               claim.invite.sign != nil, NetworkPath.shared.isSatisfied,
               registry?.apps.contains(where: { $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == claim.invite.host }) == false
         else { return }
@@ -548,17 +540,12 @@ final class GuestManager: ObservableObject {
         // The claim may have landed or been withdrawn meanwhile.
         guard pendingInvite(inviteID, in: membershipID) != nil else { return CopyStore.shared.remove(starter.storeID) }
         log.notice("\(claim.invite.host, privacy: .public): opening its starter copy while the claim waits")
-        store.update(membershipID) { membership in
-            guard let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }) else { return }
-            membership.pendingClaims[index].dataStoreID = starter.storeID
-            membership.pendingClaims[index].starterExpires = starter.expires
-        }
         // The membership's owner name stays until a claim gives one, and the claim's names
         // replace the link's on this app.
         let invite = claim.invite
         registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
                             sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID,
-                            starterExpires: starter.expires)
+                            starterExpires: starter.expires, starterInvite: inviteID)
     }
 
     private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {
@@ -567,10 +554,11 @@ final class GuestManager: ObservableObject {
         // still leaves the app; say so rather than fail.
         let invite = pendingInvite(inviteID, in: membershipID)
         let host = invite.map { Discovery.normalizedHost($0.host) }
-        // The app added from a starter copy isn't one already here: a final failure takes it.
-        let listed = registry?.apps.filter { $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host } ?? []
-        let starter = listed.first(where: \.isStarter)
-        let existing = error == .wrongNetwork ? nil : listed.first { !$0.isStarter }
+        // The app this invite's starter copy added isn't one already here: a final failure takes it.
+        let starter = starterApp(for: inviteID)
+        let existing = error == .wrongNetwork ? nil : registry?.apps.first {
+            !$0.isStarter && $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host
+        }
         phases[inviteID] = existing.map { .joined($0.id) } ?? .failed(error)
         // A node that never joined shouldn't sit on a refused or unused key; the next
         // start registers with the next invite's key.
@@ -677,21 +665,12 @@ final class GuestManager: ObservableObject {
     }
 
     /// After a build before 1.1 ran: it can't read a starter app (`WebApp.isStarter`), so it
-    /// saw only the claim, which it may have finished or dropped, and its save of the
-    /// memberships dropped what the claim knew of the starter. A starter without a claim
-    /// goes, and a claim that lost its starter gets it back (`GuestCleanup.claim(of:apps:in:)`).
+    /// saw only the claim, which it may have finished or dropped. A starter whose claim is
+    /// gone, or whose host that build claimed, goes (`GuestCleanup.claim(of:apps:in:)`).
     private func settleStarters() async {
         guard let registry, registry.readInFull, store.readInFull else { return }
-        for app in registry.apps where app.isStarter {
-            guard let id = app.membershipID, let claim = GuestCleanup.claim(of: app, apps: registry.apps, in: store.memberships) else {
-                await registry.remove(app.id)
-                continue
-            }
-            guard claim.dataStoreID == nil else { continue }
-            store.update(id) { membership in
-                guard let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == claim.invite.invite }) else { return }
-                membership.pendingClaims[index].link(app)
-            }
+        for app in registry.apps where app.isStarter && GuestCleanup.claim(of: app, apps: registry.apps, in: store.memberships) == nil {
+            await registry.remove(app.id)
         }
     }
 

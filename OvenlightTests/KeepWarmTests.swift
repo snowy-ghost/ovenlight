@@ -1149,3 +1149,42 @@ final class KeepWarmSessionTests: XCTestCase {
         replacement.close()
     }
 }
+
+/// A starter copy and the app it becomes.
+@MainActor
+final class StarterCopyTests: XCTestCase {
+    /// Two invites for one host, the first with its starter copy open: the second's claim
+    /// landing makes the starter the app, and the first's expiry or withdrawal leaves that
+    /// app and its copy alone.
+    func testAStarterAnotherInviteClaimedKeepsItsCopy() async throws {
+        func invite() -> InviteLink {
+            InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "recipes",
+                       invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam")
+        }
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let first = invite(), second = invite()
+        await guests.accept(first)
+        await guests.accept(second)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite))
+        XCTAssertEqual(guests.membershipID(for: second.invite), membershipID)
+        let storeID = try saveCopy(recipeBox, in: .shared)
+        defer { CopyStore.shared.remove(storeID) }
+        registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID, sharedBy: "Riley",
+                           dataStoreID: storeID, starterExpires: .now - 1, starterInvite: first.invite)
+        XCTAssertEqual(guests.starterApp(for: first.invite)?.dataStoreID, storeID)
+
+        // The second invite's claim lands, as its join adds it.
+        let app = registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID, sharedBy: "Riley")
+        XCTAssertEqual(app.dataStoreID, storeID)
+        XCTAssertNil(guests.starterApp(for: first.invite))
+        await guests.resumePending()
+        XCTAssertNotNil(CopyStore.shared.stamp(for: storeID), "the first invite's expiry took the app's copy")
+        await guests.cancel(first.invite)
+        XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "withdrawing the first invite took the app")
+        XCTAssertNotNil(CopyStore.shared.stamp(for: storeID))
+        await guests.leave(membershipID)
+    }
+}

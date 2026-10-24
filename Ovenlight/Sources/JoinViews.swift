@@ -239,7 +239,7 @@ private struct JoinInviteView: View {
             case (.joined, _), (nil, .alreadyAdded):
                 title(ConnectionCopy.joined(invite.name))
                 detail("It’s with your apps now, shared by \(invite.owner).")
-            case (.failed(let error), _) where error.isRetryable && guests.starterApp(for: invite) != nil:
+            case (.failed(let error), _) where error.isRetryable && guests.starterApp(for: invite.invite) != nil:
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(ConnectionCopy.starterReady(owner: invite.owner, app: invite.name))
             case (.failed(let error), _):
@@ -289,7 +289,7 @@ private struct JoinInviteView: View {
                 Button { Task { await guests.accept(invite) } } label: { Text("Join Again").minimumHitArea() }
             case (.failed(let error), _) where error.isRetryable:
                 // A starter copy opens while the claim waits for the computer.
-                if let starter = guests.starterApp(for: invite) {
+                if let starter = guests.starterApp(for: invite.invite) {
                     primary("Open \(invite.name)") { open(starter.id) }
                     Button { Task { await guests.retry(invite.invite) } } label: { Text("Try Again").minimumHitArea() }
                 } else {
@@ -299,7 +299,7 @@ private struct JoinInviteView: View {
             case (.failed, _), (nil, .ownApp):
                 primary("Done", action: close)
             case (.joining, _), (.claiming, _):
-                if let starter = guests.starterApp(for: invite) {
+                if let starter = guests.starterApp(for: invite.invite) {
                     primary("Open \(invite.name)") { open(starter.id) }
                 }
             case (nil, .ready):

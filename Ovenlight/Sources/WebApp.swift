@@ -26,12 +26,13 @@ struct WebApp: Codable, Identifiable, Hashable {
     /// tile shows the blue dot the Home Screen gives newly installed apps.
     var isNew: Bool
     /// For an app added from an invite's starter copy while its claim waits
-    /// (`GuestManager.openStarter`): when the copy stops opening, the invite's expiry. A
-    /// starter is saved with its address under `starterURL`, so a build before 1.1, which
-    /// needs `startURL`, keeps the entry as it is and sees only the claim: it would take an
-    /// app already listed for the host as claimed, and drop the claim. Its save of the
-    /// memberships drops what the claim knew of the starter, which this entry still has.
+    /// (`GuestManager.openStarter`): when the copy stops opening, the invite's expiry, and
+    /// the invite it opened for, which only this entry records. A starter is saved with its
+    /// address under `starterURL`, so a build before 1.1, which needs `startURL`, keeps the
+    /// entry as it is, these two with it, and sees only the claim: it would take an app
+    /// already listed for the host as claimed, and drop the claim.
     var starterExpires: Date?
+    var starterInvite: String?
 
     init(name: String, startURL: URL, themeColorHex: String? = nil, discovered: Bool = false) {
         self.id = UUID()
@@ -69,6 +70,7 @@ extension WebApp {
         } else {
             startURL = try c.decode(URL.self, forKey: .starterURL)
             starterExpires = try c.decode(Date.self, forKey: .starterExpires)
+            starterInvite = try? c.decodeIfPresent(String.self, forKey: .starterInvite)
         }
         dataStoreID = try c.decode(UUID.self, forKey: .dataStoreID)
         // A shared app without its membership would count as the owner's own.
@@ -89,6 +91,7 @@ extension WebApp {
         try c.encode(name, forKey: .name)
         try c.encode(startURL, forKey: isStarter ? .starterURL : .startURL)
         try c.encodeIfPresent(starterExpires, forKey: .starterExpires)
+        try c.encodeIfPresent(starterInvite, forKey: .starterInvite)
         try c.encodeIfPresent(themeColorHex, forKey: .themeColorHex)
         try c.encodeIfPresent(iconFile, forKey: .iconFile)
         try c.encode(dataStoreID, forKey: .dataStoreID)
@@ -101,8 +104,8 @@ extension WebApp {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, startURL, starterURL, starterExpires, themeColorHex, iconFile, dataStoreID, discovered, manifestName, slug,
-             membershipID, sharedBy, isNew
+        case id, name, startURL, starterURL, starterExpires, starterInvite, themeColorHex, iconFile, dataStoreID, discovered,
+             manifestName, slug, membershipID, sharedBy, isNew
     }
 }
 

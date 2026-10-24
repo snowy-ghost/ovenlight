@@ -115,27 +115,26 @@ final class AppRegistry: ObservableObject {
     }
 
     /// Adds an app someone shared, once its invite is claimed, or, as a starter opening until
-    /// `starterExpires`, while it's claimed with its starter copy in `dataStoreID`. An app
-    /// already listed for that host in that membership is returned with its storage kept, and
-    /// the app its starter copy added takes the claim's names in place of the link's and stops
-    /// being a starter. Every app of the membership takes the owner's name as this claim gave
-    /// it, the same one its membership keeps.
+    /// `starterExpires`, from the starter copy in `dataStoreID` that invite `starterInvite`
+    /// opened while its claim waits. An app already listed for that host in that membership is
+    /// returned with its storage kept. A starter listed there, whichever of the host's invites
+    /// opened it, becomes the claimed app: it takes the claim's names in place of the link's
+    /// and stops being a starter. Every app of the membership takes the owner's name as this
+    /// claim gave it, the same one its membership keeps.
     @discardableResult
     func addShared(name: String, host: String, slug: String, membershipID: String, sharedBy: String, dataStoreID: UUID? = nil,
-                   starterExpires: Date? = nil) -> WebApp {
+                   starterExpires: Date? = nil, starterInvite: String? = nil) -> WebApp {
         let host = Discovery.normalizedHost(host)
         let renamed = apps.indices.filter { apps[$0].membershipID == membershipID && apps[$0].sharedBy != sharedBy }
         for index in renamed { apps[index].sharedBy = sharedBy }
         if !renamed.isEmpty { save() }
         if let index = apps.firstIndex(where: { $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == host }) {
-            if let dataStoreID, apps[index].dataStoreID == dataStoreID, apps[index].manifestName != name || apps[index].slug != slug {
+            if apps[index].isStarter, starterExpires == nil {
                 if apps[index].hasDefaultName { apps[index].name = name }
                 apps[index].manifestName = name
                 apps[index].slug = slug
-                save()
-            }
-            if apps[index].isStarter, starterExpires == nil {
                 apps[index].starterExpires = nil
+                apps[index].starterInvite = nil
                 save()
             }
             return apps[index]
@@ -143,6 +142,7 @@ final class AppRegistry: ObservableObject {
         var app = WebApp(name: name, startURL: URL(string: "https://\(host)/")!)
         if let dataStoreID { app.dataStoreID = dataStoreID }
         app.starterExpires = starterExpires
+        app.starterInvite = starterInvite
         app.manifestName = name
         app.slug = slug
         app.membershipID = membershipID
