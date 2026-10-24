@@ -235,7 +235,7 @@ fun HomeScreenGrid(
     offline: Set<UUID>,
     open: (WebApp) -> Unit,
     /** When the Keep Warm copy each offline app opens as was made. */
-    copies: Map<UUID, Instant> = emptyMap(),
+    copies: Map<UUID, Instant>,
     /** Moves an app to an index in the list, and saves the order. */
     move: (UUID, Int) -> Unit,
     addApp: () -> Unit,

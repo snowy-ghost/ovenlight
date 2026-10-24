@@ -393,8 +393,16 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   const down = navigation?.responseStatus === 502 && document.contentType === "text/plain";
   const color = c => typeof c === "string" && c.length <= 128 ? c : null;
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
-    header: color(header ?? background), background: color(background), down: down === true };
+    header: color(header ?? background), background: color(background), down: down === true,
+    blank: location.href === "about:blank" };
 })()"""
+
+        /**
+         * Whether the script read the view's first, empty document: WebView finishes a first
+         * navigation another replaced before it committed, such as a reload while the start page
+         * is on its way, and the one that replaced it finishes in turn.
+         */
+        fun isBlank(result: String?): Boolean = flag(result, "blank")
 
         /**
          * Whether the page the script read is a plain-text 502, the connector's answer for an app
@@ -402,9 +410,11 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * it before it reports the error. A script can't read the connector's code, so an app's
          * own plain-text 502 first page counts too.
          */
-        fun appIsDown(result: String?): Boolean {
+        fun appIsDown(result: String?): Boolean = flag(result, "down")
+
+        private fun flag(result: String?, name: String): Boolean {
             val fields = result?.let { runCatching { ovenlightJSON.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-            return (fields?.get("down") as? JsonPrimitive)?.booleanOrNull == true
+            return (fields?.get(name) as? JsonPrimitive)?.booleanOrNull == true
         }
 
         /** The script's answer, a JSON object; anything else is a page that didn't ask to cover the screen. */

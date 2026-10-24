@@ -913,7 +913,7 @@ class AppPage(
             view.evaluateJavascript(PageLook.script) {
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
                 // a page that has since gone no longer counts.
-                if (destroyed || navigationFailed || this@AppPage.unloads != unloads) return@evaluateJavascript
+                if (destroyed || navigationFailed || this@AppPage.unloads != unloads || PageLook.isBlank(it)) return@evaluateJavascript
                 val inCopy = copyMade.value != null
                 if (!loaded.value && !inCopy && PageLook.appIsDown(it)) {
                     navigationFailed = true
