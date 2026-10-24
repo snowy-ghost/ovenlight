@@ -1278,6 +1278,44 @@ final class KeepWarmSessionTests: XCTestCase {
         return (coordinator, webView, controller.view)
     }
 
+    /// A guest's app with a copy, and its membership's node, which the app's route names, so
+    /// the page's looks run. The node is down until a test pretends it's up. Its front proxy
+    /// sends the live app to a computer that takes the connection and never answers.
+    private func guestApp() async throws -> (WebApp, MembershipNode) {
+        let nodes = NodeManager.shared
+        let invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-1", owner: "Riley",
+                                app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam")
+        let membership = Membership(invite: invite)
+        nodes.memberships.upsert(membership)
+        addTeardownBlock { @MainActor in await nodes.removeGuest(membership.id) }
+        let node = try XCTUnwrap(nodes.guests[membership.id])
+        var app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!)
+        app.membershipID = membership.id
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        addTeardownBlock { CopyStore.shared.remove(app.dataStoreID) }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        let computer = FakeNodeProxy()
+        computer.accepts = true
+        try await computer.start()
+        node.front.setUpstream(.init(host: "127.0.0.1", port: computer.port, username: computer.username, password: computer.password))
+        addTeardownBlock { @MainActor in
+            node.front.stop()
+            computer.stop()
+        }
+        return (app, node)
+    }
+
+    /// Shows the copy of `coordinator`'s app as when its computer answers and its pages don't
+    /// load, and waits for the copy's page.
+    private func showDownAppsCopy(_ coordinator: WebCoordinator, in webView: WKWebView) async throws {
+        coordinator.hasLoadedOnce = false
+        for _ in 0..<3 { coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
+        for _ in 0..<100 where !(coordinator.copyMade != nil && coordinator.hasLoadedOnce) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(coordinator.copyMade, "no copy")
+        XCTAssertTrue(coordinator.hasLoadedOnce, "the copy's page didn't load")
+    }
+
     /// A live page's check that its computer is still there ends once the page closes to the
     /// launcher: off screen it would swap the page the pool keeps for its copy. Opening the
     /// app again starts a new one.
@@ -1549,5 +1587,26 @@ final class KeepWarmSessionTests: XCTestCase {
         let error = await browser.load("https://\(appHost)/")
         XCTAssertNil(error, "the address goes to the replacement's copy")
         replacement.close()
+    }
+
+    /// A live page that moved to a document it made itself, at a blob address, then gave way
+    /// to its copy. The blob is gone by the time the app is back, so the live app picks up
+    /// at its start page, where the copy was, and not at the blob, which would fail to load
+    /// at every try.
+    func testALivePagesOwnBlobGoesLiveAtItsStartPage() async throws {
+        let (app, node) = try await guestApp()
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        webView.loadHTMLString("<script>location.href = URL.createObjectURL(new Blob(['<h1>Report</h1>'], { type: 'text/html' }))</script>",
+                               baseURL: app.startURL)
+        for _ in 0..<50 where !(webView.url?.scheme == "blob" && coordinator.hasLoadedOnce) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(webView.url?.scheme, "blob")
+        try await showDownAppsCopy(coordinator, in: webView)
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        node.pretend(readyWith: StubProtocol.session())
+        coordinator.reload()
+        for _ in 0..<100 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(coordinator.copyMade, "the copy didn't go live")
+        XCTAssertEqual(coordinator.returnTo, app.startURL)
     }
 }

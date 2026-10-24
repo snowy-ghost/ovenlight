@@ -674,6 +674,14 @@ final class MembershipNode: ObservableObject {
         return reach
     }
 
+    #if DEBUG
+    /// For tests: as if the node were up, checking apps through `session`.
+    func pretend(readyWith session: URLSession) {
+        cachedSession = session
+        state = .ready
+    }
+    #endif
+
     private func send(_ event: NodeEvent) {
         let next = NodeMachine.next(state, event)
         if next != state {

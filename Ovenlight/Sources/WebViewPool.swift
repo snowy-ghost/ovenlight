@@ -308,8 +308,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Ends Try Again's "Looking for" over a copy (see `lookAgain`).
     private var looking: Task<Void, Never>?
     /// Where the live app picks up after a copy (see `leaveCopy`), which `load` keeps loading
-    /// until a live page has, and the page the copy opened on.
-    private var returnTo: URL?
+    /// until a live page has, and the page the copy opened on. Not private, for tests.
+    private(set) var returnTo: URL?
     private var copyLanding: URL?
     /// Whether the copy showing looks for the computer by itself (see `showCopy`). It
     /// doesn't when the computer answers and the app on it is what's down.
@@ -670,7 +670,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         copyRules = (rules, leaving, dropped)
         Self.log.notice("\(self.app.host, privacy: .public): showing its copy")
         copyMade = made
-        returnTo = returnTo ?? webView?.backForwardList.currentItem?.url
+        // Only a page at the app's own address: one of its blob documents, say, is gone once
+        // the copy replaces it, and would fail to load at every try.
+        returnTo = (returnTo ?? webView?.backForwardList.currentItem?.url).flatMap {
+            $0.scheme == "https" && Discovery.normalizedHost($0.host ?? "") == Discovery.normalizedHost(app.host)
+                && [nil, 443].contains($0.port) ? $0 : nil
+        }
         copyLanding = nil
         failedLoads = 0
         appDownLoads = 0
