@@ -341,6 +341,15 @@ func TestMailboxRevocations(t *testing.T) {
 	if off := openSlot(t, relay, kim); off.Kind != mailbox.KindOff {
 		t.Fatalf("after Keep Warm stopped: %+v", off)
 	}
+	// Removed after that, Kim's phone still hears so, though it may never have fetched off.
+	if _, err := d.revoke(res.Invite.Person, "", true); err != nil {
+		t.Fatal(err)
+	}
+	clock.add(time.Minute)
+	d.mailboxRound()
+	if gone := openSlot(t, relay, kim); gone.Kind != mailbox.KindRemoved {
+		t.Fatalf("after Kim was removed: %+v", gone)
+	}
 }
 
 // A starter copy is built as the person invited, holds only what answers them as it does

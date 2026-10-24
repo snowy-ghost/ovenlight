@@ -244,7 +244,7 @@ func (d *daemon) mailboxRound() {
 }
 
 // settlePending turns the revocations handed over into slots, for the devices that had
-// a copy.
+// a copy or still have an off record a phone may not have fetched.
 func settlePending(r *mailbox.Record, now time.Time) {
 	for _, rev := range r.Pending {
 		raw, err := push.ParseKey(rev.Key)
@@ -253,7 +253,7 @@ func settlePending(r *mailbox.Record, now time.Time) {
 		}
 		key := push.BoxManifest + "/" + mailbox.SlotName(raw)
 		slot, ok := r.Slots[key]
-		if !ok || slot.Kind != mailbox.KindCopy || slot.Device != nil {
+		if !ok || slot.Kind != mailbox.KindCopy && slot.Kind != mailbox.KindOff || slot.Device != nil {
 			continue
 		}
 		slot.Kind, slot.Device, slot.Until, slot.Sum, slot.Bodies = rev.Kind, &rev, now.Add(mailbox.RevocationKept), "", nil
