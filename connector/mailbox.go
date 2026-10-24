@@ -197,7 +197,8 @@ type boxRound struct {
 	sources map[string]bodySource // by SHA-256
 	targets []*boxTarget
 	// kept are the slots this round leaves as they were sent: of apps whose node isn't
-	// up, of builds that failed, and of apps past maxBoxApp.
+	// up, of builds that failed or are paced, of apps past maxBoxApp, and of devices
+	// sweepPush is yet to revoke.
 	kept     map[string]bool
 	tooLarge map[string]bool
 	down     map[string]bool // apps that answered no build this round
