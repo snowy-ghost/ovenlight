@@ -306,7 +306,8 @@ kept as carefully as the app's own:
   ([On the computer](#on-the-computer)). A person's copy, and the paths recorded for it,
   are deleted when they're removed, when the app's setting no longer covers them, and
   when the app is unpublished. Even when no phone of theirs asks again, a copy goes once
-  it's 30 days old, and so does a path the person hasn't used for 30 days.
+  it's 30 days old, and so does a path the person hasn't used for 30 days. Both go once
+  the person hasn't opened the app for 30 days, however often their phone asks.
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
   with the app, when its data is cleared, when sharing ends, when the connector says
   there's none, and after 30 days without a new one. On iPhone it's readable only while

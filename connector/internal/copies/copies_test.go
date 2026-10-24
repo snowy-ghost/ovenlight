@@ -249,6 +249,8 @@ func paths(s *Store, userID string) string {
 func TestBodiesAreOnlyTheMembersOwn(t *testing.T) {
 	s, _ := storeIn(t)
 	a := newApp(t, recipes)
+	s.Record(t.Context(), "alex@example.com", "/", "text/html")
+	s.Record(t.Context(), "sam", "/", "text/html")
 	alex, _ := s.Build(t.Context(), "alex@example.com", host, nil, a.fetchAs("alex@example.com"))
 	sam, _ := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 	if alex.Entries[0].Body == sam.Entries[0].Body {
@@ -271,6 +273,7 @@ func TestBuildIsReusedWhileFreshAndRunsOnce(t *testing.T) {
 		<-release
 		w.Write([]byte("hi"))
 	})
+	s.Record(t.Context(), "sam", "/", "text/html")
 	var wg sync.WaitGroup
 	for range 3 {
 		wg.Add(1)
@@ -298,6 +301,7 @@ func TestBuildIsReusedWhileFreshAndRunsOnce(t *testing.T) {
 
 func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 	s, c := storeIn(t)
+	s.Record(t.Context(), "sam", "/", "text/html")
 	down := func(context.Context, string, string) (*http.Response, error) {
 		return nil, errors.New("connection refused")
 	}
@@ -546,6 +550,7 @@ func TestABuildOutlivesItsCaller(t *testing.T) {
 		<-release
 		w.Write([]byte("hi"))
 	})
+	s.Record(t.Context(), "sam", "/", "text/html")
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
 	if _, err := s.Build(ctx, "sam", host, nil, a.fetchAs("guest:sam")); !errors.Is(err, context.Canceled) {
@@ -665,23 +670,40 @@ func TestAFailingPathGoesAfterAMonth(t *testing.T) {
 	removedSoon(t, filepath.Join(s.dir, "bodies", entry(first, "/x").Body))
 }
 
-// Copies made while the person stays away don't keep their paths: those drop out a month
-// after the person last opened the app.
-func TestPathsGoAMonthAfterThePersonStopsOpeningTheApp(t *testing.T) {
+// However often the person's phone asks, a month after they stop opening the app they
+// have no copy, not even of the start page each build asks for, and nothing of theirs is
+// kept.
+func TestACopyGoesAMonthAfterThePersonStopsOpeningTheApp(t *testing.T) {
 	s, c := storeIn(t)
 	a := newApp(t, recipes)
 	s.Record(t.Context(), "sam", "/app.js", "")
-	for range 4 {
+	for day := 0; day <= 120; day++ {
+		s.Keep(func(string) bool { return true })
+		man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+		if day <= 30 && err != nil || day > 30 && (!errors.Is(err, ErrNoCopy) || paths(s, "sam") != "") {
+			t.Fatalf("day %d: man = %+v, err = %v, paths %q", day, man, err, paths(s, "sam"))
+		}
+		c.add(24 * time.Hour)
+	}
+}
+
+// A copy made late in that month, as the phone looks, goes with the rest a month after
+// the person last opened the app, not a month after it was made.
+func TestALaterCopyGoesAMonthAfterTheLastOpen(t *testing.T) {
+	s, c := storeIn(t)
+	a := newApp(t, recipes)
+	s.Record(t.Context(), "sam", "/app.js", "")
+	for _, after := range []time.Duration{0, 29 * 24 * time.Hour} {
+		c.add(after)
 		if _, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil {
 			t.Fatal(err)
 		}
-		c.add(10 * 24 * time.Hour)
 	}
-	if _, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil {
-		t.Fatal(err)
-	}
-	if got := paths(s, "sam"); strings.Contains(got, "/app.js") {
-		t.Errorf("paths = %q", got)
+	c.add(2 * 24 * time.Hour)
+	s.Keep(func(string) bool { return true })
+	bodies, _ := os.ReadDir(filepath.Join(s.dir, "bodies"))
+	if _, err := os.Stat(s.memberPath("sam")); !os.IsNotExist(err) || len(bodies) != 0 {
+		t.Errorf("sam's file: %v, %d bodies left", err, len(bodies))
 	}
 }
 
@@ -722,6 +744,7 @@ func TestOldPathsAreNotAskedAgain(t *testing.T) {
 	c.add(requestTTL + time.Hour)
 	a.Close() // the month the app was away
 	b := newApp(t, recipes)
+	s.Record(t.Context(), "sam", "/", "text/html")
 	if _, err := s.Build(t.Context(), "sam", host, nil, b.fetchAs("guest:sam")); err != nil {
 		t.Fatal(err)
 	}
@@ -790,6 +813,7 @@ func TestKeepDeletesOthersAndCollectsTheirBodies(t *testing.T) {
 	c.add(2 * time.Hour)
 	s.Record(t.Context(), "lee", "/app.js", "")
 	c.add(requestTTL - time.Hour)
+	s.Record(t.Context(), "kim", "/", "text/html")
 	kim, _ := s.Build(t.Context(), "kim", host, nil, a.fetchAs("kim"))
 	s.Flush()
 	if _, err := os.Stat(s.memberPath("alex@example.com")); err != nil {

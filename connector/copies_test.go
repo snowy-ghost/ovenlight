@@ -237,6 +237,7 @@ func TestGuestCopies(t *testing.T) {
 func TestCopyWhileTheAppIsDown(t *testing.T) {
 	d, _ := testDaemon(t)
 	n, _ := serveCopyApp(t, d)
+	getAs(n, ownerID, "/")
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	app := n.App()
 	app.Port = ln.Addr().(*net.TCPAddr).Port
@@ -264,7 +265,9 @@ func TestSweepCopies(t *testing.T) {
 	n.setApp(app)
 	d.cfg.Apps[0] = app
 	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
+	getAs(n, samDev, "/")
 	manifestOf(t, getAs(n, samDev, copyPath))
+	getAs(n, ownerID, "/")
 	manifestOf(t, getAs(n, ownerID, copyPath))
 	members := func() int {
 		n.copies.Flush() // a build saves its copy after it answers
@@ -289,6 +292,7 @@ func TestSweepCopies(t *testing.T) {
 	if members() != 0 {
 		t.Errorf("a month on: %d members", members())
 	}
+	getAs(n, ownerID, "/")
 	manifestOf(t, getAs(n, ownerID, copyPath))
 
 	app.KeepWarm = keepWarmOff
