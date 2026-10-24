@@ -145,6 +145,8 @@ final class CopyStoreTests: XCTestCase {
 /// Answers every request from a table, keyed by path, for the fetcher's tests.
 final class StubProtocol: URLProtocol {
     static var answers: [String: (status: Int, headers: [String: String], body: Data)] = [:]
+    /// The requests answered, in order.
+    static var seen: [URLRequest] = []
 
     static func session() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -158,6 +160,7 @@ final class StubProtocol: URLProtocol {
 
     override func startLoading() {
         let url = request.url!
+        Self.seen.append(request)
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
                                                               headerFields: answer.headers)!, cacheStoragePolicy: .notAllowed)

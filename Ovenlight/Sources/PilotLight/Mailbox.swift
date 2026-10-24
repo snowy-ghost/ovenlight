@@ -233,9 +233,11 @@ struct Mailbox: Sendable {
         let record = records[slot]
         guard let url = URL(string: "v1/box/m/\(slot)", relativeTo: relay) else { return .failed }
         var request = URLRequest(url: url)
-        // The ETag says only that the copy here is that manifest's, so it's asked with only
-        // while that copy is still here.
-        if let record, let etag = record.etag, record.store == nil || (record.store == target.storeID && store.exists(target.storeID)) {
+        // The ETag says only that the copy here, or the one staged while locked, is that
+        // manifest's, so it's asked with only while that copy is still here.
+        if !unlocked, let etag = stagedETag(target) {
+            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        } else if let record, let etag = record.etag, record.store == nil || (record.store == target.storeID && store.exists(target.storeID)) {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
         guard let (data, response) = try? await session.cappedData(for: request, limit: Self.maxObject),
@@ -247,24 +249,40 @@ struct Mailbox: Sendable {
         default: return .failed
         }
         return await apply(data, etag: http.value(forHTTPHeaderField: "ETag"), to: target, record: record, unlocked: unlocked,
-                           now: now, fetch: fetchBody)
+                           now: now, fetch: stagedFirst(target))
     }
 
-    /// Opens and commits a copy staged while the iPhone was locked, now that it isn't.
+    /// Opens and commits a copy staged while the iPhone was locked, now that it isn't. What
+    /// was staged stays only if this was cut short.
     func finishStaged(_ target: Target, now: Date = .now) async -> Outcome? {
-        let folder = staging.appendingPathComponent(target.slot, isDirectory: true)
+        let folder = stagingFolder(target)
         guard let sealed = try? Data(contentsOf: folder.appendingPathComponent("manifest")) else { return nil }
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer { if !Task.isCancelled { try? FileManager.default.removeItem(at: folder) } }
         guard let records = ledger.read() else { return .failed }
-        let etag = (try? String(contentsOf: folder.appendingPathComponent("etag"), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
-        return await apply(sealed, etag: etag, to: target, record: records[target.slot], unlocked: true, now: now) { chunk, size in
-            if let staged = try? Data(contentsOf: folder.appendingPathComponent(chunk)) { return staged }
-            return await fetchBody(chunk, size: size)
-        }
+        return await apply(sealed, etag: stagedETag(target), to: target, record: records[target.slot], unlocked: true, now: now,
+                           fetch: stagedFirst(target))
     }
 
     func hasStaged(_ target: Target) -> Bool {
-        FileManager.default.fileExists(atPath: staging.appendingPathComponent(target.slot).appendingPathComponent("manifest").path)
+        FileManager.default.fileExists(atPath: stagingFolder(target).appendingPathComponent("manifest").path)
+    }
+
+    private func stagingFolder(_ target: Target) -> URL {
+        staging.appendingPathComponent(target.slot, isDirectory: true)
+    }
+
+    private func stagedETag(_ target: Target) -> String? {
+        guard hasStaged(target) else { return nil }
+        return (try? String(contentsOf: stagingFolder(target).appendingPathComponent("etag"), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// A body object as staged, or else from the relay.
+    private func stagedFirst(_ target: Target) -> Fetch {
+        let folder = stagingFolder(target)
+        return { chunk, size in
+            if let staged = try? Data(contentsOf: folder.appendingPathComponent(chunk)) { return staged }
+            return await fetchBody(chunk, size: size)
+        }
     }
 
     /// Opens a manifest, checks it against what this iPhone took before, and applies it.
@@ -291,6 +309,9 @@ struct Mailbox: Sendable {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)
                 return .failed
             }
+            // A copy this old would be deleted here, so the relay can't serve it again in
+            // place of a newer one: a live app's connector sends a newly made one every 12 hours.
+            guard now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return .refused }
             if !unlocked {
                 return await stage(sealed, etag: etag, copy: copy, sealedBodies: manifest.sealedBodies, for: target) ? .staged : .failed
             }
@@ -302,6 +323,7 @@ struct Mailbox: Sendable {
             guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch), !Task.isCancelled,
                   (try? store.commit(manifest: plain, fetched: now, for: target.storeID)) != nil else { return .failed }
             ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
+            try? FileManager.default.removeItem(at: stagingFolder(target))
             return .updated
         default:
             return .failed
@@ -333,27 +355,33 @@ struct Mailbox: Sendable {
     }
 
     /// Keeps a manifest and the bodies the store lacks, still sealed, until the iPhone is
-    /// unlocked, when `finishStaged` checks it again and commits it.
+    /// unlocked, when `finishStaged` checks it again and commits it. Bodies an earlier try
+    /// staged stay, so a wake cut short doesn't fetch them again.
     private func stage(_ sealed: Data, etag: String?, copy: CopyManifest, sealedBodies: [String: MailboxManifest.Entry],
                        for target: Target) async -> Bool {
-        let folder = staging.appendingPathComponent(target.slot, isDirectory: true)
+        let folder = stagingFolder(target)
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        let missing = copy.entries.filter { !store.hasBody($0.body, in: target.storeID) }
+        guard missing.allSatisfy({ sealedBodies[$0.body] != nil }) else { return false }
+        let wanted = Set(missing.compactMap { sealedBodies[$0.body]?.chunk })
         do {
-            try? FileManager.default.removeItem(at: folder)
+            // First, since it marks the staging complete.
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent("manifest"))
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var root = staging
             root.excludeFromBackup()
-            for entry in copy.entries where !store.hasBody(entry.body, in: target.storeID) {
-                guard let chunk = sealedBodies[entry.body]?.chunk else { throw CocoaError(.fileReadCorruptFile) }
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !wanted.contains(name) {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
+            for entry in missing {
+                guard let chunk = sealedBodies[entry.body]?.chunk else { continue }
                 if FileManager.default.fileExists(atPath: folder.appendingPathComponent(chunk).path) { continue }
                 guard let object = await fetchBody(chunk, size: entry.size), !Task.isCancelled else { throw CocoaError(.fileReadUnknown) }
                 try object.write(to: folder.appendingPathComponent(chunk), options: options)
             }
             try Data((etag ?? "").utf8).write(to: folder.appendingPathComponent("etag"), options: options)
-            // Last, since it marks the staging complete.
             try sealed.write(to: folder.appendingPathComponent("manifest"), options: options)
         } catch {
-            try? FileManager.default.removeItem(at: folder)
             return false
         }
         return true
@@ -378,8 +406,11 @@ struct Mailbox: Sendable {
     /// Brings the invite's starter copy into a new data store, if the connector left one and
     /// the link's signing key signed it. Nil for a link without one, a 404 (the owner has no
     /// Pilot Light, or the connector hasn't sealed it yet), and anything that doesn't check.
-    func openStarter(for invite: InviteLink, now: Date = .now) async -> Starter? {
-        guard let signingKey = invite.sign else { return nil }
+    /// Only for a claim whose key registered the node: a link for a network already joined
+    /// is never tested, so its signing key could be anyone's.
+    func openStarter(for claim: PendingClaim, now: Date = .now) async -> Starter? {
+        let invite = claim.invite
+        guard claim.registeredNode == true, let signingKey = invite.sign else { return nil }
         let starter = MailboxSeal.Starter(authKey: invite.key, host: invite.host)
         guard let url = URL(string: "v1/box/s/\(starter.name)", relativeTo: relay),
               let (object, response) = try? await session.cappedData(from: url, limit: Self.maxObject),
@@ -452,8 +483,14 @@ enum MailboxRefresh {
     static let taskID = "com.snowyghost.ovenlight.mailbox"
     /// Asked for after this long at the soonest, which iOS stretches as it sees fit.
     static let backgroundInterval: TimeInterval = 30 * 60
+    /// How long background work runs: a wake gets about 30 seconds, and iOS ends an app that
+    /// overruns and wakes it less often.
+    nonisolated static let backgroundLimit: Duration = .seconds(25)
     /// The launcher's apps, set at launch: background work runs without the root view.
     static var apps: () -> [WebApp] = { [] }
+    /// When each store last asked the mailbox, this launch: a 304 or a 404 leaves its copy's
+    /// time as it was.
+    private static var asked: [UUID: Date] = [:]
     private static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "mailbox")
 
     /// Only apps that keep Keep Warm copies, once this iPhone made the push key their
@@ -470,9 +507,12 @@ enum MailboxRefresh {
         }
     }
 
-    /// Asks for the app's copy unless the one here came in the last ten minutes.
+    /// Asks for the app's copy unless the one here, or the last ask, came in the last ten minutes.
     static func fetchIfDue(_ app: WebApp, now: Date = .now) {
-        if let stamp = CopyStore.shared.stamp(for: app.dataStoreID, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
+        let id = app.dataStoreID
+        if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
+        if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
+        asked[id] = now
         Task { await fetch(app) }
     }
 
@@ -490,23 +530,31 @@ enum MailboxRefresh {
     static func finishStaged() async {
         guard UIApplication.shared.isProtectedDataAvailable else { return }
         let mailbox = Mailbox.shared
-        for app in apps() {
+        for app in apps() where !Task.isCancelled {
             guard let target = target(for: app), mailbox.hasStaged(target),
                   let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.finishStaged(target) }) else { continue }
             if let outcome { handle(outcome, for: app) }
         }
     }
 
-    /// Background refresh and wakes: every app's manifest, mostly 304s.
-    static func backgroundWork() async -> [String: Mailbox.Outcome] {
-        await finishStaged()
-        let apps = apps()
-        return await withTaskGroup(of: (String, Mailbox.Outcome?).self) { group in
-            for app in apps { group.addTask { @MainActor in (app.host, await fetch(app)) } }
-            var outcomes: [String: Mailbox.Outcome] = [:]
-            for await (host, outcome) in group { outcomes[host] = outcome }
-            return outcomes
+    /// Background refresh and wakes: every app's manifest, mostly 304s. Ended after `limit`,
+    /// or when the caller is canceled, as the refresh task is when its time runs out.
+    static func backgroundWork(within limit: Duration = backgroundLimit) async -> [String: Mailbox.Outcome] {
+        let work = Task {
+            await finishStaged()
+            let apps = apps()
+            return await withTaskGroup(of: (String, Mailbox.Outcome?).self) { group in
+                for app in apps { group.addTask { @MainActor in (app.host, await fetch(app)) } }
+                var outcomes: [String: Mailbox.Outcome] = [:]
+                for await (host, outcome) in group { outcomes[host] = outcome }
+                return outcomes
+            }
         }
+        let deadline = Task {
+            if (try? await Task.sleep(for: limit)) != nil { work.cancel() }
+        }
+        defer { deadline.cancel() }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 
     /// The next background refresh, asked for each time Ovenlight goes to the background.

@@ -65,7 +65,7 @@ final class KeepWarmSession {
     /// The fetch under way for each store.
     private static var fetches: [UUID: Task<Void, Never>] = [:]
     /// The stores whose copy a page shows, which no new copy may replace under it.
-    private static var showing: Set<UUID> = []
+    private(set) static var showing: Set<UUID> = []
 
     /// Nil for an app Keep Warm can't serve, or one loaded without a node.
     init?(app: WebApp, node: MembershipNode?) {
@@ -167,13 +167,13 @@ final class KeepWarmSession {
 
     /// Runs another fetch of a store's copy (the mailbox's) as one of these: never while a
     /// page shows the copy or another fetch is under way (nil then), and ended by the copy
-    /// opening or the store going.
+    /// opening, the store going or the caller's cancellation.
     static func fetch<T: Sendable>(for id: UUID, _ work: @escaping @Sendable () async -> T) async -> T? {
         guard !showing.contains(id), fetches[id] == nil else { return nil }
         let task = Task.detached(operation: work)
         let tracked = Task { await withTaskCancellationHandler { _ = await task.value } onCancel: { task.cancel() } }
         fetches[id] = tracked
-        let result = await task.value
+        let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         if fetches[id] == tracked { fetches[id] = nil }
         return result
     }

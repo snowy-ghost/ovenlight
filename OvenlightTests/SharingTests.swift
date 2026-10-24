@@ -261,6 +261,22 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(registry.apps.map(\.sharedBy), ["Riley Q", "Kim", "Riley Q"], "every app of that owner, no one else's")
         XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.map(\.sharedBy), ["Riley Q", "Kim", "Riley Q"])
     }
+
+    /// The app a starter copy added keeps its storage when the claim lands, and takes the
+    /// claim's names in place of the link's.
+    func testAClaimGivesTheStarterAppItsNames() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let store = UUID()
+        let starter = registry.addShared(name: "Linked", host: "echo-board.taildef456.ts.net", slug: "linked", membershipID: "m1",
+                                         sharedBy: "Riley", dataStoreID: store)
+        let claimed = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                         membershipID: "m1", sharedBy: "Riley Q", dataStoreID: store)
+        XCTAssertEqual(claimed.id, starter.id)
+        XCTAssertEqual(claimed.dataStoreID, store)
+        XCTAssertEqual([claimed.name, claimed.slug, claimed.sharedBy], ["Echo Board", "echo-board", "Riley Q"])
+    }
 }
 
 final class GuestCleanupTests: XCTestCase {

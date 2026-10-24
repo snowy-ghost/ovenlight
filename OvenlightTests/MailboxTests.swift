@@ -129,6 +129,8 @@ final class MailboxFetchTests: XCTestCase {
     private var mailbox: Mailbox!
     private var target: Mailbox.Target!
     private let storeID = UUID()
+    /// A day after the vectors' copy was made.
+    private let now = CopyManifest.parseDate("2026-10-24T08:00:00Z")!
 
     override func setUpWithError() throws {
         vectors = try MailboxVectors.load()
@@ -147,16 +149,16 @@ final class MailboxFetchTests: XCTestCase {
     }
 
     private func bodyText() -> String? {
-        store.copy(for: storeID).flatMap { copy in copy.body(of: copy.manifest.entries[0]) }.map { String(decoding: $0, as: UTF8.self) }
+        store.copy(for: storeID, now: now).flatMap { copy in copy.body(of: copy.manifest.entries[0]) }.map { String(decoding: $0, as: UTF8.self) }
     }
 
     func testBringsTheCopyAndChecksEachBody() async throws {
-        let fetched = await mailbox.refresh(target, unlocked: true)
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
         XCTAssertEqual(bodyText(), vectors.body.plain)
-        XCTAssertEqual(store.copy(for: storeID)?.whoami["user"] as? String, "Sam")
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.whoami["user"] as? String, "Sam")
         StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (304, [:], Data())
-        let again = await mailbox.refresh(target, unlocked: true)
+        let again = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(again, .unchanged)
     }
 
@@ -164,9 +166,9 @@ final class MailboxFetchTests: XCTestCase {
     func testReadsAreCapped() async throws {
         let sealed = try XCTUnwrap(Data(base64Encoded: vectors.body.sealed))
         StubProtocol.answers["/v1/box/c/AAECAwQFBgcICQoLDA0ODw"] = (200, [:], sealed + Data([0]))
-        let fetched = await mailbox.refresh(target, unlocked: true)
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .failed)
-        XCTAssertNil(store.copy(for: storeID))
+        XCTAssertNil(store.copy(for: storeID, now: now))
     }
 
     /// A tampered body fails its tag, and the copy isn't taken.
@@ -174,29 +176,29 @@ final class MailboxFetchTests: XCTestCase {
         var sealed = try XCTUnwrap(Data(base64Encoded: vectors.body.sealed))
         sealed[sealed.count - 1] ^= 1
         StubProtocol.answers["/v1/box/c/AAECAwQFBgcICQoLDA0ODw"] = (200, [:], sealed)
-        let fetched = await mailbox.refresh(target, unlocked: true)
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .failed)
-        XCTAssertNil(store.copy(for: storeID))
+        XCTAssertNil(store.copy(for: storeID, now: now))
     }
 
     /// A 404 says only that the relay has nothing, and never wipes a copy.
     func testNothingThereWipesNothing() async throws {
-        _ = await mailbox.refresh(target, unlocked: true)
+        _ = await mailbox.refresh(target, unlocked: true, now: now)
         StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (404, [:], Data(#"{"error":"Not found.","code":"not_found"}"#.utf8))
-        let missing = await mailbox.refresh(target, unlocked: true)
+        let missing = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(missing, .none)
-        XCTAssertNotNil(store.copy(for: storeID))
+        XCTAssertNotNil(store.copy(for: storeID, now: now))
     }
 
     func testBothRevocationsWipeTheCopy() async throws {
         for (kind, outcome) in [("removed", Mailbox.Outcome.removed), ("off", .off)] {
             try setUpWithError()
-            _ = await mailbox.refresh(target, unlocked: true)
-            XCTAssertNotNil(store.copy(for: storeID))
+            _ = await mailbox.refresh(target, unlocked: true, now: now)
+            XCTAssertNotNil(store.copy(for: storeID, now: now))
             try serve(kind, etag: "\"2\"")
-            let revoked = await mailbox.refresh(target, unlocked: true)
+            let revoked = await mailbox.refresh(target, unlocked: true, now: now)
             XCTAssertEqual(revoked, outcome, kind)
-            XCTAssertNil(store.copy(for: storeID), kind)
+            XCTAssertNil(store.copy(for: storeID, now: now), kind)
         }
     }
 
@@ -204,29 +206,65 @@ final class MailboxFetchTests: XCTestCase {
     /// highest `seq` is kept outside the copy folder.
     func testRollbackIsRefusedEvenAfterAWipe() async throws {
         try serve("off", etag: "\"3\"")
-        let off = await mailbox.refresh(target, unlocked: true)
+        let off = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(off, .off)
         try serve("copy", etag: "\"4\"")
-        let rolledBack = await mailbox.refresh(target, unlocked: true)
+        let rolledBack = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(rolledBack, .refused)
-        XCTAssertNil(store.copy(for: storeID))
+        XCTAssertNil(store.copy(for: storeID, now: now))
         store.remove(storeID)
-        let afterWipe = await mailbox.refresh(target, unlocked: true)
+        let afterWipe = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(afterWipe, .refused)
     }
 
     /// While the iPhone is locked, the sealed objects wait, and the copy is committed once
     /// it's unlocked, without the network.
     func testStagesWhileLocked() async throws {
-        let locked = await mailbox.refresh(target, unlocked: false)
+        let locked = await mailbox.refresh(target, unlocked: false, now: now)
         XCTAssertEqual(locked, .staged)
-        XCTAssertNil(store.copy(for: storeID))
+        XCTAssertNil(store.copy(for: storeID, now: now))
         XCTAssertTrue(mailbox.hasStaged(target))
         StubProtocol.answers = [:]
-        let unlocked = await mailbox.finishStaged(target)
+        let unlocked = await mailbox.finishStaged(target, now: now)
         XCTAssertEqual(unlocked, .updated)
         XCTAssertEqual(bodyText(), vectors.body.plain)
         XCTAssertFalse(mailbox.hasStaged(target))
+    }
+
+    /// A copy older than a copy may be kept is refused, so the relay can't serve the last
+    /// one again once it's deleted here. The same one is taken again while it's young, as
+    /// after Clear Data.
+    func testAReplayedCopyPastItsAgeIsRefused() async throws {
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        store.remove(storeID)
+        let again = await mailbox.refresh(target, unlocked: true, now: now + 3600)
+        XCTAssertEqual(again, .updated, "the same seq, with the copy gone")
+        let later = now + 3600 + CopyStore.maxAge
+        XCTAssertNil(store.copy(for: storeID, now: later), "deleted at its age")
+        let replayed = await mailbox.refresh(target, unlocked: true, now: later)
+        XCTAssertEqual(replayed, .refused)
+        XCTAssertNil(store.copy(for: storeID, now: later))
+    }
+
+    /// A locked wake asks with the staged manifest's ETag, and a staging cut short keeps the
+    /// bodies it brought for the next try.
+    func testStagedBodiesAndETagOutlastATry() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        StubProtocol.seen = []
+        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (304, [:], Data())
+        let unchanged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(unchanged, .unchanged)
+        XCTAssertEqual(StubProtocol.seen.last?.value(forHTTPHeaderField: "If-None-Match"), "\"1\"")
+        try serve("copy", etag: "\"2\"")
+        StubProtocol.answers["/v1/box/c/AAECAwQFBgcICQoLDA0ODw"] = nil
+        let restaged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(restaged, .staged, "its body wasn't fetched again")
+        StubProtocol.answers = [:]
+        let unlocked = await mailbox.finishStaged(target, now: now)
+        XCTAssertEqual(unlocked, .updated)
+        XCTAssertEqual(bodyText(), vectors.body.plain)
     }
 
     /// The copy kept is whichever of the direct and mailbox copies was made later.
@@ -237,10 +275,10 @@ final class MailboxFetchTests: XCTestCase {
             "version": 1, "made": "2026-10-24T08:00:00Z",
             "entries": [["path": "/", "status": 200, "headers": [:], "body": vectors.body.sha256, "size": body.count]],
         ])
-        try store.commit(manifest: newer, fetched: .now, for: storeID)
-        let fetched = await mailbox.refresh(target, unlocked: true)
+        try store.commit(manifest: newer, fetched: now, for: storeID)
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .unchanged)
-        XCTAssertEqual(store.copy(for: storeID)?.manifest.made, CopyManifest.parseDate("2026-10-24T08:00:00Z"))
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, CopyManifest.parseDate("2026-10-24T08:00:00Z"))
     }
 
     /// An invite's starter copy opens in a store of its own, only when the link's key signed it.
@@ -248,18 +286,22 @@ final class MailboxFetchTests: XCTestCase {
         let starter = vectors.starter
         var invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: starter.authKey, owner: "Riley",
                                 app: "chores", invite: "i1", host: host, name: "Chores", to: "Sam", sign: starter.signingKey)
-        let now = try XCTUnwrap(CopyManifest.parseDate("2026-10-24T08:00:00Z"))
+        func claim(registered: Bool? = true) -> PendingClaim {
+            PendingClaim(invite: invite, accepted: now, registeredNode: registered)
+        }
         StubProtocol.answers["/v1/box/s/\(starter.name)"] = (200, [:], try XCTUnwrap(Data(base64Encoded: starter.forged)))
-        let forged = await mailbox.openStarter(for: invite, now: now)
+        let forged = await mailbox.openStarter(for: claim(), now: now)
         XCTAssertNil(forged)
         StubProtocol.answers["/v1/box/s/\(starter.name)"] = (200, [:], try XCTUnwrap(Data(base64Encoded: starter.object)))
-        let opened = try await XCTUnwrapAsync(await mailbox.openStarter(for: invite, now: now))
+        let unregistered = await mailbox.openStarter(for: claim(registered: nil), now: now)
+        XCTAssertNil(unregistered, "a link whose key didn't register the node, for a network already joined")
+        let opened = try await XCTUnwrapAsync(await mailbox.openStarter(for: claim(), now: now))
         XCTAssertEqual(opened.expires, CopyManifest.parseDate("2026-10-30T19:30:00Z"))
         XCTAssertEqual(store.copy(for: opened.storeID, now: now)?.manifest.entries.map(\.path), ["/"])
-        let expired = await mailbox.openStarter(for: invite, now: opened.expires + 1)
+        let expired = await mailbox.openStarter(for: claim(), now: opened.expires + 1)
         XCTAssertNil(expired, "past its expiry")
         invite.sign = nil
-        let unsigned = await mailbox.openStarter(for: invite, now: now)
+        let unsigned = await mailbox.openStarter(for: claim(), now: now)
         XCTAssertNil(unsigned, "a link without a signing key")
     }
 }

@@ -397,8 +397,9 @@ final class GuestManager: ObservableObject {
     func resumePending() async {
         for membership in store.memberships {
             for claim in membership.pendingClaims {
-                // A starter copy past its invite's expiry stops opening.
-                if let storeID = claim.dataStoreID, let expires = claim.starterExpires, expires < .now {
+                // A starter copy past its invite's expiry stops opening, once it's off screen.
+                if let storeID = claim.dataStoreID, let expires = claim.starterExpires, expires < .now,
+                   !KeepWarmSession.showing.contains(storeID) {
                     await KeepWarmSession.stopFetching(storeID)
                     CopyStore.shared.remove(storeID)
                 }
@@ -482,7 +483,12 @@ final class GuestManager: ObservableObject {
             if leave { await node.logOutAndForget() }
             return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
         }
-        store.update(membershipID) { $0.joined = true }
+        store.update(membershipID) { membership in
+            membership.joined = true
+            if !wasJoined, let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }) {
+                membership.pendingClaims[index].registeredNode = true
+            }
+        }
 
         let apps = (registry?.apps ?? []).filter { $0.membershipID == membershipID }.map(\.host)
         let hosts = Claim.hosts(for: invite, apps: apps, in: status)
@@ -534,7 +540,7 @@ final class GuestManager: ObservableObject {
               claim.invite.sign != nil, NetworkPath.shared.isSatisfied,
               registry?.apps.contains(where: { $0.membershipID == membershipID && Discovery.normalizedHost($0.host) == claim.invite.host }) == false
         else { return }
-        guard let starter = await Mailbox.shared.openStarter(for: claim.invite) else { return }
+        guard let starter = await Mailbox.shared.openStarter(for: claim) else { return }
         // The claim may have landed or been withdrawn meanwhile.
         guard pendingInvite(inviteID, in: membershipID) != nil else { return CopyStore.shared.remove(starter.storeID) }
         log.notice("\(claim.invite.host, privacy: .public): opening its starter copy while the claim waits")
@@ -543,9 +549,11 @@ final class GuestManager: ObservableObject {
             membership.pendingClaims[index].dataStoreID = starter.storeID
             membership.pendingClaims[index].starterExpires = starter.expires
         }
+        // The membership's owner name stays until a claim gives one, and the claim's names
+        // replace the link's on this app.
         let invite = claim.invite
-        registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID, sharedBy: invite.owner,
-                            dataStoreID: starter.storeID)
+        registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
+                            sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID)
     }
 
     private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {

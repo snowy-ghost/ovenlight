@@ -79,6 +79,9 @@ struct PendingClaim: Codable, Equatable {
     /// couldn't be reached, which the claim keeps, and when that copy stops opening.
     var dataStoreID: UUID?
     var starterExpires: Date?
+    /// This invite's key registered the node, so the owner's network took the link: only
+    /// then may its starter copy open (`Mailbox.openStarter`).
+    var registeredNode: Bool?
 }
 
 /// The guest memberships, saved as JSON in Application Support, protected until the first
