@@ -1343,6 +1343,34 @@ func TestMailboxScenarios(t *testing.T) {
 			sam.gone = true // converged checks its start page, which redirects
 			s.d.cancelInvite(sam.invite.ID)
 		}},
+		{"17 starter shared data", func(t *testing.T, s *scene) {
+			// Data the app answers everyone alike reaches the starter, as in the e2e: the
+			// owner's phone registered, their copy sent at a pace's end, then the invite.
+			n := s.d.nodes["coach"]
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			whoIsAs(n, ownerID)
+			req := httptest.NewRequest("GET", "https://coach.tail1.ts.net/data.json", nil)
+			req.Header.Set("Accept", "*/*")
+			n.ServeHTTP(httptest.NewRecorder(), req)
+			s.round(0)
+			s.write("coach")
+			s.round(mailboxPace)
+			sam := s.invite("coach", "Sam")
+			s.round(time.Second)
+			if man := s.starterOf(sam); man == nil || !slices.Equal(entryPaths(*man), []string{"/", "/data.json"}) ||
+				bodyOf(t, s.relay, man.Entries[1]) != `{"visits": 0}` {
+				t.Fatalf("the starter: %+v", man)
+			}
+
+			// Data that changed since the owner's copy was made doesn't: the starter can't
+			// tell a change from an answer only the owner gets.
+			s.apps["coach"].visits.Add(1)
+			kim := s.invite("coach", "Kim")
+			s.round(time.Second)
+			if man := s.starterOf(kim); man == nil || !slices.Equal(entryPaths(*man), []string{"/"}) {
+				t.Fatalf("the starter, with the data changed: %+v", man)
+			}
+		}},
 		{"18 steady state", func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)

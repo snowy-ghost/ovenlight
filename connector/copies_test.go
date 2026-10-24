@@ -37,6 +37,7 @@ type copyApp struct {
 	afterCopy func(path string) // when set, runs as each copy request is answered
 	nonce     atomic.Bool       // the start page differs at every answer, as with a CSRF token
 	answers   atomic.Int64
+	visits    atomic.Int64 // what /data.json answers everyone
 }
 
 func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -104,6 +105,9 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte("data: hello\n\n"))
+	case "/data.json":
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"visits": %d}`, a.visits.Load())
 	case "/api/recipes":
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`[{"name":"Soup","by":"` + r.Header.Get("Ovenlight-User-Id") + `"}]`))
