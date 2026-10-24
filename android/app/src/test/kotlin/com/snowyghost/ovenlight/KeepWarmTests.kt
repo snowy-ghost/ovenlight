@@ -469,6 +469,8 @@ class KeepWarmTests {
         val whoami = json(reply.body)
         assertEquals("guest", whoami["role"]?.jsonPrimitive?.content)
         assertEquals("2026-10-11T14:02:07Z", whoami["copy"]?.jsonObject?.get("at")?.jsonPrimitive?.content)
+        // By its path, as the connector answers it: a query to dodge a cache changes nothing.
+        assertEquals(whoami, json(responder().reply(request("/__ovenlight/whoami?t=1729000000")).body))
         assertEquals(404, responder().reply(request("/__ovenlight/copy")).status)
     }
 

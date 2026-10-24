@@ -60,7 +60,8 @@ class CopyResponder(
     }
 
     private fun read(target: String, navigation: Boolean): CopyReply {
-        if (target == "/__ovenlight/whoami") {
+        // By its path, as the connector answers it.
+        if (target.substringBefore('?') == "/__ovenlight/whoami") {
             val whoami = JsonObject((copy.whoami + ("copy" to JsonObject(mapOf("at" to JsonPrimitive(made))))).toSortedMap())
             return CopyReply(200, common("application/json"), whoami.toString().toByteArray())
         }
