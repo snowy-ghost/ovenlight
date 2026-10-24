@@ -307,7 +307,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private(set) var copyLooksForLive = true
     /// The rules that keep a page showing its copy to the app's own address, and those that
     /// hold back what it sends as it goes (see `CopyContentRules`).
-    private var copyRules: (page: WKContentRuleList, leaving: WKContentRuleList)?
+    private var copyRules: (page: WKContentRuleList, leaving: WKContentRuleList, dropped: WKContentRuleList)?
     /// The empty page that takes the copy's place before the app's address goes back to its
     /// computer, and what waits for it to load (see `clearCopysPage`).
     private var clearing: WKNavigation?
@@ -349,6 +349,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         liveCheck?.cancel()
         looking?.cancel()
         endClearing(false)
+        if let copyRules { webView?.configuration.userContentController.add(copyRules.dropped) }
         keepWarm?.close()
         if let activation { NotificationCenter.default.removeObserver(activation) }
         for (download, file, _) in downloads.values {
@@ -619,7 +620,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let opening = copyMade == nil
         if opening {
             // Without its rules no copy shows: the page could reach past it.
-            guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value else { return false }
+            guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value,
+                  let dropped = await CopyContentRules.dropped.value else { return false }
             guard let made = await keepWarm.open(refused: { [weak self] in
                 Task { @MainActor in await self?.refused() }
             }) else {
@@ -631,7 +633,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 return false
             }
             webView?.configuration.userContentController.add(rules)
-            copyRules = (rules, leaving)
+            copyRules = (rules, leaving, dropped)
             Self.log.notice("\(self.app.host, privacy: .public): showing its copy")
             copyMade = made
             returnTo = returnTo ?? webView?.backForwardList.currentItem?.url

@@ -819,6 +819,29 @@ final class KeepWarmWebTests: XCTestCase {
         XCTAssertTrue(control, "the cache is on")
     }
 
+    /// A view the pool drops while it shows its copy: its page runs on until it's gone, and
+    /// once the address goes back, nothing it tries, a save, a form or a page, goes out.
+    func testADroppedCopysPageLoadsNothing() async throws {
+        let server = try await showCopy()
+        node.accepts = true
+        let browser = try makeBrowser()
+        browser.certificate = server.certificate
+        let error = await browser.load("https://\(appHost)/")
+        XCTAssertNil(error)
+        let compiled = await CopyContentRules.dropped.value
+        browser.webView.configuration.userContentController.add(try XCTUnwrap(compiled))
+        front.route(appHost, to: nil)
+        _ = try await browser.run("""
+            setInterval(() => fetch('/api/recipes', { method: 'POST', body: '{}' }).catch(() => {}), 50);
+            document.body.insertAdjacentHTML('beforeend', '<form method="post" action="/recipes"></form>');
+            setTimeout(() => document.querySelector('form').submit(), 100);
+            setTimeout(() => location.assign('/next'), 300);
+            return ''
+            """)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(node.connects.isEmpty, "reached the computer: \(node.connects)")
+    }
+
     /// No page reaches a tailnet host in plain HTTP, on any port: the front proxy passes only
     /// TLS, so the node gets the connection but not one byte of it.
     func testOnlyTLSGoesThrough() async throws {
