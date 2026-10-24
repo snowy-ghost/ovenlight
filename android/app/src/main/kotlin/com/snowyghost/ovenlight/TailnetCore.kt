@@ -199,7 +199,10 @@ object TailnetCore : Platform, TailnetClients {
     // GET on a closed one fails at once, as retries are off.
     private val http = OkHttpClient.Builder().cache(null).followSslRedirects(false)
         .connectionPool(ConnectionPool(5, 90, TimeUnit.SECONDS)).build()
-    /** Above the connector's 5 MiB for a feedback screenshot, the largest answer Ovenlight reads. */
+    /**
+     * Above the connector's 5 MiB for a feedback screenshot, the largest answer Ovenlight reads
+     * but a Keep Warm copy's, whose requests name their own ([CopyFetcher.Cap]).
+     */
     private const val MAX_BODY = 6L shl 20
 
     private suspend fun OkHttpClient.fetch(request: Request): FetchResponse? = suspendCancellableCoroutine { done ->
@@ -211,7 +214,7 @@ object TailnetCore : Platform, TailnetClients {
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val answer = answer(response)
+                val answer = answer(response, request.tag(CopyFetcher.Cap::class.java)?.bytes ?: MAX_BODY)
                 if (done.isActive) done.resume(answer)
             }
         })
