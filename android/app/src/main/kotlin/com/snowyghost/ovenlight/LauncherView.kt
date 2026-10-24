@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import java.net.URI
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -110,6 +111,8 @@ data class LauncherState(
     val phases: Map<String, JoinPhase> = emptyMap(),
     /** Apps whose tile says their computer is offline. */
     val offline: Set<UUID> = emptySet(),
+    /** When the Keep Warm copy each offline app opens as was made. */
+    val copies: Map<UUID, Instant> = emptyMap(),
     /** Goes up with each icon saved, so a refreshed icon redraws. */
     val iconRevisions: Map<UUID, Int> = emptyMap(),
     /** A screen or an open app covers the launcher: nothing in it takes keyboard focus or TalkBack's. */
@@ -172,6 +175,8 @@ fun LauncherView(model: AppModel) {
     val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates) {
         apps.filter(nodes::isOffline).map { it.id }.toSet()
     }
+    // Read only for offline tiles.
+    val copies = remember(apps, offline) { apps.filter { it.id in offline }.mapNotNull { app -> nodes.copyMade(app)?.let { app.id to it } }.toMap() }
     val scope = model.scope
     val canPin = remember { HomeShortcuts.isSupported(context) }
     LauncherView(
@@ -186,6 +191,7 @@ fun LauncherView(model: AppModel) {
             memberships = memberships,
             phases = phases,
             offline = offline,
+            copies = copies,
             iconRevisions = iconRevisions,
             covered = sheet?.isScreen == true || openApp != null,
             icon = { IconDecoder.load(registry.iconFile(it)) },
@@ -258,7 +264,7 @@ fun LauncherView(state: LauncherState) {
                 } else {
                     HomeScreenGrid(
                         apps = state.apps, ownerEnabled = state.ownerEnabled, icon = state.icon, iconRevisions = state.iconRevisions,
-                        offline = state.offline, open = state.open, move = state.move,
+                        offline = state.offline, copies = state.copies, open = state.open, move = state.move,
                         addApp = { state.present(RootSheet.AddApp) }, openLink = state.openLink,
                         modifier = Modifier.weight(1f), covered = state.covered,
                         header = {

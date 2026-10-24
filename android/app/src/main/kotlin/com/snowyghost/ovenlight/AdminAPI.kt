@@ -60,8 +60,13 @@ data class AdminApp(
     val online: Boolean = false,
     val shareable: Boolean = false,
     val guests: Long = 0,
+    /** Who keeps a Keep Warm copy of the app: `owner` or `everyone`, none when it's off or the connector predates it. */
+    val keepWarm: String? = null,
 ) {
     val id: String get() = slug
+
+    /** Guests' phones keep a copy too. */
+    val guestsKeepCopies: Boolean get() = keepWarm == "everyone"
     val host: String? get() = url?.let(::uri)?.bareHost?.let(Discovery::normalizedHost)
 
     companion object {
@@ -73,6 +78,7 @@ data class AdminApp(
                 online = fields.boolean("online") ?: false,
                 shareable = fields.boolean("shareable") ?: false,
                 guests = fields.int("guests") ?: 0,
+                keepWarm = fields.string("keepWarm"),
             )
         }
     }

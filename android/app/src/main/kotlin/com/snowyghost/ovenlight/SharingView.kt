@@ -127,6 +127,9 @@ object SharingList {
     /** The command, in the not-shareable footer, that makes an app shareable on its computer. */
     fun shareableCommand(slug: String) = "ovenlight publish --slug $slug --shareable"
 
+    /** The command, in the share footer, that lets guests' phones keep a copy of an app. */
+    fun keepWarmCommand(slug: String) = "ovenlight publish --slug $slug --keep-warm everyone"
+
     /**
      * How many of the tailnet's tagged devices, which Tailscale's plans count, the owner's
      * shareable apps and guests' devices take. Null before a connector has counted them.
@@ -386,10 +389,12 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
 
 /** How to make an app shareable, with the command in code type, selectable to copy. */
 @Composable
-private fun NotShareableFooter(slug: String) {
-    val text = stringResource(R.string.sharing_not_shareable_footer, slug)
-    val annotated = remember(text, slug) {
-        val command = SharingList.shareableCommand(slug)
+private fun NotShareableFooter(slug: String) = CommandFooter(stringResource(R.string.sharing_not_shareable_footer, slug), SharingList.shareableCommand(slug))
+
+/** A footer that ends in a command to run on the app's computer, set in monospace and selectable. */
+@Composable
+private fun CommandFooter(text: String, command: String) {
+    val annotated = remember(text, command) {
         buildAnnotatedString {
             append(text)
             val start = text.indexOf(command)
@@ -501,7 +506,18 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
             (error ?: machine.problem)?.let { SharingError(it) }
             SettingsGroup(
                 footer = {
-                    if (app.shareable) Footer(stringResource(R.string.sharing_share_footer)) else NotShareableFooter(app.slug)
+                    if (!app.shareable) {
+                        NotShareableFooter(app.slug)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Footer(stringResource(R.string.sharing_share_footer))
+                            if (app.guestsKeepCopies) {
+                                Footer(stringResource(R.string.sharing_guests_keep_copies_footer, app.name))
+                            } else if (app.keepWarm != null) {
+                                CommandFooter(stringResource(R.string.sharing_guests_keep_no_copies_footer, app.name, app.slug), SharingList.keepWarmCommand(app.slug))
+                            }
+                        }
+                    }
                 },
             ) {
                 row { shape ->
@@ -573,7 +589,11 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     if (person != null && machine != null) {
         Confirmation(
             stringResource(R.string.remove_title, person.name),
-            stringResource(R.string.sharing_remove_from_app_message, person.name, app?.name ?: page.slug),
+            // With guests' copies on, their phones keep the copy until Ovenlight on them next goes online.
+            stringResource(
+                if (app?.guestsKeepCopies == true) R.string.sharing_remove_from_app_copies_message else R.string.sharing_remove_from_app_message,
+                person.name, app?.name ?: page.slug,
+            ),
             stringResource(R.string.sharing_remove), onDismiss = { removing = null },
         ) {
             scope.launch {

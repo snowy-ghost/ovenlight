@@ -48,6 +48,9 @@ class AppRegistry(
 
         /** Every data store there is. */
         suspend fun stores(): List<UUID>
+
+        /** Deletes the Keep Warm copies of stores no app uses. */
+        suspend fun sweepCopies(keeping: Set<UUID>) {}
     }
 
     private val state = MutableStateFlow<List<WebApp>>(emptyList())
@@ -221,6 +224,7 @@ class AppRegistry(
     /** Deletes data stores no app uses: ones a removal couldn't delete while a web view still held them. Runs after launch. */
     suspend fun sweepUnusedDataStores() {
         for (id in unusedDataStores(webData.stores())) webData.delete(id)
+        if (readInFull) webData.sweepCopies(apps.map { it.dataStoreID }.toSet())
     }
 
     /** None while any app couldn't be read: its store would look unused. */

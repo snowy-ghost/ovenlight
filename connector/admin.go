@@ -29,7 +29,7 @@ type appView struct {
 	Online    bool   `json:"online"` // the app answers on its local port
 	Shareable bool   `json:"shareable"`
 	Guests    int    `json:"guests"`   // people, however many devices each
-	KeepWarm  string `json:"keepWarm"` // whose iPhones keep a copy: owner, everyone or off
+	KeepWarm  string `json:"keepWarm"` // whose phones keep a copy: owner, everyone or off
 }
 
 // adminHandler serves the owner's admin API on :8443 of every app node: JSON, owner

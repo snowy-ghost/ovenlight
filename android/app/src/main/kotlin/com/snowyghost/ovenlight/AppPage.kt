@@ -4,10 +4,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ServiceWorkerClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -16,16 +18,26 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.webkit.WebViewCompat
 import com.snowyghost.ovenlight.core.Core
+import java.time.Instant
+import kotlin.coroutines.resume
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -42,9 +54,14 @@ class AppPage(
     private val nodes: NodeManager,
     private val scope: CoroutineScope,
     context: Context,
+    /** The page this one replaces showed its copy: this one opens the copy at once, when it has one. */
+    private val opensCopy: Boolean = false,
 ) {
     private val profileName = WebProfiles.profileName(app.dataStoreID)
     private val routeKey = ProxyChallenge.routeKey(profileName)
+
+    /** Null for an app Keep Warm can't serve. */
+    private val keepWarm: KeepWarmSession? = KeepWarmSession.create(app, node, scope)
 
     /** Off screen it holds the application's context; on screen, the activity's (see [attach]). */
     val context = MutableContextWrapper(context.applicationContext)
@@ -88,6 +105,33 @@ class AppPage(
     /** A link the person tapped after the first load couldn't reach the computer: say so, once. */
     val cantReachAlert = MutableStateFlow(false)
 
+    /** While the page shows the app's Keep Warm copy: when the copy was made. */
+    private val mutableCopyMade = MutableStateFlow<Instant?>(null)
+    val copyMade: StateFlow<Instant?> = mutableCopyMade
+
+    /** While Try again or Reload looks for the computer under a copy (see [lookAgain]). */
+    private val mutableLookingForLive = MutableStateFlow(false)
+    val lookingForLive: StateFlow<Boolean> = mutableLookingForLive
+
+    /** Changes the copy on screen has turned down, so its label can say so. */
+    private val mutableRefusedWrites = MutableStateFlow(0)
+    val refusedWrites: StateFlow<Int> = mutableRefusedWrites
+
+    /** Live pages that loaded after a copy, so TalkBack can say the app is live again. */
+    private val mutableLiveAfterCopy = MutableStateFlow(0)
+    val liveAfterCopy: StateFlow<Int> = mutableLiveAfterCopy
+
+    /**
+     * Whether the copy showing looks for the computer by itself (see [showCopy]). It doesn't
+     * when the computer answers and the app on it is what's down.
+     */
+    var copyLooksForLive = true
+        private set
+
+    /** Answers the page's requests ahead of everything else, for device tests' pages that arrive late. */
+    @Volatile
+    internal var testAnswers: ((WebResourceRequest) -> WebResourceResponse?)? = null
+
     /** Downloads are under way (set by [downloads]); the pool keeps such pages. */
     var isDownloading = false
 
@@ -99,7 +143,11 @@ class AppPage(
     val downloads = PageDownloads(
         app.id, app.host, DownloadShelf.folder(context), scope,
         mayStart = { shown && !pool.isLocked.value && !edges.quiet }, isLocked = { pool.isLocked.value },
-        client = { PageDownloads.client(TailnetCore.client(routeKey), ProfileCookieJar(WebViewCompat.getProfile(view).cookieManager)) },
+        // Over a copy, the copy answers, as it does the page: the route is cleared.
+        client = {
+            val proxied = TailnetCore.client(routeKey).apply { keepWarm?.server?.let { addInterceptor(it.downloads) } }
+            PageDownloads.client(proxied, ProfileCookieJar(WebViewCompat.getProfile(view).cookieManager))
+        },
         freeBytes = { DownloadShelf.freeBytes(this.context.applicationContext) },
         busy = { busy ->
             isDownloading = busy
@@ -149,6 +197,41 @@ class AppPage(
     private var destroyed = false
     private var shown = false
 
+    /** Checks a live page coming back on screen (see [checkStillLive]). */
+    private var liveCheck: Job? = null
+
+    /** Ends Try again's "Looking for" over a copy (see [lookAgain]). */
+    private var looking: Job? = null
+
+    /**
+     * Where the live app picks up after a copy (see [leaveCopy]), which [loadStart] keeps
+     * loading until a live page has, and the page the copy opened on.
+     */
+    private var returnTo: String? = null
+    private var copyLanding: String? = null
+
+    /** The copy opening, which every call to show it meanwhile waits for (see [showCopy]). */
+    private var copyOpening: Deferred<Boolean>? = null
+
+    /** The copy is giving way to the live app (see [leaveCopy]), which nothing else may start meanwhile. */
+    private var leavingCopy = false
+
+    /** The empty page that takes the copy's place, and whether its load has started (see [clearCopysPage]). */
+    private var clearing: CompletableDeferred<Boolean>? = null
+    private var clearingStarted = false
+
+    /**
+     * Counts the times the page on screen stopped counting as loaded, so an answer about an
+     * earlier page can't mark this one loaded (see onPageFinished).
+     */
+    private var unloads = 0
+
+    /**
+     * Where the live page moves once it has loaded, when the page to load differs from the one
+     * on screen only by its fragment (see [loadAnew]).
+     */
+    private var fragmentAfterLoad: String? = null
+
     /** The page script's channel (PageBridge.kt), offered to each new document. */
     private val bridge: PageBridge
 
@@ -156,10 +239,25 @@ class AppPage(
         // The profile goes on before anything else touches the view.
         WebViewCompat.setProfile(view, profileName)
         WebViewSetup.configure(view)
-        if (node != null) Core.setRoute(routeKey, node.id) else Core.clearRoute(routeKey)
+        if (node != null) {
+            // Not while a view of the same store, just dropped, may still send from its copy.
+            Core.clearRoute(routeKey)
+            KeepWarmSession.routeLive(app.dataStoreID) {
+                if (!destroyed && keepWarm?.isOpen != true && copyOpening == null) Core.setRoute(routeKey, node.id)
+            }
+        } else {
+            Core.clearRoute(routeKey)
+        }
+        if (keepWarm != null) {
+            // A service worker's own requests skip the page's interceptor, and reach the copy here.
+            val store = app.dataStoreID
+            WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(object : ServiceWorkerClient() {
+                override fun shouldInterceptRequest(request: WebResourceRequest) = KeepWarmSession.serving(store)?.answer(request, serviceWorker = true)
+            })
+        }
         edges = PageEdges(
             app, view, this.context, scope, pool.isLocked, OvenlightApp.model.lifecycle, capture, isShown = { shown },
-            home = { loadStart() },
+            home = ::goHome,
             stopDownloads = {
                 downloads.cancel()
                 DownloadShelf.drop(app.id)
@@ -188,6 +286,7 @@ class AppPage(
         edges.allowDialogsAgain()
         shown = true
         view.onResume()
+        appeared()
     }
 
     internal fun offScreen() {
@@ -197,18 +296,39 @@ class AppPage(
         capture.stop()
     }
 
+    /**
+     * The page came on screen, from the launcher or back from another app: one that shows its
+     * copy looks for its computer, and a live one brings a new copy when it's due, and checks
+     * that its computer is still there.
+     */
+    internal fun appeared() {
+        if (copyMade.value != null) {
+            watchForLive()
+        } else if (loaded.value) {
+            keepWarm?.refreshIfDue()
+            checkStillLive()
+        }
+    }
+
     // Loading
 
     /** Every app waits for its host to answer before the first navigation (see AppLoadGate). */
     fun start() = openGate()
 
-    /** Try Again, and Reload. A page that already loaded stays on screen while the path is checked again. */
+    /**
+     * Try Again, and Reload. A page that already loaded stays on screen while the path is checked
+     * again, and so does a copy (see [lookAgain]).
+     */
     fun reload() {
         edges.allowDialogsAgain()
         failedLoads = 0
         appDownLoads = 0
         error.value = null
         mutableNeverConnected.value = false
+        if (copyMade.value != null) return lookAgain()
+        // A copy opening shows in a moment, and whoever opened it looks for the computer: a new
+        // gate meanwhile wouldn't know the copy is there.
+        if (copyOpening != null) return
         mutableGate.value = mutableGate.value.next(AppLoadGate.Event.Retry)
         openGate()
     }
@@ -223,6 +343,10 @@ class AppPage(
         gateJob = scope.launch { runGate() }
     }
 
+    private fun advance(event: AppLoadGate.Event) {
+        mutableGate.value = mutableGate.value.next(event)
+    }
+
     /** Waits for the node, then probes this app's host until it answers or time runs out. */
     private suspend fun runGate() {
         // A refused route has no way in; a shared app's always has its owner's node.
@@ -230,28 +354,34 @@ class AppPage(
             if (app.isShared) pool.guests.collectOrphans()
             return giveUp()
         }
+        // The page before this one showed its copy, and this one goes on from there.
+        if (opensCopy && showCopy()) return retryQuietly()
+        val opened = TimeSource.Monotonic.markNow()
         val deadline = NodeDeadline()
-        var probingSince: TimeSource.Monotonic.ValueTimeMark? = null
+        var probingSince: TimeMark? = null
         while (mutableGate.value == AppLoadGate.Waiting || mutableGate.value == AppLoadGate.Probing) {
             // Not even a probe goes through a node the app's route no longer names.
             if (!routeIsCurrent()) return
-            // No network: say so at once, and start over quietly when one comes. A page that
-            // already loaded stays and is checked as usual, as on iPhone.
+            // No network: the copy, or say so at once, and start over quietly when one comes. A
+            // page that already loaded stays and is checked as usual, as on iPhone.
             val online = TailnetCore.online.value
             if (!online && !loaded.value) {
-                mutableGate.value = mutableGate.value.next(AppLoadGate.Event.PhoneOffline)
+                // Its copy at once, when it has one, which goes live once the computer answers.
+                if (showCopy()) return retryQuietly()
+                advance(AppLoadGate.Event.PhoneOffline)
                 TailnetCore.online.first { it }
-                mutableGate.value = mutableGate.value.next(AppLoadGate.Event.PhoneOnline)
+                if (mutableGate.value != AppLoadGate.Offline) return
+                advance(AppLoadGate.Event.PhoneOnline)
                 deadline.restart()
                 probingSince = null
                 continue
             }
             val state = node.state.value
             if (state == NodeState.Ready && nodeMayCarry) {
-                mutableGate.value = mutableGate.value.next(AppLoadGate.Event.NodeReady)
+                advance(AppLoadGate.Event.NodeReady)
                 deadline.restart()
-                // Its computer is listed offline, asleep most likely: Can't Reach shows at
-                // once, and the app opens as soon as the computer answers.
+                // Its computer is listed offline, asleep most likely: its copy or Can't Reach
+                // shows at once, and the app opens as soon as the computer answers.
                 if (!loaded.value && node.isListedOffline(app.host)) {
                     giveUp()
                     return retryQuietly()
@@ -259,25 +389,31 @@ class AppPage(
                 val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
                 when (node.canReach(app)) {
                     Reach.Reached -> {
-                        mutableGate.value = mutableGate.value.next(AppLoadGate.Event.Reached)
+                        advance(AppLoadGate.Event.Reached)
                         return loadStart(reload = true)
                     }
                     // The owner stopped sharing it; Ovenlight takes the app away.
                     Reach.NotInvited -> return pool.guests.accessEnded(listOf(app))
                     Reach.Unreachable -> Unit
                 }
-                if (since.elapsedNow() >= AppLoadGate.reachTimeout) return giveUp()
+                if (since.elapsedNow() >= AppLoadGate.reachTimeout) return giveUpForCopy()
                 delay(1_000)
             } else {
-                mutableGate.value = mutableGate.value.next(AppLoadGate.Event.NodeNotReady)
+                advance(AppLoadGate.Event.NodeNotReady)
                 probingSince = null
-                // Sign-in and node failures have their own screens and wait for the owner.
+                // Sign-in and node failures have their own screens and wait for the owner. A node
+                // still connecting, or failed, shows the app's copy after a moment.
+                val connectingOrFailed = state is NodeState.Failed || state.isBusy
+                val sinceOpened = opened.elapsedNow()
+                if (connectingOrFailed && sinceOpened >= KeepWarm.nodeWait && showCopy()) return retryQuietly()
                 val left = deadline.left(state)
-                if (!left.isPositive()) return giveUp(neverConnected = AppLoadGate.neverConnected(state))
-                // Until the node, its tailnet or the phone's network changes, or a busy node's time runs out.
-                // Only a value other than the one read above ends the wait, so the loop can't spin.
+                if (!left.isPositive()) return giveUpForCopy(neverConnected = AppLoadGate.neverConnected(state))
+                // Until the node, its tailnet or the phone's network changes, a busy node's time
+                // runs out, or the moment its copy may show. Only a value other than the one read
+                // above ends the wait, so the loop can't spin.
+                val untilCopy = if (connectingOrFailed && keepWarm != null && sinceOpened < KeepWarm.nodeWait) KeepWarm.nodeWait - sinceOpened else Duration.INFINITE
                 val seen = Triple(state, node.status.value, online)
-                withTimeoutOrNull(left) {
+                withTimeoutOrNull(minOf(left, untilCopy)) {
                     combine(node.state, node.status, TailnetCore.online, ::Triple).first { it != seen }
                 }
             }
@@ -285,32 +421,56 @@ class AppPage(
     }
 
     /**
-     * Probes the app behind its Can't Reach screen until it answers, Try Again starts over, or
-     * the app closes to the launcher, after which opening it again tries again.
+     * Probes the app behind its Can't Reach screen or its copy until it answers, Try Again starts
+     * over, [until] passes, or the app closes to the launcher, after which opening it again tries
+     * again. A copy goes live within seconds of the computer answering.
      */
-    private suspend fun retryQuietly() {
+    private suspend fun retryQuietly(until: TimeMark? = null) {
         val node = node ?: return
-        while (mutableGate.value == AppLoadGate.Unreachable && routeIsCurrent()) {
+        while ((mutableGate.value == AppLoadGate.Unreachable || mutableGate.value == AppLoadGate.Copy) && routeIsCurrent()) {
             if (node.state.value == NodeState.Ready && nodeMayCarry) {
                 when (node.canReach(app)) {
                     Reach.Reached -> {
-                        if (mutableGate.value != AppLoadGate.Unreachable) return
-                        mutableGate.value = mutableGate.value.next(AppLoadGate.Event.Woke)
-                        return loadStart(reload = true)
+                        if (mutableGate.value != AppLoadGate.Unreachable && mutableGate.value != AppLoadGate.Copy) return
+                        if (copyMade.value == null) {
+                            advance(AppLoadGate.Event.Woke)
+                            return loadStart(reload = true)
+                        }
+                        OvenlightLog.i("${app.host}: its computer is back")
+                        // Once the copy's page is gone, the live app loads, whatever started
+                        // meanwhile. Until then the copy stays, and the next probe tries again.
+                        // Nothing that comes meanwhile cuts the handover short.
+                        val live = withContext(NonCancellable) {
+                            leaveCopy().also { live ->
+                                if (!live) return@also
+                                advance(AppLoadGate.Event.Woke)
+                                loadStart(reload = true)
+                            }
+                        }
+                        if (live) return
                     }
                     Reach.NotInvited -> return pool.guests.accessEnded(listOf(app))
                     Reach.Unreachable -> Unit
                 }
             }
+            if (until?.hasPassedNow() == true) return
             delay(AppLoadGate.quietRetryInterval)
             if (!shown) return
         }
     }
 
-    private fun giveUp(neverConnected: Boolean = false) {
+    /**
+     * Can't Reach, or the copy when there is one, even over a page already on screen, which
+     * could only fail to change anything.
+     */
+    private suspend fun giveUp(neverConnected: Boolean = false) {
+        // A copy another call opened meanwhile, such as a tapped link's, stays, and that call
+        // looks for the computer.
+        if (copyMade.value != null) return
         OvenlightLog.i("${app.host}: unreachable")
+        if (showCopy()) return
         mutableNeverConnected.value = neverConnected
-        mutableGate.value = mutableGate.value.next(AppLoadGate.Event.GaveUp)
+        advance(AppLoadGate.Event.GaveUp)
         // A page already on screen keeps it; the person's Reload checks the path again.
         if (loaded.value) {
             mutableGate.value = AppLoadGate.Ready
@@ -318,13 +478,62 @@ class AppPage(
         }
     }
 
-    /** Loads the start page, or with [reload] the page the view has, unless the route changed or its node may not carry it. */
-    private fun loadStart(reload: Boolean = false) {
+    /** Gives up, and while the copy stands in, keeps looking for the computer. */
+    private suspend fun giveUpForCopy(neverConnected: Boolean = false) {
+        giveUp(neverConnected)
+        if (mutableGate.value == AppLoadGate.Copy && copyLooksForLive) retryQuietly()
+    }
+
+    /**
+     * Loads the start page, or with [reload] the page the view has, unless the route changed or
+     * its node may not carry it. After a copy it loads where the live app picks up instead (see
+     * [leaveCopy]): a load, never a reload, which would send again whatever the page on screen
+     * was asked with.
+     */
+    internal fun loadStart(reload: Boolean = false) {
         appDownCounted = false
         if (!routeIsCurrent() || !nodeMayCarry || destroyed) return
         error.value = null
+        fragmentAfterLoad = null
+        val current = view.url?.takeIf { it != "about:blank" }
+        val page = returnTo
+        when {
+            page != null -> scope.launch { loadAnew(page) }
+            reload && current != null -> view.reload()
+            else -> view.loadUrl(app.startURL.toString())
+        }
+    }
+
+    /** Home, from a page elsewhere: the start page, the copy's when the copy shows. */
+    private fun goHome() {
+        if (copyMade.value != null) return view.loadUrl(app.startURL.toString())
+        returnTo = null
+        loadStart()
+    }
+
+    /**
+     * Loads [url] as a new document. One that differs from the page on screen only by its
+     * fragment would only move within that page: the document loads, then its fragment. The
+     * page's own fragment goes first, since WebView adds a history entry for a load that drops
+     * one, and a load of the address on screen replaces it instead.
+     */
+    private suspend fun loadAnew(url: String, keepFragment: Boolean = true) {
+        val document = withoutFragment(url)
         val current = view.url
-        if (reload && current != null && current != "about:blank") view.reload() else view.loadUrl(app.startURL.toString())
+        if (current == null || withoutFragment(current) != document) return view.loadUrl(url)
+        if (current != document) dropFragment()
+        if (destroyed) return
+        if (keepFragment && url != document) fragmentAfterLoad = url
+        view.loadUrl(document)
+    }
+
+    /** Takes the fragment off the address on screen, without a navigation. */
+    private suspend fun dropFragment() {
+        withTimeoutOrNull(2.seconds) {
+            suspendCancellableCoroutine { done ->
+                view.evaluateJavascript("history.replaceState(history.state, '', location.pathname + location.search)") { done.resume(Unit) }
+            }
+        }
     }
 
     /**
@@ -351,8 +560,13 @@ class AppPage(
         clearHistoryOnLoad = true
         if (appDownLoads >= AppLoadGate.appDownRetries.size) {
             appDownLoads = 0
-            loadFailure = AppLoadGate.appDownFailure
-            error.value = ConnectionCopy.notResponding(app)
+            // The copy, when there is one, which doesn't look for the computer by itself: the
+            // computer answers, and its app is what's down.
+            scope.launch {
+                if (showCopy(lookingForLive = false)) return@launch
+                loadFailure = AppLoadGate.appDownFailure
+                error.value = ConnectionCopy.notResponding(app)
+            }
             return
         }
         val wait = AppLoadGate.appDownRetries[appDownLoads]
@@ -361,32 +575,271 @@ class AppPage(
         gateJob?.cancel()
         gateJob = scope.launch {
             delay(wait)
+            // Where the load was going: the page a copy gave way to keeps its place.
             loadStart()
         }
     }
 
-    private fun failed(code: Int, description: String) {
+    private fun failed(code: Int, description: String, url: String?) {
         // Once the app has rendered, a failed load leaves the page as it is. A link the person
-        // tapped that can't reach the computer says so; what the page loads by itself never does.
+        // tapped that can't reach the computer says so, or opens the copy where it was going
+        // when the copy holds that page; what the page loads by itself never does.
         if (loaded.value) {
             if (tapped && code in retryableThroughNode) {
                 // The node carried the link, so its computer is what didn't answer.
                 mutableNeverConnected.value = false
-                cantReachAlert.value = true
+                if (copyMade.value == null && keepWarm?.hasCopy == true) {
+                    scope.launch { if (showCopy(landing = url)) watchForLive() else cantReachAlert.value = true }
+                } else {
+                    cantReachAlert.value = true
+                }
+            }
+            return
+        }
+        // A copy that can't load has nothing to show: Can't Reach, whose Try again looks for the
+        // computer, then the copy, again.
+        if (copyMade.value != null) {
+            scope.launch {
+                if (!withContext(NonCancellable) { leaveCopy() }) return@launch
+                loadFailure = AppLoadGate.loadFailure(code, description)
+                error.value = ConnectionCopy.cantReachDetail(app)
             }
             return
         }
         if (code in retryableThroughNode && failedLoads < MAX_FAILED_LOADS) {
             failedLoads += 1
             OvenlightLog.i("${app.host}: error $code, checking the path again")
-            mutableGate.value = mutableGate.value.next(AppLoadGate.Event.LoadFailed)
+            advance(AppLoadGate.Event.LoadFailed)
             return openGate()
         }
         failedLoads = 0
         // Chromium's description is a code ("net::ERR_TOO_MANY_REDIRECTS"): the log keeps it, the page says it plainly.
         if (code !in retryableThroughNode) OvenlightLog.i("${app.host}: error $code, $description")
+        if (code in retryableThroughNode) {
+            // The computer answers but its pages don't load: the copy, which doesn't look for the
+            // computer by itself, since that would only fail the same way.
+            scope.launch {
+                if (showCopy(lookingForLive = false)) return@launch
+                loadFailure = AppLoadGate.loadFailure(code, description)
+                error.value = ConnectionCopy.cantReachDetail(app)
+            }
+            return
+        }
         loadFailure = AppLoadGate.loadFailure(code, description)
-        error.value = if (code in retryableThroughNode) ConnectionCopy.cantReachDetail(app) else ConnectionCopy.pageFailed
+        error.value = ConnectionCopy.pageFailed
+    }
+
+    // Keep Warm
+
+    /**
+     * Shows the app's Keep Warm copy in place of the live page, when it has one, and reports
+     * whether it does. A copy already open whose page is gone shows again where the person was
+     * in it. A copy that opens looks for its computer (see [retryQuietly]), unless told not to,
+     * which the caller starts.
+     */
+    private suspend fun showCopy(lookingForLive: Boolean = true, landing: String? = null): Boolean {
+        val keepWarm = keepWarm ?: return false
+        if (destroyed) return false
+        if (copyMade.value == null) {
+            // One open for every call meanwhile, such as a Reload that cancels the gate opening
+            // it: each goes on once the copy shows. A call cancelled meanwhile doesn't end it,
+            // since another may be waiting for it.
+            val opening = copyOpening ?: scope.async { openCopy(lookingForLive, landing) }.also { copyOpening = it }
+            return opening.await()
+        }
+        error.value = null
+        advance(AppLoadGate.Event.ShowCopy)
+        if (!loaded.value && clearing == null) loadInCopy(listOf(landing, view.url, returnTo), keepWarm)
+        return true
+    }
+
+    private suspend fun openCopy(lookingForLive: Boolean, landing: String?): Boolean {
+        try {
+            val keepWarm = keepWarm ?: return false
+            val made = keepWarm.open(refused = { scope.launch { refused() } }) ?: return false
+            if (destroyed) {
+                keepWarm.close()
+                return false
+            }
+            // The page's live connections close, and nothing the copy doesn't answer gets out.
+            Core.clearRoute(routeKey)
+            OvenlightLog.i("${app.host}: showing its copy")
+            mutableCopyMade.value = made
+            returnTo = returnTo ?: view.url?.takeIf { it != "about:blank" }
+            copyLanding = null
+            failedLoads = 0
+            appDownLoads = 0
+            copyLooksForLive = lookingForLive
+            error.value = null
+            advance(AppLoadGate.Event.ShowCopy)
+            val page = loadInCopy(listOf(landing, returnTo), keepWarm)
+            // Opened where a link was going, the live app picks up there too.
+            if (page == landing) returnTo = landing
+            return true
+        } finally {
+            copyOpening = null
+        }
+    }
+
+    /** Loads the first of [pages] the copy holds, or the start page, and returns it. */
+    private suspend fun loadInCopy(pages: List<String?>, keepWarm: KeepWarmSession): String {
+        val page = pages.filterNotNull().firstOrNull(keepWarm::holds) ?: app.startURL.toString()
+        loadAnew(page)
+        return page
+    }
+
+    /**
+     * Back to the live app, once the copy's page is gone (see [clearCopysPage]) and what it sent
+     * as it went has met the cleared route ([KeepWarm.drain]): its address goes to its computer
+     * again. The next load replaces the empty page with the page the copy replaced, or where the
+     * person moved on to in the copy (see [pageAfterCopy]). Until it has loaded, the placeholder
+     * covers the page. False, the copy still open, when the empty page didn't load.
+     */
+    private suspend fun leaveCopy(): Boolean {
+        val keepWarm = keepWarm ?: return false
+        val node = node ?: return false
+        if (leavingCopy) return false
+        leavingCopy = true
+        try {
+            val before = view.url
+            if (!clearCopysPage() || copyMade.value == null || destroyed) {
+                keepWarm.server?.leaving = false
+                // The copy's page again.
+                if (copyMade.value != null && !destroyed && !loaded.value) showCopy()
+                return false
+            }
+            delay(KeepWarm.drain)
+            KeepWarmSession.untilLive(app.dataStoreID)
+            if (copyMade.value == null || destroyed) return false
+            // The address the empty page took is the copy's, without its fragment.
+            val current = view.url.takeIf { it != before?.let(::withoutFragment) } ?: before
+            returnTo = pageAfterCopy(replaced = returnTo, landing = copyLanding, current = current, held = keepWarm::holds) ?: app.startURL.toString()
+            looking?.cancel()
+            keepWarm.close()
+            Core.setRoute(routeKey, node.id)
+            mutableCopyMade.value = null
+            mutableLookingForLive.value = false
+            copyLanding = null
+            loaded.value = false
+            unloads += 1
+            return true
+        } finally {
+            leavingCopy = false
+        }
+    }
+
+    /**
+     * Replaces the page showing the copy with an empty one at the same address while the
+     * address still goes to the copy, and returns whether it loaded. WebView runs a page's
+     * scripts until the next page commits, so an app that retries a failed save every second or
+     * so would otherwise land a change the copy turned down on the live app, made from what the
+     * copy showed. Once the copy is leaving it answers every page with an empty one and
+     * everything else with a refusal, and the empty page sends nothing. A navigation of the
+     * page's own meanwhile gets an empty page too.
+     */
+    private suspend fun clearCopysPage(): Boolean {
+        val server = keepWarm?.server ?: return true
+        val page = view.url?.takeIf { it != "about:blank" } ?: return true
+        endClearing(false)
+        server.leaving = true
+        loaded.value = false
+        unloads += 1
+        val done = CompletableDeferred<Boolean>()
+        clearing = done
+        clearingStarted = false
+        loadAnew(page, keepFragment = false)
+        val cleared = withTimeoutOrNull(CLEARING_WAIT) { done.await() } ?: false
+        if (clearing === done) endClearing(false)
+        return cleared
+    }
+
+    /** The empty page loaded, or it didn't (see [clearCopysPage]). */
+    private fun endClearing(loaded: Boolean) {
+        val done = clearing ?: return
+        clearing = null
+        done.complete(loaded)
+    }
+
+    /**
+     * A copy on screen looks for its computer, unless the copy shows because the computer
+     * answers but its pages don't load, where looking would only fail the same way.
+     */
+    private fun watchForLive() {
+        if (copyMade.value == null || !copyLooksForLive || node == null || leavingCopy) return
+        gateJob?.cancel()
+        gateJob = scope.launch { retryQuietly() }
+    }
+
+    /**
+     * A live page back on screen whose computer no longer answers gives way to its copy, when
+     * there is one: the page could only fail to change anything. The page stays on screen
+     * meanwhile, so this gives up more slowly than the load gate: the node gets 30 seconds to
+     * connect, or the phone to come online, and the computer 10 seconds of probes, from a second
+     * in. A page the person is typing in stays.
+     */
+    private fun checkStillLive() {
+        val node = node ?: return
+        if (keepWarm?.hasCopy != true || mutableGate.value != AppLoadGate.Ready || copyMade.value != null) return
+        liveCheck?.cancel()
+        liveCheck = scope.launch {
+            val start = TimeSource.Monotonic.markNow()
+            var probingSince: TimeMark? = null
+            while (true) {
+                delay(1_000)
+                if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed) return@launch
+                val state = node.state.value
+                // Sign-in and approval have their own screens.
+                if (state is NodeState.NeedsLogin || state == NodeState.AwaitingApproval) return@launch
+                if (state == NodeState.Ready && TailnetCore.online.value) {
+                    val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
+                    if (node.canReach(app) != Reach.Unreachable) return@launch
+                    if (since.elapsedNow() >= AppLoadGate.reachTimeout) break
+                } else {
+                    // Connecting, starting again, failed, or the phone offline.
+                    probingSince = null
+                    if (start.elapsedNow() >= AppLoadGate.nodeTimeout) break
+                }
+            }
+            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || isTyping()) return@launch
+            if (showCopy()) watchForLive()
+        }
+    }
+
+    /**
+     * A change the copy turned down. Only one the person made says "Not saved": within a few
+     * seconds of their touch on the page, or while they type in it. The page's own requests pass
+     * without a word, such as a read an app sends as a POST.
+     */
+    private suspend fun refused() {
+        val touched = view.lastTouch?.let { SystemClock.uptimeMillis() - it < TOUCH_WINDOW_MILLIS } == true
+        if (!touched && !isTyping()) return
+        mutableRefusedWrites.value += 1
+    }
+
+    /** Whether the person is typing in the page (see [typingScript]). */
+    private suspend fun isTyping(): Boolean = withTimeoutOrNull(2.seconds) {
+        suspendCancellableCoroutine { done -> view.evaluateJavascript(typingScript) { done.resume(it == "true") } }
+    } ?: false
+
+    /**
+     * Try again or Reload over a copy: looks for the computer at once and for a while, as the
+     * copy's label says, and goes live once it answers. If it doesn't, the copy stays as it was,
+     * with no alert, since the copy already says the computer can't be reached. A node that
+     * failed starts again from here, since the copy hides the node's own Try again.
+     */
+    private fun lookAgain() {
+        val node = node ?: return
+        if (node.state.value is NodeState.Failed) scope.launch { node.restart() }
+        mutableLookingForLive.value = true
+        looking?.cancel()
+        looking = scope.launch {
+            delay(KeepWarm.lookAgain)
+            mutableLookingForLive.value = false
+        }
+        if (leavingCopy) return
+        gateJob?.cancel()
+        val until = if (copyLooksForLive) null else TimeSource.Monotonic.markNow() + KeepWarm.lookAgain
+        gateJob = scope.launch { retryQuietly(until) }
     }
 
     // Leaving
@@ -397,6 +850,11 @@ class AppPage(
         feedback.value = null
         edges.destroy()
         gateJob?.cancel()
+        liveCheck?.cancel()
+        looking?.cancel()
+        endClearing(false)
+        // What its copy's page still sends meets the cleared route (see KeepWarmSession.drop).
+        keepWarm?.drop()
         downloads.cancel()
         bridge.close()
         Core.clearRoute(routeKey)
@@ -410,6 +868,10 @@ class AppPage(
     // WebViewClient's constructor, which Kotlin's supertype call is (as in DebugLaunch).
     @SuppressLint("MissingOnRenderProcessGone")
     private inner class Client : WebViewClient() {
+        /** The copy, while it shows: off the main thread, so the server is read as it is now. */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+            testAnswers?.invoke(request) ?: keepWarm?.server?.answer(request)
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val overridden = edges.shouldOverrideUrlLoading(request)
             // The page's own loads only: WebView never asks about Ovenlight's or Back, and a tap
@@ -427,6 +889,7 @@ class AppPage(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
+            if (clearing != null) clearingStarted = true
             bridge.documentStarted()
             edges.pageStarted(url)
             capture.documentChanged()
@@ -435,16 +898,24 @@ class AppPage(
         override fun onPageFinished(view: WebView, url: String?) {
             edges.pageFinished(url)
             bridge.documentFinished()
+            // The empty page that took the copy's place, or one that took its place, only ends the wait for it.
+            if (clearing != null) {
+                if (clearingStarted) endClearing(true)
+                return
+            }
             if (navigationFailed || url == null || url == "about:blank" || destroyed) return
             if (!loaded.value && clearHistoryOnLoad) {
                 // The app-down page never counts, and Back never returns to it.
                 clearHistoryOnLoad = false
                 view.clearHistory()
             }
+            val unloads = unloads
             view.evaluateJavascript(PageLook.script) {
-                // An error that came meanwhile, the app-down one among them, has been seen to.
-                if (destroyed || navigationFailed) return@evaluateJavascript
-                if (!loaded.value && PageLook.appIsDown(it)) {
+                // An error that came meanwhile, the app-down one among them, has been seen to, and
+                // a page that has since gone no longer counts.
+                if (destroyed || navigationFailed || this@AppPage.unloads != unloads || PageLook.isBlank(it)) return@evaluateJavascript
+                val inCopy = copyMade.value != null
+                if (!loaded.value && !inCopy && PageLook.appIsDown(it)) {
                     navigationFailed = true
                     return@evaluateJavascript appIsDown()
                 }
@@ -454,17 +925,30 @@ class AppPage(
                 error.value = null
                 failedLoads = 0
                 appDownLoads = 0
+                if (!inCopy) {
+                    if (returnTo != null) mutableLiveAfterCopy.value += 1
+                    returnTo = null
+                    keepWarm?.refreshIfDue()
+                } else if (copyLanding == null) {
+                    copyLanding = url
+                }
+                fragmentAfterLoad?.let { page ->
+                    fragmentAfterLoad = null
+                    view.loadUrl(page)
+                }
             }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (!request.isForMainFrame) return
             navigationFailed = true
-            failed(error.errorCode, error.description.toString())
+            if (clearing != null) return endClearing(false)
+            failed(error.errorCode, error.description.toString(), request.url.toString())
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-            if (!request.isForMainFrame) return
+            // The copy's own 404 and 503 are its answers, not the computer's.
+            if (!request.isForMainFrame || copyMade.value != null) return
             val header = response.responseHeaders?.entries?.firstOrNull { it.key.equals(ConnectorError.header, ignoreCase = true) }?.value
             if (!loaded.value && AppLoadGate.appIsDown(response.statusCode, header)) {
                 // The page's script found it first.
@@ -491,18 +975,58 @@ class AppPage(
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             OvenlightLog.w("${app.host}: the page's renderer went (crashed: ${detail.didCrash()})")
             // Downloads need no renderer, and replacing the view would end them and their route.
-            if (isDownloading && !shown) rendererGone = true else pool.replace(this@AppPage)
+            // A copy's page starts over in its copy.
+            if (isDownloading && !shown) rendererGone = true else pool.replace(this@AppPage, showedCopy = copyMade.value != null)
             return true
         }
     }
 
-    private companion object {
-        const val MAX_FAILED_LOADS = 2
+    companion object {
+        private const val MAX_FAILED_LOADS = 2
+
+        /** How long the empty page that takes a copy's place may take to load (see [clearCopysPage]). */
+        private val CLEARING_WAIT = 10.seconds
+
+        /** How long after the person's touch a change the copy turns down counts as theirs (see [refused]). */
+        private const val TOUCH_WINDOW_MILLIS = 10_000L
+
+        /**
+         * Where the live app picks up after its copy: where the person moved on to in the copy,
+         * when the copy held that page, else the page the copy replaced, or the one it opened on.
+         * A page the copy didn't hold, which a link or a GET form asked for, would carry to the
+         * live app something done in the copy.
+         */
+        fun pageAfterCopy(replaced: String?, landing: String?, current: String?, held: (String) -> Boolean): String? {
+            if (landing != null && current != null && current != landing && held(current)) return current
+            return replaced ?: landing
+        }
+
+        /** [url] without its fragment. */
+        fun withoutFragment(url: String): String = url.substringBefore('#')
+
+        /**
+         * Whether a field that takes text has focus, in the page, a web component or a frame of
+         * its own. A frame from elsewhere with focus may hold one too.
+         */
+        val typingScript = """
+            (() => {
+                let e = document.activeElement;
+                while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') {
+                    if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; }
+                    let inner = null;
+                    try { inner = e.contentDocument?.activeElement; } catch {}
+                    if (!inner) return true;
+                    e = inner;
+                }
+                return !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
+                    !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type));
+            })()
+        """.trimIndent()
 
         // WebView's codes for a path through the proxy that didn't connect: -11 for a tunnel the
         // proxy refused or couldn't open (502, 503, 504), -8 for one held past 10 s, -5 for the
         // proxy itself gone, and the plain connection failures.
-        val retryableThroughNode = setOf(
+        private val retryableThroughNode = setOf(
             WebViewClient.ERROR_FAILED_SSL_HANDSHAKE, WebViewClient.ERROR_TIMEOUT, WebViewClient.ERROR_PROXY_AUTHENTICATION,
             WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_IO,
         )

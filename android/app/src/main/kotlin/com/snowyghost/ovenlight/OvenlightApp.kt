@@ -61,6 +61,7 @@ class OvenlightApp : Application() {
         // The core's proxy listens before any WebView exists.
         TailnetCore.start(this)
         WebViewSetup.start(this)
+        CopyStore.start(this)
         model = AppModel(this)
     }
 
@@ -173,6 +174,7 @@ class AppModel(context: Context) {
     init {
         nodes.canHear = { TailnetCore.online.value && !lifecycle.inExcursion }
         nodes.owner.launcherApps = { registry.apps }
+        nodes.appsForCopies = { registry.apps }
         scope.launch {
             registry.appsFlow.drop(1).collect { apps ->
                 router.appsChanged(apps)
@@ -254,6 +256,8 @@ class AppModel(context: Context) {
         TailnetCore.reportNetwork()
         nodes.didBecomeActive()
         guests.resumePending()
+        // Back from another app, the page on screen looks for its computer or brings a copy.
+        pool.cameToFront()
         // The launcher has no pull to refresh; Ovenlight looks for new apps each time it comes
         // to the front instead.
         nodes.rediscover()

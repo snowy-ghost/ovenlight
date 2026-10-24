@@ -215,14 +215,14 @@ func appChecks(app App, host string) []Check {
 	checks = append(checks, bindCheck(app), up)
 	if up.startNoStore && app.KeepWarm != keepWarmOff {
 		checks = append(checks, Check{ID: "keep-warm", App: app.Slug, Status: statusWarn, Actor: actorAgent,
-			Message: fmt.Sprintf("%s's start page answers with Cache-Control: no-store, so no iPhone keeps a copy of it for when this computer can't be reached", app.Name),
+			Message: fmt.Sprintf("%s's start page answers with Cache-Control: no-store, so no phone keeps a copy of it for when this computer can't be reached", app.Name),
 			Fix:     noCacheFix})
 	}
 	return checks
 }
 
 // noCacheFix is what to send instead of no-store, so Keep Warm can keep an answer.
-const noCacheFix = "Send Cache-Control: no-cache instead of no-store for pages and data that hold no secret: they stay as fresh, and each iPhone's copy keeps them."
+const noCacheFix = "Send Cache-Control: no-cache instead of no-store for pages and data that hold no secret: they stay as fresh, and each phone's copy keeps them."
 
 // accepts reports whether something accepts a connection on the port at host.
 func accepts(host string, port int) bool {

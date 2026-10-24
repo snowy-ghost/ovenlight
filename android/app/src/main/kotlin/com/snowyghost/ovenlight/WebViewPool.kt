@@ -27,6 +27,9 @@ class WebViewPool(
     private val pages = mutableMapOf<UUID, AppPage>()
     private val recent = mutableListOf<UUID>()
 
+    /** Apps whose dropped page showed its copy, so the next one opens the copy at once. */
+    private val showedCopy = mutableSetOf<UUID>()
+
     /** Goes up when a page is replaced, so its app's screen fetches the new one. */
     val revision = MutableStateFlow(0)
 
@@ -61,11 +64,16 @@ class WebViewPool(
             discard(app.id)
         }
         touch(app.id)
-        val page = AppPage(app, nodes.node(app), this, nodes, scope, context)
+        val page = AppPage(app, nodes.node(app), this, nodes, scope, context, opensCopy = showedCopy.remove(app.id))
         pages[app.id] = page
         page.start()
         trim(keeping = maxLive)
         return page
+    }
+
+    /** Ovenlight came back to the front: the page on screen looks for its computer, or checks it's still there. */
+    fun cameToFront() {
+        onScreen?.let { pages[it]?.appeared() }
     }
 
     /** Whether the app has a live page; tests ask. */
@@ -110,10 +118,14 @@ class WebViewPool(
         for (page in pages.values) if (page.app.id != open) page.feedback.value = null
     }
 
-    /** Drops a page whose route is stale, unless the pool already replaced it. */
-    fun replace(page: AppPage) {
+    /**
+     * Drops a page whose route is stale, or whose renderer went, unless the pool already replaced
+     * it. One that [showedCopy] has a replacement that opens the copy at once.
+     */
+    fun replace(page: AppPage, showedCopy: Boolean = false) {
         if (pages[page.app.id] !== page) return
         discard(page.app.id)
+        if (showedCopy) this.showedCopy += page.app.id
         revision.value += 1
     }
 
@@ -128,6 +140,7 @@ class WebViewPool(
     }
 
     fun discard(id: UUID) {
+        showedCopy.remove(id)
         val page = pages.remove(id) ?: return
         recent.remove(id)
         page.destroy()

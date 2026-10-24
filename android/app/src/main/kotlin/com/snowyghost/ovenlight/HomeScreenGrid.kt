@@ -114,6 +114,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import java.time.Instant
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -233,6 +234,8 @@ fun HomeScreenGrid(
     /** Apps whose computer is offline. */
     offline: Set<UUID>,
     open: (WebApp) -> Unit,
+    /** When the Keep Warm copy each offline app opens as was made. */
+    copies: Map<UUID, Instant>,
     /** Moves an app to an index in the list, and saves the order. */
     move: (UUID, Int) -> Unit,
     addApp: () -> Unit,
@@ -431,6 +434,7 @@ fun HomeScreenGrid(
                             }
                             val image = rememberIcon(app, iconRevisions[app.id] ?: 0, icon)
                             val isOffline = app.id in offline
+                            val copyMade = copies[app.id]?.takeIf { isOffline }
                             val before = order.getOrNull(index - 1)
                             val after = order.getOrNull(index + 1)
                             val moveBefore = before?.let { stringResource(R.string.launcher_move_before, it.name) }
@@ -457,7 +461,7 @@ fun HomeScreenGrid(
                                     .focusable()
                                     .clearAndSetSemantics {
                                         contentDescription = app.sharedBy?.let { "${app.name}, ${ConnectionCopy.sharedBy(it)}" } ?: app.name
-                                        val states = listOfNotNull(if (app.isNew) newLabel else null, if (isOffline) offlineLabel else null)
+                                        val states = listOfNotNull(if (app.isNew) newLabel else null, if (isOffline) copyMade?.let { ConnectionCopy.copyFrom(it) } ?: offlineLabel else null)
                                         if (states.isNotEmpty()) stateDescription = states.joinToString(", ")
                                         onClick(label = openLabel) { open(app); true }
                                         onLongClick(label = menuLabel) { menuFor = app.id; true }
@@ -471,7 +475,7 @@ fun HomeScreenGrid(
                                     },
                             ) {
                                 AppTile(
-                                    app, image, isOffline, layout.iconSize.dp, largeText,
+                                    app, image, isOffline, copyMade != null, layout.iconSize.dp, largeText,
                                     pressed = pressed == app.id, lifted = moving || menuFor == app.id, labelShown = !moving, focused = focused,
                                 )
                                 RoundedMenu(expanded = menuFor == app.id, onDismissRequest = { menuFor = null }) {
@@ -527,7 +531,8 @@ private class FingerPosition {
 }
 
 /**
- * One app on the home screen: its icon, dimmed with a badge while its computer is offline, its
+ * One app on the home screen: its icon, dimmed with a badge while its computer is offline (or
+ * only badged, when it opens as its Keep Warm copy), its
  * name after the new-app dot, and who shared it. Pressed, the icon sinks a little; held, it
  * lifts. The grid gives the tile its semantics.
  */
@@ -536,6 +541,7 @@ private fun AppTile(
     app: WebApp,
     image: Bitmap?,
     offline: Boolean,
+    opensCopy: Boolean,
     iconSize: Dp,
     largeText: Boolean,
     pressed: Boolean,
@@ -556,10 +562,10 @@ private fun AppTile(
                 Modifier.graphicsLayer {
                     shadowElevation = elevation.toPx()
                     shape = AppIconShape
-                    alpha = if (offline) 0.5f else 1f
+                    alpha = if (offline && !opensCopy) 0.5f else 1f
                 },
             )
-            if (offline) OfflineBadge(Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp))
+            if (offline) OfflineBadge(opensCopy, Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp))
         }
         Spacer(Modifier.height(HomeGridLayout.labelGap.dp))
         Column(Modifier.alpha(if (labelShown) 1f else 0f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -627,16 +633,22 @@ fun themeColor(hex: String?): Color? {
     return Color(0xFF000000.toInt() or value.toInt())
 }
 
-/** The dot an offline app's icon gets on its top end corner, ringed so it reads on any icon. */
+/**
+ * The dot an offline app's icon gets on its top end corner, ringed so it reads on any icon, or
+ * the copy's mark on a larger one when the app opens as its copy.
+ */
 @Composable
-private fun OfflineBadge(modifier: Modifier = Modifier) {
+private fun OfflineBadge(opensCopy: Boolean, modifier: Modifier = Modifier) {
     Box(
         modifier
-            .size(18.dp)
+            .size(if (opensCopy) 22.dp else 18.dp)
             .background(MaterialTheme.colorScheme.surface, CircleShape)
             .padding(2.5.dp)
             .background(MaterialTheme.colorScheme.outline, CircleShape),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        if (opensCopy) Icon(painterResource(CopyLabel.icon), contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(12.dp))
+    }
 }
 
 /** The owner's empty home screen's first slot: an outlined space to add an app into. */

@@ -31,6 +31,21 @@ class AppLoadGateTests {
     }
 
     @Test
+    fun testACopyStandsInFromAnyStateAndGoesLiveWhenTheComputerAnswers() {
+        for (gate in listOf(AppLoadGate.Waiting, AppLoadGate.Probing, AppLoadGate.Offline, AppLoadGate.Unreachable, AppLoadGate.Ready)) {
+            assertEquals(gate.name, AppLoadGate.Copy, run(listOf(Event.ShowCopy), from = gate))
+        }
+        assertEquals(
+            "a copy stays through node restarts and the network coming and going", AppLoadGate.Copy,
+            run(listOf(Event.NodeReady, Event.NodeNotReady, Event.GaveUp, Event.PhoneOffline, Event.PhoneOnline, Event.LoadFailed), from = AppLoadGate.Copy),
+        )
+        assertEquals(AppLoadGate.Ready, run(listOf(Event.Reached), from = AppLoadGate.Copy))
+        assertEquals("a quiet retry answered", AppLoadGate.Ready, run(listOf(Event.Woke), from = AppLoadGate.Copy))
+        assertEquals(AppLoadGate.Waiting, run(listOf(Event.Retry), from = AppLoadGate.Copy))
+        assertEquals("copy", AppLoadGate.Copy.logDescription)
+    }
+
+    @Test
     fun testGivingUpWaitsForRetry() {
         val gaveUp = run(listOf(Event.NodeReady, Event.GaveUp))
         assertEquals(AppLoadGate.Unreachable, gaveUp)

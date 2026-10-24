@@ -14,8 +14,10 @@ import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 
 /**
  * Each app's data store is a WebView profile named by its data store ID. A profile this
@@ -36,6 +38,9 @@ class WebProfiles(private val context: Context, private val discard: (UUID) -> U
         val name = profileName(store)
         // A view still showing it routes nowhere from now on.
         Core.clearRoute(ProxyChallenge.routeKey(name))
+        // Its copy goes with it, after any fetch under way, which could bring it back.
+        KeepWarmSession.stopFetching(store)
+        withContext(Dispatchers.IO) { CopyStore.shared.remove(store) }
         ProfileDeletions.enqueue(context, name)
         if (!ready()) return
         val profile = ProfileStore.getInstance().getProfile(name) ?: return
@@ -44,10 +49,13 @@ class WebProfiles(private val context: Context, private val discard: (UUID) -> U
 
     override fun delete(store: UUID) {
         val name = profileName(store)
+        CopyStore.shared.remove(store)
         val deleted = WebViewSetup.state.value == WebViewSetup.State.Ready &&
             runCatching { ProfileStore.getInstance().deleteProfile(name) }.getOrDefault(false)
         if (!deleted) ProfileDeletions.enqueue(context, name)
     }
+
+    override suspend fun sweepCopies(keeping: Set<UUID>) = withContext(Dispatchers.IO) { CopyStore.shared.sweep(keeping) }
 
     override suspend fun stores(): List<UUID> {
         if (!ready()) return emptyList()

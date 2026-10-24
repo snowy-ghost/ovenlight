@@ -29,9 +29,18 @@ testTheRulesCompile                             # iOS only, as above: WebKit's c
 testRedirectsToAddressesComeBackAndNamesFollow  # iOS only, as above: a redirect could take URLSession to them past the proxy
 testSkipsLinksAndIconsOnOtherHosts              # iOS only, as above: a page's link or icon off its own host could name them
 testATakenBackDownloadHoldsItsPlaceForHalfAMinute  # iOS only: WebKit leaks a process assertion for each download a later navigation replaced; Android's DownloadListener holds none
-testPlainHTTPToATailnetNameIsRefused            # iPhone only: the App Transport Security exception for ts.net that Keep Warm needs; Android has no copies yet
-testACopyStandsInFromAnyStateAndGoesLiveWhenTheComputerAnswers  # iPhone only: Keep Warm copies, which Android doesn't keep yet
-testSignInAndApprovalShowOverACopy             # iPhone only, as above
+testPlainHTTPToATailnetNameIsRefused            # iPhone only: the App Transport Security exception for ts.net that Keep Warm needs; Android's proxy refuses plain HTTP (405, TestOnlyAConnectIsChallenged)
+testParsesARequestHead                          # iPhone only: WebView hands a copy its requests parsed, and Android has no HTTP parser
+testACertificateForTheHostOnly                  # iPhone only: Android's copy needs no certificate, since shouldInterceptRequest serves it
+testTheKeychainServesIt                         # iPhone only, as above
+testEachIdentityWithTheCertificateItServes      # iPhone only, as above
+testTheCertificatesOfAppsGoneAreSwept           # iPhone only, as above
+testOnlyTheCopyServersCertificateForTheAppsHost # iPhone only, as above
+testTheCopyIsRefusedWithoutItsTrust             # iPhone only: Android has no trust step, and a view serves only its own session's copy (testOnlyTheAppsOwnHost)
+testOnlyTLSGoesThrough                          # iPhone only: the front proxy. Android's proxy takes CONNECT only, and a page's http:// gets 405 (TestOnlyAConnectIsChallenged)
+testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
+testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
+testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
 testAClaimGivesTheStarterAppItsNames           # iPhone only: starter copies are Pilot Light's mailbox
 testOnlyAStateWithNoLoginRegistersWithTheKey   # iPhone only, as above: whether a starter may open
 EOF
@@ -40,15 +49,15 @@ EOF
 # Swift test files with no Kotlin twins, each with its reason: every test in them is excluded.
 excluded_files() {
   sed 's/#.*//' <<'EOF' | awk 'NF { print $1 }'
-OvenlightTests/KeepWarmTests.swift  # Keep Warm copies are iPhone only until Android's own Keep Warm and Pilot Light plan
-OvenlightTests/PushTests.swift      # Pilot Light is iPhone only until the same plan
+OvenlightTests/PushTests.swift      # Pilot Light is iPhone only until Android's Pilot Light plan
 OvenlightTests/MailboxTests.swift   # the mailbox is Pilot Light's, iPhone only until the same plan
 EOF
 }
 
 skip=()
 for file in $(excluded_files); do skip+=(":(exclude)$file"); done
-swift="$(git -C "$root" grep -h -o -E 'func test[A-Za-z0-9_]+' "$spec" -- 'OvenlightTests/*.swift' "${skip[@]}" | sed 's/^func //' | sort -u)"
+# macOS's bash 3.2 takes an empty array under set -u as unset.
+swift="$(git -C "$root" grep -h -o -E 'func test[A-Za-z0-9_]+' "$spec" -- 'OvenlightTests/*.swift' ${skip[@]+"${skip[@]}"} | sed 's/^func //' | sort -u)"
 [ -n "$swift" ] || { echo "no iPhone tests at $spec" >&2; exit 1; }
 kotlin="$(find "$root/android/app/src" \( -path '*/src/test/*' -o -path '*/src/androidTest/*' \) -name '*.kt' -print0 |
   xargs -0 grep -h -o -E 'fun test[A-Za-z0-9_]+' 2>/dev/null | sed 's/^fun //' | sort -u || true)"

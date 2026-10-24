@@ -248,10 +248,10 @@ struct SharingAppView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.")
                             if app.guestsKeepCopies {
-                                Text("Guests’ iPhones keep a read-only copy of \(app.name), with what each of them opened, for when your computer is asleep.")
+                                Text("Guests’ phones keep a read-only copy of \(app.name), with what each of them opened, for when your computer is asleep.")
                             } else if app.keepWarm != nil {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("Guests’ iPhones don’t keep a copy of \(app.name) for when your computer is asleep. To let them, run this on its computer:")
+                                    Text("Guests’ phones don’t keep a copy of \(app.name) for when your computer is asleep. To let them, run this on its computer:")
                                     Text(verbatim: "ovenlight publish --slug \(app.slug) --keep-warm everyone")
                                         .font(.footnote.monospaced())
                                         .textSelection(.enabled)
@@ -347,12 +347,12 @@ struct SharingAppView: View {
     }
 
     /// What removing someone does, which with guests' copies on includes the copy their
-    /// iPhone keeps until Ovenlight on it next goes online.
+    /// phone keeps until Ovenlight on it next goes online.
     private func removal(of person: GuestPerson) -> String {
         let name = app?.name ?? "the app"
         let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
         guard app?.guestsKeepCopies == true else { return "\(person.name) can’t open \(name) anymore, on any device. \(devices)" }
-        return "\(person.name) can’t open \(name) anymore. Each of their iPhones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. \(devices)"
+        return "\(person.name) can’t open \(name) anymore. Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. \(devices)"
     }
 
     private func remove(_ person: GuestPerson) async {

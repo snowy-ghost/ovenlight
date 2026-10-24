@@ -49,7 +49,7 @@ func pngIcon(t *testing.T, size int) []byte {
 	return b.Bytes()
 }
 
-// A start page marked no-store keeps every iPhone from keeping a copy, and check says so,
+// A start page marked no-store keeps every phone from keeping a copy, and check says so,
 // unless Keep Warm is off for the app.
 func TestCheckWarnsOfANoStoreStartPage(t *testing.T) {
 	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {

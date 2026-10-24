@@ -1,0 +1,368 @@
+package com.snowyghost.ovenlight
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.KeyProperties
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.InvalidKeyException
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlin.time.Duration.Companion.days
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+
+/**
+ * A member's copy of an app, as the connector answers `GET /__ovenlight/copy`: what the app
+ * answered each path this person's devices used. Bodies are fetched by their SHA-256 from
+ * `/__ovenlight/copy/<sha256>`.
+ */
+data class CopyManifest(val version: Int, val made: Instant, val entries: List<Entry>) {
+    data class Entry(val path: String, val status: Int, val headers: Map<String, String>, val body: String, val size: Long)
+
+    fun entry(target: String): Entry? = entries.firstOrNull { it.path == target }
+
+    companion object {
+        /** The format this build reads. A newer one is ignored, and the copy on hand kept. */
+        const val VERSION = 1
+
+        /** What a copy may hold, on top of the connector's own limits. */
+        const val MAX_BODY = 8L shl 20
+        const val MAX_TOTAL = 64L shl 20
+
+        /**
+         * The headers a copy keeps, as the connector picks them (`copiedHeaders` and a
+         * redirect's Location, connector/internal/copies): what a body is, and the security
+         * headers the app chose. Never a cookie.
+         */
+        val copiedHeaders = setOf(
+            "content-type", "content-language", "content-security-policy", "x-content-type-options", "x-frame-options", "referrer-policy",
+            "permissions-policy", "cross-origin-opener-policy", "cross-origin-embedder-policy", "cross-origin-resource-policy", "location",
+        )
+
+        /**
+         * Decodes and checks a manifest: a known version, and a copy no larger than a copy may
+         * be. An entry this build can't use (a path off the app's own origin, a status a copy
+         * doesn't keep, a body that isn't a hash or is too large, a path seen before) is left
+         * out, and costs only itself.
+         */
+        fun decode(data: ByteArray): CopyManifest? {
+            val json = runCatching { Json.parseToJsonElement(data.decodeToString()).jsonObject }.getOrNull() ?: return null
+            val version = runCatching { json["version"]!!.jsonPrimitive.int }.getOrNull() ?: return null
+            val made = runCatching { parseDate(json["made"]!!.jsonPrimitive.content) }.getOrNull() ?: return null
+            val list = runCatching { json["entries"]!!.jsonArray }.getOrNull() ?: return null
+            if (version != VERSION) return null
+            val paths = mutableSetOf<String>()
+            val entries = list.mapNotNull { element -> runCatching { entry(element.jsonObject) }.getOrNull() }.filter { entry ->
+                entry.path.startsWith("/") && !entry.path.startsWith("//") && entry.status in 200..399 &&
+                    isHash(entry.body) && entry.size in 0..MAX_BODY && paths.add(entry.path)
+            }
+            return CopyManifest(version, made, entries).takeIf { entries.sumOf { it.size } <= MAX_TOTAL }
+        }
+
+        private fun entry(json: JsonObject): Entry {
+            fun text(key: String) = (json[key] as JsonPrimitive).also { require(it.isString) }.content
+            val status = (json["status"] as JsonPrimitive).also { require(!it.isString) }.int
+            val headers = json["headers"]!!.jsonObject.mapValues { (_, value) -> (value as JsonPrimitive).also { require(it.isString) }.content }
+                .filterKeys { it.lowercase() in copiedHeaders }
+            return Entry(text("path"), status, headers, text("body"), (json["size"] as JsonPrimitive).also { require(!it.isString) }.long)
+        }
+
+        /** RFC 3339, with or without fractional seconds. */
+        fun parseDate(text: String): Instant? = try {
+            OffsetDateTime.parse(text).toInstant()
+        } catch (_: DateTimeParseException) {
+            null
+        }
+
+        /** As the connector and the iPhone write a time: RFC 3339 in UTC, whole seconds. */
+        fun formatDate(instant: Instant): String = instant.truncatedTo(ChronoUnit.SECONDS).toString()
+
+        fun isHash(text: String): Boolean = text.length == 64 && text.all { it in '0'..'9' || it in 'a'..'f' }
+
+        fun sha256(data: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+    }
+}
+
+/**
+ * Seals a copy's files on the phone, each under its own name, so a file read back is the one
+ * written there and nothing else: AES-GCM, with the name as associated data.
+ */
+interface CopySeal {
+    fun seal(plain: ByteArray, name: String): ByteArray
+
+    /**
+     * The file's contents. Throws [Locked] while the phone can't open it yet, [Gone] when the
+     * key is gone for good, and anything else for a file this key didn't seal under [name].
+     */
+    fun open(sealed: ByteArray, name: String): ByteArray
+
+    /** The phone is locked: the copy reads again once it's unlocked. */
+    class Locked : Exception()
+
+    /** The key is gone for good, as when the screen lock is removed: no copy can be read again. */
+    class Gone : Exception()
+
+    companion object {
+        const val NONCE = 12
+        const val TAG_BITS = 128
+
+        fun sealed(cipher: Cipher, plain: ByteArray, name: String): ByteArray {
+            cipher.updateAAD(name.toByteArray())
+            return cipher.iv + cipher.doFinal(plain)
+        }
+
+        fun opened(cipher: (GCMParameterSpec) -> Cipher, sealed: ByteArray, name: String): ByteArray {
+            require(sealed.size > NONCE)
+            val decrypting = cipher(GCMParameterSpec(TAG_BITS, sealed, 0, NONCE))
+            decrypting.updateAAD(name.toByteArray())
+            return decrypting.doFinal(sealed, NONCE, sealed.size - NONCE)
+        }
+    }
+}
+
+/** A seal under a key in memory, for the JVM tests, where there's no Android Keystore. */
+open class KeySeal(private val key: SecretKey) : CopySeal {
+    override fun seal(plain: ByteArray, name: String): ByteArray {
+        val nonce = ByteArray(CopySeal.NONCE).also(SecureRandom()::nextBytes)
+        val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(CopySeal.TAG_BITS, nonce)) }
+        return CopySeal.sealed(cipher, plain, name)
+    }
+
+    override fun open(sealed: ByteArray, name: String): ByteArray =
+        CopySeal.opened({ Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key, it) } }, sealed, name)
+
+    companion object {
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+
+        fun random(): KeySeal = KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+    }
+}
+
+/**
+ * The phone's seal: an AES-256 key in Android Keystore that works only while the phone is
+ * unlocked, as the iPhone's copies are readable only then. Without a screen lock the phone
+ * counts as unlocked, as an iPhone without a passcode does.
+ */
+object KeystoreSeal : CopySeal {
+    private const val ALIAS = "keep-warm-copies"
+
+    private fun key(create: Boolean): SecretKey? {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        if (!create) return null
+        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setUnlockedDeviceRequired(true)
+            .build()
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
+    }
+
+    override fun seal(plain: ByteArray, name: String): ByteArray = keystore {
+        val cipher = Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key(create = true)) }
+        CopySeal.sealed(cipher, plain, name)
+    }
+
+    override fun open(sealed: ByteArray, name: String): ByteArray = keystore {
+        val key = key(create = false) ?: throw CopySeal.Gone()
+        CopySeal.opened({ Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key, it) } }, sealed, name)
+    }
+
+    /** Keystore's refusals, as the seal's: a key gone for good is deleted, so the next seal makes a new one. */
+    private fun <T> keystore(work: () -> T): T = try {
+        work()
+    } catch (_: KeyPermanentlyInvalidatedException) {
+        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
+        throw CopySeal.Gone()
+    } catch (_: InvalidKeyException) {
+        // UserNotAuthenticatedException among them: the phone is locked.
+        throw CopySeal.Locked()
+    }
+}
+
+/**
+ * The copies on this phone, one per app's data store: a copy is part of what the app keeps
+ * here, so it lives and dies with the store. Each is a folder named after the store, holding
+ * `copy.json` (the manifest as fetched, and when) and its bodies by hash, each sealed by
+ * [seal]. The folder is in noBackupFilesDir, out of backups and out of the cache Android
+ * empties when it needs room.
+ */
+class CopyStore(val root: File, private val seal: CopySeal) {
+    /** What [stamp] has read, by store, so the launcher doesn't open whole copies each time. */
+    private val stamps = ConcurrentHashMap<UUID, Known>()
+
+    /** When a copy was made, and when this phone brought it. */
+    data class Stamp(val made: Instant, val fetched: Instant)
+
+    private sealed interface Known {
+        data class Copy(val stamp: Stamp) : Known
+
+        data object None : Known
+    }
+
+    /** Read once and never changed, so it goes between threads as it is. */
+    class Copy(val manifest: CopyManifest, val whoami: JsonObject, val fetched: Instant, private val directory: File, private val seal: CopySeal) {
+        fun body(entry: CopyManifest.Entry): ByteArray? = runCatching { seal.open(File(directory, entry.body).readBytes(), entry.body) }.getOrNull()
+    }
+
+    fun directory(storeID: UUID): File = File(root, storeID.toString().uppercase())
+
+    private fun copyFile(storeID: UUID) = File(directory(storeID), COPY_FILE)
+
+    /**
+     * The store's copy file opened, or null: none, one this seal didn't make, or one the phone
+     * can't open while it's locked. A key gone for good takes every copy with it.
+     */
+    private fun opened(storeID: UUID): ByteArray? {
+        val file = copyFile(storeID)
+        val sealed = runCatching { file.readBytes() }.getOrNull() ?: return null
+        return try {
+            seal.open(sealed, COPY_FILE)
+        } catch (_: CopySeal.Gone) {
+            removeAll()
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** The store's copy, unless there's none or it's too old, which is then deleted. */
+    fun copy(storeID: UUID, now: Instant = Instant.now()): Copy? {
+        val file = opened(storeID)?.let { runCatching { Json.parseToJsonElement(it.decodeToString()).jsonObject }.getOrNull() } ?: return null
+        val fetched = (file["fetched"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(CopyManifest::parseDate) ?: return null
+        val raw = file["manifest"] as? JsonObject ?: return null
+        val manifest = CopyManifest.decode(raw.toString().toByteArray()) ?: return null
+        if (!young(fetched, now)) {
+            remove(storeID)
+            return null
+        }
+        return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), fetched, directory(storeID), seal)
+    }
+
+    /** What [stamp] reads of `copy.json`, which [commit] checked whole: on the main thread, as tiles draw, so none of its entries. */
+    @Serializable
+    private class StampFile(val fetched: String, val manifest: Manifest) {
+        @Serializable
+        class Manifest(val version: Int, val made: String)
+    }
+
+    /**
+     * When the store's copy was made and fetched, if it has one young enough to show, read
+     * from the file only the first time. A copy that can't be read yet (it opens only while
+     * the phone is unlocked) is read again next time, and one too old is deleted.
+     */
+    fun stamp(storeID: UUID, now: Instant = Instant.now()): Stamp? {
+        var known = stamps[storeID]
+        if (known == null) {
+            if (!exists(storeID)) {
+                known = Known.None
+            } else {
+                val file = opened(storeID)?.let { runCatching { stampJson.decodeFromString<StampFile>(it.decodeToString()) }.getOrNull() }
+                val made = file?.manifest?.takeIf { it.version == CopyManifest.VERSION }?.made?.let(CopyManifest::parseDate)
+                val fetched = file?.fetched?.let(CopyManifest::parseDate)
+                if (made == null || fetched == null) return null
+                if (!young(fetched, now)) {
+                    remove(storeID)
+                    return null
+                }
+                known = Known.Copy(Stamp(made, fetched))
+            }
+            // A commit or removal meanwhile knows better.
+            stamps.putIfAbsent(storeID, known)
+        }
+        return (known as? Known.Copy)?.stamp?.takeIf { young(it.fetched, now) }
+    }
+
+    /** Whether the store has a copy, readable or not yet. */
+    fun exists(storeID: UUID): Boolean = copyFile(storeID).exists()
+
+    fun hasBody(hash: String, storeID: UUID): Boolean = File(directory(storeID), hash).exists()
+
+    /** Keeps a body, after checking it is what its hash names. */
+    fun writeBody(data: ByteArray, hash: String, storeID: UUID) {
+        require(CopyManifest.sha256(data) == hash && data.size <= CopyManifest.MAX_BODY) { "not the body its hash names" }
+        write(File(directory(storeID), hash), seal.seal(data, hash))
+    }
+
+    /** Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here. Bodies it doesn't name then go. */
+    fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID) {
+        val decoded = CopyManifest.decode(manifest)
+        require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
+        val file = """{"fetched":"${CopyManifest.formatDate(fetched)}","manifest":""".toByteArray() + manifest + "}".toByteArray()
+        write(copyFile(storeID), seal.seal(file, COPY_FILE))
+        stamps[storeID] = Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS)))
+        val named = decoded.entries.map { it.body }.toSet()
+        directory(storeID).listFiles()?.filter { it.name != COPY_FILE && it.name !in named }?.forEach { it.delete() }
+    }
+
+    fun remove(storeID: UUID) {
+        directory(storeID).deleteRecursively()
+        stamps[storeID] = Known.None
+    }
+
+    /** Deletes the copies of stores no app uses any more. */
+    fun sweep(keeping: Set<UUID>) {
+        root.listFiles()?.forEach { folder ->
+            val id = runCatching { UUID.fromString(folder.name) }.getOrNull()
+            if (id == null || id !in keeping) folder.deleteRecursively()
+        }
+        stamps.clear()
+    }
+
+    private fun removeAll() {
+        root.deleteRecursively()
+        stamps.clear()
+    }
+
+    private fun young(fetched: Instant, now: Instant) = java.time.Duration.between(fetched, now).toMillis() < maxAge.inWholeMilliseconds
+
+    /** Replaces [file] whole: a reader sees the old file or the new one, and a fetch cut off leaves the old. */
+    private fun write(file: File, data: ByteArray) {
+        file.parentFile?.mkdirs()
+        val temporary = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.new")
+        try {
+            temporary.writeBytes(data)
+            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    companion object {
+        private const val COPY_FILE = "copy.json"
+        private val stampJson = Json { ignoreUnknownKeys = true }
+
+        /** A copy not refreshed for this long is deleted: a guest removed while away loses it even if their phone never hears of it. */
+        val maxAge = 30.days
+
+        /** The phone's copies, once [start] has set them up at launch. */
+        lateinit var shared: CopyStore
+            internal set
+
+        fun start(context: Context) {
+            shared = CopyStore(File(context.noBackupFilesDir, "Ovenlight/copies"), KeystoreSeal)
+        }
+    }
+}

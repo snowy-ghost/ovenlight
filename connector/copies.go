@@ -55,34 +55,34 @@ func (a App) keepsCopiesFor(r Role) bool {
 func keepWarmLine(name, setting string) string {
 	switch setting {
 	case keepWarmOff:
-		return fmt.Sprintf("Keep Warm is off for %s: no iPhone keeps a copy of it.", name)
+		return fmt.Sprintf("Keep Warm is off for %s: no phone keeps a copy of it.", name)
 	case keepWarmEveryone:
-		return fmt.Sprintf("Keep Warm: your iPhone and your guests' iPhones keep a copy of %s for when this computer can't be reached. "+
-			"A guest you remove keeps theirs, read-only, until Ovenlight on their iPhone learns of it, 30 days at most.", name)
+		return fmt.Sprintf("Keep Warm: your phone and your guests' phones keep a copy of %s for when this computer can't be reached. "+
+			"A guest you remove keeps theirs, read-only, until Ovenlight on their phone learns of it, 30 days at most.", name)
 	}
-	return fmt.Sprintf("Keep Warm: your iPhone keeps a copy of %s for when this computer can't be reached.", name)
+	return fmt.Sprintf("Keep Warm: your phone keeps a copy of %s for when this computer can't be reached.", name)
 }
 
-// keepWarmShareLine says, after an invite, whose iPhones keep a copy of the app, and how
+// keepWarmShareLine says, after an invite, whose phones keep a copy of the app, and how
 // to let guests' keep one when only the owner's do. Nothing while Keep Warm is off.
 func keepWarmShareLine(app App) string {
 	switch app.KeepWarm {
 	case keepWarmOff:
 		return ""
 	case keepWarmEveryone:
-		return fmt.Sprintf("Keep Warm: their iPhone keeps a copy of %s, as they see it, for when this computer can't be reached.", app.Name)
+		return fmt.Sprintf("Keep Warm: their phone keeps a copy of %s, as they see it, for when this computer can't be reached.", app.Name)
 	}
-	return fmt.Sprintf("Keep Warm: only your iPhone keeps a copy of %s for when this computer can't be reached. To let your guests keep one too:\n  ovenlight publish --slug %s --keep-warm everyone",
+	return fmt.Sprintf("Keep Warm: only your phone keeps a copy of %s for when this computer can't be reached. To let your guests keep one too:\n  ovenlight publish --slug %s --keep-warm everyone",
 		app.Name, app.Slug)
 }
 
 // guestCopiesGoLine says what becomes of guests' copies once the setting no longer
 // covers them.
-const guestCopiesGoLine = "Your guests' iPhones delete their copies when they next reach this computer, or after 30 days."
+const guestCopiesGoLine = "Your guests' phones delete their copies when they next reach this computer, or after 30 days."
 
 // removedGuestCopyLine says what becomes of a removed guest's copy.
 func removedGuestCopyLine(name, app string) string {
-	return fmt.Sprintf("%s's iPhone deletes its copy of %s when Ovenlight there learns of it, 30 days at most.", name, app)
+	return fmt.Sprintf("%s's phone deletes its copy of %s when Ovenlight there learns of it, 30 days at most.", name, app)
 }
 
 // recordForCopy is the proxy's ModifyResponse: it notes a GET the caller's copy should

@@ -1,0 +1,440 @@
+package com.snowyghost.ovenlight
+
+import android.content.Context
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.io.File
+import java.net.URI
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import org.json.JSONTokener
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Waits for WebView's set-up, as every page does before its first load. */
+private fun webViewReady() {
+    runBlocking { withTimeout(30_000) { WebViewSetup.state.first { it == WebViewSetup.State.Ready } } }
+}
+
+/** Runs [script] in [view] and returns its value, a string as itself and anything else as JSON. */
+private fun evaluate(view: WebView, script: String): String? {
+    val done = CountDownLatch(1)
+    var value: String? = null
+    onMain { view.evaluateJavascript(script) { value = it; done.countDown() } }
+    assertTrue("no answer from $script", done.await(10, TimeUnit.SECONDS))
+    return when (val decoded = JSONTokener(value ?: "null").nextValue()) {
+        is String -> decoded
+        JSONObject.NULL -> null
+        else -> decoded.toString()
+    }
+}
+
+/**
+ * A web view as an app's page shows its copy: a profile of its own, every request through the
+ * proxy, and the copy's [server] answering in its interceptor, as AppPage's does.
+ */
+private class Browser(private val context: Context) {
+    private val profile = "keep-warm-test-${UUID.randomUUID()}"
+    val view: WebView
+
+    /** The copy open at the app's address; null once it goes back to the computer. */
+    @Volatile
+    var server: CopyServer? = null
+
+    /** Pages at other addresses, answered as an ordinary server would, without no-store. */
+    val pages = mutableMapOf<String, String>()
+
+    private var finished: CompletableFuture<String?>? = null
+
+    init {
+        view = onMain {
+            ProfileStore.getInstance().getOrCreateProfile(profile)
+            WebView(context).also { view ->
+                WebViewCompat.setProfile(view, profile)
+                WebViewSetup.configure(view)
+                view.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                        pages[request.url.toString()]?.let { return WebResourceResponse("text/html", "utf-8", it.byteInputStream()) }
+                        return server?.answer(request)
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        finished?.complete(null)
+                    }
+
+                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                        if (request.isForMainFrame) finished?.complete("${error.errorCode} ${error.description}")
+                    }
+                }
+            }
+        }
+    }
+
+    fun close() {
+        onMain { view.destroy() }
+        ProfileDeletions.enqueue(context, profile)
+    }
+
+    /** Loads [url]: null once it finished, else what failed. */
+    fun load(url: String, seconds: Long = 20): String? {
+        val done = CompletableFuture<String?>()
+        onMain {
+            finished = done
+            view.loadUrl(url)
+        }
+        return runCatching { done.get(seconds, TimeUnit.SECONDS) }.getOrElse { "timed out" }
+    }
+
+    /**
+     * Replaces the page with an empty one at its own address, as AppPage does before its copy
+     * hands over to the live app: the copy answers it while leaving, and the address loses its
+     * fragment first, since WebView adds a history entry for a load that drops one.
+     */
+    fun clear(): String? {
+        server!!.leaving = true
+        evaluate(view, "history.replaceState(history.state, '', location.pathname + location.search)")
+        return load(AppPage.withoutFragment(onMain { view.url }!!))
+    }
+
+    /** Runs [script] as the body of an async function, and returns what it returns, as a string. */
+    fun run(script: String): String? {
+        val key = "result${UUID.randomUUID().toString().replace("-", "")}"
+        evaluate(view, "(async () => { $script })().then(v => window.$key = { v: String(v) }, e => window.$key = { v: 'threw ' + e }); 0")
+        waitFor("$script to finish") { evaluate(view, "window.$key === undefined ? null : 'done'") == "done" }
+        return evaluate(view, "window.$key.v")
+    }
+
+    /** How many pages back history goes. */
+    val back: Int get() = onMain { view.copyBackForwardList().currentIndex }
+}
+
+/** A copy answered in a real web view, as an app shows it, with a proxy in the node's place. */
+@RunWith(AndroidJUnit4::class)
+class KeepWarmWebTests {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private lateinit var node: FakeNodeProxy
+    private val browsers = mutableListOf<Browser>()
+    private val roots = mutableListOf<File>()
+    private val refusals = AtomicInteger()
+
+    @Before
+    fun setUp() {
+        webViewReady()
+        node = FakeNodeProxy()
+        val set = CountDownLatch(1)
+        onMain { WebViewSetup.overrideProxy(context, "http://${node.address}") { set.countDown() } }
+        assertTrue(set.await(5, TimeUnit.SECONDS))
+    }
+
+    @After
+    fun tearDown() {
+        browsers.forEach { it.close() }
+        val set = CountDownLatch(1)
+        onMain { WebViewSetup.overrideProxy(context, "http://${TailnetCore.proxyAddress}") { set.countDown() } }
+        set.await(5, TimeUnit.SECONDS)
+        node.close()
+        roots.forEach { it.deleteRecursively() }
+    }
+
+    private fun makeBrowser(server: CopyServer? = null) = Browser(context).also { it.server = server; browsers += it }
+
+    private fun showCopy(answers: List<Answer> = recipeBox): CopyServer {
+        val root = File(context.cacheDir, "copies-${UUID.randomUUID()}").also(roots::add)
+        val store = CopyStore(root, KeySeal.random())
+        val copy = store.copy(saveCopy(answers, store))!!
+        return CopyServer(CopyResponder(appHost, "Recipe Box", "/", copy)) { refusals.incrementAndGet() }
+    }
+
+    /** Where each CONNECT that reached the node was going. */
+    private val connected get() = node.connects.map { it.split(' ')[1] }
+
+    @Test
+    fun testTheCopyOpensAtTheAppsOwnAddress() {
+        val browser = makeBrowser(showCopy())
+        assertNull(browser.load("https://$appHost/"))
+        val result = browser.run(
+            """
+            const recipes = await (await fetch('/api/recipes?sort=new')).text();
+            const save = await fetch('/api/recipes', { method: 'POST', body: '{}' });
+            const whoami = await (await fetch('/__ovenlight/whoami')).json();
+            localStorage.setItem('kept', 'yes');
+            return JSON.stringify({ origin: location.origin, secure: isSecureContext, uuid: typeof crypto.randomUUID,
+                color: getComputedStyle(document.querySelector('h1')).color, recipes, save: save.status,
+                saveCode: save.headers.get('Ovenlight-Error'), copyAt: whoami.copy.at, kept: localStorage.getItem('kept') });
+            """,
+        )
+        val json = JSONObject(result!!)
+        assertEquals("https://$appHost", json.getString("origin"))
+        assertTrue(json.getBoolean("secure"))
+        assertEquals("function", json.getString("uuid"))
+        assertEquals("the stylesheet came from the copy", "rgb(1, 2, 3)", json.getString("color"))
+        assertEquals("""[{"name":"Soup"}]""", json.getString("recipes"))
+        assertEquals(503, json.getInt("save"))
+        assertEquals("read_only", json.getString("saveCode"))
+        assertEquals("2026-10-11T14:02:07Z", json.getString("copyAt"))
+        assertEquals("yes", json.getString("kept"))
+        assertTrue("nothing went to the node: ${node.requests}", node.requests.isEmpty())
+    }
+
+    /** A form's change leaves the page as it was, with what was typed, and nothing in history to send again, and the copy says it turned one down. */
+    @Test
+    fun testAFormsChangeStaysOnItsPage() {
+        val browser = makeBrowser(showCopy())
+        assertNull(browser.load("https://$appHost/"))
+        browser.run(
+            """
+            document.body.insertAdjacentHTML('beforeend', '<form method="post" action="/recipes"><input name="name" value="Stew"></form>');
+            window.stayed = 'yes';
+            document.querySelector('form').submit();
+            """,
+        )
+        waitFor("the refusal", 3_000) { refusals.get() > 0 }
+        Thread.sleep(500)
+        val page = browser.run("return JSON.stringify({ stayed: window.stayed ?? null, name: document.querySelector('input').value, path: location.pathname })")
+        assertEquals(1, refusals.get())
+        assertEquals("""{"stayed":"yes","name":"Stew","path":"/"}""", page)
+        assertEquals("nothing waits in history", 0, browser.back)
+    }
+
+    /** Back to the computer: the app's next load goes through the node, not the copy. */
+    @Test
+    fun testLeavingTheCopyClosesItsConnections() {
+        val browser = makeBrowser(showCopy())
+        assertNull(browser.load("https://$appHost/"))
+        browser.server = null
+        assertNotNull("the node refuses, as when the computer is away", browser.load("https://$appHost/"))
+        assertFalse(connected.isEmpty())
+        assertEquals(setOf("$appHost:443"), connected.toSet())
+    }
+
+    /**
+     * Going live, the copy's page goes before its address does. A page that keeps trying a save
+     * again lands it on the computer once the address goes back under it. Replaced by an empty
+     * page first, it sends its tries only to the copy, and nothing comes after.
+     */
+    @Test
+    fun testTheCopysPageGoesBeforeItsAddress() {
+        val server = showCopy()
+        val browser = makeBrowser(server)
+        fun openRetrying() {
+            assertNull(browser.load("https://$appHost/"))
+            val before = refusals.get()
+            browser.run("setInterval(() => fetch('/api/recipes', { method: 'POST', body: '{}' }).catch(() => {}), 50)")
+            waitFor("the page to try its save again", 3_000) { refusals.get() > before }
+        }
+
+        openRetrying()
+        browser.server = null
+        waitFor("the page left in place to reach the computer", 2_000) { node.connects.isNotEmpty() }
+
+        browser.server = server
+        openRetrying()
+        val history = browser.back
+        val reached = node.connects.size
+        assertNull(browser.clear())
+        browser.server = null
+        Thread.sleep(1_000)
+        assertEquals("nothing reached the computer: ${node.connects}", reached, node.connects.size)
+        assertEquals("the empty page keeps the address", "https://$appHost/", onMain { browser.view.url })
+        assertEquals("and adds nothing to history", history, browser.back)
+    }
+
+    /**
+     * What the copy's page sends as it goes, on `pagehide`, outlives it: a beacon and a keepalive
+     * fetch reach the copy as the next page replaces it. Leaving, the copy turns them away
+     * without a word, so they count as no change the person made, and go nowhere else.
+     */
+    @Test
+    fun testWhatTheCopysPageSendsAsItGoesIsHeldBack() {
+        val server = showCopy()
+        val browser = makeBrowser(server)
+        fun sentAsItGoes(leaving: Boolean): Int {
+            server.leaving = false
+            assertNull(browser.load("https://$appHost/"))
+            browser.run(
+                """
+                addEventListener('pagehide', () => {
+                    navigator.sendBeacon('/api/recipes', '{}');
+                    fetch('/api/recipes', { method: 'POST', body: '{}', keepalive: true });
+                });
+                """,
+            )
+            val before = refusals.get()
+            assertNull(if (leaving) browser.clear() else browser.load("https://$appHost/"))
+            Thread.sleep(1_000)
+            return refusals.get() - before
+        }
+        assertTrue("they reach the copy as its page goes", sentAsItGoes(leaving = false) > 0)
+        assertEquals(0, sentAsItGoes(leaving = true))
+        assertTrue("nothing went to the node: ${node.requests}", node.requests.isEmpty())
+    }
+
+    /**
+     * Back to a page of the copy loads it again, never from the back-forward cache, where its
+     * scripts would wake on the live app once the address goes back. A page without no-store
+     * does come back from the cache, which WebView keeps only when asked.
+     */
+    @Test
+    fun testCopyPagesStayOutOfTheBackForwardCache() {
+        assumeTrue("WebView without a back-forward cache", WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE))
+        val browser = makeBrowser(showCopy(recipeBox + Answer("/list", headers = mapOf("Content-Type" to "text/html"), body = "<h1>List</h1>")))
+        browser.pages["https://plain.example.test/a"] = "<h1>A</h1>"
+        browser.pages["https://plain.example.test/b"] = "<h1>B</h1>"
+        onMain { WebSettingsCompat.setBackForwardCacheEnabled(browser.view.settings, true) }
+        fun restored(first: String, second: String): Boolean {
+            assertNull(browser.load(first))
+            browser.run("window.kept = 'yes'")
+            assertNull(browser.load(second))
+            onMain { browser.view.goBack() }
+            Thread.sleep(1_500)
+            return browser.run("return String(window.kept)") == "yes"
+        }
+        assertFalse(restored("https://$appHost/", "https://$appHost/list"))
+        assertTrue("the cache is on", restored("https://plain.example.test/a", "https://plain.example.test/b"))
+    }
+
+    /**
+     * A view the pool drops while it shows its copy: its page stops with it, and once the
+     * address goes back, after [KeepWarm.drain], nothing it tried, a save, a form or a page,
+     * goes out.
+     */
+    @Test
+    fun testADroppedCopysPageLoadsNothing() {
+        val browser = makeBrowser(showCopy())
+        assertNull(browser.load("https://$appHost/"))
+        browser.run(
+            """
+            setInterval(() => fetch('/api/recipes', { method: 'POST', body: '{}' }).catch(() => {}), 50);
+            document.body.insertAdjacentHTML('beforeend', '<form method="post" action="/recipes"></form>');
+            setTimeout(() => document.querySelector('form').submit(), 100);
+            setTimeout(() => location.assign('/next'), 300);
+            """,
+        )
+        browsers -= browser
+        browser.close()
+        browser.server = null
+        Thread.sleep(KeepWarm.drain.inWholeMilliseconds)
+        val reached = node.requests.size
+        Thread.sleep(1_000)
+        assertEquals("reached the computer: ${node.requests}", reached, node.requests.size)
+    }
+}
+
+/** A page someone is typing in keeps its place over a copy: the check sees a field with focus in the page, in a web component, and in a frame. */
+@RunWith(AndroidJUnit4::class)
+class TypingTests {
+    @Test
+    fun testSeesFieldsInComponentsAndFrames() {
+        webViewReady()
+        val view = onMain { WebView(ApplicationProvider.getApplicationContext()).also(WebViewSetup::configure) }
+        try {
+            val html = """
+                <input id="text"><button id="button">Go</button><div id="host"></div>
+                <iframe id="frame" srcdoc="<textarea id='inner'></textarea>"></iframe>
+                <script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input id="shadowed">'</script>
+            """.trimIndent()
+            onMain { view.loadDataWithBaseURL("https://example.com/", html, "text/html", "utf-8", null) }
+            waitFor("the page") { evaluate(view, "String(document.readyState === 'complete' && !!document.getElementById('frame').contentDocument?.getElementById('inner'))") == "true" }
+            fun typing(after: String): Boolean {
+                evaluate(view, "$after; 0")
+                return evaluate(view, AppPage.typingScript) == "true"
+            }
+            assertFalse(typing("document.activeElement?.blur()"))
+            assertTrue(typing("document.getElementById('text').focus()"))
+            assertFalse(typing("document.getElementById('button').focus()"))
+            assertTrue(typing("document.getElementById('host').shadowRoot.getElementById('shadowed').focus()"))
+            assertTrue(typing("document.getElementById('frame').contentDocument.getElementById('inner').focus()"))
+        } finally {
+            onMain { view.destroy() }
+        }
+    }
+}
+
+/** An app's page, in a real web view, ends its first load whatever WebView reports about the loads it replaced. */
+@RunWith(AndroidJUnit4::class)
+class CoordinatorLoadTests {
+    private val model get() = OvenlightApp.model
+    private var app: WebApp? = null
+
+    @Before
+    fun setUp() = webViewReady()
+
+    @After
+    fun tearDown() {
+        // The registry drops the app's views, which WebView takes only on the main thread.
+        app?.let { app -> runBlocking(Dispatchers.Main) { model.registry.remove(app.id) } }
+    }
+
+    /**
+     * The page of an app with no route to its host, so its gate gives up at once and loads
+     * nothing, with its requests answered from [pages]: each path's delay and body.
+     */
+    private fun open(pages: Map<String, Pair<Long, String>>): AppPage {
+        val app = onMain { model.registry.add(URI("https://first-load.example.invalid/")) }.also { app = it }
+        val page = onMain { model.pool.page(app) }
+        page.testAnswers = { request ->
+            pages[request.url.path]?.let { (delay, body) ->
+                Thread.sleep(delay)
+                WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), body.byteInputStream())
+            }
+        }
+        return page
+    }
+
+    private fun loaded(page: AppPage) = runCatching { waitFor("the first load") { page.hasLoadedOnce.value } }.isSuccess
+
+    /** A start page that sends itself on while one of its images still loads: the load that took its place counts. */
+    @Test
+    fun testAStartPageThatSendsItselfOn() {
+        val page = open(
+            mapOf(
+                "/" to (0L to """<img src="/slow.png"><script>setTimeout(() => location.href = "/next", 50)</script>"""),
+                "/slow.png" to (3_000L to ""),
+                "/next" to (0L to "<h1>Next</h1>"),
+            ),
+        )
+        onMain { page.loadStart() }
+        assertTrue("still loading at ${onMain { page.view.url }}", loaded(page))
+        assertEquals("Next", evaluate(page.view, "document.body.innerText"))
+    }
+
+    /**
+     * Reload, as the gate does once its probe answers, while the first page is still on its
+     * way: WebView finishes the load it replaced on its first, empty document, which doesn't
+     * count.
+     */
+    @Test
+    fun testReloadBeforeTheFirstPage() {
+        val page = open(mapOf("/" to (1_500L to "<h1>Slow</h1>")))
+        onMain { page.loadStart() }
+        Thread.sleep(700)
+        onMain { page.loadStart(reload = true) }
+        assertTrue("still loading at ${onMain { page.view.url }}", loaded(page))
+        assertEquals("Slow", evaluate(page.view, "document.body.innerText"))
+    }
+}

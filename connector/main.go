@@ -382,8 +382,8 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool) (*publishRe
 		case app.KeepWarm == "":
 			app.KeepWarm = existing.KeepWarm // republishing keeps it
 		case app.KeepWarm == keepWarmEveryone && existing.KeepWarm != keepWarmEveryone && !fromTerminal():
-			// Like a guest's invite, a copy on a guest's iPhone is the owner's call.
-			return fmt.Errorf("copies on your guests' iPhones can only be turned on in a terminal: ovenlight publish --slug %s --keep-warm everyone", app.Slug)
+			// Like a guest's invite, a copy on a guest's phone is the owner's call.
+			return fmt.Errorf("copies on your guests' phones can only be turned on in a terminal: ovenlight publish --slug %s --keep-warm everyone", app.Slug)
 		}
 		if !ok {
 			if err := checkRetired(p, app.Slug); err != nil {
@@ -580,7 +580,7 @@ func cmdPublish(args []string) error {
 	labelFlag := fs.String("owner-label", "", `with no owner recorded: how guests see you, for example "Sam"`)
 	runFlag := fs.String("run", "", `shell command that serves the app on $PORT, which the connector keeps running (--run= stops that)`)
 	dirFlag := fs.String("dir", "", "directory to run the command in (default: the one it runs in now, or for an app's first command the current one)")
-	keepWarm := fs.String("keep-warm", "", "whose iPhones keep a copy of the app for when this computer can't be reached: owner (yours, the default), everyone (your guests' too) or off")
+	keepWarm := fs.String("keep-warm", "", "whose phones keep a copy of the app for when this computer can't be reached: owner (yours, the default), everyone (your guests' too) or off")
 	if _, err := parseArgs(fs, args, 0); err != nil {
 		return err
 	}
@@ -661,10 +661,10 @@ func cmdPublish(args []string) error {
 		// Becoming shareable is when guests' copies are worth deciding: like an invite, the
 		// owner's call, in a terminal.
 		if !(found && existing.Shareable) && *keepWarm == "" && existing.KeepWarm == "" && fromTerminal() {
-			fmt.Printf("\nKeep Warm: your iPhone keeps a copy of %s for when this computer can't be reached. Your guests' iPhones can keep "+
-				"one too, read-only, of what each of them opened. A guest you remove keeps theirs until Ovenlight on their iPhone "+
+			fmt.Printf("\nKeep Warm: your phone keeps a copy of %s for when this computer can't be reached. Your guests' phones can keep "+
+				"one too, read-only, of what each of them opened. A guest you remove keeps theirs until Ovenlight on their phone "+
 				"learns of it, 30 days at most.\n", app.Name)
-			if askYes("Type yes to let your guests' iPhones keep one: ") {
+			if askYes("Type yes to let your guests' phones keep one: ") {
 				app.KeepWarm, *keepWarm = keepWarmEveryone, keepWarmEveryone
 			}
 		}
