@@ -180,7 +180,6 @@ class KeepWarmSession(
         }
         val server = CopyServer(CopyResponder(Discovery.normalizedHost(app.host), app.name, app.copyStartTarget, copy), refused)
         this.server = server
-        servers[id] = server
         return copy.manifest.made
     }
 
@@ -189,7 +188,6 @@ class KeepWarmSession(
         if (opening != null) abandoned = true
         val server = server ?: return
         this.server = null
-        servers.remove(app.dataStoreID, server)
         stopShowing(app.dataStoreID)
     }
 
@@ -252,15 +250,9 @@ class KeepWarmSession(
         private val draining = mutableMapOf<UUID, Int>()
         private val waiting = mutableMapOf<UUID, MutableList<() -> Unit>>()
 
-        /** The copy open for each store, which its service worker's requests reach too. */
-        private val servers = ConcurrentHashMap<UUID, CopyServer>()
-
         /** A session for an app Keep Warm can serve, or null, as for one loaded without a node. */
         fun create(app: WebApp, node: MembershipNode?, scope: CoroutineScope): KeepWarmSession? =
             if (node == null || !KeepWarm.isAvailable(app)) null else KeepWarmSession(app, { node.makeSession(45_000, 120_000) }, scope)
-
-        /** The copy a store's pages show now, if any: for its service worker, whose requests skip the page's interceptor. */
-        fun serving(storeID: UUID): CopyServer? = servers[storeID]
 
         /**
          * Runs [route], which sends a store's address to its computer, once no dropped view of

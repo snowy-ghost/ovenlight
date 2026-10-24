@@ -647,8 +647,6 @@ class KeepWarmTests {
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
         assertNull("the replacement's copy lost its guard", KeepWarmSession.fetches[app.dataStoreID])
         assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", "https://$appHost/"))?.status)
-        assertTrue(KeepWarmSession.serving(app.dataStoreID) === replacement.server)
         replacement.close()
-        assertNull(KeepWarmSession.serving(app.dataStoreID))
     }
 }

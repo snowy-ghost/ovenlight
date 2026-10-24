@@ -9,7 +9,6 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
-import android.webkit.ServiceWorkerClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -254,13 +253,6 @@ class AppPage(
             }
         } else {
             Core.clearRoute(routeKey)
-        }
-        if (keepWarm != null) {
-            // A service worker's own requests skip the page's interceptor, and reach the copy here.
-            val store = app.dataStoreID
-            WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(object : ServiceWorkerClient() {
-                override fun shouldInterceptRequest(request: WebResourceRequest) = KeepWarmSession.serving(store)?.answer(request, serviceWorker = true)
-            })
         }
         edges = PageEdges(
             app, view, this.context, scope, pool.isLocked, OvenlightApp.model.lifecycle, capture, isShown = { shown },

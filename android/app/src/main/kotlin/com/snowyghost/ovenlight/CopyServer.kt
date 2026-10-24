@@ -156,19 +156,9 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
         return responder.reply(request).also { if (it.header(ConnectorError.header) == "read_only") refused() }
     }
 
-    /**
-     * WebView's request, answered from the copy, or null for one it doesn't serve. A service
-     * worker's requests come without a frame, so there a GET that asks for a page counts as one.
-     */
-    fun answer(request: WebResourceRequest, serviceWorker: Boolean = false): WebResourceResponse? {
-        val url = request.url.toString()
-        val headers = request.requestHeaders.orEmpty()
-        val mainFrame = if (serviceWorker) {
-            request.method == "GET" && headers.entries.any { it.key.equals("Accept", ignoreCase = true) && "text/html" in it.value }
-        } else {
-            request.isForMainFrame
-        }
-        val reply = answer(CopyRequest(request.method, url, headers, mainFrame)) ?: return null
+    /** WebView's request, answered from the copy, or null for one it doesn't serve. */
+    fun answer(request: WebResourceRequest): WebResourceResponse? {
+        val reply = answer(CopyRequest(request.method, request.url.toString(), request.requestHeaders.orEmpty(), request.isForMainFrame)) ?: return null
         val type = reply.header("Content-Type")
         val kept = reply.headers.filterNot { it.first.equals("Content-Type", ignoreCase = true) }.toMap()
         return WebResourceResponse(type?.substringBefore(';')?.trim()?.ifEmpty { null }, charset(type), reply.status, reason(reply.status), kept, reply.body.inputStream())
