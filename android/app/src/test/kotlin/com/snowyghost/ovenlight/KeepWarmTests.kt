@@ -687,7 +687,7 @@ class KeepWarmTests {
     /**
      * An app opened while the look's fetch waits: its page's own fetch, after its load, takes
      * the look's place, so the look's doesn't run while the page loads, and the page's isn't
-     * dropped for it.
+     * dropped for it. The page's own keeps its place as the page loads again.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -703,6 +703,9 @@ class KeepWarmTests {
         advanceTimeBy(half)
         var pageSessions = 0
         KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
+        val page = KeepWarmSession.fetches[app.dataStoreID]
+        KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
+        assertEquals("the page's fetch started its wait again", page, KeepWarmSession.fetches[app.dataStoreID])
         advanceTimeBy(half + 1)
         assertEquals("the look's fetch gave way", 0, clients.copySessions)
         advanceTimeBy(half)

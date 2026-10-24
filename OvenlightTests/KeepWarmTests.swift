@@ -1168,6 +1168,7 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// An app opened just after a look found its computer: the look's fetch, still waiting to
     /// ask, gives way to the page's own, which waits for this page and holds what it asks for.
+    /// The page's own keeps its place as the page loads again.
     func testAPagesFetchReplacesOneStillWaiting() async throws {
         let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
         try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-3600))
@@ -1175,9 +1176,12 @@ final class KeepWarmSessionTests: XCTestCase {
         let node = MembershipNode(id: "keep-warm-session-test") { nil }
         KeepWarmSession.refreshAfterLook(app: app, node: node)
         let look = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID])
-        try XCTUnwrap(KeepWarmSession(app: app, node: node)).refreshIfDue()
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        session.refreshIfDue()
         let page = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID])
         XCTAssertNotEqual(page, look, "the page's fetch was dropped")
+        session.refreshIfDue()
+        XCTAssertEqual(KeepWarmSession.fetches[app.dataStoreID], page, "the page's fetch started its wait again")
         await look.value
         XCTAssertEqual(KeepWarmSession.fetches[app.dataStoreID], page, "the look's fetch, ending, took the page's with it")
         await KeepWarmSession.stopFetching(app.dataStoreID)

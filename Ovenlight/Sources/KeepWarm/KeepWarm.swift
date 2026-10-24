@@ -105,8 +105,9 @@ final class KeepWarmSession {
     private static var asked: [UUID: Date] = [:]
     /// The fetch under way for each store.
     private(set) static var fetches: [UUID: Task<Void, Never>] = [:]
-    /// The stores whose fetch still waits out `KeepWarm.settle`, which a page's own replaces.
-    private static var waiting: Set<UUID> = []
+    /// The stores whose fetch a look started and still waits out `KeepWarm.settle`, which a
+    /// page's call replaces.
+    private static var lookWaits: Set<UUID> = []
     /// How many sessions show or open each store's copy, which no new copy may replace
     /// under them. A view the pool drops and the one that replaces it can both count.
     private static var showing: [UUID: Int] = [:]
@@ -200,12 +201,8 @@ final class KeepWarmSession {
     }
 
     /// Brings a new copy unless the one here, or the last try, is recent, once the page has
-    /// had a moment to settle: the connector records the page's own requests as they pass. A
-    /// fetch still waiting, such as a look's for an app opened just after it, gives way to
-    /// this one: it would ask while this page loads, and count as its try.
+    /// had a moment to settle: the connector records the page's own requests as they pass.
     func refreshIfDue(now: Date = .now) {
-        let id = app.dataStoreID
-        if Self.waiting.remove(id) != nil { Self.fetches.removeValue(forKey: id)?.cancel() }
         Self.refreshIfDue(app: app, node: node, now: now)
     }
 
@@ -215,20 +212,28 @@ final class KeepWarmSession {
     /// turn and miss what it loads.
     static func refreshAfterLook(app: WebApp, node: MembershipNode, now: Date = .now) {
         guard !WebViewPool.shared.isOnScreen(app) else { return }
-        refreshIfDue(app: app, node: node, now: now)
+        refreshIfDue(app: app, node: node, now: now, afterLook: true)
     }
 
     /// Brings a new copy of `app` through `node` unless the one here, or the last try, is
     /// recent, after `KeepWarm.settle`: making the copy, the connector asks the app again for
-    /// every page the copy holds, and a page loading meanwhile would wait behind them.
-    static func refreshIfDue(app: WebApp, node: MembershipNode, now: Date = .now) {
+    /// every page the copy holds, and a page loading meanwhile would wait behind them. A
+    /// page's call replaces a fetch a look started (`afterLook`) that still waits: its app
+    /// opened meanwhile, and the page's own fetch, after its load, holds what that load asked
+    /// for. It never replaces a page's own, so a page that loads itself again every few
+    /// seconds still gets its fetch 10 seconds after its first load.
+    static func refreshIfDue(app: WebApp, node: MembershipNode, now: Date = .now, afterLook: Bool = false) {
         let id = app.dataStoreID
         guard showing[id] == nil else { return }
         if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
         if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
-        guard fetches[id] == nil else { return }
+        if let under = fetches[id] {
+            guard !afterLook, lookWaits.remove(id) != nil else { return }
+            // Still in its wait, so it hasn't counted as a try.
+            under.cancel()
+        }
         let host = app.host, start = app.copyStartTarget
-        waiting.insert(id)
+        if afterLook { lookWaits.insert(id) }
         fetches[id] = Task.detached {
             if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await fetchSession(through: node, for: id) {
                 _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
@@ -244,7 +249,7 @@ final class KeepWarmSession {
     /// a fetch replaced or stopped during its wait, which never counts as a try.
     private static func fetchSession(through node: MembershipNode, for id: UUID) -> URLSession? {
         guard !Task.isCancelled else { return nil }
-        waiting.remove(id)
+        lookWaits.remove(id)
         // The connector may take half a minute to make the copy.
         guard let session = node.makeSession(timeout: 45, resource: 120) else { return nil }
         asked[id] = .now
@@ -254,7 +259,7 @@ final class KeepWarmSession {
     /// Ends the fetch under way for a store whose data is going, and waits for it, so that
     /// no copy comes back after the store's is deleted.
     static func stopFetching(_ storeID: UUID) async {
-        waiting.remove(storeID)
+        lookWaits.remove(storeID)
         guard let fetch = fetches.removeValue(forKey: storeID) else { return }
         fetch.cancel()
         await fetch.value

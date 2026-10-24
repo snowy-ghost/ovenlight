@@ -279,7 +279,9 @@ class KeepWarmSession(
          * Brings a new copy of [app] through [makeSession], once [KeepWarm.settle] has passed,
          * unless the one here, or the last try, is recent. A page's call replaces a fetch a look
          * started ([afterLook]) that still waits: its app opened meanwhile, and the page's own
-         * fetch, after its load, holds what that load asked for.
+         * fetch, after its load, holds what that load asked for. It never replaces a page's own,
+         * so a page that loads itself again every few seconds still gets its fetch 10 seconds
+         * after its first load.
          */
         fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now(), afterLook: Boolean = false) {
             val id = app.dataStoreID
