@@ -85,7 +85,7 @@ final class Router: ObservableObject {
     @Published var sheet: RootSheet?
 
     /// The app open, or opening behind a sheet that closes first, whose page brings its own
-    /// copy as it loads (see `KeepWarmSession.refreshAfterLook`).
+    /// copy as it loads (see `NodeManager.refreshCopies`).
     var openOrOpening: WebApp? { openApp ?? opening }
 
     /// A deep-linked app that isn't listed yet (discovery may add it in a moment), or that
