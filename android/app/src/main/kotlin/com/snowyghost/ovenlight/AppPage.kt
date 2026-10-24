@@ -668,7 +668,9 @@ class AppPage(
             Core.clearRoute(routeKey)
             OvenlightLog.i("${app.host}: showing its copy")
             mutableCopyMade.value = made
-            returnTo = returnTo ?: view.url?.takeIf { it != "about:blank" }
+            // Only a page at the app's own address: one elsewhere, such as a blob: document the
+            // live page made, is gone once the copy replaces it, so the live app starts over.
+            returnTo = returnTo ?: view.url?.takeIf { url -> KeepWarm.address(url)?.let { keepWarm.server?.serves(it) } == true }
             copyLanding = null
             failedLoads = 0
             appDownLoads = 0

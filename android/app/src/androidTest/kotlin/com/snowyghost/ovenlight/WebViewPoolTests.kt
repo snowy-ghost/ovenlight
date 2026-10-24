@@ -259,6 +259,29 @@ class WebViewPoolTests {
         assertEquals("reached the computer", emptyList<String>(), reached.toList())
     }
 
+    /**
+     * A live page that moved to a blob: document it made goes live at its start page after its
+     * copy. WebView revoked the blob as the copy replaced it, so the blob would never load again.
+     */
+    @Test
+    fun testALivePagesOwnBlobGoesLiveAtItsStartPage() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.view.evaluateJavascript("location.href = URL.createObjectURL(new Blob(['<h1>Report</h1>'], { type: 'text/html' }))", null) }
+        waitFor("the blob document") { onMain { page.view.url }?.startsWith("blob:") == true }
+        reachable.set(false)
+        onMain { page.reload() }
+        waitFor("the copy", 20_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        reachable.set(true)
+        onMain { page.reload() }
+        waitFor("the live app") { onMain { page.copyMade.value == null && (page.hasLoadedOnce.value || page.loadError.value != null) } }
+        assertNull(onMain { page.loadError.value })
+        assertEquals(app.startURL.toString(), onMain { page.view.url })
+    }
+
     @Test
     fun testAnAppNoLongerListedGetsNoWebView() {
         val model = OvenlightApp.model
