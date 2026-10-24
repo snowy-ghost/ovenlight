@@ -175,8 +175,9 @@ fun LauncherView(model: AppModel) {
     val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates) {
         apps.filter(nodes::isOffline).map { it.id }.toSet()
     }
-    // Read only for offline tiles.
-    val copies = remember(apps, offline) { apps.filter { it.id in offline }.mapNotNull { app -> nodes.copyMade(app)?.let { app.id to it } }.toMap() }
+    val copiesStamped by nodes.copiesStamped.collectAsState()
+    // Read only for offline tiles, and again once the copies' dates are read at launch.
+    val copies = remember(apps, offline, copiesStamped) { apps.filter { it.id in offline }.mapNotNull { app -> nodes.copyMade(app)?.let { app.id to it } }.toMap() }
     val scope = model.scope
     val canPin = remember { HomeShortcuts.isSupported(context) }
     LauncherView(

@@ -863,6 +863,9 @@ class NodeManager(
     /** When an offline tile's app opens as its Keep Warm copy: when the copy was made. Asked only for offline tiles. */
     fun copyMade(of: WebApp): Instant? = if (KeepWarm.isAvailable(of)) CopyStore.shared.stamp(of.dataStoreID)?.made else null
 
+    /** Changes whenever what [copyMade] says may have, so tiles drawn before the copies' dates were read draw again. */
+    val copiesStamped: StateFlow<Int> get() = CopyStore.shared.stamped
+
     /**
      * Brings new copies of the apps whose computers answered the last look, when due, so a copy
      * is as fresh as the last time Ovenlight was open, not only as the last time its app was.

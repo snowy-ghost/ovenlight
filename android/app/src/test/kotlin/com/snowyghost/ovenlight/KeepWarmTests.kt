@@ -25,6 +25,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -133,7 +134,12 @@ class KeepWarmTests {
         val fetched = Instant.ofEpochSecond(1_791_727_400)
         saveCopy(recipeBox, store, id, fetched)
         assertEquals(CopyStore.Stamp(Instant.ofEpochSecond(1_791_727_327), fetched), store.stamp(id, fetched))
-        assertEquals("read from the copy on disk", fetched, CopyStore(store.root, seal).apply { warm(fetched) }.stamp(id, fetched)?.fetched)
+        val launched = CopyStore(store.root, seal)
+        val drawn = launched.stamped.value
+        assertNull("nothing read before warm", launched.stamp(id, fetched))
+        launched.warm(fetched)
+        assertEquals("read from the copy on disk", fetched, launched.stamp(id, fetched)?.fetched)
+        assertNotEquals("and tiles drawn before it draw again", drawn, launched.stamped.value)
         assertNull("too old to show", store.stamp(id, fetched + CopyStore.maxAge.toJavaDuration()))
         store.remove(id)
         assertNull(store.stamp(id, fetched))
@@ -522,8 +528,9 @@ class KeepWarmTests {
     fun testNoFetchStartsWhileAStoreGoes() = runTest {
         val app = sessionApp
         KeepWarmSession.removing(app.dataStoreID) {
+            KeepWarmSession.removing(app.dataStoreID) {}
             KeepWarmSession.refreshIfDue(app, { null }, this@runTest)
-            assertNull("a fetch started under the removal", KeepWarmSession.fetches[app.dataStoreID])
+            assertNull("a fetch started under the removal, once another of the store's ended", KeepWarmSession.fetches[app.dataStoreID])
         }
         KeepWarmSession.refreshIfDue(app, { null }, this)
         assertNotNull("and one starts once it's gone", KeepWarmSession.fetches[app.dataStoreID])

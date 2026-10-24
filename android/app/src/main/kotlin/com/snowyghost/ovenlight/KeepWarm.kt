@@ -282,7 +282,7 @@ class KeepWarmSession(
         /** Brings a new copy of [app] through [makeSession] unless the one here, or the last try, is recent. */
         fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, settle: Duration = Duration.ZERO, now: Instant = Instant.now()) {
             val id = app.dataStoreID
-            if (showing[id] != null || id in going) return
+            if (showing[id] != null || going.containsKey(id)) return
             if (asked[id]?.let { recent(it, now) } == true) return
             if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
             if (fetches[id] != null) return
@@ -307,20 +307,20 @@ class KeepWarmSession(
 
         private fun recent(at: Instant, now: Instant) = java.time.Duration.between(at, now).toMillis() < KeepWarm.refreshInterval.inWholeMilliseconds
 
-        /** Stores whose data is going: no fetch starts for them (see [removing]). */
-        private val going = ConcurrentHashMap.newKeySet<UUID>()
+        /** Stores whose data is going, with how many removals each: no fetch starts for them (see [removing]). */
+        private val going = ConcurrentHashMap<UUID, Int>()
 
         /**
          * Runs [remove], which deletes a store's copy, once the fetch under way has ended, and
          * with none starting meanwhile: a fetch could bring the copy back.
          */
         suspend fun removing(storeID: UUID, remove: suspend () -> Unit) {
-            going += storeID
+            going.merge(storeID, 1, Int::plus)
             try {
                 stopFetching(storeID)
                 remove()
             } finally {
-                going -= storeID
+                going.computeIfPresent(storeID) { _, n -> (n - 1).takeIf { it > 0 } }
             }
         }
 

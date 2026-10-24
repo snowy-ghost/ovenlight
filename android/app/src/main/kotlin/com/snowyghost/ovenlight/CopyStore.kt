@@ -23,6 +23,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.days
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -216,6 +219,14 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     /** What [warm] read, by store, and what commits and removals since have said: all [stamp] reads. */
     private val stamps = ConcurrentHashMap<UUID, Known>()
 
+    /** Counts changes to what [stamp] says, so tiles drawn before [warm] finished draw again. */
+    private val mutableStamped = MutableStateFlow(0)
+    val stamped: StateFlow<Int> = mutableStamped
+
+    private fun know(storeID: UUID, known: Known) {
+        if (stamps.put(storeID, known) != known) mutableStamped.update { it + 1 }
+    }
+
     /** When a copy was made, and when this phone brought it. */
     data class Stamp(val made: Instant, val fetched: Instant)
 
@@ -261,7 +272,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             remove(storeID)
             return null
         }
-        stamps[storeID] = Known.Copy(Stamp(manifest.made, fetched))
+        know(storeID, Known.Copy(Stamp(manifest.made, fetched)))
         return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), fetched, directory(storeID), seal)
     }
 
@@ -291,6 +302,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             // A commit or removal meanwhile knows better.
             stamps.putIfAbsent(id, read(id, now))
         }
+        mutableStamped.update { it + 1 }
     }
 
     private fun read(storeID: UUID, now: Instant): Known {
@@ -322,14 +334,14 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
         val file = """{"fetched":"${CopyManifest.formatDate(fetched)}","manifest":""".toByteArray() + manifest + "}".toByteArray()
         write(copyFile(storeID), sealed(file, storeID, COPY_FILE))
-        stamps[storeID] = Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS)))
+        know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS))))
         val named = decoded.entries.map { it.body }.toSet()
         directory(storeID).listFiles()?.filter { it.name != COPY_FILE && it.name !in named }?.forEach { it.delete() }
     }
 
     fun remove(storeID: UUID) {
         directory(storeID).deleteRecursively()
-        stamps[storeID] = Known.None
+        know(storeID, Known.None)
     }
 
     /** Deletes the copies of stores no app uses any more. */
@@ -338,7 +350,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull()
             if (id == null || id !in keeping) {
                 folder.deleteRecursively()
-                id?.let { stamps[it] = Known.None }
+                id?.let { know(it, Known.None) }
             }
         }
     }
@@ -358,6 +370,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     private fun removeAll() {
         root.deleteRecursively()
         stamps.clear()
+        mutableStamped.update { it + 1 }
     }
 
     private fun young(fetched: Instant, now: Instant) = java.time.Duration.between(fetched, now).toMillis() < maxAge.inWholeMilliseconds
