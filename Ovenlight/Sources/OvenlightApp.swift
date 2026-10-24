@@ -30,6 +30,13 @@ struct OvenlightApp: App {
         _ = GuestManager.shared
         // Its first report comes a moment after it starts, so it starts with the app.
         _ = NetworkPath.shared
+        // Keep Warm's fetches may wait again as Ovenlight comes back. UIKit posts this before
+        // UIApplication's willEnterForeground, where the pages bring their own, and the
+        // scene's .active, where the look starts.
+        _ = NotificationCenter.default.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil,
+                                                   queue: .main) { _ in
+            MainActor.assumeIsolated { KeepWarmSession.setAway(false) }
+        }
     }
 
     /// Whether this iPhone has kept anything: apps, invites or a node. It asks only whether
@@ -287,7 +294,7 @@ struct RootView: View {
             switch phase {
             case .background:
                 lock.didEnterBackground()
-                KeepWarmSession.stopWaiting()
+                KeepWarmSession.setAway(true)
             case .active:
                 lock.willBecomeActive()
                 // A prewarmed launch before the first unlock couldn't read the saved lists.

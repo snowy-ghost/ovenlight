@@ -242,6 +242,9 @@ class KeepWarmSession(
         /** The fetches that haven't asked yet, each true when a look started it (see [refreshIfDue]). */
         private val waits = mutableMapOf<Job, Boolean>()
 
+        /** Whether Ovenlight is away by AppLifecycle's leaving rules: no fetch waits then (see [setAway]). */
+        private var away = false
+
         /**
          * How many sessions show or open each store's copy, which no new copy may replace under
          * them. A view the pool drops and the one that replaces it can both count.
@@ -277,7 +280,7 @@ class KeepWarmSession(
 
         /**
          * Brings a new copy of [app] through [makeSession], once [KeepWarm.settle] has passed in
-         * front (see [stopWaiting]), unless the one here, or the last try, is recent. A page's call
+         * front (see [setAway]), unless the one here, or the last try, is recent. A page's call
          * replaces a fetch a look started ([afterLook]) that hasn't asked yet: its app opened
          * meanwhile, and the page's own fetch, after its load, holds what that load asked for. It
          * never replaces a page's own, so a page that loads itself again every few seconds still
@@ -285,7 +288,7 @@ class KeepWarmSession(
          */
         fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now(), afterLook: Boolean = false) {
             val id = app.dataStoreID
-            if (showing[id] != null || going.containsKey(id)) return
+            if (away || showing[id] != null || going.containsKey(id)) return
             if (asked[id]?.let { recent(it, now) } == true) return
             if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
             fetches[id]?.let { under ->
@@ -342,11 +345,14 @@ class KeepWarmSession(
         }
 
         /**
-         * Ends every fetch that hasn't asked yet, as Ovenlight leaves: a wait counts only time in
-         * front, and a fetch that hasn't asked never counted as a try. The return's look and the
-         * page back on screen start their own. One that has asked runs on.
+         * Ovenlight left (true) or came back (false). Leaving ends every fetch that hasn't asked
+         * yet, and none starts until Ovenlight is back: a wait counts only time in front, and a
+         * fetch that hasn't asked never counted as a try. The return's look and the page back on
+         * screen start their own. One that has asked runs on.
          */
-        fun stopWaiting() {
+        fun setAway(away: Boolean) {
+            this.away = away
+            if (!away) return
             val stopped = waits.keys.toSet()
             waits.clear()
             fetches.values.removeAll(stopped)
