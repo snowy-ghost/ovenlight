@@ -956,6 +956,16 @@ class KeepWarmTests {
         KeepWarmSession.removing(asking.dataStoreID) {}
     }
 
+    /** A copy fetched while the phone's clock ran a day ahead is due once the clock is set right, as the lock counts such a time. */
+    @Test
+    fun testACopyFetchedAheadOfTheClockIsDue() = runTest {
+        val app = sessionApp
+        saveCopy(recipeBox, shared, app.dataStoreID, fetched = Instant.now() + 24.hours.toJavaDuration())
+        KeepWarmSession.refreshIfDue(app, { null }, this)
+        assertNotNull(KeepWarmSession.fetches[app.dataStoreID])
+        testScheduler.advanceUntilIdle()
+    }
+
     /** The owner's nodes, whose computers serve [apps], each with a copy an hour old, so due for a new one. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun TestScope.ownerServing(apps: List<WebApp>, clients: FakeClients): NodeManager {

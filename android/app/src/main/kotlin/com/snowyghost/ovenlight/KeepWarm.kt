@@ -318,7 +318,8 @@ class KeepWarmSession(
             job.start()
         }
 
-        private fun recent(at: Instant, now: Instant) = java.time.Duration.between(at, now).toMillis() < KeepWarm.refreshInterval.inWholeMilliseconds
+        /** A time ahead of [now], as when the phone's clock was set back since, counts as due, as the lock counts one. */
+        private fun recent(at: Instant, now: Instant) = java.time.Duration.between(at, now).toMillis() in 0 until KeepWarm.refreshInterval.inWholeMilliseconds
 
         /** Stores whose data is going, with how many removals each: no fetch starts for them (see [removing]). */
         private val going = ConcurrentHashMap<UUID, Int>()
