@@ -805,10 +805,6 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual((json["whoami"] as? [String: Any])?["role"] as? String, "owner")
             case "pilot-light":
                 let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: data)
-                XCTAssertTrue(status.active)
-                XCTAssertEqual(status.product, "com.snowyghost.ovenlight.pilotlight.monthly")
-                XCTAssertNotNil(status.expires)
-                XCTAssertEqual(status.devices, 2)
                 XCTAssertEqual(status.apps.map(\.slug), ["coach", "chores"], "every published app, quiet ones too")
                 XCTAssertEqual(status.apps.first?.waits.first?.name, "Sam")
                 XCTAssertEqual(status.apps.map(\.missed), [true, false], "copies off for guests is no miss")

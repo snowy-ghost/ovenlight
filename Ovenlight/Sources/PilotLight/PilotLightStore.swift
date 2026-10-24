@@ -203,16 +203,8 @@ enum PilotLightTest {
 }
 
 /// A connector's Pilot Light, as `GET /v1/pilot-light` answers (connector/pilot.go).
+/// Only the counts: the purchase this iPhone holds is the one that decides what shows.
 struct PilotLightStatus: Decodable, Equatable {
-    var active: Bool
-    var product: String?
-    var expires: Date?
-    /// The computer's sleep alert.
-    var alerts: Bool
-    /// Devices that take any app's notifications from it.
-    var devices: Int
-    /// The relay turned down the purchase this computer holds.
-    var refused: Bool
     /// What each published app missed for want of Pilot Light, over 7 days.
     var apps: [AppCounts]
 
@@ -255,16 +247,10 @@ struct PilotLightStatus: Decodable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        active = (try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? false
-        product = try? c.decodeIfPresent(String.self, forKey: .product)
-        expires = try? c.decodeIfPresent(Date.self, forKey: .expires)
-        alerts = (try? c.decodeIfPresent(Bool.self, forKey: .alerts)) ?? true
-        devices = (try? c.decodeIfPresent(Int.self, forKey: .devices)) ?? 0
-        refused = (try? c.decodeIfPresent(Bool.self, forKey: .refused)) ?? false
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
     }
 
-    private enum CodingKeys: String, CodingKey { case active, product, expires, alerts, devices, refused, apps }
+    private enum CodingKeys: String, CodingKey { case apps }
 }
 
 /// Settings, Pilot Light: Apple's subscription store, with prices, terms and restore, under
