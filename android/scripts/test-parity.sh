@@ -31,6 +31,7 @@ testSkipsLinksAndIconsOnOtherHosts              # iOS only, as above: a page's l
 testATakenBackDownloadHoldsItsPlaceForHalfAMinute  # iOS only: WebKit leaks a process assertion for each download a later navigation replaced; Android's DownloadListener holds none
 testPlainHTTPToATailnetNameIsRefused            # iPhone only: the App Transport Security exception for ts.net that Keep Warm needs; Android has no copies yet
 testACopyStandsInFromAnyStateAndGoesLiveWhenTheComputerAnswers  # iPhone only: Keep Warm copies, which Android doesn't keep yet
+testSignInAndApprovalShowOverACopy             # iPhone only, as above
 EOF
 }
 
