@@ -517,6 +517,19 @@ class KeepWarmTests {
         session.close()
     }
 
+    /** Android only: while a store's data goes, no fetch starts that could bring its copy back. */
+    @Test
+    fun testNoFetchStartsWhileAStoreGoes() = runTest {
+        val app = sessionApp
+        KeepWarmSession.removing(app.dataStoreID) {
+            KeepWarmSession.refreshIfDue(app, { null }, this@runTest)
+            assertNull("a fetch started under the removal", KeepWarmSession.fetches[app.dataStoreID])
+        }
+        KeepWarmSession.refreshIfDue(app, { null }, this)
+        assertNotNull("and one starts once it's gone", KeepWarmSession.fetches[app.dataStoreID])
+        testScheduler.advanceUntilIdle()
+    }
+
     /**
      * A view the pool drops while its copy opens, and the one that replaces it: the first open
      * comes to nothing, and the copy the second shows keeps its address and its guard.

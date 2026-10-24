@@ -70,7 +70,7 @@ class NodeManagerTests {
         val webData = object : AppRegistry.WebData {
             override fun discard(app: UUID) {}
             override suspend fun clear(store: UUID) {}
-            override fun delete(store: UUID) {
+            override suspend fun delete(store: UUID) {
                 deleted += store
             }
             override suspend fun stores() = emptyList<UUID>()
