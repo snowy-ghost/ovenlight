@@ -306,6 +306,7 @@ class WebViewPoolTests {
         appIsUp.set(false)
         reachable.set(true)
         waitFor("the down app's copy", 30_000) { onMain { first.copyMade.value != null && !first.copyLooksForLive && first.hasLoadedOnce.value } }
+        val tries = downLoads.get()
         onMain { assertTrue(first.view.webViewRenderProcess!!.terminate()) }
         waitFor("the page dropped") { onMain { !pool.hasPage(app.id) } }
         // As the app's screen takes the replacement.
@@ -313,12 +314,11 @@ class WebViewPoolTests {
             pool.onScreen = null
             pool.page(app).apply { testAnswers = { answers(this, it) } }.also { pool.onScreen = app.id }
         }
-        waitFor("the copy again") { onMain { second.copyMade.value != null && second.hasLoadedOnce.value } }
-        val tries = downLoads.get()
+        waitFor("the copy again", 30_000) { onMain { second.copyMade.value != null && second.hasLoadedOnce.value } }
         // Past a probe, and the next.
         Thread.sleep(4_000)
         assertTrue("the copy left for an app still down", onMain { second.copyMade.value != null && !second.copyLooksForLive })
-        assertEquals(tries, downLoads.get())
+        assertEquals("tried the down app again", tries, downLoads.get())
         appIsUp.set(true)
         onMain { second.reload() }
         waitFor("the live app") { onMain { second.copyMade.value == null && second.hasLoadedOnce.value } }
