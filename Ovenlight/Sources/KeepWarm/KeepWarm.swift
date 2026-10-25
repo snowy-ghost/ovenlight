@@ -360,6 +360,7 @@ enum CopyContentRules {
     /// Removes every list Ovenlight no longer uses: those of hosts not in `hosts`, as for apps
     /// removed (WebKit keeps a list on disk until it's removed, and it names its host), and
     /// one an earlier version compiled under another name.
+    @MainActor
     static func sweep(keeping hosts: Set<String>) async {
         let store: WKContentRuleListStore = WKContentRuleListStore.default()
         let kept = Set(hosts.map(identifier)).union(["copy leaving", "copy dropped", ContentRules.identifier])
