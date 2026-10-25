@@ -417,13 +417,14 @@ finds its storage as the person left it
   builds what it shows from a WebSocket shows nothing there.
 - Give a page and its data different URLs rather than one URL that answers by `Accept`:
   a copy keeps one answer for each path and query.
-- Let the page notice it's a copy: a script's writes get 503 with
-  `Ovenlight-Error: read_only` (a form's leave the page as it was), every answer carries
-  `Ovenlight-Copy` with when the copy was made, and
-  `/__ovenlight/whoami` adds a `copy` field. Ovenlight already says when the copy was
-  made, in its pill at the top, so turn editing off rather than show an error. Don't
-  queue a write made in a copy for later. Writes queued while live, or sent as the copy
-  took over, wait for the live app.
+- Let the page ask `/__ovenlight/whoami` as it starts to notice it's a copy (a `copy`
+  field says so), never a refusal: a live page's write sent as the copy takes its place
+  gets the same one. Ovenlight already says when the copy was made, in its pill at the
+  top, so turn editing off rather than show an error. A write made in a copy gets 503
+  with `Ovenlight-Error: read_only` (a form's leaves the page as it was) and is final
+  however it fails, so don't queue it for later. Keep writes queued while live in the
+  page's storage, not in memory, since a copy can take a live page's place, and send them
+  once live.
 - The connector's requests for a copy carry `Ovenlight-Copy: 1`, so leave them out of
   anything that counts visits.
 
