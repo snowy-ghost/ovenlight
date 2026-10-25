@@ -201,6 +201,8 @@ final class CopyStoreTests: XCTestCase {
 /// Answers every request from a table, keyed by path, for the fetcher's tests.
 final class StubProtocol: URLProtocol {
     static var answers: [String: (status: Int, headers: [String: String], body: Data)] = [:]
+    /// How long each answer takes, in seconds.
+    static var delay: TimeInterval = 0
 
     static func session() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -213,6 +215,7 @@ final class StubProtocol: URLProtocol {
     override func stopLoading() {}
 
     override func startLoading() {
+        if Self.delay > 0 { Thread.sleep(forTimeInterval: Self.delay) }
         let url = request.url!
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
@@ -1688,6 +1691,23 @@ final class KeepWarmSessionTests: XCTestCase {
         overlay.update(isLocked: false, isActive: true)
         copy.pageAppeared()
         XCTAssertNotEqual(copy.gateTask, look, "unlocked, the copy doesn't look")
+
+        // Try Again, then Lock from the app menu while the look's probe is out: the copy stays
+        // under the lock, and goes live once unlocked.
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        StubProtocol.delay = 1
+        defer { StubProtocol.delay = 0 }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.reload()
+        let probing = try XCTUnwrap(copy.gateTask)
+        try await Task.sleep(for: .milliseconds(300))
+        overlay.update(isLocked: true, isActive: true)
+        await probing.value
+        XCTAssertNotNil(copy.copyMade, "the copy went live under the lock")
+        overlay.update(isLocked: false, isActive: true)
+        copy.pageAppeared()
+        for _ in 0..<100 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "unlocked, the copy doesn't go live")
     }
 
     /// A live page back on screen whose computer is gone gives way to its copy, unless the
