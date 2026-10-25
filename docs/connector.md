@@ -523,14 +523,14 @@ Linux, `~/.config/ovenlight` and `~/.local/state/ovenlight`, or under `$XDG_CONF
 and `$XDG_STATE_HOME` when those are set; on Windows, one folder holds both:
 `%LOCALAPPDATA%\ovenlight`. Back them up. Time Machine leaves out the Keep Warm copies, in
 the state folder's `copies`, and so does a Linux tool that honors its `CACHEDIR.TAG`, such
-as borg, restic or `tar --exclude-caches`. With any other tool, and on Windows, leave
-`copies` out yourself, so no backup keeps a person's pages past their 30 days. To move,
-stop the old computer's connector if it still runs (the uninstall script stops it and
-keeps its data, all but the Keep Warm copies), copy the folders to the new computer and
-install the connector there: every app and guest carries over. An app the connector runs
-needs its project folder at the same path on the new computer, and the tools its command
-uses; otherwise publish it again from its new folder with `--dir`. After restoring an
-older backup, run `ovenlight guests` and revoke anyone who shouldn't be there: a guest
+as borg, restic or tar run with `--exclude-caches`. With any other tool, and on Windows,
+leave `copies` out yourself, so no backup keeps a person's pages past their 30 days. To
+move, stop the old computer's connector if it still runs (the uninstall script stops it
+and keeps its data, all but the Keep Warm copies), copy the folders to the new computer
+and install the connector there: every app and guest carries over. An app the connector
+runs needs its project folder at the same path on the new computer, and the tools its
+command uses; otherwise publish it again from its new folder with `--dir`. After restoring
+an older backup, run `ovenlight guests` and revoke anyone who shouldn't be there: a guest
 removed after that backup can regain access, and anyone who joined after it needs a new
 invite.
 

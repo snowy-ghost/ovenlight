@@ -13,8 +13,8 @@ import (
 const cacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n" +
 	"# Ovenlight's Keep Warm copies, which stay out of backups.\n"
 
-// keepOutOfBackups makes dir and tags it, so borg, restic and tar --exclude-caches leave
-// it out.
+// keepOutOfBackups makes dir and tags it, so borg, restic or tar run with
+// --exclude-caches leaves it out.
 func keepOutOfBackups(dir string) error {
 	if err := jsonfile.MkdirPrivate(dir); err != nil {
 		return err
