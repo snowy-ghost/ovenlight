@@ -16,6 +16,8 @@ final class PilotLightStore: ObservableObject {
 
     /// The purchase that covers now, as the App Store signed it.
     @Published private(set) var transaction: String?
+    /// The purchase as connectors and the relay take it.
+    var proof: String? { transaction.map { "apple:" + $0 } }
     @Published private(set) var expires: Date?
     /// False once the subscription is set not to renew: the Pilot Light screen's mail link
     /// then goes to the top.
@@ -119,16 +121,16 @@ final class PilotLightStore: ObservableObject {
     /// purchase, on renewal, as the owner's computers answer and each time Ovenlight comes
     /// to the front.
     func forward(apps: [WebApp]? = nil) async {
-        guard let transaction else { return }
+        guard let proof else { return }
         let sharing = OwnerSharing.shared
         if let apps { await sharing.refreshIfStale(apps: apps) }
-        let waiting = sharing.machines.filter { sent[$0.adminHost] != transaction }
+        let waiting = sharing.machines.filter { sent[$0.adminHost] != proof }
         guard !waiting.isEmpty, let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
         defer { session.finishTasksAndInvalidate() }
         for machine in waiting {
             let client = AdminClient(host: machine.adminHost, session: session)
-            if (try? await client.send("PUT", "/v1/pilot-light", body: ["transaction": transaction], as: PilotLightStatus.self)) != nil {
-                sent[machine.adminHost] = transaction
+            if (try? await client.send("PUT", "/v1/pilot-light", body: ["proof": proof], as: PilotLightStatus.self)) != nil {
+                sent[machine.adminHost] = proof
             }
         }
     }
@@ -183,9 +185,14 @@ enum PilotLightTest {
         return (sender.encapsulatedKey + (try sender.seal(plain))).base64EncodedString()
     }
 
+    static func body(proof: String, token: String, sealed: String) -> Data {
+        let fields: [String: Any] = ["to": PushRegistration.address(token: token), "sealed": sealed, "proof": proof]
+        return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
+    }
+
     @MainActor
     static func sendIfDue(defaults: UserDefaults = .standard) async {
-        guard let jws = PilotLightStore.shared.transaction, let token = PushRegistration.shared.token,
+        guard let proof = PilotLightStore.shared.proof, let token = PushRegistration.shared.token,
               let original = await PilotLightStore.originalID(), let key = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true),
               !(defaults.stringArray(forKey: sentKey) ?? []).contains(original),
               let sealed = try? seal(message(), to: key.publicKey),
@@ -193,8 +200,7 @@ enum PilotLightTest {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["transaction": jws, "token": token,
-                                                                        "sandbox": PushRegistration.sandbox, "sealed": sealed])
+        request.httpBody = body(proof: proof, token: token, sealed: sealed)
         let session = PilotLightRelay.session()
         defer { session.finishTasksAndInvalidate() }
         guard let (_, response) = try? await session.cappedData(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return }

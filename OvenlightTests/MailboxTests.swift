@@ -366,6 +366,8 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertFalse(shown.quiet)
         let byApp = try PilotLightTest.seal(PilotLightTest.message(now: now), to: app.publicKey)
         XCTAssertNil(PushRendering.open(byApp, keys: [PushKeys.AppKey(host: host, owner: true, key: app)]), "a test sealed to an app's key")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: PilotLightTest.body(proof: "apple:jws", token: "ab12", sealed: sealed)) as? NSDictionary)
+        XCTAssertEqual(body, ["to": ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]], "sealed": sealed, "proof": "apple:jws"])
     }
 
     /// Every released connector before Pilot Light answers its route with a 404 `not_found`.
@@ -438,6 +440,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         let store = PilotLightStore.shared
         await store.refresh()
         XCTAssertTrue(store.isActive)
+        XCTAssertEqual(store.proof, store.transaction.map { "apple:" + $0 }, "the signed transaction, named by its store")
         XCTAssertTrue(store.willAutoRenew)
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().first { $0.identifier == TrialReminder.id }
