@@ -276,7 +276,8 @@ class WebViewPoolTests {
 
     /**
      * Android only: a copy whose renderer goes comes back in the page that replaces its own as
-     * it was. One shown because the app is down still doesn't look by itself, and the live app
+     * it was, on screen or off, and after a download that was under way. One shown because the
+     * app is down still doesn't look by itself, but looks as it comes on screen, and the live app
      * picks up on the page the copy replaced. The iPhone keeps the same page when its content
      * process ends.
      */
@@ -319,10 +320,18 @@ class WebViewPoolTests {
         Thread.sleep(4_000)
         assertTrue("the copy left for an app still down", onMain { second.copyMade.value != null && !second.copyLooksForLive })
         assertEquals("tried the down app again", tries, downLoads.get())
+        // Closed to the launcher with a download from the copy under way, it loses its renderer
+        // too, and the app comes back meanwhile. Opened again, the next page looks.
+        onMain {
+            pool.onScreen = null
+            second.isDownloading = true
+            assertTrue(second.view.webViewRenderProcess!!.terminate())
+        }
+        waitFor("the renderer gone") { onMain { second.rendererGone } }
         appIsUp.set(true)
-        onMain { second.reload() }
-        waitFor("the live app") { onMain { second.copyMade.value == null && second.hasLoadedOnce.value } }
-        assertEquals("where the copy took over", soup, onMain { second.view.url })
+        val third = onMain { pool.page(app).apply { testAnswers = { answers(this, it) } }.also { pool.onScreen = app.id } }
+        waitFor("the live app") { onMain { third.copyMade.value == null && third.hasLoadedOnce.value } }
+        assertEquals("where the copy took over", soup, onMain { third.view.url })
     }
 
     /**

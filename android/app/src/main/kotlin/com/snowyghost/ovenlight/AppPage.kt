@@ -141,6 +141,10 @@ class AppPage(
     var rendererGone = false
         private set
 
+    /** The copy it showed as its renderer went, for the page that replaces it (see [rendererGone]). */
+    var copyWhenGone: ShownCopy? = null
+        private set
+
     /** Its downloads, refetched on its route with its profile's cookies (PageDownloads.kt). */
     val downloads = PageDownloads(
         app.id, app.host, DownloadShelf.folder(context), scope,
@@ -153,7 +157,7 @@ class AppPage(
         freeBytes = { DownloadShelf.freeBytes(this.context.applicationContext) },
         busy = { busy ->
             isDownloading = busy
-            if (!busy && rendererGone) pool.replace(this)
+            if (!busy && rendererGone) pool.replace(this, copyWhenGone)
         },
         failed = { name ->
             val app = this.context.applicationContext
@@ -367,8 +371,10 @@ class AppPage(
         if (copyBefore != null) {
             returnTo = copyBefore.returnTo
             if (showCopy(lookingForLive = copyBefore.looksForLive)) {
-                // As in giveUpForCopy: only a copy that looks by itself looks from here.
-                if (copyBefore.looksForLive) retryQuietly()
+                // A page on screen came on before its copy opened, when appeared() had nothing to
+                // do, so it runs now. Off screen, only a copy that looks by itself looks, as in
+                // giveUpForCopy.
+                if (shown) appeared() else if (copyBefore.looksForLive) retryQuietly()
                 return
             }
         }
@@ -1014,7 +1020,13 @@ class AppPage(
             OvenlightLog.w("${app.host}: the page's renderer went (crashed: ${detail.didCrash()})")
             // Downloads need no renderer, and replacing the view would end them and their route.
             // A copy's page starts over in its copy.
-            if (isDownloading && !shown) rendererGone = true else pool.replace(this@AppPage, copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) })
+            val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) }
+            if (isDownloading && !shown) {
+                rendererGone = true
+                copyWhenGone = copy
+            } else {
+                pool.replace(this@AppPage, copy)
+            }
             return true
         }
     }
