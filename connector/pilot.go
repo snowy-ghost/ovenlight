@@ -209,7 +209,10 @@ func (p *pilot) view() pilotView {
 	p.mu.Lock()
 	proof, alertsOff, unpaid, held := p.st.Proof, p.st.AlertsOff, p.unpaid, p.sleepHeld
 	p.mu.Unlock()
-	v := pilotView{Alerts: !alertsOff, Apps: []appCounts{}, SleepPhoneLimit: held}
+	v := pilotView{Alerts: !alertsOff, Apps: []appCounts{}}
+	if !alertsOff {
+		v.SleepPhoneLimit = held // an alert that's off reaches no phone, held back or not
+	}
 	if proof != "" {
 		v.Refused = unpaid == proof
 		v.Active = !v.Refused

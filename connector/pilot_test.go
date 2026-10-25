@@ -728,12 +728,25 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 		t.Fatalf("a removed phone: %d check-ins, not 4", beats())
 	}
 
-	// With the alert off there's no check-in, and nothing held back to show.
+	// Turning the alert off shows nothing held back at once, and sends no check-in.
 	d.pilot.setAlerts(false)
+	if held := d.pilot.view().SleepPhoneLimit; held != 0 {
+		t.Fatalf("alert off: %d phones past the line", held)
+	}
 	clock.add(time.Minute)
 	d.heartbeat()
-	if beats() != 4 || d.pilot.view().SleepPhoneLimit != 0 || d.pilot.lineFull != "" {
-		t.Fatalf("alert off: %d check-ins, %d phones past the line", beats(), d.pilot.view().SleepPhoneLimit)
+	if beats() != 4 || d.pilot.lineFull != "" {
+		t.Fatalf("alert off: %d check-ins, line %q", beats(), d.pilot.lineFull)
+	}
+	// The owner's last sleep phone going clears the count too, with the alert on.
+	d.pilot.setAlerts(true)
+	clock.add(time.Minute)
+	d.heartbeat()
+	d.pilot.reg.Delete("coach", ownerID.DeviceID)
+	clock.add(time.Minute)
+	d.heartbeat()
+	if held := d.pilot.view().SleepPhoneLimit; beats() != 5 || held != 0 {
+		t.Fatalf("no sleep phone: %d check-ins, %d phones past the line", beats(), held)
 	}
 }
 
