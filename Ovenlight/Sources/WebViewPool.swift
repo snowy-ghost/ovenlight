@@ -333,6 +333,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// copy and its computer, and what waits for it to load (see `clearPage`).
     private var clearing: WKNavigation?
     private var cleared: CheckedContinuation<Bool, Never>?
+    /// An empty page given up on at `clearingWait`, which may land all the same, until a load
+    /// of Ovenlight's own makes it moot (see `didCommit`).
+    private var givenUp: WKNavigation?
     /// When the person last touched the page, for telling their changes from the page's own
     /// requests (see `refused`).
     private var lastTouch = Date.distantPast
@@ -617,11 +620,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// Ovenlight starts a load of its own: the navigations under way are superseded, and so
-    /// is a fragment an earlier one was to move to.
+    /// are a fragment an earlier one was to move to and an empty page given up on.
     private func beginOwnLoad() {
         superseded = Array((superseded + underWay).suffix(20))
         underWay = []
         fragmentAfterLoad = nil
+        givenUp = nil
     }
 
     /// Whether a navigation's callback is about the page now loading: not one that
@@ -762,9 +766,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// The address goes between the copy and the computer, with only the empty page on screen
     /// (see `clearPage`): every entry in the page's history now is from the other side. Until
-    /// the crossing's first page commits, a swipe Back or Forward would be refused, and
-    /// WebKit stops that page's load before it asks (see `mayGo`). The page takes no touches
-    /// meanwhile (see `hasLoadedOnce`), and turning swipes off ends one begun before.
+    /// the crossing's first page commits, swipes are off and the page takes no touches (see
+    /// `hasLoadedOnce`). A swipe begun before still steps as the finger lifts, which is
+    /// refused (see `mayGo`), and that page loads again (see `decidePolicyFor`).
     private func noteCrossing() {
         guard let webView else { return }
         let list = webView.backForwardList
@@ -804,7 +808,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// sends nothing. A navigation of the page's own can take the empty page's place, on the
     /// page's side. WebKit drops the empty page without a word when the page moves to a
     /// fragment, stops (`window.stop()`) or posts a form in its place, so the wait ends after
-    /// `clearingWait` all the same. With no page there's nothing to replace.
+    /// `clearingWait` all the same. A page held meanwhile, by an `alert()` or a long task,
+    /// lets the empty page land later (see `didCommit`). With no page there's nothing to
+    /// replace.
     private func clearPage(at page: URL?) async -> Bool {
         guard let webView, let page else { return true }
         endClearing(false)
@@ -818,6 +824,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             Self.log.notice("\(self.app.host, privacy: .public): its page didn't give way")
             underWay.removeAll { $0 === navigation }
             superseded.append(navigation)
+            givenUp = navigation
             endClearing(false)
         }
         return await withCheckedContinuation { cleared = $0 }
@@ -1003,9 +1010,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if isMainFrame, action.navigationType == .backForward, !mayGo(to: url) {
             Self.log.notice("\(self.app.host, privacy: .public): refused Back or Forward across its copy")
             // The page stays, but WebKit stopped its loads before it asked, as Stop does: a
-            // request it had out fails. No step comes as a crossing's first page is on its way
-            // (see `noteCrossing`).
-            return decisionHandler(.cancel)
+            // request it had out fails, and a crossing's first page, on its way while swipes
+            // are off (see `noteCrossing`), loads again. The empty page on screen can't step,
+            // so this comes once.
+            decisionHandler(.cancel)
+            guard !webView.allowsBackForwardNavigationGestures else { return }
+            if copyMade != nil, let keepWarm { load(inCopy: [returnTo], from: keepWarm) } else { load() }
+            return
         }
         let decision = NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action))
         // The page's own loads, taps included: a script's click counts as one, and the person
@@ -1121,6 +1132,19 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // crossing's first page, if one was on its way, has come (see `noteCrossing`).
         beforeCrossing.removeAll { $0 === webView.backForwardList.currentItem }
         webView.allowsBackForwardNavigationGestures = true
+        // An empty page given up on landed after all: the page from before is gone, and no
+        // load of Ovenlight's own is on its way to replace the empty one. The page loads
+        // again: the copy's, or the gate's, which opens the copy or the live app.
+        guard let navigation, navigation === givenUp, !stopped else { return }
+        givenUp = nil
+        hasLoadedOnce = false
+        unloads += 1
+        Task { [weak self] in
+            // After the opening that gave up on it, if it hasn't finished (see `reload`).
+            _ = await self?.copyOpening?.value
+            guard let self, !stopped else { return }
+            if copyMade != nil { _ = await showCopy() } else { reload() }
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -1179,7 +1203,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// open starts over, unless a download is under way: it runs outside the page, and
     /// dropping the view would cancel it.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        endClearing(false)
+        // The page from before went with its process, all an entry's clearing waits for: the
+        // copy's page loads in a new one. Leaving shows the copy's page again, and the next
+        // look tries again.
+        endClearing(copyMade == nil)
         hasLoadedOnce = false
         unloads += 1
         guard gate == .ready || gate == .copy else { return }
