@@ -140,13 +140,8 @@ class Mailbox(
         val record = records[target.slot]
         // The ETag says only that the copy here, or the one staged while locked, is that
         // manifest's, so it's asked with only while that copy is still here.
-        var stored = record?.etag?.takeIf { record.store == null || (record.store == target.storeID.toString() && store.exists(target.storeID)) }
-        // One no request can carry, as a ledger from before ETags were checked may hold, is dropped.
-        if (stored != null && !isHeaderValue(stored)) {
-            ledger.set(record!!.copy(etag = null), target.slot)
-            stored = null
-        }
-        val etag = (if (unlocked) null else stagedETag(target.storeID)) ?: stored
+        val etag = (if (unlocked) null else stagedETag(target.storeID))
+            ?: record?.etag?.takeIf { record.store == null || (record.store == target.storeID.toString() && store.exists(target.storeID)) }
         val answer = get("v1/box/m/${target.slot}", MAX_OBJECT, etag) ?: return Outcome.Failed
         if (!currentCoroutineContext().isActive) return Outcome.Failed
         return when (answer.status) {
@@ -196,7 +191,7 @@ class Mailbox(
     private fun stagingFolder(storeID: UUID) = File(staging, storeID.toString().uppercase())
 
     private fun stagedETag(storeID: UUID): String? =
-        if (hasStaged(storeID)) runCatching { File(stagingFolder(storeID), ETAG).readText() }.getOrNull()?.takeIf(::isHeaderValue) else null
+        if (hasStaged(storeID)) runCatching { File(stagingFolder(storeID), ETAG).readText() }.getOrNull()?.ifEmpty { null } else null
 
     /** A body object as staged, or else from the relay. */
     private fun stagedFirst(storeID: UUID): BodyFetch {

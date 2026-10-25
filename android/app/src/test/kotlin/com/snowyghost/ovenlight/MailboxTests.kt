@@ -362,7 +362,7 @@ class MailboxTests {
 
     /**
      * An ETag no request header can carry is never kept or sent: a request with it couldn't be
-     * made, and the slot would never be asked again. One a ledger already holds goes.
+     * made, and the slot would never be asked again.
      */
     @Test
     fun testAnETagNoHeaderCanCarryIsDropped() = runTest {
@@ -371,13 +371,6 @@ class MailboxTests {
         relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(304)
         assertEquals(Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
         assertNull(relayStub.seen.last().header("If-None-Match"))
-
-        val ledger = MailboxLedger(File(root, "old.json"))
-        ledger.set(MailboxLedger.Record(1, etag = "caf\u00e9"), target.slot)
-        val old = Mailbox(relay, relayStub.send, store, ledger, File(root, "staged"), sealing)
-        assertEquals(Mailbox.Outcome.Unchanged, old.refresh(target, unlocked = true, now))
-        assertNull(relayStub.seen.last().header("If-None-Match"))
-        assertNull(ledger.read()?.get(target.slot)?.etag)
     }
 
     /** What was staged for a store no app uses goes with the sweep of copies. */
