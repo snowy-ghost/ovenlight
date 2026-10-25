@@ -340,6 +340,10 @@ func (p *probe) must(t *testing.T, method, url, body string, header map[string]s
 	return out
 }
 
+// appPage is the Fetch Metadata the app's page in Ovenlight sends as it opens, which counts
+// as opening the app.
+var appPage = map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+
 // linkPattern finds the universal link; its fields ride in the fragment.
 var linkPattern = regexp.MustCompile(`https://ovenlight\.app/join#[^\s\x1b]+`)
 
@@ -496,8 +500,9 @@ func TestSharingEndToEnd(t *testing.T) {
 	}
 	t.Logf("echo is now node %s tagged %v", echoNodes[0].ID, echoNodes[0].tags())
 
-	// The owner still gets in, on both ports, as the configured owner.
-	h = headersOf(t, owner.must(t, "GET", appURL+"/", "", nil, 200))
+	// The owner still gets in, on both ports, as the configured owner, opening the app as
+	// its page in Ovenlight does, which Keep Warm counts.
+	h = headersOf(t, owner.must(t, "GET", appURL+"/", "", appPage, 200))
 	if h.Get("Ovenlight-Role") != "owner" {
 		t.Fatalf("owner headers after tagging: %v", h)
 	}
@@ -588,7 +593,7 @@ func TestSharingEndToEnd(t *testing.T) {
 	}
 	var samCopy copyManifest
 	eventually(t, 10*time.Second, "sam's copy", func() (bool, string) {
-		sam.do("GET", appURL+"/", "", nil) // a copy is of what Sam opens once the setting covers guests
+		sam.do("GET", appURL+"/", "", appPage) // a copy is of what Sam opens once the setting covers guests
 		code, out, err := sam.do("GET", appURL+"/__ovenlight/copy", "", nil)
 		json.Unmarshal([]byte(out), &samCopy)
 		return err == nil && code == 200, out
