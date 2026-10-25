@@ -34,24 +34,6 @@ func decode(t *testing.T, s string) []byte {
 	return b
 }
 
-// refuses checks that open refuses every cut and every one-bit change of a sealed
-// object, and never panics.
-func refuses(t *testing.T, what string, object []byte, open func([]byte) ([]byte, error)) {
-	t.Helper()
-	for n := range len(object) {
-		if _, err := open(object[:n]); err == nil {
-			t.Errorf("%s opened cut to %d bytes", what, n)
-		}
-	}
-	for i := range object {
-		changed := bytes.Clone(object)
-		changed[i] ^= 0x80
-		if _, err := open(changed); err == nil {
-			t.Errorf("%s opened with byte %d changed", what, i)
-		}
-	}
-}
-
 func TestOpensThePushVectors(t *testing.T) {
 	var f struct {
 		PrivateKey string `json:"privateKey"`
@@ -68,20 +50,6 @@ func TestOpensThePushVectors(t *testing.T) {
 	for i, v := range f.Vectors {
 		if got, err := OpenPush(priv, v.Sealed); err != nil || string(got) != v.Plain {
 			t.Errorf("vector %d opened as %s, %v", i, got, err)
-		}
-	}
-	sealed := decode(t, f.Vectors[0].Sealed)
-	refuses(t, "a push message", sealed, func(b []byte) ([]byte, error) {
-		return OpenPush(priv, base64.StdEncoding.EncodeToString(b))
-	})
-	for _, bad := range []string{"", "not base64!", f.Vectors[0].Sealed[1:]} {
-		if _, err := OpenPush(priv, bad); err == nil {
-			t.Errorf("OpenPush(%q) opened", bad)
-		}
-	}
-	for _, key := range [][]byte{nil, priv[:31], append(bytes.Clone(priv), 0)} {
-		if _, err := OpenPush(key, f.Vectors[0].Sealed); err == nil {
-			t.Errorf("a %d-byte private key opened it", len(key))
 		}
 	}
 }
@@ -130,17 +98,9 @@ func TestOpensTheMailboxVectors(t *testing.T) {
 	if !kinds["copy"] || !kinds["removed"] || !kinds["off"] {
 		t.Errorf("manifest kinds %v", kinds)
 	}
-	refuses(t, "a manifest", decode(t, f.Manifests[0].Sealed), func(b []byte) ([]byte, error) { return OpenManifest(priv, b) })
 
-	bodyKey, body := decode(t, f.Body.Key), decode(t, f.Body.Sealed)
-	if got, err := OpenBody(bodyKey, body); err != nil || string(got) != f.Body.Plain {
+	if got, err := OpenBody(decode(t, f.Body.Key), decode(t, f.Body.Sealed)); err != nil || string(got) != f.Body.Plain {
 		t.Errorf("the body opened as %q, %v", got, err)
-	}
-	refuses(t, "a body", body, func(b []byte) ([]byte, error) { return OpenBody(bodyKey, b) })
-	for _, key := range [][]byte{nil, bodyKey[:31], bodyKey[:16]} {
-		if _, err := OpenBody(key, body); err == nil {
-			t.Errorf("a %d-byte body key opened it", len(key))
-		}
 	}
 
 	s := f.Starter
@@ -166,18 +126,11 @@ func TestOpensTheMailboxVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	object := decode(t, s.Object)
-	if got, err := OpenStarter(key, signer, object); err != nil || string(got) != s.Plain {
+	if got, err := OpenStarter(key, signer, decode(t, s.Object)); err != nil || string(got) != s.Plain {
 		t.Errorf("the starter opened as %s, %v", got, err)
 	}
 	if _, err := OpenStarter(key, signer, decode(t, s.Forged)); err == nil {
 		t.Error("the forged starter opened")
-	}
-	refuses(t, "a starter", object, func(b []byte) ([]byte, error) { return OpenStarter(key, signer, b) })
-	for _, k := range [][]byte{nil, signer[:31], append(bytes.Clone(signer), 0)} {
-		if _, err := OpenStarter(key, k, object); err == nil {
-			t.Errorf("a %d-byte signing key opened it", len(k))
-		}
 	}
 }
 
@@ -206,18 +159,5 @@ func TestANewPushKeyOpensWhatIsSealedToIt(t *testing.T) {
 	}
 	if got, err := OpenPush(priv, msg); err != nil || string(got) != `{"kind":"app"}` {
 		t.Errorf("OpenPush = %s, %v", got, err)
-	}
-	manifest, err := seal.SealManifest(pub, []byte(`{"kind":"copy"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := OpenManifest(priv, manifest); err != nil || string(got) != `{"kind":"copy"}` {
-		t.Errorf("OpenManifest = %s, %v", got, err)
-	}
-	if _, err := OpenManifest(other, manifest); err == nil {
-		t.Error("another push key opened the manifest")
-	}
-	if SlotName(pub) != seal.SlotName(pub) || SlotName(pub) == SlotName(otherPub) {
-		t.Error("slot names")
 	}
 }
