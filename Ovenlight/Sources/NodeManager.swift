@@ -674,6 +674,14 @@ final class MembershipNode: ObservableObject {
         return reach
     }
 
+    #if DEBUG
+    /// For tests: as if the node were up, checking apps through `session`.
+    func pretend(readyWith session: URLSession) {
+        cachedSession = session
+        state = .ready
+    }
+    #endif
+
     private func send(_ event: NodeEvent) {
         let next = NodeMachine.next(state, event)
         if next != state {
@@ -1164,13 +1172,16 @@ final class NodeManager: ObservableObject {
     /// Brings new copies of the apps whose computers answered the last look, when due, so a
     /// copy is as fresh as the last time Ovenlight was open, not only as the last time its
     /// app was. Each node's look runs as it starts and whenever Ovenlight comes to the
-    /// front. Only apps that have a copy: the first comes from opening one. The app open or
-    /// opening brings its own (see `KeepWarmSession.refreshAfterLook`).
+    /// front. Only apps that have a copy: the first comes from opening one. None for the app
+    /// open or opening as the wait ends: its page brings its own as it loads and comes back on
+    /// screen, and a fetch then would take its turn and miss what it loads.
     func refreshCopies() {
         for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
             guard let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
-            KeepWarmSession.refreshAfterLook(app: app, openApp: { [weak self] in self?.openApp() }, makeSession: node.copySession)
+            KeepWarmSession.refreshIfDue(app: app, makeSession: { [weak self] in
+                self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession()
+            }, afterLook: true)
         }
     }
 

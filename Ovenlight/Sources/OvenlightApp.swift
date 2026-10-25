@@ -31,8 +31,7 @@ struct OvenlightApp: App {
         // Its first report comes a moment after it starts, so it starts with the app.
         _ = NetworkPath.shared
         // Keep Warm's fetches may wait again as Ovenlight comes back. UIKit posts this before
-        // UIApplication's willEnterForeground, where the pages bring their own, and the
-        // scene's .active, where the look starts.
+        // the scene's .active, where the look starts and the page on screen brings its own.
         _ = NotificationCenter.default.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil,
                                                    queue: .main) { _ in
             MainActor.assumeIsolated { KeepWarmSession.setAway(false) }
@@ -85,7 +84,7 @@ final class Router: ObservableObject {
     @Published var sheet: RootSheet?
 
     /// The app open, or opening behind a sheet that closes first, whose page brings its own
-    /// copy as it loads (see `KeepWarmSession.refreshAfterLook`).
+    /// copy as it loads (see `NodeManager.refreshCopies`).
     var openOrOpening: WebApp? { openApp ?? opening }
 
     /// A deep-linked app that isn't listed yet (discovery may add it in a moment), or that
@@ -403,9 +402,16 @@ final class OverlayPresenter: ObservableObject {
     /// it fades.
     @Published private(set) var unlocked = false
     private var window: UIWindow?
+    /// Locked since the pages last showed: they show again with an unlock, which may come
+    /// before Ovenlight is active again, and not only back in front.
+    private var lockedSinceShown = false
     /// Ovenlight's own window, which gets the keyboard back after an unlock.
     private weak var mainWindow: UIWindow?
-    private static weak var installed: OverlayPresenter?
+    private(set) static weak var installed: OverlayPresenter?
+
+    /// Whether the person sees the pages: Ovenlight unlocked and in front, with neither the
+    /// lock screen nor the privacy cover over them.
+    static var showsPages: Bool { installed.map { !$0.isLocked && $0.isActive } ?? false }
 
     /// Where a page's dialogs and sheets present: Ovenlight's own window, since the lock
     /// window is key while locked. Nil while locked, so nothing a page opens then lands on
@@ -455,12 +461,17 @@ final class OverlayPresenter: ObservableObject {
     }
 
     func update(isLocked: Bool, isActive: Bool) {
+        let hid = self.isLocked || !self.isActive
+        if isLocked { lockedSinceShown = true }
         // Only an unlock the lock screen showed fades it: at launch, before the window
         // exists, a launch that doesn't lock would otherwise flash it.
         if window != nil, self.isLocked && !isLocked { unlocked = true }
         self.isLocked = isLocked
         self.isActive = isActive
         apply()
+        guard hid, !isLocked, isActive else { return }
+        WebViewPool.shared.pagesAppeared(cameToFront: !lockedSinceShown)
+        lockedSinceShown = false
     }
 
     /// The cover appears at once, so nothing private reaches the app switcher snapshot.

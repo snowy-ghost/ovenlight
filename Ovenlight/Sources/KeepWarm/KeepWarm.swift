@@ -25,7 +25,7 @@ enum KeepWarm {
     /// asked for: the connector records those requests as they pass.
     static let settle: Duration = .seconds(10)
     /// How long Try Again over a copy says it's looking for the computer, and how long a copy
-    /// that doesn't look by itself looks, at Try Again and each time it comes on screen.
+    /// that doesn't look by itself looks, at Try Again, reopen and unlock.
     static let lookAgain: TimeInterval = 15
 
     /// A page's request target, as a copy names it (see `target(_:)`).
@@ -123,13 +123,9 @@ final class KeepWarmSession {
 
     /// Serves the copy at the app's address, closing the app's open connections, and
     /// returns when the copy was made, or nil when there's none to show: no copy, or one
-    /// without the app's start page. `refused` runs for each change the copy turns down. A
-    /// call while another opens the copy waits for it and returns nil.
+    /// without the app's start page. `refused` runs for each change the copy turns down.
+    /// Its one caller opens one copy at a time (see `WebCoordinator.showCopy`).
     func open(refused: @escaping @Sendable () -> Void = {}) async -> Date? {
-        if let opening {
-            _ = await opening.value
-            return nil
-        }
         guard server == nil else { return nil }
         // From here no new copy may replace the copy's files under the page, and a fetch
         // under way ends first.
@@ -206,16 +202,6 @@ final class KeepWarmSession {
     /// had a moment to settle: the connector records the page's own requests as they pass.
     func refreshIfDue(now: Date = .now) {
         Self.refreshIfDue(app: app, makeSession: node.copySession, now: now)
-    }
-
-    /// As a look finds the app's computer, at launch and each time Ovenlight comes to the
-    /// front: a new copy when due, but none if the app is open or opening (`openApp`) as the
-    /// wait ends. Its page brings its own as it loads and comes back on screen, and a fetch
-    /// then would take its turn and miss what it loads.
-    static func refreshAfterLook(app: WebApp, openApp: @escaping @MainActor () -> WebApp?,
-                                 makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now) {
-        refreshIfDue(app: app, makeSession: { openApp()?.dataStoreID == app.dataStoreID ? nil : makeSession() }, now: now,
-                     afterLook: true)
     }
 
     /// Brings a new copy of `app` through `makeSession` unless the one here, or the last try,
