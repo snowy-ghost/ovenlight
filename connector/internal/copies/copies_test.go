@@ -20,16 +20,16 @@ import (
 
 const host = "coach.tail1.ts.net"
 
-func TestWorth(t *testing.T) {
+func TestKeepable(t *testing.T) {
 	html := http.Header{"Content-Type": {"text/html"}}
 	cases := []struct {
-		name    string
-		method  string
-		target  string
-		req     http.Header
-		status  int
-		resp    http.Header
-		worthIt bool
+		name     string
+		method   string
+		target   string
+		req      http.Header
+		status   int
+		resp     http.Header
+		keepable bool
 	}{
 		{"a page", "GET", "/recipes?sort=new", nil, 200, html, true},
 		{"a redirect", "GET", "/old", nil, 302, http.Header{"Location": {"/new"}}, true},
@@ -68,8 +68,8 @@ func TestWorth(t *testing.T) {
 		if c.resp == nil {
 			c.resp = http.Header{}
 		}
-		if got := Keepable(c.method, u, c.req, c.status, c.resp) && !NoStore(c.resp); got != c.worthIt {
-			t.Errorf("%s: %v, want %v", c.name, got, c.worthIt)
+		if got := Keepable(c.method, u, c.req, c.status, c.resp) && !NoStore(c.resp); got != c.keepable {
+			t.Errorf("%s: %v, want %v", c.name, got, c.keepable)
 		}
 	}
 }
