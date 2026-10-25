@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/hpke"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+	"github.com/snowy-ghost/ovenlight/connector/seal"
 )
 
 // fakeRelay stands in for Pilot Light's relay: it records what it's sent, answers each
@@ -209,18 +209,18 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 
 // device is a phone's push key and APNs token.
 type device struct {
-	priv  hpke.PrivateKey
+	priv  []byte
 	key   string
 	token string
 }
 
 func newDevice(t *testing.T, token string) device {
 	t.Helper()
-	priv, err := push.NewDeviceKey()
+	priv, pub, err := seal.NewPushKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return device{priv, base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()), strings.Repeat(token, 64/len(token))}
+	return device{priv, base64.StdEncoding.EncodeToString(pub), strings.Repeat(token, 64/len(token))}
 }
 
 // register posts a device's registration to the node as who.
@@ -432,7 +432,7 @@ func TestPilotLightAdminRoutes(t *testing.T) {
 // openMessage opens what the relay was given for a device.
 func openMessage(t *testing.T, dv device, sealed string, into any) {
 	t.Helper()
-	plain, err := push.OpenSealed(dv.priv, sealed)
+	plain, err := seal.OpenPush(dv.priv, sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +476,7 @@ func TestNotify(t *testing.T) {
 		got.Body != "Green bin\nout by 8" || got.Path != "/today" || got.At != wireT0.Unix() || got.ID == "" {
 		t.Fatalf("opened %+v", got)
 	}
-	if _, err := push.OpenSealed(phone.priv, byToken[tablet.token]); err == nil {
+	if _, err := seal.OpenPush(phone.priv, byToken[tablet.token]); err == nil {
 		t.Fatal("the owner's key opened Sam's message")
 	}
 

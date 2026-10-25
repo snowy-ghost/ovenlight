@@ -7,33 +7,19 @@
 // bodies are its and how to open them. A starter copy, for an invite not yet claimed, is
 // sealed under a key derived from the invite's auth key and signed by the connector's
 // Ed25519 key, whose public half the invite link carries. The relay holds only
-// ciphertext, under names that say nothing of what they hold.
+// ciphertext, under names that say nothing of what they hold. The bytes themselves are
+// package seal's, which Android's Go core shares.
 package mailbox
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/ecdh"
 	"crypto/ed25519"
-	"crypto/hkdf"
-	"crypto/hpke"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"strings"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
-)
-
-// The labels that bind each derivation and seal to its one use.
-const (
-	copyInfo   = "ovenlight copy v1"
-	slotLabel  = "ovenlight slot v1"
-	starterID  = "ovenlight starter id v1"
-	starterKey = "ovenlight starter key v1"
+	"github.com/snowy-ghost/ovenlight/connector/seal"
 )
 
 // Manifest kinds.
@@ -67,21 +53,11 @@ type Entry struct {
 	Key   string `json:"key"` // 32 bytes, standard base64
 }
 
-// NameSize is the bytes in an object's name.
-const NameSize = 16
-
-var kem = hpke.DHKEM(ecdh.X25519())
-
-// ErrOpen is an object that doesn't open: the wrong key, or one changed or forged.
-var ErrOpen = errors.New("the object doesn't open with this key")
-
-func encode(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-
 // NewName is a random object name, a body's.
 func NewName() string {
-	b := make([]byte, NameSize)
+	b := make([]byte, seal.NameSize)
 	rand.Read(b)
-	return encode(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // NewKey is a random body key.
@@ -91,102 +67,5 @@ func NewKey() []byte {
 	return b
 }
 
-// SlotName is where a device's manifest for an app lives, from the device's push key for
-// that app (its 32-byte raw public key). Both sides derive it, so neither stores it.
-func SlotName(pushKey []byte) string {
-	sum := sha256.Sum256(append([]byte(slotLabel), pushKey...))
-	return encode(sum[:NameSize])
-}
-
-// seal is AES-256-GCM with a random nonce in front and no associated data.
-func seal(key, plain []byte) ([]byte, error) {
-	aead, err := gcm(key)
-	if err != nil {
-		return nil, err
-	}
-	nonce := make([]byte, aead.NonceSize())
-	rand.Read(nonce)
-	return aead.Seal(nonce, nonce, plain, nil), nil
-}
-
-func open(key, object []byte) ([]byte, error) {
-	aead, err := gcm(key)
-	if err != nil {
-		return nil, err
-	}
-	if len(object) < aead.NonceSize() {
-		return nil, ErrOpen
-	}
-	plain, err := aead.Open(nil, object[:aead.NonceSize()], object[aead.NonceSize():], nil)
-	if err != nil {
-		return nil, ErrOpen
-	}
-	return plain, nil
-}
-
-func gcm(key []byte) (cipher.AEAD, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
-}
-
-// SealBody seals a body under its key.
-func SealBody(key, body []byte) ([]byte, error) { return seal(key, body) }
-
-// OpenBody opens a body, as the phone does.
-func OpenBody(key, object []byte) ([]byte, error) { return open(key, object) }
-
-// SealManifest seals a manifest's JSON to a device's push key (raw, 32 bytes): the
-// encapsulated key, then the ciphertext.
-func SealManifest(pushKey, manifest []byte) ([]byte, error) {
-	pk, err := kem.NewPublicKey(pushKey)
-	if err != nil {
-		return nil, err
-	}
-	return hpke.Seal(pk, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(copyInfo), manifest)
-}
-
-// OpenManifest opens a sealed manifest with the device's private key, as the phone does.
-// The connector never holds one: this is for tests.
-func OpenManifest(priv hpke.PrivateKey, object []byte) ([]byte, error) {
-	return hpke.Open(priv, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(copyInfo), object)
-}
-
-// Starter is the name and key of an invite's starter copy of the app at host, from the
-// invite's KeyHash: the SHA-256 of its auth key, which the link carries.
-func Starter(keyHash [32]byte, host string) (name string, key []byte) {
-	host = strings.ToLower(host)
-	id, err := hkdf.Key(sha256.New, keyHash[:], nil, starterID+host, NameSize)
-	if err != nil {
-		panic(err) // only for a length HKDF can't give
-	}
-	key, err = hkdf.Key(sha256.New, keyHash[:], nil, starterKey+host, 32)
-	if err != nil {
-		panic(err)
-	}
-	return encode(id), key
-}
-
-// SealStarter signs a starter manifest's JSON and seals the signature, then the JSON,
-// under the starter's key.
-func SealStarter(key []byte, signer ed25519.PrivateKey, manifest []byte) ([]byte, error) {
-	return seal(key, append(ed25519.Sign(signer, manifest), manifest...))
-}
-
-// OpenStarter opens a starter and checks that signer signed it, as the phone does, and
-// returns the manifest's JSON.
-func OpenStarter(key []byte, signer ed25519.PublicKey, object []byte) ([]byte, error) {
-	plain, err := open(key, object)
-	if err != nil {
-		return nil, err
-	}
-	if len(plain) < ed25519.SignatureSize || !ed25519.Verify(signer, plain[ed25519.SignatureSize:], plain[:ed25519.SignatureSize]) {
-		return nil, ErrOpen
-	}
-	return plain[ed25519.SignatureSize:], nil
-}
-
 // SigningKeyText is a signing key's public half as the invite link carries it.
-func SigningKeyText(pub ed25519.PublicKey) string { return encode(pub) }
+func SigningKeyText(pub ed25519.PublicKey) string { return base64.RawURLEncoding.EncodeToString(pub) }

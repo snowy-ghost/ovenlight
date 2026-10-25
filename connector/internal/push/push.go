@@ -1,14 +1,10 @@
 // Package push is Pilot Light's notifications on the connector's side: each message is
-// sealed for one device, with HPKE (RFC 9180) base mode, DHKEM(X25519, HKDF-SHA256),
-// HKDF-SHA256 and ChaCha20-Poly1305, which CryptoKit opens as
-// HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly. Devices give their public keys only to
+// sealed for one device with package seal's HPKE. Devices give their public keys only to
 // connectors, over the tailnet, so the relay that carries the sealed messages can neither
 // read one nor seal one of its own.
 package push
 
 import (
-	"crypto/ecdh"
-	"crypto/hpke"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -17,10 +13,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-)
 
-// info binds a sealed message to this use, so no other HPKE message opens as one.
-const info = "ovenlight push v1"
+	"github.com/snowy-ghost/ovenlight/connector/seal"
+)
 
 // Limits on what an app may send, in characters. A message's sealed form must also fit
 // MaxSealed, so a long body in a script with wide characters is cut further (see Seal).
@@ -34,8 +29,6 @@ const (
 	MaxSealed = 3000
 )
 
-var kem = hpke.DHKEM(ecdh.X25519())
-
 // ErrKey is a device key that isn't a 32-byte X25519 public key in standard base64.
 var ErrKey = errors.New("the key must be a 32-byte X25519 public key in base64")
 
@@ -47,11 +40,7 @@ func ParseKey(b64 string) ([]byte, error) {
 	if err != nil || len(raw) != 32 {
 		return nil, ErrKey
 	}
-	pk, err := kem.NewPublicKey(raw)
-	if err != nil {
-		return nil, ErrKey
-	}
-	if _, err := hpke.Seal(pk, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(info), nil); err != nil {
+	if _, err := seal.SealPush(raw, nil); err != nil {
 		return nil, ErrKey
 	}
 	return raw, nil
@@ -106,20 +95,15 @@ func NewID() string {
 // Seal seals msg for the device whose key is key, as base64. An AppMessage whose sealed
 // form would pass MaxSealed loses the end of its body until it fits.
 func Seal(key []byte, msg any) (string, error) {
-	pk, err := kem.NewPublicKey(key)
-	if err != nil {
-		return "", ErrKey
-	}
 	for {
 		plain, err := json.Marshal(msg)
 		if err != nil {
 			return "", err
 		}
-		sealed, err := hpke.Seal(pk, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(info), plain)
+		out, err := seal.SealPush(key, plain)
 		if err != nil {
 			return "", err
 		}
-		out := base64.StdEncoding.EncodeToString(sealed)
 		if len(out) <= MaxSealed {
 			return out, nil
 		}
@@ -131,19 +115,6 @@ func Seal(key []byte, msg any) (string, error) {
 		msg = m
 	}
 }
-
-// OpenSealed opens a sealed message with the device's private key, as the phone does.
-// The connector never holds a device's private key: this is for tests and tools.
-func OpenSealed(priv hpke.PrivateKey, sealed string) ([]byte, error) {
-	raw, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil {
-		return nil, err
-	}
-	return hpke.Open(priv, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(info), raw)
-}
-
-// NewDeviceKey makes a device key pair, as the phone does. For tests and tools.
-func NewDeviceKey() (hpke.PrivateKey, error) { return kem.GenerateKey() }
 
 // Clean takes control characters out of s (newlines and tabs stay when multiline) and
 // trims its spaces.

@@ -22,6 +22,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+	"github.com/snowy-ghost/ovenlight/connector/seal"
 )
 
 // Pilot Light's mailbox: while the owner has Pilot Light, the connector leaves each
@@ -302,7 +303,7 @@ func settlePending(r *mailbox.Record, now time.Time) {
 		if err != nil {
 			continue
 		}
-		key := push.BoxManifest + "/" + mailbox.SlotName(raw)
+		key := push.BoxManifest + "/" + seal.SlotName(raw)
 		slot, ok := r.Slots[key]
 		if !ok || slot.Kind != mailbox.KindCopy && slot.Kind != mailbox.KindOff || slot.Device != nil {
 			continue
@@ -508,7 +509,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 				pushKey := reg.key
 				objs = append(objs, &boxTarget{key: key, app: app,
 					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: j.man.Made, Whoami: j.man.Whoami, Entries: r.entries(j.man, j.n.copies, j.userID)},
-					seal: func(plain []byte) ([]byte, error) { return mailbox.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration)})
+					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration)})
 			}
 		}
 	}
@@ -524,7 +525,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 	}
 }
 
-func slotKey(reg keyed) string { return push.BoxManifest + "/" + mailbox.SlotName(reg.key) }
+func slotKey(reg keyed) string { return push.BoxManifest + "/" + seal.SlotName(reg.key) }
 
 // retry brings a round in mailboxRetry when this one left some of the app's copies
 // undone within the hour after a write through it, so the write needn't wait for the
@@ -606,7 +607,7 @@ func (r *boxRound) add(t *boxTarget) {
 
 func (r *boxRound) revocation(key, app, host, kind string, pushKey []byte, wake *push.Address) *boxTarget {
 	return &boxTarget{key: key, app: app, man: mailbox.Manifest{Version: 1, Kind: kind, Host: host, Whoami: json.RawMessage("null"), Entries: []mailbox.Entry{}},
-		seal: func(plain []byte) ([]byte, error) { return mailbox.SealManifest(pushKey, plain) }, wake: wake}
+		seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wake}
 }
 
 // entries are a copy's entries, each with its body's object and key: the ledger's, or new.
@@ -660,7 +661,7 @@ func (r *boxRound) starter(j *job) *boxTarget {
 		return nil
 	}
 	hash, _ := hex.DecodeString(j.inv.KeyHash) // starterKey checked it
-	_, key := mailbox.Starter([32]byte(hash), j.host)
+	_, key := seal.Starter([32]byte(hash), j.host)
 	start := map[string]bool{"/": true}
 	for _, e := range j.man.Entries {
 		if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
@@ -680,7 +681,7 @@ func (r *boxRound) starter(j *job) *boxTarget {
 	return &boxTarget{key: j.key, app: j.n.App().Slug, expires: expires,
 		man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: j.host, Made: j.man.Made, Expires: &expires, Whoami: j.man.Whoami,
 			Entries: r.entries(&same, j.n.copies, j.userID)},
-		seal: func(plain []byte) ([]byte, error) { return mailbox.SealStarter(key, signer, plain) }}
+		seal: func(plain []byte) ([]byte, error) { return seal.SealStarter(key, signer, plain) }}
 }
 
 // isPage is an answer a browser shows as a page, or may: HTML, or of no declared type.
@@ -697,7 +698,7 @@ func starterKey(inv Invite, host string) string {
 	if err != nil || len(hash) != sha256.Size {
 		return ""
 	}
-	name, _ := mailbox.Starter([32]byte(hash), host)
+	name, _ := seal.Starter([32]byte(hash), host)
 	return push.BoxStarter + "/" + name
 }
 
@@ -920,7 +921,7 @@ func (r *boxRound) putBody(ctx context.Context, proof, conn, hash string, chunk 
 	if err != nil {
 		return err
 	}
-	object, err := mailbox.SealBody(key, body)
+	object, err := seal.SealBody(key, body)
 	if err != nil {
 		return err
 	}
@@ -942,7 +943,7 @@ func (r *boxRound) settle(sent []sentSlot) {
 		pending := map[string]bool{}
 		for _, rev := range f.Pending {
 			if raw, err := push.ParseKey(rev.Key); err == nil {
-				pending[push.BoxManifest+"/"+mailbox.SlotName(raw)] = true
+				pending[push.BoxManifest+"/"+seal.SlotName(raw)] = true
 			}
 		}
 		for _, s := range sent {

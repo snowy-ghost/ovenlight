@@ -18,24 +18,22 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/seal"
 )
 
-func testKey(t *testing.T) (hpke.PrivateKey, []byte) {
+func testKey(t *testing.T) (priv, pub []byte) {
 	t.Helper()
-	priv, err := kem.GenerateKey()
+	priv, pub, err := seal.NewPushKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return priv, priv.PublicKey().Bytes()
+	return priv, pub
 }
 
-func open(t *testing.T, priv hpke.PrivateKey, sealed string) []byte {
+func open(t *testing.T, priv []byte, sealed string) []byte {
 	t.Helper()
-	raw, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain, err := hpke.Open(priv, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(info), raw)
+	plain, err := seal.OpenPush(priv, sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,12 +52,8 @@ func TestSealOpensOnlyForItsDevice(t *testing.T) {
 		t.Fatalf("opened %+v (%v), want %+v", got, err, msg)
 	}
 	other, _ := testKey(t)
-	raw, _ := base64.StdEncoding.DecodeString(sealed)
-	if _, err := hpke.Open(other, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte(info), raw); err == nil {
+	if _, err := seal.OpenPush(other, sealed); err == nil {
 		t.Fatal("another device's key opened it")
-	}
-	if _, err := hpke.Open(priv, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), []byte("another use"), raw); err == nil {
-		t.Fatal("it opened for another use")
 	}
 }
 
@@ -411,20 +405,21 @@ func TestVectorsForThePhone(t *testing.T) {
 		PublicKey  string   `json:"publicKey"`
 		Vectors    []vector `json:"vectors"`
 	}
-	priv, err := kem.DeriveKeyPair([]byte("ovenlight push test vectors, not a real key"))
+	pair, err := hpke.DHKEM(ecdh.X25519()).DeriveKeyPair([]byte("ovenlight push test vectors, not a real key"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	priv, _ := pair.Bytes()
+	pub := pair.PublicKey().Bytes()
 	if *update {
-		privBytes, _ := priv.Bytes()
 		f := file{Comment: "Test vectors for Pilot Light's sealed notifications. The private key is a test key and opens nothing real.",
-			PrivateKey: base64.StdEncoding.EncodeToString(privBytes), PublicKey: base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())}
+			PrivateKey: base64.StdEncoding.EncodeToString(priv), PublicKey: base64.StdEncoding.EncodeToString(pub)}
 		for _, msg := range []any{
 			AppMessage{V: 1, Kind: "app", Host: "chores.tailabc123.ts.net", App: "Chores", Title: "Bins tonight", Body: "Green bin out by 8. Thanks!", Path: "/today", ID: "AAECAwQFBgcICQoLDA0ODw", At: 1760300000},
 			DownMessage{V: 1, Kind: "down", Computer: "Riley's MacBook Pro", Apps: []string{"Chores", "House Guide"}, ID: "EBESExQVFhcYGRobHB0eHw", At: 1760300300},
 			DownMessage{V: 1, Kind: "down", Computer: "Studio Mac", Apps: []string{"A", "B", "C"}, More: 2, ID: "ICEiIyQlJicoKSorLC0uLw", At: 1760300600},
 		} {
-			sealed, err := Seal(priv.PublicKey().Bytes(), msg)
+			sealed, err := Seal(pub, msg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -445,7 +440,7 @@ func TestVectorsForThePhone(t *testing.T) {
 	if err := json.Unmarshal(data, &f); err != nil || len(f.Vectors) == 0 {
 		t.Fatalf("vectors: %v", err)
 	}
-	if f.PublicKey != base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()) {
+	if f.PublicKey != base64.StdEncoding.EncodeToString(pub) {
 		t.Fatal("the vectors' key isn't the one derived from the seed")
 	}
 	for i, v := range f.Vectors {

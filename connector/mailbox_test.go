@@ -19,6 +19,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+	"github.com/snowy-ghost/ovenlight/connector/seal"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	tsviews "tailscale.com/types/views"
@@ -71,7 +72,7 @@ func slotOf(t *testing.T, dv device) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return push.BoxManifest + "/" + mailbox.SlotName(raw)
+	return push.BoxManifest + "/" + seal.SlotName(raw)
 }
 
 // openSlot opens the device's manifest as the relay holds it.
@@ -81,7 +82,7 @@ func openSlot(t *testing.T, relay *fakeRelay, dv device) mailbox.Manifest {
 	if sealed == nil {
 		t.Fatal("the relay holds no manifest for the device")
 	}
-	plain, err := mailbox.OpenManifest(dv.priv, sealed)
+	plain, err := seal.OpenManifest(dv.priv, sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func openSlot(t *testing.T, relay *fakeRelay, dv device) mailbox.Manifest {
 func bodyOf(t *testing.T, relay *fakeRelay, e mailbox.Entry) string {
 	t.Helper()
 	key, _ := base64.StdEncoding.DecodeString(e.Key)
-	plain, err := mailbox.OpenBody(key, relay.object(push.BoxBody+"/"+e.Chunk))
+	plain, err := seal.OpenBody(key, relay.object(push.BoxBody+"/"+e.Chunk))
 	if err != nil {
 		t.Fatalf("%s's body: %v", e.Path, err)
 	}
@@ -424,7 +425,7 @@ func (s *scene) invite(slug, name string) *starter {
 	}
 	link, _ := parseInviteLink(res.Link)
 	signer, _ := base64.RawURLEncoding.DecodeString(linkField(s.t, res.Link, "sign"))
-	object, key := mailbox.Starter(sha256.Sum256([]byte(link.Key)), link.Host)
+	object, key := seal.Starter(sha256.Sum256([]byte(link.Key)), link.Host)
 	st := &starter{app: slug, name: name, invite: res.Invite, link: link, object: push.BoxStarter + "/" + object, key: key, signer: signer}
 	s.starters = append(s.starters, st)
 	return st
@@ -474,7 +475,7 @@ func (s *scene) starterOf(st *starter) *mailbox.Manifest {
 	if sealed == nil {
 		return nil
 	}
-	plain, err := mailbox.OpenStarter(st.key, st.signer, sealed)
+	plain, err := seal.OpenStarter(st.key, st.signer, sealed)
 	if err != nil {
 		s.t.Fatalf("%s's starter: %v", st.name, err)
 	}

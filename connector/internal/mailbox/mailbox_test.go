@@ -2,7 +2,9 @@ package mailbox
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/ed25519"
+	"crypto/hpke"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -14,73 +16,10 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
+	"github.com/snowy-ghost/ovenlight/connector/seal"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/mailbox/vectors.json")
-
-func TestSealingRoundTrips(t *testing.T) {
-	key := NewKey()
-	object, err := SealBody(key, []byte("hello"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := OpenBody(key, object); err != nil || string(got) != "hello" {
-		t.Fatalf("OpenBody = %q, %v", got, err)
-	}
-	if len(object) != 12+5+16 {
-		t.Errorf("a body object is %d bytes, want nonce, ciphertext and tag", len(object))
-	}
-	object[len(object)-1] ^= 1
-	if _, err := OpenBody(key, object); err != ErrOpen {
-		t.Errorf("a changed body opened: %v", err)
-	}
-	if _, err := OpenBody(NewKey(), object[:5]); err != ErrOpen {
-		t.Errorf("a short object: %v", err)
-	}
-
-	priv, err := kem.GenerateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, _ := kem.GenerateKey()
-	sealed, err := SealManifest(priv.PublicKey().Bytes(), []byte(`{"kind":"copy"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := OpenManifest(priv, sealed); err != nil || string(got) != `{"kind":"copy"}` {
-		t.Fatalf("OpenManifest = %q, %v", got, err)
-	}
-	if _, err := OpenManifest(other, sealed); err == nil {
-		t.Error("another device opened the manifest")
-	}
-
-	pub, signer, _ := ed25519.GenerateKey(nil)
-	forger, forgerKey, _ := ed25519.GenerateKey(nil)
-	name, skey := Starter(sha256.Sum256([]byte("tskey-auth-1")), "Coach.tail1.ts.net")
-	if n2, k2 := Starter(sha256.Sum256([]byte("tskey-auth-1")), "coach.tail1.ts.net"); n2 != name || !bytes.Equal(k2, skey) {
-		t.Error("the starter's name and key depend on the host's case")
-	}
-	if n2, _ := Starter(sha256.Sum256([]byte("tskey-auth-2")), "coach.tail1.ts.net"); n2 == name || len(name) != 22 {
-		t.Errorf("starter names %q and %q", name, n2)
-	}
-	object, err = SealStarter(skey, signer, []byte(`{"kind":"starter"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := OpenStarter(skey, pub, object); err != nil || string(got) != `{"kind":"starter"}` {
-		t.Fatalf("OpenStarter = %q, %v", got, err)
-	}
-	if _, err := OpenStarter(skey, forger, object); err != ErrOpen {
-		t.Errorf("a starter opened for another signing key: %v", err)
-	}
-	forged, _ := SealStarter(skey, forgerKey, []byte(`{"kind":"starter"}`))
-	if _, err := OpenStarter(skey, pub, forged); err != ErrOpen {
-		t.Errorf("a forged starter opened: %v", err)
-	}
-	if len(SlotName(priv.PublicKey().Bytes())) != 22 || SlotName(priv.PublicKey().Bytes()) == SlotName(other.PublicKey().Bytes()) {
-		t.Error("slot names")
-	}
-}
 
 // The phone's tests open these with CryptoKit (OvenlightTests/MailboxTests.swift), so a
 // change on either side that breaks the other fails a test. Every key in them is a test
@@ -120,26 +59,26 @@ func TestVectorsForThePhone(t *testing.T) {
 		} `json:"starter"`
 	}
 	b64 := base64.StdEncoding
-	priv, err := kem.DeriveKeyPair([]byte("ovenlight mailbox test vectors, not a real key"))
+	pair, err := hpke.DHKEM(ecdh.X25519()).DeriveKeyPair([]byte("ovenlight mailbox test vectors, not a real key"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	priv, _ := pair.Bytes()
 	signSeed := sha256.Sum256([]byte("ovenlight mailbox test signing key, not a real key"))
 	signer := ed25519.NewKeyFromSeed(signSeed[:])
 	forgeSeed := sha256.Sum256([]byte("ovenlight mailbox test forger, not a real key"))
 	forger := ed25519.NewKeyFromSeed(forgeSeed[:])
-	pub := priv.PublicKey().Bytes()
+	pub := pair.PublicKey().Bytes()
 	host := "chores.tailabc123.ts.net"
 	if *update {
 		var f file
 		f.Comment = "Test vectors for Pilot Light's mailbox. Every key here is a test key and opens nothing real. Binary values are standard base64, names unpadded base64url."
-		privBytes, _ := priv.Bytes()
-		f.Device.PrivateKey, f.Device.PublicKey, f.Device.Slot = b64.EncodeToString(privBytes), b64.EncodeToString(pub), SlotName(pub)
+		f.Device.PrivateKey, f.Device.PublicKey, f.Device.Slot = b64.EncodeToString(priv), b64.EncodeToString(pub), seal.SlotName(pub)
 
 		body := []byte("<!doctype html><title>Chores</title><p>Bins tonight.</p>")
 		sum := sha256.Sum256(body)
 		bodyKey := sha256.Sum256([]byte("ovenlight mailbox test body key"))
-		sealedBody, _ := SealBody(bodyKey[:], body)
+		sealedBody, _ := seal.SealBody(bodyKey[:], body)
 		f.Body.Plain, f.Body.SHA256, f.Body.Key, f.Body.Sealed = string(body), hex.EncodeToString(sum[:]), b64.EncodeToString(bodyKey[:]), b64.EncodeToString(sealedBody)
 
 		made := time.Date(2026, 10, 23, 18, 30, 0, 0, time.UTC)
@@ -152,7 +91,7 @@ func TestVectorsForThePhone(t *testing.T) {
 			{Version: 1, Kind: KindOff, Host: host, Seq: 1761244320000, Made: made.Add(2 * time.Minute), Whoami: json.RawMessage("null"), Entries: []Entry{}},
 		} {
 			plain, _ := json.Marshal(m)
-			sealed, err := SealManifest(pub, plain)
+			sealed, err := seal.SealManifest(pub, plain)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -161,14 +100,14 @@ func TestVectorsForThePhone(t *testing.T) {
 
 		authKey := "tskey-auth-kTESTCNTRL-NotARealKeyOnlyForTheMailboxVectors"
 		keyHash := sha256.Sum256([]byte(authKey))
-		name, key := Starter(keyHash, host)
+		name, key := seal.Starter(keyHash, host)
 		expires := made.Add(7*24*time.Hour + time.Hour)
 		starter := Manifest{Version: 1, Kind: KindStarter, Host: host, Seq: 1761244380000, Made: made, Expires: &expires,
 			Whoami:  json.RawMessage(`{"role":"guest","user":"Sam","userId":"guest:5ac9f2d1e0","app":"chores","appName":"Chores","owner":"Riley"}`),
 			Entries: []Entry{entry}}
 		plain, _ := json.Marshal(starter)
-		object, _ := SealStarter(key, signer, plain)
-		forged, _ := SealStarter(key, forger, plain)
+		object, _ := seal.SealStarter(key, signer, plain)
+		forged, _ := seal.SealStarter(key, forger, plain)
 		s := &f.Starter
 		s.AuthKey, s.KeyHash, s.Host, s.SigningKey = authKey, hex.EncodeToString(keyHash[:]), host, SigningKeyText(signer.Public().(ed25519.PublicKey))
 		s.Name, s.Key, s.Plain, s.Object, s.Forged = name, b64.EncodeToString(key), string(plain), b64.EncodeToString(object), b64.EncodeToString(forged)
@@ -191,7 +130,7 @@ func TestVectorsForThePhone(t *testing.T) {
 	if err := json.Unmarshal(data, &f); err != nil || len(f.Manifests) != 3 {
 		t.Fatalf("vectors: %v", err)
 	}
-	if f.Device.PublicKey != b64.EncodeToString(pub) || f.Device.Slot != SlotName(pub) {
+	if f.Device.PublicKey != b64.EncodeToString(pub) || f.Device.Slot != seal.SlotName(pub) {
 		t.Fatal("the vectors' device key or slot isn't the one derived from the seed")
 	}
 	decode := func(s string) []byte {
@@ -202,7 +141,7 @@ func TestVectorsForThePhone(t *testing.T) {
 		return b
 	}
 	for _, m := range f.Manifests {
-		if got, err := OpenManifest(priv, decode(m.Sealed)); err != nil || string(got) != m.Plain {
+		if got, err := seal.OpenManifest(priv, decode(m.Sealed)); err != nil || string(got) != m.Plain {
 			t.Errorf("the %s manifest opened as %s, %v", m.Kind, got, err)
 		}
 		var man Manifest
@@ -210,20 +149,20 @@ func TestVectorsForThePhone(t *testing.T) {
 			t.Errorf("the %s manifest: %s", m.Kind, m.Plain)
 		}
 	}
-	if got, err := OpenBody(decode(f.Body.Key), decode(f.Body.Sealed)); err != nil || string(got) != f.Body.Plain {
+	if got, err := seal.OpenBody(decode(f.Body.Key), decode(f.Body.Sealed)); err != nil || string(got) != f.Body.Plain {
 		t.Errorf("the body opened as %q, %v", got, err)
 	}
 	s := f.Starter
 	keyHash := sha256.Sum256([]byte(s.AuthKey))
-	name, key := Starter(keyHash, s.Host)
+	name, key := seal.Starter(keyHash, s.Host)
 	if s.KeyHash != hex.EncodeToString(keyHash[:]) || s.Name != name || s.Key != b64.EncodeToString(key) ||
 		s.SigningKey != SigningKeyText(signer.Public().(ed25519.PublicKey)) {
 		t.Fatal("the starter's derivation isn't the vectors'")
 	}
-	if got, err := OpenStarter(key, signer.Public().(ed25519.PublicKey), decode(s.Object)); err != nil || string(got) != s.Plain {
+	if got, err := seal.OpenStarter(key, signer.Public().(ed25519.PublicKey), decode(s.Object)); err != nil || string(got) != s.Plain {
 		t.Errorf("the starter opened as %s, %v", got, err)
 	}
-	if _, err := OpenStarter(key, signer.Public().(ed25519.PublicKey), decode(s.Forged)); err != ErrOpen {
+	if _, err := seal.OpenStarter(key, signer.Public().(ed25519.PublicKey), decode(s.Forged)); err != seal.ErrOpen {
 		t.Errorf("the forged starter: %v", err)
 	}
 }
