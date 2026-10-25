@@ -152,20 +152,13 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
 
     fun answer(request: CopyRequest): CopyReply? {
         if (!serves(KeepWarm.address(request.url) ?: return null)) return null
-        if (leaving) {
-            return if (request.mainFrame) CopyReply(200, listOf("Content-Type" to "text/html", "Cache-Control" to "no-store"), ByteArray(0))
-            else responder.readOnly()
-        }
+        if (leaving) return if (request.mainFrame) emptyPage() else responder.readOnly()
         return responder.reply(request).also { if (it.header(ConnectorError.header) == "read_only") refused() }
     }
 
     /** WebView's request, answered from the copy, or null for one it doesn't serve. */
-    fun answer(request: WebResourceRequest): WebResourceResponse? {
-        val reply = answer(CopyRequest(request.method, request.url.toString(), request.requestHeaders.orEmpty(), request.isForMainFrame)) ?: return null
-        val type = reply.header("Content-Type")
-        val kept = reply.headers.filterNot { it.first.equals("Content-Type", ignoreCase = true) }.toMap()
-        return WebResourceResponse(type?.substringBefore(';')?.trim()?.ifEmpty { null }, charset(type), reply.status, reason(reply.status), kept, reply.body.inputStream())
-    }
+    fun answer(request: WebResourceRequest): WebResourceResponse? =
+        answer(CopyRequest(request.method, request.url.toString(), request.requestHeaders.orEmpty(), request.isForMainFrame))?.let(::response)
 
     /** A download's refetch, answered from the copy, as the page would have had it. */
     val downloads = Interceptor { chain ->
@@ -177,12 +170,22 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
             .body(reply.body.toResponseBody(reply.header("Content-Type")?.toMediaTypeOrNull())).build()
     }
 
-    private companion object {
-        fun charset(type: String?): String? = type?.split(';')?.drop(1)?.map { it.trim() }
+    companion object {
+        /** An empty page, which sends nothing: the one a page gives way to (AppPage.clearPage). */
+        fun emptyPage() = CopyReply(200, listOf("Content-Type" to "text/html", "Cache-Control" to "no-store"), ByteArray(0))
+
+        /** [reply] as WebView takes it. */
+        fun response(reply: CopyReply): WebResourceResponse {
+            val type = reply.header("Content-Type")
+            val kept = reply.headers.filterNot { it.first.equals("Content-Type", ignoreCase = true) }.toMap()
+            return WebResourceResponse(type?.substringBefore(';')?.trim()?.ifEmpty { null }, charset(type), reply.status, reason(reply.status), kept, reply.body.inputStream())
+        }
+
+        private fun charset(type: String?): String? = type?.split(';')?.drop(1)?.map { it.trim() }
             ?.firstOrNull { it.startsWith("charset=", ignoreCase = true) }?.substringAfter('=')?.trim('"')
 
         /** WebView needs a reason phrase; the copy keeps only the status. */
-        fun reason(status: Int): String = when (status) {
+        private fun reason(status: Int): String = when (status) {
             200 -> "OK"
             201 -> "Created"
             202 -> "Accepted"

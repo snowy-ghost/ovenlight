@@ -835,6 +835,25 @@ class KeepWarmTests {
     }
 
     /**
+     * The copy answers nothing until the page on screen has made way for it (AppPage.clearPage).
+     * A page that doesn't keeps the copy closed, and a new copy may come again.
+     */
+    @Test
+    fun testTheCopyAnswersOnlyOnceThePageMakesWay() = runTest {
+        val app = sessionApp
+        saveCopy(recipeBox, shared, app.dataStoreID)
+        val session = KeepWarmSession(app, { null }, this)
+        assertNull(session.open { assertFalse("the copy answered before the page made way", session.isOpen); false })
+        assertFalse(session.isOpen)
+        KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
+        assertNotNull("the copy that didn't open kept its guard", KeepWarmSession.fetches[app.dataStoreID])
+        assertNotNull(session.open { true })
+        assertTrue(session.isOpen)
+        session.close()
+        testScheduler.advanceUntilIdle()
+    }
+
+    /**
      * The look as Ovenlight starts or comes to the front brings each due copy once the apps'
      * pages have had a moment to load, as a page waits, and leaves the app on screen to its
      * own page, whose fetch follows its load.
