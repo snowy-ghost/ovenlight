@@ -402,6 +402,9 @@ final class OverlayPresenter: ObservableObject {
     /// it fades.
     @Published private(set) var unlocked = false
     private var window: UIWindow?
+    /// Locked since the pages last showed: they show again with an unlock, which may come
+    /// before Ovenlight is active again, and not only back in front.
+    private var lockedSinceShown = false
     /// Ovenlight's own window, which gets the keyboard back after an unlock.
     private weak var mainWindow: UIWindow?
     private(set) static weak var installed: OverlayPresenter?
@@ -459,13 +462,16 @@ final class OverlayPresenter: ObservableObject {
 
     func update(isLocked: Bool, isActive: Bool) {
         let hid = self.isLocked || !self.isActive
+        if isLocked { lockedSinceShown = true }
         // Only an unlock the lock screen showed fades it: at launch, before the window
         // exists, a launch that doesn't lock would otherwise flash it.
         if window != nil, self.isLocked && !isLocked { unlocked = true }
         self.isLocked = isLocked
         self.isActive = isActive
         apply()
-        if hid, !isLocked, isActive { WebViewPool.shared.pagesAppeared() }
+        guard hid, !isLocked, isActive else { return }
+        WebViewPool.shared.pagesAppeared(cameToFront: !lockedSinceShown)
+        lockedSinceShown = false
     }
 
     /// The cover appears at once, so nothing private reaches the app switcher snapshot.

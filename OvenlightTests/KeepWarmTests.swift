@@ -1589,6 +1589,29 @@ final class KeepWarmSessionTests: XCTestCase {
         replacement.close()
     }
 
+    /// A copy shown because the app on its computer is down: a look that finds the computer,
+    /// on reopen or at Try Again, leaves it while the app is still down, where the connector
+    /// answers the look itself. It goes live once the app answers. Ovenlight back in front
+    /// doesn't look.
+    func testADownAppsCopyStaysWhileItsAppIsDown() async throws {
+        let (app, node) = try await guestApp()
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        try await showDownAppsCopy(coordinator, in: webView)
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)),
+                                "/": (502, ["Ovenlight-Error": "unavailable"], Data("Recipe Box isn’t running".utf8))]
+        node.pretend(readyWith: StubProtocol.session())
+        let shown = coordinator.gateTask
+        coordinator.pageAppeared(cameToFront: true)
+        XCTAssertEqual(coordinator.gateTask, shown, "back in front, the copy looks")
+        coordinator.appeared()
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertNotNil(coordinator.copyMade, "the copy went for an app still down")
+        StubProtocol.answers["/"] = (200, ["Content-Type": "text/html"], Data())
+        for _ in 0..<100 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(coordinator.copyMade, "the app answers, and the copy stays")
+    }
+
     /// A live page that moved to a document it made itself, at a blob address, then gave way
     /// to its copy. The blob is gone by the time the app is back, so the live app picks up
     /// at its start page, where the copy was, and not at the blob, which would fail to load

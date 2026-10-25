@@ -25,7 +25,7 @@ enum KeepWarm {
     /// asked for: the connector records those requests as they pass.
     static let settle: Duration = .seconds(10)
     /// How long Try Again over a copy says it's looking for the computer, and how long a copy
-    /// that doesn't look by itself looks, at Try Again and each time it comes on screen.
+    /// that doesn't look by itself looks, at Try Again, reopen and unlock.
     static let lookAgain: TimeInterval = 15
 
     /// A page's request target, as a copy names it (see `target(_:)`).

@@ -98,8 +98,8 @@ final class WebViewPool: ObservableObject {
 
     /// Unlocked, or back in front: the page on screen carries on as when it appears (see
     /// `WebCoordinator.pageAppeared`).
-    func pagesAppeared() {
-        coordinators.values.forEach { $0.pageAppeared() }
+    func pagesAppeared(cameToFront: Bool) {
+        coordinators.values.forEach { $0.pageAppeared(cameToFront: cameToFront) }
     }
 
     /// Where opening the app is, while it has a view, for Report a Problem.
@@ -511,6 +511,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if node.state == .ready, nodeMayCarry {
                 switch await node.canReach(app) {
                 case .reached:
+                    // A copy whose computer answers goes live only once the app does too: the
+                    // connector answers the probe itself, the app up or not.
+                    if copyMade != nil, !copyLooksForLive, await !Self.appAnswers(app, through: node.session()) { break }
                     guard !Task.isCancelled, gate == .unreachable || gate == .copy else { return }
                     if copyMade != nil {
                         Self.log.notice("\(self.app.host, privacy: .public): its computer is back")
@@ -538,6 +541,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         config.waitsForConnectivity = false
         return URLSession(configuration: config)
     }()
+
+    /// Whether the app itself answers, not only its computer's connector: a HEAD of its start
+    /// page, which the connector passes on, answered with anything but its app-down 502.
+    private static func appAnswers(_ app: WebApp, through session: URLSession?) async -> Bool {
+        var request = URLRequest(url: app.startURL)
+        request.httpMethod = "HEAD"
+        guard let (_, response) = try? await session?.cappedData(for: request), let http = response as? HTTPURLResponse else { return false }
+        return !AppLoadGate.appIsDown(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header))
+    }
 
     /// Any HTTP answer from the host counts; only connection-level failures don't.
     private static func canReachDirectly(_ startURL: URL) async -> Bool {
@@ -785,8 +797,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// A copy on screen looks for its computer. One that shows because the computer answers
     /// but its pages don't load looks only for a while, as Try Again over it does, since
-    /// looking on would only fail the same way: each time it comes back on screen it looks
-    /// again, as the error screen it stands in for tried again.
+    /// looking on would only fail the same way (see `pageAppeared`).
     private func watchForLive() {
         guard copyMade != nil, let node else { return }
         gateTask?.cancel()
@@ -798,13 +809,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// (see `OverlayPresenter.showsPages`).
     private var isOnScreen: Bool { webView?.window != nil && OverlayPresenter.showsPages }
 
-    /// The page came on screen: from the launcher, back from another app, or unlocked. One
-    /// that shows its copy looks for its computer, and a live one brings a new copy when it's
-    /// due, and checks that its computer is still there.
-    func pageAppeared() {
+    /// The page came on screen: reopened, unlocked, or with Ovenlight back in front
+    /// (`cameToFront`). One that shows its copy looks for its computer, and a live one brings
+    /// a new copy when it's due, and checks that its computer is still there. A copy that
+    /// doesn't look by itself looks on reopen and unlock, as the error screen it stands in
+    /// for tried again, and at Try Again, but not as Ovenlight comes back to the front: its
+    /// look can't tell a page that won't load from a live app, and would hand over to it.
+    func pageAppeared(cameToFront: Bool = false) {
         guard isOnScreen else { return }
         if copyMade != nil {
-            watchForLive()
+            if copyLooksForLive || !cameToFront { watchForLive() }
         } else if hasLoadedOnce {
             keepWarm?.refreshIfDue()
             checkStillLive()
