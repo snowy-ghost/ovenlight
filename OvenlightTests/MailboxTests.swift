@@ -423,13 +423,14 @@ final class PilotLightStoreKitTests: XCTestCase {
         session.clearTransactions()
         addTeardownBlock { session.clearTransactions() }
         let product = "com.snowyghost.ovenlight.pilotlight.monthly"
-        // Under xcodebuild on the command line, StoreKit can ask the real App Store instead of
-        // the test session, which has none of these products.
-        guard let found = try await Product.products(for: [product]).first else {
-            throw XCTSkip("the StoreKit test session isn't in effect in this run")
+        // Bought through the session itself, never the App Store sandbox, which asks for a sign-in.
+        // Under xcodebuild on the command line the session can be refused, and this throws.
+        let transaction: Transaction
+        do {
+            transaction = try await session.buyProduct(identifier: product)
+        } catch {
+            throw XCTSkip("the StoreKit test session isn't in effect in this run: \(error)")
         }
-        let bought = try await found.purchase()
-        guard case .success(.verified(let transaction)) = bought else { return XCTFail("not bought: \(bought)") }
         await transaction.finish()
         let expires = try XCTUnwrap(transaction.expirationDate)
         XCTAssertEqual(TrialReminder.date(for: transaction), expires - 2 * 24 * 3600, "two days before the trial ends")
