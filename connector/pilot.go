@@ -455,35 +455,43 @@ type notifyError struct {
 
 func (e *notifyError) Error() string { return e.msg }
 
+// notified is where a notify went, as POST /v1/notify and `notify --json` answer it.
+type notified struct {
+	Devices int `json:"devices"` // the phones it went to
+	// PhoneLimit is the phones it's for that the relay held it back from: past its line
+	// of 10 phones for this computer.
+	PhoneLimit int `json:"phoneLimit,omitempty"`
+}
+
 // notify seals a message for every device of the people it's for that takes the app's
-// notifications, and hands them to the relay. It returns how many devices it went to.
-func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone bool, title, body, path string) (int, error) {
+// notifications, and hands them to the relay. It returns where it went.
+func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone bool, title, body, path string) (notified, error) {
 	p := d.pilot
 	n := d.node(slug)
 	if p == nil || n == nil {
-		return 0, &notifyError{http.StatusNotFound, codeNotFound, fmt.Sprintf("no app %q is published here", slug), 0}
+		return notified{}, &notifyError{http.StatusNotFound, codeNotFound, fmt.Sprintf("no app %q is published here", slug), 0}
 	}
 	title, body = push.Cut(push.Clean(title, false), push.MaxTitle), push.Cut(push.Clean(body, true), push.MaxBody)
 	switch {
 	case title == "":
-		return 0, &notifyError{http.StatusBadRequest, codeBadRequest, "a notification needs a title", 0}
+		return notified{}, &notifyError{http.StatusBadRequest, codeBadRequest, "a notification needs a title", 0}
 	case !push.ValidPath(path):
-		return 0, &notifyError{http.StatusBadRequest, codeBadRequest, "path must be a path on the app's own site, starting with /", 0}
+		return notified{}, &notifyError{http.StatusBadRequest, codeBadRequest, "path must be a path on the app's own site, starting with /", 0}
 	case !everyone && len(to) == 0:
-		return 0, &notifyError{http.StatusBadRequest, codeBadRequest, "say who it's for, or everyone", 0}
+		return notified{}, &notifyError{http.StatusBadRequest, codeBadRequest, "say who it's for, or everyone", 0}
 	}
 	proof, refused := p.current(notifyRefusalKept)
 	switch {
 	case proof == "":
 		p.counts.refused(slug)
-		return 0, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
+		return notified{}, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
 	case refused:
 		p.counts.refused(slug)
-		return 0, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
 	}
 	if n.DNSName() == "" {
 		// The phone shows a message only as the app whose host it names.
-		return 0, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "the app's node is still starting; try again in a moment", 0}
+		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "the app's node is still starting; try again in a moment", 0}
 	}
 	app, owner := n.App(), n.ownerLogin()
 	devices := p.reg.For(slug, func(reg push.Registration) bool {
@@ -493,7 +501,7 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		return d.stillReaches(reg, app, owner)
 	})
 	if len(devices) == 0 {
-		return 0, nil
+		return notified{}, nil
 	}
 	var people []string
 	for _, reg := range devices {
@@ -502,7 +510,7 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		}
 	}
 	if ok, wait := p.limit.Allow(slug, people, p.now()); !ok {
-		return 0, &notifyError{http.StatusTooManyRequests, codeRateLimited,
+		return notified{}, &notifyError{http.StatusTooManyRequests, codeRateLimited,
 			fmt.Sprintf("%s has sent as many notifications as it may for now; try again in %s", app.Name, humanDuration(wholeMinutes(wait))), wait}
 	}
 	msg := push.AppMessage{V: 1, Kind: "app", Host: n.DNSName(), App: push.Cut(app.Name, push.MaxAppName), Title: title, Body: body,
@@ -517,7 +525,7 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		outs, sentTo = append(outs, push.Outgoing{To: *reg.To, Sealed: sealed}), append(sentTo, reg.Registration)
 	}
 	if len(outs) == 0 {
-		return 0, nil
+		return notified{}, nil
 	}
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
 	p.paid(proof, err)
@@ -551,26 +559,27 @@ func sealable(regs []push.Registration) []keyed {
 }
 
 // settle drops the registrations whose address their push service no longer takes,
-// counts the alerts the relay's 10-phone line held back, and counts the messages sent.
-func (p *pilot) settle(slug string, regs []push.Registration, results []push.Result) int {
-	sent, held, gone := 0, 0, []string{}
+// counts the alerts the relay's 10-phone line held back, and says where the message went.
+func (p *pilot) settle(slug string, regs []push.Registration, results []push.Result) notified {
+	var out notified
+	gone := []string{}
 	for i, res := range results {
 		switch res.Status {
 		case push.StatusSent:
-			sent++
+			out.Devices++
 		case push.StatusPhoneLimit:
-			held++
+			out.PhoneLimit++
 		case push.StatusGone:
 			gone = append(gone, regs[i].To.ID())
 		}
 	}
-	p.counts.phoneLimit(slug, held)
+	p.counts.phoneLimit(slug, out.PhoneLimit)
 	if len(gone) > 0 {
 		if err := p.reg.DropAddresses(gone); err != nil {
 			log.Printf("notifications: forgetting phones their push service no longer takes: %v", err)
 		}
 	}
-	return sent
+	return out
 }
 
 // relayRefusal says what the relay's refusal means for whoever asked to notify.

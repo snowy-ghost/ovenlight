@@ -457,8 +457,8 @@ func TestNotify(t *testing.T) {
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 
 	sent, err := d.notify(ctx, "coach", nil, true, " Bins\x07 tonight ", "Green bin\nout by 8", "/today")
-	if err != nil || sent != 2 {
-		t.Fatalf("everyone: %d, %v", sent, err)
+	if err != nil || sent.Devices != 2 {
+		t.Fatalf("everyone: %+v, %v", sent, err)
 	}
 	call := relay.calls("/v1/send")[0]
 	if call.Body["proof"] != d.pilot.st.Proof || call.Body["connector"] != d.pilot.st.Connector {
@@ -481,14 +481,14 @@ func TestNotify(t *testing.T) {
 		t.Fatal("the owner's key opened Sam's message")
 	}
 
-	if sent, err := d.notify(ctx, "coach", []string{sam}, false, "Just you", "", ""); err != nil || sent != 1 {
-		t.Fatalf("to Sam: %d, %v", sent, err)
+	if sent, err := d.notify(ctx, "coach", []string{sam}, false, "Just you", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("to Sam: %+v, %v", sent, err)
 	}
-	if sent, err := d.notify(ctx, "coach", []string{"ALEX@example.com"}, false, "Just me", "", ""); err != nil || sent != 1 {
-		t.Fatalf("to the owner, in another case: %d, %v", sent, err)
+	if sent, err := d.notify(ctx, "coach", []string{"ALEX@example.com"}, false, "Just me", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("to the owner, in another case: %+v, %v", sent, err)
 	}
-	if sent, err := d.notify(ctx, "coach", []string{"guest:nobody"}, false, "Nobody", "", ""); err != nil || sent != 0 {
-		t.Fatalf("to nobody registered: %d, %v", sent, err)
+	if sent, err := d.notify(ctx, "coach", []string{"guest:nobody"}, false, "Nobody", "", ""); err != nil || sent.Devices != 0 {
+		t.Fatalf("to nobody registered: %+v, %v", sent, err)
 	}
 	for _, bad := range []struct{ title, path string }{{"", ""}, {"Hi", "today"}, {"Hi", "//evil.example/"}} {
 		if _, err := d.notify(ctx, "coach", nil, true, bad.title, "", bad.path); !isNotify(err, 400, codeBadRequest) {
@@ -504,16 +504,16 @@ func TestNotify(t *testing.T) {
 	d.pilot.reg.Set(push.Registration{App: "coach", Device: "nOld", UserID: "alex@example.com", Owner: true,
 		To: newDevice(t, "e5").address(), Key: base64.StdEncoding.EncodeToString(make([]byte, 32)), Alerts: true, Updated: wireT0})
 	register(n, samDev, tablet.body(false))
-	if sent, err := d.notify(ctx, "coach", nil, true, "Still", "", ""); err != nil || sent != 1 {
-		t.Fatalf("with a bad key and an off device: %d, %v", sent, err)
+	if sent, err := d.notify(ctx, "coach", nil, true, "Still", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("with a bad key and an off device: %+v, %v", sent, err)
 	}
 	d.pilot.reg.Delete("coach", "nOld")
 	register(n, samDev, tablet.body(true))
 
 	// APNs no longer takes the tablet's token: its registration goes.
 	relay.setGone(tablet.token)
-	if sent, err := d.notify(ctx, "coach", nil, true, "Again", "", ""); err != nil || sent != 1 {
-		t.Fatalf("with a gone token: %d, %v", sent, err)
+	if sent, err := d.notify(ctx, "coach", nil, true, "Again", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("with a gone token: %+v, %v", sent, err)
 	}
 	if regs := d.pilot.reg.All(); len(regs) != 1 || regs[0].Key != phone.key {
 		t.Fatalf("after gone: %+v", regs)
@@ -597,6 +597,37 @@ func TestNotifyLimits(t *testing.T) {
 	}
 }
 
+// A notify whose every phone is past the relay's 10-phone line says so, and how the
+// owner makes room, on the command line and to an app that asks over HTTP.
+func TestNotifyPastThePhoneLine(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	relay.setResult(phone.token, push.Result{Status: push.StatusPhoneLimit})
+	d.pilot.tokens["t0k"] = "coach"
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:1/v1/notify", strings.NewReader(`{"to": "everyone", "title": "Hi"}`))
+	req.Header.Set("Authorization", "Bearer t0k")
+	d.notifyHandler("127.0.0.1:1").ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"devices":0,"phoneLimit":1}` {
+		t.Fatalf("POST /v1/notify: %d %s", rec.Code, rec.Body)
+	}
+	for sent, want := range map[notified]string{
+		{PhoneLimit: 1}:             "Sent to no phone: the relay's line of 10 phones for this computer is full, and the phones it's for are past it. " + phoneLineHelp,
+		{Devices: 2, PhoneLimit: 1}: "Sent to 2 phones. The relay's line of 10 phones for this computer is full, so 1 more phone didn't get it. " + phoneLineHelp,
+		{}:                          "Sent to no phone: nobody it's for has a phone that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there.",
+		{Devices: 1}:                "Sent to 1 phone.",
+	} {
+		if got := notifiedLine(sent); got != want {
+			t.Errorf("%+v:\n got %q\nwant %q", sent, got, want)
+		}
+	}
+	if !strings.Contains(phoneLineHelp, "ovenlight revoke <name>") {
+		t.Errorf("the line's help doesn't say how to make room: %q", phoneLineHelp)
+	}
+}
+
 // Removing a guest, or unpublishing their app, forgets their devices' registrations.
 // Alerts go only to phones with an address that take them, and the sleep alert only to
 // the owner's phones with an address whose own switch says so. The relay's 10-phone line
@@ -615,8 +646,8 @@ func TestWhoGetsWhat(t *testing.T) {
 		t.Fatalf("registrations: %+v", d.pilot.reg.All())
 	}
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	if sent, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); err != nil || sent != 1 {
-		t.Fatalf("notify: %d, %v", sent, err)
+	if sent, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 1 {
+		t.Fatalf("notify: %+v, %v", sent, err)
 	}
 	if msgs := relay.calls("/v1/send")[0].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != phone.token {
 		t.Fatalf("alerts went to %v", msgs)
@@ -630,8 +661,8 @@ func TestWhoGetsWhat(t *testing.T) {
 	relay.mu.Lock()
 	relay.sleepRefused[phone.token] = true
 	relay.mu.Unlock()
-	if sent, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); err != nil || sent != 0 {
-		t.Fatalf("notify past the line: %d, %v", sent, err)
+	if sent, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); err != nil || sent != (notified{PhoneLimit: 1}) {
+		t.Fatalf("notify past the line: %+v, %v", sent, err)
 	}
 	for range 2 {
 		clock.add(heartbeatEvery)
@@ -1010,13 +1041,13 @@ func TestPilotLine(t *testing.T) {
 	for v, want := range map[*pilotView]string{
 		nil: "predates it",
 		{}:  "Pilot Light: off.",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 device registered.",
-		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (ovenlight pilot-light alerts on), 2 devices",
-		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 devices registered.",
-		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the App Store. The sleep alert is on, 1 device",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 phone registered.",
+		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (ovenlight pilot-light alerts on), 2 phones",
+		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
+		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the App Store. The sleep alert is on, 1 phone",
 		// Another store's purchase shows no product or expiry.
-		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 10 phones, 3 devices registered.",
-		{Refused: true, Devices: 1}:                                  "no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 device registered.",
+		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 10 phones, 3 phones registered.",
+		{Refused: true, Devices: 1}:                                  "no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
 	} {
 		if got := pilotLine(v); !strings.Contains(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)
