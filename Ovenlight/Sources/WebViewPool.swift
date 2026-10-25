@@ -333,8 +333,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// copy and its computer, and what waits for it to load (see `clearPage`).
     private var clearing: WKNavigation?
     private var cleared: CheckedContinuation<Bool, Never>?
-    /// An empty page given up on at `clearingWait`, which may land all the same, until a load
-    /// of Ovenlight's own makes it moot (see `didCommit`).
+    /// An empty page given up on at `clearingWait`, which may finish all the same, until a
+    /// load of Ovenlight's own makes it moot (see `didFinish`).
     private var givenUp: WKNavigation?
     /// When the person last touched the page, for telling their changes from the page's own
     /// requests (see `refused`).
@@ -809,7 +809,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// page's side. WebKit drops the empty page without a word when the page moves to a
     /// fragment, stops (`window.stop()`) or posts a form in its place, so the wait ends after
     /// `clearingWait` all the same. A page held meanwhile, by an `alert()` or a long task,
-    /// lets the empty page land later (see `didCommit`). With no page there's nothing to
+    /// lets the empty page finish later (see `didFinish`). With no page there's nothing to
     /// replace.
     private func clearPage(at page: URL?) async -> Bool {
         guard let webView, let page else { return true }
@@ -1132,23 +1132,25 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // crossing's first page, if one was on its way, has come (see `noteCrossing`).
         beforeCrossing.removeAll { $0 === webView.backForwardList.currentItem }
         webView.allowsBackForwardNavigationGestures = true
-        // An empty page given up on landed after all: the page from before is gone, and no
-        // load of Ovenlight's own is on its way to replace the empty one. The page loads
-        // again: the copy's, or the gate's, which opens the copy or the live app.
-        guard let navigation, navigation === givenUp, !stopped else { return }
-        givenUp = nil
-        hasLoadedOnce = false
-        unloads += 1
-        Task { [weak self] in
-            // After the opening that gave up on it, if it hasn't finished (see `reload`).
-            _ = await self?.copyOpening?.value
-            guard let self, !stopped else { return }
-            if copyMade != nil { _ = await showCopy() } else { reload() }
-        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if isClearing(navigation) { return endClearing(underWay.isEmpty) }
+        // A late empty page is one whose finish comes after the wait gave up: the page from
+        // before is gone, and no load of Ovenlight's own is on its way to replace the empty
+        // one. The page loads again: the copy's, or the gate's, which opens the copy or the
+        // live app. The empty page itself never counts as loaded.
+        if let navigation, navigation === givenUp, !stopped {
+            givenUp = nil
+            hasLoadedOnce = false
+            unloads += 1
+            Task { [weak self] in
+                // After the opening that gave up on it, if it hasn't finished (see `reload`).
+                _ = await self?.copyOpening?.value
+                guard let self, !stopped else { return }
+                if copyMade != nil { _ = await showCopy() } else { reload() }
+            }
+        }
         guard isCurrent(navigation) else { return }
         loadError = nil
         failedLoads = 0
