@@ -418,9 +418,8 @@ finds its storage as the person left it
 - Give a page and its data different URLs rather than one URL that answers by `Accept`:
   a copy keeps one answer for each path and query.
 - Let the page ask `/__ovenlight/whoami` as it starts to notice it's a copy (a `copy`
-  field says so), never a refusal: a live page's write sent as the copy takes its place
-  gets the same one. Ovenlight already says when the copy was made, in its pill at the
-  top, so turn editing off rather than show an error. A write made in a copy gets 503
+  field says so). Ovenlight already says when the copy was made, in its pill at the top,
+  so turn editing off rather than show an error. A write made in a copy gets 503
   with `Ovenlight-Error: read_only` (a form's leaves the page as it was) and is final
   however it fails, so don't queue it for later. Keep writes queued while live in the
   page's storage, not in memory, since a copy can take a live page's place. A page loaded
