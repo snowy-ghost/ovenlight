@@ -68,8 +68,8 @@ struct CopyManifest: Decodable, Equatable {
 
 /// The copies on this iPhone, one per app's data store: a copy is part of what the app
 /// keeps here, so it lives and dies with the store. Each is a folder in Application
-/// Support named after the store, holding `copy.json` (the manifest as fetched, and when)
-/// and its bodies by hash. Copies stay out of backups and are readable only while the
+/// Support named after the store, holding `copy.json` (the manifest as fetched, and when),
+/// `made` (when the copy was made) and its bodies by hash. Copies stay out of backups and are readable only while the
 /// iPhone is unlocked.
 struct CopyStore: Sendable {
     let root: URL
@@ -117,6 +117,17 @@ struct CopyStore: Sendable {
 
     private func copyFile(_ storeID: UUID) -> URL {
         directory(for: storeID).appendingPathComponent("copy.json")
+    }
+
+    private func madeFile(_ storeID: UUID) -> URL {
+        directory(for: storeID).appendingPathComponent("made")
+    }
+
+    /// When the store's copy was made, kept beside it and readable while the iPhone is
+    /// locked, after its first unlock, where the copy isn't: a revocation made before the
+    /// copy here is stale.
+    func made(of storeID: UUID) -> Date? {
+        (try? String(contentsOf: madeFile(storeID), encoding: .utf8)).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
     }
 
     /// The store's copy, unless there's none or it's too old, which is then deleted.
@@ -249,11 +260,14 @@ struct CopyStore: Sendable {
         let file = Data(#"{"fetched":"\#(stamp)","manifest":"#.utf8) + raw + Data("}".utf8)
         try prepare(storeID)
         try file.write(to: copyFile(storeID), options: [.atomic, .completeFileProtection])
+        // After the copy, so a write cut short leaves it older, never newer, than the copy.
+        try? Data(String(manifest.made.timeIntervalSince1970).utf8)
+            .write(to: madeFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched)) }
         let named = Set(manifest.entries.map(\.body))
         let folder = directory(for: storeID)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            where name != "copy.json" && !named.contains(name) {
+            where name != "copy.json" && name != "made" && !named.contains(name) {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
     }

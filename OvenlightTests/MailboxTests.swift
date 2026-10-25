@@ -236,16 +236,28 @@ final class MailboxFetchTests: XCTestCase {
 
     /// A wake's record opens with the key of the app it's for: `removed` ends a guest's
     /// access, as a fetched one does, `off` takes only the copy, and one sealed to a key this
-    /// iPhone doesn't hold does nothing.
+    /// iPhone doesn't hold or made before the copy here does nothing.
     @MainActor
     func testAWakesRecordFindsItsApp() async throws {
-        let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
         let host = "wake.tailabc123.ts.net"
-        let app = registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: UUID().uuidString, sharedBy: "Riley")
+        // A membership of its own, or the app goes as an orphan, with no claim waiting, or
+        // access ending resumes the claim instead.
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
+                                invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
+        await guests.accept(invite)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let app = registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley")
+        await guests.cancel(invite.invite)
+        XCTAssertFalse(guests.isClaiming(app))
         let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
-        func record(_ kind: String, seq: Int, to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
+        func record(_ kind: String, seq: Int, made: String = "2026-10-23T18:31:00Z",
+                    to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
             let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": kind, "host": host, "seq": seq,
-                                                                    "made": "2026-10-23T18:31:00Z", "entries": []])
+                                                                    "made": made, "entries": []])
             var sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
             return sender.encapsulatedKey + (try sender.seal(plain))
         }
@@ -255,12 +267,20 @@ final class MailboxFetchTests: XCTestCase {
         let off = await MailboxRefresh.revoke(try record("off", seq: 1, to: key.publicKey), mailbox: mailbox)
         XCTAssertEqual(off, .off)
         XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "off takes only the copy")
-        let removed = await MailboxRefresh.revoke(try record("removed", seq: 2, to: key.publicKey), mailbox: mailbox)
+        try commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
+        let stale = await MailboxRefresh.revoke(try record("removed", seq: 2, made: "2026-10-23T18:35:00Z", to: key.publicKey),
+                                                mailbox: mailbox)
+        XCTAssertEqual(stale, .refused)
+        XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "access kept")
+        XCTAssertNotNil(store.copy(for: app.dataStoreID, now: now))
+        let removed = await MailboxRefresh.revoke(try record("removed", seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey),
+                                                  mailbox: mailbox)
         XCTAssertEqual(removed, .removed)
         for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "access ended")
         XCTAssertNil(PushKeys.key(for: host, owner: false, create: false), "and the app's key went with it")
-        GuestManager.shared.notice = nil
+        guests.notice = nil
+        await NodeManager.shared.removeGuest(membershipID)
     }
 
     /// While the iPhone is locked, the sealed objects wait, and the copy is committed once
@@ -325,6 +345,29 @@ final class MailboxFetchTests: XCTestCase {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .unchanged)
         XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"))
+    }
+
+    /// A revocation made before the copy here, as a relay could replay to a guest invited
+    /// again whose copies since came direct, is refused by fetch and by wake.
+    func testARevocationOlderThanTheCopyHereIsRefused() async throws {
+        try commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
+        try serve("removed")
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .refused)
+        let woken = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
+        XCTAssertEqual(woken, .refused)
+        XCTAssertEqual(bodyText(), vectors.body.plain)
+    }
+
+    /// A copy brought from the computer, made at `made`.
+    private func commitDirect(made: String, into storeID: UUID) throws {
+        let body = Data(vectors.body.plain.utf8)
+        try store.writeBody(body, hash: vectors.body.sha256, in: storeID)
+        let manifest = try JSONSerialization.data(withJSONObject: [
+            "version": 1, "made": made,
+            "entries": [["path": "/", "status": 200, "headers": [:], "body": vectors.body.sha256, "size": body.count]],
+        ])
+        try store.commit(manifest: manifest, fetched: now, for: storeID)
     }
 
     /// An invite's starter copy opens in a store of its own, only when the link's key signed it.
