@@ -1385,6 +1385,7 @@ final class KeepWarmSessionTests: XCTestCase {
     /// is still there, or, gone after all, loads again. Returns whether the copy opened.
     @discardableResult
     private func copyOpens(over body: String, tapped: Bool, running script: String, _ moment: LoadStarts.Moment = .asked,
+                           holdingFinish: Duration? = nil,
                            act: @escaping @MainActor (WebCoordinator, WKWebView) -> Void = { _, _ in })
         async throws -> (webView: WKWebView, opened: Bool) {
         try await waitOutTheLaunchSweep()
@@ -1396,11 +1397,13 @@ final class KeepWarmSessionTests: XCTestCase {
         _ = try await run("window.kept = 'yes'; return ''", in: webView)
         try await simulateLive("/notes", body + "<a id='away' href='/elsewhere'></a>", in: webView)
         _ = try await run("window.kept = 'yes'; return ''", in: webView)
+        coordinator.pretend(gate: .ready)
         if tapped {
             _ = try await run("document.getElementById('away').click(); return ''", in: webView)
             try await Task.sleep(for: .milliseconds(300))
         }
-        let starts = LoadStarts(running: "\(script); String(window.kept)", moment, for: coordinator) { act(coordinator, webView) }
+        let starts = LoadStarts(running: "\(script); String(window.kept)", moment, holdingFinish: holdingFinish,
+                                for: coordinator) { act(coordinator, webView) }
         webView.navigationDelegate = starts
         if tapped {
             coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
@@ -2050,6 +2053,15 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(opened, "the empty page came in time")
     }
 
+    /// The empty page commits within `clearingWait` as the copy opens from a link that
+    /// couldn't reach the computer, and WebKit tells of its finish only after the wait gave
+    /// up. The copy doesn't open, and the page loads again.
+    func testAnEmptyPageThatFinishesLateLoadsAgain() async throws {
+        let (_, opened) = try await copyOpens(over: "<p>Notes</p>", tapped: true, running: "''",
+                                              holdingFinish: WebCoordinator.clearingWait + .milliseconds(500))
+        XCTAssertFalse(opened, "the empty page's finish came in time")
+    }
+
     /// The page's process ends as the live page gives way to the empty one, from a link that
     /// couldn't reach the computer: the page from before is gone, and the copy's page comes.
     func testTheCopysPageComesAfterThePagesProcessEndsAsItOpens() async throws {
@@ -2062,7 +2074,7 @@ final class KeepWarmSessionTests: XCTestCase {
 
 /// Passes a page's navigation callbacks on to its coordinator, and runs `script` in the page
 /// as WebKit asks about, or starts, the next load, noting whether the copy's pill was up, and
-/// `act` with it.
+/// `act` with it. With `holdingFinish`, each finish reaches the coordinator that much later.
 @MainActor
 final class LoadStarts: NSObject, WKNavigationDelegate {
     enum Moment { case asked, started }
@@ -2070,13 +2082,16 @@ final class LoadStarts: NSObject, WKNavigationDelegate {
     private weak var coordinator: WebCoordinator?
     private var script: String?
     private let moment: Moment
+    private let holdingFinish: Duration?
     private let act: @MainActor () -> Void
     private(set) var ranIn: String?
     private(set) var ranUnderPill = false
 
-    init(running script: String, _ moment: Moment, for coordinator: WebCoordinator, act: @escaping @MainActor () -> Void = {}) {
+    init(running script: String, _ moment: Moment, holdingFinish: Duration? = nil, for coordinator: WebCoordinator,
+         act: @escaping @MainActor () -> Void = {}) {
         self.script = script
         self.moment = moment
+        self.holdingFinish = holdingFinish
         self.coordinator = coordinator
         self.act = act
     }
@@ -2099,6 +2114,17 @@ final class LoadStarts: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if moment == .started { run(in: webView) }
         coordinator?.webView(webView, didStartProvisionalNavigation: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let holdingFinish else {
+            coordinator?.webView(webView, didFinish: navigation)
+            return
+        }
+        Task { [weak coordinator] in
+            try? await Task.sleep(for: holdingFinish)
+            coordinator?.webView(webView, didFinish: navigation)
+        }
     }
 
     private func run(in webView: WKWebView) {
