@@ -27,8 +27,8 @@ class WebViewPool(
     private val pages = mutableMapOf<UUID, AppPage>()
     private val recent = mutableListOf<UUID>()
 
-    /** Apps whose dropped page showed its copy, so the next one opens the copy at once. */
-    private val showedCopy = mutableSetOf<UUID>()
+    /** Apps whose dropped page showed its copy, with what the copy knew, so the next one opens it at once as it was. */
+    private val showedCopy = mutableMapOf<UUID, AppPage.ShownCopy>()
 
     /** Goes up when a page is replaced, so its app's screen fetches the new one. */
     val revision = MutableStateFlow(0)
@@ -64,7 +64,7 @@ class WebViewPool(
             discard(app.id)
         }
         touch(app.id)
-        val page = AppPage(app, nodes.node(app), this, nodes, scope, context, opensCopy = showedCopy.remove(app.id))
+        val page = AppPage(app, nodes.node(app), this, nodes, scope, context, copyBefore = showedCopy.remove(app.id))
         pages[app.id] = page
         page.start()
         trim(keeping = maxLive)
@@ -126,12 +126,12 @@ class WebViewPool(
 
     /**
      * Drops a page whose route is stale, or whose renderer went, unless the pool already replaced
-     * it. One that [showedCopy] has a replacement that opens the copy at once.
+     * it. One that [showedCopy] has a replacement that opens that copy at once, as it was.
      */
-    fun replace(page: AppPage, showedCopy: Boolean = false) {
+    fun replace(page: AppPage, showedCopy: AppPage.ShownCopy? = null) {
         if (pages[page.app.id] !== page) return
         discard(page.app.id)
-        if (showedCopy) this.showedCopy += page.app.id
+        if (showedCopy != null) this.showedCopy[page.app.id] = showedCopy
         revision.value += 1
     }
 

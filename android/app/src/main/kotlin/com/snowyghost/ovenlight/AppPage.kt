@@ -53,9 +53,12 @@ class AppPage(
     private val nodes: NodeManager,
     private val scope: CoroutineScope,
     context: Context,
-    /** The page this one replaces showed its copy: this one opens the copy at once, when it has one. */
-    private val opensCopy: Boolean = false,
+    /** The copy the page this one replaces showed: this one opens it at once as it was, when it has one. */
+    private val copyBefore: ShownCopy? = null,
 ) {
+    /** What a copy on screen knew, for the page that replaces its own (see [WebViewPool.replace]). */
+    data class ShownCopy(val looksForLive: Boolean, val returnTo: String?)
+
     private val profileName = WebProfiles.profileName(app.dataStoreID)
     private val routeKey = ProxyChallenge.routeKey(profileName)
 
@@ -361,7 +364,14 @@ class AppPage(
             return giveUp()
         }
         // The page before this one showed its copy, and this one goes on from there.
-        if (opensCopy && showCopy()) return retryQuietly()
+        if (copyBefore != null) {
+            returnTo = copyBefore.returnTo
+            if (showCopy(lookingForLive = copyBefore.looksForLive)) {
+                // As in giveUpForCopy: only a copy that looks by itself looks from here.
+                if (copyBefore.looksForLive) retryQuietly()
+                return
+            }
+        }
         val opened = TimeSource.Monotonic.markNow()
         val deadline = NodeDeadline()
         var probingSince: TimeMark? = null
@@ -1004,7 +1014,7 @@ class AppPage(
             OvenlightLog.w("${app.host}: the page's renderer went (crashed: ${detail.didCrash()})")
             // Downloads need no renderer, and replacing the view would end them and their route.
             // A copy's page starts over in its copy.
-            if (isDownloading && !shown) rendererGone = true else pool.replace(this@AppPage, showedCopy = copyMade.value != null)
+            if (isDownloading && !shown) rendererGone = true else pool.replace(this@AppPage, copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) })
             return true
         }
     }
