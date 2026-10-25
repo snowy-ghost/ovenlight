@@ -151,23 +151,12 @@ func newStore(dir string) *Store {
 	return &Store{dir: dir, Now: func() time.Time { return time.Now().Round(0) }, members: map[string]*member{}}
 }
 
-// Worth reports whether a GET the connector passed to the app belongs in the member's
-// copy: one the app answered in full (any 2xx but a partial one, or a redirect), or
-// confirmed with a 304, which the member's cache then holds. Not a stream or an upgrade,
-// not one the app marked no-store, not one too long to keep, and not one whose query may
-// carry a secret, since the paths are kept on disk to replay.
-func Worth(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
-	return !NoStore(resp) && keepable(method, u, req, status, resp)
-}
-
-// LeftOut reports whether a GET would belong in the member's copy but for the no-store
-// the app marked it with.
-func LeftOut(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
-	return NoStore(resp) && keepable(method, u, req, status, resp)
-}
-
-// keepable is Worth, no-store aside.
-func keepable(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
+// Keepable reports whether a GET the connector passed to the app belongs in the member's
+// copy, no-store aside (see NoStore): one the app answered in full (any 2xx but a partial
+// one, or a redirect), or confirmed with a 304, which the member's cache then holds. Not a
+// stream or an upgrade, not one too long to keep, and not one whose query may carry a
+// secret, since the paths are kept on disk to replay.
+func Keepable(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
 	switch {
 	case method != http.MethodGet, req.Get("Range") != "", req.Get("Upgrade") != "":
 		return false

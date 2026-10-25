@@ -68,7 +68,7 @@ func TestWorth(t *testing.T) {
 		if c.resp == nil {
 			c.resp = http.Header{}
 		}
-		if got := Worth(c.method, u, c.req, c.status, c.resp); got != c.worthIt {
+		if got := Keepable(c.method, u, c.req, c.status, c.resp) && !NoStore(c.resp); got != c.worthIt {
 			t.Errorf("%s: %v, want %v", c.name, got, c.worthIt)
 		}
 	}

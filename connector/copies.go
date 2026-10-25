@@ -100,8 +100,8 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 		n.copies.Opened(req.Context(), c.userID())
 	}
 	path := req.URL.RequestURI()
-	if copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) ||
-		path == "/" && copies.LeftOut(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) {
+	if copies.Keepable(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) &&
+		(path == "/" || !copies.NoStore(resp.Header)) {
 		n.copies.Record(req.Context(), c.userID(), path, req.Header.Get("Accept"))
 	}
 	return nil
