@@ -701,6 +701,10 @@ func (d *daemon) heartbeat() {
 	dirty := p.dirty.Load()
 	switch {
 	case !want && watched == "":
+		// Nothing to check in, so no answer will say the line holds any phone back.
+		p.mu.Lock()
+		p.sleepHeld, p.lineFull = 0, ""
+		p.mu.Unlock()
 		return
 	case since < time.Minute:
 		return // the relay takes one check-in a minute
