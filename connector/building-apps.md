@@ -421,7 +421,9 @@ finds its storage as the person left it
   `Ovenlight-Error: read_only` (a form's leave the page as it was), every answer carries
   `Ovenlight-Copy` with when the copy was made, and
   `/__ovenlight/whoami` adds a `copy` field. Ovenlight already says when the copy was
-  made, in its pill at the top, so turn editing off rather than show an error.
+  made, in its pill at the top, so turn editing off rather than show an error. Don't
+  queue a write made in a copy for later. Writes queued while live, or sent as the copy
+  took over, wait for the live app.
 - The connector's requests for a copy carry `Ovenlight-Copy: 1`, so leave them out of
   anything that counts visits.
 
