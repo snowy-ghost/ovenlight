@@ -53,11 +53,13 @@ min_sdk="$(prop ovenlight.minSdk)"
 ndk="$ANDROID_HOME/ndk/$ndk_version"
 [ -d "$ndk" ] || { echo "no NDK $ndk_version in $ANDROID_HOME/ndk" >&2; exit 1; }
 
-# Everything that goes into the library: the core's files, the settings above, the NDK
-# and the notices script.
+# Everything that goes into the library: the core's files, the connector's package seal
+# and go.mod, which the core requires from its folder, the settings above, the NDK and the
+# notices script.
 inputs() {
   echo "$GO_TOOLCHAIN $GO_FLAGS $BUILD_TAGS $LDFLAGS $JAVA_PACKAGE $ndk_version $min_sdk $1"
   (cd "$core" && find . -type f \( -name '*.go' -o -name go.mod -o -name go.sum \) | LC_ALL=C sort | xargs shasum -a 256)
+  (cd "$root/connector" && find seal go.mod -type f | LC_ALL=C sort | xargs shasum -a 256)
   cat "$root/scripts/third-party-notices.sh" "$0" | shasum -a 256
 }
 want="$(inputs "$targets" | shasum -a 256 | cut -d' ' -f1)"

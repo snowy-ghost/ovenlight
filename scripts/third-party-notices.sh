@@ -7,8 +7,9 @@
 #   scripts/third-party-notices.sh <module dir> [go list flags, e.g. -tags ios]
 #
 # Set GOOS, GOARCH, CGO_ENABLED and GOTOOLCHAIN as for the build: they pick the files,
-# and so the packages, that get linked. The main module itself is left out. Fails if a
-# module has no license file.
+# and so the packages, that get linked. The main module and this repository's other
+# modules (the connector, for Android's core) are left out. Fails if a module has no
+# license file.
 set -euo pipefail
 
 dir="${1:?usage: third-party-notices.sh <module dir> [go list flags]}"
@@ -41,7 +42,8 @@ section() {
 
 # Each linked package's module, a tab, and the package's folder. A replaced module is
 # listed as its replacement, which is the code that gets linked.
-pkgs="$(go list -deps "$@" -f '{{if not .Standard}}{{with .Module}}{{if not .Main}}{{with .Replace}}{{.Path}} {{or .Version "local"}} {{.Dir}}{{else}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{"\t"}}{{$.Dir}}{{end}}{{end}}{{end}}' .)"
+pkgs="$(go list -deps "$@" -f '{{if not .Standard}}{{with .Module}}{{if not .Main}}{{.Path}} {{with .Replace}}{{.Path}} {{or .Version "local"}} {{.Dir}}{{else}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{"\t"}}{{$.Dir}}{{end}}{{end}}{{end}}' . |
+  sed -e '\|^github\.com/snowy-ghost/ovenlight/|d' -e 's/^[^ ]* //')"
 mods="$(cut -f1 <<< "$pkgs" | sort -u)"
 
 section "Go standard library $(go env GOVERSION)" "${golicense%/*}" "$golicense"
