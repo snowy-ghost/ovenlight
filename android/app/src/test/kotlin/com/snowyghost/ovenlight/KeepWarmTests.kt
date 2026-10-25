@@ -195,16 +195,39 @@ class KeepWarmTests {
         assertFalse("and deleted", folder.exists())
     }
 
+    /** The sweep at a later launch keeps the stores still in use. */
     @Test
     fun testSweepKeepsTheStoresStillInUse() {
-        val store = temporaryStore()
-        val kept = saveCopy(recipeBox, store)
-        val gone = saveCopy(recipeBox, store)
+        val seal = KeySeal.random()
+        val made = temporaryStore(seal)
+        val kept = saveCopy(recipeBox, made)
+        val gone = saveCopy(recipeBox, made)
+        val store = CopyStore(made.root, seal)
         store.sweep(setOf(kept))
         assertNotNull(store.copy(kept))
         assertNull(store.copy(gone))
         store.remove(kept)
         assertNull(store.copy(kept))
+    }
+
+    /**
+     * A store made since launch outlives the sweep, which can run while a starter copy is filled
+     * and before its app names the store; the sweep at the next launch takes it.
+     */
+    @Test
+    fun testSweepLeavesAStoreMadeSinceLaunch() {
+        val seal = KeySeal.random()
+        val store = temporaryStore(seal)
+        val id = UUID.randomUUID()
+        val bodies = recipeBox.map { it.body }
+        store.writeBody(bodies.first().toByteArray(), sha(bodies.first()), id)
+        store.sweep(emptySet())
+        bodies.drop(1).forEach { store.writeBody(it.toByteArray(), sha(it), id) }
+        store.commit(manifest(recipeBox), Instant.now(), id)
+        store.sweep(emptySet())
+        assertNotNull(store.copy(id))
+        CopyStore(store.root, seal).sweep(emptySet())
+        assertNull(store.copy(id))
     }
 
     /**

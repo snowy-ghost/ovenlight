@@ -228,6 +228,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     /** What [warm] read, by store, and what commits and removals since have said: all [stamp] reads. */
     private val stamps = ConcurrentHashMap<UUID, Known>()
 
+    /** Stores made since launch, which [sweep] leaves: one is filled before its app names it. */
+    private val made = ConcurrentHashMap.newKeySet<UUID>()
+
     /** Counts changes to what [stamp] says, so tiles drawn before [warm] finished draw again. */
     private val mutableStamped = MutableStateFlow(0)
     val stamped: StateFlow<Int> = mutableStamped
@@ -392,6 +395,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     /** Keeps a body, after checking it is what its hash names. */
     fun writeBody(data: ByteArray, hash: String, storeID: UUID) {
         require(CopyManifest.sha256(data) == hash && data.size <= CopyManifest.MAX_BODY) { "not the body its hash names" }
+        making(storeID)
         write(File(directory(storeID), hash), sealed(data, storeID, hash))
     }
 
@@ -402,6 +406,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         val sealedFile = sealed(file, storeID, COPY_FILE)
         locked(storeID) {
             require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
+            making(storeID)
             write(copyFile(storeID), sealedFile)
             // After the copy, so a write cut short leaves it older, never newer, than the copy.
             runCatching { write(File(directory(storeID), MADE_FILE), decoded.made.toString().toByteArray()) }
@@ -416,13 +421,18 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         know(storeID, Known.None)
     }
 
-    /** Deletes the copies of stores no app uses any more. */
+    /** Notes a store as made since launch, before its folder is. */
+    private fun making(storeID: UUID) {
+        if (!directory(storeID).exists()) made.add(storeID)
+    }
+
+    /** Deletes the copies of stores no app uses any more, but for stores made since launch. */
     fun sweep(keeping: Set<UUID>) {
         root.listFiles()?.forEach { folder ->
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull()
             if (id == null) {
                 folder.deleteRecursively()
-            } else if (id !in keeping) {
+            } else if (id !in keeping && id !in made) {
                 locked(id) {
                     folder.deleteRecursively()
                     know(id, Known.None)
