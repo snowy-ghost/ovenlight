@@ -88,6 +88,9 @@ type pilot struct {
 	// refused is a purchase the relay turned down (403 or 402, say): asked again only
 	// hourly, or once it changes or the owner's devices do.
 	refused string
+	// lineFull is the check-in (see lineKey) whose every phone the relay refused, past its
+	// 10-phone line: sent again only hourly, or once the purchase or the phones change.
+	lineFull string
 	// unpaid is the purchase the relay last answered 402 not_subscribed for, and when,
 	// until it takes one: notify asks again after notifyRefusalKept, uploads hourly.
 	unpaid   string
@@ -679,12 +682,13 @@ func (d *daemon) heartbeat() {
 	proof, _ := p.current(0)
 	usable := proof != ""
 	p.mu.Lock()
-	alertsOff, watched, last, refused := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused
+	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
 	p.mu.Unlock()
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
 	since := now.Sub(last)
-	owners := d.ownerDevices()
+	owners := sealable(d.ownerDevices())
 	want := usable && !alertsOff && len(owners) > 0
+	line := lineKey(proof, owners)
 	dirty := p.dirty.Load()
 	switch {
 	case !want && watched == "":
@@ -693,6 +697,8 @@ func (d *daemon) heartbeat() {
 		return // the relay takes one check-in a minute
 	case want && proof == refused && !dirty && since < time.Hour:
 		return // asked again hourly: a place can free up, as when another connector stops
+	case want && line == full && !dirty && since < time.Hour:
+		return // asked again hourly: a place on the 10-phone line frees up 30 days after its phone's last alert
 	case want && watched == proof && since < p.every && !dirty:
 		return
 	}
@@ -702,14 +708,14 @@ func (d *daemon) heartbeat() {
 	// A watch under another purchase (a new subscription, or the stored one forgotten)
 	// stops first: the relay keeps a watch for each purchase.
 	if watched != "" && (!want || !samePurchase(watched, proof)) {
-		if !p.checkIn(ctx, watched, nil, now) || !want {
+		if !p.checkIn(ctx, watched, nil, "", now) || !want {
 			return
 		}
 	}
 	msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), ID: push.NewID(), At: now.Unix()}
 	msg.Apps, msg.More = d.publishedNames(push.MaxDownApps)
 	var down []push.Outgoing
-	for _, reg := range sealable(owners) {
+	for _, reg := range owners {
 		sealed, err := push.Seal(reg.key, msg)
 		if err != nil {
 			log.Printf("Pilot Light: sealing the sleep alert for a device: %v", err)
@@ -720,12 +726,21 @@ func (d *daemon) heartbeat() {
 	if len(down) == 0 {
 		return
 	}
-	p.checkIn(ctx, proof, down, now)
+	p.checkIn(ctx, proof, down, line, now)
+}
+
+// lineKey names a check-in by its purchase and the phones its down messages go to.
+func lineKey(proof string, phones []keyed) string {
+	key := proof
+	for _, reg := range phones {
+		key += " " + reg.To.ID()
+	}
+	return key
 }
 
 // checkIn sends one check-in, or with no down messages asks the relay to stop watching,
-// and records the outcome. It reports whether the relay took it.
-func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, now time.Time) bool {
+// and records the outcome, line naming the check-in. It reports whether the relay took it.
+func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, line string, now time.Time) bool {
 	watching, held, err := p.relay.Heartbeat(ctx, proof, p.connectorID(), p.every, down)
 	p.paid(proof, err)
 	p.mu.Lock()
@@ -738,7 +753,10 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			p.sleepHeld = len(held)
 			log.Printf("Pilot Light: the relay's 10-phone line keeps the sleep alert from %s of the owner's", plural(len(held), "phone"))
 		}
-		p.refused = ""
+		p.refused, p.lineFull = "", ""
+		if len(down) > 0 && len(held) == len(down) {
+			p.lineFull = line
+		}
 		st.Watched = ""
 		if watching {
 			st.Watched = proof

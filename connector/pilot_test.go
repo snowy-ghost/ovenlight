@@ -20,8 +20,8 @@ import (
 
 // fakeRelay stands in for Pilot Light's relay: it records what it's sent, answers each
 // message or wake to a token in results with that result (sent for the rest), names the
-// down messages to tokens in sleepRefused as refused, and refuses everything while
-// refuse is set.
+// down messages to tokens in sleepRefused as refused, watching only while one isn't, and
+// refuses everything while refuse is set.
 type fakeRelay struct {
 	*httptest.Server
 	mu           sync.Mutex
@@ -89,13 +89,14 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		case "/v1/heartbeat":
-			reply := map[string]any{"watching": len(body["down"].([]any)) > 0}
+			down := body["down"].([]any)
 			var refused []int
-			for i, m := range body["down"].([]any) {
+			for i, m := range down {
 				if f.sleepRefused[tokenOf(m)] {
 					refused = append(refused, i)
 				}
 			}
+			reply := map[string]any{"watching": len(down) > len(refused)}
 			if refused != nil {
 				reply["refused"] = refused
 			}
@@ -642,10 +643,58 @@ func TestWhoGetsWhat(t *testing.T) {
 	relay.mu.Lock()
 	relay.sleepRefused = map[string]bool{}
 	relay.mu.Unlock()
-	clock.add(heartbeatEvery)
+	clock.add(time.Hour) // a check-in the line refused whole is sent again hourly
 	d.heartbeat()
 	if v := d.pilotView(); v.SleepPhoneLimit != 0 {
 		t.Fatalf("the line no longer holds the sleep alert, yet: %d", v.SleepPhoneLimit)
+	}
+}
+
+// A check-in whose every phone is past the relay's 10-phone line is sent again only
+// hourly, and at once when the owner's sleep phones change.
+func TestSleepAlertPastTheLine(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	as := func(device string) Identity { who := ownerID; who.DeviceID = device; return who }
+	phone, pixel := newDevice(t, "a1"), newDevice(t, "b2")
+	relay.mu.Lock()
+	relay.sleepRefused[phone.token], relay.sleepRefused[pixel.token] = true, true
+	relay.mu.Unlock()
+	register(n, ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	beats := func() int { return len(relay.calls("/v1/heartbeat")) }
+	d.heartbeat()
+	if beats() != 1 || d.pilot.st.Watched != "" || d.pilot.view().SleepPhoneLimit != 1 {
+		t.Fatalf("%d check-ins, watched %q, %d phones past the line", beats(), d.pilot.st.Watched, d.pilot.view().SleepPhoneLimit)
+	}
+	for range 59 {
+		clock.add(time.Minute)
+		d.heartbeat()
+	}
+	if beats() != 1 {
+		t.Fatalf("%d check-ins within the hour", beats())
+	}
+	clock.add(time.Minute)
+	d.heartbeat()
+	if beats() != 2 {
+		t.Fatal("not sent again an hour on")
+	}
+
+	// A new sleep phone checks in at once, then backs off again.
+	clock.add(time.Minute)
+	register(n, as("nPixel"), pixel.body(true))
+	d.heartbeat()
+	clock.add(time.Minute)
+	d.heartbeat()
+	if beats() != 3 {
+		t.Fatalf("a new phone: %d check-ins, not 3", beats())
+	}
+	// And so does a removed one, with nothing else changed.
+	d.pilot.reg.Delete("coach", "nPixel")
+	d.pilot.dirty.Store(false)
+	d.heartbeat()
+	if beats() != 4 {
+		t.Fatalf("a removed phone: %d check-ins, not 4", beats())
 	}
 }
 
