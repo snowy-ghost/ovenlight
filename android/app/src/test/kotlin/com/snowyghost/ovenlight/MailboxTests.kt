@@ -539,6 +539,19 @@ class MailboxTests {
         assertFalse("due at once", KeepWarmSession.recent(store.stamp(fresh.storeID, now)!!.fetched, now))
     }
 
+    /** A claim says how long it waited for the computer: from a minute up, at most 8 days. */
+    @Test
+    fun testAClaimSaysHowLongItWaited() {
+        val now = Instant.ofEpochSecond(1_800_000_000)
+        assertNull(Claim.waited(now.minusSeconds(59), now))
+        assertEquals(600L, Claim.waited(now.minusSeconds(600), now))
+        assertEquals(8L * 24 * 3600, Claim.waited(now.minusSeconds(30L * 24 * 3600), now))
+        assertNull("a clock set back", Claim.waited(now.plusSeconds(600), now))
+        val invite = InviteLink(control = URI("https://c.example"), key = "tskey-1", owner = "R", app = "a", invite = "i", host = host, name = "E", to = "")
+        val body = okio.Buffer().also { Claim.request(invite, host, waited = 600).body!!.writeTo(it) }.readUtf8()
+        assertEquals(JsonObject(mapOf("key" to JsonPrimitive("tskey-1"), "waited" to JsonPrimitive(600))), Json.parseToJsonElement(body))
+    }
+
     /** Missing and old copies ride with the next registration, and a 200 clears what it took. */
     @Test
     fun testMissesRideWithTheRegistration() {

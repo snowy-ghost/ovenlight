@@ -292,7 +292,8 @@ class GuestManager(
         if (through.isNotEmpty()) log("${invite.host} isn't among the peers, claiming through ${through.joinToString(", ")}")
         // A computer listed offline won't answer the claim soon: its starter copy, if it left one, opens meanwhile.
         if (node.isListedOffline(invite.host)) openStarter(inviteID, membershipID)
-        val outcome = claim(invite, node, through)
+        val accepted = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID }?.accepted
+        val outcome = claim(invite, node, through, accepted?.let { Claim.waited(it, Instant.ofEpochMilli(now())) })
         // Claimed through another app, the device's new tag reaches the node in a moment: the app
         // is added once it has, so it opens.
         if (outcome is Claim.Step.Claimed && through.isNotEmpty()) waitForPeer(node, invite.host, timeoutMillis = 30_000)
@@ -385,7 +386,7 @@ class GuestManager(
      * phone sleeps, and a try always follows a wait, so a suspension by itself doesn't fail the
      * claim.
      */
-    private suspend fun claim(invite: InviteLink, node: MembershipNode, through: List<String>): Claim.Step {
+    private suspend fun claim(invite: InviteLink, node: MembershipNode, through: List<String>, waited: Long?): Claim.Step {
         val deadline = now() + Claim.budget.inWholeMilliseconds
         var attempt = 0
         while (true) {
@@ -393,7 +394,7 @@ class GuestManager(
                 val timeout = Claim.tryTimeout((deadline - now()).milliseconds).inWholeMilliseconds
                 val session = node.makeSession(timeout, timeout) ?: break
                 val response = try {
-                    session(Claim.request(invite, host))
+                    session(Claim.request(invite, host, waited))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

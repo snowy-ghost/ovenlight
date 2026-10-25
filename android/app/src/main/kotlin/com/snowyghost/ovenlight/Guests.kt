@@ -165,13 +165,24 @@ object Claim {
         return (listed.filter { it.online } + listed.filter { !it.online }).map { Discovery.normalizedHost(it.dnsName) }
     }
 
-    fun request(invite: InviteLink, host: String = invite.host): Request {
-        val body = buildJsonObject { put("key", invite.key) }.toString()
+    /** `waited` tells the owner how long the person waited for the computer ([waited]). */
+    fun request(invite: InviteLink, host: String = invite.host, waited: Long? = null): Request {
+        val body = buildJsonObject {
+            put("key", invite.key)
+            waited?.let { put("waited", it) }
+        }.toString()
         return Request.Builder()
             .url("https://$host$path")
             .post(body.toByteArray().toRequestBody("application/json".toMediaType()))
             .build()
     }
+
+    /**
+     * The whole seconds since the invite was accepted, up to 8 days, from a minute up: a claim
+     * that waited that long waited for its computer.
+     */
+    fun waited(since: Instant, now: Instant = Instant.now()): Long? =
+        java.time.Duration.between(since, now).seconds.coerceIn(0, 8 * 24 * 3600).takeIf { it >= 60 }
 
     /**
      * Reads one answer. Only the connector's codes are final: `not_invited`, `used_elsewhere`,

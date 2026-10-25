@@ -50,7 +50,6 @@ testATapOpensOnlyWhatAKeyOpens                 # phase 2, as above
 testAMessageOpensOnlyAsTheAppWhoseKeyOpensIt   # phase 2, as above
 testSeenForgetsAfterADay                       # phase 2, as above
 testANotificationsPageStaysOnItsApp            # phase 2, as above
-testAClaimSaysHowLongItWaited                  # Pilot Light's claim waits, counted for the owner, aren't on Android yet
 testTheTestOpensOnlyWithTheSelfKey             # the purchase and its status: Play Billing, the Android Pilot Light plan's phase 5
 testAConnectorWithoutPilotLightIsTooOld        # phase 5, as above
 testTheCardSaysWhatWasMissed                   # phase 5, as above
