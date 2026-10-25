@@ -139,6 +139,22 @@ func TestRecordKeepsRecentPathsAndSavesThem(t *testing.T) {
 	}
 }
 
+// The store keeps wall clock times alone (see newStore), so a laptop's sleep counts toward
+// its 30 days.
+func TestTheStoreKeepsWallClockTimes(t *testing.T) {
+	s := Open(t.TempDir())
+	t.Cleanup(s.Flush)
+	opens(t, s, "sam", "/a", "text/html")
+	s.mu.Lock()
+	last, seen := s.members["sam"].LastOpened, s.members["sam"].Requests[0].Seen
+	s.mu.Unlock()
+	for name, v := range map[string]time.Time{"LastOpened": last, "Seen": seen} {
+		if v != v.Round(0) {
+			t.Errorf("%s has a monotonic reading: %v", name, v)
+		}
+	}
+}
+
 // app answers as the identity headers say, and counts what it was asked.
 type app struct {
 	*httptest.Server
