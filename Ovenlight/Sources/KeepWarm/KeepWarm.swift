@@ -124,28 +124,29 @@ final class KeepWarmSession {
     }
 
     /// Starts serving the copy, and returns when the copy was made, or nil when there's none
-    /// to show: no copy, or one without the app's start page. The app's address goes to it
-    /// with `route`. `refused` runs for each change the copy turns down. Its one caller
-    /// opens one copy at a time (see `WebCoordinator.showCopy`).
-    func open(refused: @escaping @Sendable () -> Void = {}) async -> Date? {
+    /// to show: no copy, or one without the app's start page. The copy's own words name the
+    /// app `appName`, as it's named now. The app's address goes to it with `route`. `refused`
+    /// runs for each change the copy turns down. Its one caller opens one copy at a time (see
+    /// `WebCoordinator.showCopy`).
+    func open(appName: String, refused: @escaping @Sendable () -> Void = {}) async -> Date? {
         guard server == nil else { return nil }
         // From here no new copy may replace the copy's files under the page, and a fetch
         // under way ends first.
         abandoned = false
         Self.showing[app.dataStoreID, default: 0] += 1
-        let task = Task { await start(refused: refused) }
+        let task = Task { await start(appName: appName, refused: refused) }
         opening = task
         defer { opening = nil }
         return await task.value
     }
 
-    private func start(refused: @escaping @Sendable () -> Void) async -> Date? {
+    private func start(appName: String, refused: @escaping @Sendable () -> Void) async -> Date? {
         let id = app.dataStoreID
         await Self.stopFetching(id)
         // Read off the main thread: a manifest can run to megabytes.
         guard node.front.isRunning, let copy = await Task.detached(operation: { CopyStore.shared.copy(for: id) }).value,
               copy.manifest.entry(for: app.copyStartTarget) != nil,
-              let server = try? await CopyServer.start(host: app.host, appName: app.name, start: app.copyStartTarget, copy: copy,
+              let server = try? await CopyServer.start(host: app.host, appName: appName, start: app.copyStartTarget, copy: copy,
                                                        refused: refused) else {
             Self.stopShowing(id)
             return nil
@@ -161,11 +162,11 @@ final class KeepWarmSession {
         return copy.manifest.made
     }
 
-    /// Sends the app's address to the copy `open` started, closing the app's open
-    /// connections.
+    /// Sends the app's address to the copy `open` started, for this app's view alone, closing
+    /// the view's open connections to it.
     func route() {
         guard let server else { return }
-        node.front.route(app.host, to: server)
+        node.front.route(app.host, for: app.id, to: server)
         routed = true
     }
 
@@ -177,7 +178,7 @@ final class KeepWarmSession {
         guard let server else { return }
         self.server = nil
         Self.stopShowing(app.dataStoreID)
-        if routed { node.front.route(app.host, to: nil) }
+        if routed { node.front.route(app.host, for: app.id, to: nil) }
         routed = false
         server.stop()
     }
@@ -194,9 +195,6 @@ final class KeepWarmSession {
             return await Task.detached { CopyStore.shared.readStamp(for: id) }.value != nil
         }
     }
-
-    /// Whether the copy is open, at the app's address.
-    var isOpen: Bool { server != nil }
 
     /// Whether the copy on screen holds `url`'s page, so it can open there.
     func holds(_ url: URL) -> Bool {

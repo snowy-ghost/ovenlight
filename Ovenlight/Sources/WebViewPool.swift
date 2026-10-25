@@ -329,6 +329,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The history entries from before the page last crossed between its copy and the live
     /// app, which Back and Forward don't reach (see `mayGo(to:)`).
     private var beforeCrossing: [WKBackForwardListItem] = []
+    /// A refused step stopped the crossing's first page and loaded it again, which it does
+    /// once a crossing (see `decidePolicyFor`).
+    private var reloadedAfterStep = false
     /// The empty page that takes the page's place before the app's address goes between its
     /// copy and its computer, and what waits for it to load (see `clearPage`).
     private var clearing: WKNavigation?
@@ -397,7 +400,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         failedLoads = 0
         appDownLoads = 0
         loadError = nil
-        if copyMade != nil { return lookAgain() }
+        if copyMade != nil {
+            // A copy's page that hasn't loaded, as one a refused step stopped, loads again.
+            if !hasLoadedOnce, clearing == nil { Task { _ = await showCopy() } }
+            return lookAgain()
+        }
         // A copy opening shows in a moment, and whoever opened it looks for the computer:
         // a new gate meanwhile wouldn't know the copy is there.
         if copyOpening != nil { return }
@@ -682,7 +689,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // Without its rules no copy shows: the page could reach past it.
         guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value,
               let dropped = await CopyContentRules.dropped.value, !stopped,
-              let made = await keepWarm.open(refused: { [weak self] in Task { @MainActor in await self?.refused() } }) else { return false }
+              let made = await keepWarm.open(appName: app.name, refused: { [weak self] in Task { @MainActor in await self?.refused() } })
+        else { return false }
         // The page on screen gives way to an empty one before the address goes to the copy,
         // so it never runs there (see `clearPage`). Until then it's live, and what it does goes
         // to its computer. One that doesn't give way, as when a navigation of its own takes
@@ -766,13 +774,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// The address goes between the copy and the computer, with only the empty page on screen
     /// (see `clearPage`): every entry in the page's history now is from the other side. Until
-    /// the crossing's first page commits, swipes are off and the page takes no touches (see
-    /// `hasLoadedOnce`). A swipe begun before still steps as the finger lifts, which is
-    /// refused (see `mayGo`), and that page loads again (see `decidePolicyFor`).
+    /// the crossing's first page commits, swipes are off, and until it loads, the page takes
+    /// no touches (see `hasLoadedOnce`). A swipe begun before still steps as the finger lifts,
+    /// as can the page's own `history.back()` as it loads. Either step is refused (see
+    /// `mayGo`), and that page loads again (see `decidePolicyFor`).
     private func noteCrossing() {
         guard let webView else { return }
         let list = webView.backForwardList
         beforeCrossing = list.backList + list.forwardList + [list.currentItem].compactMap { $0 }
+        reloadedAfterStep = false
         webView.allowsBackForwardNavigationGestures = false
     }
 
@@ -1010,11 +1020,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if isMainFrame, action.navigationType == .backForward, !mayGo(to: url) {
             Self.log.notice("\(self.app.host, privacy: .public): refused Back or Forward across its copy")
             // The page stays, but WebKit stopped its loads before it asked, as Stop does: a
-            // request it had out fails, and a crossing's first page, on its way while swipes
-            // are off (see `noteCrossing`), loads again. The empty page on screen can't step,
-            // so this comes once.
+            // request it had out fails, and a crossing's first page that hasn't loaded yet
+            // loads again (see `noteCrossing`). Once a crossing: a page that steps at every
+            // load would loop. When the step stops a clearing, leaving loads the copy's page
+            // again (see `leaveCopy`).
             decisionHandler(.cancel)
-            guard !webView.allowsBackForwardNavigationGestures else { return }
+            guard !hasLoadedOnce, !reloadedAfterStep, clearing == nil else { return }
+            reloadedAfterStep = true
             if copyMade != nil, let keepWarm { load(inCopy: [returnTo], from: keepWarm) } else { load() }
             return
         }

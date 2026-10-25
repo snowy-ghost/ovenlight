@@ -698,15 +698,16 @@ final class MembershipNode: ObservableObject {
     /// Routes this data store through the node, now and after every restart.
     func attach(_ store: WKWebsiteDataStore, for appID: UUID) {
         stores[appID] = store
-        store.proxyConfigurations = [route]
+        store.proxyConfigurations = [route(for: appID)]
     }
 
-    /// The front proxy once it runs, and until then one that refuses every connection: a web
-    /// view never reaches the node but through the front proxy, which passes only TLS.
-    private var route: ProxyConfiguration { front.configuration ?? Self.closedProxy }
+    /// The front proxy once it runs, which knows the store by its app's ID, and until then
+    /// one that refuses every connection: a web view never reaches the node but through the
+    /// front proxy, which passes only TLS.
+    private func route(for appID: UUID) -> ProxyConfiguration { front.configuration(for: appID) ?? Self.closedProxy }
 
     private func routeStores() {
-        for store in stores.values { store.proxyConfigurations = [route] }
+        for (appID, store) in stores { store.proxyConfigurations = [route(for: appID)] }
     }
 
     func detach(_ appID: UUID) {
