@@ -792,6 +792,46 @@ func TestAnOpenNotedAheadStillAges(t *testing.T) {
 	}
 }
 
+// A copy made while the clock ran ahead goes 30 days after the clock was set right, even
+// when every build since gets only errors while the person keeps opening the app.
+func TestACopyMadeAheadStillAges(t *testing.T) {
+	for _, ahead := range []time.Duration{0, 6 * time.Hour} {
+		s, c := storeIn(t)
+		var broken atomic.Bool
+		a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+			if broken.Load() {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			w.Write([]byte("page " + r.URL.Path))
+		})
+		c.add(ahead)
+		opens(t, s, "sam", "/", "text/html")
+		first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.add(time.Hour - ahead) // set right, an hour after the copy was made
+		broken.Store(true)
+		s.Keep(func(string) bool { return true })
+		for range 30 {
+			c.add(24 * time.Hour)
+			s.Opened(t.Context(), "sam")
+			if _, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("err = %v", err)
+			}
+			s.Keep(func(string) bool { return true })
+		}
+		s.mu.Lock()
+		man := s.members["sam"].Manifest
+		s.mu.Unlock()
+		_, bodyErr := os.Stat(filepath.Join(s.dir, "bodies", first.Entries[0].Body))
+		if man != nil || bodyErr == nil {
+			t.Errorf("ahead %v: still kept 30 days and an hour after the copy was made: %+v, body on disk %v", ahead, man, bodyErr == nil)
+		}
+	}
+}
+
 // A copy made late in that month, as the phone looks, goes with the rest a month after
 // the person last opened the app, not a month after it was made.
 func TestALaterCopyGoesAMonthAfterTheLastOpen(t *testing.T) {
