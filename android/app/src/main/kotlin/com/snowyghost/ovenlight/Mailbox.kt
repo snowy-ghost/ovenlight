@@ -1,0 +1,470 @@
+package com.snowyghost.ovenlight
+
+import java.io.File
+import java.io.IOException
+import java.net.Proxy
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * What a mailbox manifest adds to a copy's ([CopyManifest]): its kind (`copy`, `removed` for
+ * access ended, `off` for no copy kept for this person, or `starter`), the app's host, the
+ * sequence number that stops rollback, a starter's expiry, and where each body is sealed. The
+ * formats are the connector's (connector/seal), whose vectors android/core's tests open.
+ */
+class MailboxManifest(val kind: String, val host: String, val seq: Long, val made: Instant, val expires: Instant?, val entries: List<Entry>) {
+    class Entry(val body: String, val chunk: String, val key: String) {
+        companion object {
+            val decoder = ObjectDecoder("MailboxManifest.Entry") { Entry(it.requiredString("body"), it.requiredString("chunk"), it.requiredString("key")) }
+        }
+    }
+
+    /** Where each body the copy names is sealed, by its SHA-256. */
+    val sealedBodies: Map<String, Entry>
+        get() = buildMap { for (entry in this@MailboxManifest.entries) if (Mailbox.isName(entry.chunk)) putIfAbsent(entry.body, entry) }
+
+    companion object {
+        fun decode(data: ByteArray): MailboxManifest? = runCatching {
+            val json = Json.parseToJsonElement(data.decodeToString()).jsonObject
+            if (json.requiredInt("version") != CopyManifest.VERSION.toLong()) return null
+            MailboxManifest(
+                json.requiredString("kind"), json.requiredString("host"), json.requiredInt("seq"), json.requiredDate("made"), json.date("expires"),
+                EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,
+            )
+        }.getOrNull()
+    }
+}
+
+/**
+ * The highest `seq` taken for each manifest, and its relay ETag, kept outside the copy folder:
+ * wiping a copy must not let an older one back in. A plain file in noBackupFilesDir, which
+ * Ovenlight reads whenever it runs, the phone locked or not.
+ */
+class MailboxLedger(private val file: File) {
+    /** [store]: the data store the copy went into, for a `copy`. Null after a revocation. */
+    @Serializable
+    data class Record(val seq: Long, val etag: String? = null, val store: String? = null)
+
+    private var records: Map<String, Record>? = null
+
+    /** Every record, or null while the file can't be read: nothing may be taken then, since any `seq` would pass. */
+    @Synchronized
+    fun read(): Map<String, Record>? {
+        records?.let { return it }
+        return runCatching { if (file.exists()) json.decodeFromString<Map<String, Record>>(file.readText()) else emptyMap() }.getOrNull()
+            ?.also { records = it }
+    }
+
+    @Synchronized
+    fun set(record: Record, slot: String) {
+        val all = (read() ?: return) + (slot to record)
+        records = all
+        runCatching { CopyStore.write(file, json.encodeToString(all).toByteArray()) }
+    }
+
+    private companion object {
+        val json = Json { ignoreUnknownKeys = true }
+    }
+}
+
+/** Fetches a body object, by its name and its body's size. */
+private typealias BodyFetch = suspend (chunk: String, size: Long) -> ByteArray?
+
+/**
+ * Fetches an app's copy from Pilot Light's mailbox: the manifest, checked for rollback, then its
+ * bodies, each checked against its AEAD tag and SHA-256, then [CopyStore.commit]. From Android 15
+ * a copy can't be written while the phone is locked, so the relay's objects wait in [staging] as
+ * they came, still sealed, and are opened and committed once it's unlocked. They hold nothing the
+ * relay doesn't.
+ */
+class Mailbox(
+    /** The relay, ending in a slash. */
+    private val relay: String,
+    private val send: Send,
+    private val store: CopyStore,
+    private val ledger: MailboxLedger,
+    private val staging: File,
+    private val sealing: Sealing,
+) {
+    /** One app's copy, as this phone keeps it. [start] is the start page's request target: a copy without it is never shown. */
+    class Target(val host: String, val storeID: UUID, val start: String, val key: ByteArray, val slot: String)
+
+    enum class Outcome {
+        /** The relay has no manifest for this phone: nothing changes, since a 404 never wipes. */
+        None,
+        Unchanged,
+        Updated,
+
+        /** Locked: it waits in staging. */
+        Staged,
+
+        /** Access ended: the copy is gone, and the app goes as a 403 `not_invited` takes it. */
+        Removed,
+
+        /** No copy is kept for this person any more: the copy is gone. */
+        Off,
+
+        /** Older than one this phone took. */
+        Refused,
+        Failed,
+    }
+
+    suspend fun refresh(target: Target, unlocked: Boolean, now: Instant = Instant.now()): Outcome {
+        val records = ledger.read() ?: return Outcome.Failed
+        val record = records[target.slot]
+        // The ETag says only that the copy here, or the one staged while locked, is that
+        // manifest's, so it's asked with only while that copy is still here.
+        val etag = (if (unlocked) null else stagedETag(target.storeID))
+            ?: record?.etag?.takeIf { record.store == null || (record.store == target.storeID.toString() && store.exists(target.storeID)) }
+        val answer = get("v1/box/m/${target.slot}", MAX_OBJECT, etag) ?: return Outcome.Failed
+        if (!currentCoroutineContext().isActive) return Outcome.Failed
+        return when (answer.status) {
+            304 -> Outcome.Unchanged
+            404 -> Outcome.None
+            200 -> apply(answer.body, answer.header("ETag"), target, record, unlocked, now, stagedFirst(target.storeID))
+            else -> Outcome.Failed
+        }
+    }
+
+    /** Opens and commits a copy staged while the phone was locked, now that it isn't. What was staged stays only if this was cut short. */
+    suspend fun finishStaged(target: Target, now: Instant = Instant.now()): Outcome? {
+        val folder = stagingFolder(target.storeID)
+        val sealed = runCatching { File(folder, MANIFEST).readBytes() }.getOrNull() ?: return null
+        try {
+            val records = ledger.read() ?: return Outcome.Failed
+            return apply(sealed, stagedETag(target.storeID), target, records[target.slot], unlocked = true, now, stagedFirst(target.storeID))
+        } finally {
+            if (currentCoroutineContext().isActive) folder.deleteRecursively()
+        }
+    }
+
+    /**
+     * A `removed` or `off` record a wake carried, the same bytes as its manifest object: checked
+     * and taken as a fetched one, with no network. Wiping a copy only deletes files, which needs
+     * no Keystore key, and the ledger and each copy's `made` are plain files.
+     */
+    suspend fun revoke(record: ByteArray, target: Target, now: Instant = Instant.now()): Outcome {
+        val records = ledger.read() ?: return Outcome.Failed
+        return apply(record, null, target, records[target.slot], unlocked = false, now, fetch = null)
+    }
+
+    fun hasStaged(storeID: UUID): Boolean = File(stagingFolder(storeID), MANIFEST).exists()
+
+    /** The store is going, or its copy was revoked: what was staged for it goes too. */
+    fun removeStaged(storeID: UUID) {
+        stagingFolder(storeID).deleteRecursively()
+    }
+
+    private fun stagingFolder(storeID: UUID) = File(staging, storeID.toString().uppercase())
+
+    private fun stagedETag(storeID: UUID): String? =
+        if (hasStaged(storeID)) runCatching { File(stagingFolder(storeID), ETAG).readText() }.getOrNull()?.ifEmpty { null } else null
+
+    /** A body object as staged, or else from the relay. */
+    private fun stagedFirst(storeID: UUID): BodyFetch {
+        val folder = stagingFolder(storeID)
+        return { chunk, size -> runCatching { File(folder, chunk).readBytes() }.getOrNull() ?: fetchBody(chunk, size) }
+    }
+
+    /** Opens a manifest, checks it against what this phone took before, and applies it. A wake's record has no [fetch], and is never a copy. */
+    private suspend fun apply(
+        sealed: ByteArray, etag: String?, target: Target, record: MailboxLedger.Record?, unlocked: Boolean, now: Instant, fetch: BodyFetch?,
+    ): Outcome {
+        val plain = runCatching { sealing.openManifest(target.key, sealed) }.getOrNull() ?: return Outcome.Failed
+        val manifest = MailboxManifest.decode(plain)
+        if (manifest == null || Discovery.normalizedHost(manifest.host) != Discovery.normalizedHost(target.host)) return Outcome.Failed
+        val last = record?.seq ?: 0
+        if (manifest.seq < last) return Outcome.Refused
+        val slot = target.slot
+        val storeID = target.storeID.toString()
+        when (manifest.kind) {
+            "removed", "off" -> {
+                if (manifest.seq == last && record?.store == null) return Outcome.Unchanged
+                // As between copies, the later `made` stands: a direct copy never moves the
+                // `seq` floor, so a genuine old revocation could otherwise end a later invite.
+                if (store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
+                store.remove(target.storeID)
+                removeStaged(target.storeID)
+                ledger.set(MailboxLedger.Record(manifest.seq, etag), slot)
+                return if (manifest.kind == "removed") Outcome.Removed else Outcome.Off
+            }
+            "copy" -> {
+                fetch ?: return Outcome.Refused
+                if (manifest.seq == last && record?.store == storeID && store.exists(target.storeID)) {
+                    ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
+                    return Outcome.Unchanged
+                }
+                val copy = CopyManifest.decode(plain)
+                if (copy?.entry(target.start) == null) {
+                    // Never shown, and not asked for again until it changes.
+                    ledger.set(MailboxLedger.Record(manifest.seq, etag), slot)
+                    return Outcome.Failed
+                }
+                // A copy this old would be deleted here, so the relay can't serve it again in
+                // place of a newer one: a live app's connector sends a newly made one every 12 hours.
+                if (java.time.Duration.between(copy.made, now).toMillis() >= CopyStore.maxAge.inWholeMilliseconds) return Outcome.Refused
+                if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
+                // The later of this copy and the one here, direct or not, stays.
+                val here = store.copy(target.storeID, now)
+                if (here != null && here.manifest.made.isAfter(copy.made)) {
+                    ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
+                    return Outcome.Unchanged
+                }
+                if (!bring(copy, manifest.sealedBodies, target.storeID, fetch) || !currentCoroutineContext().isActive ||
+                    runCatching { store.commit(plain, now, target.storeID) }.isFailure
+                ) {
+                    return Outcome.Failed
+                }
+                ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
+                removeStaged(target.storeID)
+                return Outcome.Updated
+            }
+            else -> return Outcome.Failed
+        }
+    }
+
+    /** Writes each body the copy lacks into the store, opened and checked. */
+    private suspend fun bring(copy: CopyManifest, sealed: Map<String, MailboxManifest.Entry>, storeID: UUID, fetch: BodyFetch): Boolean {
+        val sizes = copy.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
+        if (!sizes.keys.all { it in sealed || store.hasBody(it, storeID) }) return false
+        val missing = sizes.filterKeys { !store.hasBody(it, storeID) }.entries.iterator()
+        val next = Mutex()
+        val complete = AtomicBoolean(true)
+        coroutineScope {
+            repeat(PARALLEL) {
+                launch {
+                    while (complete.get()) {
+                        val (hash, size) = next.withLock { if (missing.hasNext()) missing.next() else null } ?: break
+                        if (!bringBody(hash, size, sealed.getValue(hash), storeID, fetch)) complete.set(false)
+                    }
+                }
+            }
+        }
+        return complete.get()
+    }
+
+    private suspend fun bringBody(hash: String, size: Long, entry: MailboxManifest.Entry, storeID: UUID, fetch: BodyFetch): Boolean {
+        val key = runCatching { Base64.getDecoder().decode(entry.key) }.getOrNull()?.takeIf { it.size == 32 } ?: return false
+        val sealed = fetch(entry.chunk, size) ?: return false
+        val body = runCatching { sealing.openBody(key, sealed) }.getOrNull() ?: return false
+        return runCatching { store.writeBody(body, hash, storeID) }.isSuccess
+    }
+
+    /**
+     * Keeps a manifest and the bodies the store lacks, still sealed, until the phone is unlocked,
+     * when [finishStaged] checks it again and commits it. Bodies an earlier try staged stay, so a
+     * wake cut short doesn't fetch them again.
+     */
+    private suspend fun stage(sealed: ByteArray, etag: String?, copy: CopyManifest, sealedBodies: Map<String, MailboxManifest.Entry>, storeID: UUID): Boolean {
+        val folder = stagingFolder(storeID)
+        val missing = copy.entries.filter { !store.hasBody(it.body, storeID) }
+        if (!missing.all { it.body in sealedBodies }) return false
+        val wanted = missing.mapNotNull { sealedBodies[it.body]?.chunk }.toSet()
+        return try {
+            // First, since it marks the staging complete.
+            File(folder, MANIFEST).delete()
+            folder.mkdirs()
+            folder.listFiles()?.filter { it.name !in wanted }?.forEach { it.delete() }
+            for (entry in missing) {
+                val chunk = sealedBodies.getValue(entry.body).chunk
+                val file = File(folder, chunk)
+                if (file.exists()) continue
+                val body = fetchBody(chunk, entry.size)
+                if (body == null || !currentCoroutineContext().isActive) return false
+                CopyStore.write(file, body)
+            }
+            CopyStore.write(File(folder, ETAG), (etag ?: "").toByteArray())
+            CopyStore.write(File(folder, MANIFEST), sealed)
+            true
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    /** A body object, read up to its body's size plus its nonce and tag. */
+    private suspend fun fetchBody(chunk: String, size: Long): ByteArray? {
+        if (!isName(chunk)) return null
+        return get("v1/box/c/$chunk", size + OVERHEAD)?.takeIf { it.status == 200 }?.body
+    }
+
+    private suspend fun get(path: String, cap: Long, etag: String? = null): FetchResponse? = try {
+        send(
+            Request.Builder().url(relay + path).tag(CopyFetcher.Cap::class.java, CopyFetcher.Cap(cap))
+                .apply { if (etag != null) header("If-None-Match", etag) }.build(),
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    companion object {
+        /** A manifest or starter, as the relay takes them. */
+        const val MAX_OBJECT = 1L shl 20
+        const val PARALLEL = 4
+
+        /** A body object's nonce and tag, around its ciphertext. */
+        const val OVERHEAD = 12 + 16
+
+        private const val MANIFEST = "manifest"
+        private const val ETAG = "etag"
+
+        /** An object's name: 16 bytes in unpadded base64url. */
+        fun isName(text: String): Boolean = text.length == 22 && text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }
+    }
+}
+
+/** Pilot Light's relay, which this phone reaches only over HTTPS, past every proxy. */
+object PilotLightRelay {
+    const val PRODUCTION = "https://relay.ovenlight.app/"
+
+    /** Debug builds' relay, from the relayURL launch extra (see DebugLaunch), for `wrangler dev`. */
+    const val OVERRIDE_KEY = "relayURL"
+
+    fun url(preferences: KeyValueStore, debugBuild: Boolean): String =
+        (if (debugBuild) preferences.getString(OVERRIDE_KEY) else null)?.let { if (it.endsWith("/")) it else "$it/" }?.takeIf { it.toHttpUrlOrNull() != null }
+            ?: PRODUCTION
+
+    /**
+     * A session straight to the relay, never through the core's proxy or one the phone has set,
+     * with no cache, which follows a redirect only to the relay itself over HTTPS. A request ends
+     * after 15 seconds with nothing arriving, never for its size, so a full copy lands on a slow
+     * link.
+     */
+    fun session(relay: String): Send {
+        val home = relay.toHttpUrl()
+        val client = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).cache(null).followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).writeTimeout(15, TimeUnit.SECONDS)
+            .addNetworkInterceptor { chain ->
+                val url = chain.request().url
+                if (url != chain.call().request().url && !follows(url, home)) throw IOException("a redirect off the relay")
+                chain.proceed(chain.request())
+            }
+            .build()
+        return { request -> client.fetch(request) }
+    }
+
+    fun follows(url: HttpUrl, relay: HttpUrl): Boolean = url.isHttps && url.host == relay.host && url.port == relay.port
+}
+
+/**
+ * When this phone asks the mailbox: after each look, for apps whose computer didn't answer and
+ * whose copy is ten minutes old, and as an app gives up on its computer. A wake, once Android
+ * has one (the plan's phase 2), calls [revoke] with the record it carries and [backgroundWork].
+ * Copies staged while locked are committed once the phone is unlocked. Main thread only, as
+ * KeepWarmSession is; [scope] runs on it.
+ */
+class MailboxRefresh(
+    val mailbox: Mailbox,
+    private val keys: PushKeys,
+    private val sealing: Sealing,
+    private val store: CopyStore,
+    private val apps: () -> List<WebApp>,
+    /** Takes apps away as a 403 `not_invited` does (GuestManager.accessEnded). */
+    private val accessEnded: (List<WebApp>) -> Unit,
+    private val scope: CoroutineScope,
+    /** The phone has a network (see TailnetCore.online). */
+    private val online: () -> Boolean = { true },
+    private val log: (String) -> Unit = {},
+) {
+    /** When each store last asked the mailbox, this launch: a 304 or a 404 leaves its copy's time as it was. */
+    private val asked = mutableMapOf<UUID, Instant>()
+
+    /** Only apps that keep Keep Warm copies, once this phone made the push key their connector seals copies to. */
+    fun target(app: WebApp): Mailbox.Target? {
+        if (!KeepWarm.isAvailable(app)) return null
+        val key = keys.key(app.host, owner = !app.isShared, create = false) ?: return null
+        return Mailbox.Target(app.host, app.dataStoreID, app.copyStartTarget, key, sealing.slotName(sealing.publicKey(key)))
+    }
+
+    /** After a node's look: [apps] are the node's, [answered] the hosts that answered. */
+    fun afterLook(apps: List<WebApp>, answered: Set<String>, now: Instant = Instant.now()) {
+        if (!online()) return
+        for (app in apps) if (Discovery.normalizedHost(app.host) !in answered) fetchIfDue(app, now)
+    }
+
+    /** Asks for the app's copy unless the one here, or the last ask, came in the last ten minutes. */
+    fun fetchIfDue(app: WebApp, now: Instant = Instant.now()) {
+        val id = app.dataStoreID
+        if (asked[id]?.let { KeepWarmSession.recent(it, now) } == true) return
+        if (store.stamp(id, now)?.let { KeepWarmSession.recent(it.fetched, now) } == true) return
+        asked[id] = now
+        // Null when another fetch held the store: nothing was asked.
+        scope.launch { if (fetch(app) == null && asked[id] == now) asked.remove(id) }
+    }
+
+    suspend fun fetch(app: WebApp): Mailbox.Outcome? {
+        val target = withContext(Dispatchers.IO) { target(app) } ?: return null
+        val unlocked = !store.isLocked
+        val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.refresh(target, unlocked) } ?: return null
+        handle(outcome, app)
+        return outcome
+    }
+
+    /** Commits the copies staged while the phone was locked. */
+    suspend fun finishStaged() {
+        if (store.isLocked) return
+        for (app in apps()) {
+            if (!currentCoroutineContext().isActive) return
+            if (!mailbox.hasStaged(app.dataStoreID)) continue
+            val target = withContext(Dispatchers.IO) { target(app) } ?: continue
+            KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.finishStaged(target) }?.let { handle(it, app) }
+        }
+    }
+
+    /**
+     * A wake's record, opened with the key of each app that keeps copies: nothing in the wake says
+     * which app it's for. Null when no key opens it, or while its store is busy
+     * (KeepWarmSession.fetch): the record is already its manifest object, for the next fetch.
+     */
+    suspend fun revoke(record: ByteArray): Mailbox.Outcome? {
+        val apps = apps()
+        val (app, target) = withContext(Dispatchers.IO) {
+            apps.firstNotNullOfOrNull { app -> target(app)?.takeIf { runCatching { sealing.openManifest(it.key, record) }.isSuccess }?.let { app to it } }
+        } ?: return null
+        val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) } ?: return null
+        handle(outcome, app)
+        return outcome
+    }
+
+    /** A wake's work: the staged copies, then every app's manifest, mostly 304s, ended after [within]. */
+    suspend fun backgroundWork(within: Duration): Map<String, Mailbox.Outcome> {
+        val outcomes = mutableMapOf<String, Mailbox.Outcome>()
+        withTimeoutOrNull(within) {
+            finishStaged()
+            coroutineScope { for (app in apps()) launch { fetch(app)?.let { outcomes[app.host] = it } } }
+        }
+        return outcomes
+    }
+
+    private fun handle(outcome: Mailbox.Outcome, app: WebApp) {
+        if (outcome in setOf(Mailbox.Outcome.Updated, Mailbox.Outcome.Staged, Mailbox.Outcome.Removed, Mailbox.Outcome.Off, Mailbox.Outcome.Refused)) {
+            log("mailbox: ${app.host}: ${outcome.name.lowercase()}")
+        }
+        // As a 403 `not_invited` ends access. An app of the owner's own only loses its copy.
+        if (outcome == Mailbox.Outcome.Removed && app.isShared) accessEnded(listOf(app))
+    }
+}

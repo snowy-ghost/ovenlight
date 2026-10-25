@@ -200,7 +200,7 @@ object TailnetCore : Platform, TailnetClients {
 
     /**
      * A client through the proxy with [routeKey], which answers its challenge up front. Every
-     * OkHttp client in Ovenlight is made here, so only [ProxyAuth] ever sends the secret.
+     * OkHttp client through the proxy is made here, so only [ProxyAuth] ever sends the secret.
      */
     fun client(routeKey: String): OkHttpClient.Builder = http.newBuilder()
         .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyAddress.substringAfterLast(':').toInt())))
@@ -216,22 +216,7 @@ object TailnetCore : Platform, TailnetClients {
      * Above the connector's 5 MiB for a feedback screenshot, the largest answer Ovenlight reads
      * but a Keep Warm copy's, whose requests name their own ([CopyFetcher.Cap]).
      */
-    private const val MAX_BODY = 6L shl 20
-
-    private suspend fun OkHttpClient.fetch(request: Request): FetchResponse? = suspendCancellableCoroutine { done ->
-        val call = newCall(request)
-        done.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                if (done.isActive) done.resume(null)
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                val answer = answer(response, request.tag(CopyFetcher.Cap::class.java)?.bytes ?: MAX_BODY)
-                if (done.isActive) done.resume(answer)
-            }
-        })
-    }
+    internal const val MAX_BODY = 6L shl 20
 
     /**
      * The response with its whole body, or null, as for no answer at all, when the body broke
@@ -250,4 +235,20 @@ object TailnetCore : Platform, TailnetClients {
     override fun log(line: String) {
         Log.d("OvenlightCore", line)
     }
+}
+
+/** Sends [request], reading at most its [CopyFetcher.Cap], else [TailnetCore.MAX_BODY], as [TailnetCore.answer] does. */
+internal suspend fun OkHttpClient.fetch(request: Request): FetchResponse? = suspendCancellableCoroutine { done ->
+    val call = newCall(request)
+    done.invokeOnCancellation { call.cancel() }
+    call.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            if (done.isActive) done.resume(null)
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            val answer = TailnetCore.answer(response, request.tag(CopyFetcher.Cap::class.java)?.bytes ?: TailnetCore.MAX_BODY)
+            if (done.isActive) done.resume(answer)
+        }
+    })
 }

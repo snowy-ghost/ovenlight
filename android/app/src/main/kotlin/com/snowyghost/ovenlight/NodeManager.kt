@@ -281,6 +281,9 @@ class MembershipNode(
     /** Runs each time the node's look at its computers has answers, once the look has made the node ready. */
     var onAnswers: () -> Unit = {}
 
+    /** Runs after each look at its computers, with the hosts that answered. */
+    var onLooked: (Set<String>) -> Unit = {}
+
     /** For a guest: hosts whose connector said "not invited" in a probe. */
     var onNotInvited: (Set<String>) -> Unit = {}
 
@@ -555,6 +558,7 @@ class MembershipNode(
         // Seen only by a look whose path worked: one that failed outright says nothing of them.
         if (isOwner && outcome.reachable) seenHosts = seenHosts + hosts
         lastProbeMissed = watched.any { outcome.answered[it] != true }
+        onLooked(outcome.answered.filterValues { it }.keys)
         return outcome
     }
 
@@ -717,7 +721,19 @@ class NodeManager(
     private fun node(id: String, settings: () -> MembershipNode.Settings?) = MembershipNode(
         id, settings, clients, ::stateDirectory, preferences, scope, io, now, log, rememberOwnerSuffix = ::rememberOwnerSuffix,
         pollingPaused = { pollingPaused }, loggingOut = { onLoggingOut(it) }, canHear = { canHear() },
-    ).also { it.onAnswers = ::refreshCopies }
+    ).also { node ->
+        node.onAnswers = {
+            refreshCopies()
+            onAnswered()
+        }
+        node.onLooked = { answered -> onLooked(node, answered) }
+    }
+
+    /** Runs after [refreshCopies] each time a node's look has answers: Pilot Light's registrations (the app model sets this). */
+    var onAnswered: () -> Unit = {}
+
+    /** Runs after each node's look, with the hosts that answered: the mailbox asks for the others' copies (the app model sets this). */
+    var onLooked: (MembershipNode, Set<String>) -> Unit = { _, _ -> }
 
     /** Set while Ovenlight is away, so no node polls (see AppLifecycle). */
     var pollingPaused = false

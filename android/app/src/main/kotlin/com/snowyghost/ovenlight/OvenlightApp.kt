@@ -1,7 +1,10 @@
 package com.snowyghost.ovenlight
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.icu.text.Normalizer2
 import android.os.SystemClock
@@ -36,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
 import java.io.File
 import java.net.URI
 import java.util.UUID
@@ -120,12 +124,30 @@ class AppModel(context: Context) {
         log = { OvenlightLog.i(it) }, debugBuild = BuildConfig.DEBUG,
     )
     val pool = WebViewPool(context, nodes, scope, lock.isLocked)
-    val registry = AppRegistry(
-        ovenlight, session = nodes::fetch, webData = WebProfiles(context, discard = pool::discard),
+
+    // Pilot Light: each app's push key, registered with its connector, which seals copies for it
+    // in the mailbox. Everything kept for it is in noBackupFilesDir, never backed up.
+    private val pilotLight = File(context.noBackupFilesDir, "Ovenlight")
+    private val pushKeys = PushKeys(File(pilotLight, "push-keys.json"), KeystorePushSeal(), Sealing.GoCore)
+    private val push = PushRegistration(pushKeys, preferences, nodes, scope, log = { OvenlightLog.i(it) })
+    private val relay = PilotLightRelay.url(preferences, BuildConfig.DEBUG)
+    private val box = Mailbox(
+        relay, PilotLightRelay.session(relay), CopyStore.shared, MailboxLedger(File(pilotLight, "mailbox.json")), File(pilotLight, "mailbox"), Sealing.GoCore,
+    )
+
+    val registry: AppRegistry = AppRegistry(
+        ovenlight, session = nodes::fetch,
+        webData = WebProfiles(context, discard = pool::discard, mailbox = box, forgetPush = { push.forget(it, registry.apps) }),
         iconPNG = { withContext(Dispatchers.Default) { IconDecoder.png(it) } }, scope = scope,
     )
     val guests = GuestManager(nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value })
         .also { pool.guests = it }
+
+    /** The mailbox's fetches, which phase 2's wakes call too (see [MailboxRefresh]). */
+    val mailbox = MailboxRefresh(
+        box, pushKeys, Sealing.GoCore, CopyStore.shared, apps = { registry.apps }, accessEnded = guests::accessEnded, scope,
+        online = { TailnetCore.online.value }, log = { OvenlightLog.i(it) },
+    ).also { pool.mailbox = it }
     val sharing = OwnerSharing(nodes, scope, SystemClock::elapsedRealtime, log = { OvenlightLog.i(it) })
 
     /** The invite composer, over whatever opened it (see [InviteComposer]). */
@@ -177,12 +199,26 @@ class AppModel(context: Context) {
         nodes.owner.launcherApps = { registry.apps }
         nodes.appsForCopies = { registry.apps }
         nodes.openApp = { router.openOrOpening }
+        nodes.onAnswered = { push.registerAll(registry.apps) }
+        nodes.onLooked = { node, answered -> mailbox.afterLook(registry.apps.filter { nodes.node(it) === node }, answered) }
         scope.launch {
             registry.appsFlow.drop(1).collect { apps ->
                 router.appsChanged(apps)
                 launch { guests.collectOrphans() }
+                // An app discovered or shared after its computer answered registers now, not at the next look.
+                push.registerAll(apps)
             }
         }
+        // Copies the mailbox staged while the phone was locked open once it's unlocked.
+        ContextCompat.registerReceiver(
+            context,
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    scope.launch { mailbox.finishStaged() }
+                }
+            },
+            IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         scope.launch { nodes.owner.discovered.collect { registry.mergeDiscovered(it) } }
         // A pinned shortcut follows its app's name and icon: Rename, Refresh icon, a new manifest.
         scope.launch {
@@ -235,6 +271,7 @@ class AppModel(context: Context) {
             // Leftovers from apps removed while their web view was still closing.
             delay(5.seconds)
             registry.sweepUnusedDataStores()
+            if (registry.readInFull && nodes.memberships.readInFull) push.sweep(registry.apps, nodes.memberships.memberships)
         }
     }
 
@@ -252,6 +289,8 @@ class AppModel(context: Context) {
     private suspend fun didBecomeActive(context: Context) {
         // At launch, then each time: the launcher's copy stamps, and copies too old go.
         scope.launch(Dispatchers.IO) { CopyStore.shared.warm() }
+        // Apart, so the networks don't wait on it.
+        scope.launch { mailbox.finishStaged() }
         // Again after a browser update ended the connection, which no state change follows.
         connectBrowser(context, nodes.owner.state.value)
         // A launch before the first unlock after a reboot couldn't read the saved lists.

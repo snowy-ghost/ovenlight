@@ -36,6 +36,9 @@ class WebViewPool(
     /** Set once at launch (the guests need the pool's discards through the registry). */
     lateinit var guests: GuestManager
 
+    /** Set once at launch: an app that gives up on its computer asks the mailbox for a copy. */
+    var mailbox: MailboxRefresh? = null
+
     /** The app on screen, unlocked; its page may download, capture and answer dialogs. */
     var onScreen: UUID? = null
         set(value) {

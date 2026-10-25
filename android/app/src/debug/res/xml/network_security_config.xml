@@ -3,6 +3,12 @@
      apply only to a debuggable build. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
+    <!-- Pilot Light's relay as `wrangler dev` serves it (DebugLaunch's relayURL), through adb
+         reverse or the emulator's address for the computer. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
     <debug-overrides>
         <trust-anchors>
             <certificates src="@raw/debug_ca" />

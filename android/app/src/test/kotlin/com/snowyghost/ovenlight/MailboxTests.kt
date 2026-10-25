@@ -1,0 +1,325 @@
+package com.snowyghost.ovenlight
+
+import java.io.File
+import java.net.URI
+import java.nio.file.Files
+import java.security.GeneralSecurityException
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * The connector's mailbox vectors (connector/testdata/mailbox/vectors.json): its manifests'
+ * JSON, sealed again here by [FakeSealing], and its sealed body with the key that opens it.
+ */
+internal object MailboxVectors {
+    private val json = Json.parseToJsonElement(File(System.getProperty("ovenlight.mailboxVectors")!!).readText()).jsonObject
+
+    fun plain(kind: String): ByteArray =
+        json.getValue("manifests").jsonArray.map { it.jsonObject }.first { it.string("kind") == kind }.getValue("plain").jsonPrimitive.content.toByteArray()
+
+    private val body = json.getValue("body").jsonObject
+    val bodyPlain = body.getValue("plain").jsonPrimitive.content
+    val bodySHA256 = body.getValue("sha256").jsonPrimitive.content
+    val bodySealed: ByteArray = Base64.getDecoder().decode(body.getValue("sealed").jsonPrimitive.content)
+
+    /** Where the vectors' copy names its one body. */
+    const val CHUNK = "AAECAwQFBgcICQoLDA0ODw"
+}
+
+private const val host = "chores.tailabc123.ts.net"
+private const val relay = "https://relay.test/"
+
+/** The relay, as each path answers. Reads past a request's cap are no answer, as TailnetCore's. */
+private class StubRelay {
+    val answers = mutableMapOf<String, FetchResponse>()
+    val seen = mutableListOf<Request>()
+
+    val send: Send = { request ->
+        seen += request
+        answers[request.url.encodedPath]?.takeIf { it.body.size <= (request.tag(CopyFetcher.Cap::class.java)?.bytes ?: Long.MAX_VALUE) }
+    }
+}
+
+/**
+ * Pilot Light's mailbox, as `MailboxTests.swift` has it: the manifest and body checks, rollback,
+ * revocations fetched and carried by a wake, staging while locked, and the relay's redirects.
+ */
+class MailboxTests {
+    private lateinit var root: File
+    private val sealing = FakeSealing()
+    private lateinit var seal: Switch
+    private lateinit var store: CopyStore
+    private lateinit var mailbox: Mailbox
+    private lateinit var target: Mailbox.Target
+    private val relayStub = StubRelay()
+    private val storeID = UUID.randomUUID()
+    private val key = sealing.newPushKey()
+
+    /** A day after the vectors' copy was made. */
+    private val now = AdminAPI.parseDate("2026-10-24T08:00:00Z")!!
+
+    /** The phone's seal, which can refuse as a locked phone's or a missing key does. */
+    private class Switch(key: SecretKey) : KeySeal(key) {
+        var refusing = false
+
+        override fun seal(plain: ByteArray, name: String): ByteArray = if (refusing) throw GeneralSecurityException() else super.seal(plain, name)
+
+        override fun open(sealed: ByteArray, name: String): ByteArray = if (refusing) throw GeneralSecurityException() else super.open(sealed, name)
+    }
+
+    @Before
+    fun setUp() {
+        root = Files.createTempDirectory("mailbox").toFile()
+        seal = Switch(SecretKeySpec(ByteArray(32).also(SecureRandom()::nextBytes), "AES"))
+        store = CopyStore(File(root, "copies"), seal)
+        mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
+        target = Mailbox.Target(host, storeID, "/", key, sealing.slotName(sealing.publicKey(key)))
+        relayStub.answers.clear()
+        relayStub.answers["/v1/box/c/${MailboxVectors.CHUNK}"] = FetchResponse(200, MailboxVectors.bodySealed)
+        serve("copy")
+    }
+
+    @After
+    fun tearDown() {
+        root.deleteRecursively()
+    }
+
+    private fun serve(kind: String, etag: String = "\"1\"") {
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(MailboxVectors.plain(kind), key), mapOf("ETag" to etag))
+    }
+
+    private fun bodyText(): String? = store.copy(storeID, now)?.let { copy -> copy.body(copy.manifest.entries[0])?.decodeToString() }
+
+    @Test
+    fun testBringsTheCopyAndChecksEachBody() = runTest {
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+        assertEquals("Sam", store.copy(storeID, now)?.whoami?.get("user")?.jsonPrimitive?.content)
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(304)
+        assertEquals(Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("asked with its ETag", "\"1\"", relayStub.seen.last().header("If-None-Match"))
+    }
+
+    /** A body is read only up to its manifest's size plus its nonce and tag. */
+    @Test
+    fun testReadsAreCapped() = runTest {
+        relayStub.answers["/v1/box/c/${MailboxVectors.CHUNK}"] = FetchResponse(200, MailboxVectors.bodySealed + 0.toByte())
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+    }
+
+    /** A tampered body fails its tag, and the copy isn't taken. */
+    @Test
+    fun testATamperedBodyIsRefused() = runTest {
+        val tampered = MailboxVectors.bodySealed.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+        relayStub.answers["/v1/box/c/${MailboxVectors.CHUNK}"] = FetchResponse(200, tampered)
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+    }
+
+    /** A 404 says only that the relay has nothing, and never wipes a copy. */
+    @Test
+    fun testNothingThereWipesNothing() = runTest {
+        mailbox.refresh(target, unlocked = true, now)
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(404, """{"error":"Not found.","code":"not_found"}""".toByteArray())
+        assertEquals(Mailbox.Outcome.None, mailbox.refresh(target, unlocked = true, now))
+        assertNotNull(store.copy(storeID, now))
+    }
+
+    @Test
+    fun testBothRevocationsWipeTheCopy() = runTest {
+        for ((kind, outcome) in listOf("removed" to Mailbox.Outcome.Removed, "off" to Mailbox.Outcome.Off)) {
+            tearDown()
+            setUp()
+            mailbox.refresh(target, unlocked = true, now)
+            assertNotNull(store.copy(storeID, now))
+            serve(kind, etag = "\"2\"")
+            assertEquals(kind, outcome, mailbox.refresh(target, unlocked = true, now))
+            assertNull(kind, store.copy(storeID, now))
+        }
+    }
+
+    /** An older manifest is refused, even once the copy it would replace is gone: the highest `seq` is kept outside the copy folder. */
+    @Test
+    fun testRollbackIsRefusedEvenAfterAWipe() = runTest {
+        serve("off", etag = "\"3\"")
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        serve("copy", etag = "\"4\"")
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+        store.remove(storeID)
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
+        val restarted = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
+        assertEquals("and after a restart", Mailbox.Outcome.Refused, restarted.refresh(target, unlocked = true, now))
+    }
+
+    /** A wake's record is taken as a fetched one, with no network: a copy in its place and one no newer than the highest taken are refused. */
+    @Test
+    fun testAWakesRecordRevokesWithoutTheNetwork() = runTest {
+        mailbox.refresh(target, unlocked = true, now)
+        relayStub.answers.clear()
+        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("copy"), key), target, now))
+        assertNotNull(store.copy(storeID, now))
+        assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, now))
+        assertNull(store.copy(storeID, now))
+        assertEquals("newer", Mailbox.Outcome.Off, mailbox.revoke(sealing.seal(MailboxVectors.plain("off"), key), target, now))
+        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, now))
+    }
+
+    /**
+     * A wake's record opens with the key of the app it's for: `removed` ends a guest's access, as
+     * a fetched one does, `off` takes only the copy, and one sealed to a key this phone doesn't
+     * hold or made before the copy here does nothing. The registry's removal takes the app's key
+     * with it (testARemovedAppsKeyGoesUnlessAnotherAppKeepsIt).
+     */
+    @Test
+    fun testAWakesRecordFindsItsApp() = runTest {
+        val host = "wake.tailabc123.ts.net"
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley")
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        val ended = mutableListOf<WebApp>()
+        val refresh = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = { ended += it }, backgroundScope)
+        val key = keys.key(host, owner = false, create = true)!!
+        fun record(kind: String, seq: Long, made: String = "2026-10-23T18:31:00Z", to: ByteArray = key) = sealing.seal(
+            JsonObject(
+                mapOf(
+                    "version" to JsonPrimitive(1), "kind" to JsonPrimitive(kind), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(seq),
+                    "made" to JsonPrimitive(made), "entries" to JsonArray(emptyList()),
+                ),
+            ).toString().toByteArray(),
+            to,
+        )
+        assertNull("a key this phone doesn't hold", refresh.revoke(record("removed", 1, to = sealing.newPushKey())))
+        assertEquals(Mailbox.Outcome.Off, refresh.revoke(record("off", 1)))
+        assertEquals("off takes only the copy", emptyList<WebApp>(), ended)
+        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
+        assertEquals(Mailbox.Outcome.Refused, refresh.revoke(record("removed", 2, made = "2026-10-23T18:35:00Z")))
+        assertEquals("access kept", emptyList<WebApp>(), ended)
+        assertNotNull(store.copy(app.dataStoreID, now))
+        assertEquals(Mailbox.Outcome.Removed, refresh.revoke(record("removed", 3, made = "2026-10-23T18:45:00Z")))
+        assertEquals("access ended", listOf(app), ended)
+        assertNull(store.copy(app.dataStoreID, now))
+    }
+
+    /** While the phone is locked, the sealed objects wait, and the copy is committed once it's unlocked, without the network. */
+    @Test
+    fun testStagesWhileLocked() = runTest {
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        assertNull(store.copy(storeID, now))
+        assertTrue(mailbox.hasStaged(storeID))
+        relayStub.answers.clear()
+        assertEquals(Mailbox.Outcome.Updated, mailbox.finishStaged(target, now))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+        assertFalse(mailbox.hasStaged(storeID))
+    }
+
+    /**
+     * A copy older than a copy may be kept is refused, so the relay can't serve the last one
+     * again once it's deleted here. The same one is taken again while it's young, as after Clear
+     * Data.
+     */
+    @Test
+    fun testAReplayedCopyPastItsAgeIsRefused() = runTest {
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        store.remove(storeID)
+        val hourLater = now.plusSeconds(3600)
+        assertEquals("the same seq, with the copy gone", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, hourLater))
+        val later = hourLater.plusMillis(CopyStore.maxAge.inWholeMilliseconds)
+        assertNull("deleted at its age", store.copy(storeID, later))
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, later))
+        assertNull(store.copy(storeID, later))
+    }
+
+    /** A locked wake asks with the staged manifest's ETag, and a staging cut short keeps the bodies it brought for the next try. */
+    @Test
+    fun testStagedBodiesAndETagOutlastATry() = runTest {
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(304)
+        assertEquals(Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = false, now))
+        assertEquals("\"1\"", relayStub.seen.last().header("If-None-Match"))
+        serve("copy", etag = "\"2\"")
+        relayStub.answers.remove("/v1/box/c/${MailboxVectors.CHUNK}")
+        assertEquals("its body wasn't fetched again", Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        relayStub.answers.clear()
+        assertEquals(Mailbox.Outcome.Updated, mailbox.finishStaged(target, now))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+    }
+
+    /** The copy kept is whichever of the direct and mailbox copies was made later. */
+    @Test
+    fun testAnOlderCopyDoesntReplaceANewerOne() = runTest {
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        assertEquals(Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+    }
+
+    /** A revocation made before the copy here, as a relay could replay to a guest invited again whose copies since came direct, is refused by fetch and by wake. */
+    @Test
+    fun testARevocationOlderThanTheCopyHereIsRefused() = runTest {
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        serve("removed")
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, now))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+    }
+
+    /**
+     * Android only: a revocation needs no Keystore key, as a locked phone's copies refuse it from
+     * Android 15: the copy's `made`, the ledger and what was staged are plain files, and wiping
+     * only deletes.
+     */
+    @Test
+    fun testARevocationNeedsNoKeystoreKey() = runTest {
+        commitDirect(made = "2026-10-23T18:00:00Z", into = storeID)
+        seal.refusing = true
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, now))
+        assertFalse("the copy", store.exists(storeID) || store.directory(storeID).exists())
+        assertFalse("and what was staged", mailbox.hasStaged(storeID))
+    }
+
+    @Test
+    fun testRedirectsStayOnTheRelayOverHTTPS() {
+        val relay = "https://relay.test/".toHttpUrl()
+        assertTrue(PilotLightRelay.follows("https://relay.test/v1/box/m/x".toHttpUrl(), relay))
+        assertFalse("plain http", PilotLightRelay.follows("http://relay.test/v1/box/m/x".toHttpUrl(), relay))
+        assertFalse(PilotLightRelay.follows("https://elsewhere.test/v1/box/m/x".toHttpUrl(), relay))
+        assertFalse(PilotLightRelay.follows("https://relay.test:8443/v1/box/m/x".toHttpUrl(), relay))
+    }
+
+    /** No copy can set a cookie, however it came: only the headers the connector copies stay. */
+    @Test
+    fun testHeadersOutsideTheCopiedOnesAreDropped() {
+        val headers = mapOf("Content-Type" to "text/html", "Set-Cookie" to "session=1", "X-Other" to "1", "Content-Security-Policy" to "default-src 'self'")
+        val manifest = manifest(listOf(Answer("/", headers = headers, body = "x")))
+        assertEquals(listOf("Content-Security-Policy", "Content-Type"), CopyManifest.decode(manifest)?.entries?.single()?.headers?.keys?.sorted())
+    }
+
+    /** A copy brought from the computer, made at [made]. */
+    private fun commitDirect(made: String, into: UUID) {
+        val body = MailboxVectors.bodyPlain
+        store.writeBody(body.toByteArray(), MailboxVectors.bodySHA256, into)
+        store.commit(manifest(listOf(Answer("/", body = body)), made = made), now, into)
+    }
+}

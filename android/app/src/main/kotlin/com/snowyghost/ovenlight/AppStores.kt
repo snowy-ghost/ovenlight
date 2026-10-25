@@ -26,20 +26,28 @@ import kotlinx.coroutines.withContext
  * [ProfileDeletions]). Nothing touches the profiles before WebView has started.
  */
 @SuppressLint("RequiresFeature") // WebViewSetup is Ready only once it found MULTI_PROFILE.
-class WebProfiles(private val context: Context, private val discard: (UUID) -> Unit) : AppRegistry.WebData {
+class WebProfiles(
+    private val context: Context,
+    private val discard: (UUID) -> Unit,
+    /** Where the mailbox stages copies (see [Mailbox.removeStaged]). */
+    private val mailbox: Mailbox,
+    /** The app's push key and its registration go (see [PushRegistration.forget]). */
+    private val forgetPush: (WebApp) -> Unit,
+) : AppRegistry.WebData {
     override fun discard(app: UUID) = discard.invoke(app)
 
     override fun forget(app: WebApp) {
         StatusBarTint(PreferencesStore(context)).forget(app)
         HomeShortcuts.disable(context, app)
+        forgetPush(app)
     }
 
     override suspend fun clear(store: UUID) {
         val name = profileName(store)
         // A view still showing it routes nowhere from now on.
         Core.clearRoute(ProxyChallenge.routeKey(name))
-        // Its copy goes with it, with no fetch under way that could bring it back.
-        KeepWarmSession.removing(store) { withContext(Dispatchers.IO) { CopyStore.shared.remove(store) } }
+        // Its copy goes with it, and anything the mailbox staged, with no fetch under way that could bring it back.
+        removeCopy(store)
         ProfileDeletions.enqueue(context, name)
         if (!ready()) return
         val profile = ProfileStore.getInstance().getProfile(name) ?: return
@@ -48,13 +56,20 @@ class WebProfiles(private val context: Context, private val discard: (UUID) -> U
 
     override suspend fun delete(store: UUID) {
         val name = profileName(store)
-        KeepWarmSession.removing(store) { withContext(Dispatchers.IO) { CopyStore.shared.remove(store) } }
+        removeCopy(store)
         val deleted = WebViewSetup.state.value == WebViewSetup.State.Ready &&
             runCatching { ProfileStore.getInstance().deleteProfile(name) }.getOrDefault(false)
         if (!deleted) ProfileDeletions.enqueue(context, name)
     }
 
     override suspend fun sweepCopies(keeping: Set<UUID>) = withContext(Dispatchers.IO) { CopyStore.shared.sweep(keeping) }
+
+    private suspend fun removeCopy(store: UUID) = KeepWarmSession.removing(store) {
+        withContext(Dispatchers.IO) {
+            CopyStore.shared.remove(store)
+            mailbox.removeStaged(store)
+        }
+    }
 
     override suspend fun stores(): List<UUID> {
         if (!ready()) return emptyList()

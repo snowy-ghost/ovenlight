@@ -509,6 +509,8 @@ class AppPage(
         if (copyMade.value != null) return
         OvenlightLog.i("${app.host}: unreachable")
         if (showCopy()) return
+        // The mailbox may have a copy its computer left there.
+        if (keepWarm != null) pool.mailbox?.fetchIfDue(app)
         mutableNeverConnected.value = neverConnected
         advance(AppLoadGate.Event.GaveUp)
         // A page already on screen keeps it; the person's Reload checks the path again.

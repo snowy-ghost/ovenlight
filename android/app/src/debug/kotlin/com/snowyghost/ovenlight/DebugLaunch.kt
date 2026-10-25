@@ -70,6 +70,7 @@ import okhttp3.Request
  *   --es openApp <name>                        opens an app by name
  *   --ez lockNow true                          locks Ovenlight where it is, as Lock Ovenlight does
  *   --ez sharingFixture true                   sample sharing data for screenshots (see SharingFixture)
+ *   --es relayURL http://localhost:8787/       Pilot Light's relay, as `wrangler dev` (after adb reverse), from the next launch
  *
  * Results go to logcat under OvenlightLab, never a secret or a sign-in link. Commands wait
  * until WebViewSetup is Ready, which means it found every WebView feature they use.
@@ -115,6 +116,7 @@ object DebugLaunch {
         val preferences = PreferencesStore(activity)
         intent.getStringExtra("controlURL")?.let { preferences.putString(NodeManager.CONTROL_URL_KEY, it) }
         intent.getStringExtra("authKey")?.let { preferences.putString(NodeManager.AUTH_KEY_KEY, it) }
+        intent.getStringExtra("relayURL")?.let { preferences.putString(PilotLightRelay.OVERRIDE_KEY, it) }
         val model = OvenlightApp.model
         // A key given now, after the model read the settings, starts the owner's node too.
         if (intent.hasExtra("authKey")) model.nodes.enableOwner()

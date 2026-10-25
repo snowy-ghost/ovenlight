@@ -12,13 +12,16 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -317,8 +320,29 @@ class KeepWarmSession(
             job.start()
         }
 
+        /**
+         * Runs another fetch of a store's copy (the mailbox's) as one of these: never while a page
+         * shows the copy, its data is going or another fetch is under way (null then), and ended
+         * by the copy opening, the store going or the caller's cancellation.
+         */
+        suspend fun <T> fetch(storeID: UUID, scope: CoroutineScope, work: suspend () -> T): T? {
+            if (showing[storeID] != null || fetches[storeID] != null || going.containsKey(storeID)) return null
+            val job = scope.async(Dispatchers.IO) { work() }
+            fetches[storeID] = job
+            return try {
+                job.await()
+            } catch (e: CancellationException) {
+                job.cancel()
+                // Ended by the copy opening or the store going: the caller goes on.
+                if (!currentCoroutineContext().isActive) throw e
+                null
+            } finally {
+                if (fetches[storeID] === job) fetches.remove(storeID)
+            }
+        }
+
         /** A time ahead of [now], as when the phone's clock was set back since, counts as due, as the lock counts one. */
-        private fun recent(at: Instant, now: Instant) = java.time.Duration.between(at, now).toMillis() in 0 until KeepWarm.refreshInterval.inWholeMilliseconds
+        fun recent(at: Instant, now: Instant) = java.time.Duration.between(at, now).toMillis() in 0 until KeepWarm.refreshInterval.inWholeMilliseconds
 
         /** Stores whose data is going, with how many removals each: no fetch starts for them (see [removing]). */
         private val going = ConcurrentHashMap<UUID, Int>()
