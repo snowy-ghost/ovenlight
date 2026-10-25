@@ -29,7 +29,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
-import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,19 +43,6 @@ import org.junit.runner.RunWith
 /** Waits for WebView's set-up, as every page does before its first load. */
 private fun webViewReady() {
     runBlocking { withTimeout(30_000) { WebViewSetup.state.first { it == WebViewSetup.State.Ready } } }
-}
-
-/** Runs [script] in [view] and returns its value, a string as itself and anything else as JSON. */
-private fun evaluate(view: WebView, script: String): String? {
-    val done = CountDownLatch(1)
-    var value: String? = null
-    onMain { view.evaluateJavascript(script) { value = it; done.countDown() } }
-    assertTrue("no answer from $script", done.await(10, TimeUnit.SECONDS))
-    return when (val decoded = JSONTokener(value ?: "null").nextValue()) {
-        is String -> decoded
-        JSONObject.NULL -> null
-        else -> decoded.toString()
-    }
 }
 
 /**
