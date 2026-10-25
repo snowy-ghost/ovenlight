@@ -1375,6 +1375,46 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(here, "yes", "the page on screen went")
     }
 
+    /// Opens a live page of the app at /notes, `body`, after /home, marks it `kept`, and opens
+    /// the copy over it, its first page still on its way: from a link tapped in the page
+    /// that couldn't reach the computer, or as when the computer answers and the app's pages
+    /// don't load. `starts` hears of the page's loads from then on.
+    private func copyOver(_ body: String, tapped: Bool, starts: LoadStarts? = nil) async throws -> (WebCoordinator, WKWebView) {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        try saveCopy(withList, in: .shared, id: app.dataStoreID)
+        let (coordinator, webView, _) = page(of: app, through: node)
+        addTeardownBlock { @MainActor in coordinator.stop() }
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        try await simulateLive("/notes", body + "<a id='away' href='/elsewhere'></a>", in: webView)
+        _ = try await run("window.kept = 'yes'; return ''", in: webView)
+        if let starts {
+            starts.coordinator = coordinator
+            webView.navigationDelegate = starts
+        }
+        if tapped {
+            _ = try await run("document.getElementById('away').click(); return ''", in: webView)
+            try await Task.sleep(for: .milliseconds(300))
+            coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
+        } else {
+            coordinator.hasLoadedOnce = false
+            for _ in 0..<3 { coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
+        }
+        for _ in 0..<5000 where coordinator.copyMade == nil { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertNotNil(coordinator.copyMade, "no copy")
+        return (coordinator, webView)
+    }
+
+    /// Runs `script` in the live page under the copy, and checks that the copy's first page
+    /// comes all the same.
+    private func copysPageComes(after script: String, in webView: WKWebView) async throws {
+        let ranIn = try await run("\(script); return String(window.kept)", in: webView)
+        XCTAssertEqual(ranIn, "yes", "the copy's page had come")
+        try await waitForPage(in: webView) { $0.path == "/" }
+        let kept = try await run("return String(window.kept)", in: webView)
+        XCTAssertNotEqual(kept, "yes", "the live page stayed at the copy's address")
+    }
+
     /// Loads a live page of the app at `path`, as its computer would answer.
     private func simulateLive(_ path: String, _ body: String, in webView: WKWebView) async throws {
         webView.loadSimulatedRequest(URLRequest(url: URL(string: "https://\(appHost)\(path)")!), responseHTML: body)
@@ -1938,5 +1978,71 @@ final class KeepWarmSessionTests: XCTestCase {
         try await waitForPage(in: webView) { $0.path == "/" }
         XCTAssertEqual(webView.backForwardList.backItem?.url.query, "late=1")
         try await stepGoesNowhere(in: webView, { webView.goBack() }, "the live page came back into the copy")
+    }
+
+    /// The person taps a link within the live page (`#top`) as its copy's first page is on
+    /// its way, and WebKit drops that page to move to the fragment, with no word to
+    /// Ovenlight. The copy's page loads again.
+    func testTheCopysPageComesAfterAnAnchorTapAsItOpens() async throws {
+        let (_, webView) = try await copyOver("<p id='top'>Notes</p><a id='up' href='#top'>Top</a>", tapped: true)
+        try await copysPageComes(after: "document.getElementById('up').click()", in: webView)
+    }
+
+    /// As an anchor, a button made of `<a href="#">`.
+    func testTheCopysPageComesAfterAnEmptyHashLinkAsItOpens() async throws {
+        let (_, webView) = try await copyOver("<a id='up' href='#'>Menu</a>", tapped: false)
+        try await copysPageComes(after: "document.getElementById('up').click()", in: webView)
+    }
+
+    /// As an anchor, the live page's own script setting its fragment, as a hash router does.
+    func testTheCopysPageComesAfterAHashChangeAsItOpens() async throws {
+        let (_, webView) = try await copyOver("<p>Notes</p>", tapped: false)
+        try await copysPageComes(after: "location.hash = 'x'", in: webView)
+    }
+
+    /// As a hash change as the copy opens, once WebKit has started loading the copy's page.
+    func testTheCopysPageComesAfterAHashChangeOnceItStarted() async throws {
+        let starts = LoadStarts(running: "location.hash = 'x'; String(window.kept)")
+        let (_, webView) = try await copyOver("<p>Notes</p>", tapped: false, starts: starts)
+        try await waitForPage(in: webView) { $0.path == "/" }
+        XCTAssertEqual(starts.ranIn, "yes", "the copy's page had come")
+        let kept = try await run("return String(window.kept)", in: webView)
+        XCTAssertNotEqual(kept, "yes", "the live page stayed at the copy's address")
+    }
+
+    /// The live page stops loading (`window.stop()`) as its copy's first page is on its way.
+    /// WebKit drops that page and says nothing, not even that it stopped loading, and the
+    /// copy's page loads again at its deadline.
+    func testTheCopysPageComesAfterTheLivePageStopsAsItOpens() async throws {
+        let (_, webView) = try await copyOver("<p>Notes</p>", tapped: false)
+        try await copysPageComes(after: "window.stop()", in: webView)
+    }
+}
+
+/// Passes a page's navigation callbacks on to its coordinator, and runs `script` in the page
+/// as WebKit starts the next load.
+@MainActor
+final class LoadStarts: NSObject, WKNavigationDelegate {
+    weak var coordinator: WebCoordinator?
+    private var script: String?
+    private(set) var ranIn: String?
+
+    init(running script: String) {
+        self.script = script
+    }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || coordinator?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        coordinator?.responds(to: selector) == true ? coordinator : super.forwardingTarget(for: selector)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        coordinator?.webView(webView, didStartProvisionalNavigation: navigation)
+        guard let script else { return }
+        self.script = nil
+        webView.evaluateJavaScript(script) { [weak self] result, _ in self?.ranIn = result as? String }
     }
 }

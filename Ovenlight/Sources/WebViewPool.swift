@@ -227,6 +227,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     MainActor.assumeIsolated { self?.underPageColor = view.underPageBackgroundColor }
                 },
             ].compactMap { $0 }
+            loadingWatcher = webView?.observe(\.isLoading) { [weak self] view, _ in
+                MainActor.assumeIsolated { if !view.isLoading { self?.loadingStopped() } }
+            }
         }
     }
 
@@ -258,6 +261,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published private(set) var themeColor: UIColor?
     @Published private(set) var underPageColor: UIColor?
     private var colorWatchers: [NSKeyValueObservation] = []
+    private var loadingWatcher: NSKeyValueObservation?
     /// What the page shows at its top, as WebKit reads it.
     var headerColor: UIColor? { themeColor ?? underPageColor }
 
@@ -330,6 +334,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var beforeCrossing: [WKBackForwardListItem] = []
     /// The last crossing's first page hasn't committed: the page from before still runs.
     private var crossingUnderWay = false
+    /// While the copy's first page is on its way, the times it may load again (see
+    /// `watchCrossing`), and the check at its deadline.
+    private var crossingRetries: Int?
+    private var crossingCheck: Task<Void, Never>?
     /// The empty page that takes the copy's place before the app's address goes back to its
     /// computer, and what waits for it to load (see `clearCopysPage`).
     private var clearing: WKNavigation?
@@ -368,6 +376,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         watcher?.cancel()
         liveCheck?.cancel()
         looking?.cancel()
+        crossingCheck?.cancel()
         endClearing(false)
         if let copyRules { webView?.configuration.userContentController.add(copyRules.dropped) }
         keepWarm?.close()
@@ -704,6 +713,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let page = load(inCopy: [landing, returnTo], from: keepWarm)
         // Opened where a link was going, the live app picks up there too.
         if page == landing { returnTo = landing }
+        watchCrossing(retries: Self.crossingReloads)
         return true
     }
 
@@ -757,6 +767,50 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard let list = webView?.backForwardList else { return }
         beforeCrossing = list.backList + list.forwardList + [list.currentItem].compactMap { $0 }
         crossingUnderWay = true
+        watchCrossing(retries: nil)
+    }
+
+    /// Watches the copy's first page on its way, which WebKit drops without a word to
+    /// Ovenlight when the page from before moves to a fragment of its own, stops
+    /// (`window.stop()`) or steps Back or Forward (refused, see `mayGo(to:)`). That page would
+    /// stay at the copy's address. So the copy's page loads again when WebKit stops loading
+    /// before it has committed, or once `crossingDeadline` passes, up to `retries` times. On
+    /// the phone, the copy's page commits within a tenth of a second. A commit, or a failure,
+    /// which goes on as before, ends the watch, as nil does.
+    private func watchCrossing(retries: Int?) {
+        crossingRetries = retries
+        crossingCheck?.cancel()
+        guard retries != nil else { return }
+        crossingCheck = Task { [weak self] in
+            try? await Task.sleep(for: Self.crossingDeadline)
+            if !Task.isCancelled { self?.loadCrossingAgain() }
+        }
+    }
+
+    static let crossingReloads = 3
+    static let crossingDeadline: Duration = .seconds(3)
+
+    /// WebKit has nothing on its way: a moment later, once WebKit has said why, the copy's
+    /// first page loads again if it should still be coming (see `watchCrossing`).
+    private func loadingStopped() {
+        guard crossingRetries != nil else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let self, webView?.isLoading == false else { return }
+            loadCrossingAgain()
+        }
+    }
+
+    private func loadCrossingAgain() {
+        guard let left = crossingRetries, copyMade != nil, clearing == nil, !stopped, let keepWarm else { return }
+        guard left > 0 else {
+            // A page from before that keeps stepping or stopping stays until its computer answers.
+            Self.log.notice("\(self.app.host, privacy: .public): its copy's page didn't come, giving up")
+            return watchCrossing(retries: nil)
+        }
+        Self.log.notice("\(self.app.host, privacy: .public): its copy's page didn't come, loading it again")
+        load(inCopy: [returnTo], from: keepWarm)
+        watchCrossing(retries: left - 1)
     }
 
     /// Whether Back or Forward may go to `url`. WebKit brings a page back from its back-forward
@@ -978,14 +1032,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
         if isMainFrame, action.navigationType == .backForward, !mayGo(to: url) {
             Self.log.notice("\(self.app.host, privacy: .public): refused Back or Forward across its copy")
-            decisionHandler(.cancel)
             // The page stays, but WebKit stopped its loads before it asked, as Stop does: a
-            // request it had out fails. A crossing's first page still on its way loads again,
-            // or the page from before would stay on the other side's address.
-            if crossingUnderWay, copyOpening == nil {
-                if copyMade != nil, let keepWarm { load(inCopy: [returnTo], from: keepWarm) } else if gate == .ready { load() }
-            }
-            return
+            // request it had out fails, and the copy's first page on its way loads again (see
+            // `watchCrossing`).
+            return decisionHandler(.cancel)
         }
         let decision = NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action))
         // The page's own loads, taps included: a script's click counts as one, and the person
@@ -1103,6 +1153,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // there added meanwhile among them.
             crossingUnderWay = false
             beforeCrossing = list.backList + list.forwardList
+            watchCrossing(retries: nil)
         } else {
             // A load that replaced the entry at its own address is on this side now.
             beforeCrossing.removeAll { $0 === list.currentItem }
@@ -1176,6 +1227,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func handle(_ error: Error) {
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        watchCrossing(retries: nil)
         // WebKit reports the app-down response it was told to cancel (see `appIsDown`).
         if cancelledAppDown {
             cancelledAppDown = false
