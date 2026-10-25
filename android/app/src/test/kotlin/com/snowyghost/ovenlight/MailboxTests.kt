@@ -7,14 +7,18 @@ import java.net.Socket
 import java.net.URI
 import java.nio.file.Files
 import java.security.GeneralSecurityException
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.Signature
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.crypto.Cipher
 import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
@@ -507,6 +511,37 @@ class MailboxTests {
         assertFalse("due at once, so the first live load brings the guest's own", KeepWarmSession.recent(store.stamp(opened.storeID, now)!!.fetched, now))
         assertNull("past its expiry", mailbox.openStarter(claim(invite), opened.expires.plusSeconds(1)))
         assertNull("a link without a signing key", mailbox.openStarter(claim(invite.copy(sign = null)), now))
+    }
+
+    /**
+     * A starter ages from when its computer made it, as a mailbox copy does, so a relay serving an
+     * old one can't stretch it past a copy's age, and is due for a fresh copy at once.
+     */
+    @Test
+    fun testAStarterAgesFromWhenItWasMade() = runTest {
+        val keyHash = MessageDigest.getInstance("SHA-256").digest(MailboxVectors.starter("authKey").toByteArray())
+        val key = sealing.starterKey(keyHash, host)
+        val plain = sealing.openStarter(key, Base64.getUrlDecoder().decode(MailboxVectors.starter("signingKey")), Base64.getDecoder().decode(MailboxVectors.starter("object")))
+        val signer = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val sign = Base64.getUrlEncoder().withoutPadding().encodeToString(signer.public.encoded.takeLast(32).toByteArray())
+        val invite = InviteLink(
+            control = URI("https://controlplane.tailscale.com"), key = MailboxVectors.starter("authKey"), owner = "Riley", app = "chores",
+            invite = "i1", host = host, name = "Chores", to = "Sam", sign = sign,
+        )
+        relayStub.answers["/v1/box/c/${MailboxVectors.CHUNK}"] = FetchResponse(200, MailboxVectors.bodySealed)
+        suspend fun open(made: Instant): Mailbox.Starter? {
+            val remade = JsonObject(Json.parseToJsonElement(plain.decodeToString()).jsonObject + ("made" to JsonPrimitive(made.toString()))).toString().toByteArray()
+            val signed = Signature.getInstance("Ed25519").apply { initSign(signer.private); update(remade) }.sign() + remade
+            val nonce = ByteArray(12).also(SecureRandom()::nextBytes)
+            val sealed = nonce + Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce)) }.doFinal(signed)
+            relayStub.answers["/v1/box/s/${sealing.starterName(keyHash, host)}"] = FetchResponse(200, sealed)
+            return mailbox.openStarter(PendingClaim(invite, now, true), now)
+        }
+        val old = open(now.minus(java.time.Duration.ofDays(31)))
+        assertNull("made 31 days ago", old?.let { store.copy(it.storeID, now) })
+        val fresh = open(now)!!
+        assertNotNull(store.copy(fresh.storeID, now))
+        assertFalse("due at once", KeepWarmSession.recent(store.stamp(fresh.storeID, now)!!.fetched, now))
     }
 
     /** A copy brought from the computer, made at [made]. */

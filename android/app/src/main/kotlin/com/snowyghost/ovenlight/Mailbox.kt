@@ -286,8 +286,9 @@ class Mailbox(
         val expires = manifest.expires?.takeIf { it.isAfter(now) } ?: return null
         val copy = CopyManifest.decode(plain)?.takeIf { it.entry(KeepWarm.target(invite.appURL)) != null } ?: return null
         val storeID = UUID.randomUUID()
-        // Counted as due for a fresh copy at once, so the first live load brings the guest's own.
-        val fetched = now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds)
+        // Aged from when its computer made it, as a mailbox copy is, so a relay serving an old one can't
+        // stretch it, and due for a fresh copy at once, so the first live load brings the guest's own.
+        val fetched = minOf(now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds), copy.made)
         if (!bring(copy, manifest.sealedBodies, storeID, ::fetchBody) || runCatching { store.commit(plain, fetched, storeID) }.isFailure) {
             store.remove(storeID)
             return null
