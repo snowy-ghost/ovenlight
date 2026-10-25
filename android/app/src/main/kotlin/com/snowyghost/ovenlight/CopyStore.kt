@@ -221,8 +221,8 @@ class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
  * The copies on this phone, one per app's data store: a copy is part of what the app keeps
  * here, so it lives and dies with the store. Each is a folder named after the store, holding
  * `copy.json` (the manifest as fetched, and when) and its bodies by hash, each sealed by
- * [seal]. The folder is in noBackupFilesDir, out of backups and out of the cache Android
- * empties when it needs room.
+ * [seal], and `made` (when the copy was made), which isn't. The folder is in noBackupFilesDir,
+ * out of backups and out of the cache Android empties when it needs room.
  */
 class CopyStore(val root: File, private val seal: CopySeal) {
     /** What [warm] read, by store, and what commits and removals since have said: all [stamp] reads. */
@@ -268,6 +268,15 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     fun directory(storeID: UUID): File = File(root, storeID.toString().uppercase())
 
     private fun copyFile(storeID: UUID) = File(directory(storeID), COPY_FILE)
+
+    /**
+     * When the store's copy was made, kept beside it unsealed and so readable while the phone is
+     * locked, where the copy isn't: a revocation made before the copy here is stale (see Mailbox).
+     */
+    fun made(storeID: UUID): Instant? = runCatching { Instant.parse(File(directory(storeID), MADE_FILE).readText()) }.getOrNull()
+
+    /** Whether the phone is locked, so a copy can't be written now (see [CopySeal.isLocked]). */
+    val isLocked: Boolean get() = seal.isLocked
 
     /** A copy file as read from disk, and opened. */
     private class Opened(val sealed: ByteArray, val plain: ByteArray)
@@ -394,9 +403,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         locked(storeID) {
             require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
             write(copyFile(storeID), sealedFile)
+            // After the copy, so a write cut short leaves it older, never newer, than the copy.
+            runCatching { write(File(directory(storeID), MADE_FILE), decoded.made.toString().toByteArray()) }
             know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS))))
-            val named = decoded.entries.map { it.body }.toSet()
-            directory(storeID).listFiles()?.filter { it.name != COPY_FILE && it.name !in named }?.forEach { it.delete() }
+            val named = decoded.entries.map { it.body }.toSet() + COPY_FILE + MADE_FILE
+            directory(storeID).listFiles()?.filter { it.name !in named }?.forEach { it.delete() }
         }
     }
 
@@ -458,27 +469,28 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     private fun young(fetched: Instant, now: Instant) = java.time.Duration.between(fetched, now).toMillis() < maxAge.inWholeMilliseconds
 
-    /**
-     * Replaces [file] whole: a reader sees the old file or the new one, and a fetch cut off leaves
-     * the old. The new one is on disk before it takes the name, so a power loss can't leave a
-     * torn body that [hasBody] counts as here.
-     */
-    private fun write(file: File, data: ByteArray) {
-        file.parentFile?.mkdirs()
-        val temporary = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.new")
-        try {
-            FileOutputStream(temporary).use {
-                it.write(data)
-                it.fd.sync()
-            }
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            temporary.delete()
-        }
-    }
-
     companion object {
         private const val COPY_FILE = "copy.json"
+        private const val MADE_FILE = "made"
+
+        /**
+         * Replaces [file] whole: a reader sees the old file or the new one, and a fetch cut off leaves
+         * the old. The new one is on disk before it takes the name, so a power loss can't leave a
+         * torn body that [hasBody] counts as here.
+         */
+        fun write(file: File, data: ByteArray) {
+            file.parentFile?.mkdirs()
+            val temporary = File(file.parentFile, "${file.name}.${UUID.randomUUID()}.new")
+            try {
+                FileOutputStream(temporary).use {
+                    it.write(data)
+                    it.fd.sync()
+                }
+                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                temporary.delete()
+            }
+        }
 
         /** What a file is sealed under: its store and its own name, so it opens only in its own place. */
         private fun sealedName(directory: File, name: String) = "${directory.name}/$name"
