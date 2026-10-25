@@ -59,6 +59,8 @@ class WebViewPool(
             // known, or another one), or its renderer went: the view starts over through the right node.
             if (Routing.mayLoad(page.node, nodes.node(app)) && !page.rendererGone) {
                 touch(app.id)
+                // Its name now, after a rename while it lived.
+                page.app = app
                 return page
             }
             discard(app.id)

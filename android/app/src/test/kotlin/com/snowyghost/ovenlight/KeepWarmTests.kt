@@ -788,7 +788,7 @@ class KeepWarmTests {
         val app = sessionApp
         saveCopy(recipeBox, shared, app.dataStoreID)
         val session = KeepWarmSession(app, { null }, this)
-        val opening = async { session.open() }
+        val opening = async { session.open(app.name) }
         testScheduler.runCurrent()
         // An hour on, when a new copy is due.
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
@@ -822,10 +822,10 @@ class KeepWarmTests {
         saveCopy(recipeBox, shared, app.dataStoreID)
         val dropped = KeepWarmSession(app, { null }, this)
         val replacement = KeepWarmSession(app, { null }, this)
-        val opening = async { dropped.open() }
+        val opening = async { dropped.open(app.name) }
         testScheduler.runCurrent()
         dropped.close()
-        assertNotNull(replacement.open())
+        assertNotNull(replacement.open(app.name))
         // As the dropped view's page does with an open that ends after it went.
         if (opening.await() != null) dropped.close()
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
@@ -843,11 +843,11 @@ class KeepWarmTests {
         val app = sessionApp
         saveCopy(recipeBox, shared, app.dataStoreID)
         val session = KeepWarmSession(app, { null }, this)
-        assertNull(session.open { assertFalse("the copy answered before the page made way", session.isOpen); false })
+        assertNull(session.open(app.name) { assertFalse("the copy answered before the page made way", session.isOpen); false })
         assertFalse(session.isOpen)
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
         assertNotNull("the copy that didn't open kept its guard", KeepWarmSession.fetches[app.dataStoreID])
-        assertNotNull(session.open { true })
+        assertNotNull(session.open(app.name) { true })
         assertTrue(session.isOpen)
         session.close()
         testScheduler.advanceUntilIdle()

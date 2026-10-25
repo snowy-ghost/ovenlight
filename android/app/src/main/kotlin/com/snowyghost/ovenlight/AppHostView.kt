@@ -121,9 +121,10 @@ fun AppHostView(model: AppModel, app: WebApp, origin: TransformOrigin = Transfor
     // As listed now, so a rename reaches the open app. One removed while it closes (Leave,
     // access ended) gets no new view: the pool would make its profile again, and load it.
     val listed = apps.firstOrNull { it.id == app.id } ?: return Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground))
-    // The same live page every time, unless the app's route changed since it was made.
+    // The same live page every time, unless the app's route changed since it was made. The
+    // pool hands it the app as listed now.
     val revision by model.pool.revision.collectAsState()
-    val page = remember(app.id, revision) { model.pool.page(app) }
+    val page = remember(listed, revision) { model.pool.page(listed) }
     key(page) { AppPageView(model, page, listed, origin, onClose) }
 }
 
