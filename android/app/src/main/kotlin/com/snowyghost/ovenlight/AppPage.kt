@@ -46,7 +46,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 @SuppressLint("RequiresFeature") // WebViewSetup is Ready only once it found every feature used here.
 class AppPage(
-    val app: WebApp,
+    app: WebApp,
     /** The node the app loads through; null when its route is refused, and nothing loads. */
     val node: MembershipNode?,
     private val pool: WebViewPool,
@@ -58,6 +58,10 @@ class AppPage(
 ) {
     /** What a copy on screen knew, for the page that replaces its own (see [WebViewPool.replace]). */
     data class ShownCopy(val looksForLive: Boolean, val returnTo: String?)
+
+    /** The app as the pool last handed this page out, so a rename since then reaches the copy's own words (see [WebViewPool.page]). */
+    var app = app
+        internal set
 
     private val profileName = WebProfiles.profileName(app.dataStoreID)
     private val routeKey = ProxyChallenge.routeKey(profileName)
@@ -699,7 +703,7 @@ class AppPage(
             // person's tap takes the empty page's place, stays live, and the copy doesn't open
             // this time.
             var replaced: String? = null
-            val made = keepWarm.open(refused = { scope.launch { refused() } }) { server ->
+            val made = keepWarm.open(app.name, refused = { scope.launch { refused() } }) { server ->
                 replaced = view.url
                 !destroyed && clearPage(server)
             } ?: return false

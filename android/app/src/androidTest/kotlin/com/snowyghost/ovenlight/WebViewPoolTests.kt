@@ -696,6 +696,36 @@ class WebViewPoolTests {
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = inner.onRenderProcessGone(view, detail)
     }
 
+    /** A pooled page whose app was renamed since it was made: its copy's own words name the app as it's named now. */
+    @Test
+    fun testACopyNamesItsAppAsItsNamedNow() {
+        val notes = liveNotes("<p>Notes</p>")
+        val page = notes.page
+        assertSame("a new page", page, onMain { pool.page(notes.app.copy(name = "Family Recipes")) })
+        notes.computerGoes()
+        waitFor("the copy", 30_000) {
+            onMain { page.copyMade.value != null && page.hasLoadedOnce.value } && evaluate(page.view, "document.querySelector('h1')?.textContent") == "Recipe Box"
+        }
+        evaluate(page.view, "fetch('/api/recipes', { method: 'POST', body: '{}' }).then(r => r.json()).then(j => window.said = j.error); 0")
+        waitFor("the copy's answer") { evaluate(page.view, "window.said ?? null") != null }
+        assertEquals("This is a copy of Family Recipes, so changes are off until it’s live again.", evaluate(page.view, "window.said"))
+    }
+
+    /** An app renamed while it's open, as an owner's rename reaches a shared app: its page takes the new name, for its copy's words. */
+    @Test
+    fun testAnOpenAppsPageTakesItsNewName() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://renamed.tail0000.ts.net/")) }
+        composeRule.setContent { OvenlightTheme { AppHostView(model, listed, onClose = {}) } }
+        composeRule.waitForIdle()
+        val page = onMain { model.pool.page(listed) }
+        onMain { model.registry.rename(listed.id, "Family Recipes") }
+        composeRule.waitForIdle()
+        assertEquals("Family Recipes", onMain { page.app.name })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
     @Test
     fun testAnAppNoLongerListedGetsNoWebView() {
         val model = OvenlightApp.model
