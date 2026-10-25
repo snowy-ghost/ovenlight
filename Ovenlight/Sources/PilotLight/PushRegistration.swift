@@ -152,6 +152,8 @@ final class PushRegistration: NSObject, ObservableObject {
             let membership = memberships.first { $0.networkDomain == InviteLink.networkDomain(of: key.host) }
             forget(host: key.host, telling: key.owner || membership != nil, through: key.owner ? nil : membership?.id)
         }
+        // A host can have misses and no key left.
+        CopyMisses(defaults: defaults).forget { !hosts.contains($0) }
     }
 
     /// `telling`: its connector has this iPhone's registration, which goes through the
@@ -159,6 +161,8 @@ final class PushRegistration: NSObject, ObservableObject {
     private func forget(host: String, telling: Bool, through membershipID: String?) {
         let host = PushKeys.normalized(host)
         sent[host] = nil
+        // An app added at the host later starts with none of these.
+        CopyMisses(defaults: defaults).forget { $0 == host }
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
         let key = PushKeys.all().first { $0.host == host }?.key
         defer { PushKeys.delete(host: host) }
@@ -338,6 +342,11 @@ struct CopyMisses {
     /// Nil when there are none.
     func counts(for host: String) -> Counts? {
         all[PushKeys.normalized(host)].flatMap { $0 == Counts() ? nil : $0 }
+    }
+
+    /// Forgets the counts of each host `gone` says, as its app is.
+    func forget(where gone: (String) -> Bool) {
+        all = all.filter { !gone($0.key) }
     }
 
     /// Takes away what a registration carried, keeping any counted while it was on its way.

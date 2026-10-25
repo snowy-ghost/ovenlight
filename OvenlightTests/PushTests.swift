@@ -271,6 +271,25 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(removal, PushRegistration.removal(key: PushKeys.publicKey(of: gone)), "by the key the app had")
     }
 
+    /// A removed app's missed copies go with its registration, and so do those of apps gone
+    /// at launch.
+    func testARemovedAppsMissesGo() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let misses = CopyMisses(defaults: defaults)
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let kept = WebApp(name: "Guide", startURL: URL(string: "https://guide.example.ts.net/")!, discovered: true)
+        for host in [app.host, kept.host, "gone.example.ts.net"] { misses.note(.none, for: host) }
+        PushRegistration(defaults: defaults).forget(app)
+        XCTAssertNil(misses.counts(for: app.host))
+        XCTAssertNotNil(misses.counts(for: "gone.example.ts.net"))
+        PushRegistration(defaults: defaults).sweep(keeping: [kept], memberships: [])
+        XCTAssertNil(misses.counts(for: "gone.example.ts.net"), "a host with no key left")
+        XCTAssertEqual(misses.counts(for: kept.host), CopyMisses.Counts(none: 1))
+    }
+
     func testANotificationsPageStaysOnItsApp() throws {
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!)
         XCTAssertEqual(Router.page("/today?x=1#y", of: app)?.absoluteString, "https://chores.example.ts.net/today?x=1#y")
