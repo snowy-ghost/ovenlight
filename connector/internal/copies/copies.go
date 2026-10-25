@@ -241,8 +241,7 @@ func secretQuery(raw string) bool {
 
 // Opened notes that the member asked the app for something themselves, whether their
 // copy keeps it or not, unless their request has ended meanwhile (see Build). The time
-// moves at most once per seenEvery, and at once from ahead of now, as when the clock ran
-// ahead and was set right since.
+// moves at most once per seenEvery.
 func (s *Store) Opened(ctx context.Context, userID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -253,8 +252,7 @@ func (s *Store) Opened(ctx context.Context, userID string) {
 	if m == nil {
 		return
 	}
-	now := s.Now()
-	if age := now.Sub(m.LastOpened); age < 0 || age >= seenEvery {
+	if now := s.Now(); now.Sub(m.LastOpened) >= seenEvery {
 		m.LastOpened = now
 		s.changedLocked(m)
 	}
@@ -277,7 +275,7 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 		if r.Path != path {
 			continue
 		}
-		if age := now.Sub(r.Seen); r.Accept == accept && r.Opened && age >= 0 && age < seenEvery {
+		if r.Accept == accept && r.Opened && now.Sub(r.Seen) < seenEvery {
 			return
 		}
 		m.Requests[i].Accept, m.Requests[i].Seen, m.Requests[i].Opened = accept, now, true
@@ -294,6 +292,25 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 // paths, and the start page every build asks for, going.
 func (m *member) openedLately(now time.Time) bool {
 	return now.Sub(m.LastOpened) <= requestTTL
+}
+
+// settle moves the times noted while the clock ran ahead back to now, so they age from
+// when it was set right. A copy's time and a failed build's stay as they are, since fresh
+// reads a time ahead as stale.
+func (m *member) settle(now time.Time) bool {
+	moved := false
+	back := func(t *time.Time) {
+		if t.After(now) {
+			*t, moved = now, true
+		}
+	}
+	back(&m.LastOpened)
+	back(&m.RefusedSince)
+	for i := range m.Requests {
+		back(&m.Requests[i].Seen)
+		back(&m.Requests[i].Answered)
+	}
+	return moved
 }
 
 func later(a, b time.Time) time.Time {
@@ -715,6 +732,9 @@ func (s *Store) Keep(keep func(userID string) bool) {
 	aged := false
 	for id, m := range s.members {
 		if m.building == nil {
+			if m.settle(now) {
+				s.changedLocked(m)
+			}
 			n := len(m.Requests)
 			if m.Requests = trim(m.Requests, now); len(m.Requests) < n {
 				s.changedLocked(m)
@@ -814,7 +834,8 @@ func (s *Store) memberPath(userID string) string {
 	return filepath.Join(s.dir, "members", hex.EncodeToString(sum[:])+".json")
 }
 
-// memberLocked is the member's record, made if new, or nil once the store is deleted.
+// memberLocked is the member's record, made if new and settled (see settle), or nil once
+// the store is deleted.
 func (s *Store) memberLocked(userID string) *member {
 	if s.deleted {
 		return nil
@@ -824,6 +845,9 @@ func (s *Store) memberLocked(userID string) *member {
 	if m == nil {
 		m = &member{UserID: userID}
 		s.members[userID] = m
+	}
+	if m.settle(s.Now()) {
+		s.changedLocked(m)
 	}
 	return m
 }

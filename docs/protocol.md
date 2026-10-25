@@ -367,8 +367,10 @@ one someone shared, when its host is a `ts.net` name:
   the look gets no answer, the copy stays as it was. A change the copy turns
   down makes the label say "Not saved" for a moment, and VoiceOver and TalkBack say it
   too. A form that sends one stays as it was, with what the person typed. Send Feedback
-  waits for the computer. A copy whose page ends shows again at once (on Android, at its
-  start page), and one that can't load gives way to an error with Try Again.
+  waits for the computer. A copy whose page ends shows again at once, and one that can't
+  load gives way to an error with Try Again. On Android the copy shows again on the page it
+  replaced when it holds that page, and one shown because the app is down then looks for 15
+  seconds as it comes on screen, back from another app too.
 - The copy is part of the app's data on the phone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one. On Android, if
   the key that seals copies stops working, the next fetch deletes every copy and makes a
