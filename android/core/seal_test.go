@@ -182,32 +182,42 @@ func TestOpensTheMailboxVectors(t *testing.T) {
 }
 
 func TestANewPushKeyOpensWhatIsSealedToIt(t *testing.T) {
-	k, err := NewPushKey()
+	priv, err := NewPushKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := PublicKey(priv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	other, _ := NewPushKey()
-	if len(k.Private) != 32 || len(k.Public) != 32 || bytes.Equal(k.Public, other.Public) {
-		t.Fatalf("push keys %x and %x", k.Public, other.Public)
+	otherPub, _ := PublicKey(other)
+	if len(priv) != 32 || len(pub) != 32 || bytes.Equal(pub, otherPub) {
+		t.Fatalf("push keys %x and %x", pub, otherPub)
 	}
-	msg, err := seal.SealPush(k.Public, []byte(`{"kind":"app"}`))
+	for _, bad := range [][]byte{nil, priv[:31], append(bytes.Clone(priv), 0)} {
+		if _, err := PublicKey(bad); err == nil {
+			t.Errorf("PublicKey took a %d-byte key", len(bad))
+		}
+	}
+	msg, err := seal.SealPush(pub, []byte(`{"kind":"app"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := OpenPush(k.Private, msg); err != nil || string(got) != `{"kind":"app"}` {
+	if got, err := OpenPush(priv, msg); err != nil || string(got) != `{"kind":"app"}` {
 		t.Errorf("OpenPush = %s, %v", got, err)
 	}
-	manifest, err := seal.SealManifest(k.Public, []byte(`{"kind":"copy"}`))
+	manifest, err := seal.SealManifest(pub, []byte(`{"kind":"copy"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := OpenManifest(k.Private, manifest); err != nil || string(got) != `{"kind":"copy"}` {
+	if got, err := OpenManifest(priv, manifest); err != nil || string(got) != `{"kind":"copy"}` {
 		t.Errorf("OpenManifest = %s, %v", got, err)
 	}
-	if _, err := OpenManifest(other.Private, manifest); err == nil {
+	if _, err := OpenManifest(other, manifest); err == nil {
 		t.Error("another push key opened the manifest")
 	}
-	if SlotName(k.Public) != seal.SlotName(k.Public) || SlotName(k.Public) == SlotName(other.Public) {
+	if SlotName(pub) != seal.SlotName(pub) || SlotName(pub) == SlotName(otherPub) {
 		t.Error("slot names")
 	}
 }

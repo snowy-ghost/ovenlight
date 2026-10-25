@@ -8,24 +8,20 @@ import (
 
 // Pilot Light's push messages and mailbox, opened with the connector's own code. None of
 // these needs Init or a node, and none keeps anything, so FCM can wake a cold process
-// straight into them. Keys are raw bytes: a push key's halves 32 each, as NewPushKey
-// makes them.
+// straight into them. Keys are raw bytes: a push key's halves 32 each.
 
-// PushKey is a push key for one app and owner: the X25519 private key and its public
-// half.
-type PushKey struct {
-	Private []byte
-	Public  []byte
+// NewPushKey makes a push key for one app and owner and returns its private half, which
+// Kotlin keeps wrapped under a Keystore key. PublicKey gives the public half.
+func NewPushKey() (_ []byte, err error) {
+	defer bindable(&err)
+	priv, _, err := seal.NewPushKey()
+	return priv, err
 }
 
-// NewPushKey makes a push key. Kotlin keeps the private half wrapped under a Keystore key.
-func NewPushKey() (_ *PushKey, err error) {
+// PublicKey is the public half of a push key, which the phone registers with a computer.
+func PublicKey(privateKey []byte) (_ []byte, err error) {
 	defer bindable(&err)
-	priv, pub, err := seal.NewPushKey()
-	if err != nil {
-		return nil, err
-	}
-	return &PushKey{Private: priv, Public: pub}, nil
+	return seal.PublicKey(privateKey)
 }
 
 // OpenPush opens a push message, in standard base64 as FCM carries it, and returns its

@@ -51,6 +51,15 @@ func NewPushKey() (priv, pub []byte, err error) {
 	return priv, k.PublicKey().Bytes(), err
 }
 
+// PublicKey is the public half of a push key's private key (raw, 32 bytes).
+func PublicKey(priv []byte) ([]byte, error) {
+	k, err := kem.NewPrivateKey(priv)
+	if err != nil {
+		return nil, err
+	}
+	return k.PublicKey().Bytes(), nil
+}
+
 func sealTo(pushKey []byte, info string, plain []byte) ([]byte, error) {
 	pk, err := kem.NewPublicKey(pushKey)
 	if err != nil {

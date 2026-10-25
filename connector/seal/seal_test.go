@@ -36,6 +36,12 @@ func TestSealingRoundTrips(t *testing.T) {
 	if len(priv) != 32 || len(pub) != 32 {
 		t.Fatalf("push key halves of %d and %d bytes", len(priv), len(pub))
 	}
+	if got, err := PublicKey(priv); err != nil || !bytes.Equal(got, pub) {
+		t.Fatalf("PublicKey = %x, %v, want %x", got, err, pub)
+	}
+	if _, err := PublicKey(priv[:31]); err == nil {
+		t.Error("PublicKey took a 31-byte key")
+	}
 	sealed, err := SealManifest(pub, []byte(`{"kind":"copy"}`))
 	if err != nil {
 		t.Fatal(err)
