@@ -727,6 +727,14 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 	if beats() != 4 {
 		t.Fatalf("a removed phone: %d check-ins, not 4", beats())
 	}
+
+	// With the alert off there's no check-in, and nothing held back to show.
+	d.pilot.setAlerts(false)
+	clock.add(time.Minute)
+	d.heartbeat()
+	if beats() != 4 || d.pilot.view().SleepPhoneLimit != 0 || d.pilot.lineFull != "" {
+		t.Fatalf("alert off: %d check-ins, %d phones past the line", beats(), d.pilot.view().SleepPhoneLimit)
+	}
 }
 
 func TestSweepPush(t *testing.T) {
