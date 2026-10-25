@@ -53,6 +53,11 @@ testBackGoesBetweenTheCopysOwnPages                    # iPhone only, as above
 testBackGoesBetweenLivePagesAfterACopy                 # iPhone only, as above
 testTheCopysPageComesAfterABackRefusedAsItOpens        # iPhone only, as above
 testBackDoesntBringALivePageThatMovedAsItsCopyOpened   # iPhone only, as above
+testTheCopysPageComesAfterAnAnchorTapAsItOpens         # iPhone only, as above
+testTheCopysPageComesAfterAnEmptyHashLinkAsItOpens     # iPhone only, as above
+testTheCopysPageComesAfterAHashChangeAsItOpens         # iPhone only, as above
+testTheCopysPageComesAfterAHashChangeOnceItStarted     # iPhone only, as above
+testTheCopysPageComesAfterTheLivePageStopsAsItOpens    # iPhone only, as above
 EOF
 }
 
