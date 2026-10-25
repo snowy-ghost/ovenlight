@@ -382,11 +382,13 @@ can read them.
   public key reaches the relay, so it can't make a message of its own either.
 - **What the relay and Apple see:** device tokens, sizes and times, and a generic alert
   ("Ovenlight", "New notification") that the iPhone replaces once it opens the message.
-  Never an app's name, the text or who it's from.
+  Never an app's name, the text or who it's from. The relay also keeps, for 30 days, a
+  hash of each address a connector sent alerts to, to hold its alerts to 10 phones.
 - **The purchase.** The owner's iPhone gives each of the owner's connectors its Pilot
-  Light purchase as the App Store signed it, over the tailnet, and the connector keeps it
-  in its state directory. The relay checks Apple's signature on every request, so no
-  account is needed. Whoever holds the transaction can use the relay as that purchase, so
+  Light purchase as the App Store signed it (`apple:` and the signed transaction), over
+  the tailnet, and the connector keeps it in its state directory. The relay checks
+  Apple's signature on every request, so no account is needed. Whoever holds the proof
+  can use the relay as that purchase, so
   it travels only between the owner's own devices, and the relay limits each purchase to
   ten connectors, 100 messages a minute and 2,000 a day.
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
@@ -409,7 +411,7 @@ can read them.
 ### In the mailbox
 
 With Pilot Light, the connector also leaves each person's Keep Warm copy with the relay, so
-their iPhone can open it while the computer is asleep. That is app data kept for weeks
+their phone can open it while the computer is asleep, whether or not it takes pushes. That is app data kept for weeks
 somewhere that isn't the owner's, so it is sealed like a message.
 
 - **Sealed on the computer.** Each answer in a copy is encrypted with AES-256-GCM under a
@@ -421,12 +423,13 @@ somewhere that isn't the owner's, so it is sealed like a message.
   answers are equal within one connector, and the IP address of each phone that fetches,
   which can tie one guest's phone to several owners, as its push token already can.
 - **What the relay can do:** withhold or delete objects, and wake phones. It can't read,
-  forge or roll back a copy: each list carries a sequence number the iPhone checks, and a
+  forge or roll back a copy: each list carries a sequence number the phone checks, and a
   404 never wipes anything. Only a sealed record wipes a copy.
 - **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for each
   of that person's devices, and turning copies off seals an `off` record. Each is kept for
-  30 days. A removed guest keeps what their iPhone already had, at most 30 days, and can't
-  open answers made later. A relay that withholds the record can keep a removed guest's
+  30 days, and the wake that tells a phone of it carries the record itself, so the phone
+  can act on it with no network. A removed guest keeps what their phone already had, at
+  most 30 days, and can't open answers made later. A relay that withholds the record can keep a removed guest's
   copy for those 30 days.
 - **Starter copies.** An invite link carries the connector's signing key (`sign`). The
   phone derives the starter's name and key from the link's auth key, and opens a starter
