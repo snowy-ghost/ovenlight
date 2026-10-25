@@ -275,6 +275,50 @@ class WebViewPoolTests {
     }
 
     /**
+     * Android only: Try Again over a down app's copy looks on while Ovenlight is away, since
+     * the app's screen stays on screen behind Recents or another app, and the app answering
+     * meanwhile takes the copy live by the time Ovenlight is back. The iPhone looks again as it
+     * comes back.
+     */
+    @Test
+    fun testATryAgainLooksOnWhileOvenlightIsAway() {
+        val app = recipes()
+        val appIsUp = AtomicBoolean(false)
+        val page = open(app, appIsUp = appIsUp::get) {
+            when {
+                copyMade.value != null -> null
+                appIsUp.get() -> live()
+                else -> appDown()
+            }
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy, after the app-down tries", 30_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        // As AppLifecycle leaves and comes back.
+        fun away(away: Boolean) {
+            nodes.pollingPaused = away
+            pool.timersPaused = away
+            KeepWarmSession.setAway(away)
+        }
+        try {
+            onMain {
+                page.reload()
+                away(true)
+            }
+            // Past the look's first probe.
+            Thread.sleep(2_000)
+            appIsUp.set(true)
+            Thread.sleep(4_000)
+            onMain {
+                away(false)
+                pool.cameToFront()
+            }
+            waitFor("the live app") { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        } finally {
+            onMain { away(false) }
+        }
+    }
+
+    /**
      * Android only: a copy whose renderer goes comes back in the page that replaces its own as
      * it was, on screen or off, and after a download that was under way. One shown because the
      * app is down still doesn't look by itself, but looks as it comes on screen, and the live app
