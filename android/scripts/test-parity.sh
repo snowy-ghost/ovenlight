@@ -42,17 +42,6 @@ testOnlyTLSGoesThrough                          # iPhone only: the front proxy. 
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
-testAClaimGivesTheStarterAppItsNames           # starter copies: the Android Pilot Light plan's phase 4b
-testAStarterAppIsSavedWhere10SkipsIt           # phase 4b, as above
-testAClaimEndsTheStarter                       # phase 4b, as above
-testAStarterWaitsOnItsInvitesClaim             # phase 4b, as above
-testAStarterFindsItsClaimAfter10SavesTheMemberships  # phase 4b, as above
-testAStarterAnotherInviteClaimedKeepsItsCopy   # phase 4b, as above
-testRemovingAStarterWithdrawsItsInvite         # phase 4b, as above
-testOnlyAStateWithNoLoginRegistersWithTheKey   # phase 4b, as above: whether a starter may open
-testAStarterOpensOnlyWithTheConnectorsSignature  # phase 4b, as above. android/core's TestOpensTheMailboxVectors opens the starter vectors
-testTheInviteLinkCarriesTheSigningKey          # phase 4b, as above
-testOpensAStarterOnlyWhenSigned                # phase 4b, as above
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
 testAppMessagesShowUnderTheAppAndComeQuietlyWhenOld  # notifications: the Android Pilot Light plan's phase 2 (FCM)
 testTheSleepAlertNamesTheComputerAndItsApps    # phase 2, as above
