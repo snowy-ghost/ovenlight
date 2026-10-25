@@ -62,6 +62,8 @@ class WebViewPool(
                 return page
             }
             discard(app.id)
+            // One whose renderer went hands on its copy, as replace does.
+            page.copyWhenGone?.let { showedCopy[app.id] = it }
         }
         touch(app.id)
         val page = AppPage(app, nodes.node(app), this, nodes, scope, context, copyBefore = showedCopy.remove(app.id))
