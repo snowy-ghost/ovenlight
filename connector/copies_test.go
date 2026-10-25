@@ -349,6 +349,45 @@ func TestSweepCopies(t *testing.T) {
 	}
 }
 
+// A guest whose copy is being made when the setting stops covering them is told they have
+// none, as they would be a moment later, so their phone deletes the one it has.
+func TestASettingChangedMidBuildIsNoCopy(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, _ := serveCopyApp(t, d)
+	d.loaded = true
+	release := make(chan struct{})
+	slowHit := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" && r.Header.Get(copyHeader) != "" {
+			select {
+			case slowHit <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+		w.Write([]byte("hi " + r.URL.Path))
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	app := n.App()
+	app.Port = srv.Listener.Addr().(*net.TCPAddr).Port
+	app.KeepWarm = keepWarmEveryone
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
+	getAs(n, samDev, "/slow")
+	done := make(chan *httptest.ResponseRecorder)
+	go func() { done <- getAs(n, samDev, copyPath) }()
+	<-slowHit
+	app.KeepWarm = keepWarmOwner
+	n.setApp(app)
+	d.cfg.Apps[0] = app
+	d.sweepCopies()
+	if rec := <-done; rec.Code != http.StatusNotFound || rec.Header().Get(errorHeader) != codeNotFound {
+		t.Errorf("answer: %d %s %s", rec.Code, rec.Header().Get(errorHeader), rec.Body)
+	}
+}
+
 // An invite says whose phones keep a copy, and how to let guests' keep one.
 func TestKeepWarmShareLine(t *testing.T) {
 	app := App{Name: "Coach", Slug: "coach"}

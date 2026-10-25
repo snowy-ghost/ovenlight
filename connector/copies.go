@@ -100,8 +100,8 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 		n.copies.Opened(req.Context(), c.userID())
 	}
 	path := req.URL.RequestURI()
-	if copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) ||
-		path == "/" && copies.LeftOut(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) {
+	if copies.Keepable(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) &&
+		(path == "/" || !copies.NoStore(resp.Header)) {
 		n.copies.Record(req.Context(), c.userID(), path, req.Header.Get("Accept"))
 	}
 	return nil
@@ -189,9 +189,9 @@ func (n *appNode) replayAs(c caller) copies.Fetch {
 	}
 }
 
-// deleteUnpublishedCopies deletes, through their stores, the copies of every app the
-// config no longer has, the connector running or not when it went. Only reload calls it,
-// under opMu, so no node is opening a store it deletes. With no config file read, it
+// deleteUnpublishedCopies deletes, through their stores, the copies in every app folder
+// the config no longer has, the connector running or not when it went. Only reload calls
+// it, under opMu, so no node is opening a store it deletes. With no config file read, it
 // deletes nothing.
 func (d *daemon) deleteUnpublishedCopies() {
 	d.mu.Lock()
@@ -202,7 +202,7 @@ func (d *daemon) deleteUnpublishedCopies() {
 	}
 	dirs, _ := os.ReadDir(filepath.Join(d.stateDir, "copies"))
 	for _, e := range dirs {
-		if _, ok := cfg.Find(e.Name()); !ok {
+		if _, ok := cfg.Find(e.Name()); e.IsDir() && !ok {
 			copies.Open(copiesDir(d.stateDir, e.Name())).Delete()
 		}
 	}

@@ -107,6 +107,11 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 		return err
 	}
 	defer lock.Close()
+	// Backups would keep a person's copies past their 30 days. An uninstall deletes the
+	// folder, so it's marked again at each start.
+	if err := keepOutOfBackups(filepath.Join(stateDir, "copies")); err != nil {
+		log.Printf("keeping the Keep Warm copies out of backups: %v", err)
+	}
 	ln, err := listenControl(socketPath(stateDir))
 	if err != nil {
 		return err

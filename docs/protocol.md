@@ -357,21 +357,23 @@ one someone shared, when its host is a `ts.net` name:
   doesn't answer keeps its icon, with a clock badge, when it has a copy, and dims when it
   doesn't.
 - While the copy shows because the computer can't be reached, it looks for the computer
-  every few seconds for as long as it stays on screen. A copy shown because the app is
+  every few seconds for as long as it stays on screen (on Android, also in the minute
+  after Ovenlight leaves, while its node is still up). A copy shown because the app is
   down, or its pages won't load, looks only as the app opens, after Ovenlight's lock and
   at Try Again, and asks the app itself each time (a `HEAD` of its start page through the
   connector). The app goes live once the computer answers (for that copy, once the app
   does), back on the page the copy replaced, or the one it opened on for a tapped link,
   unless the person moved on to a page the copy held. Reload, or Try Again from the copy's
   label, looks for 15 seconds, saying so on the label, and restarts a node that failed. If
-  the look gets no answer, the copy stays as it was. A change the copy turns
-  down makes the label say "Not saved" for a moment, and VoiceOver and TalkBack say it
-  too. A form that sends one stays as it was, with what the person typed. Send Feedback
-  waits for the computer. A copy whose page ends shows again at once, and one that can't
-  load gives way to an error with Try Again. On Android the copy shows again on the page it
-  replaced, or the one it opened on for a tapped link, when it holds that page. One shown
-  because the app is down or its pages won't load then looks for 15 seconds as it comes on
-  screen, back from another app too.
+  the look gets no answer, the copy stays as it was. A change the copy turns down makes
+  the label say "Not saved" for a moment when the person made it (within 10 seconds of
+  their touch, or while they type), and VoiceOver and TalkBack say it too. One the page
+  sends by itself is turned down without a word. A form that sends one stays as it was,
+  with what the person typed. Send Feedback waits for the computer. A copy whose page ends
+  shows again at once, and one that can't load gives way to an error with Try Again. On
+  Android the copy shows again on the page it replaced, or the one it opened on for a
+  tapped link, when it holds that page. One shown because the app is down or its pages
+  won't load then looks for 15 seconds as it comes on screen, back from another app too.
 - The copy is part of the app's data on the phone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one. On Android, if
   the key that seals copies stops working, the next fetch deletes every copy and makes a

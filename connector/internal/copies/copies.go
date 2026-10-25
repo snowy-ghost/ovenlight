@@ -54,13 +54,12 @@ const (
 // answered only with errors. The member's last copy stays as it was.
 var ErrUnavailable = errors.New("the app isn't answering")
 
-// ErrNoCopy is a build for a member who hasn't opened the app for requestTTL, or whose
-// start page the app refused, or answered with something a copy can't keep: the member
-// has no copy, and their last one goes.
+// ErrNoCopy is a build for a member who hasn't opened the app for requestTTL, whose start
+// page the app refused or answered with something a copy can't keep, or who was deleted,
+// even while it waited: the member has no copy, and their last one goes.
 var ErrNoCopy = errors.New("no copy of the app is kept for this person")
 
-// errDeleted is a build, or a write for one, after its member or the whole store was
-// deleted.
+// errDeleted is a build's write after its member or the whole store was deleted.
 var errDeleted = errors.New("the copies were deleted")
 
 // Request is one recorded GET.
@@ -152,23 +151,12 @@ func newStore(dir string) *Store {
 	return &Store{dir: dir, Now: func() time.Time { return time.Now().Round(0) }, members: map[string]*member{}}
 }
 
-// Worth reports whether a GET the connector passed to the app belongs in the member's
-// copy: one the app answered in full (any 2xx but a partial one, or a redirect), or
-// confirmed with a 304, which the member's cache then holds. Not a stream or an upgrade,
-// not one the app marked no-store, not one too long to keep, and not one whose query may
-// carry a secret, since the paths are kept on disk to replay.
-func Worth(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
-	return !NoStore(resp) && keepable(method, u, req, status, resp)
-}
-
-// LeftOut reports whether a GET would belong in the member's copy but for the no-store
-// the app marked it with.
-func LeftOut(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
-	return NoStore(resp) && keepable(method, u, req, status, resp)
-}
-
-// keepable is Worth, no-store aside.
-func keepable(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
+// Keepable reports whether a GET the connector passed to the app belongs in the member's
+// copy, no-store aside (see NoStore): one the app answered in full (any 2xx but a partial
+// one, or a redirect), or confirmed with a 304, which the member's cache then holds. Not a
+// stream or an upgrade, not one too long to keep, and not one whose query may carry a
+// secret, since the paths are kept on disk to replay.
+func Keepable(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
 	switch {
 	case method != http.MethodGet, req.Get("Range") != "", req.Get("Upgrade") != "":
 		return false
@@ -374,7 +362,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case m == nil || s.members[userID] != m:
 			// Deleted, maybe while this waited: never made again from here.
 			s.mu.Unlock()
-			return nil, errDeleted
+			return nil, ErrNoCopy
 		case !m.openedLately(now):
 			s.mu.Unlock()
 			return nil, ErrNoCopy
