@@ -418,7 +418,8 @@ struct Mailbox: Sendable {
 
     /// Brings the invite's starter copy into a new data store, if the connector left one and
     /// the link's signing key signed it. Nil for a link without one, a 404 (the owner has no
-    /// Pilot Light, or the connector hasn't sealed it yet), and anything that doesn't check.
+    /// Pilot Light, or the connector hasn't sealed it yet), one as old as a copy may be, and
+    /// anything that doesn't check.
     /// Only for a claim whose key registered the node: a link for a network already joined
     /// is never tested, so its signing key could be anyone's.
     func openStarter(for claim: PendingClaim, now: Date = .now) async -> Starter? {
@@ -433,11 +434,14 @@ struct Mailbox: Sendable {
               let manifest = MailboxManifest.decode(plain), manifest.kind == "starter",
               PushKeys.normalized(manifest.host) == PushKeys.normalized(invite.host),
               let expires = manifest.expires, expires > now,
-              let copy = CopyManifest.decode(plain), copy.entry(for: KeepWarm.target(of: invite.appURL)) != nil else { return nil }
+              let copy = CopyManifest.decode(plain), copy.entry(for: KeepWarm.target(of: invite.appURL)) != nil,
+              now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return nil }
         let storeID = UUID()
-        // Counted as due for a fresh copy at once, so the first live load brings the guest's own.
+        // Aged from when its computer made it, as a mailbox copy is, so a relay serving an old
+        // one can't stretch it, and due for a fresh copy at once, so the first live load brings
+        // the guest's own.
         guard await bring(copy, sealed: manifest.sealedBodies, into: storeID, fetch: fetchBody),
-              (try? store.commit(manifest: plain, fetched: now - KeepWarm.refreshInterval, for: storeID)) != nil else {
+              (try? store.commit(manifest: plain, fetched: min(now - KeepWarm.refreshInterval, copy.made), for: storeID)) != nil else {
             store.remove(storeID)
             return nil
         }

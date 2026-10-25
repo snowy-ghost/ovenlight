@@ -424,6 +424,31 @@ final class MailboxFetchTests: XCTestCase {
         let unsigned = await mailbox.openStarter(for: claim(), now: now)
         XCTAssertNil(unsigned, "a link without a signing key")
     }
+
+    /// A starter ages from when its computer made it, as a mailbox copy does, so a relay
+    /// serving an old one can't stretch it past a copy's age, and is due for a fresh copy at once.
+    func testAStarterAgesFromWhenItWasMade() async throws {
+        let starter = vectors.starter
+        let keys = MailboxSeal.Starter(authKey: starter.authKey, host: host)
+        let signer = Curve25519.Signing.PrivateKey()
+        let invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: starter.authKey, owner: "Riley",
+                                app: "chores", invite: "i1", host: host, name: "Chores", to: "Sam",
+                                sign: MailboxSeal.name(signer.publicKey.rawRepresentation))
+        func open(made: Date) async throws -> Mailbox.Starter? {
+            var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(starter.plain.utf8)) as? [String: Any])
+            fields["made"] = ISO8601DateFormatter().string(from: made)
+            let remade = try JSONSerialization.data(withJSONObject: fields)
+            let sealed = try XCTUnwrap(AES.GCM.seal(try signer.signature(for: remade) + remade, using: keys.key).combined)
+            StubProtocol.answers["/v1/box/s/\(starter.name)"] = (200, [:], sealed)
+            return await mailbox.openStarter(for: PendingClaim(invite: invite, accepted: now, registeredNode: true), now: now)
+        }
+        let old = try await open(made: now - 31 * 24 * 3600)
+        XCTAssertNil(old, "made 31 days ago")
+        let fresh = try await XCTUnwrapAsync(try await open(made: now))
+        XCTAssertNotNil(store.copy(for: fresh.storeID, now: now))
+        let stamp = try XCTUnwrap(store.stamp(for: fresh.storeID, now: now))
+        XCTAssertGreaterThanOrEqual(now.timeIntervalSince(stamp.fetched), KeepWarm.refreshInterval, "due at once")
+    }
 }
 
 private func XCTUnwrapAsync<T>(_ value: @autoclosure () async throws -> T?, file: StaticString = #filePath, line: UInt = #line) async throws -> T {
