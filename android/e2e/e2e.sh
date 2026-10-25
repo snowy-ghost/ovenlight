@@ -5,7 +5,7 @@
 # connector runs from this run's folder with its own HOME, config and state, logs in only to
 # the local Headscale, and stops by its recorded pid.
 #
-#   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | shortcuts | conditions | perf | keepwarm] [avd]
+#   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | shortcuts | conditions | perf | keepwarm | pilotlight] [avd]
 #
 # gates runs Phase 1's checks G2 to G5 through the debug lab. signin goes through the
 # launcher's Connect card and the sign-in page in Chrome's Custom Tab, approves the phone
@@ -67,6 +67,17 @@
 # saying it's a copy, and goes live once the connector is back. A copy left for Home goes live
 # on return, and in airplane mode a cold open shows the copy at once and says the phone is
 # offline.
+# pilotlight runs Pilot Light's mailbox with no push, against a frozen copy of the relay under
+# wrangler dev (RELAY_REF of ~/src/ovenlight-relay-android, android-pilot-light by default) and a
+# connector holding a purchase the relay's test root signed. The owner's phone registers with no
+# address; a write through Recipes reaches the relay sealed at the connector's round; with the
+# connector stopped and the phone's own copy deleted, a look fetches the copy from the mailbox,
+# which opens read-only at the app's address. Then a fresh guest opens an invite with the
+# connector stopped and gets its starter copy, which keeps its storage once the claim lands; the
+# guest's removal reaches the relay, and the mailbox's removed record, taken as a wake would
+# (the debug build's mailboxNow), wipes the copy and ends access.
+# Last, the owner's pass again with Play services disabled. It boots -read-only, since it
+# disables Play services.
 # Each writes what it saw to
 # android/e2e/out/: gates.txt, logs and screenshots.
 #
@@ -104,6 +115,7 @@ D=$(mktemp -d "${TMPDIR:-/tmp}/ovl-e2e.XXXX")
 mkdir -p $OUT
 rm -f "$OUT"/*.png "$OUT"/*.log "$OUT/gates.txt"
 pids=
+groups=
 connector_pid=
 emulator_port=
 chrome_flags=
@@ -128,6 +140,8 @@ stop_connector() {
 cleanup() {
   stop_connector
   for p in $pids; do kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done
+  for g in $groups; do kill -- -"$g" 2>/dev/null || true; wait "$g" 2>/dev/null || true; done
+  cp $D/*.jsonl $D/st/mailbox.json $D/st/push.json $OUT/ 2>/dev/null || true
   cp $D/*.log $OUT/ 2>/dev/null || true
   if [[ -n $emulator_port ]]; then
     a logcat -d > $OUT/logcat.log 2>/dev/null || true
@@ -157,7 +171,7 @@ until_ok() {
 }
 
 [[ -x $HS ]] || fail "no headscale at $HS"
-[[ $SCENARIO =~ ^(gates|signin|screens|app|chrome|downloads|upload|return|guests|sharing|shortcuts|conditions|perf|keepwarm)$ ]] || fail "unknown scenario $SCENARIO"
+[[ $SCENARIO =~ ^(gates|signin|screens|app|chrome|downloads|upload|return|guests|sharing|shortcuts|conditions|perf|keepwarm|pilotlight)$ ]] || fail "unknown scenario $SCENARIO"
 [[ -z ${OVENLIGHT_E2E_CONDITION:-} || $OVENLIGHT_E2E_CONDITION =~ ^(dark|font|threebutton|landscape)$ ]] || fail "unknown condition $OVENLIGHT_E2E_CONDITION"
 
 say "the test CA in $CA, made once, and a *.$BASE certificate for this run"
@@ -273,6 +287,32 @@ if [[ $SCENARIO == perf ]]; then
   for app in garden notes; do mkdir -p $D/$app; printf '<!doctype html><meta charset="utf-8"><title>%s</title><h1>%s</h1>\n' $app $app > $D/$app/index.html; done
 fi
 
+RELAY_ENV=
+if [[ $SCENARIO == pilotlight ]]; then
+  say "the relay at ${RELAY_REF:=android-pilot-light}, a frozen copy under wrangler dev, with a fake APNs, a fake App Store and a test root"
+  RELAY_REPO=${RELAY_REPO:-$HOME/src/ovenlight-relay-android}
+  mkdir -p $D/relay
+  git -C $RELAY_REPO archive "$RELAY_REF" | tar -x -C $D/relay
+  cp -cR $RELAY_REPO/node_modules $D/relay/
+  APNSPORT=$(port) STOREPORT=$(port) RELAYPORT=$(port) INSPECTPORT=$(port)
+  RELAYURL=http://127.0.0.1:$RELAYPORT/
+  # The connector's own address for it, and the phone's, through adb reverse.
+  RELAY_ENV="OVENLIGHT_RELAY_URL=${RELAYURL%/}"
+  PHONE_RELAY=http://localhost:$RELAYPORT/
+  ( cd $D/relay && node scripts/dev-vars.mjs > $D/proof.txt )
+  sed -i '' -e "s|^APNS_BASE=.*|APNS_BASE=\"http://127.0.0.1:$APNSPORT\"|" -e "s|^APPSTORE_BASE=.*|APPSTORE_BASE=\"http://127.0.0.1:$STOREPORT\"|" $D/relay/.dev.vars
+  ( cd $D/relay && exec node scripts/fake-apns.mjs $APNSPORT > $D/apns.jsonl 2> $D/apns.log ) &
+  pids="$pids $!"
+  ( cd $D/relay && exec node scripts/fake-appstore.mjs $STOREPORT > $D/appstore.jsonl 2> $D/appstore.log ) &
+  pids="$pids $!"
+  # In a process group of its own, which cleanup stops whole: wrangler doesn't pass a signal on
+  # to the workerd it starts.
+  ( cd $D/relay && exec python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+      env WRANGLER_SEND_METRICS=false node node_modules/wrangler/bin/wrangler.js dev --ip 127.0.0.1 --port $RELAYPORT --inspector-port $INSPECTPORT > $D/relay.log 2>&1 ) &
+  groups="$groups $!"
+  until_ok 90 sh -c "curl -s ${RELAYURL}nowhere | grep not_found" || fail "the relay didn't start: $(tail -5 $D/relay.log)"
+fi
+
 say "the connector, built from the tree, with its own HOME, config and state"
 export GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)"
 go -C $ROOT/connector build -o $D/ovenlight .
@@ -283,9 +323,15 @@ for app in $apps; do
   c publish --config $D/config.json --state $D/st --port $(port) --name "$name" --slug $app \
     --run "python3 $ROOT/android/e2e/app.py" --dir "$D/$app" >> $D/publish.log 2>&1 || fail "publish $app: $(cat $D/publish.log)"
 done
+# As the owner's Ovenlight would have sent it (PUT /v1/pilot-light), signed by the relay's test root.
+if [[ $SCENARIO == pilotlight ]]; then
+  mkdir -p -m 700 $D/st
+  python3 -c 'import json, sys; json.dump({"proof": open(sys.argv[1]).read().strip(), "connector": "e2eConnectorAAAAAAAAAA"}, open(sys.argv[2], "w"))' $D/proof.txt $D/st/pilot-light.json
+  chmod 600 $D/st/pilot-light.json
+fi
 # Starts the connector, and waits until it serves every app. keepwarm stops and starts it again.
 start_connector() {
-  ( exec env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight run --config $D/config.json --state $D/st \
+  ( exec env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $RELAY_ENV $D/ovenlight run --config $D/config.json --state $D/st \
       --control-url $CTRL --auth-key $KEY --dev-tls-cert $D/leaf.pem --dev-tls-key $D/leaf.key \
       --dev-headscale $HS --dev-headscale-config $D/headscale.yaml >> $D/connector.log 2>&1 ) &
   connector_pid=$!
@@ -299,10 +345,14 @@ for p in ${OVENLIGHT_E2E_PORTS:-$(seq 5554 2 5582)}; do
   if ! adb devices | grep "^emulator-${p}[[:space:]]" >/dev/null; then emulator_port=$p; break; fi
 done
 [[ -n $emulator_port ]] || fail "no free emulator port"
-OVENLIGHT_AVD_FLAGS="${OVENLIGHT_AVD_FLAGS:-} -tcpdump $D/emulator.pcap" $ROOT/android/scripts/avds.sh boot $AVD $emulator_port >/dev/null || { emulator_port=; fail "the emulator didn't boot"; }
+avd_flags="${OVENLIGHT_AVD_FLAGS:-} -tcpdump $D/emulator.pcap"
+# pilotlight disables Play services, which only a boot that saves nothing may.
+if [[ $SCENARIO == pilotlight && $avd_flags != *-read-only* ]]; then avd_flags="$avd_flags -read-only"; fi
+OVENLIGHT_AVD_FLAGS=$avd_flags $ROOT/android/scripts/avds.sh boot $AVD $emulator_port >/dev/null || { emulator_port=; fail "the emulator didn't boot"; }
 S=emulator-$emulator_port
 [[ -z $(a shell pm path $PKG 2>/dev/null) ]] || fail "Ovenlight is already on $AVD; this run would replace it"
 a reverse tcp:$HSPORT tcp:$HSPORT >/dev/null
+[[ -z ${RELAYPORT:-} ]] || a reverse tcp:$RELAYPORT tcp:$RELAYPORT >/dev/null
 a install $APK >/dev/null
 a shell "am start -W -n $PKG/.MainActivity --ez writeProxySecret true" >/dev/null
 until_ok 20 a shell run-as $PKG cat files/proxy.txt || fail "the app didn't write its proxy file"
@@ -399,6 +449,11 @@ await_text() {
     (( missing == 0 )) && return 0
     sleep 1
   done
+  return 1
+}
+# Waits up to $1 seconds for a line of the screen's text matching the regular expression $2.
+await_matching() {
+  for i in $(seq 1 $1); do screen_text | grep -E -- "$2" >/dev/null && return 0; sleep 1; done
   return 1
 }
 
@@ -783,11 +838,6 @@ fetch("/__ovenlight/whoami").then(r => r.json()).then(j => show("copy", j.copy ?
 </script></body></html>
 EOF
   printf '%s\n' '{"dish": "Soup"}' > $D/recipes/data.json
-  # Waits up to $1 seconds for a line of the screen's text matching the regular expression $2.
-  await_matching() {
-    for i in $(seq 1 $1); do screen_text | grep -E -- "$2" >/dev/null && return 0; sleep 1; done
-    return 1
-  }
   # Back to the launcher, from Recipes.
   to_launcher() {
     a shell input keyevent KEYCODE_BACK; sleep 2
@@ -862,6 +912,221 @@ EOF
   note "offline: $(screen_text | grep -E '^This phone is offline' | head -1)"
   a shell cmd connectivity airplane-mode disable
   say "PASSED"
+  exit 0
+fi
+
+if [[ $SCENARIO == pilotlight ]]; then
+  mode_start=$SECONDS
+  # keepwarm's page, with a write: a note posted to the app, then read back from it.
+  cat > $D/recipes/index.html <<'EOF'
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recipe Box</title>
+<style>p { margin: 16px; font-size: 18px; }</style></head>
+<body><h1>Recipe Box</h1><p id="origin"></p><p id="kept"></p><p id="save">save waiting</p><p id="note">note waiting</p><p id="copy">whoami waiting</p>
+<script>
+const show = (id, text) => document.getElementById(id).textContent = text;
+show("origin", "origin " + location.origin);
+show("kept", "kept " + localStorage.getItem("kept"));
+localStorage.setItem("kept", "yes");
+fetch("/upload", { method: "POST", headers: { "X-Name": "note.txt" }, body: "Soup at seven" })
+  .then(r => show("save", "save " + r.status + " " + r.headers.get("Ovenlight-Error")), () => show("save", "save failed"))
+  .finally(() => fetch("/uploaded/note.txt").then(r => r.ok ? r.text() : "missing " + r.status).then(t => show("note", "note " + t), () => show("note", "note failed")));
+fetch("/__ovenlight/whoami").then(r => r.json()).then(j => show("copy", j.copy ? "copy at " + j.copy.at : "live"), () => show("copy", "whoami failed"));
+</script></body></html>
+EOF
+  box() { node $HERE/box.mjs $D/st/mailbox.json $RELAYURL "$@"; }
+  # How many times the relay was asked for an object, as wrangler logs each request.
+  asked() { LC_ALL=C grep -c "GET /v1/box/$1 " $D/relay.log || true; }
+  # The key of an addressless registration for Recipes, the owner's ($1 owner) or a guest's, other
+  # than the keys after it, with alerts, wakes and the sleep alert off. Fails on any with an address.
+  registration() { python3 - $D/st/push.json "$@" <<'EOF'
+import json, sys
+role, known = sys.argv[2], sys.argv[3:]
+regs = [r for r in json.load(open(sys.argv[1]))["devices"] if r["app"] == "recipes"]
+assert not [r for r in regs if r.get("to")], "a registration with an address: %s" % regs
+new = [r for r in regs if bool(r.get("owner")) == (role == "owner") and r.get("key") and r["key"] not in known and not (r.get("alerts") or r.get("wakes") or r.get("sleep"))]
+if not new:
+    sys.exit(1)
+print(new[0]["key"])
+EOF
+  }
+  phone_now() { a shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r'; }
+  # Whether Ovenlight logged a line holding $2 since $1, under its own tag or $3.
+  logged() { a logcat -d -T "$1" -s ${3:-Ovenlight} 2>/dev/null | LC_ALL=C grep -F -- "$2" >/dev/null; }
+  # The store folders Ovenlight keeps copies in.
+  copies() { a shell run-as $PKG sh -c "'ls no_backup/Ovenlight/copies 2>/dev/null || true'" | tr -d '\r'; }
+  # Ovenlight started afresh, with the extras given.
+  launch() { a shell am force-stop $PKG; a shell "am start -W -n $PKG/.MainActivity $*" >/dev/null; }
+  # Ovenlight's relay, this run's, which takes from the next launch.
+  use_relay() { launch --es relayURL $PHONE_RELAY; a shell am force-stop $PKG; }
+  # Ovenlight from nothing: a new install has no push key, membership or copy.
+  fresh_install() {
+    a uninstall $PKG >/dev/null 2>&1 || true
+    a install $APK >/dev/null
+    use_relay
+  }
+  known_slots=
+  owner_keys=
+  # Checks 1 to 3 as the owner, on Ovenlight as installed with this run's relay and the connector
+  # serving: the phone registers with no address, a write through Recipes reaches the relay
+  # sealed at the connector's round, and with the connector stopped and the phone's own copy
+  # deleted (or the copy fetched over the tailnet would stand for ten minutes), a look brings the
+  # mailbox's, which opens read-only at the app's address. $1 names the pass. Leaves the
+  # connector stopped.
+  owner_pass() {
+    local pass=$1 start key slot before since_open
+    say "pilotlight ($pass): the owner's phone registers Recipes with no address"
+    launch --ei keepWarmSettleSeconds 2
+    owner_launcher
+    start=$SECONDS
+    until_ok 120 registration owner $owner_keys || fail "no addressless registration for the owner's phone: $(cat $D/st/push.json 2>/dev/null)"
+    key=$(registration owner $owner_keys)
+    owner_keys="$owner_keys $key"
+    note "registered in $((SECONDS - start)) s after the launcher showed: a key, no address, alerts, wakes and the sleep alert off"
+
+    say "pilotlight ($pass): a write through Recipes, sealed on the relay at the connector's round"
+    tap_text Recipes
+    close_tip
+    await_text 60 "Recipe Box" live "save 200 null" "note Soup at seven" || { shot pilotlight-$pass-live-failed; fail "Recipes never wrote its note live: $(screen_text | tr '\n' '|')"; }
+    start=$SECONDS
+    until_ok 300 box find m $known_slots || fail "no manifest for the phone reached the relay: $(tail -5 $D/connector.log)"
+    slot=$(box find m $known_slots)
+    known_slots="$known_slots $slot"
+    until_ok 180 box sealed $slot 'Soup at seven' || fail "the note isn't in the copy sealed on the relay: $(box sealed $slot 'Soup at seven' 2>&1)"
+    note "$(box sealed $slot 'Soup at seven'), $((SECONDS - start)) s after the write"
+
+    say "pilotlight ($pass): the connector stopped, and a look brings the mailbox's copy"
+    a shell input keyevent KEYCODE_BACK; sleep 2
+    a shell am force-stop $PKG
+    a shell run-as $PKG sh -c "'rm -r no_backup/Ovenlight/copies/*'" >/dev/null 2>&1 || true
+    [[ -z $(copies) ]] || fail "the phone's own copy is still there: $(copies)"
+    stop_connector
+    before=$(asked $slot)
+    since_open=$(phone_now)
+    launch
+    await_text 90 Recipes Pantry || fail "no launcher with the connector stopped: $(screen_text | tr '\n' '|')"
+    start=$SECONDS
+    until_ok 120 logged "$since_open" "mailbox: recipes.$BASE: updated" ||
+      fail "the look didn't bring the mailbox's copy: $(a logcat -d -T "$since_open" -s Ovenlight 2>/dev/null | tail -20)"
+    (( $(asked $slot) > before )) || fail "the copy came from somewhere other than the relay"
+    note "the look brought the copy from the mailbox $((SECONDS - start)) s after the launcher showed"
+    tap_text Recipes
+    await_matching 60 '^copy at ' || { shot pilotlight-$pass-copy-failed; fail "Recipes never opened the mailbox's copy: $(screen_text | tr '\n' '|')"; }
+    await_text 10 "origin https://recipes.$BASE" "note Soup at seven" "save 503 read_only" ||
+      { shot pilotlight-$pass-copy-failed; fail "the mailbox's copy isn't the app as it was, read-only: $(screen_text | tr '\n' '|')"; }
+    shot pilotlight-$pass-copy
+    note "the mailbox's copy opened: $(screen_text | grep -E '^(origin|note|save|copy at) ' | tr '\n' '|')"
+  }
+
+  say "pilotlight: the owner's computer holds a purchase the relay's test root signed"
+  c pilot-light --config $D/config.json --state $D/st > $D/pilot.txt 2>&1 || fail "pilot-light: $(cat $D/pilot.txt)"
+  grep 'Pilot Light: on until' $D/pilot.txt >/dev/null || fail "the connector doesn't hold the purchase: $(cat $D/pilot.txt)"
+  note "$(grep 'Pilot Light: on until' $D/pilot.txt)"
+  shareable_recipes Owen
+  use_relay
+  owner_pass owner
+
+  say "pilotlight: an invite leaves its starter copy on the relay"
+  start_connector
+  link=$(share recipes Sam)
+  [[ $link == *sign=* ]] || fail "the invite link carries no signing key: $link"
+  start=$SECONDS
+  until_ok 120 box find s || fail "no starter copy reached the relay: $(tail -5 $D/connector.log)"
+  starter=$(box find s)
+  note "$(box sealed $starter 'Recipe Box'), $((SECONDS - start)) s after the invite"
+  stop_connector
+
+  say "pilotlight: a fresh guest opens the invite with the connector stopped, and gets the starter copy"
+  fresh_install
+  a shell "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -p $PKG -d '$link'" >/dev/null
+  await_text 30 "Join Owen’s Recipes?" Join || { shot pilotlight-starter-failed; fail "the invite didn't ask to join: $(screen_text | tr '\n' '|')"; }
+  tap_text Join
+  start=$SECONDS
+  await_text 120 "Open Recipes" || { shot pilotlight-starter-failed; fail "the invite didn't offer its starter copy: $(screen_text | tr '\n' '|')"; }
+  (( $(asked $starter) > 0 )) || fail "the starter copy didn't come from the relay"
+  note "Open Recipes $((SECONDS - start)) s after Join, the claim waiting: $(screen_text | grep -v '^Open Recipes$' | head -2 | tr '\n' '|')"
+  shot pilotlight-starter-join
+  tap_text "Open Recipes"
+  close_tip
+  await_matching 60 '^copy at ' || { shot pilotlight-starter-failed; fail "the starter copy didn't open: $(screen_text | tr '\n' '|')"; }
+  await_text 10 "origin https://recipes.$BASE" "save 503 read_only" || fail "the starter copy isn't at the app's address, read-only: $(screen_text | tr '\n' '|')"
+  shot pilotlight-starter
+  note "the starter copy opened: $(screen_text | grep -E '^(origin|kept|save|copy at) ' | tr '\n' '|')"
+
+  say "pilotlight: the connector back, the claim lands, and the app keeps the starter's storage"
+  since_claim=$(phone_now)
+  start_connector
+  start=$SECONDS
+  await_text 120 live "kept yes" || { shot pilotlight-claim-failed; fail "Recipes didn't go live with its storage: $(screen_text | tr '\n' '|')"; }
+  logged "$since_claim" "claimed recipes.$BASE" || fail "no claim landed: $(a logcat -d -T "$since_claim" -s Ovenlight 2>/dev/null | tail -20)"
+  c guests --config $D/config.json --state $D/st > $D/guests.txt 2>&1 || true
+  grep Sam $D/guests.txt >/dev/null || fail "the connector doesn't list Sam: $(cat $D/guests.txt)"
+  note "claimed, and live with kept yes, $((SECONDS - start)) s after the connector served"
+
+  say "pilotlight: Keep Warm for guests, and Sam's phone registers with no address"
+  script -q /dev/null env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight publish --config $D/config.json --state $D/st \
+    --slug recipes --keep-warm everyone < /dev/null > $D/keep-warm.txt 2>&1 || fail "keep-warm everyone: $(tail -5 $D/keep-warm.txt)"
+  until_ok 120 registration guest || fail "no addressless registration for Sam's phone: $(cat $D/st/push.json)"
+  # Sam's opening before Keep Warm covered guests counted for nothing: the copy waits for the next.
+  launch
+  await_text 60 "Recipes, from Owen" || fail "no Recipes in Sam's launcher: $(screen_text | tr '\n' '|')"
+  tap_text "Recipes, from Owen"
+  await_text 60 live || fail "Recipes didn't open live for Sam: $(screen_text | tr '\n' '|')"
+  start=$SECONDS
+  until_ok 300 box find m $known_slots || fail "no manifest for Sam reached the relay: $(tail -5 $D/connector.log)"
+  guest_slot=$(box find m $known_slots)
+  known_slots="$known_slots $guest_slot"
+  note "$(box sealed $guest_slot 'Recipe Box'), $((SECONDS - start)) s after Sam's opening"
+  read kind guest_seq sent <<< "$(box slot $guest_slot)"
+
+  say "pilotlight: Sam is removed, and the removed record reaches the relay"
+  a shell input keyevent KEYCODE_BACK; sleep 2
+  # Out of the way, so the phone hears of it only at its next open.
+  a shell am force-stop $PKG
+  kept=$(copies)
+  [[ -n $kept ]] || fail "Sam's phone keeps no copy"
+  sum=$(box sum $guest_slot)
+  c revoke --config $D/config.json --state $D/st --app recipes Sam > $D/revoke.txt 2>&1 || fail "revoke: $(cat $D/revoke.txt)"
+  grep 'Removed Sam from recipes' $D/revoke.txt >/dev/null || fail "revoke didn't remove Sam: $(cat $D/revoke.txt)"
+  revoked() { local kind seq sent; read kind seq sent <<< "$(box slot $guest_slot)"; [[ $kind == removed ]] && (( seq > guest_seq )) && [[ $(box sum $guest_slot) != "$sum" ]]; }
+  start=$SECONDS
+  until_ok 120 revoked || fail "no removed record reached the relay: $(box slot $guest_slot)"
+  note "the relay holds $guest_slot as removed at seq $(box slot $guest_slot | cut -d' ' -f2), $((SECONDS - start)) s after the revoke"
+  stop_connector
+
+  say "pilotlight: at Sam's next open, the mailbox's removed record wipes the copy and takes Recipes away"
+  # Android has no wake yet, and a look asks the mailbox only for a copy ten minutes old, so the
+  # debug build's mailboxNow runs a wake's work. The control server is out of the phone's reach:
+  # one that answers tells the phone first that its device is gone, and that ends access too.
+  a reverse --remove tcp:$HSPORT >/dev/null
+  since_open=$(phone_now)
+  launch --ez mailboxNow true
+  start=$SECONDS
+  # await_text answers the lock first, which holds the launch's extras back.
+  await_text 60 "No longer shared with you" || { shot pilotlight-removed-failed; fail "Recipes wasn't taken away: $(screen_text | tr '\n' '|')"; }
+  logged "$since_open" "mailboxNow: recipes.$BASE removed" OvenlightLab ||
+    fail "something other than the mailbox's record removed Recipes: $(a logcat -d -T "$since_open" -s OvenlightLab Ovenlight 2>/dev/null | tail -20)"
+  note "the removed record took Recipes away $((SECONDS - start)) s after the open, with the notice"
+  shot pilotlight-removed
+  for store in $kept; do [[ $(copies) != *$store* ]] || fail "the copy in $store is still on the phone"; done
+  note "the copy in $kept is gone"
+  tap_text OK
+  a reverse tcp:$HSPORT tcp:$HSPORT >/dev/null
+
+  say "pilotlight: Play services off on this read-only boot, and the owner's pass again"
+  a uninstall $PKG >/dev/null
+  a shell pm disable-user --user 0 com.google.android.gms >/dev/null
+  [[ $(a shell pm list packages -d | tr -d '\r') == *package:com.google.android.gms* ]] || fail "Play services is still on"
+  start_connector
+  fresh_install
+  uid=$(a shell pm list packages -U $PKG | tr -d '\r' | sed -n 's/.* uid:\([0-9]*\).*/\1/p')
+  since_gms=$(phone_now)
+  owner_pass nogms
+  a logcat -d -T "$since_gms" --uid=$uid '*:E' > $OUT/pilotlight-nogms-errors.log 2>/dev/null || true
+  ! LC_ALL=C grep -E ' (Ovenlight[A-Za-z]*|AndroidRuntime) *:|[Gg]ms|GooglePlay|Firebase|FATAL' $OUT/pilotlight-nogms-errors.log >/dev/null ||
+    fail "errors from Ovenlight without Play services: $(LC_ALL=C grep -E ' (Ovenlight[A-Za-z]*|AndroidRuntime) *:|[Gg]ms|GooglePlay|Firebase|FATAL' $OUT/pilotlight-nogms-errors.log | head -5)"
+  note "no errors from Ovenlight's own code; $(LC_ALL=C grep -c ' E ' $OUT/pilotlight-nogms-errors.log || true) error lines in all from its process (pilotlight-nogms-errors.log)"
+  say "PASSED in $(( (SECONDS - mode_start) / 60 )) min"
   exit 0
 fi
 
