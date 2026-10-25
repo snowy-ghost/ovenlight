@@ -379,11 +379,18 @@ func (s *scene) write(slug string) {
 	}
 }
 
-// phone registers one of who's devices with the app, which then opens it.
+// phone registers one of who's devices with the app, as an iPhone does, and the app
+// then opens it.
 func (s *scene) phone(slug string, who Identity, name, token string, notify bool) *phone {
 	s.t.Helper()
 	dv := newDevice(s.t, token)
-	if rec := s.send(slug, who, http.MethodPost, pushPath, dv.body(notify)); rec.Code != 200 {
+	return s.phoneWith(slug, who, name, dv, dv.body(notify))
+}
+
+// phoneWith is phone with the registration's body.
+func (s *scene) phoneWith(slug string, who Identity, name string, dv device, body string) *phone {
+	s.t.Helper()
+	if rec := s.send(slug, who, http.MethodPost, pushPath, body); rec.Code != 200 {
 		s.t.Fatalf("registering: %d %s", rec.Code, rec.Body)
 	}
 	s.send(slug, who, http.MethodGet, "/", "")
@@ -601,6 +608,34 @@ func (s *scene) manifestPuts(from int) []string {
 		}
 	}
 	return out
+}
+
+// wakesOf is the wakes asked for the phone since the relay's from'th request, each as
+// the record it carried, "" for none.
+func (s *scene) wakesOf(p *phone, from int) []string {
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	var out []string
+	for _, c := range s.relay.requests[from:] {
+		if c.Path != "/v1/wake" {
+			continue
+		}
+		for _, dv := range c.Body["devices"].([]any) {
+			if tokenOf(dv) == p.token {
+				record, _ := dv.(map[string]any)["record"].(string)
+				out = append(out, record)
+			}
+		}
+	}
+	return out
+}
+
+// isRecord checks that a wake carried the phone's revocation as the relay holds it.
+func (s *scene) isRecord(p *phone, record string) {
+	s.t.Helper()
+	if want := base64.StdEncoding.EncodeToString(s.relay.object(slotOf(s.t, p.device))); record != want || s.manifest(p).Kind != p.want {
+		s.t.Errorf("%s's wake carried %q, not the %s record %q", p.name, record, p.want, want)
+	}
 }
 
 func (s *scene) requests() int {
@@ -1010,6 +1045,78 @@ func TestMailboxScenarios(t *testing.T) {
 			s.relay.mu.Unlock()
 			if w := s.relay.calls("/v1/wake"); len(w) != wakes+1 || !strings.Contains(fmt.Sprint(w[len(w)-1].Body), landed.token) {
 				t.Errorf("wakes after the round was cut off: %v", w[wakes:])
+			}
+		}},
+		{"7 a revocation's wake outlasts the hour's two", func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			woken := s.clock.now()
+			s.write("coach")
+			s.round(mailboxPace)
+			if got := s.wakesOf(tablet, 0); len(got) != 2 || got[0] != "" {
+				t.Fatalf("the copies' wakes: %q", got)
+			}
+			// Woken twice this hour, Sam's removal waits for the hour's end. The relay then
+			// paces its wake, fails for a moment, and finds the token gone.
+			from := s.requests()
+			s.relay.setResult(tablet.token, push.Result{Status: push.StatusPaced})
+			s.remove(sam)
+			tablet.want = mailbox.KindRemoved
+			var at []time.Time
+			for end := s.clock.now().Add(5 * time.Hour); s.clock.now().Before(end); {
+				s.tick(time.Minute)
+				got := s.wakesOf(tablet, from)
+				if len(got) == len(at) {
+					continue
+				}
+				at = append(at, s.clock.now())
+				s.isRecord(tablet, got[len(got)-1])
+				switch len(at) {
+				case 1:
+					s.relay.setResult(tablet.token, push.Result{Status: push.StatusFailed, Reason: "HTTP 503"})
+				case 2:
+					s.relay.setResult(tablet.token, push.Result{Status: push.StatusGone})
+				}
+			}
+			if len(at) != 3 || at[0].Before(woken.Add(time.Hour)) || at[1].Sub(at[0]) < time.Hour || at[1].Sub(at[0]) > time.Hour+time.Minute ||
+				at[2].Sub(at[1]) < mailboxRetry || at[2].Sub(at[1]) > mailboxRetry+time.Minute {
+				t.Errorf("the revocation's wakes, after the copies' at %v: %v", woken, at)
+			}
+		}},
+		{"7 a revocation's wake goes once", func(t *testing.T, s *scene) {
+			// One sent, one failed for good, and one to a phone with no push address, which
+			// gets copies and no wake.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam, kim, lee := s.guest("coach", "Sam", samDev), s.guest("coach", "Kim", kimDev), s.guest("coach", "Lee", leeDev)
+			tablet, kimPhone := s.phone("coach", samDev, "Sam", "b2", true), s.phone("coach", kimDev, "Kim", "c3", true)
+			leeKey := newDevice(t, "d4")
+			leePhone := s.phoneWith("coach", leeDev, "Lee", leeKey, `{"key": "`+leeKey.key+`", "alerts": true, "wakes": true}`)
+			s.round(0)
+			if !s.current(leePhone) {
+				t.Fatal("a phone with no address got no copy")
+			}
+			from := s.requests()
+			s.relay.setResult(kimPhone.token, push.Result{Status: push.StatusFailed, Reason: "PayloadTooLarge"})
+			for _, person := range []string{sam, kim, lee} {
+				s.remove(person)
+			}
+			for _, p := range []*phone{tablet, kimPhone, leePhone} {
+				p.want = mailbox.KindRemoved
+			}
+			s.live(3 * time.Hour)
+			for _, p := range []*phone{tablet, kimPhone} {
+				if got := s.wakesOf(p, from); len(got) != 1 {
+					t.Errorf("%s's revocation woke it %d times", p.name, len(got))
+				} else {
+					s.isRecord(p, got[0])
+				}
+			}
+			if got := s.wakesOf(leePhone, 0); len(got) != 0 {
+				t.Errorf("a phone with no address was woken: %q", got)
 			}
 		}},
 		{"9 writes and earlier copies", func(t *testing.T, s *scene) {

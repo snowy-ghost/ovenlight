@@ -253,6 +253,17 @@ func TestRegistryKeepsPeopleApart(t *testing.T) {
 	}
 }
 
+func TestResultPassing(t *testing.T) {
+	for reason, want := range map[string]bool{
+		"Unreachable": true, "HTTP 503": true, "HTTP 429": true, "TooManyRequests": true, "ServiceUnavailable": true,
+		"HTTP 400": false, "PayloadTooLarge": false, "BadTopic": false, "": false,
+	} {
+		if got := (Result{Status: StatusFailed, Reason: reason}).Passing(); got != want {
+			t.Errorf("Passing(%q) = %v", reason, got)
+		}
+	}
+}
+
 func TestLimiter(t *testing.T) {
 	l := &Limiter{PerPerson: 2, PerApp: 3, Window: time.Hour}
 	t0 := time.Unix(10000, 0)

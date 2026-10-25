@@ -18,9 +18,11 @@ const (
 // StatusPaced is a wake the relay held back: the device was woken twice in the last hour.
 const StatusPaced = "paced"
 
-// Device is one phone to wake.
+// Device is one phone to wake, with the revocation it carries, if any: a sealed removed
+// or off manifest, the same bytes as its m/ object, in standard base64.
 type Device struct {
-	To Address `json:"to"`
+	To     Address `json:"to"`
+	Record string  `json:"record,omitempty"`
 }
 
 // Put stores one object in the mailbox: kind is BoxBody, BoxManifest (with its seq) or

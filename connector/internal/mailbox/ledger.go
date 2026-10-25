@@ -58,6 +58,9 @@ type Slot struct {
 	// is gone.
 	Device *Revocation `json:"device,omitempty"`
 	Until  time.Time   `json:"until,omitzero"`
+	// Wake is a revocation's wake not yet delivered, carrying the record as sent: tried
+	// again while the relay paces it or fails for a moment.
+	Wake *push.Device `json:"wake,omitempty"`
 }
 
 // Revocation is a device whose access to an app's copy ended: what the removed or off

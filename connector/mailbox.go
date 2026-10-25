@@ -844,8 +844,13 @@ targets:
 			} else if t.man.Kind == mailbox.KindCopy || t.man.Kind == mailbox.KindStarter {
 				until = time.Time{}
 			}
+			// A revocation's wake carries its record, and is owed until it goes.
+			var owed *push.Device
+			if t.revocation() && t.wake != nil && (changed || slot.Wake != nil) {
+				owed = &push.Device{To: *t.wake, Record: base64.StdEncoding.EncodeToString(object)}
+			}
 			sent = append(sent, sentSlot{t, mailbox.Slot{App: t.app, Host: t.man.Host, Kind: t.man.Kind, Seq: seq, Sum: t.sum(), Sent: r.now,
-				Bodies: t.bodies(), Device: t.device, Until: until, Early: early[t.key]}, changed})
+				Bodies: t.bodies(), Device: t.device, Until: until, Early: early[t.key], Wake: owed}, changed})
 		case isStale(err) && kind == push.BoxStarter:
 			r.retry(t.app) // a lost race
 		case isStale(err), objectRefused(err):
@@ -970,13 +975,36 @@ func (r *boxRound) settle(sent []sentSlot) {
 	}
 }
 
-// wake asks the relay to wake the phones whose copy changed, so they fetch it, but for
-// those asked for twice in the last hour, which the relay would hold back while counting
-// them against the day's wakes. A wake the relay refuses is lost, and holds back no
-// upload: the phones look at their next opening and in background refresh.
+// wake asks the relay to wake the phones whose copy changed, so they fetch it, and those
+// owed a revocation's wake, which carries the record so a phone with no network can act
+// on it. A phone is asked at most once a round, revocations first, since any wake has it
+// look at its whole mailbox, and twice an hour, past which the relay would hold the wake
+// back while counting it against the day's. A copy's wake the relay doesn't send is lost,
+// and holds back no upload: the phone looks at its next opening. A revocation's is owed
+// until the relay sends it, finds the address gone or fails for good: while it paces the
+// wake or fails for a moment, the wake goes again at a later round, once the hour allows.
 func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot) {
 	p, box := r.d.pilot, r.d.pilot.box
 	var devices []push.Device
+	var owed []string   // the slot each device's wake is owed for, "" for a copy's
+	var later time.Time // the next round an owed wake held back here can go in
+	ask := func(to push.Address, record, slot string) {
+		id, at := to.ID(), time.Time{}
+		switch {
+		case slices.ContainsFunc(devices, func(d push.Device) bool { return d.To.ID() == id }):
+			at = r.now.Add(mailboxRetry)
+		case len(box.asked[id]) >= 2:
+			at = box.asked[id][0].Add(time.Hour)
+		default:
+			devices, owed = append(devices, push.Device{To: to, Record: record}), append(owed, slot)
+			box.asked[id] = append(box.asked[id], r.now)
+			return
+		}
+		if slot != "" && (later.IsZero() || at.Before(later)) {
+			later = at
+		}
+	}
+	rec := box.ledger.Read()
 	box.mu.Lock()
 	for id, at := range box.asked {
 		if at = slices.DeleteFunc(at, func(t time.Time) bool { return r.now.Sub(t) >= time.Hour }); len(at) > 0 {
@@ -985,22 +1013,56 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 			delete(box.asked, id)
 		}
 	}
+	for _, key := range slices.Sorted(maps.Keys(rec.Slots)) {
+		if w := rec.Slots[key].Wake; w != nil {
+			ask(w.To, w.Record, key)
+		}
+	}
 	for _, s := range sent {
-		if w := s.target.wake; s.changed && w != nil && len(box.asked[w.ID()]) < 2 && !slices.ContainsFunc(devices, func(d push.Device) bool { return d.To.ID() == w.ID() }) {
-			devices = append(devices, push.Device{To: *w})
-			box.asked[w.ID()] = append(box.asked[w.ID()], r.now)
+		if w := s.target.wake; s.changed && w != nil && !s.target.revocation() {
+			ask(*w, "", "")
 		}
 	}
 	box.mu.Unlock()
+	if !later.IsZero() {
+		box.dueBy(later)
+	}
 	if len(devices) == 0 {
 		return
 	}
 	results, err := p.relay.Wake(ctx, proof, conn, devices)
 	p.paid(proof, err)
 	var gone []string
+	done := map[string]string{} // owed wakes that went or never will, by slot, with their record
 	for i, res := range results {
 		if res.Status == push.StatusGone {
 			gone = append(gone, devices[i].To.ID())
+		}
+		switch {
+		case owed[i] == "":
+		case res.Status == push.StatusPaced:
+			// Held back for the hour: the next try waits it out.
+			box.mu.Lock()
+			box.asked[devices[i].To.ID()] = []time.Time{r.now, r.now}
+			box.mu.Unlock()
+			box.dueBy(r.now.Add(time.Hour))
+		case res.Status == push.StatusFailed && res.Passing():
+			box.dueBy(r.now.Add(mailboxRetry))
+		default:
+			done[owed[i]] = devices[i].Record
+		}
+	}
+	if len(done) > 0 {
+		err := box.ledger.Edit(func(f *mailbox.Record) {
+			for key, record := range done {
+				if slot, ok := f.Slots[key]; ok && slot.Wake != nil && slot.Wake.Record == record {
+					slot.Wake = nil
+					f.Slots[key] = slot
+				}
+			}
+		})
+		if err != nil {
+			log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
 		}
 	}
 	if len(gone) > 0 {
@@ -1010,6 +1072,9 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 	}
 	if err != nil {
 		log.Printf("Pilot Light: waking phones for their new copies: %v", err)
+		if slices.ContainsFunc(owed[len(results):], func(slot string) bool { return slot != "" }) {
+			box.dueBy(r.now.Add(mailboxRetry))
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -39,6 +40,17 @@ const (
 	// as many phones as it may in the last 30 days, and this one isn't among them.
 	StatusPhoneLimit = "phone_limit"
 )
+
+// Passing reports whether a failed result may go through if tried again: the push
+// service couldn't be reached, failed itself or asked for a pause.
+func (res Result) Passing() bool {
+	switch res.Reason {
+	case "Unreachable", "TooManyRequests", "InternalServerError", "ServiceUnavailable", "Shutdown":
+		return true
+	}
+	code, ok := strings.CutPrefix(res.Reason, "HTTP ")
+	return ok && (code == "429" || strings.HasPrefix(code, "5"))
+}
 
 // Relay codes the connector acts on.
 const (
