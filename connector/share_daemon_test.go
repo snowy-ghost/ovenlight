@@ -1649,7 +1649,7 @@ func TestSecondAppTagsTheExistingDevice(t *testing.T) {
 	}
 }
 
-// Two invites sent before the person's iPhone joins: it joins with one key, and claiming
+// Two invites sent before the person's phone joins: it joins with one key, and claiming
 // that invite tags the device for the other, so Ovenlight can claim it through the node.
 func TestClaimTagsTheDeviceForTheOtherOpenInvite(t *testing.T) {
 	d, f := testDaemon(t)

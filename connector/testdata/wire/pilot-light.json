@@ -4,10 +4,12 @@
   "expires": "2026-10-28T12:04:05.123-07:00",
   "alerts": true,
   "devices": 2,
+  "sleepPhoneLimit": 1,
   "apps": [
     {
       "slug": "coach",
       "refused": 2,
+      "phoneLimit": 5,
       "waits": [
         {
           "name": "Sam",
@@ -22,6 +24,7 @@
     {
       "slug": "chores",
       "refused": 0,
+      "phoneLimit": 0,
       "waits": [],
       "missing": 0,
       "old": 0,

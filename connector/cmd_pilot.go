@@ -139,7 +139,7 @@ func cmdNotify(args []string) error {
 	}
 	switch sent {
 	case 0:
-		fmt.Println("Sent to no device: nobody it's for has a device that takes this app's notifications yet. Ovenlight registers an iPhone when it opens the app there.")
+		fmt.Println("Sent to no device: nobody it's for has a device that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there.")
 	case 1:
 		fmt.Println("Sent to 1 device.")
 	default:
@@ -189,25 +189,30 @@ func pilotLine(v *pilotView) string {
 	if v == nil {
 		return "Pilot Light: the running connector predates it; restart it."
 	}
-	devices := fmt.Sprintf("%d devices take notifications", v.Devices)
-	if v.Devices == 1 {
-		devices = "1 device takes notifications"
-	}
+	devices := plural(v.Devices, "device") + " registered"
 	alert := "the sleep alert is on"
 	if !v.Alerts {
 		alert = "the sleep alert is off (ovenlight pilot-light alerts on)"
 	}
+	if v.SleepPhoneLimit > 0 {
+		alert += fmt.Sprintf(" but can't reach %s of the owner's, past the relay's 10 phones", plural(v.SleepPhoneLimit, "phone"))
+	}
 	switch {
+	case v.Active && v.Expires == nil:
+		return fmt.Sprintf("Pilot Light: on, %s, %s.", alert, devices)
 	case v.Active && v.Expires.After(time.Now()):
 		return fmt.Sprintf("Pilot Light: on until %s, %s, %s.", v.Expires.Local().Format("2 Jan 2006"), alert, devices)
 	case v.Active:
 		return fmt.Sprintf("Pilot Light: on, renewing: the purchase this computer holds ran to %s, and Pilot Light's relay checks its renewal with the App Store. %s, %s.",
 			v.Expires.Local().Format("2 Jan 2006"), upperFirst(alert), devices)
-	case v.Expires != nil:
-		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer takes the purchase this computer holds, which ran to %s. Opening Ovenlight on the iPhone that bought it sends a renewal. %s.",
+	case v.Refused && v.Expires != nil:
+		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer takes the purchase this computer holds, which ran to %s. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
 			v.Expires.Local().Format("2 Jan 2006"), upperFirst(devices))
+	case v.Refused:
+		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
+			upperFirst(devices))
 	}
-	return "Pilot Light: off. The owner subscribes in Ovenlight on their iPhone, under Settings."
+	return "Pilot Light: off. The owner subscribes in Ovenlight on their phone, under Settings."
 }
 
 // countLines say, for each app with any, what Pilot Light's counts saw over the last
@@ -225,6 +230,9 @@ func countLines(v *pilotView, apps []appStatus) []string {
 		var said []string
 		if a.Refused > 0 {
 			said = append(said, fmt.Sprintf("%s weren't sent, for want of Pilot Light", plural(a.Refused, "notification")))
+		}
+		if a.PhoneLimit > 0 {
+			said = append(said, fmt.Sprintf("Pilot Light's relay held back %s, past the 10 phones a computer may notify", plural(a.PhoneLimit, "notification")))
 		}
 		if len(a.Waits) > 0 {
 			longest := slices.MaxFunc(a.Waits, func(x, y claimWait) int { return cmp.Compare(x.Seconds, y.Seconds) })

@@ -62,7 +62,7 @@ Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which
   ovenlight feedback [--app <slug>] [-n <count>] [--json]
   ovenlight mcp                                   MCP server on stdio, for coding agents
 
-Pilot Light (the owner subscribes in Ovenlight on their iPhone):
+Pilot Light (the owner subscribes in Ovenlight on their phone):
   ovenlight notify <slug> (--to <person> ... | --everyone) --title <text> [--body <text>] [--path </p>]
   ovenlight pilot-light [--json]                  whether Pilot Light covers this computer
   ovenlight pilot-light alerts on|off             the alert when this computer can't be reached

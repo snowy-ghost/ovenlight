@@ -17,15 +17,15 @@ const DefaultRelay = "https://relay.ovenlight.app"
 // MaxBatch is the most messages one send carries.
 const MaxBatch = 100
 
-// Outgoing is one sealed message for one device, as the relay takes it.
+// Outgoing is one sealed message for one phone, as the relay takes it.
 type Outgoing struct {
-	Token   string `json:"token"`
-	Sandbox bool   `json:"sandbox"`
-	Sealed  string `json:"sealed"`
+	To     Address `json:"to"`
+	Sealed string  `json:"sealed"`
 }
 
-// Result is what became of one Outgoing: StatusSent, StatusGone (APNs no longer takes
-// the token, so its registration goes) or StatusFailed.
+// Result is what became of one Outgoing: StatusSent, StatusGone (the push service no
+// longer takes the address, so its registrations go), StatusFailed, or for an alert
+// StatusPhoneLimit.
 type Result struct {
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
@@ -35,6 +35,9 @@ const (
 	StatusSent   = "sent"
 	StatusGone   = "gone"
 	StatusFailed = "failed"
+	// StatusPhoneLimit is an alert the relay didn't send: the connector sent alerts to
+	// as many phones as it may in the last 30 days, and this one isn't among them.
+	StatusPhoneLimit = "phone_limit"
 )
 
 // Relay codes the connector acts on.
@@ -63,26 +66,26 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("the relay answered %d %s", e.Status, e.Code)
 }
 
-// Relay talks to Pilot Light's relay. Every request carries the owner's purchase, as
-// StoreKit signed it, and the connector's ID.
+// Relay talks to Pilot Light's relay. Every request carries the owner's purchase, as a
+// proof from the store that sold it, and the connector's ID.
 type Relay struct {
 	Base      string
 	UserAgent string
-	// Renewed takes the newer signed transaction the relay answers with when Apple holds
-	// one, so the connector keeps it in place of its own.
-	Renewed func(transaction string)
+	// Renewed takes the newer proof the relay answers with when the store holds one, so
+	// the connector keeps it in place of its own.
+	Renewed func(proof string)
 }
 
 // Send hands the relay sealed messages, MaxBatch at a time, and returns what became of
 // each, in order. It stops at the first batch the relay refuses.
-func (r *Relay) Send(ctx context.Context, transaction, connector string, msgs []Outgoing) ([]Result, error) {
+func (r *Relay) Send(ctx context.Context, proof, connector string, msgs []Outgoing) ([]Result, error) {
 	var results []Result
 	for start := 0; start < len(msgs); start += MaxBatch {
 		batch := msgs[start:min(start+MaxBatch, len(msgs))]
 		var reply struct {
 			Results []Result `json:"results"`
 		}
-		err := r.post(ctx, "/v1/send", map[string]any{"transaction": transaction, "connector": connector, "messages": batch}, &reply)
+		err := r.post(ctx, "/v1/send", map[string]any{"proof": proof, "connector": connector, "messages": batch}, &reply)
 		if err != nil {
 			return results, err
 		}
@@ -95,22 +98,24 @@ func (r *Relay) Send(ctx context.Context, transaction, connector string, msgs []
 }
 
 // Heartbeat checks in for the next every, with the sleep alert the relay sends if no
-// check-in follows in time. With no down messages the relay stops watching.
-func (r *Relay) Heartbeat(ctx context.Context, transaction, connector string, every time.Duration, down []Outgoing) (watching bool, err error) {
+// check-in follows in time. With no down messages the relay stops watching. Refused is
+// the down messages, by index, the relay won't send: phones past the 10-phone line.
+func (r *Relay) Heartbeat(ctx context.Context, proof, connector string, every time.Duration, down []Outgoing) (watching bool, refused []int, err error) {
 	if down == nil {
 		down = []Outgoing{}
 	}
 	var reply struct {
-		Watching bool `json:"watching"`
+		Watching bool  `json:"watching"`
+		Refused  []int `json:"refused"`
 	}
-	err = r.post(ctx, "/v1/heartbeat", map[string]any{"transaction": transaction, "connector": connector,
+	err = r.post(ctx, "/v1/heartbeat", map[string]any{"proof": proof, "connector": connector,
 		"every": int(every / time.Second), "down": down}, &reply)
-	return reply.Watching, err
+	return reply.Watching, reply.Refused, err
 }
 
 // Stop tells the relay the connector is stopping on purpose, so no sleep alert follows.
-func (r *Relay) Stop(ctx context.Context, transaction, connector string) error {
-	return r.post(ctx, "/v1/heartbeat/stop", map[string]any{"transaction": transaction, "connector": connector}, nil)
+func (r *Relay) Stop(ctx context.Context, proof, connector string) error {
+	return r.post(ctx, "/v1/heartbeat/stop", map[string]any{"proof": proof, "connector": connector}, nil)
 }
 
 func (r *Relay) post(ctx context.Context, path string, body, reply any) error {
@@ -164,10 +169,10 @@ func (r *Relay) do(ctx context.Context, method, path string, data []byte, header
 		return e
 	}
 	var renewed struct {
-		Transaction string `json:"transaction"`
+		Proof string `json:"proof"`
 	}
-	if json.Unmarshal(answer, &renewed) == nil && renewed.Transaction != "" && r.Renewed != nil {
-		r.Renewed(renewed.Transaction)
+	if json.Unmarshal(answer, &renewed) == nil && renewed.Proof != "" && r.Renewed != nil {
+		r.Renewed(renewed.Proof)
 	}
 	if reply == nil {
 		return nil

@@ -76,7 +76,7 @@ type mailboxState struct {
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
 	poked    time.Time              // the last poke
-	asked    map[string][]time.Time // the wakes asked in the last hour, by token
+	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID
 }
 
 func openMailbox(stateDir string) (*mailboxState, error) {
@@ -182,7 +182,7 @@ type boxTarget struct {
 	seal    func(plain []byte) ([]byte, error)
 	expires time.Time           // a starter's
 	device  *mailbox.Revocation // a revocation's, kept in the ledger since the registration is gone
-	wake    *push.Device        // the phone to wake once a change lands, nil for none
+	wake    *push.Address       // the phone to wake once a change lands, nil for none
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -231,7 +231,7 @@ type boxRound struct {
 func (d *daemon) mailboxRound() {
 	p, box := d.pilot, d.pilot.box
 	now := p.now().Round(0)
-	jws, refused := p.current(time.Hour)
+	proof, refused := p.current(time.Hour)
 	box.mu.Lock()
 	held := now.Before(box.hold) || refused // the round the failure set stays due
 	if !held {
@@ -241,7 +241,7 @@ func (d *daemon) mailboxRound() {
 	d.mu.Lock()
 	cfg, loaded := d.cfg, d.loaded
 	d.mu.Unlock()
-	if held || jws == "" || !loaded {
+	if held || proof == "" || !loaded {
 		return
 	}
 	live, stop := context.WithCancel(context.Background())
@@ -279,19 +279,19 @@ func (d *daemon) mailboxRound() {
 		r.kept[slotKey(reg)] = true
 	}
 	conn := p.connectorID()
-	missing, err := p.relay.Index(ctx, jws, conn, r.names())
-	p.paid(jws, err)
+	missing, err := p.relay.Index(ctx, proof, conn, r.names())
+	p.paid(proof, err)
 	if err != nil {
 		r.failed("sending the mailbox's index", err)
 		return
 	}
-	sent := r.send(ctx, jws, conn, set(missing))
+	sent := r.send(ctx, proof, conn, set(missing))
 	r.settle(sent)
 	// Its own time, so a round cut off still wakes the phones whose copies landed: the
 	// next round finds them unchanged.
 	waking, done := context.WithTimeout(live, wakeTimeout)
 	defer done()
-	r.wake(waking, jws, conn, sent)
+	r.wake(waking, proof, conn, sent)
 }
 
 // settlePending turns the revocations handed over into slots, for the devices that had
@@ -428,9 +428,9 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 			if err != nil {
 				continue
 			}
-			var wake *push.Device
-			if !slot.Device.Off {
-				wake = &push.Device{Token: slot.Device.Token, Sandbox: slot.Device.Sandbox}
+			var wake *push.Address
+			if slot.Device.Wakes {
+				wake = slot.Device.To
 			}
 			t := r.revocation(key, slot.App, slot.Host, slot.Kind, raw, wake)
 			t.device = slot.Device
@@ -589,11 +589,11 @@ func (r *boxRound) early(slot mailbox.Slot) bool {
 	return true
 }
 
-func wakeFor(reg push.Registration) *push.Device {
-	if reg.Off {
-		return nil // no wake: the relay gets no token it doesn't already get for notifications
+func wakeFor(reg push.Registration) *push.Address {
+	if !reg.Wakes {
+		return nil
 	}
-	return &push.Device{Token: reg.Token, Sandbox: reg.Sandbox}
+	return reg.To
 }
 
 // add keeps a target, once per object: one phone reached as two tailnet devices has one
@@ -604,7 +604,7 @@ func (r *boxRound) add(t *boxTarget) {
 	}
 }
 
-func (r *boxRound) revocation(key, app, host, kind string, pushKey []byte, wake *push.Device) *boxTarget {
+func (r *boxRound) revocation(key, app, host, kind string, pushKey []byte, wake *push.Address) *boxTarget {
 	return &boxTarget{key: key, app: app, man: mailbox.Manifest{Version: 1, Kind: kind, Host: host, Whoami: json.RawMessage("null"), Entries: []mailbox.Entry{}},
 		seal: func(plain []byte) ([]byte, error) { return mailbox.SealManifest(pushKey, plain) }, wake: wake}
 }
@@ -748,7 +748,7 @@ type sentSlot struct {
 // relay lacks or that is due for a refresh, each after the bodies it names that the
 // relay lacks. The relay's refusal of one object skips only the objects it is or names.
 // It returns what landed.
-func (r *boxRound) send(ctx context.Context, jws, conn string, missing map[string]bool) (sent []sentSlot) {
+func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[string]bool) (sent []sentSlot) {
 	p := r.d.pilot
 	uploaded := map[string]bool{}
 	var revocations, due []*boxTarget
@@ -792,8 +792,8 @@ targets:
 			if !missing[push.BoxBody+"/"+chunk.Name] || uploaded[h] {
 				continue
 			}
-			err := r.putBody(ctx, jws, conn, h, chunk)
-			p.paid(jws, err)
+			err := r.putBody(ctx, proof, conn, h, chunk)
+			p.paid(proof, err)
 			switch {
 			case err == nil:
 				uploaded[h] = true
@@ -834,8 +834,8 @@ targets:
 			continue
 		}
 		kind, name, _ := strings.Cut(t.key, "/")
-		err = p.relay.Put(ctx, jws, conn, kind, name, object, seq, t.expires)
-		p.paid(jws, err)
+		err = p.relay.Put(ctx, proof, conn, kind, name, object, seq, t.expires)
+		p.paid(proof, err)
 		switch {
 		case err == nil:
 			until := slot.Until
@@ -898,7 +898,7 @@ func (b *mailboxState) refusedLately(t *boxTarget, now time.Time) bool {
 	return ok && (now.Sub(f.at) < mailboxPace || f.sum == t.sum() && now.Sub(f.at) < mailboxRefresh)
 }
 
-func (r *boxRound) putBody(ctx context.Context, jws, conn, hash string, chunk mailbox.Chunk) error {
+func (r *boxRound) putBody(ctx context.Context, proof, conn, hash string, chunk mailbox.Chunk) error {
 	src, ok := r.sources[hash]
 	path, found := "", false
 	if ok {
@@ -919,7 +919,7 @@ func (r *boxRound) putBody(ctx context.Context, jws, conn, hash string, chunk ma
 	if err != nil {
 		return err
 	}
-	err = r.d.pilot.relay.Put(ctx, jws, conn, push.BoxBody, chunk.Name, object, 0, time.Time{})
+	err = r.d.pilot.relay.Put(ctx, proof, conn, push.BoxBody, chunk.Name, object, 0, time.Time{})
 	return err
 }
 
@@ -974,38 +974,38 @@ func (r *boxRound) settle(sent []sentSlot) {
 // those asked for twice in the last hour, which the relay would hold back while counting
 // them against the day's wakes. A wake the relay refuses is lost, and holds back no
 // upload: the phones look at their next opening and in background refresh.
-func (r *boxRound) wake(ctx context.Context, jws, conn string, sent []sentSlot) {
+func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot) {
 	p, box := r.d.pilot, r.d.pilot.box
 	var devices []push.Device
 	box.mu.Lock()
-	for token, at := range box.asked {
+	for id, at := range box.asked {
 		if at = slices.DeleteFunc(at, func(t time.Time) bool { return r.now.Sub(t) >= time.Hour }); len(at) > 0 {
-			box.asked[token] = at
+			box.asked[id] = at
 		} else {
-			delete(box.asked, token)
+			delete(box.asked, id)
 		}
 	}
 	for _, s := range sent {
-		if w := s.target.wake; s.changed && w != nil && len(box.asked[w.Token]) < 2 && !slices.ContainsFunc(devices, func(d push.Device) bool { return d.Token == w.Token }) {
-			devices = append(devices, *w)
-			box.asked[w.Token] = append(box.asked[w.Token], r.now)
+		if w := s.target.wake; s.changed && w != nil && len(box.asked[w.ID()]) < 2 && !slices.ContainsFunc(devices, func(d push.Device) bool { return d.To.ID() == w.ID() }) {
+			devices = append(devices, push.Device{To: *w})
+			box.asked[w.ID()] = append(box.asked[w.ID()], r.now)
 		}
 	}
 	box.mu.Unlock()
 	if len(devices) == 0 {
 		return
 	}
-	results, err := p.relay.Wake(ctx, jws, conn, devices)
-	p.paid(jws, err)
+	results, err := p.relay.Wake(ctx, proof, conn, devices)
+	p.paid(proof, err)
 	var gone []string
 	for i, res := range results {
 		if res.Status == push.StatusGone {
-			gone = append(gone, devices[i].Token)
+			gone = append(gone, devices[i].To.ID())
 		}
 	}
 	if len(gone) > 0 {
-		if err := p.reg.DropTokens(gone); err != nil {
-			log.Printf("Pilot Light: forgetting devices APNs no longer takes: %v", err)
+		if err := p.reg.DropAddresses(gone); err != nil {
+			log.Printf("Pilot Light: forgetting phones their push service no longer takes: %v", err)
 		}
 	}
 	if err != nil {
@@ -1084,7 +1084,7 @@ func (p *pilot) revokeCopies(regs []push.Registration) {
 	}
 	var revs []mailbox.Revocation
 	for _, reg := range regs {
-		revs = append(revs, mailbox.Revocation{App: reg.App, Kind: mailbox.KindRemoved, Key: reg.Key, Token: reg.Token, Sandbox: reg.Sandbox, Off: reg.Off})
+		revs = append(revs, mailbox.Revocation{App: reg.App, Kind: mailbox.KindRemoved, Key: reg.Key, To: reg.To, Wakes: reg.Wakes})
 	}
 	if err := p.box.ledger.Revoke(revs...); err != nil {
 		log.Printf("Pilot Light: recording the mailbox copies to revoke: %v", err)

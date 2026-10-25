@@ -93,7 +93,7 @@ type DownMessage struct {
 	At       int64    `json:"at"`
 }
 
-// MaxDownApps is how many apps the sleep alert names, as many as the iPhone shows.
+// MaxDownApps is how many apps the sleep alert names, as many as the phone shows.
 const MaxDownApps = 3
 
 // NewID is a message's ID, which lets the device drop one it has already shown.

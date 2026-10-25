@@ -12,20 +12,54 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 )
 
-// Registration is one device that takes one app's notifications: the owner's, or a
-// guest's while they're a guest.
+// Registration is one phone's push key for one app, the owner's or a guest's while
+// they're a guest, with where it takes pushes, if anywhere. Copies are sealed for every
+// registration, address or not.
 type Registration struct {
-	App     string `json:"app"`
-	Device  string `json:"device"` // the tailnet's stable ID for the device
-	UserID  string `json:"userId"` // as the app sees the person in Ovenlight-User-Id
-	Owner   bool   `json:"owner,omitempty"`
-	Token   string `json:"token"` // APNs device token, hex
-	Sandbox bool   `json:"sandbox,omitempty"`
-	Key     string `json:"key"` // the device's public key, base64
-	// Off is a device that turned the app's notifications off. It still takes the sleep
-	// alert, which is about the computer, not the app.
-	Off     bool      `json:"off,omitempty"`
+	App    string   `json:"app"`
+	Device string   `json:"device"` // the tailnet's stable ID for the device
+	UserID string   `json:"userId"` // as the app sees the person in Ovenlight-User-Id
+	Owner  bool     `json:"owner,omitempty"`
+	To     *Address `json:"to,omitempty"`
+	Key    string   `json:"key"` // the phone's public key for the app, base64
+	// Alerts is the app's notifications, Wakes a push when the phone's copy changes, and
+	// Sleep (the owner's only) the sleep alert, which is about the computer, not the app.
+	// Each needs an address.
+	Alerts  bool      `json:"alerts,omitempty"`
+	Wakes   bool      `json:"wakes,omitempty"`
+	Sleep   bool      `json:"sleep,omitempty"`
 	Updated time.Time `json:"updated"`
+}
+
+// Address is where a phone takes pushes: exactly one transport.
+type Address struct {
+	APNs *APNs `json:"apns,omitempty"`
+}
+
+// APNs is an iPhone's device token, lowercase hex.
+type APNs struct {
+	Token   string `json:"token"`
+	Sandbox bool   `json:"sandbox"`
+}
+
+// ErrAddress is an address that names no transport Ovenlight knows, or a malformed one.
+var ErrAddress = errors.New(`"to" must be {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}}`)
+
+// Check reports whether a is an address pushes can go to.
+func (a *Address) Check() error {
+	if a == nil || a.APNs == nil || !ValidToken(a.APNs.Token) {
+		return ErrAddress
+	}
+	return nil
+}
+
+// ID is the address as one string, its transport first: the same for one phone however
+// it registers.
+func (a *Address) ID() string {
+	if a == nil || a.APNs == nil {
+		return ""
+	}
+	return "apns:" + a.APNs.Token
 }
 
 // Registry is the connector's registrations, saved in one file after every change.
@@ -52,21 +86,21 @@ func OpenRegistry(path string) (*Registry, error) {
 	}
 	var f registryFile
 	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, fmt.Errorf("%s is damaged (%v); move it aside, then restart, and Ovenlight registers each iPhone again", path, err)
+		return nil, fmt.Errorf("%s is damaged (%v); move it aside, then restart, and Ovenlight registers each phone again", path, err)
 	}
 	r.regs = f.Devices
 	return r, nil
 }
 
 // Set records reg, in place of the device's earlier registration for the app and of the
-// same person's with the same token: one iPhone can reach a connector as two tailnet
-// devices (Ovenlight's own node, and the Tailscale app's), and would otherwise get
-// everything twice.
+// same person's with the same key: one phone can reach a connector as two tailnet devices
+// (Ovenlight's own node, and the Tailscale app's), and would otherwise get everything
+// twice. Two phones have two keys, with or without an address.
 func (r *Registry) Set(reg Registration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	regs := slices.DeleteFunc(slices.Clone(r.regs), func(old Registration) bool {
-		return old.App == reg.App && (old.Device == reg.Device || old.Token == reg.Token && old.UserID == reg.UserID)
+		return old.App == reg.App && (old.Device == reg.Device || old.Key == reg.Key && old.UserID == reg.UserID)
 	})
 	return r.save(append(regs, reg))
 }
@@ -76,18 +110,18 @@ func (r *Registry) Delete(app, device string) error {
 	return r.Keep(func(reg Registration) bool { return reg.App != app || reg.Device != device })
 }
 
-// Remove forgets an iPhone's registration for an app it removed: the device's, and the
-// same person's with the same token (from another tailnet device), when token is set.
-func (r *Registry) Remove(app, device, token, userID string) error {
+// Remove forgets a phone's registration for an app it removed: the device's, and the
+// same person's with the same key (from another tailnet device).
+func (r *Registry) Remove(app, device, key, userID string) error {
 	return r.Keep(func(reg Registration) bool {
-		return reg.App != app || reg.Device != device && (token == "" || reg.Token != token || reg.UserID != userID)
+		return reg.App != app || reg.Device != device && (reg.Key != key || reg.UserID != userID)
 	})
 }
 
-// DropTokens forgets every registration with one of these tokens, which APNs no longer
-// takes.
-func (r *Registry) DropTokens(tokens []string) error {
-	return r.Keep(func(reg Registration) bool { return !slices.Contains(tokens, reg.Token) })
+// DropAddresses forgets every registration at one of these addresses (by ID), which
+// their push service no longer takes.
+func (r *Registry) DropAddresses(ids []string) error {
+	return r.Keep(func(reg Registration) bool { return reg.To == nil || !slices.Contains(ids, reg.To.ID()) })
 }
 
 // Keep forgets the registrations keep turns down.
@@ -121,22 +155,22 @@ func (r *Registry) All() []Registration {
 	return slices.Clone(r.regs)
 }
 
-// Owners is the owner's iPhones, one registration each, whichever app it came from: one
-// of an app whose notifications are on before one that's off, then the most recent. The
-// sleep alert is sealed for that registration's key.
+// Owners is the owner's phones that take the sleep alert, one registration for each
+// address, whichever app it came from: the most recent. The sleep alert is sealed for
+// that registration's key.
 func (r *Registry) Owners() []Registration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []Registration
 	for _, reg := range r.regs {
-		if !reg.Owner {
+		if !reg.Owner || !reg.Sleep || reg.To == nil {
 			continue
 		}
-		i := slices.IndexFunc(out, func(o Registration) bool { return o.Token == reg.Token })
+		i := slices.IndexFunc(out, func(o Registration) bool { return o.To.ID() == reg.To.ID() })
 		switch {
 		case i < 0:
 			out = append(out, reg)
-		case out[i].Off && !reg.Off, out[i].Off == reg.Off && reg.Updated.After(out[i].Updated):
+		case reg.Updated.After(out[i].Updated):
 			out[i] = reg
 		}
 	}

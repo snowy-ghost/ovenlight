@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 // Ledger is the mailbox's record, <state>/mailbox.json: each body's object and key, each
@@ -62,12 +63,11 @@ type Slot struct {
 // Revocation is a device whose access to an app's copy ended: what the removed or off
 // record is sealed for.
 type Revocation struct {
-	App     string `json:"app"`
-	Kind    string `json:"kind"`
-	Key     string `json:"key"` // the device's push key for the app, standard base64
-	Token   string `json:"token"`
-	Sandbox bool   `json:"sandbox,omitempty"`
-	Off     bool   `json:"off,omitempty"` // its notifications are off, so it gets no wake
+	App   string        `json:"app"`
+	Kind  string        `json:"kind"`
+	Key   string        `json:"key"` // the phone's push key for the app, standard base64
+	To    *push.Address `json:"to,omitempty"`
+	Wakes bool          `json:"wakes,omitempty"` // whether it takes wakes at To
 }
 
 // RevocationKept is how long a revocation stays in the mailbox: as long as a phone keeps a

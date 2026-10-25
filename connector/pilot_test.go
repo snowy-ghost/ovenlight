@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,14 +18,17 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
-// fakeRelay stands in for Pilot Light's relay: it records what it's sent, answers
-// "gone" for the tokens in gone, and refuses everything while refuse is set.
+// fakeRelay stands in for Pilot Light's relay: it records what it's sent, answers each
+// message or wake to a token in results with that result (sent for the rest), names the
+// down messages to tokens in sleepRefused as refused, and refuses everything while
+// refuse is set.
 type fakeRelay struct {
 	*httptest.Server
-	mu       sync.Mutex
-	requests []relayCall
-	gone     map[string]bool
-	refuse   *push.Error
+	mu           sync.Mutex
+	requests     []relayCall
+	results      map[string]push.Result
+	sleepRefused map[string]bool
+	refuse       *push.Error
 	// box is the mailbox's objects, by kind/name, with each manifest's seq.
 	box  map[string][]byte
 	seqs map[string]int64
@@ -42,7 +46,13 @@ type relayCall struct {
 }
 
 func newFakeRelay(t *testing.T) *fakeRelay {
-	f := &fakeRelay{gone: map[string]bool{}, box: map[string][]byte{}, seqs: map[string]int64{}}
+	f := &fakeRelay{results: map[string]push.Result{}, sleepRefused: map[string]bool{}, box: map[string][]byte{}, seqs: map[string]int64{}}
+	result := func(m any) push.Result {
+		if res, ok := f.results[tokenOf(m)]; ok {
+			return res
+		}
+		return push.Result{Status: push.StatusSent}
+	}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		hook := f.putHook
@@ -75,15 +85,21 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		case "/v1/send":
 			var results []push.Result
 			for _, m := range body["messages"].([]any) {
-				res := push.Result{Status: push.StatusSent}
-				if f.gone[m.(map[string]any)["token"].(string)] {
-					res = push.Result{Status: push.StatusGone}
-				}
-				results = append(results, res)
+				results = append(results, result(m))
 			}
 			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		case "/v1/heartbeat":
-			json.NewEncoder(w).Encode(map[string]bool{"watching": len(body["down"].([]any)) > 0})
+			reply := map[string]any{"watching": len(body["down"].([]any)) > 0}
+			var refused []int
+			for i, m := range body["down"].([]any) {
+				if f.sleepRefused[tokenOf(m)] {
+					refused = append(refused, i)
+				}
+			}
+			if refused != nil {
+				reply["refused"] = refused
+			}
+			json.NewEncoder(w).Encode(reply)
 		case "/v1/box/index":
 			missing := []string{}
 			listed := map[string]bool{}
@@ -103,11 +119,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		case "/v1/wake":
 			var results []push.Result
 			for _, d := range body["devices"].([]any) {
-				res := push.Result{Status: push.StatusSent}
-				if f.gone[d.(map[string]any)["token"].(string)] {
-					res = push.Result{Status: push.StatusGone}
-				}
-				results = append(results, res)
+				results = append(results, result(d))
 			}
 			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		default:
@@ -134,10 +146,20 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 // errCut is refuseFor's answer for a request whose connection breaks.
 var errCut = &push.Error{}
 
-func (f *fakeRelay) setGone(token string) {
+// tokenOf is the APNs token a message or wake is addressed to.
+func tokenOf(m any) string {
+	to, _ := m.(map[string]any)["to"].(map[string]any)
+	apns, _ := to["apns"].(map[string]any)
+	token, _ := apns["token"].(string)
+	return token
+}
+
+func (f *fakeRelay) setGone(token string) { f.setResult(token, push.Result{Status: push.StatusGone}) }
+
+func (f *fakeRelay) setResult(token string, res push.Result) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.gone[token] = true
+	f.results[token] = res
 }
 
 func (f *fakeRelay) setRefuse(e *push.Error) {
@@ -185,7 +207,7 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 	return d, relay, clock
 }
 
-// device is a phone's notification key and APNs token.
+// device is a phone's push key and APNs token.
 type device struct {
 	priv  hpke.PrivateKey
 	key   string
@@ -209,8 +231,18 @@ func register(n *appNode, who Identity, body string) *httptest.ResponseRecorder 
 	return rec
 }
 
-func (dv device) body(enabled bool) string {
-	return fmt.Sprintf(`{"token": %q, "sandbox": true, "key": %q, "enabled": %v}`, dv.token, dv.key, enabled)
+// body is an iPhone's registration: alerts while the app's notifications are on, and
+// wakes and the sleep alert always.
+func (dv device) body(alerts bool) string {
+	return fmt.Sprintf(`{"key": %q, "to": %s, "alerts": %v, "wakes": true, "sleep": true}`, dv.key, dv.to(), alerts)
+}
+
+func (dv device) to() string {
+	return fmt.Sprintf(`{"apns": {"token": %q, "sandbox": true}}`, dv.token)
+}
+
+func (dv device) address() *push.Address {
+	return &push.Address{APNs: &push.APNs{Token: dv.token, Sandbox: true}}
 }
 
 // signedTransaction is a StoreKit signed transaction as the connector reads it. Only the
@@ -218,7 +250,7 @@ func (dv device) body(enabled bool) string {
 func signedTransaction(product string, expires time.Time) string {
 	payload := fmt.Sprintf(`{"productId": %q, "originalTransactionId": "2000000001", "environment": "Sandbox", "expiresDate": %d}`,
 		product, expires.UnixMilli())
-	return "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".c2ln"
+	return "apple:eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".c2ln"
 }
 
 const monthly = "com.snowyghost.ovenlight.pilotlight.monthly"
@@ -247,8 +279,8 @@ func TestPushRegistration(t *testing.T) {
 		t.Fatalf("owner: %d %s", rec.Code, rec.Body)
 	}
 	regs := d.pilot.reg.All()
-	if len(regs) != 1 || !regs[0].Owner || regs[0].UserID != "alex@example.com" || regs[0].Device != "nMBP" || !regs[0].Sandbox ||
-		regs[0].Token != phone.token || regs[0].App != "coach" {
+	if len(regs) != 1 || !regs[0].Owner || regs[0].UserID != "alex@example.com" || regs[0].Device != "nMBP" || !reflect.DeepEqual(regs[0].To, phone.address()) ||
+		!regs[0].Alerts || !regs[0].Wakes || !regs[0].Sleep || regs[0].App != "coach" {
 		t.Fatalf("registrations = %+v", regs)
 	}
 	// Ovenlight registers again each time it starts: the same registration isn't rewritten
@@ -264,17 +296,30 @@ func TestPushRegistration(t *testing.T) {
 	if rec := register(n, samDev, tablet.body(true)); rec.Code != 200 {
 		t.Fatalf("guest: %d %s", rec.Code, rec.Body)
 	}
-	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return !r.Owner }); len(got) != 1 || got[0].UserID != sam || got[0].Device != "nSam" {
+	// Only the owner takes the sleep alert.
+	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return !r.Owner }); len(got) != 1 || got[0].UserID != sam || got[0].Device != "nSam" || got[0].Sleep {
 		t.Fatalf("guest registrations = %+v", got)
 	}
+	// A phone with no push address registers its key alone, for copies.
+	clock.add(time.Minute)
+	if rec := register(n, samDev, `{"key": "`+tablet.key+`", "alerts": true, "wakes": true}`); rec.Code != 200 {
+		t.Fatalf("no address: %d %s", rec.Code, rec.Body)
+	}
+	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return !r.Owner }); len(got) != 1 || got[0].To != nil || got[0].Key != tablet.key {
+		t.Fatalf("with no address = %+v", got)
+	}
 
-	for body, want := range map[string]int{
-		`{"token": "nothex", "key": "` + phone.key + `"}`:                               400,
-		`{"token": "` + phone.token + `", "key": "short"}`:                              400,
-		`{"token": "` + strings.ToUpper(phone.token) + `", "key": "` + phone.key + `"}`: 400,
-		`not json`: 400,
+	for _, body := range []string{
+		`{"key": "short", "to": ` + phone.to() + `}`,
+		`{"to": ` + phone.to() + `}`,
+		`{"key": "` + phone.key + `", "to": {"apns": {"token": "nothex"}}}`,
+		`{"key": "` + phone.key + `", "to": {"apns": {"token": "` + strings.ToUpper(phone.token) + `"}}}`,
+		`{"key": "` + phone.key + `", "to": {"fcm": {"fid": "x"}}}`,
+		`{"key": "` + phone.key + `", "to": {}}`,
+		`{"remove": true}`,
+		`not json`,
 	} {
-		if rec := register(n, ownerID, body); rec.Code != want || rec.Header().Get("Ovenlight-Error") != codeBadRequest {
+		if rec := register(n, ownerID, body); rec.Code != 400 || rec.Header().Get("Ovenlight-Error") != codeBadRequest {
 			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
 		}
 	}
@@ -292,8 +337,8 @@ func TestPushRegistration(t *testing.T) {
 	if rec := register(n, samDev, tablet.body(false)); rec.Code != 200 {
 		t.Fatalf("turning off: %d", rec.Code)
 	}
-	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return !r.Owner }); len(got) != 1 || !got[0].Off {
-		t.Fatalf("after turning off, the device stays, off: %+v", got)
+	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return !r.Owner }); len(got) != 1 || got[0].Alerts || !got[0].Wakes {
+		t.Fatalf("after turning alerts off, the device stays, with wakes: %+v", got)
 	}
 
 	// A web page, even the app's own, can't register a device: its script could send
@@ -308,14 +353,14 @@ func TestPushRegistration(t *testing.T) {
 			t.Errorf("a page's request with %s registered: %d", header, rec.Code)
 		}
 	}
-	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return r.Token == newDevice(t, "d4").token }); len(got) != 0 {
+	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return r.Key == newDevice(t, "d4").key }); len(got) != 0 {
 		t.Fatalf("a page's registration was kept: %+v", got)
 	}
 }
 
 // Turning an app's notifications off reaches the registration whichever tailnet device
-// made it: an iPhone reaches a connector as Ovenlight's node or the Tailscale app's.
-func TestTurningOffReachesTheRegistrationByToken(t *testing.T) {
+// made it: a phone reaches a connector as Ovenlight's node or the Tailscale app's.
+func TestTurningOffReachesTheRegistrationByKey(t *testing.T) {
 	d, _, _ := pilotDaemon(t)
 	n := d.nodes["coach"]
 	phone := newDevice(t, "a1")
@@ -324,7 +369,7 @@ func TestTurningOffReachesTheRegistrationByToken(t *testing.T) {
 	register(n, viaVPN, phone.body(true))
 	register(n, ownerID, phone.body(false))
 	regs := d.pilot.reg.All()
-	if len(regs) != 1 || !regs[0].Off || regs[0].Device != "nMBP" {
+	if len(regs) != 1 || regs[0].Alerts || regs[0].Device != "nMBP" {
 		t.Fatalf("registrations = %+v", regs)
 	}
 }
@@ -347,17 +392,19 @@ func TestPilotLightAdminRoutes(t *testing.T) {
 	}
 	later := wireT0.Add(30 * 24 * time.Hour).Truncate(time.Millisecond) // StoreKit's dates are in milliseconds
 	put := func(jws string) *httptest.ResponseRecorder {
-		return adminCall(n, "PUT", "/v1/pilot-light", fmt.Sprintf(`{"transaction": %q}`, jws))
+		return adminCall(n, "PUT", "/v1/pilot-light", fmt.Sprintf(`{"proof": %q}`, jws))
 	}
 	if v := view(put(signedTransaction(monthly, later))); !v.Active || v.Product != monthly || !v.Expires.Equal(later) {
 		t.Fatalf("after a purchase: %+v", v)
 	}
-	// An older one, as from a second iPhone that hasn't seen the renewal, changes nothing.
+	// An older one, as from a second phone that hasn't seen the renewal, changes nothing.
 	if v := view(put(signedTransaction(monthly, wireT0.Add(time.Hour)))); !v.Expires.Equal(later) {
 		t.Fatalf("an older transaction replaced a newer one: %+v", v)
 	}
-	if rec := put("not a transaction"); rec.Code != 400 {
-		t.Fatalf("garbage: %d", rec.Code)
+	for _, bad := range []string{"not a proof", "apple:not a transaction", strings.TrimPrefix(signedTransaction(monthly, later), "apple:")} {
+		if rec := put(bad); rec.Code != 400 {
+			t.Fatalf("%q: %d", bad, rec.Code)
+		}
 	}
 	if v := view(adminCall(n, "PUT", "/v1/pilot-light/alerts", `{"on": false}`)); v.Alerts {
 		t.Fatalf("alerts off: %+v", v)
@@ -368,6 +415,10 @@ func TestPilotLightAdminRoutes(t *testing.T) {
 	again, _ := openPilot(d.stateDir)
 	if v := again.view(); v.Alerts || v.Expires == nil || again.st.Connector != d.pilot.st.Connector {
 		t.Fatalf("not saved: %+v", again.st)
+	}
+	// Another store's proof is kept as given, shown without a product or expiry.
+	if v := view(put("play:token")); !v.Active || v.Product != "" || v.Expires != nil || d.pilot.st.Proof != "play:token" {
+		t.Fatalf("another store's proof: %+v", v)
 	}
 	if v := view(adminCall(n, "DELETE", "/v1/pilot-light", "")); v.Active || v.Expires != nil {
 		t.Fatalf("after forgetting: %+v", v)
@@ -402,23 +453,22 @@ func TestNotify(t *testing.T) {
 	if _, err := d.notify(ctx, "coach", nil, true, "Bins", "", ""); !isNotify(err, 402, codeNotSubscribed) {
 		t.Fatalf("without Pilot Light: %v", err)
 	}
-	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 
 	sent, err := d.notify(ctx, "coach", nil, true, " Bins\x07 tonight ", "Green bin\nout by 8", "/today")
 	if err != nil || sent != 2 {
 		t.Fatalf("everyone: %d, %v", sent, err)
 	}
 	call := relay.calls("/v1/send")[0]
-	if call.Body["transaction"] != d.pilot.st.Transaction || call.Body["connector"] != d.pilot.st.Connector {
+	if call.Body["proof"] != d.pilot.st.Proof || call.Body["connector"] != d.pilot.st.Connector {
 		t.Fatalf("send carried %v", call.Body)
 	}
 	byToken := map[string]string{}
 	for _, m := range call.Body["messages"].([]any) {
-		m := m.(map[string]any)
-		if m["sandbox"] != true {
+		if m.(map[string]any)["to"].(map[string]any)["apns"].(map[string]any)["sandbox"] != true {
 			t.Errorf("message %v lost its sandbox", m)
 		}
-		byToken[m["token"].(string)] = m["sealed"].(string)
+		byToken[tokenOf(m)] = m.(map[string]any)["sealed"].(string)
 	}
 	var got push.AppMessage
 	openMessage(t, tablet, byToken[tablet.token], &got)
@@ -451,7 +501,7 @@ func TestNotify(t *testing.T) {
 	// A device stored with a key nothing seals for (before keys were checked) doesn't stop
 	// the others, and a device that turned the app off gets nothing.
 	d.pilot.reg.Set(push.Registration{App: "coach", Device: "nOld", UserID: "alex@example.com", Owner: true,
-		Token: strings.Repeat("e5", 32), Key: base64.StdEncoding.EncodeToString(make([]byte, 32)), Updated: wireT0})
+		To: newDevice(t, "e5").address(), Key: base64.StdEncoding.EncodeToString(make([]byte, 32)), Alerts: true, Updated: wireT0})
 	register(n, samDev, tablet.body(false))
 	if sent, err := d.notify(ctx, "coach", nil, true, "Still", "", ""); err != nil || sent != 1 {
 		t.Fatalf("with a bad key and an off device: %d, %v", sent, err)
@@ -464,7 +514,7 @@ func TestNotify(t *testing.T) {
 	if sent, err := d.notify(ctx, "coach", nil, true, "Again", "", ""); err != nil || sent != 1 {
 		t.Fatalf("with a gone token: %d, %v", sent, err)
 	}
-	if regs := d.pilot.reg.All(); len(regs) != 1 || regs[0].Token != phone.token {
+	if regs := d.pilot.reg.All(); len(regs) != 1 || regs[0].Key != phone.key {
 		t.Fatalf("after gone: %+v", regs)
 	}
 
@@ -507,7 +557,7 @@ func TestNotify(t *testing.T) {
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 503, codeUnavailable) {
 		t.Errorf("past the expiry: %v", err)
 	}
-	d.pilot.forgetTransaction()
+	d.pilot.forgetProof()
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) {
 		t.Errorf("no purchase: %v", err)
 	}
@@ -528,7 +578,7 @@ func TestNotifyLimits(t *testing.T) {
 	d, _, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
 	register(n, ownerID, newDevice(t, "a1").body(true))
-	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	d.pilot.limit = &push.Limiter{PerPerson: 2, PerApp: 10, Window: time.Hour}
 	for range 2 {
 		if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil {
@@ -547,6 +597,58 @@ func TestNotifyLimits(t *testing.T) {
 }
 
 // Removing a guest, or unpublishing their app, forgets their devices' registrations.
+// Alerts go only to phones with an address that take them, and the sleep alert only to
+// the owner's phones with an address whose own switch says so. The relay's 10-phone line
+// counts the alerts it held back, and the owner's phones the sleep alert can't reach
+// now, which every check-in says afresh.
+func TestWhoGetsWhat(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	ctx := t.Context()
+	phone, tablet, android := newDevice(t, "a1"), newDevice(t, "b2"), newDevice(t, "c3")
+	as := func(device string) Identity { who := ownerID; who.DeviceID = device; return who }
+	register(n, ownerID, phone.body(true))
+	register(n, as("nIPad"), `{"key": "`+tablet.key+`", "to": `+tablet.to()+`, "alerts": false, "wakes": true, "sleep": false}`)
+	register(n, as("nPixel"), `{"key": "`+android.key+`", "alerts": true, "wakes": true, "sleep": true}`)
+	if len(d.pilot.reg.All()) != 3 {
+		t.Fatalf("registrations: %+v", d.pilot.reg.All())
+	}
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	if sent, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); err != nil || sent != 1 {
+		t.Fatalf("notify: %d, %v", sent, err)
+	}
+	if msgs := relay.calls("/v1/send")[0].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != phone.token {
+		t.Fatalf("alerts went to %v", msgs)
+	}
+	d.heartbeat()
+	if down := relay.calls("/v1/heartbeat")[0].Body["down"].([]any); len(down) != 1 || tokenOf(down[0]) != phone.token {
+		t.Fatalf("the sleep alert went to %v", down)
+	}
+
+	relay.setResult(phone.token, push.Result{Status: push.StatusPhoneLimit})
+	relay.mu.Lock()
+	relay.sleepRefused[phone.token] = true
+	relay.mu.Unlock()
+	if sent, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); err != nil || sent != 0 {
+		t.Fatalf("notify past the line: %d, %v", sent, err)
+	}
+	for range 2 {
+		clock.add(heartbeatEvery)
+		d.heartbeat()
+	}
+	if v := d.pilotView(); v.Apps[0].PhoneLimit != 1 || v.SleepPhoneLimit != 1 {
+		t.Fatalf("held back: %d alerts, the sleep alert can't reach %d", v.Apps[0].PhoneLimit, v.SleepPhoneLimit)
+	}
+	relay.mu.Lock()
+	relay.sleepRefused = map[string]bool{}
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	if v := d.pilotView(); v.SleepPhoneLimit != 0 {
+		t.Fatalf("the line no longer holds the sleep alert, yet: %d", v.SleepPhoneLimit)
+	}
+}
+
 func TestSweepPush(t *testing.T) {
 	d, _, _ := pilotDaemon(t)
 	n := d.nodes["coach"]
@@ -580,14 +682,14 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	}
 	register(n, ownerID, phone.body(true))
 	register(n, samDevAfterClaim(t, d), newDevice(t, "b2").body(true)) // a guest's device takes no sleep alert
-	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	d.heartbeat()
 	beats := relay.calls("/v1/heartbeat")
 	if len(beats) != 1 || beats[0].Body["every"] != float64(300) || beats[0].Body["connector"] != d.pilot.st.Connector {
 		t.Fatalf("heartbeats = %+v", beats)
 	}
 	down := beats[0].Body["down"].([]any)
-	if len(down) != 1 || down[0].(map[string]any)["token"] != phone.token {
+	if len(down) != 1 || tokenOf(down[0]) != phone.token {
 		t.Fatalf("down = %v", down)
 	}
 	var msg push.DownMessage
@@ -629,7 +731,7 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	// On again, and a connector stopping on purpose says so.
 	d.pilot.setAlerts(true)
 	d.heartbeat()
-	if d.pilot.st.Watched != d.pilot.st.Transaction {
+	if d.pilot.st.Watched != d.pilot.st.Proof {
 		t.Fatal("not watching after turning the alert on")
 	}
 	d.stopHeartbeat()
@@ -673,35 +775,35 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 	first := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
-	d.pilot.setTransaction(first)
+	d.pilot.setProof(first)
 	d.heartbeat()
 	if d.pilot.st.Watched != first {
 		t.Fatal("not watching")
 	}
 
 	// Forgetting the purchase stops the watch under it, not under "".
-	d.pilot.forgetTransaction()
+	d.pilot.forgetProof()
 	clock.add(time.Minute)
 	d.heartbeat()
 	beats := relay.calls("/v1/heartbeat")
-	if last := beats[len(beats)-1]; last.Body["transaction"] != first || len(last.Body["down"].([]any)) != 0 || d.pilot.st.Watched != "" {
+	if last := beats[len(beats)-1]; last.Body["proof"] != first || len(last.Body["down"].([]any)) != 0 || d.pilot.st.Watched != "" {
 		t.Fatalf("forgetting: %+v, watched %q", last.Body, d.pilot.st.Watched)
 	}
 
 	// A new purchase, another originalTransactionId: the old watch stops before the new one starts.
-	d.pilot.setTransaction(first)
+	d.pilot.setProof(first)
 	clock.add(time.Minute)
 	d.heartbeat()
 	payload := fmt.Sprintf(`{"productId": %q, "originalTransactionId": "3000000002", "environment": "Production", "expiresDate": %d}`,
 		monthly, wireT0.Add(60*24*time.Hour).UnixMilli())
-	second := "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".c2ln"
-	d.pilot.setTransaction(second)
+	second := "apple:eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".c2ln"
+	d.pilot.setProof(second)
 	clock.add(time.Minute)
 	before := len(relay.calls("/v1/heartbeat"))
 	d.heartbeat()
 	beats = relay.calls("/v1/heartbeat")[before:]
-	if len(beats) != 2 || beats[0].Body["transaction"] != first || len(beats[0].Body["down"].([]any)) != 0 ||
-		beats[1].Body["transaction"] != second || d.pilot.st.Watched != second {
+	if len(beats) != 2 || beats[0].Body["proof"] != first || len(beats[0].Body["down"].([]any)) != 0 ||
+		beats[1].Body["proof"] != second || d.pilot.st.Watched != second {
 		t.Fatalf("a new purchase: %+v", beats)
 	}
 
@@ -747,7 +849,7 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 func TestTheLoopStopsLast(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
-	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	go d.heartbeatLoop()
 	waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) > 0 }, "a check-in")
 	close(d.stopping())
@@ -801,7 +903,7 @@ func TestNotifyServer(t *testing.T) {
 	if resp, body := post(token, `{"to": "everyone", "title": "Hi"}`, nil); resp.StatusCode != 402 || !strings.Contains(body, codeNotSubscribed) {
 		t.Fatalf("without Pilot Light: %d %s", resp.StatusCode, body)
 	}
-	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	if resp, body := post(token, `{"to": "everyone", "title": "Hi", "path": "/x"}`, nil); resp.StatusCode != 200 || body != "{\"devices\":1}\n" {
 		t.Fatalf("everyone: %d %s", resp.StatusCode, body)
 	}
@@ -859,10 +961,13 @@ func TestPilotLine(t *testing.T) {
 	for v, want := range map[*pilotView]string{
 		nil: "predates it",
 		{}:  "Pilot Light: off.",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 device takes notifications.",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 device registered.",
 		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (ovenlight pilot-light alerts on), 2 devices",
-		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the iPhone that bought it sends a renewal. 2 devices take notifications.",
+		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 devices registered.",
 		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the App Store. The sleep alert is on, 1 device",
+		// Another store's purchase shows no product or expiry.
+		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 10 phones, 3 devices registered.",
+		{Refused: true, Devices: 1}:                                  "no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 device registered.",
 	} {
 		if got := pilotLine(v); !strings.Contains(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)
@@ -876,7 +981,7 @@ func TestComputerName(t *testing.T) {
 	}
 }
 
-// Removing an app from Ovenlight deletes the app's key on the iPhone, so its
+// Removing an app from Ovenlight deletes the app's key on the phone, so its
 // registrations go, whichever tailnet device made them: the sleep alert, sealed for the
 // newest owner registration, would otherwise be sealed for a key that's gone.
 func TestRemovingAnAppForgetsItsRegistrations(t *testing.T) {
@@ -887,38 +992,39 @@ func TestRemovingAnAppForgetsItsRegistrations(t *testing.T) {
 	viaVPN.DeviceID = "nVPN"
 	register(n, viaVPN, phone.body(true))
 	sam := claimSam(t, d)
-	register(n, samDev, newDevice(t, "b2").body(true))
-	remove := func(who Identity, token string) {
+	tablet := newDevice(t, "b2")
+	register(n, samDev, tablet.body(true))
+	remove := func(who Identity, key string) {
 		whoIsAs(n, who)
 		rec := httptest.NewRecorder()
 		n.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://coach.tail1.ts.net"+pushPath,
-			strings.NewReader(fmt.Sprintf(`{"token": %q, "remove": true}`, token))))
+			strings.NewReader(fmt.Sprintf(`{"key": %q, "remove": true}`, key))))
 		if rec.Code != 200 {
 			t.Fatalf("remove: %d %s", rec.Code, rec.Body)
 		}
 	}
-	remove(ownerID, phone.token) // through Ovenlight's own node: the token finds the VPN device's
+	remove(ownerID, phone.key) // through Ovenlight's own node: the key finds the VPN device's
 	regs := d.pilot.reg.All()
 	if len(regs) != 1 || regs[0].UserID != sam {
 		t.Fatalf("after the owner removed the app: %+v", regs)
 	}
-	remove(ownerID, newDevice(t, "b2").token) // another person's token removes nothing
+	remove(ownerID, tablet.key) // another person's key removes nothing
 	if len(d.pilot.reg.All()) != 1 {
 		t.Fatal("the owner's removal took Sam's registration")
 	}
-	remove(samDev, "")
+	remove(samDev, tablet.key)
 	if len(d.pilot.reg.All()) != 0 {
-		t.Fatal("Sam's removal, without a token, missed his device")
+		t.Fatal("Sam's removal missed his device")
 	}
 }
 
-// An app whose computer hasn't told its node its name yet can't notify: the iPhone shows
+// An app whose computer hasn't told its node its name yet can't notify: the phone shows
 // a message only as the app whose host it names.
 func TestNotifyWaitsForTheNodesName(t *testing.T) {
 	d, _, _ := pilotDaemon(t)
 	n := d.nodes["coach"]
 	register(n, ownerID, newDevice(t, "a1").body(true))
-	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	n.mu.Lock()
 	n.dnsName = ""
 	n.mu.Unlock()

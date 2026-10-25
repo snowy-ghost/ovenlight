@@ -20,16 +20,15 @@ const StatusPaced = "paced"
 
 // Device is one phone to wake.
 type Device struct {
-	Token   string `json:"token"`
-	Sandbox bool   `json:"sandbox"`
+	To Address `json:"to"`
 }
 
 // Put stores one object in the mailbox: kind is BoxBody, BoxManifest (with its seq) or
 // BoxStarter (with its expiry).
-func (r *Relay) Put(ctx context.Context, transaction, connector, kind, name string, data []byte, seq int64, expires time.Time) error {
+func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, data []byte, seq int64, expires time.Time) error {
 	header := http.Header{
 		"Content-Type":        {"application/octet-stream"},
-		"Authorization":       {"Bearer " + transaction},
+		"Authorization":       {"Bearer " + proof},
 		"Ovenlight-Connector": {connector},
 	}
 	switch kind {
@@ -43,28 +42,28 @@ func (r *Relay) Put(ctx context.Context, transaction, connector, kind, name stri
 
 // Index sends the connector's full list of objects, as kind/name. The relay deletes this
 // connector's objects the list leaves out and answers the listed ones it lacks.
-func (r *Relay) Index(ctx context.Context, transaction, connector string, names []string) ([]string, error) {
+func (r *Relay) Index(ctx context.Context, proof, connector string, names []string) ([]string, error) {
 	if names == nil {
 		names = []string{}
 	}
 	var reply struct {
 		Missing []string `json:"missing"`
 	}
-	err := r.post(ctx, "/v1/box/index", map[string]any{"transaction": transaction, "connector": connector, "names": names}, &reply)
+	err := r.post(ctx, "/v1/box/index", map[string]any{"proof": proof, "connector": connector, "names": names}, &reply)
 	return reply.Missing, err
 }
 
 // Wake asks the relay for a background push to each device, MaxBatch at a time, so it
 // checks its mailbox, and returns what became of each, in order: StatusSent, StatusGone,
 // StatusFailed or StatusPaced. It stops at the first batch the relay refuses.
-func (r *Relay) Wake(ctx context.Context, transaction, connector string, devices []Device) ([]Result, error) {
+func (r *Relay) Wake(ctx context.Context, proof, connector string, devices []Device) ([]Result, error) {
 	var results []Result
 	for start := 0; start < len(devices); start += MaxBatch {
 		batch := devices[start:min(start+MaxBatch, len(devices))]
 		var reply struct {
 			Results []Result `json:"results"`
 		}
-		err := r.post(ctx, "/v1/wake", map[string]any{"transaction": transaction, "connector": connector, "devices": batch}, &reply)
+		err := r.post(ctx, "/v1/wake", map[string]any{"proof": proof, "connector": connector, "devices": batch}, &reply)
 		if err != nil {
 			return results, err
 		}

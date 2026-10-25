@@ -31,7 +31,7 @@ func mailboxDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock, *copyApp) {
 	d, relay, clock := pilotDaemon(t)
 	n, a := serveCopyApp(t, d)
 	n.copies.Now = clock.now
-	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	return d, relay, clock, a
 }
 
@@ -119,7 +119,7 @@ func TestMailboxRound(t *testing.T) {
 	n := d.nodes["coach"]
 	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
 	register(n, ownerID, phone.body(true))
-	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, tablet.body(false))
+	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, `{"key": "`+tablet.key+`", "to": `+tablet.to()+`}`)
 	for _, p := range []string{"/", "/app.js"} {
 		getAs(n, ownerID, p)
 	}
@@ -140,9 +140,9 @@ func TestMailboxRound(t *testing.T) {
 	if len(relay.objects(push.BoxBody)) != 2 {
 		t.Errorf("bodies held: %v", relay.objects(push.BoxBody))
 	}
-	// Only the phone with notifications on is woken.
+	// Only the phone that takes wakes is woken.
 	wakes := relay.calls("/v1/wake")
-	if len(wakes) != 1 || len(wakes[0].Body["devices"].([]any)) != 1 || wakes[0].Body["devices"].([]any)[0].(map[string]any)["token"] != phone.token {
+	if len(wakes) != 1 || len(wakes[0].Body["devices"].([]any)) != 1 || tokenOf(wakes[0].Body["devices"].([]any)[0]) != phone.token {
 		t.Fatalf("wakes: %+v", wakes)
 	}
 
@@ -197,7 +197,7 @@ func TestMailboxRound(t *testing.T) {
 
 	// A phone that removes the app has its manifest deleted.
 	whoIsAs(n, ownerID)
-	rec := register(n, ownerID, `{"remove": true, "token": "`+phone.token+`"}`)
+	rec := register(n, ownerID, `{"remove": true, "key": "`+phone.key+`"}`)
 	if rec.Code != 200 {
 		t.Fatal(rec.Body)
 	}
@@ -215,14 +215,14 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 	register(n, ownerID, phone.body(true))
 	getAs(n, ownerID, "/")
 
-	d.pilot.forgetTransaction()
+	d.pilot.forgetProof()
 	d.mailboxRound()
 	if len(relay.requests) != 0 {
 		t.Fatalf("without a purchase: %+v", relay.requests)
 	}
 
 	// A 402 holds the mailbox back for an hour, unless the purchase changes.
-	d.pilot.setTransaction(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	relay.setRefuse(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
 	d.mailboxRound()
 	relay.setRefuse(nil)
@@ -243,7 +243,7 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 	// The relay's renewal replaces the stored purchase.
 	renewed := signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
 	d.pilot.relay.Renewed(renewed)
-	if d.pilot.st.Transaction != renewed {
+	if d.pilot.st.Proof != renewed {
 		t.Error("the renewal wasn't kept")
 	}
 }
@@ -1583,9 +1583,9 @@ func TestPilotCounts(t *testing.T) {
 
 	// Misses come with a registration: missing and old for a copy the app keeps, copiesOff
 	// for one it doesn't. A device counts at most maxMisses a day, however often it registers.
-	register(n, ownerID, `{"token": "`+phone.token+`", "key": "`+phone.key+`", "enabled": true, "misses": {"none": 2, "old": 1}}`)
-	register(n, ownerID, `{"token": "`+phone.token+`", "key": "`+phone.key+`", "enabled": true, "misses": {"none": 1000}}`)
-	register(n, ownerID, `{"token": "`+phone.token+`", "key": "`+phone.key+`", "enabled": true, "misses": {"old": 50}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"none": 2, "old": 1}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"none": 1000}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"old": 50}}`)
 
 	// A claim counts its wait from a minute up, at most 8 days.
 	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
@@ -1595,7 +1595,7 @@ func TestPilotCounts(t *testing.T) {
 	link2, _ := parseInviteLink(res2.Link)
 	claimWaited(t, d, kimDev, link2.Key, 30)
 	tablet := newDevice(t, "b2")
-	register(n, samDev, `{"token": "`+tablet.token+`", "key": "`+tablet.key+`", "enabled": true, "misses": {"none": 3}}`)
+	register(n, samDev, `{"key": "`+tablet.key+`", "to": `+tablet.to()+`, "alerts": true, "misses": {"none": 3}}`)
 
 	v := d.pilotView()
 	if len(v.Apps) != 1 {
@@ -1606,15 +1606,17 @@ func TestPilotCounts(t *testing.T) {
 		a.Waits[0].Name != "Sam" || a.Waits[0].Seconds != int64(maxWait/time.Second) {
 		t.Fatalf("counts: %+v", a)
 	}
+	d.pilot.counts.phoneLimit("coach", 2)
+	v = d.pilotView()
 	lines := countLines(&v, []appStatus{{NodeStatus: NodeStatus{appInfo: d.cfg.Apps[0].view()}}})
 	if len(lines) != 1 || !strings.Contains(lines[0], "1 person waited for this computer to accept an invite, the longest 8 days") ||
-		!strings.Contains(lines[0], "--keep-warm everyone") {
+		!strings.Contains(lines[0], "--keep-warm everyone") || !strings.Contains(lines[0], "Pilot Light's relay held back 2 notifications, past the 10 phones a computer may notify") {
 		t.Errorf("status: %q", lines)
 	}
 
 	// The next day it counts again.
 	clock.add(24 * time.Hour)
-	register(n, ownerID, `{"token": "`+phone.token+`", "key": "`+phone.key+`", "enabled": true, "misses": {"none": 1}}`)
+	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "alerts": true, "misses": {"none": 1}}`)
 	if a = d.pilotView().Apps[0]; a.Missing != maxMisses {
 		t.Fatalf("the next day: %+v", a)
 	}

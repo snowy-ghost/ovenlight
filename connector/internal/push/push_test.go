@@ -136,59 +136,85 @@ func TestCleanCutAndPaths(t *testing.T) {
 	}
 }
 
-func TestRegistryKeepsOnePerAppAndDevice(t *testing.T) {
+func apns(token string) *Address {
+	return &Address{APNs: &APNs{Token: strings.Repeat(token, 64/len(token))}}
+}
+
+func TestAddress(t *testing.T) {
+	good := apns("ab")
+	if err := good.Check(); err != nil || good.ID() != "apns:"+good.APNs.Token {
+		t.Fatalf("a good address: %v, %q", err, good.ID())
+	}
+	for _, bad := range []*Address{nil, {}, {APNs: &APNs{Token: "AB"}}} {
+		if err := bad.Check(); !errors.Is(err, ErrAddress) {
+			t.Errorf("%+v.Check() = %v", bad, err)
+		}
+	}
+	var fcm Address
+	if json.Unmarshal([]byte(`{"fcm": {"fid": "x"}}`), &fcm) != nil || fcm.Check() == nil {
+		t.Error("a transport this connector doesn't know passed")
+	}
+}
+
+func TestRegistryKeepsOnePerAppAndKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "push.json")
 	r, err := OpenRegistry(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t0 := time.Unix(1000, 0)
-	reg := func(app, device, token string, owner bool, at time.Time) Registration {
-		return Registration{App: app, Device: device, UserID: "u-" + device, Owner: owner, Token: token, Key: "k", Updated: at}
+	owner := func(app, device, key string, to *Address, at time.Time) Registration {
+		return Registration{App: app, Device: device, UserID: "me", Owner: true, To: to, Key: key, Alerts: true, Wakes: true, Sleep: true, Updated: at}
 	}
-
+	guest := func(device, key string) Registration {
+		return Registration{App: "chores", Device: device, UserID: "guest:kim", Key: key, Updated: t0}
+	}
 	for _, x := range []Registration{
-		reg("chores", "phone", "t1", true, t0), reg("chores", "phone", "t2", true, t0.Add(time.Hour)),
-		reg("guide", "phone", "t2", true, t0.Add(2*time.Hour)), reg("chores", "sam", "t3", false, t0),
+		owner("chores", "phone", "k1", apns("01"), t0), owner("chores", "phone", "k2", apns("02"), t0.Add(time.Hour)),
+		owner("guide", "phone", "k3", apns("02"), t0.Add(2*time.Hour)),
+		// Two phones with no address: two keys, two registrations.
+		guest("kim-1", "k5"), guest("kim-2", "k6"),
 	} {
 		if err := r.Set(x); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got := r.For("chores", func(Registration) bool { return true }); len(got) != 2 || got[0].Token != "t2" {
-		t.Fatalf("chores = %+v", got)
+	if got := r.For("chores", func(x Registration) bool { return x.Owner }); len(got) != 1 || got[0].Key != "k2" {
+		t.Fatalf("the owner's chores = %+v", got)
+	}
+	if got := r.For("chores", func(x Registration) bool { return !x.Owner }); len(got) != 2 {
+		t.Fatalf("two phones with no address = %+v", got)
 	}
 	if got := r.Owners(); len(got) != 1 || got[0].App != "guide" {
 		t.Fatalf("owners = %+v", got)
 	}
-	// The same iPhone through the Tailscale app: another device, the same token.
-	vpn := reg("chores", "phone-vpn", "t2", true, t0.Add(3*time.Hour))
-	vpn.UserID = "u-phone"
-	if err := r.Set(vpn); err != nil {
+	// The same phone through the Tailscale app: another device, the same key.
+	if err := r.Set(owner("chores", "phone-vpn", "k2", apns("02"), t0.Add(3*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.For("chores", func(x Registration) bool { return x.Owner }); len(got) != 1 || got[0].Device != "phone-vpn" {
-		t.Fatalf("one iPhone, two devices: %+v", got)
+		t.Fatalf("one phone, two devices: %+v", got)
 	}
 	if got := r.Owners(); len(got) != 1 || got[0].Device != "phone-vpn" {
 		t.Fatalf("owners after the second device = %+v", got)
 	}
 
 	again, err := OpenRegistry(path)
-	if err != nil || len(again.For("chores", func(Registration) bool { return true })) != 2 {
+	if err != nil || len(again.For("chores", func(Registration) bool { return true })) != 3 {
 		t.Fatalf("reopened: %v", err)
 	}
-	if err := again.DropTokens([]string{"t2"}); err != nil {
+	if err := again.DropAddresses([]string{apns("02").ID()}); err != nil {
 		t.Fatal(err)
 	}
-	if got := again.Owners(); len(got) != 0 {
-		t.Fatalf("owners after the token went = %+v", got)
+	if got, rest := again.Owners(), again.For("chores", func(Registration) bool { return true }); len(got) != 0 || len(rest) != 2 {
+		t.Fatalf("after the address went: owners %+v, chores %+v", got, rest)
 	}
-	if err := again.Delete("chores", "sam"); err != nil {
+	// A phone that removed the app, from either device: both go.
+	if err := again.Remove("chores", "kim-2", "k5", "guest:kim"); err != nil {
 		t.Fatal(err)
 	}
 	if got := again.For("chores", func(Registration) bool { return true }); len(got) != 0 {
-		t.Fatalf("chores after delete = %+v", got)
+		t.Fatalf("chores after the removal = %+v", got)
 	}
 
 	os.WriteFile(path, []byte("{"), 0o600)
@@ -197,30 +223,33 @@ func TestRegistryKeepsOnePerAppAndDevice(t *testing.T) {
 	}
 }
 
-// The sleep alert is sealed for an app whose notifications are on, when the iPhone has one.
-func TestOwnersPreferARegistrationThatsOn(t *testing.T) {
+// The sleep alert goes to each of the owner's phones whose registration says so, by its
+// own switch, whatever its app's alerts.
+func TestOwnersBySleep(t *testing.T) {
 	r, err := OpenRegistry(filepath.Join(t.TempDir(), "push.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t0 := time.Unix(1000, 0)
-	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, Token: "t1", Key: "k1", Updated: t0})
-	r.Set(Registration{App: "notes", Device: "phone", UserID: "me", Owner: true, Token: "t1", Key: "k2", Off: true, Updated: t0.Add(time.Hour)})
-	if got := r.Owners(); len(got) != 1 || got[0].App != "chores" {
+	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Key: "k1", Sleep: true, Updated: t0})
+	r.Set(Registration{App: "notes", Device: "phone", UserID: "me", Owner: true, To: apns("01"), Key: "k2", Alerts: true, Updated: t0.Add(time.Hour)})
+	r.Set(Registration{App: "chores", Device: "tablet", UserID: "me", Owner: true, To: apns("02"), Key: "k3", Alerts: true, Updated: t0})
+	r.Set(Registration{App: "chores", Device: "android", UserID: "me", Owner: true, Key: "k4", Sleep: true, Updated: t0})
+	if got := r.Owners(); len(got) != 1 || got[0].Key != "k1" {
 		t.Fatalf("owners = %+v", got)
 	}
 }
 
-// One person's registration never replaces another's, whatever token it claims.
+// One person's registration never replaces another's, whatever key it claims.
 func TestRegistryKeepsPeopleApart(t *testing.T) {
 	r, err := OpenRegistry(filepath.Join(t.TempDir(), "push.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Set(Registration{App: "chores", Device: "sam-phone", UserID: "guest:sam", Token: "t1", Key: "k"})
-	r.Set(Registration{App: "chores", Device: "kim-phone", UserID: "guest:kim", Token: "t1", Key: "k2"})
+	r.Set(Registration{App: "chores", Device: "sam-phone", UserID: "guest:sam", Key: "k"})
+	r.Set(Registration{App: "chores", Device: "kim-phone", UserID: "guest:kim", Key: "k"})
 	if got := r.For("chores", func(Registration) bool { return true }); len(got) != 2 {
-		t.Fatalf("Kim's claim on Sam's token replaced Sam's registration: %+v", got)
+		t.Fatalf("Kim's claim on Sam's key replaced Sam's registration: %+v", got)
 	}
 }
 
@@ -262,13 +291,18 @@ func TestRelayClient(t *testing.T) {
 			res := make([]Result, len(msgs))
 			for i, m := range msgs {
 				res[i] = Result{Status: StatusSent}
-				if m.(map[string]any)["token"] == "gone" {
+				if m.(map[string]any)["to"].(map[string]any)["apns"].(map[string]any)["token"] == apns("99").APNs.Token {
 					res[i] = Result{Status: StatusGone}
 				}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"results": res})
 		case "/v1/heartbeat":
-			json.NewEncoder(w).Encode(map[string]any{"watching": len(body["down"].([]any)) > 0})
+			// The second phone is past the 10-phone line.
+			reply := map[string]any{"watching": len(body["down"].([]any)) > 0}
+			if len(body["down"].([]any)) > 1 {
+				reply["refused"] = []int{1}
+			}
+			json.NewEncoder(w).Encode(reply)
 		case "/v1/heartbeat/stop":
 			w.Header().Set("Retry-After", "30")
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -281,28 +315,32 @@ func TestRelayClient(t *testing.T) {
 
 	msgs := make([]Outgoing, MaxBatch+1)
 	for i := range msgs {
-		msgs[i] = Outgoing{Token: "t", Sealed: "s"}
+		msgs[i] = Outgoing{To: *apns("01"), Sealed: "s"}
 	}
-	msgs[MaxBatch].Token = "gone"
-	res, err := r.Send(ctx, "jws", "conn", msgs)
+	msgs[MaxBatch].To = *apns("99")
+	res, err := r.Send(ctx, "apple:jws", "conn", msgs)
 	if err != nil || len(res) != len(msgs) || res[MaxBatch].Status != StatusGone || res[0].Status != StatusSent {
 		t.Fatalf("Send = %+v, %v", res, err)
 	}
-	if len(got) != 2 || got[0]["transaction"] != "jws" || got[0]["connector"] != "conn" || len(got[1]["messages"].([]any)) != 1 {
+	if len(got) != 2 || got[0]["proof"] != "apple:jws" || got[0]["connector"] != "conn" || len(got[1]["messages"].([]any)) != 1 {
 		t.Fatalf("batches = %v", got)
 	}
+	if to, _ := json.Marshal(got[0]["messages"].([]any)[0].(map[string]any)["to"]); string(to) != `{"apns":{"sandbox":false,"token":"`+apns("01").APNs.Token+`"}}` {
+		t.Fatalf("a message's address: %s", to)
+	}
 
-	if watching, err := r.Heartbeat(ctx, "jws", "conn", 5*time.Minute, nil); err != nil || watching {
-		t.Fatalf("empty heartbeat: watching %v, %v", watching, err)
+	if watching, refused, err := r.Heartbeat(ctx, "apple:jws", "conn", 5*time.Minute, nil); err != nil || watching || refused != nil {
+		t.Fatalf("empty heartbeat: watching %v, refused %v, %v", watching, refused, err)
 	}
 	if hb := got[len(got)-1]; hb["every"] != float64(300) || hb["down"] == nil {
 		t.Fatalf("heartbeat body = %v", hb)
 	}
-	if watching, err := r.Heartbeat(ctx, "jws", "conn", time.Minute, []Outgoing{{Token: "t", Sealed: "s"}}); err != nil || !watching {
-		t.Fatalf("heartbeat: watching %v, %v", watching, err)
+	down := []Outgoing{{To: *apns("01"), Sealed: "s"}, {To: *apns("02"), Sealed: "s"}}
+	if watching, refused, err := r.Heartbeat(ctx, "apple:jws", "conn", time.Minute, down); err != nil || !watching || !slices.Equal(refused, []int{1}) {
+		t.Fatalf("heartbeat: watching %v, refused %v, %v", watching, refused, err)
 	}
 
-	err = r.Stop(ctx, "jws", "conn")
+	err = r.Stop(ctx, "apple:jws", "conn")
 	var e *Error
 	if !errors.As(err, &e) || e.Status != 429 || e.RetryAfter != 30*time.Second || e.Code != CodeRateLimited || e.Error() != "slow down" {
 		t.Fatalf("Stop = %#v", err)
@@ -311,7 +349,7 @@ func TestRelayClient(t *testing.T) {
 
 func TestReadTransaction(t *testing.T) {
 	jws := func(payload string) string {
-		return "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig"
+		return "apple:eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig"
 	}
 	exp := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
 	tx, err := ReadTransaction(jws(`{"productId": "com.snowyghost.ovenlight.pilotlight.monthly", "originalTransactionId": "2000000001",
@@ -326,9 +364,19 @@ func TestReadTransaction(t *testing.T) {
 	if revoked.Active(exp) {
 		t.Fatal("a revoked purchase is active")
 	}
-	for _, bad := range []string{"", "a.b", jws(`{}`), jws(`{"productId": "p"}`), "a.!!.c", jws("not json")} {
+	plain := strings.TrimPrefix(jws(`{"productId": "p", "originalTransactionId": "1", "expiresDate": 1}`), "apple:")
+	for _, bad := range []string{"", "apple:a.b", jws(`{}`), jws(`{"productId": "p"}`), "apple:a.!!.c", jws("not json"), plain, "play:" + plain} {
 		if _, err := ReadTransaction(bad); !errors.Is(err, ErrTransaction) {
 			t.Errorf("ReadTransaction(%q) = %v", bad, err)
+		}
+	}
+	// Another store's proof is opaque: kept as given, but never a bad Apple one.
+	for proof, want := range map[string]error{
+		jws(`{"productId": "p", "originalTransactionId": "1", "expiresDate": 1}`): nil, "play:token": nil, "web:license": nil,
+		"apple:junk": ErrTransaction, plain: ErrProof, "play:": ErrProof, ":x": ErrProof, "Play:x": ErrProof,
+	} {
+		if err := CheckProof(proof); !errors.Is(err, want) {
+			t.Errorf("CheckProof(%q) = %v, want %v", proof, err, want)
 		}
 	}
 }
@@ -411,7 +459,7 @@ func TestMailboxRelayCalls(t *testing.T) {
 			}
 			w.Write([]byte(`{"used": 12, "quota": 1073741824}`))
 		case r.URL.Path == "/v1/box/index":
-			w.Write([]byte(`{"missing": ["c/a"], "used": 5, "quota": 9, "transaction": "renewed"}`))
+			w.Write([]byte(`{"missing": ["c/a"], "used": 5, "quota": 9, "proof": "apple:renewed"}`))
 		case r.URL.Path == "/v1/wake":
 			w.Header().Set("Retry-After", "60")
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -420,28 +468,28 @@ func TestMailboxRelayCalls(t *testing.T) {
 	}))
 	defer srv.Close()
 	var renewed string
-	r := &Relay{Base: srv.URL, Renewed: func(jws string) { renewed = jws }}
+	r := &Relay{Base: srv.URL, Renewed: func(proof string) { renewed = proof }}
 	ctx := context.Background()
 
 	exp := time.UnixMilli(1761244200000)
-	if err := r.Put(ctx, "jws", "conn", BoxStarter, "abc", []byte("sealed"), 0, exp); err != nil || len(puts) != 1 {
+	if err := r.Put(ctx, "apple:jws", "conn", BoxStarter, "abc", []byte("sealed"), 0, exp); err != nil || len(puts) != 1 {
 		t.Fatalf("a starter: %v, %d tries", err, len(puts))
 	}
 	p := puts[0]
-	if p.Header.Get("Authorization") != "Bearer jws" || p.Header.Get("Ovenlight-Connector") != "conn" || p.Header.Get("Ovenlight-Expires") != "1761244200000" ||
+	if p.Header.Get("Authorization") != "Bearer apple:jws" || p.Header.Get("Ovenlight-Connector") != "conn" || p.Header.Get("Ovenlight-Expires") != "1761244200000" ||
 		p.ContentLength != 6 || p.Header.Get("Ovenlight-Seq") != "" {
 		t.Fatalf("headers: %v", p.Header)
 	}
-	err := r.Put(ctx, "jws", "conn", BoxManifest, "m1", []byte("x"), 42, time.Time{})
+	err := r.Put(ctx, "apple:jws", "conn", BoxManifest, "m1", []byte("x"), 42, time.Time{})
 	var e *Error
 	if !errors.As(err, &e) || e.Code != CodeStale || len(puts) != 2 || puts[1].Header.Get("Ovenlight-Seq") != "42" {
 		t.Fatalf("a stale manifest is tried once: %v, %d", err, len(puts))
 	}
-	missing, err := r.Index(ctx, "jws", "conn", nil)
-	if err != nil || !slices.Equal(missing, []string{"c/a"}) || renewed != "renewed" {
+	missing, err := r.Index(ctx, "apple:jws", "conn", nil)
+	if err != nil || !slices.Equal(missing, []string{"c/a"}) || renewed != "apple:renewed" {
 		t.Fatalf("Index = %v %v, renewed %q", missing, err, renewed)
 	}
-	if _, err := r.Wake(ctx, "jws", "conn", []Device{{Token: "t"}}); !errors.As(err, &e) || e.RetryAfter != time.Minute {
+	if _, err := r.Wake(ctx, "apple:jws", "conn", []Device{{To: *apns("01")}}); !errors.As(err, &e) || e.RetryAfter != time.Minute {
 		t.Fatalf("Wake = %v", err)
 	}
 }

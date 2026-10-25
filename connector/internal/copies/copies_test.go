@@ -394,7 +394,7 @@ func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 }
 
 // An app that refuses this person its start page, and still does a while later, has no
-// copy for them: the last one goes with its bodies, and their iPhone, told so, deletes its
+// copy for them: the last one goes with its bodies, and their phone, told so, deletes its
 // own. A refusal that doesn't last, as while a build tool empties its folder, costs
 // nothing. Both hold however many pages the person opened after the start page.
 func TestARefusedStartPageIsNoCopy(t *testing.T) {

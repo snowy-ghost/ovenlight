@@ -13,7 +13,8 @@ import (
 )
 
 // The counts behind the owner's Pilot Light card: for each app and day, the
-// notifications refused for want of a purchase, the claims that waited for this computer,
+// notifications refused for want of a purchase, those the relay held back past its 10
+// phones, the claims that waited for this computer,
 // and the times a person's phone had no copy, or an old one, while it couldn't reach it.
 // They stay on this computer in <state>/pilot-counts.json, for countsKept.
 const (
@@ -38,11 +39,12 @@ type claimWait struct {
 }
 
 type dayCounts struct {
-	Refused   int         `json:"refused,omitempty"`
-	Waits     []claimWait `json:"waits,omitempty"`
-	Missing   int         `json:"missing,omitempty"`
-	Old       int         `json:"old,omitempty"`
-	CopiesOff int         `json:"copiesOff,omitempty"`
+	Refused    int         `json:"refused,omitempty"`
+	PhoneLimit int         `json:"phoneLimit,omitempty"`
+	Waits      []claimWait `json:"waits,omitempty"`
+	Missing    int         `json:"missing,omitempty"`
+	Old        int         `json:"old,omitempty"`
+	CopiesOff  int         `json:"copiesOff,omitempty"`
 	// Devices is the misses each device counted that day, by its tailnet ID.
 	Devices map[string]int `json:"devices,omitempty"`
 }
@@ -51,12 +53,15 @@ type dayCounts struct {
 // Missing and Old are for people whose copies the app keeps, CopiesOff for those it
 // doesn't, which `--keep-warm everyone` changes for free.
 type appCounts struct {
-	Slug      string      `json:"slug"`
-	Refused   int         `json:"refused"`
-	Waits     []claimWait `json:"waits"`
-	Missing   int         `json:"missing"`
-	Old       int         `json:"old"`
-	CopiesOff int         `json:"copiesOff"`
+	Slug    string `json:"slug"`
+	Refused int    `json:"refused"`
+	// PhoneLimit is the notifications the relay held back: phones past the 10 a computer
+	// may send alerts to in 30 days.
+	PhoneLimit int         `json:"phoneLimit"`
+	Waits      []claimWait `json:"waits"`
+	Missing    int         `json:"missing"`
+	Old        int         `json:"old"`
+	CopiesOff  int         `json:"copiesOff"`
 	// TooLarge is an app the mailbox leaves out, its bodies past maxBoxApp.
 	TooLarge bool `json:"tooLarge,omitempty"`
 }
@@ -102,6 +107,13 @@ func (c *pilotCounts) add(slug string, change func(*dayCounts)) {
 
 // refused counts a notification refused for want of a purchase.
 func (c *pilotCounts) refused(slug string) { c.add(slug, func(d *dayCounts) { d.Refused++ }) }
+
+// phoneLimit counts n notifications the relay held back past its 10 phones.
+func (c *pilotCounts) phoneLimit(slug string, n int) {
+	if n > 0 {
+		c.add(slug, func(d *dayCounts) { d.PhoneLimit += n })
+	}
+}
 
 // waited counts a fresh claim that waited, from minWait up, for at most maxWait.
 func (c *pilotCounts) waited(slug, name string, waited time.Duration) {
@@ -179,7 +191,7 @@ func (c *pilotCounts) view(slugs []string) []appCounts {
 				continue
 			}
 			d := c.days[slug][day]
-			a.Refused, a.Missing, a.Old, a.CopiesOff = a.Refused+d.Refused, a.Missing+d.Missing, a.Old+d.Old, a.CopiesOff+d.CopiesOff
+			a.Refused, a.PhoneLimit, a.Missing, a.Old, a.CopiesOff = a.Refused+d.Refused, a.PhoneLimit+d.PhoneLimit, a.Missing+d.Missing, a.Old+d.Old, a.CopiesOff+d.CopiesOff
 			a.Waits = append(a.Waits, d.Waits...)
 		}
 		out = append(out, a)
