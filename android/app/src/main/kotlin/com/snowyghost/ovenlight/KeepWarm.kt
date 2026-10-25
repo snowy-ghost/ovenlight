@@ -138,18 +138,20 @@ class KeepWarmSession(
 
     /**
      * Opens the copy at the app's address, and returns when the copy was made, or null when
-     * there's none to show: no copy, or one without the app's start page. [refused] runs for
-     * each change the copy turns down, off the main thread. One open at a time: the page's
-     * own open runs once for every call meanwhile (AppPage.showCopy).
+     * there's none to show: no copy, one without the app's start page, or one the page on
+     * screen didn't make way for. [clear] makes way (AppPage.clearPage), with the copy read
+     * and not yet answering. [refused] runs for each change the copy turns down, off the main
+     * thread. One open at a time: the page's own open runs once for every call meanwhile
+     * (AppPage.showCopy).
      */
-    suspend fun open(refused: () -> Unit = {}): Instant? {
+    suspend fun open(refused: () -> Unit = {}, clear: suspend (CopyServer) -> Boolean = { true }): Instant? {
         if (server != null) return null
         // From here no new copy may replace the copy's files under the page, and a fetch under
         // way ends first.
         abandoned = false
         val id = app.dataStoreID
         showing[id] = (showing[id] ?: 0) + 1
-        val task = scope.async(start = CoroutineStart.LAZY) { start(refused) }
+        val task = scope.async(start = CoroutineStart.LAZY) { start(refused, clear) }
         opening = task
         try {
             return task.await()
@@ -158,7 +160,7 @@ class KeepWarmSession(
         }
     }
 
-    private suspend fun start(refused: () -> Unit): Instant? {
+    private suspend fun start(refused: () -> Unit, clear: suspend (CopyServer) -> Boolean): Instant? {
         val id = app.dataStoreID
         stopFetching(id)
         // Read off the main thread: a manifest can run to megabytes.
@@ -167,13 +169,14 @@ class KeepWarmSession(
             stopShowing(id)
             return null
         }
+        val server = CopyServer(CopyResponder(Discovery.normalizedHost(app.host), app.name, app.copyStartTarget, copy), refused)
         // Closed meanwhile, as when the pool drops the view: the address stays as it is, perhaps
         // with the copy of the view that replaced this one.
-        if (abandoned) {
+        val cleared = !abandoned && clear(server)
+        if (!cleared || abandoned) {
             stopShowing(id)
             return null
         }
-        val server = CopyServer(CopyResponder(Discovery.normalizedHost(app.host), app.name, app.copyStartTarget, copy), refused)
         this.server = server
         return copy.manifest.made
     }

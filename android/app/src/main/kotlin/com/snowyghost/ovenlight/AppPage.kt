@@ -130,7 +130,7 @@ class AppPage(
     var copyLooksForLive = true
         private set
 
-    /** Answers the page's requests ahead of everything else, for device tests' pages that arrive late. */
+    /** Answers the page's requests ahead of the copy, for device tests' pages that arrive late. */
     @Volatile
     internal var testAnswers: ((WebResourceRequest) -> WebResourceResponse?)? = null
 
@@ -226,11 +226,13 @@ class AppPage(
     private var leavingCopy = false
 
     /**
-     * The empty page that takes the copy's place, its address, and whether its load has started
-     * (see [clearCopysPage]). Only that address counts: a copy page answered before the copy
-     * was leaving may commit late.
+     * The empty page that takes the page's place as the copy opens or leaves, its address, and
+     * whether its load has started (see [clearPage]). Only that address counts: a page answered
+     * before may commit late. The page's interceptor reads the first two.
      */
+    @Volatile
     private var clearing: CompletableDeferred<Boolean>? = null
+    @Volatile
     private var clearingPage: String? = null
     private var clearingStarted = false
 
@@ -683,7 +685,15 @@ class AppPage(
     private suspend fun openCopy(lookingForLive: Boolean, landing: String?): Boolean {
         try {
             val keepWarm = keepWarm ?: return false
-            val made = keepWarm.open(refused = { scope.launch { refused() } }) ?: return false
+            // The page on screen gives way to an empty one before the copy answers, so it never
+            // runs at the copy's address or under its label. One that doesn't, as when the
+            // person's tap takes the empty page's place, stays live, and the copy doesn't open
+            // this time.
+            var replaced: String? = null
+            val made = keepWarm.open(refused = { scope.launch { refused() } }) { server ->
+                replaced = view.url
+                !destroyed && clearPage(server)
+            } ?: return false
             if (destroyed) {
                 keepWarm.close()
                 return false
@@ -694,7 +704,7 @@ class AppPage(
             mutableCopyMade.value = made
             // Only a page at the app's own address: one elsewhere, such as a blob: document the
             // live page made, is gone once the copy replaces it, so the live app starts over.
-            returnTo = returnTo ?: view.url?.takeIf { url -> KeepWarm.address(url)?.let { keepWarm.server?.serves(it) } == true }
+            returnTo = returnTo ?: replaced?.takeIf { url -> KeepWarm.address(url)?.let { keepWarm.server?.serves(it) } == true }
             copyLanding = null
             failedLoads = 0
             appDownLoads = 0
@@ -718,7 +728,7 @@ class AppPage(
     }
 
     /**
-     * Back to the live app, once the copy's page is gone (see [clearCopysPage]) and what it sent
+     * Back to the live app, once the copy's page is gone (see [clearPage]) and what it sent
      * as it went has met the cleared route ([KeepWarm.drain]): its address goes to its computer
      * again. The next load replaces the empty page with the page the copy replaced, or where the
      * person moved on to in the copy (see [pageAfterCopy]). Until it has loaded, the placeholder
@@ -758,35 +768,43 @@ class AppPage(
     }
 
     /**
-     * Replaces the page showing the copy with an empty one while the address still goes to the
-     * copy, and returns whether it loaded. WebView runs a page's scripts until the next page
-     * commits, so an app that retries a failed save every second or so would otherwise land a
-     * change the copy turned down on the live app, made from what the copy showed. Once the copy
-     * is leaving it answers every page with an empty one and everything else with a refusal, and
-     * the empty page sends nothing. A navigation of the page's own meanwhile gets an empty page
-     * too. The empty page takes the page's own address when the copy answers it, else the start
-     * page's: a document the page moved to elsewhere, such as a blob: one it made, would load
-     * again in its place, or not at all.
+     * [clearPage] as the copy leaves, while the address still goes to it. Once leaving, the copy
+     * answers every page with an empty one and everything else with a refusal.
      */
     private suspend fun clearCopysPage(): Boolean {
         val server = keepWarm?.server ?: return true
-        val current = view.url ?: return true
-        val page = current.takeIf { KeepWarm.address(it)?.let(server::serves) == true } ?: app.startURL.toString()
-        endClearing(false)
         server.leaving = true
         loaded.value = false
         unloads += 1
+        return clearPage(server)
+    }
+
+    /**
+     * Replaces the page on screen with an empty one before the address goes between [server]'s
+     * copy and the live app, and returns whether it loaded within [CLEARING_WAIT]. WebView runs a
+     * page's scripts until the next page commits, so the page from before would run on at the
+     * other side: a live page at the copy's address, under its label, or a copy page whose app
+     * retries a failed save every second or so landing on the live app a change the copy turned
+     * down, made from what the copy showed. The interceptor answers the empty page, which sends
+     * nothing. It takes the page's own address when the copy answers that, else the start
+     * page's: a document the page moved to elsewhere, such as a blob: one it made, would load
+     * again in its place, or not at all. A view with no page yet has nothing to replace.
+     */
+    private suspend fun clearPage(server: CopyServer): Boolean {
+        val current = view.url ?: return true
+        val page = current.takeIf { KeepWarm.address(it)?.let(server::serves) == true } ?: app.startURL.toString()
+        endClearing(false)
         val done = CompletableDeferred<Boolean>()
-        clearing = done
         clearingPage = withoutFragment(page)
         clearingStarted = false
+        clearing = done
         loadAnew(page, keepFragment = false)
         val cleared = withTimeoutOrNull(CLEARING_WAIT) { done.await() } ?: false
         if (clearing === done) endClearing(false)
         return cleared
     }
 
-    /** The empty page loaded, or it didn't (see [clearCopysPage]). */
+    /** The empty page loaded, or it didn't (see [clearPage]). */
     private fun endClearing(loaded: Boolean) {
         val done = clearing ?: return
         clearing = null
@@ -914,7 +932,14 @@ class AppPage(
     private inner class Client : WebViewClient() {
         /** The copy, while it shows: off the main thread, so the server is read as it is now. */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            testAnswers?.invoke(request) ?: keepWarm?.server?.answer(request)
+            emptyPage(request) ?: testAnswers?.invoke(request) ?: keepWarm?.server?.answer(request)
+
+        /** The empty page [clearPage] loads, which nothing else answers. */
+        private fun emptyPage(request: WebResourceRequest): WebResourceResponse? {
+            val page = clearingPage
+            if (clearing == null || !request.isForMainFrame || request.method != "GET" || withoutFragment(request.url.toString()) != page) return null
+            return CopyServer.response(CopyServer.emptyPage())
+        }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val overridden = edges.shouldOverrideUrlLoading(request)
@@ -933,7 +958,12 @@ class AppPage(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
-            if (clearing != null && url?.let(::withoutFragment) == clearingPage) clearingStarted = true
+            if (clearing != null && url?.let(::withoutFragment) == clearingPage) {
+                clearingStarted = true
+                // The page from before is gone, and the placeholder covers the empty one.
+                loaded.value = false
+                unloads += 1
+            }
             bridge.documentStarted()
             edges.pageStarted(url)
             capture.documentChanged()
@@ -942,10 +972,11 @@ class AppPage(
         override fun onPageFinished(view: WebView, url: String?) {
             edges.pageFinished(url)
             bridge.documentFinished()
-            // The empty page that took the copy's place only ends the wait for it.
+            // The empty page only ends the wait for it. As the copy leaves, nothing else counts,
+            // and as it opens, a page of the live app's own loads live as ever.
             if (clearing != null) {
-                if (clearingStarted && url?.let(::withoutFragment) == clearingPage) endClearing(true)
-                return
+                if (clearingStarted && url?.let(::withoutFragment) == clearingPage) return endClearing(true)
+                if (copyMade.value != null) return
             }
             if (navigationFailed || url == null || url == "about:blank" || destroyed) return
             if (!loaded.value && clearHistoryOnLoad) {
@@ -986,7 +1017,11 @@ class AppPage(
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (!request.isForMainFrame) return
             navigationFailed = true
-            if (clearing != null) return endClearing(false)
+            if (clearing != null) {
+                endClearing(false)
+                // As the copy opens, a load of the live page's own fails live as ever.
+                if (copyMade.value != null || withoutFragment(request.url.toString()) == clearingPage) return
+            }
             failed(error.errorCode, error.description.toString(), request.url.toString())
         }
 
@@ -1034,8 +1069,8 @@ class AppPage(
     companion object {
         private const val MAX_FAILED_LOADS = 2
 
-        /** How long the empty page that takes a copy's place may take to load (see [clearCopysPage]). */
-        private val CLEARING_WAIT = 10.seconds
+        /** How long the empty page that takes a page's place may take to load (see [clearPage]). */
+        private val CLEARING_WAIT = 5.seconds
 
         /** How long after the person's touch a change the copy turns down counts as theirs (see [refused]). */
         private const val TOUCH_WINDOW_MILLIS = 10_000L

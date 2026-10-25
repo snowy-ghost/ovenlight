@@ -4,10 +4,13 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -30,6 +33,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -466,11 +470,13 @@ class WebViewPoolTests {
     /**
      * A live page of the app at /notes, [body], after its start page, marked kept. Its computer
      * goes while it's on screen, so it gives way to its copy, at the copy's start page. [script]
-     * runs in the live page as the copy opens, before its page's load starts, or with [started]
-     * once WebView has asked for the copy's page, which waits for it. The copy's page comes all
-     * the same.
+     * runs in the page on screen as the copy shows, before its page's load starts, or with
+     * [started] once WebView has asked for the copy's page, which waits for it. With no
+     * [script], the person taps the middle of the page then, in an activity. The page from
+     * before never runs under the copy's label or at its address: the copy's page comes, or the
+     * live page stays, with no copy.
      */
-    private fun copysPageComes(body: String, script: String, started: Boolean = false) {
+    private fun copysPageComes(body: String, script: String?, started: Boolean = false) {
         val app = recipes()
         val reachable = AtomicBoolean(true)
         val asked = CountDownLatch(1)
@@ -491,12 +497,13 @@ class WebViewPoolTests {
                 else -> null
             }
         }
+        if (script == null) composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
         waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
         onMain { page.view.loadUrl("${app.startURL}notes") }
         waitFor("the live notes page") { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "document.title") == "Notes" }
         evaluate(page.view, "window.kept = 'yes'")
         val ranIn = ArrayBlockingQueue<String>(1)
-        val run = { page.view.evaluateJavascript("$script; String(window.kept)") { ranIn.offer(it) } }
+        val run = { page.view.evaluateJavascript("${script.orEmpty()}; String(window.kept)") { ranIn.offer(it) } }
         reachable.set(false)
         onMain {
             // At once as the copy shows, which comes just before its page's load.
@@ -512,21 +519,29 @@ class WebViewPoolTests {
         if (started) {
             assertTrue("WebView never asked for the copy's page", asked.await(10, TimeUnit.SECONDS))
             onMain { run() }
+            if (script == null) {
+                tap(
+                    onMain {
+                        val at = IntArray(2).also(page.view::getLocationOnScreen)
+                        (at[0] + page.view.width / 2f) to (at[1] + page.view.height / 2f)
+                    },
+                )
+                // The tap's navigation starts before the copy's page is let go.
+                Thread.sleep(500)
+            }
         }
-        val result = try {
-            ranIn.poll(10, TimeUnit.SECONDS)
+        try {
+            assertNotNull("the script didn't run", ranIn.poll(10, TimeUnit.SECONDS))
         } finally {
             ran.countDown()
         }
-        assertEquals("the copy's page had come", "\"yes\"", result)
-        waitFor("the copy's page, not the live page at its address") { evaluate(page.view, "String(window.kept)") != "yes" }
-        assertEquals("Recipe Box", evaluate(page.view, "document.querySelector('h1').textContent"))
+        waitFor("the copy's page, or the live page with no copy") {
+            val kept = evaluate(page.view, "String(window.kept)") == "yes"
+            if (onMain { page.copyMade.value } == null) kept else !kept && evaluate(page.view, "document.querySelector('h1')?.textContent") == "Recipe Box"
+        }
     }
 
-    /**
-     * The person taps a link within the live page (`#top`) as its copy's first page is on its
-     * way. The copy's page comes all the same.
-     */
+    /** A link within the page (`#top`), followed as its copy's first page is on its way. */
     @Test
     fun testTheCopysPageComesAfterAnAnchorTapAsItOpens() =
         copysPageComes("<p id='top'>Notes</p><a id='up' href='#top'>Top</a>", "document.getElementById('up').click()")
@@ -536,7 +551,7 @@ class WebViewPoolTests {
     fun testTheCopysPageComesAfterAnEmptyHashLinkAsItOpens() =
         copysPageComes("<a id='up' href='#'>Menu</a>", "document.getElementById('up').click()")
 
-    /** As an anchor, the live page's own script setting its fragment, as a hash router does. */
+    /** As an anchor, the page's own script setting its fragment, as a hash router does. */
     @Test
     fun testTheCopysPageComesAfterAHashChangeAsItOpens() = copysPageComes("<p>Notes</p>", "location.hash = 'x'")
 
@@ -544,9 +559,21 @@ class WebViewPoolTests {
     @Test
     fun testTheCopysPageComesAfterAHashChangeOnceItStarted() = copysPageComes("<p>Notes</p>", "location.hash = 'x'", started = true)
 
-    /** The live page stops loading (`window.stop()`) as its copy's first page is on its way. */
+    /** The page stops loading (`window.stop()`) as its copy's first page is on its way. */
     @Test
     fun testTheCopysPageComesAfterTheLivePageStopsAsItOpens() = copysPageComes("<p>Notes</p>", "window.stop()")
+
+    /**
+     * The person taps where the live page's submit was as its copy's first page is on its way.
+     * Were the live page still there, the tap's navigation would take the place of the copy's,
+     * and the copy would answer the form's write with a 204, which commits nothing: the live
+     * page would stay at the copy's address.
+     */
+    @Test
+    fun testTheCopysPageComesAfterAFormPostAsItOpens() = copysPageComes(
+        "<form method='post' action='/notes'><button style='position:fixed;inset:0;font-size:40px'>Save</button></form>",
+        script = null, started = true,
+    )
 
     @Test
     fun testAnAppNoLongerListedGetsNoWebView() {
