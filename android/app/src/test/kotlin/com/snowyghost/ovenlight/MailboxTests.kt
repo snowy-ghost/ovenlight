@@ -508,7 +508,8 @@ class MailboxTests {
 
     /**
      * A starter ages from when its computer made it, as a mailbox copy does, so a relay serving an
-     * old one can't stretch it past a copy's age, and is due for a fresh copy at once.
+     * old one can't stretch it past a copy's age: one too old to show is no starter. One that opens
+     * is due for a fresh copy at once.
      */
     @Test
     fun testAStarterAgesFromWhenItWasMade() = runTest {
@@ -530,8 +531,9 @@ class MailboxTests {
             relayStub.answers["/v1/box/s/${sealing.starterName(keyHash, host)}"] = FetchResponse(200, sealed)
             return mailbox.openStarter(PendingClaim(invite, now, true), now)
         }
-        val old = open(now.minus(java.time.Duration.ofDays(31)))
-        assertNull("made 31 days ago", old?.let { store.copy(it.storeID, now) })
+        val copies = File(root, "copies").walk().count()
+        assertNull("made 31 days ago", open(now.minus(java.time.Duration.ofDays(31))))
+        assertEquals("and leaves no copy", copies, File(root, "copies").walk().count())
         val fresh = open(now)!!
         assertNotNull(store.copy(fresh.storeID, now))
         assertFalse("due at once", KeepWarmSession.recent(store.stamp(fresh.storeID, now)!!.fetched, now))

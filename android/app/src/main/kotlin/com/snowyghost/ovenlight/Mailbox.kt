@@ -280,9 +280,11 @@ class Mailbox(
         if (manifest?.kind != "starter" || Discovery.normalizedHost(manifest.host) != Discovery.normalizedHost(invite.host)) return null
         val expires = manifest.expires?.takeIf { it.isAfter(now) } ?: return null
         val copy = CopyManifest.decode(plain)?.takeIf { it.entry(KeepWarm.target(invite.appURL)) != null } ?: return null
-        val storeID = UUID.randomUUID()
         // Aged from when its computer made it, as a mailbox copy is, so a relay serving an old one can't
-        // stretch it, and due for a fresh copy at once, so the first live load brings the guest's own.
+        // stretch it: one already too old to show is no starter, and the join waits for the computer.
+        if (java.time.Duration.between(copy.made, now).toMillis() >= CopyStore.maxAge.inWholeMilliseconds) return null
+        val storeID = UUID.randomUUID()
+        // And due for a fresh copy at once, so the first live load brings the guest's own.
         val fetched = minOf(now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds), copy.made)
         if (!bring(copy, manifest.sealedBodies, storeID, ::fetchBody) || runCatching { store.commit(plain, fetched, storeID) }.isFailure) {
             store.remove(storeID)
