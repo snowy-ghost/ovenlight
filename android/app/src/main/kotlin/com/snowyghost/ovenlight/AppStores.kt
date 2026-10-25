@@ -32,11 +32,11 @@ class WebProfiles(
     /** Where the mailbox stages copies (see [Mailbox.removeStaged]). */
     private val mailbox: Mailbox,
     /** The app's push key and its registration go (see [PushRegistration.forget]). */
-    private val forgetPush: (WebApp) -> Unit,
+    private val forgetPush: suspend (WebApp) -> Unit,
 ) : AppRegistry.WebData {
     override fun discard(app: UUID) = discard.invoke(app)
 
-    override fun forget(app: WebApp) {
+    override suspend fun forget(app: WebApp) {
         StatusBarTint(PreferencesStore(context)).forget(app)
         HomeShortcuts.disable(context, app)
         forgetPush(app)
@@ -62,7 +62,10 @@ class WebProfiles(
         if (!deleted) ProfileDeletions.enqueue(context, name)
     }
 
-    override suspend fun sweepCopies(keeping: Set<UUID>) = withContext(Dispatchers.IO) { CopyStore.shared.sweep(keeping) }
+    override suspend fun sweepCopies(keeping: Set<UUID>) = withContext(Dispatchers.IO) {
+        CopyStore.shared.sweep(keeping)
+        mailbox.sweepStaged(keeping)
+    }
 
     private suspend fun removeCopy(store: UUID) = KeepWarmSession.removing(store) {
         withContext(Dispatchers.IO) {
