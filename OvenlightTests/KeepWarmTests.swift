@@ -1375,6 +1375,12 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(here, "yes", "the page on screen went")
     }
 
+    /// Loads a live page of the app at `path`, as its computer would answer.
+    private func simulateLive(_ path: String, _ body: String, in webView: WKWebView) async throws {
+        webView.loadSimulatedRequest(URLRequest(url: URL(string: "https://\(appHost)\(path)")!), responseHTML: body)
+        try await waitForPage(in: webView) { $0.path == path }
+    }
+
     /// Waits until the launch's sweep, 5 seconds after Ovenlight starts, has removed the
     /// copies of apps not on its list, a test's among them (see `sweepUnusedDataStores`).
     private func waitOutTheLaunchSweep() async throws {
@@ -1852,5 +1858,85 @@ final class KeepWarmSessionTests: XCTestCase {
         try await waitForPage(in: webView) { $0.path == "/list" }
         webView.goBack()
         try await waitForPage(in: webView) { $0.path == "/" }
+    }
+
+    /// The live app went from its start page to /notes, and its copy opened on its own start
+    /// page. In the copy, Back from /list goes to the copy's start page, though the live
+    /// app's history has one at that address too. Back from there goes nowhere.
+    func testBackGoesBetweenTheCopysOwnPages() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        try saveCopy(withList, in: .shared, id: app.dataStoreID)
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        try await simulateLive("/", "<p>Home</p>", in: webView)
+        try await simulateLive("/notes", "<p>Notes</p>", in: webView)
+        _ = try await run("window.kept = 'yes'; return ''", in: webView)
+        try await showDownAppsCopy(coordinator, in: webView)
+        XCTAssertEqual(webView.url?.path, "/", "the copy didn't open at its start page")
+        _ = try await run("location.href = 'https://\(appHost)/list'; return ''", in: webView)
+        try await waitForPage(in: webView) { $0.path == "/list" }
+        webView.goBack()
+        try await waitForPage(in: webView) { $0.path == "/" }
+        try await stepGoesNowhere(in: webView, { webView.goBack() }, "the live page came back into the copy")
+    }
+
+    /// The live app picked up at /list after its copy, whose start page stays in the history.
+    /// Later, Back from /notes goes to the live start page, at the copy's start page's address.
+    func testBackGoesBetweenLivePagesAfterACopy() async throws {
+        let (coordinator, webView, node) = try await downAppsCopy()
+        _ = try await run("location.href = 'https://\(appHost)/list'; return ''", in: webView)
+        try await waitForPage(in: webView) { $0.path == "/list" }
+        try await goLive(coordinator, through: node)
+        try await simulateLive("/", "<p>Home</p>", in: webView)
+        try await simulateLive("/notes", "<p>Notes</p>", in: webView)
+        webView.goBack()
+        try await waitForPage(in: webView) { $0.path == "/" }
+    }
+
+    /// A link the person tapped couldn't reach the computer, so the copy opened over the live
+    /// page, and Back came as the copy's page was on its way. WebKit stops the page's loads
+    /// before it asks, the copy's page among them, which loads again once Back is refused:
+    /// the live page doesn't stay at the copy's address.
+    func testTheCopysPageComesAfterABackRefusedAsItOpens() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        try saveCopy(withList, in: .shared, id: app.dataStoreID)
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        try await simulateLive("/notes", "<p>Notes</p><a href='/elsewhere'>Elsewhere</a>", in: webView)
+        XCTAssertTrue(coordinator.hasLoadedOnce)
+        _ = try await run("window.kept = 'yes'; document.querySelector('a').click(); return ''", in: webView)
+        try await Task.sleep(for: .milliseconds(300))
+        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
+        for _ in 0..<5000 where coordinator.copyMade == nil { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertNotNil(coordinator.copyMade, "no copy")
+        XCTAssertTrue(webView.isLoading, "the copy's page had come")
+        webView.goBack()
+        try await waitForPage(in: webView) { $0.path == "/" }
+        let kept = try await run("return String(window.kept)", in: webView)
+        XCTAssertNotEqual(kept, "yes", "the live page stayed at the copy's address")
+    }
+
+    /// The live page added an entry to its history (pushState) as its copy's first page was
+    /// on its way, and WebKit keeps the live page under that entry. Back from the copy goes
+    /// nowhere.
+    func testBackDoesntBringALivePageThatMovedAsItsCopyOpened() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        try saveCopy(withList, in: .shared, id: app.dataStoreID)
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        try await simulateLive("/notes", "<p>Notes</p>", in: webView)
+        _ = try await run("window.kept = 'yes'; return ''", in: webView)
+        coordinator.hasLoadedOnce = false
+        for _ in 0..<3 { coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
+        for _ in 0..<5000 where coordinator.copyMade == nil { try await Task.sleep(for: .milliseconds(1)) }
+        let pushedFrom = try await run("history.pushState(null, '', '/notes?late=1'); return String(window.kept)", in: webView)
+        XCTAssertEqual(pushedFrom, "yes", "the copy's page had come")
+        try await waitForPage(in: webView) { $0.path == "/" }
+        XCTAssertEqual(webView.backForwardList.backItem?.url.query, "late=1")
+        try await stepGoesNowhere(in: webView, { webView.goBack() }, "the live page came back into the copy")
     }
 }

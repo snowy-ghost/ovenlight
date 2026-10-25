@@ -325,9 +325,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var copyRules: (page: WKContentRuleList, leaving: WKContentRuleList, dropped: WKContentRuleList)?
     /// The copy opening, which every call to show it meanwhile waits for (see `showCopy`).
     private var copyOpening: Task<Bool, Never>?
-    /// The history entries there as the page last crossed between its copy and the live app,
-    /// which Back and Forward don't reach (see `mayGo(to:)`).
+    /// The history entries from before the page last crossed between its copy and the live
+    /// app, which Back and Forward don't reach (see `mayGo(to:)`).
     private var beforeCrossing: [WKBackForwardListItem] = []
+    /// The last crossing's first page hasn't committed: the page from before still runs.
+    private var crossingUnderWay = false
     /// The empty page that takes the copy's place before the app's address goes back to its
     /// computer, and what waits for it to load (see `clearCopysPage`).
     private var clearing: WKNavigation?
@@ -749,25 +751,26 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// The address goes between the copy and the computer: every entry in the page's history
-    /// now is from the other side.
+    /// now is from the other side, and so is every entry the page on screen adds until the
+    /// crossing's first page commits (see `didCommit`).
     private func noteCrossing() {
         guard let list = webView?.backForwardList else { return }
         beforeCrossing = list.backList + list.forwardList + [list.currentItem].compactMap { $0 }
+        crossingUnderWay = true
     }
 
     /// Whether Back or Forward may go to `url`. WebKit brings a page back from its back-forward
     /// cache as it was, scripts running: across the copy, a live page would come into the
     /// copy still sure it's live, and a document the copy's page made, or a page a form asked
-    /// the copy for, would reach the live app. A step names only the address it goes to, which
-    /// both sides share, so one that may land on an entry from before the last crossing, or
-    /// any while the copy opens, goes nowhere. By the time WebKit asks, it has made the
-    /// step's entry the current one, so the current entry counts too.
+    /// the copy for, would reach the live app. So no step goes to an entry from before the
+    /// last crossing, and none goes while the copy opens. WebKit asks with the step's entry
+    /// already current. If that entry's address isn't the step's, the step can't be named,
+    /// and it doesn't go either.
     private func mayGo(to url: URL) -> Bool {
         guard copyOpening == nil else { return false }
         guard !beforeCrossing.isEmpty, let list = webView?.backForwardList else { return true }
-        let entries = list.backList + [list.currentItem].compactMap { $0 } + list.forwardList
-        let steps = entries.filter { $0.url == url }
-        return !steps.isEmpty && !steps.contains { step in beforeCrossing.contains { $0 === step } }
+        guard let step = list.currentItem, step.url == url else { return false }
+        return !beforeCrossing.contains { $0 === step }
     }
 
     /// Where the live app picks up after its copy: where the person moved on to in the copy,
@@ -975,7 +978,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
         if isMainFrame, action.navigationType == .backForward, !mayGo(to: url) {
             Self.log.notice("\(self.app.host, privacy: .public): refused Back or Forward across its copy")
-            return decisionHandler(.cancel)
+            decisionHandler(.cancel)
+            // The page stays, but WebKit stopped its loads before it asked, as Stop does: a
+            // request it had out fails. A crossing's first page still on its way loads again,
+            // or the page from before would stay on the other side's address.
+            if crossingUnderWay, copyOpening == nil {
+                if copyMade != nil, let keepWarm { load(inCopy: [returnTo], from: keepWarm) } else if gate == .ready { load() }
+            }
+            return
         }
         let decision = NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action))
         // The page's own loads, taps included: a script's click counts as one, and the person
@@ -1087,8 +1097,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        // A load that replaced the entry at its own address is on this side now.
-        beforeCrossing.removeAll { $0 === webView.backForwardList.currentItem }
+        let list = webView.backForwardList
+        if crossingUnderWay {
+            // The crossing's first page: every other entry is from before it, those the page
+            // there added meanwhile among them.
+            crossingUnderWay = false
+            beforeCrossing = list.backList + list.forwardList
+        } else {
+            // A load that replaced the entry at its own address is on this side now.
+            beforeCrossing.removeAll { $0 === list.currentItem }
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

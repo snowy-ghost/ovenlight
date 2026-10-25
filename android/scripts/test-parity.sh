@@ -49,6 +49,10 @@ testTheEmptyPageStaysOutOfTheBackForwardCache   # iPhone only: WebView keeps no 
 testBackDoesntBringTheCopysOwnDocumentToTheLiveApp     # iPhone only, as above
 testForwardDoesntBringTheCopysOwnDocumentToTheLiveApp  # iPhone only, as above
 testBackDoesntBringALivePageIntoItsCopy                # iPhone only, as above
+testBackGoesBetweenTheCopysOwnPages                    # iPhone only, as above
+testBackGoesBetweenLivePagesAfterACopy                 # iPhone only, as above
+testTheCopysPageComesAfterABackRefusedAsItOpens        # iPhone only, as above
+testBackDoesntBringALivePageThatMovedAsItsCopyOpened   # iPhone only, as above
 EOF
 }
 
