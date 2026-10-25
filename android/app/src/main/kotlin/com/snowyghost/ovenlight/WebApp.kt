@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import java.net.URI
+import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -51,9 +52,20 @@ data class WebApp(
      * shows the dot a newly installed app gets.
      */
     val isNew: Boolean = false,
+    /**
+     * For an app added from an invite's starter copy while its claim waits (GuestManager's
+     * openStarter): when the copy stops opening, the invite's expiry, and the invite it opened
+     * for, which only this entry records. A starter is saved with its address under `starterURL`,
+     * so a build that can't read one, which needs `startURL`, keeps the entry as it is and sees
+     * only the claim, as on iPhone.
+     */
+    val starterExpires: Instant? = null,
+    val starterInvite: String? = null,
 ) {
     /** Shared with this phone by someone else, as a guest. */
     val isShared: Boolean get() = membershipID != null
+
+    val isStarter: Boolean get() = starterExpires != null
 
     /** Served by an Ovenlight connector, which answers feedback and whoami. */
     val hasConnector: Boolean get() = isShared || discovered
@@ -77,9 +89,12 @@ data class WebApp(
             if (membership != null && membership != JsonNull && fields.string("membershipID") == null) {
                 throw SerializationException("membershipID")
             }
+            val starter = !fields.containsKey("startURL")
             return WebApp(
                 id = fields.uuid("id"),
-                startURL = uri(fields.requiredString("startURL")) ?: throw SerializationException("startURL"),
+                startURL = uri(fields.requiredString(if (starter) "starterURL" else "startURL")) ?: throw SerializationException("startURL"),
+                starterExpires = if (starter) fields["starterExpires"]?.let(SavedDate::decode) ?: throw SerializationException("starterExpires") else null,
+                starterInvite = if (starter) fields.string("starterInvite") else null,
                 dataStoreID = fields.uuid("dataStoreID"),
                 membershipID = fields.string("membershipID"),
                 name = fields.string("name") ?: "",
@@ -98,7 +113,9 @@ data class WebApp(
                 buildJsonObject {
                     put("id", value.id.toString().uppercase())
                     put("name", value.name)
-                    put("startURL", value.startURL.toString())
+                    put(if (value.isStarter) "starterURL" else "startURL", value.startURL.toString())
+                    value.starterExpires?.let { put("starterExpires", SavedDate.encode(it)) }
+                    value.starterInvite?.let { put("starterInvite", it) }
                     value.themeColorHex?.let { put("themeColorHex", it) }
                     value.iconFile?.let { put("iconFile", it) }
                     put("dataStoreID", value.dataStoreID.toString().uppercase())

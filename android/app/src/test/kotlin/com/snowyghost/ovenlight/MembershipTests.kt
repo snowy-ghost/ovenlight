@@ -3,7 +3,12 @@ package com.snowyghost.ovenlight
 import java.io.File
 import java.net.URI
 import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -105,5 +110,80 @@ class MembershipTests {
         registry.addShared(name = "Notes", host = "notes.taildef456.ts.net", slug = "notes", membershipID = "m1", sharedBy = "Riley Q")
         assertEquals("every app of that owner, no one else's", listOf("Riley Q", "Kim", "Riley Q"), registry.apps.map { it.sharedBy })
         assertEquals(listOf("Riley Q", "Kim", "Riley Q"), offlineRegistry(dir).apps.map { it.sharedBy })
+    }
+
+    /**
+     * tsnet uses a node's auth key only while its state holds no login, so only then does a start
+     * register with the invite's key. A state that can't be read may hold one.
+     */
+    @Test
+    fun testOnlyAStateWithNoLoginRegistersWithTheKey() {
+        val file = File(dir, "tailscaled.state")
+        assertTrue("no state yet", NodeManager.hasNoLogin(dir))
+        file.writeText("""{"_machinekey":"AA=="}""")
+        assertTrue("started, never logged in", NodeManager.hasNoLogin(dir))
+        file.writeText("""{"_machinekey":"AA==","_current-profile":"AA==","_profiles":"AA==","profile-1a2b":"AA=="}""")
+        assertFalse("logged in", NodeManager.hasNoLogin(dir))
+        file.writeText("not json")
+        assertFalse("unreadable", NodeManager.hasNoLogin(dir))
+    }
+
+    /** The app a starter copy added keeps its storage when the claim lands, and takes the claim's names in place of the link's. */
+    @Test
+    fun testAClaimGivesTheStarterAppItsNames() {
+        val registry = offlineRegistry(dir)
+        val store = UUID.randomUUID()
+        val starter = registry.addShared(
+            "Linked", "echo-board.taildef456.ts.net", "linked", "m1", "Riley", dataStoreID = store,
+            starterExpires = Instant.now().plusSeconds(3600), starterInvite = "i0",
+        )
+        val claimed = registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley Q")
+        assertEquals(starter.id, claimed.id)
+        assertEquals(store, claimed.dataStoreID)
+        assertEquals(listOf("Echo Board", "echo-board", "Riley Q"), listOf(claimed.name, claimed.slug, claimed.sharedBy))
+    }
+
+    /**
+     * A starter app is saved without `startURL`, which an earlier build's WebApp reader requires,
+     * so that build keeps the entry unread and sees only the claim. Every other app is saved as
+     * that build reads it, with no key it doesn't know.
+     */
+    @Test
+    fun testAStarterAppIsSavedWhere10SkipsIt() {
+        val registry = offlineRegistry(dir)
+        val starter = registry.addShared(
+            "Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley", dataStoreID = UUID.randomUUID(),
+            starterExpires = Instant.parse("2026-05-09T06:13:20Z"), starterInvite = "i0",
+        )
+        registry.addShared("Notes", "notes.taildef456.ts.net", "notes", "m1", "Riley")
+        val saved = ovenlightJSON.parseToJsonElement(File(dir, "apps.json").readText()).jsonArray.map { it.jsonObject }
+        assertNull(saved[0]["startURL"])
+        assertEquals("https://echo-board.taildef456.ts.net/", saved[0].string("starterURL"))
+        assertEquals("beside the address, which that build writes back as it was", 800_000_000.0, saved[0]["starterExpires"]?.jsonPrimitive?.double)
+        assertEquals("i0", saved[0].string("starterInvite"))
+        val known = setOf("id", "name", "startURL", "themeColorHex", "iconFile", "dataStoreID", "discovered", "manifestName", "slug", "membershipID", "sharedBy", "isNew")
+        assertTrue(saved[1].keys.toString(), known.containsAll(saved[1].keys))
+        assertNotNull(saved[1]["startURL"])
+
+        val reloaded = offlineRegistry(dir)
+        assertEquals(listOf(true, false), reloaded.apps.map { it.isStarter })
+        assertEquals(starter, reloaded.apps.first())
+        assertTrue(reloaded.readInFull)
+    }
+
+    /** The claim landing, for whichever of the host's invites, makes the starter app an app like any other, saved as an earlier build reads it. */
+    @Test
+    fun testAClaimEndsTheStarter() {
+        val registry = offlineRegistry(dir)
+        registry.addShared(
+            "Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley", dataStoreID = UUID.randomUUID(),
+            starterExpires = Instant.now().plusSeconds(3600), starterInvite = "i0",
+        )
+        val claimed = registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley")
+        assertFalse(claimed.isStarter)
+        assertNull("no longer the starter of the invite that opened it", claimed.starterInvite)
+        val reloaded = offlineRegistry(dir).apps
+        assertEquals(listOf(false), reloaded.map { it.isStarter })
+        assertEquals(listOf<String?>(null), reloaded.map { it.starterInvite })
     }
 }

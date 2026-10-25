@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import java.io.File
 import java.net.URI
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -129,20 +130,36 @@ class AppRegistry(
     }
 
     /**
-     * Adds an app someone shared, once its invite is claimed. An app already listed for that host
-     * in that membership is returned as it is. Every app of the membership takes the owner's name
-     * as this claim gave it, the same one its membership keeps.
+     * Adds an app someone shared, once its invite is claimed, or, as a starter opening until
+     * [starterExpires], from the starter copy in [dataStoreID] that invite [starterInvite] opened
+     * while its claim waits. An app already listed for that host in that membership is returned
+     * with its storage kept. A starter listed there, whichever of the host's invites opened it,
+     * becomes the claimed app: it takes the claim's names in place of the link's and stops being a
+     * starter. Every app of the membership takes the owner's name as this claim gave it, the same
+     * one its membership keeps.
      */
-    fun addShared(name: String, host: String, slug: String, membershipID: String, sharedBy: String): WebApp {
+    fun addShared(
+        name: String, host: String, slug: String, membershipID: String, sharedBy: String, dataStoreID: UUID? = null,
+        starterExpires: Instant? = null, starterInvite: String? = null,
+    ): WebApp {
         val normalized = Discovery.normalizedHost(host)
         if (apps.any { it.membershipID == membershipID && it.sharedBy != sharedBy }) {
             apps = apps.map { if (it.membershipID == membershipID) it.copy(sharedBy = sharedBy) else it }
             save()
         }
-        apps.firstOrNull { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == normalized }?.let { return it }
+        apps.firstOrNull { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == normalized }?.let { listed ->
+            if (!listed.isStarter || starterExpires != null) return listed
+            update(listed.id) {
+                it.copy(
+                    name = if (it.hasDefaultName) name else it.name, manifestName = name, slug = slug, starterExpires = null, starterInvite = null,
+                )
+            }
+            return apps.first { it.id == listed.id }
+        }
         val app = WebApp(
             name = name, startURL = URI("https://$normalized/"), manifestName = name, slug = slug,
-            membershipID = membershipID, sharedBy = sharedBy, isNew = true,
+            membershipID = membershipID, sharedBy = sharedBy, isNew = true, dataStoreID = dataStoreID ?: UUID.randomUUID(),
+            starterExpires = starterExpires, starterInvite = starterInvite,
         )
         apps = apps + app
         save()

@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonObject
 import okhttp3.Request
 
 /**
@@ -319,6 +320,10 @@ class MembershipNode(
 
     val isRunning: Boolean get() = node != null
 
+    /** The key this node registered with: set by a start with no saved login, which is when tsnet uses one. */
+    var registeredWith: String? = null
+        private set
+
     /** The proxy's route key for this node's own requests. */
     private val routeKey: String get() = "node-$id"
 
@@ -362,6 +367,7 @@ class MembershipNode(
 
     private suspend fun launch(settings: Settings, current: Int) {
         val directory = stateDirectory(id).apply { mkdirs() }
+        if (withContext(io) { NodeManager.hasNoLogin(directory) }) registeredWith = settings.authKey
         val node = try {
             withContext(io) {
                 // The core holds a node from newNode on, so one whose start fails is closed, or
@@ -438,6 +444,7 @@ class MembershipNode(
         node?.let { node -> withContext(io) { runCatching { node.logout() } } }
         stop()
         withContext(io) { stateDirectory(id).deleteRecursively() }
+        registeredWith = null
         preferences.remove(onlineReportedKey)
         mutableAnswers.value = null
         mutableDiscovered.value = emptyList()
@@ -947,6 +954,17 @@ class NodeManager(
          * probe, or wasn't online to be probed. Nothing before the node is ready (the launcher
          * shows that) or before the first probe.
          */
+        /**
+         * tsnet uses a node's auth key only while its state holds no login, so only then does a
+         * start register with the invite's key. A state that can't be read may hold one.
+         */
+        fun hasNoLogin(directory: File): Boolean {
+            val file = File(directory, "tailscaled.state")
+            val data = runCatching { file.readBytes() }.getOrElse { return !file.exists() }
+            val state = runCatching { ovenlightJSON.parseToJsonElement(strictUTF8(data)) as? JsonObject }.getOrNull() ?: return false
+            return state.keys.all { it == "_machinekey" }
+        }
+
         fun isOffline(host: String, nodeState: NodeState, answers: Map<String, Boolean>?): Boolean =
             nodeState == NodeState.Ready && answers != null && answers[Discovery.normalizedHost(host)] != true
 

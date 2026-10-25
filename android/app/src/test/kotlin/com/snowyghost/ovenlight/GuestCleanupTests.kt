@@ -2,9 +2,14 @@ package com.snowyghost.ovenlight
 
 import java.net.URI
 import java.time.Instant
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,6 +38,46 @@ class GuestCleanupTests {
     }
 
     private fun app(host: String, membershipID: String?) = WebApp(name = host, startURL = URI("https://$host/"), membershipID = membershipID)
+
+    @Test
+    fun testAStarterWaitsOnItsInvitesClaim() {
+        var starter = app(notes, "a").copy(starterExpires = Instant.now().plusSeconds(3600), starterInvite = "i1")
+        assertEquals(
+            "its own membership's claim for the invite it opened for",
+            "i1",
+            GuestCleanup.claim(starter, listOf(starter), listOf(membership("b", listOf(notes, notes)), membership("a", listOf(echo, notes))))?.invite?.invite,
+        )
+        assertNull(
+            "a build that can't read a starter finished or dropped it",
+            GuestCleanup.claim(starter, listOf(starter), listOf(membership("a", listOf(echo)), membership("b", listOf(notes, notes)))),
+        )
+        // That build dropped its claim, and another invite for the host still waits: never that one's.
+        assertNull(GuestCleanup.claim(starter, listOf(starter), listOf(membership("a", listOf(notes)))))
+        assertNull(GuestCleanup.claim(starter.copy(starterInvite = null), listOf(starter), listOf(membership("a", listOf(notes, notes)))))
+
+        // A build that can't read a starter claimed one invite for the host, while this one still waits.
+        starter = starter.copy(starterInvite = "i0")
+        assertNull("the app it added holds the host", GuestCleanup.claim(starter, listOf(starter, app(notes, "a")), listOf(membership("a", listOf(notes)))))
+        assertNotNull(GuestCleanup.claim(starter, listOf(starter, app(notes, "b")), listOf(membership("a", listOf(notes)))))
+    }
+
+    /** An earlier build saves the memberships with only the fields its PendingClaim has: the starter still finds its claim. */
+    @Test
+    fun testAStarterFindsItsClaimAfter10SavesTheMemberships() {
+        val starter = app(notes, "a").copy(starterExpires = Instant.now().plusSeconds(3600), starterInvite = "i1")
+        var m = membership("a", listOf(notes, notes))
+        m = m.copy(pendingClaims = m.pendingClaims.mapIndexed { index, claim -> if (index == 1) claim.copy(registeredNode = true) else claim })
+        fun savedByEarlierBuild(m: Membership): List<Membership> {
+            val saved = ovenlightJSON.encodeToJsonElement(Membership.serializer(), m).jsonObject
+            val claims = saved.getValue("pendingClaims").jsonArray.map { claim -> JsonObject(claim.jsonObject.filterKeys { it in setOf("invite", "accepted") }) }
+            val earlier = JsonObject(saved + ("pendingClaims" to JsonArray(claims)))
+            return listOf(ovenlightJSON.decodeFromJsonElement(Membership.serializer(), earlier))
+        }
+        assertEquals("i1", GuestCleanup.claim(starter, listOf(starter), savedByEarlierBuild(m))?.invite?.invite)
+        // That build dropped its claim and kept the host's other: the starter has none, so it goes.
+        m = m.copy(pendingClaims = m.pendingClaims.take(1))
+        assertNull(GuestCleanup.claim(starter, listOf(starter), savedByEarlierBuild(m)))
+    }
 
     @Test
     fun testOrphansHaveNoAppsAndNoInviteWaiting() {

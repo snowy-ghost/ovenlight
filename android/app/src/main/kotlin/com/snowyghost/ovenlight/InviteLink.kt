@@ -6,6 +6,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.text.BreakIterator
+import java.util.Base64
 import java.util.Locale
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -17,7 +18,7 @@ import kotlinx.serialization.encoding.Encoder
 
 /**
  * An invite to one app on someone else's computer, as the owner's connector writes it: an
- * App Link, `https://ovenlight.app/join#v=1&control=&key=&owner=&app=&invite=&host=&name=&to=`,
+ * App Link, `https://ovenlight.app/join#v=1&control=&key=&owner=&app=&invite=&host=&name=&to=&sign=`,
  * or the same fields as `ovenlight://join?...`. The fields ride in the App Link's fragment,
  * which never reaches the website. The key is a single-use credential until Ovenlight has
  * joined with it.
@@ -40,6 +41,11 @@ data class InviteLink(
     val name: String,
     /** What the owner called the person they invited ("Sam"). */
     val to: String,
+    /**
+     * The connector's Ed25519 public key, in unpadded base64url, which signs the invite's starter
+     * copy ([Mailbox.openStarter]). A link without it gets none.
+     */
+    val sign: String? = null,
 ) {
     /** Why a link can't be used, with what Ovenlight says about it. Neutral: anyone can see it. */
     sealed class ParseError(override val message: String) : Exception(message) {
@@ -55,6 +61,9 @@ data class InviteLink(
     }
 
     val appURL: URI get() = URI("https://$host/")
+
+    /** [sign] as its 32 bytes. */
+    val signingKey: ByteArray? get() = sign?.let(::decodeSigningKey)
 
     /**
      * The owner's network, as the part of the app's name after its first label. Two invites
@@ -176,11 +185,16 @@ data class InviteLink(
             val host = Discovery.normalizedHost(required("host"))
             if (!isDNSName(host)) throw ParseError.InvalidField("host")
 
+            // A key that isn't one only costs the starter copy.
+            val sign = value("sign")?.takeIf { decodeSigningKey(it) != null }
             return InviteLink(
                 control = control, key = key, owner = label(value("owner")) ?: "Someone", app = app, invite = invite,
-                host = host, name = label(value("name")) ?: app, to = label(value("to")) ?: "",
+                host = host, name = label(value("name")) ?: app, to = label(value("to")) ?: "", sign = sign,
             )
         }
+
+        private fun decodeSigningKey(text: String): ByteArray? =
+            if ('=' in text) null else runCatching { Base64.getUrlDecoder().decode(text) }.getOrNull()?.takeIf { it.size == 32 }
 
         /** Finds an invite in pasted text, for example the whole message the owner sent. */
         fun parse(text: String, allowLocalHTTP: Boolean = isDebugBuild): InviteLink {
