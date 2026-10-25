@@ -67,7 +67,7 @@ class GuestManagerTests {
 
     private class Setup(val clients: FakeClients, val nodes: NodeManager, val registry: AppRegistry, val router: Router, val guests: GuestManager)
 
-    private fun TestScope.setup(clients: FakeClients = FakeClients(), online: () -> Boolean = { true }): Setup {
+    private fun TestScope.setup(clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
         val nodes = NodeManager(
@@ -76,7 +76,7 @@ class GuestManagerTests {
         )
         val registry = offlineRegistry(ovenlight)
         val router = Router()
-        val guests = GuestManager(nodes, registry, router, backgroundScope, { testScheduler.currentTime }, {}, isOnline = online)
+        val guests = GuestManager(nodes, registry, router, backgroundScope, { testScheduler.currentTime }, {}, isOnline = online, wallClock = wallClock)
         return Setup(clients, nodes, registry, router, guests)
     }
 
@@ -161,6 +161,22 @@ class GuestManagerTests {
         s.guests.retry(echoInvite.invite)
         assertEquals(listOf("Echo"), s.registry.apps.map { it.name })
         assertTrue(s.guests.phases.value[echoInvite.invite] is JoinPhase.Joined)
+    }
+
+    /** A claim tried again says how long it has waited since the invite was accepted, by the date. */
+    @Test
+    fun testAClaimTriedAgainSaysHowLongItWaited() = runTest {
+        var wall = Instant.parse("2026-10-25T09:00:00Z")
+        val s = setup(wallClock = { wall })
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
+        s.guests.accept(echoInvite)
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
+        wall = wall.plusSeconds(600)
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"appName":"Echo"}""") else null }
+        s.guests.retry(echoInvite.invite)
+        val claim = s.clients.requests.last { it.url.toString() == claimURL }
+        assertEquals("""{"key":"${echoInvite.key}","waited":600}""", Buffer().also { claim.body!!.writeTo(it) }.readUtf8())
     }
 
     @Test

@@ -39,6 +39,8 @@ class GuestManager(
     private val log: (String) -> Unit,
     /** The phone has a network (see [TailnetCore.online]). */
     private val isOnline: () -> Boolean = { true },
+    /** The date, for when an invite was accepted and how long its claim waited. */
+    private val wallClock: () -> Instant = ::savedNow,
 ) {
     private val mutablePhases = MutableStateFlow<Map<String, JoinPhase>>(emptyMap())
 
@@ -148,7 +150,7 @@ class GuestManager(
         // Claimed again even for an app already here: after the owner removed it, a new
         // invite must reach the connector (an old link just fails quietly). An existing
         // membership keeps its names until this invite's claim succeeds.
-        val membership = (store.membership(invite) ?: Membership(invite)).awaiting(invite)
+        val membership = (store.membership(invite) ?: Membership(invite)).awaiting(invite, wallClock())
         store.upsert(membership)
         run(invite.invite, membership.id)
     }
@@ -188,7 +190,7 @@ class GuestManager(
     suspend fun resumePending() {
         settleStarters()
         // A starter copy past its invite's expiry stops opening, once it's off screen.
-        val now = Instant.now()
+        val now = wallClock()
         for (app in registry.apps) {
             if (app.starterExpires?.isBefore(now) == true) starters?.removeCopy(app.dataStoreID, unlessShowing = true)
         }
@@ -293,7 +295,7 @@ class GuestManager(
         // A computer listed offline won't answer the claim soon: its starter copy, if it left one, opens meanwhile.
         if (node.isListedOffline(invite.host)) openStarter(inviteID, membershipID)
         val accepted = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID }?.accepted
-        val outcome = claim(invite, node, through, accepted?.let { Claim.waited(it, Instant.ofEpochMilli(now())) })
+        val outcome = claim(invite, node, through, accepted?.let { Claim.waited(it, wallClock()) })
         // Claimed through another app, the device's new tag reaches the node in a moment: the app
         // is added once it has, so it opens.
         if (outcome is Claim.Step.Claimed && through.isNotEmpty()) waitForPeer(node, invite.host, timeoutMillis = 30_000)
