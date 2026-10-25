@@ -237,8 +237,9 @@ func secretQuery(raw string) bool {
 }
 
 // Opened notes that the member asked the app for something themselves, whether their
-// copy keeps it or not, unless their request has ended meanwhile (see Build). As with a
-// path in Record, the time moves at most once per seenEvery.
+// copy keeps it or not, unless their request has ended meanwhile (see Build). The time
+// moves at most once per seenEvery, and at once from ahead of now, as when the clock ran
+// ahead and was set right since.
 func (s *Store) Opened(ctx context.Context, userID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -246,7 +247,11 @@ func (s *Store) Opened(ctx context.Context, userID string) {
 		return
 	}
 	m := s.memberLocked(userID)
-	if now := s.Now(); m != nil && now.Sub(m.LastOpened) >= seenEvery {
+	if m == nil {
+		return
+	}
+	now := s.Now()
+	if age := now.Sub(m.LastOpened); age < 0 || age >= seenEvery {
 		m.LastOpened = now
 		s.changedLocked(m)
 	}

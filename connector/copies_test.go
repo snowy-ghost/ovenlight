@@ -73,11 +73,14 @@ func serveCopyApp(t *testing.T, d *daemon) (*appNode, *copyApp) {
 	return n, a
 }
 
-// getAs sends a GET to the node as who, as a phone would.
+// getAs sends a GET to the node as who, as the app's page in a phone's web view does,
+// with Fetch Metadata.
 func getAs(n *appNode, who Identity, path string) *httptest.ResponseRecorder {
 	whoIsAs(n, who)
 	rec := httptest.NewRecorder()
-	n.ServeHTTP(rec, httptest.NewRequest("GET", "https://coach.tail1.ts.net"+path, nil))
+	req := httptest.NewRequest("GET", "https://coach.tail1.ts.net"+path, nil)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	n.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -145,21 +148,36 @@ func TestCopyOfWhatTheOwnerOpened(t *testing.T) {
 	}
 }
 
-// Every request of the person's counts as opening the app, kept in their copy or not:
-// someone whose page stays loaded, asking only for data marked no-store, keeps their copy
-// past 30 days.
-func TestEveryRequestCountsAsOpeningTheApp(t *testing.T) {
+// Every request the app's own pages send counts as opening the app, kept in the person's
+// copy or not: someone whose page stays loaded, asking only for data marked no-store,
+// keeps their copy past 30 days. What the phone asks by itself doesn't count: the copy and
+// its bodies, ovenlight.json, whoami, and an icon it can't save, which it fetches without
+// Fetch Metadata each time Ovenlight comes to the front. A month of only those, and the
+// copy is gone.
+func TestWhatCountsAsOpeningTheApp(t *testing.T) {
 	d, _ := testDaemon(t)
 	n, _ := serveCopyApp(t, d)
 	var day atomic.Int64
 	n.copies.Now = func() time.Time { return wireT0.Add(time.Duration(day.Load()) * 24 * time.Hour) }
 	getAs(n, ownerID, "/")
 	getAs(n, ownerID, "/app.js")
+	var man copies.Manifest
 	for ; day.Load() <= 31; day.Add(1) {
 		getAs(n, ownerID, "/api/me")
-		if man := manifestOf(t, getAs(n, ownerID, copyPath)); entryAt(man, "/app.js") == nil {
+		if man = manifestOf(t, getAs(n, ownerID, copyPath)); entryAt(man, "/app.js") == nil {
 			t.Fatalf("day %d: %+v", day.Load(), man)
 		}
+	}
+	for ; day.Load() <= 62; day.Add(1) {
+		getAs(n, ownerID, copyPath)
+		getAs(n, ownerID, copyBodyPrefix+entryAt(man, "/").Body)
+		getAs(n, ownerID, siteManifestPath)
+		getAs(n, ownerID, whoamiPath)
+		whoIsAs(n, ownerID)
+		n.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "https://coach.tail1.ts.net/icon-512.png", nil)) // a 404
+	}
+	if rec := getAs(n, ownerID, copyPath); rec.Code != http.StatusNotFound || rec.Header().Get(errorHeader) != codeNotFound {
+		t.Errorf("after a month of the phone's own requests: %d %s", rec.Code, rec.Body)
 	}
 }
 

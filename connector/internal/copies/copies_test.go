@@ -311,6 +311,17 @@ func TestBuildIsReusedWhileFreshAndRunsOnce(t *testing.T) {
 	if n := a.asked.Load(); n != 4 {
 		t.Errorf("asked %d times, want a build once the clock was set back", n)
 	}
+	// And an open noted while the clock ran ahead moves back with the next one.
+	c.add(24 * time.Hour)
+	opens(t, s, "sam", "/", "text/html")
+	c.add(-24 * time.Hour)
+	opens(t, s, "sam", "/", "text/html")
+	s.mu.Lock()
+	last := s.members["sam"].LastOpened
+	s.mu.Unlock()
+	if !last.Equal(c.Now()) {
+		t.Errorf("last opened %v, now %v", last, c.Now())
+	}
 }
 
 func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {

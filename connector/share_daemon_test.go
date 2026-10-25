@@ -729,10 +729,15 @@ func TestGuestPagesNoteTheOpen(t *testing.T) {
 	if got := opened(); got != "" {
 		t.Fatalf("noted an open: %v", got)
 	}
-	before := time.Now().Format(time.DateOnly)
-	get("/", page)
-	if got := opened(); got != before && got != time.Now().Format(time.DateOnly) {
-		t.Errorf("after a page load: %q, want today", got)
+	for _, open := range []map[string]string{page, {"Upgrade": "websocket", "Connection": "Upgrade"}} { // a handshake may carry no Fetch Metadata
+		d.sh.mu.Lock()
+		d.sh.st.Guests[0].LastOpened = ""
+		d.sh.mu.Unlock()
+		before := time.Now().Format(time.DateOnly)
+		get("/", open)
+		if got := opened(); got != before && got != time.Now().Format(time.DateOnly) {
+			t.Errorf("after %v: %q, want today", open, got)
+		}
 	}
 }
 

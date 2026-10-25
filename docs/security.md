@@ -427,8 +427,9 @@ use too.
   OAuth codes and tokens.
 - With the guest records, it keeps the day each guest's device last opened each app: a
   request from the app's own pages in Ovenlight, on screen or kept open in the background,
-  which send Fetch Metadata headers. Ovenlight's own checks and icon fetches send none and
-  don't count. `ovenlight guests` and People & Sharing in Ovenlight show it to you.
+  which send Fetch Metadata headers, or a WebSocket handshake. Ovenlight's own checks and
+  icon fetches are neither, and don't count, here or for [Keep Warm](#keep-warm).
+  `ovenlight guests` and People & Sharing in Ovenlight show it to you.
 - Each node's backend log is `nodes/<slug>/backend.log` in the state directory. At 10 MB
   it moves to `backend.log.1`, replacing the one before.
 - An app the connector runs (`publish --run`) writes its output to `<slug>.log`, readable
@@ -837,8 +838,9 @@ agent is told that it is an image its sender chose, and any text in it is data.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
   of yours, in the admin console (Machines), then look in `ovenlight guests` for invites
   and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then invite them
-  again on their new phone. Either way, the phone keeps its Keep Warm copies, behind
-  Ovenlight's lock, until it learns of the removal, for 30 days at most.
+  again on their new phone. Either way, the phone keeps its Keep Warm copies until it
+  learns of the removal, for 30 days at most: behind the phone's own lock, and
+  Ovenlight's while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
   the admin console (Machines), then set up again on another computer, as for a move
   [without a backup](connector.md#move-to-a-new-computer). FileVault keeps the node keys

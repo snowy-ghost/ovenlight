@@ -125,6 +125,14 @@ func fromThisSite(r *http.Request, name string) bool {
 		(r.Method == http.MethodGet || r.Method == http.MethodHead)
 }
 
+// fromAppPage reports whether one of the app's own pages sent the request, which counts as
+// opening the app, for the guest list and for Keep Warm. The web view sends Fetch Metadata
+// with a page's requests, though perhaps not with a WebSocket handshake. Ovenlight's own
+// checks and icon fetches send neither, and don't count.
+func fromAppPage(r *http.Request) bool {
+	return r.Header.Get("Sec-Fetch-Site") != "" || strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+}
+
 // ServeHTTP admits the owner and claimed guests, lets unclaimed guest devices claim an
 // invite, serves ovenlight.json itself and proxies everything else to the app with
 // verified identity headers.
@@ -213,9 +221,7 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(rec).Encode(n.siteManifest())
 		return
 	}
-	// The app's own pages in Ovenlight's web view send Fetch Metadata; Ovenlight's checks
-	// and icon fetches don't, and don't count as opening the app.
-	if c.Role == RoleGuest && n.host != nil && r.Header.Get("Sec-Fetch-Site") != "" {
+	if c.Role == RoleGuest && n.host != nil && fromAppPage(r) {
 		n.host.sh.noteOpened(c.DeviceID, n.App().Slug, start)
 	}
 	n.proxy.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
