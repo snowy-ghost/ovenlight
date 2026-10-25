@@ -1048,9 +1048,30 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 			box.mu.Unlock()
 			box.dueBy(r.now.Add(time.Hour))
 		case res.Status == push.StatusFailed && res.Passing():
-			box.dueBy(r.now.Add(mailboxRetry))
+			box.dueBy(r.retryWake(devices[i].To))
 		default:
 			done[owed[i]] = devices[i].Record
+		}
+	}
+	if len(gone) > 0 {
+		if err := p.reg.DropAddresses(gone); err != nil {
+			log.Printf("Pilot Light: forgetting phones their push service no longer takes: %v", err)
+		}
+	}
+	if err != nil {
+		log.Printf("Pilot Light: waking phones for their new copies: %v", err)
+	}
+	// The owed wakes the relay didn't answer: dropped if it refused the request for good
+	// (a 402 aside, which a renewal ends), else tried again as a passing failure is.
+	var e *push.Error
+	lasting := refusedForGood(err) && !(errors.As(err, &e) && e.Code == push.CodeNotSubscribed)
+	for i := len(results); i < len(devices); i++ {
+		switch {
+		case owed[i] == "":
+		case lasting:
+			done[owed[i]] = devices[i].Record
+		default:
+			box.dueBy(r.retryWake(devices[i].To))
 		}
 	}
 	if len(done) > 0 {
@@ -1066,17 +1087,18 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 			log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
 		}
 	}
-	if len(gone) > 0 {
-		if err := p.reg.DropAddresses(gone); err != nil {
-			log.Printf("Pilot Light: forgetting phones their push service no longer takes: %v", err)
-		}
+}
+
+// retryWake is when an owed wake to the address that failed for a moment can go again:
+// in mailboxRetry, or once the hour lets a third ask go.
+func (r *boxRound) retryWake(to push.Address) time.Time {
+	box := r.d.pilot.box
+	box.mu.Lock()
+	defer box.mu.Unlock()
+	if at := box.asked[to.ID()]; len(at) >= 2 {
+		return at[0].Add(time.Hour)
 	}
-	if err != nil {
-		log.Printf("Pilot Light: waking phones for their new copies: %v", err)
-		if slices.ContainsFunc(owed[len(results):], func(slot string) bool { return slot != "" }) {
-			box.dueBy(r.now.Add(mailboxRetry))
-		}
-	}
+	return r.now.Add(mailboxRetry)
 }
 
 // failed backs the loop off after the relay refused this computer or couldn't be

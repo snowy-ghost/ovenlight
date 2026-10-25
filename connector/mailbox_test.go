@@ -1120,6 +1120,30 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("a phone with no address was woken: %q", got)
 			}
 		}},
+		{"7 a revocation's wake the relay refuses for good", func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.refuseFor(func(path string) *push.Error {
+				if path == "/v1/wake" {
+					return &push.Error{Status: http.StatusBadRequest, Code: "bad_request"}
+				}
+				return nil
+			})
+			from := s.requests()
+			s.remove(sam)
+			tablet.want = mailbox.KindRemoved
+			// The wake is dropped, and the loop keeps its own pace: the backstop's.
+			if rounds := s.live(24 * time.Hour); rounds > 6 || len(s.wakesOf(tablet, from)) != 1 {
+				t.Errorf("a day after the relay refused the wake: %d rounds, %d wakes", rounds, len(s.wakesOf(tablet, from)))
+			}
+			if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)]; slot.Wake != nil {
+				t.Errorf("the wake is still owed: %+v", slot.Wake)
+			}
+			s.refuseFor(nil)
+		}},
 		{"9 writes and earlier copies", func(t *testing.T, s *scene) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)
