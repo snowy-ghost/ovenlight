@@ -349,6 +349,8 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     val added = (phase as? JoinPhase.Joined)?.let { joined -> state.apps.firstOrNull { it.id == joined.app } }
         ?: (preflight as? Preflight.AlreadyAdded)?.app
     val preview = remember(invite) { WebApp(name = invite.name, startURL = invite.appURL) }
+    // The app this invite's starter copy added, which opens while the claim waits for the computer.
+    val starter = state.apps.firstOrNull { it.starterInvite == invite.invite }
     val image = added?.let { rememberIcon(it, state.iconRevisions[it.id] ?: 0, state.icon) }
     val haptics = LocalHapticFeedback.current
     // Only for a change while the screen shows, not for how the join already stood.
@@ -416,7 +418,13 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                             }
                             phase is JoinPhase.Failed -> {
                                 title(phase.error.title(invite.owner, invite.name))
-                                detail(phase.error.message(invite.owner, invite.name))
+                                detail(
+                                    if (phase.error.isRetryable && starter != null) {
+                                        ConnectionCopy.starterReady(invite.owner, invite.name)
+                                    } else {
+                                        phase.error.message(invite.owner, invite.name)
+                                    },
+                                )
                             }
                             phase != null -> {
                                 title(ConnectionCopy.joining(invite.owner, invite.name))
@@ -462,13 +470,18 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                         TextButton(onClick = { state.accept(invite) }) { Text(stringResource(R.string.join_again)) }
                     }
                     phase is JoinPhase.Failed && phase.error.isRetryable -> {
-                        primary(stringResource(R.string.try_again)) { state.retry(invite) }
+                        if (starter != null) {
+                            primary(open) { state.open(starter) }
+                            TextButton(onClick = { state.retry(invite) }) { Text(stringResource(R.string.try_again)) }
+                        } else {
+                            primary(stringResource(R.string.try_again)) { state.retry(invite) }
+                        }
                         TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
                             Text(stringResource(R.string.join_stop))
                         }
                     }
                     phase is JoinPhase.Failed || (phase == null && preflight == Preflight.OwnApp) -> primary(stringResource(R.string.join_done), close)
-                    phase != null -> Unit
+                    phase != null -> if (starter != null) primary(open) { state.open(starter) }
                     else -> {
                         primary(stringResource(R.string.join_join)) { state.accept(invite) }
                         TextButton(onClick = close) { Text(stringResource(R.string.not_now)) }

@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import java.time.Instant
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
@@ -13,6 +14,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** Invites' starter copies, from Pilot Light's mailbox (the app model's MailboxRefresh). */
+interface Starters {
+    /** The invite's starter copy, opened into a new data store ([Mailbox.openStarter]), or null. */
+    suspend fun open(claim: PendingClaim): Mailbox.Starter?
+
+    /** Deletes a store's copy, unless [unlessShowing] and it's on screen now. */
+    suspend fun removeCopy(storeID: UUID, unlessShowing: Boolean = false)
+}
 
 /**
  * Guest memberships from invites: joining, claiming, resuming an interrupted join, and taking
@@ -43,6 +53,9 @@ class GuestManager(
     private val verifying = mutableSetOf<UUID>()
 
     private val store: MembershipStore get() = nodes.memberships
+
+    /** Where starter copies come from, once the app model sets it; none without. */
+    var starters: Starters? = null
 
     init {
         nodes.configureGuest = ::wire
@@ -84,6 +97,31 @@ class GuestManager(
                 if (apps.isEmpty()) scope.launch { nodes.removeGuest(id) } else accessEnded(apps)
             }
         }
+    }
+
+    /** Whether the app's host has an invite still being claimed in its membership, as the app added from a starter copy has. */
+    fun isClaiming(app: WebApp): Boolean = claimFor(app) != null
+
+    private fun claimFor(app: WebApp): PendingClaim? {
+        val membership = app.membershipID?.let { store[it] } ?: return null
+        return membership.pendingClaims.firstOrNull { Discovery.normalizedHost(it.invite.host) == Discovery.normalizedHost(app.host) }
+    }
+
+    /** The app added from the invite's starter copy, while its claim waits. */
+    fun starterApp(inviteID: String): WebApp? = registry.apps.firstOrNull { it.starterInvite == inviteID }
+
+    /** A look found these hosts answering: the claims waiting on them go on. */
+    fun resumeClaims(membershipID: String, answered: Set<String>) {
+        for (claim in store[membershipID]?.pendingClaims.orEmpty()) {
+            if (Discovery.normalizedHost(claim.invite.host) in answered) resume(claim.invite.invite, membershipID)
+        }
+    }
+
+    private fun resume(inviteID: String, membershipID: String) {
+        if (inviteID in inFlight) return
+        val phase = mutablePhases.value[inviteID]
+        if (phase is JoinPhase.Failed && !phase.error.isRetryable) return
+        scope.launch { run(inviteID, membershipID) }
     }
 
     // Joining
@@ -130,21 +168,44 @@ class GuestManager(
         setPhase(inviteID, null)
         val id = membershipID(inviteID) ?: return@withContext
         val membership = store[id] ?: return@withContext
+        val starter = starterApp(inviteID)
         store.update(id) { m -> m.copy(pendingClaims = m.pendingClaims.filter { it.invite.invite != inviteID }) }
+        starter?.let { registry.remove(it.id) }
         collectOrphans()
         if (store[id] != null && GuestCleanup.isRegistering(membership, inviteID)) nodes.guestNode(id)?.stop()
     }
 
+    /**
+     * Removes an app from the launcher. A starter withdraws its invite with it, so its claim can't
+     * open it again: like any app someone shared, it takes a new invite to come back.
+     */
+    suspend fun remove(app: WebApp) = withContext(NonCancellable) {
+        app.starterInvite?.let { cancel(it) }
+        registry.remove(app.id)
+    }
+
     /** Finishes joins interrupted by a relaunch or a lost connection. */
-    fun resumePending() {
+    suspend fun resumePending() {
+        settleStarters()
+        // A starter copy past its invite's expiry stops opening, once it's off screen.
+        val now = Instant.now()
+        for (app in registry.apps) {
+            if (app.starterExpires?.isBefore(now) == true) starters?.removeCopy(app.dataStoreID, unlessShowing = true)
+        }
         for (membership in store.memberships) {
-            for (claim in membership.pendingClaims) {
-                val inviteID = claim.invite.invite
-                if (inviteID in inFlight) continue
-                val phase = mutablePhases.value[inviteID]
-                if (phase is JoinPhase.Failed && !phase.error.isRetryable) continue
-                scope.launch { run(inviteID, membership.id) }
-            }
+            for (claim in membership.pendingClaims) resume(claim.invite.invite, membership.id)
+        }
+    }
+
+    /**
+     * After a build that can't read a starter app ran: it saw only the claim, which it may have
+     * finished or dropped. A starter whose claim is gone, or whose host that build claimed, goes
+     * ([GuestCleanup.claim]).
+     */
+    private suspend fun settleStarters() {
+        if (!registry.readInFull || !store.readInFull) return
+        for (app in registry.apps) {
+            if (app.isStarter && GuestCleanup.claim(app, registry.apps, store.memberships) == null) registry.remove(app.id)
         }
     }
 
@@ -220,12 +281,17 @@ class GuestManager(
                 return fail(inviteID, membershipID, JoinError.WrongNetwork, node)
             }
         }
-        store.update(membershipID) { it.copy(joined = true) }
+        // Only a node that started with no saved login registered with this invite's key: one that
+        // logged in with another invite's and never joined reuses that login.
+        val registered = node.registeredWith == invite.key
+        store.update(membershipID) { it.copy(joined = true).registered(inviteID, registered) }
 
         setPhase(inviteID, JoinPhase.Claiming)
         val apps = registry.apps.filter { it.membershipID == membershipID }.map { it.host }
         val through = Claim.through(invite, apps, node.readStatus())
         if (through.isNotEmpty()) log("${invite.host} isn't among the peers, claiming through ${through.joinToString(", ")}")
+        // A computer listed offline won't answer the claim soon: its starter copy, if it left one, opens meanwhile.
+        if (node.isListedOffline(invite.host)) openStarter(inviteID, membershipID)
         val outcome = claim(invite, node, through)
         // Claimed through another app, the device's new tag reaches the node in a moment: the app
         // is added once it has, so it opens.
@@ -237,6 +303,7 @@ class GuestManager(
         when (outcome) {
             is Claim.Step.Claimed -> {
                 val names = outcome.response.names(invite)
+                // A starter app for the host, whichever invite opened it, is the one returned, its storage kept.
                 val app = registry.addShared(names.appName, invite.host, names.app, membershipID, names.owner)
                 store.update(membershipID) { it.claimed(invite, names.owner) }
                 log("claimed ${invite.host}")
@@ -244,8 +311,33 @@ class GuestManager(
                 node.rediscover()
             }
             is Claim.Step.Failed -> fail(inviteID, membershipID, outcome.error, node)
-            Claim.Step.Retry -> fail(inviteID, membershipID, JoinError.Network, node)
+            Claim.Step.Retry -> {
+                openStarter(inviteID, membershipID)
+                fail(inviteID, membershipID, JoinError.Network, node)
+            }
         }
+    }
+
+    /**
+     * Adds the app from the invite's starter copy, when its connector left one in the mailbox and
+     * the link's signing key signed it, so it opens while the claim waits for the computer. Not
+     * for an app already here, which keeps its own storage.
+     */
+    private suspend fun openStarter(inviteID: String, membershipID: String) {
+        val starters = starters ?: return
+        val claim = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID } ?: return
+        val invite = claim.invite
+        if (invite.sign == null || !isOnline()) return
+        if (registry.apps.any { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == invite.host }) return
+        val starter = starters.open(claim) ?: return
+        // The claim may have landed or been withdrawn meanwhile.
+        if (pendingInvite(inviteID, membershipID) == null) return starters.removeCopy(starter.storeID)
+        log("${invite.host}: opening its starter copy while the claim waits")
+        // The membership's owner name stays until a claim gives one, and the claim's names replace the link's on this app.
+        registry.addShared(
+            invite.name, invite.host, invite.app, membershipID, store[membershipID]?.ownerName ?: invite.owner,
+            dataStoreID = starter.storeID, starterExpires = starter.expires, starterInvite = inviteID,
+        )
     }
 
     private suspend fun fail(inviteID: String, membershipID: String, error: JoinError, node: MembershipNode) {
@@ -257,7 +349,10 @@ class GuestManager(
         // registers with the next invite's key.
         if (store[membershipID]?.joined == false) node.stop()
         if (!failure.dropsInvite) return
+        // The app this invite's starter copy added isn't one already here: a final failure takes it.
+        val starter = registry.apps.firstOrNull { it.starterInvite == inviteID && it.membershipID == membershipID }
         store.update(membershipID) { m -> m.copy(pendingClaims = m.pendingClaims.filter { it.invite.invite != inviteID }) }
+        starter?.let { registry.remove(it.id) }
         collectOrphans()
         // Gone for good with its screen closed, it says why once the screens have closed, as access ending does.
         if (invite != null && failure.phase is JoinPhase.Failed && !router.showsInvite(inviteID)) {
@@ -330,8 +425,11 @@ class GuestManager(
 
     /** Takes apps away whose owner stopped sharing them: closes them, wipes their data, and says so once. */
     fun accessEnded(apps: List<WebApp>) {
-        val notice = Notice.accessEnded(apps, registry.apps) ?: return
-        val ended = apps.filter { app -> registry.apps.any { it.id == app.id } }
+        // Until its claim lands, an invite's computer says this phone isn't invited: the claim goes on instead.
+        for (app in apps) claimFor(app)?.let { resume(it.invite.invite, app.membershipID ?: return@let) }
+        val ending = apps.filter { !isClaiming(it) }
+        val notice = Notice.accessEnded(ending, registry.apps) ?: return
+        val ended = ending.filter { app -> registry.apps.any { it.id == app.id } }
         log("access ended for ${ended.joinToString(", ") { it.host }}")
         router.openApp.value?.let { open -> if (ended.any { it.id == open.id }) router.openApp.value = null }
         scope.launch {

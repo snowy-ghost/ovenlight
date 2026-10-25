@@ -147,7 +147,10 @@ class AppModel(context: Context) {
     val mailbox = MailboxRefresh(
         box, pushKeys, Sealing.GoCore, CopyStore.shared, apps = { registry.apps }, accessEnded = guests::accessEnded, scope,
         online = { TailnetCore.online.value }, log = { OvenlightLog.i(it) },
-    ).also { pool.mailbox = it }
+    ).also {
+        pool.mailbox = it
+        guests.starters = it
+    }
     val sharing = OwnerSharing(nodes, scope, SystemClock::elapsedRealtime, log = { OvenlightLog.i(it) })
 
     /** The invite composer, over whatever opened it (see [InviteComposer]). */
@@ -200,7 +203,11 @@ class AppModel(context: Context) {
         nodes.appsForCopies = { registry.apps }
         nodes.openApp = { router.openOrOpening }
         nodes.onAnswered = { push.registerAll(registry.apps) }
-        nodes.onLooked = { node, answered -> mailbox.afterLook(registry.apps.filter { nodes.node(it) === node }, answered) }
+        nodes.onLooked = { node, answered ->
+            mailbox.afterLook(registry.apps.filter { nodes.node(it) === node }, answered)
+            // A claim waiting for its computer goes on once the computer answers.
+            if (!node.isOwner) guests.resumeClaims(node.id, answered)
+        }
         scope.launch {
             registry.appsFlow.drop(1).collect { apps ->
                 router.appsChanged(apps)
@@ -298,7 +305,7 @@ class AppModel(context: Context) {
         nodes.memberships.reloadIfFailed()
         TailnetCore.reportNetwork()
         nodes.didBecomeActive()
-        guests.resumePending()
+        scope.launch { guests.resumePending() }
         // Back from another app, the page on screen looks for its computer or brings a copy.
         pool.cameToFront()
         // The launcher has no pull to refresh; Ovenlight looks for new apps each time it comes

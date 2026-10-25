@@ -199,6 +199,9 @@ object ConnectionCopy {
         "This invite uses $server, a connection server $owner chose. Join only if you know this invite came from $owner."
     fun joining(owner: String, app: String) = "Joining $owner’s $app…"
     const val joiningDetail = "This can take up to a minute."
+
+    /** An invite whose computer can't be reached yet, opened as the copy it left. */
+    fun starterReady(owner: String, app: String) = "You can open a copy of $app now. Ovenlight finishes joining once $owner’s computer is back."
     fun joined(app: String) = "$app is ready"
     const val noLongerSharedTitle = "No longer shared with you"
     fun noLongerShared(apps: List<String>, owner: String): String {

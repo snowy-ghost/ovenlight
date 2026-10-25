@@ -342,6 +342,9 @@ class KeepWarmSession(
         }
 
         /** A time ahead of [now], as when the phone's clock was set back since, counts as due, as the lock counts one. */
+        /** Whether a store's copy is on screen now. */
+        fun isShowing(storeID: UUID): Boolean = showing[storeID] != null
+
         fun recent(at: Instant, now: Instant) = java.time.Duration.between(at, now).toMillis() in 0 until KeepWarm.refreshInterval.inWholeMilliseconds
 
         /** Stores whose data is going, with how many removals each: no fetch starts for them (see [removing]). */

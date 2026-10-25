@@ -249,7 +249,7 @@ data class JoinFailure(val phase: JoinPhase, val dropsInvite: Boolean) {
             val existing = if (error == JoinError.WrongNetwork) {
                 null
             } else {
-                apps.firstOrNull { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == host }
+                apps.firstOrNull { !it.isStarter && it.membershipID == membershipID && Discovery.normalizedHost(it.host) == host }
             }
             val phase = existing?.let { JoinPhase.Joined(it.id) } ?: JoinPhase.Failed(error)
             return JoinFailure(phase, dropsInvite = !(error.isRetryable && existing == null))
@@ -275,6 +275,10 @@ fun GuestCleanup.stranded(apps: List<WebApp>, membership: (String) -> Membership
 /** The membership with [invite] waiting, added unless it already is (`GuestManager.accept` on iOS). */
 fun Membership.awaiting(invite: InviteLink, accepted: Instant = savedNow()): Membership =
     if (pendingClaims.any { it.invite.invite == invite.invite }) this else copy(pendingClaims = pendingClaims + PendingClaim(invite, accepted))
+
+/** The membership once [inviteID]'s key registered its node, when it did (see [PendingClaim.registeredNode]). */
+fun Membership.registered(inviteID: String, registered: Boolean): Membership =
+    if (!registered) this else copy(pendingClaims = pendingClaims.map { if (it.invite.invite == inviteID) it.copy(registeredNode = true) else it })
 
 /**
  * The membership with [inviteID]'s claim first, so a node that hasn't joined registers with

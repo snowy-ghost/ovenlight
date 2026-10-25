@@ -35,6 +35,15 @@ interface Sealing {
     /** A body object opened with its entry's 32-byte key. Throws for one that doesn't check. */
     fun openBody(key: ByteArray, sealed: ByteArray): ByteArray
 
+    /** The name of an invite's starter copy on the relay, from its KeyHash (the SHA-256 of the link's key) and the app's host. */
+    fun starterName(keyHash: ByteArray, host: String): String
+
+    /** The key that opens that starter. */
+    fun starterKey(keyHash: ByteArray, host: String): ByteArray
+
+    /** A starter opened with its key, only when [signingKey] (the link's, 32 bytes) signed it: its manifest's JSON. Throws otherwise. */
+    fun openStarter(key: ByteArray, signingKey: ByteArray, sealed: ByteArray): ByteArray
+
     /** The Go core's. */
     object GoCore : Sealing {
         override fun newPushKey(): ByteArray = Core.newPushKey()
@@ -46,6 +55,12 @@ interface Sealing {
         override fun openManifest(privateKey: ByteArray, sealed: ByteArray): ByteArray = Core.openManifest(privateKey, sealed)
 
         override fun openBody(key: ByteArray, sealed: ByteArray): ByteArray = Core.openBody(key, sealed)
+
+        override fun starterName(keyHash: ByteArray, host: String): String = Core.starterName(keyHash, host)
+
+        override fun starterKey(keyHash: ByteArray, host: String): ByteArray = Core.starterKey(keyHash, host)
+
+        override fun openStarter(key: ByteArray, signingKey: ByteArray, sealed: ByteArray): ByteArray = Core.openStarter(key, signingKey, sealed)
     }
 }
 

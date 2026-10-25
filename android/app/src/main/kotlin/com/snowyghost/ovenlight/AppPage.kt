@@ -391,6 +391,9 @@ class AppPage(
                 return
             }
         }
+        // An invite still being claimed opens as its starter copy at once: until the claim lands,
+        // its computer answers only that this phone isn't invited.
+        if (pool.guests.isClaiming(app) && showCopy()) return retryQuietly()
         val opened = TimeSource.Monotonic.markNow()
         val deadline = NodeDeadline()
         var probingSince: TimeMark? = null
@@ -427,8 +430,14 @@ class AppPage(
                         advance(AppLoadGate.Event.Reached)
                         return loadStart(reload = true)
                     }
-                    // The owner stopped sharing it; Ovenlight takes the app away.
-                    Reach.NotInvited -> return pool.guests.accessEnded(listOf(app))
+                    // The owner stopped sharing it; Ovenlight takes the app away. One still being
+                    // claimed stays, and waits for the claim.
+                    Reach.NotInvited -> {
+                        pool.guests.accessEnded(listOf(app))
+                        if (!pool.guests.isClaiming(app)) return
+                        giveUp()
+                        return retryQuietly()
+                    }
                     Reach.Unreachable -> Unit
                 }
                 if (since.elapsedNow() >= AppLoadGate.reachTimeout) return giveUpForCopy()
@@ -489,7 +498,10 @@ class AppPage(
                         }
                         if (live) return
                     }
-                    Reach.NotInvited -> return pool.guests.accessEnded(listOf(app))
+                    Reach.NotInvited -> {
+                        pool.guests.accessEnded(listOf(app))
+                        if (!pool.guests.isClaiming(app)) return
+                    }
                     Reach.Unreachable -> Unit
                 }
             }

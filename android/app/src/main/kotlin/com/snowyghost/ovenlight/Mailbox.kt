@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import java.io.File
 import java.io.IOException
 import java.net.Proxy
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -246,6 +247,38 @@ class Mailbox(
         }
     }
 
+    /** A starter copy, opened and kept in a new data store. */
+    data class Starter(val storeID: UUID, val expires: Instant)
+
+    /**
+     * Brings the invite's starter copy into a new data store, if the connector left one and the
+     * link's signing key signed it. Null for a link without one, a 404 (the owner has no Pilot
+     * Light, or the connector hasn't sealed it yet), and anything that doesn't check. Only for a
+     * claim whose key registered the node: a link for a network already joined is never tested,
+     * so its signing key could be anyone's.
+     */
+    suspend fun openStarter(claim: PendingClaim, now: Instant = Instant.now()): Starter? {
+        val invite = claim.invite
+        val signingKey = invite.signingKey
+        if (claim.registeredNode != true || signingKey == null) return null
+        val keyHash = MessageDigest.getInstance("SHA-256").digest(invite.key.toByteArray())
+        val (name, key) = runCatching { sealing.starterName(keyHash, invite.host) to sealing.starterKey(keyHash, invite.host) }.getOrNull() ?: return null
+        val sealed = get("v1/box/s/$name", MAX_OBJECT)?.takeIf { it.status == 200 }?.body ?: return null
+        val plain = runCatching { sealing.openStarter(key, signingKey, sealed) }.getOrNull() ?: return null
+        val manifest = MailboxManifest.decode(plain)
+        if (manifest?.kind != "starter" || Discovery.normalizedHost(manifest.host) != Discovery.normalizedHost(invite.host)) return null
+        val expires = manifest.expires?.takeIf { it.isAfter(now) } ?: return null
+        val copy = CopyManifest.decode(plain)?.takeIf { it.entry(KeepWarm.target(invite.appURL)) != null } ?: return null
+        val storeID = UUID.randomUUID()
+        // Counted as due for a fresh copy at once, so the first live load brings the guest's own.
+        val fetched = now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds)
+        if (!bring(copy, manifest.sealedBodies, storeID, ::fetchBody) || runCatching { store.commit(plain, fetched, storeID) }.isFailure) {
+            store.remove(storeID)
+            return null
+        }
+        return Starter(storeID, expires)
+    }
+
     /** Writes each body the copy lacks into the store, opened and checked. */
     private suspend fun bring(copy: CopyManifest, sealed: Map<String, MailboxManifest.Entry>, storeID: UUID, fetch: BodyFetch): Boolean {
         val sizes = copy.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
@@ -389,7 +422,7 @@ class MailboxRefresh(
     /** The phone has a network (see TailnetCore.online). */
     private val online: () -> Boolean = { true },
     private val log: (String) -> Unit = {},
-) {
+) : Starters {
     /** When each store last asked the mailbox, this launch: a 304 or a 404 leaves its copy's time as it was. */
     private val asked = mutableMapOf<UUID, Instant>()
 
@@ -458,6 +491,18 @@ class MailboxRefresh(
             coroutineScope { for (app in apps()) launch { fetch(app)?.let { outcomes[app.host] = it } } }
         }
         return outcomes
+    }
+
+    override suspend fun open(claim: PendingClaim): Mailbox.Starter? = withContext(Dispatchers.IO) { mailbox.openStarter(claim) }
+
+    override suspend fun removeCopy(storeID: UUID, unlessShowing: Boolean) {
+        if (unlessShowing && KeepWarmSession.isShowing(storeID)) return
+        KeepWarmSession.removing(storeID) {
+            withContext(Dispatchers.IO) {
+                store.remove(storeID)
+                mailbox.removeStaged(storeID)
+            }
+        }
     }
 
     private fun handle(outcome: Mailbox.Outcome, app: WebApp) {

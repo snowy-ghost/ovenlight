@@ -4,7 +4,9 @@ import java.io.File
 import java.net.URI
 import java.nio.file.Files
 import java.security.GeneralSecurityException
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import javax.crypto.SecretKey
@@ -24,6 +26,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -45,6 +48,9 @@ internal object MailboxVectors {
 
     /** Where the vectors' copy names its one body. */
     const val CHUNK = "AAECAwQFBgcICQoLDA0ODw"
+
+    /** One of the starter vector's fields: authKey, keyHash, host, signingKey, name, key, plain, object or forged. */
+    fun starter(field: String): String = json.getValue("starter").jsonObject.getValue(field).jsonPrimitive.content
 }
 
 private const val host = "chores.tailabc123.ts.net"
@@ -314,6 +320,64 @@ class MailboxTests {
         val headers = mapOf("Content-Type" to "text/html", "Set-Cookie" to "session=1", "X-Other" to "1", "Content-Security-Policy" to "default-src 'self'")
         val manifest = manifest(listOf(Answer("/", headers = headers, body = "x")))
         assertEquals(listOf("Content-Security-Policy", "Content-Type"), CopyManifest.decode(manifest)?.entries?.single()?.headers?.keys?.sorted())
+    }
+
+    /**
+     * The starter's name and key come from the link's auth key, and only the connector's signing
+     * key, as the link gives it, opens a starter: anyone with the link could seal one. The core
+     * does this, and android/core's TestOpensTheMailboxVectors holds it to these vectors; here
+     * the JVM's stand-in for it does, so the tests that open a starter through it open what the
+     * core would.
+     */
+    @Test
+    fun testAStarterOpensOnlyWithTheConnectorsSignature() {
+        val keyHash = MessageDigest.getInstance("SHA-256").digest(MailboxVectors.starter("authKey").toByteArray())
+        assertEquals(MailboxVectors.starter("keyHash"), keyHash.joinToString("") { "%02x".format(it) })
+        val starterHost = MailboxVectors.starter("host").uppercase()
+        assertEquals(MailboxVectors.starter("name"), sealing.starterName(keyHash, starterHost))
+        val starterKey = sealing.starterKey(keyHash, starterHost)
+        assertEquals(MailboxVectors.starter("key"), Base64.getEncoder().encodeToString(starterKey))
+        val signer = Base64.getUrlDecoder().decode(MailboxVectors.starter("signingKey"))
+        val plain = sealing.openStarter(starterKey, signer, Base64.getDecoder().decode(MailboxVectors.starter("object")))
+        assertEquals(MailboxVectors.starter("plain"), plain.decodeToString())
+        assertEquals(Instant.parse("2026-10-30T19:30:00Z"), MailboxManifest.decode(plain)?.expires)
+        assertThrows("a forged starter", Exception::class.java) {
+            sealing.openStarter(starterKey, signer, Base64.getDecoder().decode(MailboxVectors.starter("forged")))
+        }
+        assertThrows("another connector's key", Exception::class.java) {
+            sealing.openStarter(starterKey, ByteArray(32).also(SecureRandom()::nextBytes), Base64.getDecoder().decode(MailboxVectors.starter("object")))
+        }
+    }
+
+    /** The invite link carries the signing key. One that isn't a key costs only the starter. */
+    @Test
+    fun testTheInviteLinkCarriesTheSigningKey() {
+        val signing = MailboxVectors.starter("signingKey")
+        val link = "ovenlight://join?control=https%3A%2F%2Fcontrolplane.tailscale.com&key=tskey-1&owner=Riley&app=chores&invite=i1&host=$host&name=Chores&to=Sam"
+        assertEquals(signing, InviteLink.parse(URI("$link&sign=$signing&v=1"), allowLocalHTTP = false).sign)
+        assertNull(InviteLink.parse(URI("$link&v=1"), allowLocalHTTP = false).sign)
+        assertNull(InviteLink.parse(URI("$link&sign=short&v=1"), allowLocalHTTP = false).sign)
+    }
+
+    /** An invite's starter copy opens in a store of its own, only when the link's key signed it. */
+    @Test
+    fun testOpensAStarterOnlyWhenSigned() = runTest {
+        val invite = InviteLink(
+            control = URI("https://controlplane.tailscale.com"), key = MailboxVectors.starter("authKey"), owner = "Riley", app = "chores",
+            invite = "i1", host = host, name = "Chores", to = "Sam", sign = MailboxVectors.starter("signingKey"),
+        )
+        fun claim(invite: InviteLink, registered: Boolean? = true) = PendingClaim(invite, now, registered)
+        val path = "/v1/box/s/${MailboxVectors.starter("name")}"
+        relayStub.answers[path] = FetchResponse(200, Base64.getDecoder().decode(MailboxVectors.starter("forged")))
+        assertNull(mailbox.openStarter(claim(invite), now))
+        relayStub.answers[path] = FetchResponse(200, Base64.getDecoder().decode(MailboxVectors.starter("object")))
+        assertNull("a link whose key didn't register the node, for a network already joined", mailbox.openStarter(claim(invite, registered = null), now))
+        val opened = mailbox.openStarter(claim(invite), now)!!
+        assertEquals(Instant.parse("2026-10-30T19:30:00Z"), opened.expires)
+        assertEquals(listOf("/"), store.copy(opened.storeID, now)?.manifest?.entries?.map { it.path })
+        assertFalse("due at once, so the first live load brings the guest's own", KeepWarmSession.recent(store.stamp(opened.storeID, now)!!.fetched, now))
+        assertNull("past its expiry", mailbox.openStarter(claim(invite), opened.expires.plusSeconds(1)))
+        assertNull("a link without a signing key", mailbox.openStarter(claim(invite.copy(sign = null)), now))
     }
 
     /** A copy brought from the computer, made at [made]. */

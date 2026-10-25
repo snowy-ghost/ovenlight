@@ -206,7 +206,7 @@ fun LauncherView(model: AppModel) {
             refreshIcon = { scope.launch { registry.refreshMetadata(it) } },
             addToHomeScreen = { app: WebApp -> HomeShortcuts.request(context, app, IconDecoder.load(registry.iconFile(app))) }.takeIf { canPin },
             clearData = { scope.launch { registry.clearData(it) } },
-            remove = { scope.launch { registry.remove(it) } },
+            remove = { id -> scope.launch { registry.apps.firstOrNull { it.id == id }?.let { model.guests.remove(it) } } },
             leave = { scope.launch { model.guests.leave(it) } },
             problemReport = { app -> MailDraft.problemReport(context, nodes, model.pool, app) },
             openLink = { CustomTabs.open(context, URI(it), model.lifecycle) },

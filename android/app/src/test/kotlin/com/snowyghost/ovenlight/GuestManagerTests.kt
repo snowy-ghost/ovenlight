@@ -2,6 +2,8 @@ package com.snowyghost.ovenlight
 
 import java.io.File
 import java.net.URI
+import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -13,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -35,6 +38,22 @@ private val guideInvite = echoInvite.copy(
 )
 private const val guideClaimURL = "https://house-guide.taildef456.ts.net/__ovenlight/claim"
 private const val guidePeer = """"k1":{"HostName":"house-guide","DNSName":"house-guide.taildef456.ts.net.","OS":"linux","Online":true,"UserID":1}"""
+
+/** An invite whose link carries the connector's signing key, so it may open a starter copy. */
+private val signedInvite = echoInvite.copy(sign = "tvnueX3C7jpU8KK3qvBfQ666-HH8gQTTXRYK_-rs_jE")
+
+/** Starter copies as a test sets them: [starter] opens for any claim. */
+private class FakeStarters : Starters {
+    var starter: Mailbox.Starter? = null
+    val opened = mutableListOf<PendingClaim>()
+    val removed = mutableListOf<UUID>()
+
+    override suspend fun open(claim: PendingClaim): Mailbox.Starter? = starter.also { opened += claim }
+
+    override suspend fun removeCopy(storeID: UUID, unlessShowing: Boolean) {
+        removed += storeID
+    }
+}
 
 private fun answer(status: Int, json: String, code: String? = null) =
     FetchResponse(status, json.toByteArray(), if (code == null) emptyMap() else mapOf(ConnectorError.header to code))
@@ -406,5 +425,123 @@ class GuestManagerTests {
         appName = "Echo Two"
         s.nodes.rediscover()
         assertEquals("a name the guest gave it stays", "Our Board", s.registry.apps.single().name)
+    }
+
+    /**
+     * A claim that gives up for the network opens the invite's starter copy, as an app of its own
+     * that keeps its storage when the claim lands. Until then its computer says this phone isn't
+     * invited, and the app stays while the claim goes on.
+     */
+    @Test
+    fun testAStarterOpensWhileTheClaimWaitsAndSurvivesNotInvited() = runTest {
+        val s = setup()
+        val starters = FakeStarters().also { s.guests.starters = it }
+        val storeID = UUID.randomUUID()
+        starters.starter = Mailbox.Starter(storeID, Instant.now().plusSeconds(3600))
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
+        s.guests.accept(signedInvite)
+
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[signedInvite.invite])
+        assertEquals("only for a claim whose key registered the node", true, starters.opened.single().registeredNode)
+        val starter = s.registry.apps.single()
+        assertTrue(starter.isStarter)
+        assertEquals(storeID, starter.dataStoreID)
+        assertEquals(starter, s.guests.starterApp(signedInvite.invite))
+
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"appName":"Echo"}""") else null }
+        s.guests.accessEnded(listOf(starter))
+        advanceTimeBy(5_000)
+        val app = s.registry.apps.single()
+        assertEquals("the claim went on in its place", JoinPhase.Joined(app.id), s.guests.phases.value[signedInvite.invite])
+        assertEquals(listOf(starter.id, storeID), listOf(app.id, app.dataStoreID))
+        assertFalse(app.isStarter)
+        assertEquals("Echo", app.name)
+        assertTrue(starters.removed.isEmpty())
+    }
+
+    /** A claim that fails for good takes the app its starter copy added, and its data. */
+    @Test
+    fun testAFinalFailureRemovesTheStarterApp() = runTest {
+        val s = setup()
+        FakeStarters().also { s.guests.starters = it }.starter = Mailbox.Starter(UUID.randomUUID(), Instant.now().plusSeconds(3600))
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
+        s.guests.accept(signedInvite)
+        assertTrue(s.registry.apps.single().isStarter)
+
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(403, """{"error":"not invited","code":"not_invited"}""") else null }
+        s.guests.retry(signedInvite.invite)
+        assertEquals(JoinPhase.Failed(JoinError.NotInvited), s.guests.phases.value[signedInvite.invite])
+        assertTrue(s.registry.apps.isEmpty())
+        assertTrue("its membership leaves with it", s.nodes.memberships.memberships.isEmpty())
+    }
+
+    /**
+     * Two invites for one host, the first with its starter copy open: the second's claim landing
+     * makes the starter the app, and the first's expiry or withdrawal leaves that app and its copy
+     * alone (StarterCopyTests in KeepWarmTests.swift).
+     */
+    @Test
+    fun testAStarterAnotherInviteClaimedKeepsItsCopy() = runTest {
+        val s = setup(online = { false })
+        val starters = FakeStarters().also { s.guests.starters = it }
+        val first = signedInvite
+        val second = echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal")
+        s.guests.accept(first)
+        s.guests.accept(second)
+        val membershipID = s.guests.membershipID(first.invite)!!
+        assertEquals(membershipID, s.guests.membershipID(second.invite))
+        val storeID = UUID.randomUUID()
+        s.registry.addShared(
+            "Echo Board", first.host, "echo-board", membershipID, "Riley", dataStoreID = storeID,
+            starterExpires = Instant.now().minusSeconds(1), starterInvite = first.invite,
+        )
+        assertEquals(storeID, s.guests.starterApp(first.invite)?.dataStoreID)
+
+        // The second invite's claim lands, as its join adds it.
+        val app = s.registry.addShared("Echo Board", first.host, "echo-board", membershipID, "Riley")
+        assertEquals(storeID, app.dataStoreID)
+        assertNull(s.guests.starterApp(first.invite))
+        s.guests.resumePending()
+        assertFalse("the first invite's expiry took the app's copy", storeID in starters.removed)
+        assertNotNull("the first invite went before its withdrawal", s.guests.membershipID(first.invite))
+        s.guests.cancel(first.invite)
+        assertTrue("withdrawing the first invite took the app", s.registry.apps.any { it.id == app.id })
+        assertFalse(storeID in starters.removed)
+        s.guests.leave(membershipID)
+    }
+
+    /** Removing a starter app withdraws its invite, so its claim can't open it again. */
+    @Test
+    fun testRemovingAStarterWithdrawsItsInvite() = runTest {
+        val s = setup(online = { false })
+        s.guests.accept(signedInvite)
+        val membershipID = s.guests.membershipID(signedInvite.invite)!!
+        val starter = s.registry.addShared(
+            "Echo Board", signedInvite.host, "echo-board", membershipID, "Riley", dataStoreID = UUID.randomUUID(),
+            starterExpires = Instant.now().plusSeconds(3600), starterInvite = signedInvite.invite,
+        )
+        s.guests.remove(starter)
+        assertNull("its claim still waits, to open the starter again", s.guests.membershipID(signedInvite.invite))
+        s.guests.resumePending()
+        assertTrue(s.registry.apps.none { it.membershipID == membershipID })
+    }
+
+    /** A starter copy past its invite's expiry stops opening, once it's off screen: its app stays for the claim. */
+    @Test
+    fun testAnExpiredStartersCopyGoes() = runTest {
+        val s = setup(online = { false })
+        val starters = FakeStarters().also { s.guests.starters = it }
+        s.guests.accept(signedInvite)
+        val membershipID = s.guests.membershipID(signedInvite.invite)!!
+        val storeID = UUID.randomUUID()
+        s.registry.addShared(
+            "Echo Board", signedInvite.host, "echo-board", membershipID, "Riley", dataStoreID = storeID,
+            starterExpires = Instant.now().minusSeconds(1), starterInvite = signedInvite.invite,
+        )
+        s.guests.resumePending()
+        assertEquals(listOf(storeID), starters.removed)
+        assertTrue(s.registry.apps.single().isStarter)
     }
 }
