@@ -638,6 +638,14 @@ class KeepWarmTests {
         val turbo = r.reply(request("/recipes", mapOf("accept" to "text/vnd.turbo-stream.html, text/html"), method = "POST"))
         assertEquals(503, turbo.status)
         assertEquals("read_only", turbo.header("Ovenlight-Error"))
+        // Android only: as the copy leaves, a script's request gets the same answer, with no "Not saved".
+        var refusals = 0
+        val leaving = CopyServer(r) { refusals += 1 }.apply { leaving = true }.answer(CopyRequest("POST", "https://$appHost/api/recipes"))!!
+        assertEquals(503, leaving.status)
+        assertEquals("read_only", leaving.header("Ovenlight-Error"))
+        assertEquals("2026-10-11T14:02:07Z", leaving.header("Ovenlight-Copy"))
+        assertEquals(fetched.text, leaving.text)
+        assertEquals(0, refusals)
     }
 
     @Test
