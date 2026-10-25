@@ -255,6 +255,14 @@ struct Mailbox: Sendable {
                            fetch: stagedFirst(target))
     }
 
+    /// A `removed` or `off` record a wake carried, the same bytes as its manifest object:
+    /// checked and taken as a fetched one, with no network. Wiping a copy only deletes files,
+    /// which a locked iPhone can do, and the ledger is readable after the first unlock.
+    func revoke(_ record: Data, for target: Target, now: Date = .now) async -> Outcome {
+        guard let records = ledger.read() else { return .failed }
+        return await apply(record, etag: nil, to: target, record: records[target.slot], unlocked: false, now: now, fetch: nil)
+    }
+
     func hasStaged(_ target: Target) -> Bool {
         FileManager.default.fileExists(atPath: stagingFolder(target).appendingPathComponent("manifest").path)
     }
@@ -277,9 +285,10 @@ struct Mailbox: Sendable {
         }
     }
 
-    /// Opens a manifest, checks it against what this iPhone took before, and applies it.
+    /// Opens a manifest, checks it against what this iPhone took before, and applies it. A
+    /// wake's record has no `fetch`, and is never a copy.
     private func apply(_ sealed: Data, etag: String?, to target: Target, record: MailboxLedger.Record?, unlocked: Bool,
-                       now: Date, fetch: @escaping Fetch) async -> Outcome {
+                       now: Date, fetch: Fetch?) async -> Outcome {
         guard let plain = try? MailboxSeal.openManifest(sealed, with: target.key), let manifest = MailboxManifest.decode(plain),
               PushKeys.normalized(manifest.host) == PushKeys.normalized(target.host) else { return .failed }
         let last = record?.seq ?? 0
@@ -292,6 +301,7 @@ struct Mailbox: Sendable {
             ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)
             return manifest.kind == "removed" ? .removed : .off
         case "copy":
+            guard let fetch else { return .refused }
             if manifest.seq == last, record?.store == target.storeID, store.exists(target.storeID) {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged
@@ -468,8 +478,8 @@ final class RelayRedirects: NSObject, URLSessionTaskDelegate, Sendable {
 
 /// When this iPhone asks the mailbox: after each look, for apps whose computer didn't answer
 /// and whose copy is ten minutes old; in background refresh; and on the relay's wake, a
-/// background push that says only that a manifest changed. Copies staged while locked are
-/// committed once the iPhone is unlocked.
+/// background push that says only that a manifest changed, or carries a revocation's
+/// record. Copies staged while locked are committed once the iPhone is unlocked.
 @MainActor
 enum MailboxRefresh {
     /// The background refresh task, as project.yml permits it.
@@ -529,6 +539,17 @@ enum MailboxRefresh {
                   let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.finishStaged(target) }) else { continue }
             if let outcome { handle(outcome, for: app) }
         }
+    }
+
+    /// A wake's record, opened with the key of each app that keeps copies: nothing in the
+    /// wake says which app it's for. Nil when no key opens it, or while its store is busy
+    /// (`KeepWarmSession.fetch`): the record is already its manifest object, for the next fetch.
+    static func revoke(_ record: Data, mailbox: Mailbox = .shared) async -> Mailbox.Outcome? {
+        guard let (app, target) = apps().lazy.compactMap({ app in target(for: app).map { (app, $0) } })
+                .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }),
+              let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) }) else { return nil }
+        handle(outcome, for: app)
+        return outcome
     }
 
     /// Background refresh and wakes: every app's manifest, mostly 304s. Ended after `limit`,

@@ -217,6 +217,52 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(afterWipe, .refused)
     }
 
+    /// A wake's record is taken as a fetched one, with no network: a copy in its place and
+    /// one no newer than the highest taken are refused.
+    func testAWakesRecordRevokesWithoutTheNetwork() async throws {
+        _ = await mailbox.refresh(target, unlocked: true, now: now)
+        StubProtocol.answers = [:]
+        let copy = await mailbox.revoke(try vectors.sealed("copy"), for: target, now: now)
+        XCTAssertEqual(copy, .refused)
+        XCTAssertNotNil(store.copy(for: storeID, now: now))
+        let removed = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
+        XCTAssertEqual(removed, .removed)
+        XCTAssertNil(store.copy(for: storeID, now: now))
+        let off = await mailbox.revoke(try vectors.sealed("off"), for: target, now: now)
+        XCTAssertEqual(off, .off, "newer")
+        let stale = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
+        XCTAssertEqual(stale, .refused)
+    }
+
+    /// A wake's record opens with the key of the app it's for: `removed` ends a guest's
+    /// access, as a fetched one does, `off` takes only the copy, and one sealed to a key this
+    /// iPhone doesn't hold does nothing.
+    @MainActor
+    func testAWakesRecordFindsItsApp() async throws {
+        let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
+        let host = "wake.tailabc123.ts.net"
+        let app = registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: UUID().uuidString, sharedBy: "Riley")
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        func record(_ kind: String, seq: Int, to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
+            let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": kind, "host": host, "seq": seq,
+                                                                    "made": "2026-10-23T18:31:00Z", "entries": []])
+            var sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
+            return sender.encapsulatedKey + (try sender.seal(plain))
+        }
+        let foreign = await MailboxRefresh.revoke(try record("removed", seq: 1, to: Curve25519.KeyAgreement.PrivateKey().publicKey),
+                                                  mailbox: mailbox)
+        XCTAssertNil(foreign)
+        let off = await MailboxRefresh.revoke(try record("off", seq: 1, to: key.publicKey), mailbox: mailbox)
+        XCTAssertEqual(off, .off)
+        XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "off takes only the copy")
+        let removed = await MailboxRefresh.revoke(try record("removed", seq: 2, to: key.publicKey), mailbox: mailbox)
+        XCTAssertEqual(removed, .removed)
+        for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "access ended")
+        XCTAssertNil(PushKeys.key(for: host, owner: false, create: false), "and the app's key went with it")
+        GuestManager.shared.notice = nil
+    }
+
     /// While the iPhone is locked, the sealed objects wait, and the copy is committed once
     /// it's unlocked, without the network.
     func testStagesWhileLocked() async throws {
