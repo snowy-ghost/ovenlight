@@ -282,10 +282,10 @@ struct CopyStore: Sendable {
 
     /// Deletes the copies of stores no app uses any more, but for stores made since launch.
     func sweep(keeping storeIDs: Set<UUID>) {
-        let made = madeSinceLaunch.withLock { $0 }
         for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
             let id = UUID(uuidString: name)
-            if let id, storeIDs.contains(id) || made.contains(id) { continue }
+            // Asked after the listing: a store noted then made since is in it.
+            if let id, storeIDs.contains(id) || madeSinceLaunch.withLock({ $0.contains(id) }) { continue }
             try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
             if let id { stamps.withLock { $0[id] = Known.none } }
         }
