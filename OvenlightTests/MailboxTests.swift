@@ -403,6 +403,14 @@ final class PilotLightActivationTests: XCTestCase {
         guard case .status(let decoded) = try status([waited]) else { return XCTFail() }
         XCTAssertEqual(PilotLightCopy.counts(decoded.apps[0]), "Sam waited 10 minutes to join.")
     }
+
+    /// A wait under a minute reads as such, not as "0 minutes".
+    func testAShortWaitIsLessThanAMinute() throws {
+        let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: [
+            "active": false, "apps": [["slug": "recipes", "waits": [["name": "Sam", "seconds": 25, "at": "2026-10-23T18:30:00Z"]]]],
+        ]))
+        XCTAssertEqual(PilotLightCopy.counts(status.apps[0]), "Sam waited less than a minute to join.")
+    }
 }
 
 /// StoreKit through the test session and PilotLight.storekit.

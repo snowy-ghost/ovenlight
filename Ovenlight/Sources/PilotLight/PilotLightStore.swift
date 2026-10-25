@@ -261,6 +261,7 @@ struct PilotLightView: View {
     /// A purchase that failed: with a completion action set, StoreKit shows no alert of its own.
     @State private var failure: String?
     @State private var mail: MailDraft?
+    @State private var managing = false
 
     static let privacyPolicy = URL(string: "https://ovenlight.app/privacy")!
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
@@ -268,6 +269,11 @@ struct PilotLightView: View {
     var body: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             VStack(spacing: 16) {
+                // The store has no control of its own for changing or cancelling a subscription.
+                if store.isActive {
+                    Button(PilotLightCopy.manage) { managing = true }
+                        .buttonStyle(.bordered)
+                }
                 // Set not to renew: the one way to hear why, with no accounts.
                 if !store.willAutoRenew {
                     Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
@@ -308,6 +314,7 @@ struct PilotLightView: View {
         .navigationTitle("Pilot Light")
         .navigationBarTitleDisplayMode(.inline)
         .mailComposer($mail)
+        .manageSubscriptionsSheet(isPresented: $managing)
         .task { await store.loadComputers(apps: registry.apps) }
     }
 }
@@ -431,27 +438,30 @@ struct PilotLightCard: View {
 /// and the test notification.
 enum PilotLightCopy {
     static let tellUs = "Leaving Pilot Light? Tell Us Why"
+    static let manage = "Manage Subscription"
     static let seePilotLight = "See Pilot Light"
     static let testTitle = "Pilot Light Is On"
     static let testBody = "Notifications from your apps arrive like this, and you’ll get one when your computer can’t be reached."
     static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
-    static let trialEndsBody = "Your subscription starts then. To stop it, cancel in the Settings app before then."
+    static let trialEndsBody = "Your subscription starts then and renews until you cancel. To avoid a charge, cancel in Settings at least a day before the trial ends."
 
     static func tooOld(apps: [String]) -> String {
         let which = apps.isEmpty ? "One of your computers" : "The computer with \(apps.formatted(.list(type: .and)))"
-        return "\(which) has an Ovenlight too old for Pilot Light. Install the latest Ovenlight there."
+        return "\(which) needs the latest Ovenlight for Pilot Light. Install it there."
     }
 
     static func cardWaited(guest: String, app: String) -> String {
-        "\(guest) tapped your invite to \(app) while your computer was asleep. With Pilot Light, they’d have opened it right away."
+        "\(guest) tapped your invite to \(app) while your computer was asleep. With Pilot Light, they’d have opened a copy right away."
     }
 
     static func cardRefused(app: String, count: Int) -> String {
-        "\(app) tried to send \(count) \(count == 1 ? "notification" : "notifications") this week. With Pilot Light, they’d have arrived."
+        count == 1
+            ? "\(app) tried to send 1 notification this week. With Pilot Light, it would have arrived."
+            : "\(app) tried to send \(count) notifications this week. With Pilot Light, they’d have arrived."
     }
 
     static func cardMissed(app: String, count: Int) -> String {
-        "People opened \(app) \(count == 1 ? "once" : "\(count) times") this week while your computer was asleep, with no fresh copy to show. With Pilot Light, they’d have seen it as you left it."
+        "\(count == 1 ? "Someone opened \(app) once" : "People opened \(app) \(count) times") this week while your computer was asleep, with no fresh copy to show. With Pilot Light, they’d have seen it as you left it."
     }
 
     /// A factual line of what the app missed over the week.
@@ -460,13 +470,14 @@ enum PilotLightCopy {
         var parts: [String] = []
         if counts.refused > 0 { parts.append(times(counts.refused, "notification not sent", "notifications not sent")) }
         for wait in counts.waits {
-            let waited = Duration.seconds(wait.seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 1))
+            let waited = wait.seconds < 60 ? "less than a minute"
+                : Duration.seconds(wait.seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 1))
             parts.append("\(wait.name) waited \(waited) to join")
         }
         if counts.missing > 0 { parts.append(times(counts.missing, "opening with no copy", "openings with no copy")) }
         if counts.old > 0 { parts.append(times(counts.old, "opening with an old copy", "openings with an old copy")) }
-        if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by a guest it keeps no copy for", "openings by guests it keeps no copy for")) }
-        if counts.tooLarge { parts.append("too large for copies kept while your computer sleeps") }
+        if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by a guest without a copy", "openings by guests without a copy")) }
+        if counts.tooLarge { parts.append("too large to keep a copy of") }
         return parts.isEmpty ? "Nothing missed this week." : parts.joined(separator: ", ").prefix(1).uppercased() + parts.joined(separator: ", ").dropFirst() + "."
     }
 
@@ -476,7 +487,7 @@ enum PilotLightCopy {
     }
 
     static func guestPrompt(owner: String, app: String) -> String {
-        "\(owner)’s \(app) sent you a notification. To see them as they arrive, allow notifications next."
+        "\(owner)’s \(app) sent you a notification. To see new ones as they arrive, allow notifications when asked."
     }
 }
 
@@ -492,7 +503,7 @@ struct PilotLightPitch: View {
                 .font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 12) {
-                Label("Your apps and invites open even while your computer sleeps.", systemImage: "moon.zzz")
+                Label("Even while your computer sleeps, your apps and invites open as you left them.", systemImage: "moon.zzz")
                 Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")
                 Label("Your apps can notify you and the people you share them with.", systemImage: "app.badge")
                 Label("Sealed on your computer, so nobody in between can read them.", systemImage: "lock")
