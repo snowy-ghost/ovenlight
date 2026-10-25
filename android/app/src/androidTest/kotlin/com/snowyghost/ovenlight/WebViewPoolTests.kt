@@ -275,6 +275,57 @@ class WebViewPoolTests {
     }
 
     /**
+     * Android only: a copy whose renderer goes comes back in the page that replaces its own as
+     * it was. One shown because the app is down still doesn't look by itself, and the live app
+     * picks up on the page the copy replaced. The iPhone keeps the same page when its content
+     * process ends.
+     */
+    @Test
+    fun testACopyWhoseRendererGoesComesBackAsItWas() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val appIsUp = AtomicBoolean(true)
+        val downLoads = AtomicInteger(0)
+        val answers: AppPage.(WebResourceRequest) -> WebResourceResponse? = { request ->
+            when {
+                copyMade.value != null -> null
+                appIsUp.get() -> live()
+                else -> appDown().also { if (request.isForMainFrame) downLoads.incrementAndGet() }
+            }
+        }
+        val first = open(app, reachable = reachable::get, appIsUp = appIsUp::get, answers = answers)
+        onMain { pool.onScreen = app.id }
+        waitFor("the live page") { onMain { first.hasLoadedOnce.value } }
+        val soup = "${app.startURL}soup"
+        onMain { first.view.loadUrl(soup) }
+        waitFor("the live soup page") { onMain { first.view.url == soup && first.hasLoadedOnce.value } }
+        // The computer goes, then answers with its app down: the copy that shows then doesn't look by itself.
+        reachable.set(false)
+        onMain { first.reload() }
+        waitFor("the copy", 20_000) { onMain { first.copyMade.value != null && first.hasLoadedOnce.value } }
+        appIsUp.set(false)
+        reachable.set(true)
+        waitFor("the down app's copy", 30_000) { onMain { first.copyMade.value != null && !first.copyLooksForLive && first.hasLoadedOnce.value } }
+        onMain { assertTrue(first.view.webViewRenderProcess!!.terminate()) }
+        waitFor("the page dropped") { onMain { !pool.hasPage(app.id) } }
+        // As the app's screen takes the replacement.
+        val second = onMain {
+            pool.onScreen = null
+            pool.page(app).apply { testAnswers = { answers(this, it) } }.also { pool.onScreen = app.id }
+        }
+        waitFor("the copy again") { onMain { second.copyMade.value != null && second.hasLoadedOnce.value } }
+        val tries = downLoads.get()
+        // Past a probe, and the next.
+        Thread.sleep(4_000)
+        assertTrue("the copy left for an app still down", onMain { second.copyMade.value != null && !second.copyLooksForLive })
+        assertEquals(tries, downLoads.get())
+        appIsUp.set(true)
+        onMain { second.reload() }
+        waitFor("the live app") { onMain { second.copyMade.value == null && second.hasLoadedOnce.value } }
+        assertEquals("where the copy took over", soup, onMain { second.view.url })
+    }
+
+    /**
      * A copy's page that moved to a blob: document it made gives way as any copy page does,
      * under an empty page the copy answers: the first look that finds the computer goes live,
      * and nothing the document sends reaches the computer once the address is back.
