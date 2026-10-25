@@ -54,13 +54,12 @@ const (
 // answered only with errors. The member's last copy stays as it was.
 var ErrUnavailable = errors.New("the app isn't answering")
 
-// ErrNoCopy is a build for a member who hasn't opened the app for requestTTL, or whose
-// start page the app refused, or answered with something a copy can't keep: the member
-// has no copy, and their last one goes.
+// ErrNoCopy is a build for a member who hasn't opened the app for requestTTL, whose start
+// page the app refused or answered with something a copy can't keep, or who was deleted,
+// even while it waited: the member has no copy, and their last one goes.
 var ErrNoCopy = errors.New("no copy of the app is kept for this person")
 
-// errDeleted is a build, or a write for one, after its member or the whole store was
-// deleted.
+// errDeleted is a build's write after its member or the whole store was deleted.
 var errDeleted = errors.New("the copies were deleted")
 
 // Request is one recorded GET.
@@ -374,7 +373,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case m == nil || s.members[userID] != m:
 			// Deleted, maybe while this waited: never made again from here.
 			s.mu.Unlock()
-			return nil, errDeleted
+			return nil, ErrNoCopy
 		case !m.openedLately(now):
 			s.mu.Unlock()
 			return nil, ErrNoCopy
