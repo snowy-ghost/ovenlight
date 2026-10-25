@@ -1,6 +1,9 @@
 package com.snowyghost.ovenlight
 
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
 import java.nio.file.Files
 import java.security.GeneralSecurityException
@@ -9,8 +12,14 @@ import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
+import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -68,6 +77,56 @@ private class StubRelay {
 }
 
 /**
+ * A relay on this computer's loopback, over plain HTTP: [answers] by path, and for a path in
+ * [dribbled], headers that promise more than comes, then one byte every 200 ms, so no read waits
+ * long enough to time out.
+ */
+private class DribblingRelay : AutoCloseable {
+    private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+    private val sockets = CopyOnWriteArrayList<Socket>()
+    val answers = ConcurrentHashMap<String, ByteArray>()
+
+    @Volatile
+    var dribbled: Set<String> = emptySet()
+    val url = "http://127.0.0.1:${server.localPort}/"
+
+    init {
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                sockets += socket
+                thread(isDaemon = true) { runCatching { answer(socket) } }
+            }
+        }
+    }
+
+    private fun answer(socket: Socket) = socket.use {
+        val input = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+        val path = input.readLine().split(" ")[1]
+        while (input.readLine().isNotEmpty()) continue
+        val out = socket.getOutputStream()
+        if (path in dribbled) {
+            out.write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n".toByteArray())
+            while (true) {
+                out.write('x'.code)
+                out.flush()
+                Thread.sleep(200)
+            }
+        }
+        val body = answers[path]
+        val head = if (body == null) "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n" else "HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\n"
+        out.write("${head}Connection: close\r\n\r\n".toByteArray())
+        body?.let(out::write)
+        out.flush()
+    }
+
+    override fun close() {
+        server.close()
+        sockets.forEach { runCatching { it.close() } }
+    }
+}
+
+/**
  * Pilot Light's mailbox, as `MailboxTests.swift` has it: the manifest and body checks, rollback,
  * revocations fetched and carried by a wake, staging while locked, and the relay's redirects.
  */
@@ -108,8 +167,11 @@ class MailboxTests {
 
     @After
     fun tearDown() {
+        dribbling?.close()
         root.deleteRecursively()
     }
+
+    private var dribbling: DribblingRelay? = null
 
     private fun serve(kind: String, etag: String = "\"1\"") {
         relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(MailboxVectors.plain(kind), key), mapOf("ETag" to etag))
@@ -245,6 +307,29 @@ class MailboxTests {
      * again once it's deleted here. The same one is taken again while it's young, as after Clear
      * Data.
      */
+    /**
+     * A relay that sends a byte now and then, inside the session's timeout, is given up on at
+     * each object's ceiling, so the store's fetch slot comes free.
+     */
+    @Test
+    fun testADribblingRelayIsGivenUpOn() = runBlocking {
+        val relay = DribblingRelay().also { dribbling = it }
+        relay.answers["/v1/box/m/${target.slot}"] = sealing.seal(MailboxVectors.plain("copy"), key)
+        relay.answers["/v1/box/c/${MailboxVectors.CHUNK}"] = MailboxVectors.bodySealed
+        val session = PilotLightRelay.session(relay.url, bodyWithin = 2.seconds, objectWithin = 1.seconds)
+        val mailbox = Mailbox(relay.url, session, store, MailboxLedger(File(root, "slow.json")), File(root, "slow"), sealing)
+        relay.dribbled = setOf("/v1/box/m/${target.slot}")
+        var start = TimeSource.Monotonic.markNow()
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+        assertTrue(start.elapsedNow() < 4.seconds)
+        relay.dribbled = setOf("/v1/box/c/${MailboxVectors.CHUNK}")
+        start = TimeSource.Monotonic.markNow()
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+        assertTrue("a body gets its own, longer ceiling", start.elapsedNow() >= 2.seconds)
+        assertTrue(start.elapsedNow() < 5.seconds)
+        assertNull(store.copy(storeID, now))
+    }
+
     @Test
     fun testAReplayedCopyPastItsAgeIsRefused() = runTest {
         assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))

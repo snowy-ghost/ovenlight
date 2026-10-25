@@ -10,6 +10,8 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -399,19 +401,19 @@ object PilotLightRelay {
             ?: PRODUCTION
 
     /** The longest a body object's request may take, all told. */
-    const val BODY_LIMIT_SECONDS = 120L
+    val bodyWithin = 120.seconds
 
     /** The longest a manifest or starter's request may take, all told. */
-    const val MANIFEST_LIMIT_SECONDS = 30L
+    val objectWithin = 30.seconds
 
     /**
      * A session straight to the relay, never through the core's proxy or one the phone has set,
      * with no cache, which follows a redirect only to the relay itself over HTTPS. A request ends
-     * after 15 seconds with nothing arriving, and after [BODY_LIMIT_SECONDS] in all for a body
-     * object or [MANIFEST_LIMIT_SECONDS] for any other, so a relay that sends a byte now and then
+     * after 15 seconds with nothing arriving, and after [bodyWithin] in all for a body object or
+     * [objectWithin] for any other (tests set their own), so a relay that sends a byte now and then
      * can't hold a fetch, and the store it's for, for long.
      */
-    fun session(relay: String): Send {
+    fun session(relay: String, bodyWithin: Duration = this.bodyWithin, objectWithin: Duration = this.objectWithin): Send {
         val home = relay.toHttpUrl()
         val client = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).cache(null).followSslRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).writeTimeout(15, TimeUnit.SECONDS)
@@ -421,8 +423,8 @@ object PilotLightRelay {
                 chain.proceed(chain.request())
             }
             .build()
-        val bodies = client.newBuilder().callTimeout(BODY_LIMIT_SECONDS, TimeUnit.SECONDS).build()
-        val others = client.newBuilder().callTimeout(MANIFEST_LIMIT_SECONDS, TimeUnit.SECONDS).build()
+        val bodies = client.newBuilder().callTimeout(bodyWithin.toJavaDuration()).build()
+        val others = client.newBuilder().callTimeout(objectWithin.toJavaDuration()).build()
         return { request -> (if (request.url.encodedPath.startsWith("/v1/box/c/")) bodies else others).fetch(request) }
     }
 
