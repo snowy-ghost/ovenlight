@@ -423,8 +423,8 @@ finds its storage as the person left it
   top, so turn editing off rather than show an error. A write made in a copy gets 503
   with `Ovenlight-Error: read_only` (a form's leaves the page as it was) and is final
   however it fails, so don't queue it for later. Keep writes queued while live in the
-  page's storage, not in memory, since a copy can take a live page's place, and send them
-  once live.
+  page's storage, not in memory, since a copy can take a live page's place. A page loaded
+  from a copy leaves them unsent, for a live one to send.
 - The connector's requests for a copy carry `Ovenlight-Copy: 1`, so leave them out of
   anything that counts visits.
 
