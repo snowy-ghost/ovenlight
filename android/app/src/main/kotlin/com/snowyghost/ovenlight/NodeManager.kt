@@ -950,11 +950,6 @@ class NodeManager(
         const val AUTH_KEY_KEY = "authKey"
 
         /**
-         * Tiles only speak up when something is wrong: a computer that didn't answer the last
-         * probe, or wasn't online to be probed. Nothing before the node is ready (the launcher
-         * shows that) or before the first probe.
-         */
-        /**
          * tsnet uses a node's auth key only while its state holds no login, so only then does a
          * start register with the invite's key. A state that can't be read may hold one.
          */
@@ -965,6 +960,11 @@ class NodeManager(
             return state.keys.all { it == "_machinekey" }
         }
 
+        /**
+         * Tiles only speak up when something is wrong: a computer that didn't answer the last
+         * probe, or wasn't online to be probed. Nothing before the node is ready (the launcher
+         * shows that) or before the first probe.
+         */
         fun isOffline(host: String, nodeState: NodeState, answers: Map<String, Boolean>?): Boolean =
             nodeState == NodeState.Ready && answers != null && answers[Discovery.normalizedHost(host)] != true
 
