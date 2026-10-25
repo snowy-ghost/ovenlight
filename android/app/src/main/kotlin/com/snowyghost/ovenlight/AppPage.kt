@@ -237,6 +237,12 @@ class AppPage(
     private var clearingStarted = false
 
     /**
+     * The copy's opening gave up on its empty page before anything committed, and the page may
+     * still commit (see [clearPage]). Ovenlight's own next load replaces it.
+     */
+    private var clearingLate = false
+
+    /**
      * Counts the times the page on screen stopped counting as loaded, so an answer about an
      * earlier page can't mark this one loaded (see onPageFinished).
      */
@@ -524,6 +530,7 @@ class AppPage(
         if (!routeIsCurrent() || !nodeMayCarry || destroyed) return
         error.value = null
         fragmentAfterLoad = null
+        clearingLate = false
         val current = view.url?.takeIf { it != "about:blank" }
         val page = returnTo
         when {
@@ -547,6 +554,7 @@ class AppPage(
      * one, and a load of the address on screen replaces it instead.
      */
     private suspend fun loadAnew(url: String, keepFragment: Boolean = true) {
+        clearingLate = false
         val document = withoutFragment(url)
         val current = view.url
         if (current == null || withoutFragment(current) != document) return view.loadUrl(url)
@@ -799,9 +807,12 @@ class AppPage(
         clearingStarted = false
         clearing = done
         loadAnew(page, keepFragment = false)
-        val cleared = withTimeoutOrNull(CLEARING_WAIT) { done.await() } ?: false
+        val cleared = withTimeoutOrNull(CLEARING_WAIT) { done.await() }
         if (clearing === done) endClearing(false)
-        return cleared
+        // A page that holds its renderer past the wait commits the empty page later, with the
+        // copy given up. Leaving loads the copy's page again in its place (see [leaveCopy]).
+        clearingLate = cleared == null && !clearingStarted && copyMade.value == null
+        return cleared ?: false
     }
 
     /** The empty page loaded, or it didn't (see [clearPage]). */
@@ -934,6 +945,22 @@ class AppPage(
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
             emptyPage(request) ?: testAnswers?.invoke(request) ?: keepWarm?.server?.answer(request)
 
+        /**
+         * The empty page of an opening that gave up on it committed after all: the page from
+         * before is gone, so the page loads again through the gate, which opens the copy, the
+         * live app, or its live failure. The empty page itself never counts as loaded.
+         */
+        private fun emptyPageCameLate() {
+            OvenlightLog.i("${app.host}: the empty page came after its copy gave up, loading again")
+            loaded.value = false
+            unloads += 1
+            navigationFailed = true
+            scope.launch {
+                copyOpening?.await()
+                if (!destroyed && copyMade.value == null) reload()
+            }
+        }
+
         /** The empty page [clearPage] loads, which nothing else answers. */
         private fun emptyPage(request: WebResourceRequest): WebResourceResponse? {
             val page = clearingPage
@@ -958,11 +985,18 @@ class AppPage(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
-            if (clearing != null && url?.let(::withoutFragment) == clearingPage) {
+            val empty = url?.let(::withoutFragment) == clearingPage
+            if (clearing != null && empty) {
                 clearingStarted = true
                 // The page from before is gone, and the placeholder covers the empty one.
                 loaded.value = false
                 unloads += 1
+            } else if (clearing != null && copyMade.value == null) {
+                // As the copy opens, a page of the live app's own took the empty page's place.
+                endClearing(false)
+            } else if (clearingLate) {
+                clearingLate = false
+                if (empty) emptyPageCameLate()
             }
             bridge.documentStarted()
             edges.pageStarted(url)
