@@ -155,7 +155,7 @@ enum Routing {
         /// On no tailnet Ovenlight knows: nothing loads, not even a probe.
         case refused
         /// Debug builds only: an app at `localhost`, for screenshots of a local demo. Loopback
-        /// IP literals stay blocked (`LocalAddressRules`).
+        /// IP literals stay blocked (`ContentRules`).
         case direct
     }
 

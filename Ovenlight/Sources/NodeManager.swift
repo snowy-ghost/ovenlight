@@ -682,6 +682,17 @@ final class MembershipNode: ObservableObject {
         return reach
     }
 
+    #if DEBUG
+    /// For tests: as if the node were up, checking apps through `session`, with `answers`
+    /// from its last look. Its other sessions go nowhere.
+    func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil) {
+        cachedSession = session
+        proxy = Self.closedProxy
+        self.answers = answers
+        state = .ready
+    }
+    #endif
+
     private func send(_ event: NodeEvent) {
         let next = NodeMachine.next(state, event)
         if next != state {
@@ -695,15 +706,16 @@ final class MembershipNode: ObservableObject {
     /// Routes this data store through the node, now and after every restart.
     func attach(_ store: WKWebsiteDataStore, for appID: UUID) {
         stores[appID] = store
-        store.proxyConfigurations = [route]
+        store.proxyConfigurations = [route(for: appID)]
     }
 
-    /// The front proxy once it runs, and until then one that refuses every connection: a web
-    /// view never reaches the node but through the front proxy, which passes only TLS.
-    private var route: ProxyConfiguration { front.configuration ?? Self.closedProxy }
+    /// The front proxy once it runs, which knows the store by its app's ID, and until then
+    /// one that refuses every connection: a web view never reaches the node but through the
+    /// front proxy, which passes only TLS.
+    private func route(for appID: UUID) -> ProxyConfiguration { front.configuration(for: appID) ?? Self.closedProxy }
 
     private func routeStores() {
-        for store in stores.values { store.proxyConfigurations = [route] }
+        for (appID, store) in stores { store.proxyConfigurations = [route(for: appID)] }
     }
 
     func detach(_ appID: UUID) {
@@ -735,6 +747,10 @@ final class MembershipNode: ObservableObject {
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         return URLSession(configuration: config, delegate: RedirectPolicy.shared, delegateQueue: nil)
     }
+
+    /// A session through the node for Keep Warm's copy downloads: the connector may take half
+    /// a minute to make a copy.
+    func copySession() -> URLSession? { makeSession(timeout: 45, resource: 120) }
 }
 
 extension URLSession {
@@ -968,6 +984,8 @@ final class NodeManager: ObservableObject {
     /// The apps Ovenlight has, which the app hands over: `refreshCopies` keeps their copies
     /// fresh, and `registerForNotifications` registers for their notifications.
     var appsForCopies: () -> [WebApp] = { [] }
+    /// The app open or opening, whose page brings its own copy as it loads (the app sets this).
+    var openApp: () -> WebApp? = { nil }
 
     // MARK: The owner's own tailnet (what the launcher and Settings show)
 
@@ -1182,13 +1200,16 @@ final class NodeManager: ObservableObject {
     /// Brings new copies of the apps whose computers answered the last look, when due, so a
     /// copy is as fresh as the last time Ovenlight was open, not only as the last time its
     /// app was. Each node's look runs as it starts and whenever Ovenlight comes to the
-    /// front. Only apps that have a copy: the first comes from opening one. The app on
-    /// screen brings its own (see `KeepWarmSession.refreshAfterLook`).
+    /// front. Only apps that have a copy: the first comes from opening one. None for the app
+    /// open or opening as the wait ends: its page brings its own as it loads and comes back on
+    /// screen, and a fetch then would take its turn and miss what it loads.
     func refreshCopies() {
         for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
             guard let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
-            KeepWarmSession.refreshAfterLook(app: app, node: node)
+            KeepWarmSession.refreshIfDue(app: app, makeSession: { [weak self] in
+                self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession()
+            }, afterLook: true)
         }
     }
 

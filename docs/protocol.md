@@ -171,15 +171,15 @@ status (a 2xx or a redirect), the headers a copy keeps, and the body's SHA-256 a
 [app-contract.md](app-contract.md#keep-warm-copies) says which paths a copy keeps and how
 they age. If the app refuses this person a start page they opened, or answers it with
 something a copy can't keep, and still does 10 minutes later, the answer is 404
-`not_found`.
+`not_found`, as it is once the person hasn't opened the app for 30 days.
 
 | Status | Code | Meaning |
 | --- | --- | --- |
 | 200 | | the manifest |
-| 404 | `not_found` | no copy for this person (Keep Warm is off for them, or the app refuses them its start page), or the connector predates Keep Warm |
+| 404 | `not_found` | no copy for this person (Keep Warm is off for them, they haven't opened the app for 30 days, or the app refuses them its start page), or the connector predates Keep Warm |
 | 405 | `bad_request` | neither GET nor HEAD |
 | 500 | `internal` | the connector couldn't make the copy |
-| 503 | `unavailable` | the app gave nothing new: no answer, only server errors, 408s and 429s, or a start page it has refused for under 10 minutes |
+| 503 | `unavailable` | the app gave nothing new: no answer, only server errors, 408s and 429s, or a start page it has refused for under 10 minutes, with nothing else answered |
 
 ### `GET /__ovenlight/copy/<sha256>`
 
@@ -370,39 +370,48 @@ one someone shared, when its host is a `ts.net` name:
   it has, or its last try, is under 10 minutes old. Whenever Ovenlight looks at a
   network's computers (as it starts, and each time it comes to the front), it does the
   same, 10 seconds later, for every app it has a copy of whose computer answers, except
-  an app that's open or opening, whose page asks for its own. So a copy is as fresh as
+  an app that's open or opening, whose page asks for its own. Leaving Ovenlight ends any
+  wait without asking, and none starts until Ovenlight is back. So a copy is as fresh as
   the last time Ovenlight was open. It fetches the bodies it
   lacks, checks each against its hash, and swaps the new manifest in only once it has
   them all and it holds the app's start page. An entry it can't read costs only that
   entry. A 404 `not_found` deletes the copy it had, and any other failure keeps it.
 - When the app opens, it shows the copy at once if the phone has no network or the
   node's network lists the computer as offline, after 5 seconds if its node is still
-  connecting or has failed, and after the load gate's 10 seconds if the computer doesn't
-  answer. A page already open gives way to its copy when a tapped link or Reload can't
-  reach the computer, and when it comes back on screen, from the launcher or another
-  app, and the computer hasn't answered 10 seconds of probes, or its node or the phone
-  hasn't been online for 30 seconds. One the person is typing in stays. When the owner's
-  own node then needs a sign-in or the phone's approval in Tailscale, that screen shows
-  over the copy. The copy opens on the page the person was on, or was going to, when it
-  holds that page, and otherwise on the start page. A copy without the app's start page
-  isn't shown. The copy is served on the phone at the app's own address: on iPhone by a
-  copy server, on Android by the app's own web view
-  ([security.md](security.md#keep-warm)). Ovenlight's capsule at the top says "Copy from
-  2:14 PM", its handle "Copy 2:14 PM", and VoiceOver and TalkBack hear when a copy opens
-  and when a live page has loaded again. In the launcher, an app whose computer doesn't
-  answer keeps its icon, with a clock badge, when it has a copy, and dims when it
+  connecting or has failed, after the load gate's 10 seconds if the computer doesn't
+  answer, and once the load's tries run out if the computer answers but the app on it is
+  down or its pages won't load. A page already open gives way to its copy when a tapped
+  link or Reload can't reach the computer, and when it comes back on screen, from the
+  launcher or another app, and the computer hasn't answered 10 seconds of probes, or its
+  node or the phone hasn't been online for 30 seconds. One the person has touched since it
+  came back, or is typing in, stays. When the owner's own node then needs a sign-in or the
+  phone's approval in Tailscale, that screen shows over the copy. The copy opens on the
+  page the person was on, or was going to, when it holds that page, and otherwise on the
+  start page. A copy without the app's start page isn't shown. The copy is served on the
+  phone at the app's own address: on iPhone by a copy server, on Android by the app's own
+  web view ([security.md](security.md#keep-warm)). Ovenlight's capsule at the top says
+  "Copy from 2:14 PM", its handle "Copy 2:14 PM", and VoiceOver and TalkBack hear when a
+  copy opens and when a live page has loaded again. In the launcher, an app whose computer
+  doesn't answer keeps its icon, with a clock badge, when it has a copy, and dims when it
   doesn't.
 - While the copy shows because the computer can't be reached, it looks for the computer
-  every few seconds for as long as it stays on screen. The app goes live once the
-  computer answers, back on the page the copy replaced, or the one it opened on for a
-  tapped link, unless the person moved on to a page the copy held. Reload, or Try Again
-  from the copy's label, looks for 15 seconds, saying so on the label, and restarts a
-  node that failed. If the computer still doesn't answer, the copy stays as it was. A
-  change the copy turns down makes the label say "Not saved" for a moment, and VoiceOver
-  and TalkBack say it too. A form that sends one stays as it was, with what the person
-  typed. Send Feedback waits for the computer. A copy whose page ends shows again at
-  once (on Android, at its start page), and one that can't load gives way to an error
-  with Try Again.
+  every few seconds for as long as it stays on screen (on Android, also after Ovenlight
+  leaves, while its node is still up). A copy shown because the app is down, or its pages
+  won't load, looks only as the app opens, after Ovenlight's lock and at Try Again, and
+  asks the app itself each time (a `HEAD` of its start page through the connector). The
+  app goes live once the computer answers (for that copy, once the app does), back on the
+  page the copy replaced, or the one it opened on for a tapped link, unless the person
+  moved on to a page the copy held. Reload, or Try Again from the copy's label, looks for
+  15 seconds, saying so on the label, and restarts a node that failed. If the look gets no
+  answer, the copy stays as it was. A change the copy turns down makes the label say
+  "Not saved" for a moment, and VoiceOver and TalkBack say it too, when it comes within 10
+  seconds of the person's touch on the page or while a field they can type in has focus.
+  Any other is turned down without a word. A form that sends one stays as it was, with
+  what the person typed. Send Feedback waits for the computer. A copy whose page ends
+  shows again at once, and one that can't load gives way to an error with Try Again. On
+  Android the copy shows again on the page it replaced, or the one it opened on for a
+  tapped link, when it holds that page. One shown because the app is down or its pages
+  won't load then looks for 15 seconds as it comes on screen, back from another app too.
 - The copy is part of the app's data on the phone: it goes when the app does, when its
   data is cleared, when sharing ends, and after 30 days without a new one. On Android, if
   the key that seals copies stops working, the next fetch deletes every copy and makes a

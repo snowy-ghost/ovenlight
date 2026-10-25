@@ -55,7 +55,7 @@ func (a App) keepsCopiesFor(r Role) bool {
 func keepWarmLine(name, setting string) string {
 	switch setting {
 	case keepWarmOff:
-		return fmt.Sprintf("Keep Warm is off for %s: no phone keeps a copy of it.", name)
+		return fmt.Sprintf("Keep Warm is off for %s: phones keep no new copy of it, and each deletes the one it has when it next reaches this computer, or after 30 days.", name)
 	case keepWarmEveryone:
 		return fmt.Sprintf("Keep Warm: your phone and your guests' phones keep a copy of %s for when this computer can't be reached. "+
 			"A guest you remove keeps theirs, read-only, until Ovenlight on their phone learns of it, 30 days at most.", name)
@@ -76,8 +76,8 @@ func keepWarmShareLine(app App) string {
 		app.Name, app.Slug)
 }
 
-// guestCopiesGoLine says what becomes of guests' copies once the setting no longer
-// covers them.
+// guestCopiesGoLine says what becomes of guests' copies once only the owner's phones keep
+// one. The line for off says it for every phone.
 const guestCopiesGoLine = "Your guests' phones delete their copies when they next reach this computer, or after 30 days."
 
 // removedGuestCopyLine says what becomes of a removed guest's copy.
@@ -85,8 +85,11 @@ func removedGuestCopyLine(name, app string) string {
 	return fmt.Sprintf("%s's phone deletes its copy of %s when Ovenlight there learns of it, 30 days at most.", name, app)
 }
 
-// recordForCopy is the proxy's ModifyResponse: it notes a GET the caller's copy should
-// keep, and one it leaves out only for its no-store.
+// recordForCopy is the proxy's ModifyResponse: it notes that the caller opened the app
+// when one of its pages sent the request, whatever the answer, then a GET the caller's
+// copy should keep. A start page marked no-store is recorded too, as one the caller
+// opened: no phone shows a copy without it, so the build ends their copy (see
+// copies.Store.Build) rather than ask the app for every other path.
 func (n *appNode) recordForCopy(resp *http.Response) error {
 	req := resp.Request
 	c, _ := req.Context().Value(callerKey{}).(caller)
@@ -99,33 +102,15 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 	if !n.App().keepsCopiesFor(c.Role) {
 		return nil
 	}
-	switch {
-	case copies.Worth(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header):
-		n.copies.Record(req.Context(), c.userID(), req.URL.RequestURI(), req.Header.Get("Accept"))
-		n.sawNoStore(req.URL.Path, false)
-	case copies.LeftOut(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header):
-		n.sawNoStore(req.URL.Path, true)
+	if fromAppPage(req) {
+		n.copies.Opened(req.Context(), c.userID())
+	}
+	path := req.URL.RequestURI()
+	if copies.Keepable(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) &&
+		(path == "/" || !copies.NoStore(resp.Header)) {
+		n.copies.Record(req.Context(), c.userID(), path, req.Header.Get("Accept"))
 	}
 	return nil
-}
-
-// maxNoStore is how many paths answered with no-store a node remembers, for check.
-const maxNoStore = 3
-
-// sawNoStore notes whether the app last answered path with no-store, which copies leave
-// out: the paths it did, most recent first. Whoever sent the request chose the path, so
-// it's kept as the proxy's log prints one.
-func (n *appNode) sawNoStore(path string, noStore bool) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if !noStore && len(n.noStore) == 0 {
-		return
-	}
-	path = logPath(path)
-	n.noStore = slices.DeleteFunc(n.noStore, func(p string) bool { return p == path })
-	if noStore {
-		n.noStore = slices.Insert(n.noStore, 0, path)[:min(len(n.noStore)+1, maxNoStore)]
-	}
 }
 
 // handleCopy answers GET /__ovenlight/copy with the caller's copy, and
@@ -147,7 +132,7 @@ func (n *appNode) handleCopy(w http.ResponseWriter, r *http.Request, c caller) {
 	man, err := n.copies.Build(r.Context(), c.userID(), n.DNSName(), n.whoami(c), n.replayAs(c))
 	switch {
 	case errors.Is(err, copies.ErrNoCopy):
-		writeError(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("%s keeps no copy for you: it refuses you its start page", n.App().Name))
+		writeError(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("Keep Warm keeps no copy of %s for you: you haven't opened it in 30 days, or its start page can't be kept", n.App().Name))
 	case errors.Is(err, copies.ErrUnavailable):
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, fmt.Sprintf("%s isn't responding on its computer right now", n.App().Name))
 	case err != nil:
@@ -210,9 +195,9 @@ func (n *appNode) replayAs(c caller) copies.Fetch {
 	}
 }
 
-// deleteUnpublishedCopies deletes, through their stores, the copies of every app the
-// config no longer has, the connector running or not when it went. Only reload calls it,
-// under opMu, so no node is opening a store it deletes. With no config file read, it
+// deleteUnpublishedCopies deletes, through their stores, the copies in every app folder
+// the config no longer has, the connector running or not when it went. Only reload calls
+// it, under opMu, so no node is opening a store it deletes. With no config file read, it
 // deletes nothing.
 func (d *daemon) deleteUnpublishedCopies() {
 	d.mu.Lock()
@@ -223,7 +208,7 @@ func (d *daemon) deleteUnpublishedCopies() {
 	}
 	dirs, _ := os.ReadDir(filepath.Join(d.stateDir, "copies"))
 	for _, e := range dirs {
-		if _, ok := cfg.Find(e.Name()); !ok {
+		if _, ok := cfg.Find(e.Name()); e.IsDir() && !ok {
 			copies.Open(copiesDir(d.stateDir, e.Name())).Delete()
 		}
 	}

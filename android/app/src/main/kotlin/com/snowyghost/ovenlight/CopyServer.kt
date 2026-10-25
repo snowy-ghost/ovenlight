@@ -50,7 +50,7 @@ class CopyResponder(
     fun reply(request: CopyRequest): CopyReply {
         val navigation = request.mainFrame
         if (request.method != "GET" && request.method != "HEAD") {
-            return if (navigation) notSaved() else json(503, "read_only", "This is a copy of $appName, so changes are off until it’s live again.")
+            return if (navigation) notSaved() else readOnly()
         }
         if (request.header("Upgrade") != null) return json(503, "unavailable", "This is a copy of $appName, and a copy can’t keep a connection open.")
         val reply = read(KeepWarm.address(request.url)?.target ?: return notInCopy(navigation), navigation)
@@ -83,6 +83,9 @@ class CopyResponder(
         }
         return notInCopy(navigation)
     }
+
+    /** A script's write: a 503 that says why, as the connector words its errors. */
+    fun readOnly(): CopyReply = json(503, "read_only", "This is a copy of $appName, so changes are off until it’s live again.")
 
     private fun notInCopy(navigation: Boolean) = if (navigation) notInCopyPage() else json(404, "not_in_copy", "This isn’t in the copy of $appName.")
 
@@ -136,7 +139,8 @@ class CopyResponder(
  * own address, so the page finds its storage there. It answers only `https://<host>` on 443;
  * whatever it doesn't (another host or port, a WebSocket) goes to the proxy, which refuses
  * it while the page's route is cleared (see AppPage). As the copy gives way to the live app it
- * is [leaving]: a page gets an empty one, and anything else a refusal.
+ * is [leaving]: a page gets an empty one, and anything else the refusal a script's write gets,
+ * with no "Not saved".
  */
 class CopyServer(val responder: CopyResponder, private val refused: () -> Unit = {}) {
     @Volatile
@@ -148,20 +152,13 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
 
     fun answer(request: CopyRequest): CopyReply? {
         if (!serves(KeepWarm.address(request.url) ?: return null)) return null
-        if (leaving) {
-            return if (request.mainFrame) CopyReply(200, listOf("Content-Type" to "text/html", "Cache-Control" to "no-store"), ByteArray(0))
-            else CopyReply(503, listOf("Content-Type" to "application/json", "Cache-Control" to "no-store", ConnectorError.header to "read_only"), ByteArray(0))
-        }
+        if (leaving) return if (request.mainFrame) emptyPage() else responder.readOnly()
         return responder.reply(request).also { if (it.header(ConnectorError.header) == "read_only") refused() }
     }
 
     /** WebView's request, answered from the copy, or null for one it doesn't serve. */
-    fun answer(request: WebResourceRequest): WebResourceResponse? {
-        val reply = answer(CopyRequest(request.method, request.url.toString(), request.requestHeaders.orEmpty(), request.isForMainFrame)) ?: return null
-        val type = reply.header("Content-Type")
-        val kept = reply.headers.filterNot { it.first.equals("Content-Type", ignoreCase = true) }.toMap()
-        return WebResourceResponse(type?.substringBefore(';')?.trim()?.ifEmpty { null }, charset(type), reply.status, reason(reply.status), kept, reply.body.inputStream())
-    }
+    fun answer(request: WebResourceRequest): WebResourceResponse? =
+        answer(CopyRequest(request.method, request.url.toString(), request.requestHeaders.orEmpty(), request.isForMainFrame))?.let(::response)
 
     /** A download's refetch, answered from the copy, as the page would have had it. */
     val downloads = Interceptor { chain ->
@@ -173,12 +170,22 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
             .body(reply.body.toResponseBody(reply.header("Content-Type")?.toMediaTypeOrNull())).build()
     }
 
-    private companion object {
-        fun charset(type: String?): String? = type?.split(';')?.drop(1)?.map { it.trim() }
+    companion object {
+        /** An empty page, which sends nothing: the one a page gives way to (AppPage.clearPage). */
+        fun emptyPage() = CopyReply(200, listOf("Content-Type" to "text/html", "Cache-Control" to "no-store"), ByteArray(0))
+
+        /** [reply] as WebView takes it. */
+        fun response(reply: CopyReply): WebResourceResponse {
+            val type = reply.header("Content-Type")
+            val kept = reply.headers.filterNot { it.first.equals("Content-Type", ignoreCase = true) }.toMap()
+            return WebResourceResponse(type?.substringBefore(';')?.trim()?.ifEmpty { null }, charset(type), reply.status, reason(reply.status), kept, reply.body.inputStream())
+        }
+
+        private fun charset(type: String?): String? = type?.split(';')?.drop(1)?.map { it.trim() }
             ?.firstOrNull { it.startsWith("charset=", ignoreCase = true) }?.substringAfter('=')?.trim('"')
 
         /** WebView needs a reason phrase; the copy keeps only the status. */
-        fun reason(status: Int): String = when (status) {
+        private fun reason(status: Int): String = when (status) {
             200 -> "OK"
             201 -> "Created"
             202 -> "Accepted"

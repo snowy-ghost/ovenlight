@@ -303,38 +303,50 @@ kept as carefully as the app's own:
   a parameter that may hold a secret, and every redirect to one are never kept. No cookie
   is sent or kept.
 - **On the computer**, copies are in the state directory, as private as the rest of it
-  ([On the computer](#on-the-computer)). A person's copy, and the paths recorded for it,
-  are deleted when they're removed, when the app's setting no longer covers them, and
-  when the app is unpublished. Even when no phone of theirs asks again, a copy goes once
-  it's 30 days old, and so does a path the person hasn't used for 30 days.
-- **On the phone**, a copy lives with its app's data: readable only while the phone is
-  unlocked, kept out of backups, and deleted with the app, when its data is cleared, when
-  sharing ends, when the connector says there's none, and after 30 days without a new
-  one. On Android, each of its files is sealed (AES-GCM, under its own name) with a key
-  in Android Keystore that works only while the phone is unlocked. If that key stops
-  working, the next fetch deletes every copy and makes a new key. A guest keeps their
-  copy until Ovenlight on their phone next goes online and learns of it, 30 days at most.
+  ([On the computer](#on-the-computer)), and marked to stay out of backups: Time Machine
+  leaves them out, and so do the Linux tools that honor a `CACHEDIR.TAG`. Windows has no
+  such mark. A person's copy, and the paths recorded for it, are deleted when they're
+  removed, when the app's setting no longer covers them, when the app is unpublished, and
+  when the connector is uninstalled. Even when no phone of theirs asks again, a copy goes
+  once it's 30 days old, and so does a path the person hasn't used for 30 days. Both go
+  once the person hasn't opened the app for 30 days, however often their phone asks.
+- **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
+  with the app, when its data is cleared, when sharing ends, when the connector says
+  there's none, and after 30 days without a new one. On iPhone it's readable only while
+  the phone is unlocked. On Android, each of its files is sealed (AES-GCM, under its own
+  name) with a key in Android Keystore. From Android 15 that key works only while the
+  phone is unlocked. Android advises against such a key on earlier versions, so on
+  Android 10 to 14 a copy is protected like its app's data: encrypted, and readable from
+  the first unlock after a restart. After an update to Android 15, Ovenlight's first
+  launch deletes the copies made before it and makes the new key. If that key stops
+  working, the next fetch deletes every copy and makes a new key. A guest keeps their copy
+  until Ovenlight on their phone next goes online and learns of it, 30 days at most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
 - **A front proxy.** Each node's web views reach the node through a SOCKS5 proxy of
   Ovenlight's own. It listens on loopback with a random credential, a new one each time
-  it starts listening, so no other program on the iPhone can use it. It sends each
-  connection to the node, or to the app's copy server while the copy shows, and closes
-  the app's open connections as it switches, because WebKit keeps using a connection
-  after its proxy changes. It passes only TLS, so no page reaches a tailnet host in plain
-  HTTP, on any port.
+  it starts listening, so no other program on the iPhone can use it. Each app's data
+  store presents that credential under a username of its own, so the proxy knows which
+  app's view a connection comes from. While a copy shows, only its own app's view reaches
+  the copy server, and every other connection goes to the node, other apps' connections
+  to the same host included. As the copy opens or closes, the proxy closes that view's
+  open connections to the app, because WebKit keeps using a connection after its proxy
+  changes. It passes only TLS, so no page reaches a tailnet host in plain HTTP, on any
+  port.
 - **A copy server.** While the copy shows, a TLS server on a loopback port answers for the
   app's address. It serves only connections the front proxy opened and announced, and
   only that app's host.
 - **A certificate made on the iPhone.** The copy server presents a certificate for the
-  app's host, made when the copy opens with a key of its own. Both stay only in
-  Ovenlight's memory: neither is kept in the Keychain, whose items outlive the app.
-  Ovenlight's trust check accepts it only for the
-  app's own host on port 443, only while that view shows the copy, and only those exact
-  bytes. Any other certificate gets WebKit's usual check. WebKit remembers a certificate
-  it accepted for the rest of its session, so the route is what keeps it away from the
-  live app: the app's address reaches the copy server only while the copy shows.
+  app's host, made when the copy opens with a key of its own. Both are in the Keychain
+  only until Ovenlight has made the identity the copy server uses, since Keychain items
+  outlive the app. Ovenlight's trust check accepts it only for the app's own host on
+  port 443, only while that view shows the copy, and only those exact bytes. Any other
+  certificate gets WebKit's usual check. WebKit remembers a certificate it accepted for
+  the rest of its session, so the route is what keeps it away from the live app: the
+  app's address reaches the copy server only from the view that shows the copy, only
+  while it shows, and each switch waits until the page on screen has given way to an
+  empty one.
 
 WebKit takes that certificate only because Ovenlight's Info.plist excepts `ts.net` from
 App Transport Security with `NSExceptionAllowsInsecureHTTPLoads`, Apple's documented key
@@ -348,9 +360,11 @@ On Android, the app's own web view answers its copy, from `shouldInterceptReques
 there's no server, port or certificate. It answers only the app's host, over HTTPS on
 443. Anything else the page asks for, another host or port or a WebSocket, goes to the
 node, and while the copy shows, the node refuses the view everything: the app's route is
-cleared. Going live, the copy's page is replaced by an empty one before the route comes
-back, so nothing the copy's page sends reaches the live app, and a view dropped while it
-showed its copy keeps the route cleared a second longer.
+cleared. Opening, the live page gives way to an empty one before the copy answers
+anything, so it never runs at the copy's address. Going live, the copy's page is replaced
+by an empty one before the route comes back, so nothing the copy's page sends reaches the
+live app, and a view dropped while it showed its copy keeps the route cleared a second
+longer.
 
 ## Pilot Light
 
@@ -497,8 +511,9 @@ use too.
   OAuth codes and tokens.
 - With the guest records, it keeps the day each guest's device last opened each app: a
   request from the app's own pages in Ovenlight, on screen or kept open in the background,
-  which send Fetch Metadata headers. Ovenlight's own checks and icon fetches send none and
-  don't count. `ovenlight guests` and People & Sharing in Ovenlight show it to you.
+  which send Fetch Metadata headers, or a WebSocket handshake. Ovenlight's own checks and
+  icon fetches are neither, and don't count, here or for [Keep Warm](#keep-warm).
+  `ovenlight guests` and People & Sharing in Ovenlight show it to you.
 - Each node's backend log is `nodes/<slug>/backend.log` in the state directory. At 10 MB
   it moves to `backend.log.1`, replacing the one before.
 - An app the connector runs (`publish --run`) writes its output to `<slug>.log`, readable
@@ -728,11 +743,10 @@ one macOS protects, and for an app without a folder they ask only `/.env` and
 `127.0.0.1` as a page in this computer's browser would. They read `/` a second time, and
 the web manifest, from `127.0.0.1` without identity headers too, as the connector reads
 them for the app's icon and color. The agent chooses none of them. What guests wrote in
-feedback, the output of the apps the connector runs, and the paths Keep Warm saw answered
-with `no-store` reach the agent fenced as untrusted data: that output holds what requests
-sent the app, which a guest, or any website open in this computer's browser, can choose,
-and a guest chooses the paths they open. A screenshot can't be fenced, so the agent is
-told that it is an image its sender chose, and any text in it is data.
+feedback, and the output of the apps the connector runs, reach the agent fenced as
+untrusted data: that output holds what requests sent the app, which a guest, or any
+website open in this computer's browser, can choose. A screenshot can't be fenced, so the
+agent is told that it is an image its sender chose, and any text in it is data.
 
 ## On the phone
 
@@ -777,15 +791,28 @@ told that it is an image its sender chose, and any text in it is data.
   such as a public address, a carrier's in 100.64.0.0/10 or another VPN's.
 - Ovenlight takes WebRTC away from pages. Its traffic wouldn't go through Ovenlight's
   proxy: through a TURN relay a page could reach any address it names, the phone's own
-  network included. A script at the start of every document, in every frame, removes it.
-  On iPhone, WebKit runs it in a frame's first `about:blank` document too, as the frame is
-  made. On Android it doesn't run there: it strips a new `about:blank` frame as it's made,
-  but a page that sets out to can still find WebRTC in a frame's first, empty document,
-  before the frame's own page loads.
-- From iOS 27.1, pages on iPhone can use WebTransport. The content rules don't cover it,
-  but the data store's SOCKS5 proxy does, and every release route sets that proxy (its
-  node's, or one that refuses every connection). A route without one would need
-  WebTransport removed, as WebRTC is.
+  network included. On iPhone it takes WebTransport away too. On iOS 26, WebKit sends
+  WebTransport straight to the address a page names, past the proxy and the content rules,
+  so a page could reach the phone's own network and show a server of its own the phone's
+  public IP address. On iOS 27, and in Android's WebView behind a proxy, WebTransport fails
+  at once and sends nothing. A script at the start of every document removes them, in every
+  frame's page. On iPhone, WebKit runs it in a frame's first `about:blank` document only when
+  the frame is made without an address to load. On Android it doesn't run there: it strips a
+  new `about:blank` frame as it's made. So a page that sets out to can still find WebRTC in
+  a frame's first, empty document before the frame's own page loads, and on iOS 26
+  WebTransport there or in a worker it starts, and use them to reach the phone's own
+  network and show a server the phone's public IP address. No page script can close this:
+  it needs a way to run Ovenlight's script in those documents, which neither WebView offers.
+- A page's `<link rel=dns-prefetch>` hints have the phone's own DNS look up the names they
+  give, outside the proxy, on iOS 26 and on Android. On iPhone, a content rule drops every
+  hint (with preconnects, which went through the proxy anyway, and `<a ping>` reports), and
+  iOS 27 sends none. On Android nothing can stop them: a page can show the phone's DNS
+  resolver (its network's, or its Private DNS server) names the page chooses, and the
+  server that answers for those names sees which resolver asked. Only the lookup goes outside the proxy, never a connection.
+- Passkeys (WebAuthn) send nothing outside the proxy. On iPhone, iOS 26 turns down every
+  request before it fetches anything, since Ovenlight isn't associated with any app's
+  domain, and iOS 27 fetches a related origin's list only through the proxy. Android's
+  WebView doesn't offer them.
 - While Ovenlight is locked, no page gets the microphone or camera, and an app that an
   `ovenlight://open` link asks for waits for the unlock. Locking also stops any
   microphone or camera stream already running in an open app, on screen or kept in the
@@ -895,7 +922,9 @@ told that it is an image its sender chose, and any text in it is data.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
   of yours, in the admin console (Machines), then look in `ovenlight guests` for invites
   and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then invite them
-  again on their new phone.
+  again on their new phone. Either way, the phone keeps its Keep Warm copies until it
+  learns of the removal, for 30 days at most: behind the phone's own lock, and
+  Ovenlight's while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
   the admin console (Machines), then set up again on another computer, as for a move
   [without a backup](connector.md#move-to-a-new-computer). FileVault keeps the node keys

@@ -386,9 +386,9 @@ listed below, and wraps `getUserMedia`, `URL.createObjectURL` and clicks on
   address load in the same view; any other site opens in a browser on top of Ovenlight.
 - **Service workers.** Ovenlight doesn't run them. While the computer is away, Ovenlight
   shows its own read-only copy instead ([below](#when-the-computer-is-away)).
-- **WebRTC.** It isn't available: Ovenlight removes it from pages, since its traffic would
-  go around Ovenlight's connection to the computer. Don't build calls or peer-to-peer
-  features.
+- **WebRTC and WebTransport.** They aren't available: their traffic would go around
+  Ovenlight's connection to the computer, so Ovenlight removes them from pages (Android's
+  WebView refuses WebTransport itself). Don't build calls or peer-to-peer features.
 - **Location.** Ovenlight doesn't ask the phone for location, so `navigator.geolocation`
   always fails with a permission error.
 - **Speech recognition and barcode detection.** On Android, `SpeechRecognition` and
@@ -418,11 +418,13 @@ finds its storage as the person left it
   builds what it shows from a WebSocket shows nothing there.
 - Give a page and its data different URLs rather than one URL that answers by `Accept`:
   a copy keeps one answer for each path and query.
-- Let the page notice it's a copy: a script's writes get 503 with
-  `Ovenlight-Error: read_only` (a form's leave the page as it was), every answer carries
-  `Ovenlight-Copy` with when the copy was made, and
-  `/__ovenlight/whoami` adds a `copy` field. Ovenlight already says when the copy was
-  made, in its pill at the top, so turn editing off rather than show an error.
+- Let the page ask `/__ovenlight/whoami` as it starts to notice it's a copy (a `copy`
+  field says so). Ovenlight already says when the copy was made, in its pill at the top,
+  so turn editing off rather than show an error. A write made in a copy gets 503
+  with `Ovenlight-Error: read_only` (a form's leaves the page as it was) and is final
+  however it fails, so don't queue it for later. Keep writes queued while live in the
+  page's storage, not in memory, since a copy can take a live page's place. A page loaded
+  from a copy leaves them unsent, for a live one to send.
 - The connector's requests for a copy carry `Ovenlight-Copy: 1`, so leave them out of
   anything that counts visits.
 

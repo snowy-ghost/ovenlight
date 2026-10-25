@@ -24,8 +24,8 @@ enum KeepWarm {
     /// How long a page that just loaded gets to fetch what it shows, before the copy is
     /// asked for: the connector records those requests as they pass.
     static let settle: Duration = .seconds(10)
-    /// How long Try Again over a copy says it's looking for the computer, and looks for it
-    /// when the copy doesn't by itself.
+    /// How long Try Again over a copy says it's looking for the computer, and how long each look
+    /// of a copy that doesn't look by itself lasts (see `WebCoordinator.pageAppeared`).
     static let lookAgain: TimeInterval = 15
 
     /// A page's request target, as a copy names it (see `target(_:)`).
@@ -98,6 +98,8 @@ final class KeepWarmSession {
     let app: WebApp
     let node: MembershipNode
     private var server: CopyServer?
+    /// The app's address goes to `server` (see `route`).
+    private var routed = false
     /// The open under way (see `open`), and whether a close came during it.
     private var opening: Task<Date?, Never>?
     private var abandoned = false
@@ -105,8 +107,11 @@ final class KeepWarmSession {
     private static var asked: [UUID: Date] = [:]
     /// The fetch under way for each store.
     private(set) static var fetches: [UUID: Task<Void, Never>] = [:]
-    /// The stores whose fetch still waits out `KeepWarm.settle`, which a page's own replaces.
-    private static var waiting: Set<UUID> = []
+    /// The stores whose fetch hasn't asked yet, each true when a look started it (see
+    /// `refreshIfDue`).
+    private static var waits: [UUID: Bool] = [:]
+    /// Whether Ovenlight is in the background, where no fetch waits (see `setAway`).
+    private static var away = false
     /// How many sessions show or open each store's copy, which no new copy may replace
     /// under them. A view the pool drops and the one that replaces it can both count.
     private(set) static var showing: [UUID: Int] = [:]
@@ -118,33 +123,30 @@ final class KeepWarmSession {
         self.node = node
     }
 
-    /// Serves the copy at the app's address, closing the app's open connections, and
-    /// returns when the copy was made, or nil when there's none to show: no copy, or one
-    /// without the app's start page. `refused` runs for each change the copy turns down. A
-    /// call while another opens the copy waits for it and returns nil.
-    func open(refused: @escaping @Sendable () -> Void = {}) async -> Date? {
-        if let opening {
-            _ = await opening.value
-            return nil
-        }
+    /// Starts serving the copy, and returns when the copy was made, or nil when there's none
+    /// to show: no copy, or one without the app's start page. The copy's own words name the
+    /// app `appName`, as it's named now. The app's address goes to it with `route`. `refused`
+    /// runs for each change the copy turns down. Its one caller opens one copy at a time (see
+    /// `WebCoordinator.showCopy`).
+    func open(appName: String, refused: @escaping @Sendable () -> Void = {}) async -> Date? {
         guard server == nil else { return nil }
         // From here no new copy may replace the copy's files under the page, and a fetch
         // under way ends first.
         abandoned = false
         Self.showing[app.dataStoreID, default: 0] += 1
-        let task = Task { await start(refused: refused) }
+        let task = Task { await start(appName: appName, refused: refused) }
         opening = task
         defer { opening = nil }
         return await task.value
     }
 
-    private func start(refused: @escaping @Sendable () -> Void) async -> Date? {
+    private func start(appName: String, refused: @escaping @Sendable () -> Void) async -> Date? {
         let id = app.dataStoreID
         await Self.stopFetching(id)
         // Read off the main thread: a manifest can run to megabytes.
         guard node.front.isRunning, let copy = await Task.detached(operation: { CopyStore.shared.copy(for: id) }).value,
               copy.manifest.entry(for: app.copyStartTarget) != nil,
-              let server = try? await CopyServer.start(host: app.host, appName: app.name, start: app.copyStartTarget, copy: copy,
+              let server = try? await CopyServer.start(host: app.host, appName: appName, start: app.copyStartTarget, copy: copy,
                                                        refused: refused) else {
             Self.stopShowing(id)
             return nil
@@ -157,18 +159,27 @@ final class KeepWarmSession {
             return nil
         }
         self.server = server
-        node.front.route(app.host, to: server)
         return copy.manifest.made
     }
 
-    /// Sends the app's address back to its computer, or, while the copy opens, keeps the
-    /// open from taking it.
+    /// Sends the app's address to the copy `open` started, for this app's view alone, closing
+    /// the view's open connections to it.
+    func route() {
+        guard let server else { return }
+        node.front.route(app.host, for: app.id, to: server)
+        routed = true
+    }
+
+    /// Stops the copy, sending the app's address back to its computer if `route` sent it to
+    /// the copy, or, while the copy opens, keeps the open from taking it. A copy never routed
+    /// leaves the app's connections alone: they're the live app's.
     func close() {
         if opening != nil { abandoned = true }
         guard let server else { return }
         self.server = nil
         Self.stopShowing(app.dataStoreID)
-        node.front.route(app.host, to: nil)
+        if routed { node.front.route(app.host, for: app.id, to: nil) }
+        routed = false
         server.stop()
     }
 
@@ -194,9 +205,6 @@ final class KeepWarmSession {
         return now.timeIntervalSince(copy.manifest.made) > CopyMisses.oldAfter ? .old : nil
     }
 
-    /// Whether the copy is open, at the app's address.
-    var isOpen: Bool { server != nil }
-
     /// Whether the copy on screen holds `url`'s page, so it can open there.
     func holds(_ url: URL) -> Bool {
         guard let server, Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(app.host) else { return false }
@@ -204,58 +212,63 @@ final class KeepWarmSession {
     }
 
     func credential(for challenge: URLAuthenticationChallenge) -> URLCredential? {
-        guard let server else { return nil }
+        guard let server, routed else { return nil }
         return KeepWarmTrust.credential(for: challenge, appHost: app.host, certificate: server.certificate)
     }
 
     /// Brings a new copy unless the one here, or the last try, is recent, once the page has
-    /// had a moment to settle: the connector records the page's own requests as they pass. A
-    /// fetch still waiting, such as a look's for an app opened just after it, gives way to
-    /// this one: it would ask while this page loads, and count as its try.
+    /// had a moment to settle: the connector records the page's own requests as they pass.
     func refreshIfDue(now: Date = .now) {
-        let id = app.dataStoreID
-        if Self.waiting.remove(id) != nil { Self.fetches.removeValue(forKey: id)?.cancel() }
-        Self.refreshIfDue(app: app, node: node, now: now)
+        Self.refreshIfDue(app: app, makeSession: node.copySession, now: now)
     }
 
-    /// As a look finds the app's computer, at launch and each time Ovenlight comes to the
-    /// front: a new copy when due, unless the app's page is on screen or opening. That page
-    /// brings its own as it loads and comes back on screen, and a fetch now would take its
-    /// turn and miss what it loads.
-    static func refreshAfterLook(app: WebApp, node: MembershipNode, now: Date = .now) {
-        guard !WebViewPool.shared.isOnScreen(app) else { return }
-        refreshIfDue(app: app, node: node, now: now)
-    }
-
-    /// Brings a new copy of `app` through `node` unless the one here, or the last try, is
-    /// recent, after `KeepWarm.settle`: making the copy, the connector asks the app again for
-    /// every page the copy holds, and a page loading meanwhile would wait behind them.
-    static func refreshIfDue(app: WebApp, node: MembershipNode, now: Date = .now) {
+    /// Brings a new copy of `app` through `makeSession` unless the one here, or the last try,
+    /// is recent, after `KeepWarm.settle` in front (see `setAway`): making the copy, the
+    /// connector asks the app again for every page the copy holds, and a page loading
+    /// meanwhile would wait behind them. A page's call replaces a fetch a look started
+    /// (`afterLook`) that hasn't asked yet: its app opened meanwhile, and the page's own fetch,
+    /// after its load, holds what that load asked for. It never replaces a page's own, so a
+    /// page that loads itself again every few seconds still gets its fetch 10 seconds after
+    /// its first load.
+    static func refreshIfDue(app: WebApp, makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now, afterLook: Bool = false) {
         let id = app.dataStoreID
-        guard showing[id] == nil else { return }
-        if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
-        if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
-        guard fetches[id] == nil else { return }
+        guard !away, showing[id] == nil else { return }
+        if let last = asked[id], isRecent(last, now: now) { return }
+        if let stamp = CopyStore.shared.stamp(for: id, now: now), isRecent(stamp.fetched, now: now) { return }
+        if let under = fetches[id] {
+            guard !afterLook, waits[id] == true else { return }
+            // It hasn't asked, so it hasn't counted as a try.
+            under.cancel()
+        }
         let host = app.host, start = app.copyStartTarget
-        waiting.insert(id)
+        waits[id] = afterLook
         fetches[id] = Task.detached {
-            if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await fetchSession(through: node, for: id) {
+            if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await fetchSession(for: id, makeSession) {
                 _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
                 session.invalidateAndCancel()
             }
-            // One cancelled was replaced or stopped, which took it out of `fetches` already.
-            await MainActor.run { if !Task.isCancelled { _ = fetches.removeValue(forKey: id) } }
+            // One cancelled was replaced or stopped, which took it out of both already.
+            await MainActor.run {
+                guard !Task.isCancelled else { return }
+                fetches.removeValue(forKey: id)
+                waits.removeValue(forKey: id)
+            }
         }
     }
 
-    /// A session through the node as it is once the wait is over, so a node that iOS
-    /// stopped during a suspension is running again, and the try counts from here. None for
-    /// a fetch replaced or stopped during its wait, which never counts as a try.
-    private static func fetchSession(through node: MembershipNode, for id: UUID) -> URLSession? {
-        guard !Task.isCancelled else { return nil }
-        waiting.remove(id)
-        // The connector may take half a minute to make the copy.
-        guard let session = node.makeSession(timeout: 45, resource: 120) else { return nil }
+    /// Whether `time` was less than `KeepWarm.refreshInterval` ago. A time ahead of now, from
+    /// a clock set back since, wasn't: a new copy would wait for the clock to catch up.
+    private static func isRecent(_ time: Date, now: Date) -> Bool {
+        (0..<KeepWarm.refreshInterval).contains(now.timeIntervalSince(time))
+    }
+
+    /// A session through the node as it is once the wait is over, and the try counts from
+    /// here. None for a fetch replaced or stopped during its wait, or one `makeSession` has
+    /// none for, which never counts as a try. A fetch with none stays in `waits` until it
+    /// ends, so a page's call meanwhile still takes a look's place.
+    private static func fetchSession(for id: UUID, _ makeSession: @MainActor () -> URLSession?) -> URLSession? {
+        guard !Task.isCancelled, let session = makeSession() else { return nil }
+        waits.removeValue(forKey: id)
         asked[id] = .now
         return session
     }
@@ -276,10 +289,21 @@ final class KeepWarmSession {
     /// Ends the fetch under way for a store whose data is going, and waits for it, so that
     /// no copy comes back after the store's is deleted.
     static func stopFetching(_ storeID: UUID) async {
-        waiting.remove(storeID)
+        waits.removeValue(forKey: storeID)
         guard let fetch = fetches.removeValue(forKey: storeID) else { return }
         fetch.cancel()
         await fetch.value
+    }
+
+    /// Ovenlight went to the background (true) or is coming back (false). Going ends every
+    /// fetch that hasn't asked yet, and none starts until Ovenlight is back: a wait counts
+    /// only time in front, and a fetch that hasn't asked never counted as a try. The return's
+    /// look and the page back on screen start their own. One that has asked runs on.
+    static func setAway(_ away: Bool) {
+        self.away = away
+        guard away else { return }
+        for id in waits.keys { fetches.removeValue(forKey: id)?.cancel() }
+        waits = [:]
     }
 }
 
@@ -364,12 +388,14 @@ enum CopyContentRules {
 
     private static func identifier(for host: String) -> String { "copy " + Discovery.normalizedHost(host) }
 
-    /// Removes the lists of hosts not in `hosts`, as for apps removed: WebKit keeps a list on
-    /// disk until it's removed, and it names its host.
+    /// Removes every list Ovenlight no longer uses: those of hosts not in `hosts`, as for apps
+    /// removed (WebKit keeps a list on disk until it's removed, and it names its host), and
+    /// one an earlier version compiled under another name.
+    @MainActor
     static func sweep(keeping hosts: Set<String>) async {
         let store: WKContentRuleListStore = WKContentRuleListStore.default()
-        let kept = Set(hosts.map(identifier)).union(["copy leaving", "copy dropped"])
-        for identifier in await store.availableIdentifiers() ?? [] where identifier.hasPrefix("copy ") && !kept.contains(identifier) {
+        let kept = Set(hosts.map(identifier)).union(["copy leaving", "copy dropped", ContentRules.identifier])
+        for identifier in await store.availableIdentifiers() ?? [] where !kept.contains(identifier) {
             try? await store.removeContentRuleList(forIdentifier: identifier)
         }
     }
@@ -384,7 +410,7 @@ enum CopyContentRules {
         return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
     }
 
-    /// While the copy's page gives way to an empty one (see `WebCoordinator.clearCopysPage`),
+    /// While the copy's page gives way to an empty one (see `WebCoordinator.clearPage`),
     /// nothing but a page loads. What the copy's page sends as it unloads, a beacon or a
     /// keepalive fetch, outlives it and could otherwise reach the computer once the
     /// address goes back.

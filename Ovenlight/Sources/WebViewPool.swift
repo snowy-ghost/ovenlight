@@ -101,9 +101,11 @@ final class WebViewPool: ObservableObject {
         coordinators.values.forEach { $0.presentWaitingDownloads() }
     }
 
-    /// Whether the app's page is in a window: on screen, or opening there under its
-    /// placeholder.
-    func isOnScreen(_ app: WebApp) -> Bool { views[app.id]?.window != nil }
+    /// Unlocked, or back in front: the page on screen carries on as when it appears (see
+    /// `WebCoordinator.pageAppeared`).
+    func pagesAppeared(cameToFront: Bool) {
+        coordinators.values.forEach { $0.pageAppeared(cameToFront: cameToFront) }
+    }
 
     /// Where opening the app is, while it has a view, for Report a Problem.
     func opening(of id: UUID) -> String? {
@@ -115,19 +117,21 @@ final class WebViewPool: ObservableObject {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.applicationNameForUserAgent = userAgentName(after: config.applicationNameForUserAgent)
-        // In every frame: WebKit runs it in a frame's first about:blank document too, as the
-        // frame is made, so no page can reach a frame that still has WebRTC.
-        config.userContentController.addUserScript(WKUserScript(source: noWebRTC, injectionTime: .atDocumentStart,
+        // In every frame. WebKit also runs it in a frame's first about:blank document, but only
+        // for a frame made without an address to load (see docs/security.md).
+        config.userContentController.addUserScript(WKUserScript(source: noDirectConnections, injectionTime: .atDocumentStart,
                                                                 forMainFrameOnly: false))
     }
 
-    /// Takes WebRTC away from pages. Its traffic goes around the node's proxy, to any address
-    /// a page names through a TURN relay, and nothing in Ovenlight uses it. Each interface
-    /// becomes a fixed undefined that page script can't delete or set back.
-    static let noWebRTC = """
+    /// Takes WebRTC and WebTransport away from pages. Their traffic goes around the node's
+    /// proxy: WebRTC's to any address a page names through a TURN relay, and on iOS 26
+    /// WebTransport's straight to it (on iOS 27 it fails at once and sends nothing). Nothing in
+    /// Ovenlight uses either. Each interface becomes a fixed undefined that page script can't
+    /// delete or set back.
+    static let noDirectConnections = """
         for (const target of [window, Window.prototype]) {
             for (const name of Object.getOwnPropertyNames(target)) {
-                if (!/^(webkit)?RTC/.test(name)) continue;
+                if (!/^((webkit)?RTC|WebTransport)/.test(name)) continue;
                 delete target[name];
                 if (target === window) Object.defineProperty(window, name, { value: undefined });
             }
@@ -269,6 +273,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if next != gate { gate = next }
     }
 
+    #if DEBUG
+    /// For tests: as if the gate had come to `gate`.
+    func pretend(gate: AppLoadGate) { self.gate = gate }
+    #endif
+
     private static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "node")
     /// First navigations that failed at the connection level after the probe answered.
     private var failedLoads = 0
@@ -280,7 +289,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The page's latest navigation is a link the person tapped (see `isTap`), not one the
     /// page started itself.
     private var tapped = false
-    private var gateTask: Task<Void, Never>?
+    /// The load gate, or a look for the computer behind Can't Reach or the copy. Not
+    /// private, for tests.
+    var gateTask: Task<Void, Never>?
     /// Each download under way, the file it's written to once WebKit asks where, and whether
     /// the person started it (see `isTap`), who then hears if it fails.
     private var downloads: [ObjectIdentifier: (download: WKDownload, file: URL?, tapped: Bool)] = [:]
@@ -303,13 +314,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// didn't present, until they show, none wait, or the page leaves the screen.
     private var watcher: Task<Void, Never>?
     private var stopped = false
-    /// Checks a live page coming back on screen (see `checkStillLive`).
-    private var liveCheck: Task<Void, Never>?
+    /// Checks a live page coming back on screen (see `checkStillLive`). Not private, for tests.
+    var liveCheck: Task<Void, Never>?
     /// Ends Try Again's "Looking for" over a copy (see `lookAgain`).
     private var looking: Task<Void, Never>?
     /// Where the live app picks up after a copy (see `leaveCopy`), which `load` keeps loading
-    /// until a live page has, and the page the copy opened on.
-    private var returnTo: URL?
+    /// until a live page has, and the page the copy opened on. Not private, for tests.
+    private(set) var returnTo: URL?
     private var copyLanding: URL?
     /// Whether the copy showing looks for the computer by itself (see `showCopy`). It
     /// doesn't when the computer answers and the app on it is what's down.
@@ -318,11 +329,21 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// hold back what it sends as it goes (see `CopyContentRules`).
     private var copyRules: (page: WKContentRuleList, leaving: WKContentRuleList, dropped: WKContentRuleList)?
     /// The copy opening, which every call to show it meanwhile waits for (see `showCopy`).
-    private var copyOpening: Task<Bool, Never>?
-    /// The empty page that takes the copy's place before the app's address goes back to its
-    /// computer, and what waits for it to load (see `clearCopysPage`).
+    /// Not private, for tests.
+    private(set) var copyOpening: Task<Bool, Never>?
+    /// The history entries from before the page last crossed between its copy and the live
+    /// app, which Back and Forward don't reach (see `mayGo(to:)`).
+    private var beforeCrossing: [WKBackForwardListItem] = []
+    /// A refused step stopped the crossing's first page and loaded it again, which it does
+    /// once a crossing (see `decidePolicyFor`).
+    private var reloadedAfterStep = false
+    /// The empty page that takes the page's place before the app's address goes between its
+    /// copy and its computer, and what waits for it to load (see `clearPage`).
     private var clearing: WKNavigation?
     private var cleared: CheckedContinuation<Bool, Never>?
+    /// An empty page given up on at `clearingWait`, which may finish all the same, until a
+    /// load of Ovenlight's own makes it moot (see `didFinish`).
+    private var givenUp: WKNavigation?
     /// When the person last touched the page, for telling their changes from the page's own
     /// requests (see `refused`).
     private var lastTouch = Date.distantPast
@@ -343,20 +364,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// That page as its live load starts, so the load counts as the person's own (`tapped`):
     /// one that can't reach the computer says so, or brings the copy.
     private var opening: URL?
-    private var activation: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
     init(app: WebApp, node: MembershipNode?) {
         self.app = app
         self.node = node
         super.init()
-        // Back from another app, the page on screen looks for its computer or brings a copy.
-        // Not on every activation: Control Center and Face ID make Ovenlight inactive too.
-        activation = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
-                                                            object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                if let self, self.webView?.window != nil { self.pageAppeared() }
-            }
-        }
+        // A live check ends as Ovenlight leaves: its clock would count the time away. The
+        // return starts a new one.
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.liveCheck?.cancel() }
+        })
     }
 
     /// The view was discarded: stop waiting on the node for it, and end its downloads under
@@ -371,7 +390,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         endClearing(false)
         if let copyRules { webView?.configuration.userContentController.add(copyRules.dropped) }
         keepWarm?.close()
-        if let activation { NotificationCenter.default.removeObserver(activation) }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
         for (download, file, _) in downloads.values {
             download.cancel { _ in
                 if let file { DownloadPolicy.removeFolder(of: file) }
@@ -396,7 +415,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         failedLoads = 0
         appDownLoads = 0
         loadError = nil
-        if copyMade != nil { return lookAgain() }
+        if copyMade != nil {
+            // A copy's page that hasn't loaded, as one a refused step stopped, loads again.
+            if !hasLoadedOnce, clearing == nil { Task { _ = await showCopy() } }
+            return lookAgain()
+        }
         // A copy opening shows in a moment, and whoever opened it looks for the computer:
         // a new gate meanwhile wouldn't know the copy is there.
         if copyOpening != nil { return }
@@ -412,7 +435,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Waits for the node, then probes this app's host until it answers or time runs out.
     private func runGate() async {
         // Without its rules no page loads in the view, the copy's neither.
-        if let webView, !(await LocalAddressRules.install(in: webView)) { return await giveUp(copy: false) }
+        if let webView, !(await ContentRules.install(in: webView)) { return await giveUp(copy: false) }
         // A shared app always goes through its owner's node; without one it has no way in.
         if app.isShared && node == nil { return await GuestManager.shared.collectOrphans() }
         // An app of your own on no tailnet Ovenlight knows, such as one from a tailnet the
@@ -517,11 +540,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// over, `deadline` passes, or the app closes to the launcher, after which opening it
     /// again tries again. A copy goes live within seconds of the computer answering.
     private func retryQuietly(through node: MembershipNode, until deadline: Date? = nil) async {
-        while !Task.isCancelled, gate == .unreachable || gate == .copy, routeIsCurrent() {
+        // A copy looks only on screen, where the person sees it go live, and again as the page
+        // comes back (see `pageAppeared`).
+        while !Task.isCancelled, gate == .unreachable || gate == .copy, copyMade == nil || isOnScreen, routeIsCurrent() {
             if node.state == .ready, nodeMayCarry {
                 switch await node.canReach(app) {
                 case .reached:
-                    guard !Task.isCancelled, gate == .unreachable || gate == .copy else { return }
+                    // A copy whose computer answers goes live only once the app does too: the
+                    // connector answers the probe itself, the app up or not.
+                    if copyMade != nil, !copyLooksForLive, await !Self.appAnswers(app, through: node.session()) { break }
+                    // The copy may have gone off screen while the probe was out.
+                    guard !Task.isCancelled, gate == .unreachable || gate == .copy, copyMade == nil || isOnScreen else { return }
                     if copyMade != nil {
                         Self.log.notice("\(self.app.host, privacy: .public): its computer is back")
                         // Once the copy's page is gone, the live app loads, whatever started
@@ -551,6 +580,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         config.waitsForConnectivity = false
         return URLSession(configuration: config)
     }()
+
+    /// Whether the app itself answers, not only its computer's connector: a HEAD of its start
+    /// page, which the connector passes on, answered with anything but its app-down 502.
+    private static func appAnswers(_ app: WebApp, through session: URLSession?) async -> Bool {
+        var request = URLRequest(url: app.startURL)
+        request.httpMethod = "HEAD"
+        guard let (_, response) = try? await session?.cappedData(for: request), let http = response as? HTTPURLResponse else { return false }
+        return !AppLoadGate.appIsDown(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header))
+    }
 
     /// Any HTTP answer from the host counts; only connection-level failures don't.
     private static func canReachDirectly(_ startURL: URL) async -> Bool {
@@ -647,11 +685,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// Ovenlight starts a load of its own: the navigations under way are superseded, and so
-    /// is a fragment an earlier one was to move to.
+    /// are a fragment an earlier one was to move to and an empty page given up on.
     private func beginOwnLoad() {
         superseded = Array((superseded + underWay).suffix(20))
         underWay = []
         fragmentAfterLoad = nil
+        givenUp = nil
     }
 
     /// Whether a navigation's callback is about the page now loading: not one that
@@ -713,16 +752,28 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // Without its rules no copy shows: the page could reach past it.
         guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value,
               let dropped = await CopyContentRules.dropped.value, !stopped,
-              let made = await keepWarm.open(refused: { [weak self] in Task { @MainActor in await self?.refused() } }) else { return false }
-        guard !stopped else {
+              let made = await keepWarm.open(appName: app.name, refused: { [weak self] in Task { @MainActor in await self?.refused() } })
+        else { return false }
+        // The page on screen gives way to an empty one before the address goes to the copy,
+        // so it never runs there (see `clearPage`). Until then it's live, and what it does goes
+        // to its computer. One that doesn't give way, as when a navigation of its own takes
+        // the empty page's place, stays live, and the copy doesn't open this time.
+        let current = webView?.backForwardList.currentItem?.url
+        guard !stopped, await clearPage(at: current.map { appsOwn($0) ?? app.startURL }), !stopped else {
             keepWarm.close()
             return false
         }
+        keepWarm.route()
+        hasLoadedOnce = false
+        unloads += 1
+        noteCrossing()
         webView?.configuration.userContentController.add(rules)
         copyRules = (rules, leaving, dropped)
         Self.log.notice("\(self.app.host, privacy: .public): showing its copy")
         copyMade = made
-        returnTo = returnTo ?? webView?.backForwardList.currentItem?.url
+        // Only a page at the app's own address: one of its blob documents, say, is gone once
+        // the copy replaces it, and would fail to load at every try.
+        returnTo = (returnTo ?? current).flatMap(appsOwn)
         copyLanding = nil
         failedLoads = 0
         appDownLoads = 0
@@ -737,6 +788,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return true
     }
 
+    /// `url`, when it's an address of the app's own.
+    private func appsOwn(_ url: URL) -> URL? {
+        url.scheme == "https" && Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(app.host)
+            && [nil, 443].contains(url.port) ? url : nil
+    }
+
     /// Loads the first of `pages` the copy holds, or the start page, and returns it.
     @discardableResult
     private func load(inCopy pages: [URL?], from keepWarm: KeepWarmSession) -> URL {
@@ -747,15 +804,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return page
     }
 
-    /// Back to the live app, once the copy's page is gone (see `clearCopysPage`): its
+    /// Back to the live app, once the copy's page is gone (see `clearPage`): its
     /// address goes to its computer again. The next load replaces the empty page with the
     /// page the copy replaced, or where the person moved on to in the copy (see
     /// `pageAfterCopy`). Until it has
     /// loaded, the placeholder covers the page. False, the copy still open, when a
     /// navigation of the page's own took the empty page's place.
     private func leaveCopy() async -> Bool {
-        guard await clearCopysPage(), copyMade != nil, !stopped else {
-            if let copyRules { webView?.configuration.userContentController.remove(copyRules.leaving) }
+        hasLoadedOnce = false
+        unloads += 1
+        guard await clearPage(at: webView?.backForwardList.currentItem?.url), copyMade != nil, !stopped else {
+            // A clearing that took this one's place keeps the rules on.
+            if let copyRules, clearing == nil { webView?.configuration.userContentController.remove(copyRules.leaving) }
             // The copy's page again, unless a page is already on its way.
             if copyMade != nil, !stopped, !hasLoadedOnce, clearing == nil, underWay.isEmpty { _ = await showCopy() }
             return false
@@ -766,6 +826,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             ?? app.startURL
         firstPage = nil
         looking?.cancel()
+        noteCrossing()
         keepWarm?.close()
         if let copyRules {
             webView?.configuration.userContentController.remove(copyRules.page)
@@ -775,9 +836,33 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         copyMade = nil
         lookingForLive = false
         copyLanding = nil
-        hasLoadedOnce = false
-        unloads += 1
         return true
+    }
+
+    /// The address goes between the copy and the computer, with only the empty page on screen
+    /// (see `clearPage`): every entry in the page's history now is from the other side. Until
+    /// the crossing's first page commits, swipes are off, and until it loads, the page takes
+    /// no touches (see `hasLoadedOnce`). A swipe begun before still steps as the finger lifts,
+    /// as can the page's own `history.back()` as it loads. Either step is refused (see
+    /// `mayGo`), and that page loads again (see `decidePolicyFor`).
+    private func noteCrossing() {
+        guard let webView else { return }
+        let list = webView.backForwardList
+        beforeCrossing = list.backList + list.forwardList + [list.currentItem].compactMap { $0 }
+        reloadedAfterStep = false
+        webView.allowsBackForwardNavigationGestures = false
+    }
+
+    /// Whether Back or Forward may go to `url`. WebKit brings a page back from its back-forward
+    /// cache as it was, scripts running: across the copy, a live page would come into the
+    /// copy still sure it's live, and a document the copy's page made, or a page a form asked
+    /// the copy for, would reach the live app. So no step goes to an entry from before the
+    /// last crossing. WebKit asks with the step's entry already current. If that entry's
+    /// address isn't the step's, the step can't be named, and it doesn't go either.
+    private func mayGo(to url: URL) -> Bool {
+        guard !beforeCrossing.isEmpty, let list = webView?.backForwardList else { return true }
+        guard let step = list.currentItem, step.url == url else { return false }
+        return !beforeCrossing.contains { $0 === step }
     }
 
     /// Where the live app picks up after its copy: where the person moved on to in the copy,
@@ -789,27 +874,52 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return replaced ?? landing
     }
 
-    /// Replaces the page showing the copy with an empty one at the same address while the
-    /// address still goes to the copy, and returns whether it took the page's place. WebKit
-    /// runs a page's scripts until the next page commits, so an app that retries a failed
-    /// save every second or so would otherwise land a change the copy turned down on the
-    /// live app, made from what the copy showed. All the copy's page sends until it's gone
-    /// reaches the copy, what it sends as it unloads goes nowhere (see
-    /// `CopyContentRules.leaving`), and the empty page sends nothing. A navigation of the
-    /// page's own takes the empty page's place, to the copy.
-    private func clearCopysPage() async -> Bool {
-        guard let webView, let page = webView.backForwardList.currentItem?.url else { return true }
+    /// Replaces the page on screen with an empty one at `page` before the app's address goes
+    /// between the copy and the computer, and returns whether it took the page's place.
+    /// WebKit runs a page's scripts until the next page commits, so the page from before
+    /// would otherwise run on the other side: the live page under the copy, keeping what the
+    /// copy turns down to send once live, after the copy said "Not saved", or the copy's page
+    /// under the live app, landing a change the copy turned down, made from what the copy
+    /// showed. Until the page is gone, all it sends reaches its own side, what the copy's page
+    /// sends as it unloads goes nowhere (see `CopyContentRules.leaving`), and the empty page
+    /// sends nothing. A navigation of the page's own can take the empty page's place, on the
+    /// page's side. WebKit drops the empty page without a word when the page moves to a
+    /// fragment, stops (`window.stop()`) or posts a form in its place, so the wait ends after
+    /// `clearingWait` all the same. A page held meanwhile, by an `alert()` or a long task,
+    /// lets the empty page finish later (see `didFinish`). With no page there's nothing to
+    /// replace.
+    private func clearPage(at page: URL?) async -> Bool {
+        guard let webView, let page else { return true }
         endClearing(false)
         if let copyRules { webView.configuration.userContentController.add(copyRules.leaving) }
-        hasLoadedOnce = false
-        unloads += 1
         navigations = PageNavigations()
         beginOwnLoad()
-        clearing = webView.loadSimulatedRequest(URLRequest(url: page), responseHTML: "")
+        let navigation = Self.loadEmptyPage(at: page, in: webView)
+        clearing = navigation
+        Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.clearingWait)) != nil, let self, clearing === navigation else { return }
+            Self.log.notice("\(self.app.host, privacy: .public): its page didn't give way")
+            underWay.removeAll { $0 === navigation }
+            superseded.append(navigation)
+            givenUp = navigation
+            endClearing(false)
+        }
         return await withCheckedContinuation { cleared = $0 }
     }
 
-    /// The empty page loaded, with nothing else on its way, or it didn't (see `clearCopysPage`).
+    /// The empty page needs no network, and loads well within it.
+    static let clearingWait: Duration = .seconds(2)
+
+    /// Loads an empty page at `page` in place of the page there. It says no-store, as the
+    /// copy's pages do: WebKit would otherwise keep it in its back-forward cache, and Back to
+    /// it, once live, would bring back a blank page.
+    static func loadEmptyPage(at page: URL, in webView: WKWebView) -> WKNavigation {
+        let response = HTTPURLResponse(url: page, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "text/html", "Cache-Control": "no-store"])!
+        return webView.loadSimulatedRequest(URLRequest(url: page), response: response, responseData: Data())
+    }
+
+    /// The empty page loaded, with nothing else on its way, or it didn't (see `clearPage`).
     private func endClearing(_ loaded: Bool) {
         clearing = nil
         cleared?.resume(returning: loaded)
@@ -824,20 +934,31 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return true
     }
 
-    /// A copy on screen looks for its computer, unless the copy shows because the computer
-    /// answers but its pages don't load, where looking would only fail the same way.
+    /// A copy on screen looks for its computer. One that shows because the computer answers
+    /// but its pages don't load looks only for a while, as Try Again over it does, since
+    /// looking on would only fail the same way (see `pageAppeared`).
     private func watchForLive() {
-        guard copyMade != nil, copyLooksForLive, let node else { return }
+        guard copyMade != nil, let node else { return }
         gateTask?.cancel()
-        gateTask = Task { [weak self] in await self?.retryQuietly(through: node) }
+        let until = copyLooksForLive ? nil : Date.now.addingTimeInterval(KeepWarm.lookAgain)
+        gateTask = Task { [weak self] in await self?.retryQuietly(through: node, until: until) }
     }
 
-    /// The page came on screen, from the launcher or back from another app: one that shows
-    /// its copy looks for its computer, and a live one brings a new copy when it's due, and
-    /// checks that its computer is still there.
-    private func pageAppeared() {
+    /// Whether the person can see the page: in a window, with Ovenlight unlocked and in front
+    /// (see `OverlayPresenter.showsPages`).
+    private var isOnScreen: Bool { webView?.window != nil && OverlayPresenter.showsPages }
+
+    /// The page came on screen: reopened, unlocked, or with Ovenlight back in front
+    /// (`cameToFront`). One that shows its copy looks for its computer, and a live one brings
+    /// a new copy when it's due, and checks that its computer is still there. A copy that
+    /// doesn't look by itself looks on reopen and unlock, as the error screen it stands in
+    /// for tried again, and at Try Again. Its look can't tell a page that won't load from a
+    /// live app, and would hand over to it, so back in front it looks only to carry on a Try
+    /// Again the app switcher cut short, while Try Again still says it's looking.
+    func pageAppeared(cameToFront: Bool = false) {
+        guard isOnScreen else { return }
         if copyMade != nil {
-            watchForLive()
+            if copyLooksForLive || !cameToFront || lookingForLive { watchForLive() }
         } else if hasLoadedOnce {
             keepWarm?.refreshIfDue()
             checkStillLive()
@@ -849,16 +970,21 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// screen meanwhile, so this gives up more slowly than the load gate: the node gets 30
     /// seconds to connect, or the phone to come online, and the computer 10 seconds of
     /// probes, from a second in, as Ovenlight checks that the node outlived the time away
-    /// (see `NodeManager.didBecomeActive`). A page the person is typing in stays.
+    /// (see `NodeManager.didBecomeActive`). A page the person has touched since it came back,
+    /// or is typing in, stays: they're using it. The check ends as the page leaves the screen,
+    /// under the lock screen and the app switcher too, where its copy would replace a page the
+    /// person hasn't seen. The page's next return checks anew.
     private func checkStillLive() {
         guard let node, keepWarm != nil, gate == .ready, copyMade == nil else { return }
         liveCheck?.cancel()
+        let cameBack = Date.now
         liveCheck = Task { [weak self] in
             guard await self?.keepWarm?.hasCopy == true else { return }
             let start = ContinuousClock.now
             var probingSince: ContinuousClock.Instant?
             checking: while true {
-                guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped else { return }
+                guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped,
+                      isOnScreen else { return }
                 switch node.state {
                 case .needsLogin, .awaitingApproval:
                     // Sign-in and approval have their own screens.
@@ -874,7 +1000,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }
                 }
             }
-            guard let self, copyMade == nil, gate == .ready, !stopped, !Task.isCancelled, await !isTyping() else { return }
+            guard let self, copyMade == nil, gate == .ready, !stopped, lastTouch < cameBack, await !isTyping(), !Task.isCancelled,
+                  isOnScreen else { return }
             if await showCopy() { watchForLive() }
         }
     }
@@ -915,9 +1042,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard let node else { return }
         if case .failed = node.state { Task { await node.restart() } }
         lookingForLive = true
-        gateTask?.cancel()
-        let until = copyLooksForLive ? nil : Date.now.addingTimeInterval(KeepWarm.lookAgain)
-        gateTask = Task { [weak self] in await self?.retryQuietly(through: node, until: until) }
+        watchForLive()
         looking?.cancel()
         looking = Task { [weak self] in
             guard (try? await Task.sleep(for: .seconds(KeepWarm.lookAgain))) != nil else { return }
@@ -959,6 +1084,19 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.allow) }
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
+        if isMainFrame, action.navigationType == .backForward, !mayGo(to: url) {
+            Self.log.notice("\(self.app.host, privacy: .public): refused Back or Forward across its copy")
+            // The page stays, but WebKit stopped its loads before it asked, as Stop does: a
+            // request it had out fails, and a crossing's first page that hasn't loaded yet
+            // loads again (see `noteCrossing`). Once a crossing: a page that steps at every
+            // load would loop. When the step stops a clearing, leaving loads the copy's page
+            // again (see `leaveCopy`).
+            decisionHandler(.cancel)
+            guard !hasLoadedOnce, !reloadedAfterStep, clearing == nil else { return }
+            reloadedAfterStep = true
+            if copyMade != nil, let keepWarm { load(inCopy: [returnTo], from: keepWarm) } else { load() }
+            return
+        }
         let decision = NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action))
         // A notification's page, as its live load starts, counts as the person's own.
         let notified = isMainFrame && opening != nil && url == opening
@@ -1071,8 +1209,30 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // A load that replaced the entry at its own address is on this side now, and the
+        // crossing's first page, if one was on its way, has come (see `noteCrossing`).
+        beforeCrossing.removeAll { $0 === webView.backForwardList.currentItem }
+        webView.allowsBackForwardNavigationGestures = true
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if isClearing(navigation) { return endClearing(underWay.isEmpty) }
+        // A late empty page is one whose finish comes after the wait gave up: the page from
+        // before is gone, and no load of Ovenlight's own is on its way to replace the empty
+        // one. The page loads again: the copy's, or the gate's, which opens the copy or the
+        // live app. The empty page itself never counts as loaded.
+        if let navigation, navigation === givenUp, !stopped {
+            givenUp = nil
+            hasLoadedOnce = false
+            unloads += 1
+            Task { [weak self] in
+                // After the opening that gave up on it, if it hasn't finished (see `reload`).
+                _ = await self?.copyOpening?.value
+                guard let self, !stopped else { return }
+                if copyMade != nil { _ = await showCopy() } else { reload() }
+            }
+        }
         guard isCurrent(navigation) else { return }
         loadError = nil
         failedLoads = 0
@@ -1128,7 +1288,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// open starts over, unless a download is under way: it runs outside the page, and
     /// dropping the view would cancel it.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        endClearing(false)
+        // The page from before went with its process, all an entry's clearing waits for: the
+        // copy's page loads in a new one. Leaving shows the copy's page again, and the next
+        // look tries again.
+        endClearing(copyMade == nil)
         hasLoadedOnce = false
         unloads += 1
         guard gate == .ready || gate == .copy else { return }
@@ -1912,6 +2075,8 @@ enum DownloadPolicy {
     }
 }
 
+/// What WebKit would send past the node's proxy, blocked in every app view.
+///
 /// WebKit sends a load to the phone's loopback address or its own network address straight
 /// out, past the node's proxy, which would refuse it. These rules block every load to a
 /// loopback, private or link-local IP literal, in an app's frames and from its scripts alike,
@@ -1919,8 +2084,13 @@ enum DownloadPolicy {
 /// (100.64.0.0/10 and Tailscale's fd7a:115c:a1e0::/48) are left to the proxy, which allows
 /// only the node's peers, and names go through it as well. Release builds also block the name
 /// localhost, in case WebKit sends it out as it does the loopback literals.
+///
+/// On iOS 26, WebKit also looks up the name in each `<link rel=dns-prefetch>` with the
+/// phone's own DNS. It checks each hint, and each preconnect, against the rules as a ping, so a
+/// rule blocking pings drops them, with `<a ping>` reports. Preconnects went through the proxy
+/// anyway. Beacons aren't pings and still go.
 @MainActor
-enum LocalAddressRules {
+enum ContentRules {
     /// Hosts as WebKit writes them in a URL: IPv4 in dotted decimal, IPv6 bracketed in
     /// compressed hex, an IPv4-mapped address as `::ffff:7f00:1`. A url-filter has no
     /// alternation, so each range needs its own pattern.
@@ -1951,18 +2121,22 @@ enum LocalAddressRules {
 
     static func json(blockingLocalhost: Bool = blocksLocalhost) -> String {
         let blocked = blockedHosts + (blockingLocalhost ? localhostHosts : [])
-        let rules = blocked.map { ["trigger": ["url-filter": urlFilter(host: $0)], "action": ["type": "block"]] }
+        let rules: [[String: [String: Any]]] = blocked.map { ["trigger": ["url-filter": urlFilter(host: $0)], "action": ["type": "block"]] }
             + allowedHosts.map { ["trigger": ["url-filter": urlFilter(host: $0)], "action": ["type": "ignore-previous-rules"]] }
+            + [["trigger": ["url-filter": ".*", "resource-type": ["ping"]], "action": ["type": "block"]]]
         return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
     }
 
+    /// The list's name in WebKit's store (see `CopyContentRules.sweep`).
+    nonisolated static let identifier = "content-rules"
+
     private static let compiled = Task { () -> WKContentRuleList? in
         do {
-            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "local-addresses",
+            return try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier,
                                                                                      encodedContentRuleList: json())
         } catch {
             Logger(subsystem: "com.snowyghost.ovenlight", category: "node")
-                .error("local address rules didn't compile: \(String(describing: error), privacy: .public)")
+                .error("content rules didn't compile: \(String(describing: error), privacy: .public)")
             return nil
         }
     }

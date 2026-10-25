@@ -357,12 +357,18 @@ func (s *scene) addApp(slug string) *copyApp {
 	return a
 }
 
-// send is a request to the app's node from who.
+// send is a request to the app's node from who: to the app, as its page in a phone's web
+// view sends it, with Fetch Metadata, and to the connector's own paths as Ovenlight does,
+// without.
 func (s *scene) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
 	n := s.d.nodes[slug]
 	whoIsAs(n, who)
 	rec := httptest.NewRecorder()
-	n.ServeHTTP(rec, httptest.NewRequest(method, "https://"+slug+".tail1.ts.net"+path, strings.NewReader(body)))
+	req := httptest.NewRequest(method, "https://"+slug+".tail1.ts.net"+path, strings.NewReader(body))
+	if !strings.HasPrefix(path, "/__ovenlight/") {
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+	}
+	n.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -1309,7 +1315,7 @@ func TestMailboxScenarios(t *testing.T) {
 			if s.relay.object(sam.object) != nil {
 				t.Error("a claimed invite's starter stayed")
 			}
-			if rs := n.copies.Requests(starterMember(sam.invite.ID)); len(rs) != 0 {
+			if rs, _ := n.copies.Requests(starterMember(sam.invite.ID)); len(rs) != 0 {
 				t.Errorf("its pseudo-person's copy stayed: %+v", rs)
 			}
 
@@ -1351,6 +1357,7 @@ func TestMailboxScenarios(t *testing.T) {
 			whoIsAs(n, ownerID)
 			req := httptest.NewRequest("GET", "https://coach.tail1.ts.net/data.json", nil)
 			req.Header.Set("Accept", "*/*")
+			req.Header.Set("Sec-Fetch-Site", "same-origin")
 			n.ServeHTTP(httptest.NewRecorder(), req)
 			s.round(0)
 			s.write("coach")

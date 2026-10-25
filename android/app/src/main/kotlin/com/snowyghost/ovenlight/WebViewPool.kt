@@ -27,8 +27,8 @@ class WebViewPool(
     private val pages = mutableMapOf<UUID, AppPage>()
     private val recent = mutableListOf<UUID>()
 
-    /** Apps whose dropped page showed its copy, so the next one opens the copy at once. */
-    private val showedCopy = mutableSetOf<UUID>()
+    /** Apps whose dropped page showed its copy, with what the copy knew, so the next one opens it at once as it was. */
+    private val showedCopy = mutableMapOf<UUID, AppPage.ShownCopy>()
 
     /** Goes up when a page is replaced, so its app's screen fetches the new one. */
     val revision = MutableStateFlow(0)
@@ -59,12 +59,16 @@ class WebViewPool(
             // known, or another one), or its renderer went: the view starts over through the right node.
             if (Routing.mayLoad(page.node, nodes.node(app)) && !page.rendererGone) {
                 touch(app.id)
+                // Its name now, after a rename while it lived.
+                page.app = app
                 return page
             }
             discard(app.id)
+            // One whose renderer went hands on its copy, as replace does.
+            page.copyWhenGone?.let { showedCopy[app.id] = it }
         }
         touch(app.id)
-        val page = AppPage(app, nodes.node(app), this, nodes, scope, context, opensCopy = showedCopy.remove(app.id))
+        val page = AppPage(app, nodes.node(app), this, nodes, scope, context, copyBefore = showedCopy.remove(app.id))
         pages[app.id] = page
         page.start()
         trim(keeping = maxLive)
@@ -73,7 +77,7 @@ class WebViewPool(
 
     /** Ovenlight came back to the front: the page on screen looks for its computer, or checks it's still there. */
     fun cameToFront() {
-        onScreen?.let { pages[it]?.appeared() }
+        onScreen?.let { pages[it]?.appeared(cameToFront = true) }
     }
 
     /** Whether the app has a live page; tests ask. */
@@ -90,8 +94,14 @@ class WebViewPool(
         set(value) {
             if (field == value) return
             field = value
-            // Leaving also ends every download: none runs on while the person is elsewhere.
-            if (value) pages.values.forEach { it.downloads.cancel() }
+            // Leaving also ends every download, and every check that a page's computer is still
+            // there: none runs on while the person is elsewhere.
+            if (value) {
+                pages.values.forEach {
+                    it.downloads.cancel()
+                    it.endLiveCheck()
+                }
+            }
             val view = pages.values.firstOrNull()?.view ?: return
             if (value) view.pauseTimers() else view.resumeTimers()
         }
@@ -120,12 +130,12 @@ class WebViewPool(
 
     /**
      * Drops a page whose route is stale, or whose renderer went, unless the pool already replaced
-     * it. One that [showedCopy] has a replacement that opens the copy at once.
+     * it. One that [showedCopy] has a replacement that opens that copy at once, as it was.
      */
-    fun replace(page: AppPage, showedCopy: Boolean = false) {
+    fun replace(page: AppPage, showedCopy: AppPage.ShownCopy? = null) {
         if (pages[page.app.id] !== page) return
         discard(page.app.id)
-        if (showedCopy) this.showedCopy += page.app.id
+        if (showedCopy != null) this.showedCopy[page.app.id] = showedCopy
         revision.value += 1
     }
 

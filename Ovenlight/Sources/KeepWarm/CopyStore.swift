@@ -76,6 +76,9 @@ struct CopyStore: Sendable {
     /// What `warm` and `readStamp` read, by store, and what commits and removals since have
     /// said: all `stamp` reads.
     private let stamps = OSAllocatedUnfairLock<[UUID: Known]>(initialState: [:])
+    /// How many fetches may be writing to each store (see `fetching`), where nothing goes
+    /// for its age meanwhile (see `expire`).
+    private let fetches = OSAllocatedUnfairLock<[UUID: Int]>(initialState: [:])
 
     static let shared = CopyStore(root: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Ovenlight/copies", isDirectory: true))
@@ -124,7 +127,7 @@ struct CopyStore: Sendable {
               let raw = file["manifest"], let manifestData = try? JSONSerialization.data(withJSONObject: raw),
               let manifest = CopyManifest.decode(manifestData) else { return nil }
         guard now.timeIntervalSince(fetched) < Self.maxAge else {
-            remove(storeID)
+            expire(storeID, now: now)
             return nil
         }
         let whoami = (raw as? [String: Any])?["whoami"] as? [String: Any] ?? [:]
@@ -168,16 +171,45 @@ struct CopyStore: Sendable {
 
     /// Reads the stamp of each store not known yet from disk, off the main thread: at launch,
     /// and each time Ovenlight comes to the front, for a copy that couldn't be read before
-    /// (its files open only while the iPhone is unlocked). One too old is deleted. Says
-    /// whether it found a copy, for tiles drawn before to draw again.
+    /// (its files open only while the iPhone is unlocked). A copy too old goes, read now or
+    /// before, and so do the bodies of a fetch that never made a copy, once all of them
+    /// are. Says whether it found a copy, for tiles drawn before to draw again.
     @discardableResult
     func warm(now: Date = .now) -> Bool {
         var found = false
         for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
-            guard let id = UUID(uuidString: name), stamps.withLock({ $0[id] }) == nil else { continue }
-            if readStamp(for: id, now: now) != nil { found = true }
+            guard let id = UUID(uuidString: name) else { continue }
+            if stamps.withLock({ $0[id] }) == nil, readStamp(for: id, now: now) != nil { found = true }
+            switch stamps.withLock({ $0[id] }) {
+            case .copy(let stamp)?:
+                if now.timeIntervalSince(stamp.fetched) >= Self.maxAge { expire(id, now: now) }
+            case Known.none?:
+                if hasAged(directory(for: id), now: now) { expire(id, now: now) }
+            case nil:
+                break
+            }
         }
         return found
+    }
+
+    /// Whether a folder is there whose files were all written `maxAge` ago or more.
+    private func hasAged(_ folder: URL, now: Date) -> Bool {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return false }
+        return names.allSatisfy { name in
+            let written = try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.modificationDate] as? Date
+            return written.map { now.timeIntervalSince($0) >= Self.maxAge } ?? false
+        }
+    }
+
+    /// Deletes a store's copy or files that have aged, unless a fetch may be writing to it, or
+    /// has made a new copy since they were found.
+    private func expire(_ storeID: UUID, now: Date) {
+        fetches.withLock { if $0[storeID] == nil, stamp(for: storeID, now: now) == nil { remove(storeID) } }
+    }
+
+    /// Marks a fetch that may write to the store as under way, or as over.
+    func fetching(_ storeID: UUID, _ underWay: Bool) {
+        fetches.withLock { $0[storeID] = underWay ? ($0[storeID] ?? 0) + 1 : $0[storeID].flatMap { $0 > 1 ? $0 - 1 : nil } }
     }
 
     /// The store's stamp as its copy file says, or nil while the file can't be read yet.
@@ -188,7 +220,7 @@ struct CopyStore: Sendable {
             return Known.none
         }
         guard now.timeIntervalSince(file.fetched) < Self.maxAge else {
-            remove(storeID)
+            expire(storeID, now: now)
             return Known.none
         }
         return .copy(Stamp(made: file.manifest.made, fetched: file.fetched))

@@ -39,7 +39,7 @@ const Fresh = time.Minute
 const (
 	maxRequests  = 256                 // paths kept per member besides the start page, the least recently seen dropped first
 	maxVariants  = 8                   // queries kept per path, so a poll with a changing query can't push the rest out
-	requestTTL   = 30 * 24 * time.Hour // a path the member hasn't used, or a copy made, this long ago is dropped (see build and Keep)
+	requestTTL   = 30 * 24 * time.Hour // a member who hasn't opened the app, a path they haven't used, or a copy made, this long ago is dropped (see Keep)
 	seenEvery    = time.Hour           // a path seen again moves up at most this often
 	maxBody      = 8 << 20
 	maxCopy      = 32 << 20
@@ -60,12 +60,12 @@ var ErrUnavailable = errors.New("the app isn't answering")
 // error: the app is down or hung for everyone, not failing one member.
 var ErrNoAnswer = fmt.Errorf("%w: no request got an answer", ErrUnavailable)
 
-// ErrNoCopy is a build whose start page the app refused, or answered with something a
-// copy can't keep: the member has no copy, and their last one goes.
-var ErrNoCopy = errors.New("the app's start page can't be kept for this person")
+// ErrNoCopy is a build for a member who hasn't opened the app for requestTTL, whose start
+// page the app refused or answered with something a copy can't keep, or who was deleted,
+// even while it waited: the member has no copy, and their last one goes.
+var ErrNoCopy = errors.New("no copy of the app is kept for this person")
 
-// errDeleted is a build, or a write for one, after its member or the whole store was
-// deleted.
+// errDeleted is a build's write after its member or the whole store was deleted.
 var errDeleted = errors.New("the copies were deleted")
 
 // Request is one recorded GET.
@@ -101,6 +101,7 @@ type Fetch func(ctx context.Context, path, accept string) (*http.Response, error
 type member struct {
 	UserID       string    `json:"userId"`
 	Requests     []Request `json:"requests"`
+	LastOpened   time.Time `json:"lastOpened,omitzero"` // when the member last asked the app for something themselves (see Opened)
 	Manifest     *Manifest `json:"manifest,omitempty"`
 	RefusedSince time.Time `json:"refusedSince,omitzero"` // since the app first refused the start page, of late
 
@@ -150,27 +151,19 @@ func Open(dir string) *Store {
 	return s
 }
 
+// newStore's clock is the wall clock alone: Go compares two times that carry a monotonic
+// reading by that reading, which stops while macOS or Linux sleeps, so a laptop's 30 days
+// would otherwise be 30 days awake.
 func newStore(dir string) *Store {
-	return &Store{dir: dir, Now: time.Now, members: map[string]*member{}}
+	return &Store{dir: dir, Now: func() time.Time { return time.Now().Round(0) }, members: map[string]*member{}}
 }
 
-// Worth reports whether a GET the connector passed to the app belongs in the member's
-// copy: one the app answered in full (any 2xx but a partial one, or a redirect), or
-// confirmed with a 304, which the member's cache then holds. Not a stream or an upgrade,
-// not one the app marked no-store, not one too long to keep, and not one whose query may
-// carry a secret, since the paths are kept on disk to replay.
-func Worth(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
-	return !NoStore(resp) && keepable(method, u, req, status, resp)
-}
-
-// LeftOut reports whether a GET would belong in the member's copy but for the no-store
-// the app marked it with.
-func LeftOut(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
-	return NoStore(resp) && keepable(method, u, req, status, resp)
-}
-
-// keepable is Worth, no-store aside.
-func keepable(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
+// Keepable reports whether a GET the connector passed to the app belongs in the member's
+// copy, no-store aside (see NoStore): one the app answered in full (any 2xx but a partial
+// one, or a redirect), or confirmed with a 304, which the member's cache then holds. Not a
+// stream or an upgrade, not one too long to keep, and not one whose query may carry a
+// secret, since the paths are kept on disk to replay.
+func Keepable(method string, u *url.URL, req http.Header, status int, resp http.Header) bool {
 	switch {
 	case method != http.MethodGet, req.Get("Range") != "", req.Get("Upgrade") != "":
 		return false
@@ -241,6 +234,25 @@ func secretQuery(raw string) bool {
 	return false
 }
 
+// Opened notes that the member asked the app for something themselves, whether their
+// copy keeps it or not, unless their request has ended meanwhile (see Build). The time
+// moves at most once per seenEvery.
+func (s *Store) Opened(ctx context.Context, userID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
+	m := s.memberLocked(userID)
+	if m == nil {
+		return
+	}
+	if now := s.Now(); now.Sub(m.LastOpened) >= seenEvery {
+		m.LastOpened = now
+		s.changedLocked(m)
+	}
+}
+
 // Record notes that the member got path (its query included) with the Accept they sent,
 // unless their request has ended meanwhile (see Build).
 func (s *Store) Record(ctx context.Context, userID, path, accept string) {
@@ -269,39 +281,63 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 	s.changedLocked(m)
 }
 
-// Requests is the paths the member used, most recently seen first.
-func (s *Store) Requests(userID string) []Request {
+// Requests is the paths the member used, most recently seen first, and when they last
+// opened the app (see Opened).
+func (s *Store) Requests(userID string) ([]Request, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.memberLocked(userID)
 	if m == nil {
-		return nil
+		return nil, time.Time{}
 	}
-	return trim(slices.Clone(m.Requests), s.Now())
+	return trim(slices.Clone(m.Requests), s.Now()), m.LastOpened
 }
 
-// SetRequests replaces the paths a member's builds ask for: a member who never visits,
-// such as someone invited, whose copy is built from another member's paths.
-func (s *Store) SetRequests(userID string, rs []Request) {
+// SetRequests replaces the paths a member's builds ask for, and when they count as having
+// opened the app: a member who never visits, such as someone invited, whose copy is built
+// from another member's paths.
+func (s *Store) SetRequests(userID string, rs []Request, opened time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.memberLocked(userID)
-	if m == nil || slices.Equal(m.Requests, rs) {
+	if m == nil || slices.Equal(m.Requests, rs) && m.LastOpened.Equal(opened) {
 		return
 	}
-	m.Requests = trim(slices.Clone(rs), s.Now())
+	m.Requests, m.LastOpened = trim(slices.Clone(rs), s.Now()), opened
 	s.changedLocked(m)
 }
 
-// lastOpened is when the member last asked for a page of the app themselves.
-func lastOpened(rs []Request) time.Time {
-	var last time.Time
-	for _, r := range rs {
-		if r.Opened {
-			last = later(last, r.Seen)
+// openedLately reports whether the member opened the app within requestTTL. One who
+// hasn't has no copy, and Keep deletes what they had: the paths the app answers count as
+// seen (see build), so the copies their phone keeps asking for would otherwise keep their
+// paths, and the start page every build asks for, going.
+func (m *member) openedLately(now time.Time) bool {
+	return now.Sub(m.LastOpened) <= requestTTL
+}
+
+// settle moves the times noted while the clock ran ahead back to now, so they age from
+// when it was set right. A copy made ahead becomes one made Fresh ago, so it isn't handed
+// out as new, in a new manifest since a handler may still be writing the old one. A failed
+// build's time stays, since fresh reads a time ahead as stale.
+func (m *member) settle(now time.Time) bool {
+	moved := false
+	back := func(t *time.Time) {
+		if t.After(now) {
+			*t, moved = now, true
 		}
 	}
-	return last
+	back(&m.LastOpened)
+	back(&m.RefusedSince)
+	for i := range m.Requests {
+		back(&m.Requests[i].Seen)
+		back(&m.Requests[i].Answered)
+	}
+	if m.Manifest != nil && m.Manifest.Made.After(now) {
+		stale := *m.Manifest
+		stale.Made, moved = now.Add(-Fresh).UTC().Truncate(time.Second), true
+		m.Manifest = &stale
+	}
+	return moved
 }
 
 func later(a, b time.Time) time.Time {
@@ -360,12 +396,15 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case m == nil || s.members[userID] != m:
 			// Deleted, maybe while this waited: never made again from here.
 			s.mu.Unlock()
-			return nil, errDeleted
-		case m.Manifest != nil && !m.stale && now.Sub(m.Manifest.Made) < Fresh:
+			return nil, ErrNoCopy
+		case !m.openedLately(now):
+			s.mu.Unlock()
+			return nil, ErrNoCopy
+		case m.Manifest != nil && !m.stale && fresh(m.Manifest.Made, now):
 			man := m.Manifest
 			s.mu.Unlock()
 			return man, nil
-		case m.building == nil && m.failed != nil && !m.stale && now.Sub(m.failedAt) < Fresh:
+		case m.building == nil && m.failed != nil && !m.stale && fresh(m.failedAt, now):
 			err := m.failed
 			s.mu.Unlock()
 			return nil, err
@@ -403,6 +442,13 @@ func (s *Store) Wrote() {
 	for _, m := range s.members {
 		m.stale = true
 	}
+}
+
+// fresh reports whether t was less than Fresh ago. A time ahead of now, from a clock set
+// back since, wasn't: the next copy would wait for the clock to catch up.
+func fresh(t, now time.Time) bool {
+	age := now.Sub(t)
+	return age >= 0 && age < Fresh
 }
 
 // build makes the member's copy and keeps it, unless the member was deleted meanwhile.
@@ -445,7 +491,7 @@ func (s *Store) build(ctx context.Context, m *member, prev *Manifest, refusedSin
 	// A browser takes cached answers without asking, so a path the app answers counts as
 	// used when the member last opened the app, not when the copy was made: every path
 	// drops out once the member stops opening the app, however often copies are made.
-	visited := lastOpened(m.Requests)
+	visited := m.LastOpened
 	for i, r := range m.Requests {
 		if slices.Contains(answered, r.Path) {
 			m.Requests[i].Seen, m.Requests[i].Answered = later(r.Seen, visited), now
@@ -734,8 +780,9 @@ func isHash(s string) bool {
 
 // Keep deletes the copies of every member keep doesn't name. A build under way for one
 // stops, and keeps nothing. It also ages the others, whose devices may never ask again:
-// their paths not seen for requestTTL go, and a copy made longer ago, and then a member
-// left with neither. A member whose build is under way is in use, and left as it is.
+// a member who hasn't opened the app for requestTTL goes, and of the rest, the paths not
+// seen for requestTTL and a copy made longer ago. A member whose build is under way is in
+// use, and left as it is.
 func (s *Store) Keep(keep func(userID string) bool) {
 	s.files.Lock()
 	s.mu.Lock()
@@ -745,6 +792,9 @@ func (s *Store) Keep(keep func(userID string) bool) {
 	aged := false
 	for id, m := range s.members {
 		if m.building == nil {
+			if m.settle(now) {
+				s.changedLocked(m)
+			}
 			n := len(m.Requests)
 			if m.Requests = trim(m.Requests, now); len(m.Requests) < n {
 				s.changedLocked(m)
@@ -754,7 +804,7 @@ func (s *Store) Keep(keep func(userID string) bool) {
 				s.changedLocked(m)
 			}
 		}
-		if keep(id) && (m.building != nil || len(m.Requests) > 0 || m.Manifest != nil) {
+		if keep(id) && (m.building != nil || m.openedLately(now)) {
 			continue
 		}
 		gone = append(gone, id)
@@ -844,7 +894,8 @@ func (s *Store) memberPath(userID string) string {
 	return filepath.Join(s.dir, "members", hex.EncodeToString(sum[:])+".json")
 }
 
-// memberLocked is the member's record, made if new, or nil once the store is deleted.
+// memberLocked is the member's record, made if new and settled (see settle), or nil once
+// the store is deleted.
 func (s *Store) memberLocked(userID string) *member {
 	if s.deleted {
 		return nil
@@ -854,6 +905,9 @@ func (s *Store) memberLocked(userID string) *member {
 	if m == nil {
 		m = &member{UserID: userID}
 		s.members[userID] = m
+	}
+	if m.settle(s.Now()) {
+		s.changedLocked(m)
 	}
 	return m
 }

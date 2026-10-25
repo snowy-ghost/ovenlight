@@ -67,8 +67,8 @@ jobs:
   # The install scripts, as a user runs them: install, a crash and restart, reinstall,
   # uninstall, uninstall --purge. On Windows the script builds from source. A reinstall
   # drops an update's trial and the binary it would roll back to, and an uninstall the
-  # updater's binaries, and both keep the updater's state. Then the updater end to end,
-  # on macOS too, which also dry-runs the release scripts.
+  # updater's binaries and the Keep Warm copies, and both keep the updater's state. Then
+  # the updater end to end, on macOS too, which also dry-runs the release scripts.
   install:
     strategy:
       fail-fast: false
@@ -108,8 +108,9 @@ jobs:
           sleep 3 && running
           for f in "$s/update-trial.json" "$s/bin/ovenlight.prev"; do test ! -e "$f"; done
           touch "$s/updates-off" "$s/update-trial.json" "$s/bin/ovenlight.prev" "$s/bin/ovenlight.next" "$s/bin/ovenlight.download"
+          mkdir -p "$s/copies/coach"
           connector/uninstall.sh
-          for f in update-trial.json bin/ovenlight bin/ovenlight.prev bin/ovenlight.next bin/ovenlight.download; do test ! -e "$s/$f"; done
+          for f in update-trial.json bin/ovenlight bin/ovenlight.prev bin/ovenlight.next bin/ovenlight.download copies; do test ! -e "$s/$f"; done
           for f in update.json updates-off; do test -e "$s/$f"; done
           connector/uninstall.sh --purge
           test ! -e ~/.local/state/ovenlight
@@ -148,9 +149,10 @@ jobs:
           $p.WaitForExit()
           Set-Content "$s\updates-off" ''
           foreach ($f in 'update-trial.json', 'bin\ovenlight.prev.exe', 'bin\ovenlight.next.exe', 'bin\ovenlight.download') { Set-Content "$s\$f" '' }
+          New-Item -ItemType Directory -Force "$s\copies\coach" | Out-Null
           powershell -ExecutionPolicy Bypass -File connector\uninstall.ps1
           Check ($LASTEXITCODE -eq 0) 'uninstall failed'
-          foreach ($f in 'update-trial.json', 'bin\ovenlight.exe', 'bin\ovenlight.prev.exe', 'bin\ovenlight.next.exe', 'bin\ovenlight.download') { Check (-not (Test-Path "$s\$f")) "$f left behind" }
+          foreach ($f in 'update-trial.json', 'bin\ovenlight.exe', 'bin\ovenlight.prev.exe', 'bin\ovenlight.next.exe', 'bin\ovenlight.download', 'copies') { Check (-not (Test-Path "$s\$f")) "$f left behind" }
           Check (-not (Get-ChildItem "$s\bin" -Filter 'ovenlight.old*.exe')) 'old binaries left behind'
           foreach ($f in 'update.json', 'updates-off') { Check (Test-Path "$s\$f") "$f removed" }
           powershell -ExecutionPolicy Bypass -File connector\uninstall.ps1 --purge

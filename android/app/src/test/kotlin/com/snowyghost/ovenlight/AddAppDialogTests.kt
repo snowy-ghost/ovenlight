@@ -97,7 +97,7 @@ class AddAppDialogTests {
         field.performTextReplacement("coach.tailabc123.ts.net")
         composeRule.onNodeWithText(AppAddress.notYourComputer).assertDoesNotExist()
         composeRule.onNodeWithText("Add").performClick()
-        assertEquals(listOf(URI("https://coach.tailabc123.ts.net")), added)
+        assertEquals(listOf(URI("https://coach.tailabc123.ts.net/")), added)
         assertEquals(1, closed)
     }
 }

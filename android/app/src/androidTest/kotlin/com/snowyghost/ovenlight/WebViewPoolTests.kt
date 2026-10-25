@@ -1,13 +1,35 @@
 package com.snowyghost.ovenlight
 
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.webkit.HttpAuthHandler
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.net.URI
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -16,7 +38,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -39,6 +63,7 @@ class WebViewPoolTests {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val scope = MainScope()
+    private val clients = FakeClients()
     private lateinit var nodes: NodeManager
     private lateinit var pool: WebViewPool
 
@@ -47,16 +72,25 @@ class WebViewPoolTests {
         runBlocking { withTimeout(30_000) { WebViewSetup.state.first { it == WebViewSetup.State.Ready } } }
         onMain {
             nodes = NodeManager(
-                FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+                clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
                 scope, Dispatchers.IO, System::currentTimeMillis, {},
             )
             pool = WebViewPool(context, nodes, scope, isLocked = MutableStateFlow(false))
         }
     }
 
+    /** Apps with a copy (see [recipes]). */
+    private val apps = mutableListOf<WebApp>()
+
     @After
     fun tearDown() {
-        onMain { scope.cancel() }
+        onMain {
+            pool.onScreen = null
+            apps.forEach { pool.discard(it.id) }
+            scope.cancel()
+        }
+        // Their stores and copies go with them, on the main thread, where WebView answers, while this thread waits.
+        apps.forEach { app -> runBlocking(Dispatchers.Main) { OvenlightApp.model.registry.remove(app.id) } }
     }
 
     private val funnel = WebApp(name = "Funnel", startURL = URI("https://funnel.tail0000.ts.net/"))
@@ -110,6 +144,586 @@ class WebViewPoolTests {
         assertNotSame(page, fresh)
         assertNull("another tailnet's name is refused", fresh.node)
         pool.discard(own.id)
+    }
+
+    /**
+     * Recipe Box, on the owner's laptop, with a copy on the phone. Its store is listed, as the
+     * launch's sweep of stores no app uses would take the copy, and the test's end removes it.
+     */
+    private fun recipes(): WebApp {
+        val listed = onMain { OvenlightApp.model.registry.add(URI("https://laptop.tailabc123.ts.net/")) }
+        return WebApp(name = "Recipe Box", startURL = listed.startURL, discovered = true, id = listed.id, dataStoreID = listed.dataStoreID).also {
+            saveCopy(recipeBox, CopyStore.shared, it.dataStoreID)
+            apps += it
+        }
+    }
+
+    /**
+     * [app]'s page through the owner's node, connected, with the laptop listed [online] and
+     * answering while [reachable] says so, and the app on it while [appIsUp] does. [answers]
+     * answers the page's requests ahead of its copy, as the live app does.
+     */
+    private fun open(
+        app: WebApp, online: Boolean = true, reachable: () -> Boolean = { true }, appIsUp: () -> Boolean = { true },
+        answers: AppPage.(WebResourceRequest) -> WebResourceResponse?,
+    ): AppPage = onMain {
+        clients.status[Membership.ownerID] = status(
+            "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+            peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":$online,"UserID":1}""",
+        )
+        clients.respond = { request ->
+            when {
+                !reachable() -> null
+                request.url.toString() == "${app.startURL}.well-known/ovenlight.json" -> FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+                // A probe of the app itself, which the connector passes on to it.
+                request.method == "HEAD" && request.url.toString() == app.startURL.toString() ->
+                    if (appIsUp()) FetchResponse(200) else FetchResponse(502, headers = mapOf(ConnectorError.header to "unavailable"))
+                else -> null
+            }
+        }
+        nodes.rememberOwnerSuffix("tailabc123.ts.net")
+        nodes.enableOwner()
+        pool.page(app).apply { testAnswers = { answers(this, it) } }
+    }
+
+    private fun live() = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<h1>Live</h1>".byteInputStream())
+
+    /** The connector's answer for an app that isn't running. */
+    private fun appDown() = WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", mapOf(ConnectorError.header to "unavailable", "Cache-Control" to "no-store"), "unavailable".byteInputStream())
+
+    /**
+     * A live page back on screen checks that its computer is still there, and Ovenlight leaving
+     * ends the check, which would count the time away: the return starts a new one.
+     */
+    @Test
+    fun testALiveCheckEndsWhenOvenlightLeaves() {
+        val page = open(recipes()) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        try {
+            val (onScreen, away) = onMain {
+                page.appeared()
+                val onScreen = page.checksStillLive
+                pool.timersPaused = true
+                onScreen to page.checksStillLive
+            }
+            assertTrue("checks once on screen", onScreen)
+            assertFalse("and stops once Ovenlight leaves", away)
+        } finally {
+            onMain { pool.timersPaused = false }
+        }
+    }
+
+    /**
+     * Closed to the launcher, with Ovenlight still in front, a live page's check ends: off screen
+     * it would swap the pooled page for its copy. Opening the app again starts a new one.
+     */
+    @Test
+    fun testALiveCheckEndsOffScreen() {
+        val app = recipes()
+        val page = open(app) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        val checks = onMain {
+            pool.onScreen = app.id
+            val opened = page.checksStillLive
+            pool.onScreen = null
+            val closed = page.checksStillLive
+            pool.onScreen = app.id
+            listOf(opened, closed, page.checksStillLive)
+        }
+        assertEquals("checks while open, not once closed, and again once reopened", listOf(true, false, true), checks)
+    }
+
+    /**
+     * A copy shown because the app on its computer is down doesn't look for the computer by
+     * itself, but it looks once each time it comes back on screen, as reopening the error screen
+     * tried again, and goes live once the app is back.
+     */
+    @Test
+    fun testACopyOfADownAppLooksAgainWhenReopened() {
+        val app = recipes()
+        val appIsUp = AtomicBoolean(false)
+        val page = open(app, appIsUp = appIsUp::get) {
+            when {
+                copyMade.value != null -> null
+                appIsUp.get() -> live()
+                else -> appDown()
+            }
+        }
+        waitFor("the copy, after the app-down tries", 30_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertFalse(onMain { page.copyLooksForLive })
+        appIsUp.set(true)
+        onMain { pool.onScreen = app.id }
+        waitFor("the live app") { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * A copy shown because the app on its computer is down stays while the app is still down:
+     * its look asks the app, not only the connector, which answers for it. Back from another
+     * app it doesn't look, as the app's error screen didn't. Reopened, it goes live once the
+     * app answers.
+     */
+    @Test
+    fun testADownAppsCopyStaysWhileItsAppIsDown() {
+        val app = recipes()
+        val appIsUp = AtomicBoolean(false)
+        val liveLoads = AtomicInteger(0)
+        val page = open(app, appIsUp = appIsUp::get) { request ->
+            when {
+                copyMade.value != null -> null
+                appIsUp.get() -> live().also { if (request.isForMainFrame) liveLoads.incrementAndGet() }
+                else -> appDown()
+            }
+        }
+        waitFor("the copy, after the app-down tries", 30_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        appIsUp.set(true)
+        onMain { page.appeared(cameToFront = true) }
+        Thread.sleep(2_000)
+        assertEquals("looked back from another app", 0, liveLoads.get())
+        appIsUp.set(false)
+        onMain { pool.onScreen = app.id }
+        // The first probe at once, and the next.
+        Thread.sleep(4_000)
+        assertTrue("the copy left for an app still down", onMain { page.copyMade.value != null && page.hasLoadedOnce.value })
+        appIsUp.set(true)
+        waitFor("the live app, as the same look finds it") { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        assertEquals(1, liveLoads.get())
+    }
+
+    /**
+     * Android only: Try Again over a down app's copy looks on while Ovenlight is away, since
+     * the app's screen stays on screen behind Recents or another app, and the app answering
+     * meanwhile takes the copy live by the time Ovenlight is back. The iPhone looks again as it
+     * comes back.
+     */
+    @Test
+    fun testATryAgainLooksOnWhileOvenlightIsAway() {
+        val app = recipes()
+        val appIsUp = AtomicBoolean(false)
+        val page = open(app, appIsUp = appIsUp::get) {
+            when {
+                copyMade.value != null -> null
+                appIsUp.get() -> live()
+                else -> appDown()
+            }
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy, after the app-down tries", 30_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        // As AppLifecycle leaves and comes back.
+        fun away(away: Boolean) {
+            nodes.pollingPaused = away
+            pool.timersPaused = away
+            KeepWarmSession.setAway(away)
+        }
+        try {
+            onMain {
+                page.reload()
+                away(true)
+            }
+            // Past the look's first probe.
+            Thread.sleep(2_000)
+            appIsUp.set(true)
+            Thread.sleep(4_000)
+            onMain {
+                away(false)
+                pool.cameToFront()
+            }
+            waitFor("the live app") { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        } finally {
+            onMain { away(false) }
+        }
+    }
+
+    /**
+     * Android only: a copy whose renderer goes comes back in the page that replaces its own as
+     * it was, on screen or off, and after a download that was under way. One shown because the
+     * app is down still doesn't look by itself, but looks as it comes on screen, and the live app
+     * picks up on the page the copy replaced. The iPhone keeps the same page when its content
+     * process ends.
+     */
+    @Test
+    fun testACopyWhoseRendererGoesComesBackAsItWas() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val appIsUp = AtomicBoolean(true)
+        val downLoads = AtomicInteger(0)
+        val answers: AppPage.(WebResourceRequest) -> WebResourceResponse? = { request ->
+            when {
+                copyMade.value != null -> null
+                appIsUp.get() -> live()
+                else -> appDown().also { if (request.isForMainFrame) downLoads.incrementAndGet() }
+            }
+        }
+        val first = open(app, reachable = reachable::get, appIsUp = appIsUp::get, answers = answers)
+        onMain { pool.onScreen = app.id }
+        waitFor("the live page") { onMain { first.hasLoadedOnce.value } }
+        val soup = "${app.startURL}soup"
+        onMain { first.view.loadUrl(soup) }
+        waitFor("the live soup page") { onMain { first.view.url == soup && first.hasLoadedOnce.value } }
+        // The computer goes, then answers with its app down: the copy that shows then doesn't look by itself.
+        reachable.set(false)
+        onMain { first.reload() }
+        waitFor("the copy", 20_000) { onMain { first.copyMade.value != null && first.hasLoadedOnce.value } }
+        appIsUp.set(false)
+        reachable.set(true)
+        waitFor("the down app's copy", 30_000) { onMain { first.copyMade.value != null && !first.copyLooksForLive && first.hasLoadedOnce.value } }
+        val tries = downLoads.get()
+        onMain { assertTrue(first.view.webViewRenderProcess!!.terminate()) }
+        waitFor("the page dropped") { onMain { !pool.hasPage(app.id) } }
+        // As the app's screen takes the replacement.
+        val second = onMain {
+            pool.onScreen = null
+            pool.page(app).apply { testAnswers = { answers(this, it) } }.also { pool.onScreen = app.id }
+        }
+        waitFor("the copy again", 30_000) { onMain { second.copyMade.value != null && second.hasLoadedOnce.value } }
+        // Past a probe, and the next.
+        Thread.sleep(4_000)
+        assertTrue("the copy left for an app still down", onMain { second.copyMade.value != null && !second.copyLooksForLive })
+        assertEquals("tried the down app again", tries, downLoads.get())
+        // Closed to the launcher with a download from the copy under way, it loses its renderer
+        // too, and the app comes back meanwhile. Opened again, the next page looks.
+        onMain {
+            pool.onScreen = null
+            second.isDownloading = true
+            assertTrue(second.view.webViewRenderProcess!!.terminate())
+        }
+        waitFor("the renderer gone") { onMain { second.rendererGone } }
+        appIsUp.set(true)
+        val third = onMain { pool.page(app).apply { testAnswers = { answers(this, it) } }.also { pool.onScreen = app.id } }
+        waitFor("the live app") { onMain { third.copyMade.value == null && third.hasLoadedOnce.value } }
+        assertEquals("where the copy took over", soup, onMain { third.view.url })
+    }
+
+    /**
+     * A copy's page that moved to a blob: document it made gives way as any copy page does,
+     * under an empty page the copy answers: the first look that finds the computer goes live,
+     * and nothing the document sends reaches the computer once the address is back.
+     */
+    @Test
+    fun testABlobPageGoesBeforeItsAddress() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val reached = Collections.synchronizedList(mutableListOf<String>())
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = reachable::get) { request ->
+            when {
+                copyMade.value != null -> null
+                // The live page takes a moment, which the document would have to send in.
+                request.isForMainFrame && request.method == "GET" -> live().also { Thread.sleep(1_000) }
+                else -> live().also { reached += "${request.method} ${request.url}" }
+            }
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val document = "<h1>Report</h1><script>setInterval(() => fetch(location.origin + '/api/recipes', { method: 'POST', body: '{}' }).catch(() => {}), 50)</script>"
+        onMain { page.view.evaluateJavascript("location.href = URL.createObjectURL(new Blob([${JSONObject.quote(document)}], { type: 'text/html' }))", null) }
+        waitFor("the blob document") { onMain { page.view.url }?.startsWith("blob:") == true }
+        Thread.sleep(500)
+        reachable.set(true)
+        // Try again, so the look starts now.
+        onMain { page.reload() }
+        waitFor("the live app at the first look", 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        Thread.sleep(1_000)
+        assertEquals("reached the computer", emptyList<String>(), reached.toList())
+    }
+
+    /**
+     * A live page that moved to a blob: document it made goes live at its start page after its
+     * copy. WebView revoked the blob as the copy replaced it, so the blob would never load again.
+     */
+    @Test
+    fun testALivePagesOwnBlobGoesLiveAtItsStartPage() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.view.evaluateJavascript("location.href = URL.createObjectURL(new Blob(['<h1>Report</h1>'], { type: 'text/html' }))", null) }
+        waitFor("the blob document") { onMain { page.view.url }?.startsWith("blob:") == true }
+        reachable.set(false)
+        onMain { page.reload() }
+        waitFor("the copy", 20_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        reachable.set(true)
+        onMain { page.reload() }
+        waitFor("the live app") { onMain { page.copyMade.value == null && (page.hasLoadedOnce.value || page.loadError.value != null) } }
+        assertNull(onMain { page.loadError.value })
+        assertEquals(app.startURL.toString(), onMain { page.view.url })
+    }
+
+    /**
+     * A live page whose computer goes gives way to its copy as it comes back on screen, unless
+     * the person has touched it since: it stays live, and the next return checks again.
+     */
+    @Test
+    fun testATouchedPageStaysLiveWhenItsComputerGoes() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        onMain {
+            page.appeared()
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
+                page.view.dispatchTouchEvent(touch)
+                touch.recycle()
+            }
+        }
+        waitFor("the check's 10 seconds of probes", 20_000) { onMain { !page.checksStillLive } }
+        assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })
+        onMain { page.appeared() }
+        waitFor("the copy, at the next return", 20_000) { onMain { page.copyMade.value != null } }
+    }
+
+    /**
+     * A live page of the app at /notes, [body] with [script], after its start page, marked kept.
+     * Its computer goes while it's on screen, so it gives way to its copy, at the copy's start
+     * page. [answer] answers each request the copy would once it's open.
+     */
+    private fun liveNotes(body: String, script: String = "", answer: (WebResourceRequest) -> WebResourceResponse? = { null }): LiveNotes {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { request ->
+            when {
+                copyMade.value == null && request.url.path == "/notes" -> WebResourceResponse(
+                    "text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                    "<!doctype html><title>Notes</title>$body<script>$script</script>".byteInputStream(),
+                )
+                copyMade.value == null -> live()
+                else -> answer(request)
+            }
+        }
+        return LiveNotes(app, page, reachable)
+    }
+
+    private class LiveNotes(val app: WebApp, val page: AppPage, val reachable: AtomicBoolean) {
+        /** Loads the notes page, marks it kept, and takes its computer away as it's on screen. */
+        fun computerGoes() {
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            onMain { page.view.loadUrl("${app.startURL}notes") }
+            waitFor("the live notes page") { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "document.title") == "Notes" }
+            evaluate(page.view, "window.kept = 'yes'")
+            reachable.set(false)
+            onMain { page.appeared() }
+        }
+    }
+
+    /**
+     * The rule as a copy opens: the page from before never runs under the copy's label or at its
+     * address. Either the copy's page comes, or the live page stays, with no copy.
+     */
+    private fun copysPageOrLivePage(page: AppPage) = waitFor("the copy's page, or the live page with no copy") {
+        val kept = evaluate(page.view, "String(window.kept)") == "yes"
+        if (onMain { page.copyMade.value } == null) kept else !kept && evaluate(page.view, "document.querySelector('h1')?.textContent") == "Recipe Box"
+    }
+
+    /** What a page's script says it did, and whether the copy had opened as it did. */
+    private class Probe(private val copyMade: () -> Boolean) {
+        val runs: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+        @JavascriptInterface
+        fun ran(result: String) {
+            runs += if (copyMade()) "$result, under the copy" else result
+        }
+    }
+
+    /**
+     * The live page's own `beforeunload` listener, which runs as the empty page that takes its
+     * place starts to load, sets [action] off in a task of its own, since Chromium takes no
+     * navigation from the listener itself, and with [repeating] again in each task after, until
+     * the page goes. Each run is in the live page, never under the copy's label, doesn't throw,
+     * and leaves the page at [moved]. Then the copy's page comes, or the live page stays, with
+     * no copy.
+     */
+    private fun copysPageComes(body: String, action: String, moved: String, repeating: Boolean = false) {
+        val act = "(() => { try { $action; return String(window.kept) + ' at ' + location.href.split('/').pop() } catch (e) { return 'threw ' + e } })()"
+        val run = if (repeating) "const again = () => { probe.ran($act); setTimeout(again, 0) }; setTimeout(again, 0)" else "setTimeout(() => probe.ran($act), 0)"
+        val notes = liveNotes(body, "addEventListener('beforeunload', () => { $run })")
+        val page = notes.page
+        val probe = Probe { page.copyMade.value != null }
+        onMain { page.view.addJavascriptInterface(probe, "probe") }
+        notes.computerGoes()
+        waitFor("the live page's move as it gives way", 20_000) { probe.runs.size >= if (repeating) 2 else 1 }
+        waitFor("the copy's opening") { onMain { !page.checksStillLive } }
+        assertEquals(setOf("yes at $moved"), probe.runs.toSet())
+        copysPageOrLivePage(page)
+    }
+
+    /** A link within the page (`#top`), followed as the page gives way to its copy. */
+    @Test
+    fun testTheCopysPageComesAfterAnAnchorTapAsItOpens() =
+        copysPageComes("<p id='top'>Notes</p><a id='up' href='#top'>Top</a>", "document.getElementById('up').click()", "notes#top")
+
+    /** As an anchor, a button made of `<a href="#">`. */
+    @Test
+    fun testTheCopysPageComesAfterAnEmptyHashLinkAsItOpens() =
+        copysPageComes("<a id='up' href='#'>Menu</a>", "document.getElementById('up').click()", "notes#")
+
+    /** As an anchor, the page's own script setting its fragment, as a hash router does. */
+    @Test
+    fun testTheCopysPageComesAfterAHashChangeAsItOpens() = copysPageComes("<p>Notes</p>", "location.hash = 'x'", "notes#x")
+
+    /**
+     * As a hash change as the copy opens, and again in each task after, as WebView asks for the
+     * empty page and has it.
+     */
+    @Test
+    fun testTheCopysPageComesAfterAHashChangeOnceItStarted() = copysPageComes("<p>Notes</p>", "location.hash = 'x'", "notes#x", repeating = true)
+
+    /** The page stops loading (`window.stop()`) as it gives way to its copy. */
+    @Test
+    fun testTheCopysPageComesAfterTheLivePageStopsAsItOpens() = copysPageComes("<p>Notes</p>", "window.stop()", "notes")
+
+    /**
+     * The person taps where the live page's submit was as its copy's first page is on its way,
+     * in an activity, which waits for the tap. Were the live page still there, the tap's
+     * navigation would take the place of the copy's, and the copy would answer the form's write
+     * with a 204, which commits nothing: the live page would stay at the copy's address.
+     */
+    @Test
+    fun testTheCopysPageComesAfterAFormPostAsItOpens() {
+        val asked = CountDownLatch(1)
+        val tapped = CountDownLatch(1)
+        val notes = liveNotes("<form method='post' action='/notes'><button style='position:fixed;inset:0;font-size:40px'>Save</button></form>") { request ->
+            if (request.isForMainFrame && asked.count > 0) {
+                asked.countDown()
+                tapped.await(10, TimeUnit.SECONDS)
+            }
+            null
+        }
+        val page = notes.page
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        notes.computerGoes()
+        try {
+            assertTrue("WebView never asked for the copy's page", asked.await(20, TimeUnit.SECONDS))
+            tap(
+                onMain {
+                    val at = IntArray(2).also(page.view::getLocationOnScreen)
+                    (at[0] + page.view.width / 2f) to (at[1] + page.view.height / 2f)
+                },
+            )
+            // The tap's navigation starts before the copy's page is let go.
+            Thread.sleep(500)
+        } finally {
+            tapped.countDown()
+        }
+        copysPageOrLivePage(page)
+    }
+
+    /**
+     * A live page that holds its renderer past the wait for the empty page, as a long task of
+     * its own does, keeps the copy from opening then. The empty page comes later all the same,
+     * and the page from before is gone: the page loads again through the gate, which finds the
+     * computer still away and opens the copy.
+     */
+    @Test
+    fun testALivePageThatGivesWayLateLoadsAgain() {
+        val notes = liveNotes("<p>Notes</p>", "addEventListener('beforeunload', () => { const end = Date.now() + 7000; while (Date.now() < end); })")
+        val page = notes.page
+        notes.computerGoes()
+        waitFor("the copy, once the gate finds the computer away", 60_000) {
+            onMain { page.copyMade.value != null && page.hasLoadedOnce.value } && evaluate(page.view, "document.querySelector('h1')?.textContent") == "Recipe Box"
+        }
+    }
+
+    /**
+     * The empty page commits within the wait as the copy opens, and WebView tells of its finish
+     * only after the wait gave up. The copy doesn't open then, and the page loads again through
+     * the gate, which finds the computer still away and opens the copy.
+     */
+    @Test
+    fun testAnEmptyPageThatFinishesLateLoadsAgain() {
+        val notes = liveNotes("<p>Notes</p>")
+        val page = notes.page
+        val inner = onMain { page.view.webViewClient }
+        // Every callback the page's own client takes passes through, so only the finish differs.
+        val forwards = HoldingFinish::class.java.declaredMethods.map { it.name to it.parameterTypes.toList() }.toSet()
+        val overrides = inner.javaClass.declaredMethods.filter { runCatching { WebViewClient::class.java.getMethod(it.name, *it.parameterTypes) }.isSuccess }
+        assertTrue("no callbacks found", overrides.isNotEmpty())
+        assertEquals("callbacks not passed on", emptyList<String>(), overrides.filter { (it.name to it.parameterTypes.toList()) !in forwards }.map { it.name })
+        val holding = HoldingFinish(inner) { page.copyMade.value != null }
+        onMain { page.view.webViewClient = holding }
+        notes.computerGoes()
+        holding.armed = true
+        waitFor("the copy, once the gate finds the computer away", 60_000) {
+            onMain { page.copyMade.value != null && page.hasLoadedOnce.value } && evaluate(page.view, "document.querySelector('h1')?.textContent") == "Recipe Box"
+        }
+        assertEquals("the copy as the empty page's finish came", false, holding.copyAsItFinished)
+    }
+
+    /**
+     * Passes each callback on to [inner], the page's own client, holding back the finish of the
+     * first page to commit once [armed], the empty page, until the wait for it has passed and half
+     * a second more.
+     */
+    private class HoldingFinish(private val inner: WebViewClient, private val copyMade: () -> Boolean) : WebViewClient() {
+        @Volatile
+        var armed = false
+        private var holding = false
+
+        /** Whether the copy had opened as the held finish went on. */
+        @Volatile
+        var copyAsItFinished: Boolean? = null
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = inner.shouldInterceptRequest(view, request)
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = inner.shouldOverrideUrlLoading(view, request)
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            if (armed) {
+                armed = false
+                holding = true
+            }
+            inner.onPageStarted(view, url, favicon)
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (!holding) return inner.onPageFinished(view, url)
+            holding = false
+            // On the main thread's queue: a view with no window holds what's posted to it.
+            Handler(Looper.getMainLooper()).postDelayed({
+                copyAsItFinished = copyMade()
+                inner.onPageFinished(view, url)
+            }, (AppPage.CLEARING_WAIT + 500.milliseconds).inWholeMilliseconds)
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) = inner.onReceivedError(view, request, error)
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) = inner.onReceivedHttpError(view, request, response)
+
+        override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?) = inner.onReceivedHttpAuthRequest(view, handler, host, realm)
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = inner.onRenderProcessGone(view, detail)
+    }
+
+    /** A pooled page whose app was renamed since it was made: its copy's own words name the app as it's named now. */
+    @Test
+    fun testACopyNamesItsAppAsItsNamedNow() {
+        val notes = liveNotes("<p>Notes</p>")
+        val page = notes.page
+        assertSame("a new page", page, onMain { pool.page(notes.app.copy(name = "Family Recipes")) })
+        notes.computerGoes()
+        waitFor("the copy", 30_000) {
+            onMain { page.copyMade.value != null && page.hasLoadedOnce.value } && evaluate(page.view, "document.querySelector('h1')?.textContent") == "Recipe Box"
+        }
+        evaluate(page.view, "fetch('/api/recipes', { method: 'POST', body: '{}' }).then(r => r.json()).then(j => window.said = j.error); 0")
+        waitFor("the copy's answer") { evaluate(page.view, "window.said ?? null") != null }
+        assertEquals("This is a copy of Family Recipes, so changes are off until it’s live again.", evaluate(page.view, "window.said"))
+    }
+
+    /** An app renamed while it's open, as an owner's rename reaches a shared app: its page takes the new name, for its copy's words. */
+    @Test
+    fun testAnOpenAppsPageTakesItsNewName() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://renamed.tail0000.ts.net/")) }
+        composeRule.setContent { OvenlightTheme { AppHostView(model, listed, onClose = {}) } }
+        composeRule.waitForIdle()
+        val page = onMain { model.pool.page(listed) }
+        onMain { model.registry.rename(listed.id, "Family Recipes") }
+        composeRule.waitForIdle()
+        assertEquals("Family Recipes", onMain { page.app.name })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
     }
 
     @Test

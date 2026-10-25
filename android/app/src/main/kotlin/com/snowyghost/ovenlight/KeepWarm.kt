@@ -138,22 +138,20 @@ class KeepWarmSession(
 
     /**
      * Opens the copy at the app's address, and returns when the copy was made, or null when
-     * there's none to show: no copy, or one without the app's start page. [refused] runs for
-     * each change the copy turns down, off the main thread. A call while another opens the
-     * copy waits for it and returns null.
+     * there's none to show: no copy, one without the app's start page, or one the page on
+     * screen didn't make way for. The copy's own words name the app [appName], as it's named
+     * now. [clear] makes way (AppPage.clearPage), with the copy read and not yet answering.
+     * [refused] runs for each change the copy turns down, off the main thread. One open at a
+     * time: the page's own open runs once for every call meanwhile (AppPage.showCopy).
      */
-    suspend fun open(refused: () -> Unit = {}): Instant? {
-        opening?.let {
-            it.await()
-            return null
-        }
+    suspend fun open(appName: String, refused: () -> Unit = {}, clear: suspend (CopyServer) -> Boolean = { true }): Instant? {
         if (server != null) return null
         // From here no new copy may replace the copy's files under the page, and a fetch under
         // way ends first.
         abandoned = false
         val id = app.dataStoreID
         showing[id] = (showing[id] ?: 0) + 1
-        val task = scope.async(start = CoroutineStart.LAZY) { start(refused) }
+        val task = scope.async(start = CoroutineStart.LAZY) { start(appName, refused, clear) }
         opening = task
         try {
             return task.await()
@@ -162,7 +160,7 @@ class KeepWarmSession(
         }
     }
 
-    private suspend fun start(refused: () -> Unit): Instant? {
+    private suspend fun start(appName: String, refused: () -> Unit, clear: suspend (CopyServer) -> Boolean): Instant? {
         val id = app.dataStoreID
         stopFetching(id)
         // Read off the main thread: a manifest can run to megabytes.
@@ -171,13 +169,14 @@ class KeepWarmSession(
             stopShowing(id)
             return null
         }
+        val server = CopyServer(CopyResponder(Discovery.normalizedHost(app.host), appName, app.copyStartTarget, copy), refused)
         // Closed meanwhile, as when the pool drops the view: the address stays as it is, perhaps
         // with the copy of the view that replaced this one.
-        if (abandoned) {
+        val cleared = !abandoned && clear(server)
+        if (!cleared || abandoned) {
             stopShowing(id)
             return null
         }
-        val server = CopyServer(CopyResponder(Discovery.normalizedHost(app.host), app.name, app.copyStartTarget, copy), refused)
         this.server = server
         return copy.manifest.made
     }
@@ -239,8 +238,11 @@ class KeepWarmSession(
         /** The fetch under way for each store. */
         val fetches = mutableMapOf<UUID, Job>()
 
-        /** The fetches a look started that still wait out [KeepWarm.settle], which a page's call replaces. */
-        private val lookWaits = mutableSetOf<Job>()
+        /** The fetches that haven't asked yet, each true when a look started it (see [refreshIfDue]). */
+        private val waits = mutableMapOf<Job, Boolean>()
+
+        /** Whether Ovenlight is away by AppLifecycle's leaving rules: no fetch waits then (see [setAway]). */
+        private var away = false
 
         /**
          * How many sessions show or open each store's copy, which no new copy may replace under
@@ -276,19 +278,21 @@ class KeepWarmSession(
         }
 
         /**
-         * Brings a new copy of [app] through [makeSession], once [KeepWarm.settle] has passed,
-         * unless the one here, or the last try, is recent. A page's call replaces a fetch a look
-         * started ([afterLook]) that still waits: its app opened meanwhile, and the page's own
-         * fetch, after its load, holds what that load asked for.
+         * Brings a new copy of [app] through [makeSession], once [KeepWarm.settle] has passed in
+         * front (see [setAway]), unless the one here, or the last try, is recent. A page's call
+         * replaces a fetch a look started ([afterLook]) that hasn't asked yet: its app opened
+         * meanwhile, and the page's own fetch, after its load, holds what that load asked for. It
+         * never replaces a page's own, so a page that loads itself again every few seconds still
+         * gets its fetch 10 seconds after its first load.
          */
         fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now(), afterLook: Boolean = false) {
             val id = app.dataStoreID
-            if (showing[id] != null || going.containsKey(id)) return
+            if (away || showing[id] != null || going.containsKey(id)) return
             if (asked[id]?.let { recent(it, now) } == true) return
             if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
             fetches[id]?.let { under ->
-                if (afterLook || under !in lookWaits) return
-                // Still in its wait, so it hasn't counted as a try.
+                if (afterLook || waits[under] != true) return
+                // It hasn't asked, so it hasn't counted as a try.
                 under.cancel()
             }
             val host = Discovery.normalizedHost(app.host)
@@ -297,23 +301,24 @@ class KeepWarmSession(
             job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     delay(KeepWarm.settle)
-                    lookWaits -= job
                     // A session through the node as it is once the wait is over, and the try counts from here.
                     val send = makeSession() ?: return@launch
+                    waits -= job
                     asked[id] = Instant.now()
                     val outcome = withContext(Dispatchers.IO) { CopyFetcher.refresh(host, start, id, send, CopyStore.shared) }
                     OvenlightLog.i("$host: copy ${outcome.name.lowercase().replace("updated", "fetched")}")
                 } finally {
-                    lookWaits -= job
+                    waits -= job
                     if (fetches[id] === job) fetches.remove(id)
                 }
             }
             fetches[id] = job
-            if (afterLook) lookWaits += job
+            waits[job] = afterLook
             job.start()
         }
 
-        private fun recent(at: Instant, now: Instant) = java.time.Duration.between(at, now).toMillis() < KeepWarm.refreshInterval.inWholeMilliseconds
+        /** A time ahead of [now], as when the phone's clock was set back since, counts as due, as the lock counts one. */
+        private fun recent(at: Instant, now: Instant) = java.time.Duration.between(at, now).toMillis() in 0 until KeepWarm.refreshInterval.inWholeMilliseconds
 
         /** Stores whose data is going, with how many removals each: no fetch starts for them (see [removing]). */
         private val going = ConcurrentHashMap<UUID, Int>()
@@ -337,6 +342,21 @@ class KeepWarmSession(
             val fetch = fetches.remove(storeID) ?: return
             fetch.cancel()
             fetch.join()
+        }
+
+        /**
+         * Ovenlight left (true) or came back (false). Leaving ends every fetch that hasn't asked
+         * yet, and none starts until Ovenlight is back: a wait counts only time in front, and a
+         * fetch that hasn't asked never counted as a try. The return's look and the page back on
+         * screen start their own. One that has asked runs on.
+         */
+        fun setAway(away: Boolean) {
+            this.away = away
+            if (!away) return
+            val stopped = waits.keys.toSet()
+            waits.clear()
+            fetches.values.removeAll(stopped)
+            stopped.forEach { it.cancel() }
         }
     }
 }

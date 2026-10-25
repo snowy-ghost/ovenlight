@@ -465,12 +465,13 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 		}
 	}
 	var paths []copies.Request
-	for _, req := range n.copies.Requests(owner) {
+	used, opened := n.copies.Requests(owner)
+	for _, req := range used {
 		if !strings.Contains(req.Path, "?") {
 			paths = append(paths, copies.Request{Path: req.Path, Accept: req.Accept, Seen: req.Seen, Answered: req.Answered, Opened: req.Opened})
 		}
 	}
-	n.copies.SetRequests(j.userID, paths)
+	n.copies.SetRequests(j.userID, paths, opened)
 	c := caller{Role: RoleGuest, Guest: &Guest{Person: j.inv.Person, Name: j.inv.To, App: n.App().Slug}}
 	ctx, cancel := context.WithTimeout(ctx, buildWait)
 	defer cancel()

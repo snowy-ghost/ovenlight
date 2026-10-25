@@ -24,6 +24,7 @@ struct OvenlightApp: App {
         NodeManager.shared.owner.launcherApps = { [weak registry] in registry?.apps ?? [] }
         // Background work runs without the root view: a wake can launch Ovenlight.
         NodeManager.shared.appsForCopies = { [weak registry] in registry?.apps ?? [] }
+        NodeManager.shared.openApp = { [weak router] in router?.openOrOpening }
         MailboxRefresh.apps = { [weak registry] in registry?.apps ?? [] }
         // Purchases made elsewhere, and renewals, arrive on any launch.
         PilotLightStore.shared.start()
@@ -38,6 +39,12 @@ struct OvenlightApp: App {
         _ = GuestManager.shared
         // Its first report comes a moment after it starts, so it starts with the app.
         _ = NetworkPath.shared
+        // Keep Warm's fetches may wait again as Ovenlight comes back. UIKit posts this before
+        // the scene's .active, where the look starts and the page on screen brings its own.
+        _ = NotificationCenter.default.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil,
+                                                   queue: .main) { _ in
+            MainActor.assumeIsolated { KeepWarmSession.setAway(false) }
+        }
     }
 
     /// Whether this iPhone has kept anything: apps, invites or a node. It asks only whether
@@ -90,6 +97,10 @@ final class Router: ObservableObject {
     @Published var openApp: WebApp?
     @Published var sheet: RootSheet?
 
+    /// The app open, or opening behind a sheet that closes first, whose page brings its own
+    /// copy as it loads (see `NodeManager.refreshCopies`).
+    var openOrOpening: WebApp? { openApp ?? opening }
+
     /// A deep-linked app that isn't listed yet (discovery may add it in a moment), or that
     /// waits for Ovenlight to unlock.
     private var pendingName: String?
@@ -102,6 +113,8 @@ final class Router: ObservableObject {
     private var sheetOnScreen = false
     /// Work waiting for the cover and sheet to be gone.
     private var whenClear: [() -> Void] = []
+    /// The app `open` has made the page of while a sheet closes before it.
+    private var opening: WebApp?
 
     private var isClear: Bool { openApp == nil && sheet == nil && !appOnScreen && !sheetOnScreen }
 
@@ -114,8 +127,12 @@ final class Router: ObservableObject {
     func open(_ app: WebApp) {
         guard sheet != nil || sheetOnScreen else { openApp = app; return }
         _ = WebViewPool.shared.webView(for: app)
+        opening = app
         sheet = nil
-        afterClear { self.openApp = app }
+        afterClear {
+            self.opening = nil
+            self.openApp = app
+        }
     }
 
     /// Shows a sheet, closing the open app first.
@@ -326,6 +343,7 @@ struct RootView: View {
             case .background:
                 lock.didEnterBackground()
                 MailboxRefresh.schedule()
+                KeepWarmSession.setAway(true)
             case .active:
                 lock.willBecomeActive()
                 Task {
@@ -466,9 +484,16 @@ final class OverlayPresenter: ObservableObject {
     /// it fades.
     @Published private(set) var unlocked = false
     private var window: UIWindow?
+    /// Locked since the pages last showed: they show again with an unlock, which may come
+    /// before Ovenlight is active again, and not only back in front.
+    private var lockedSinceShown = false
     /// Ovenlight's own window, which gets the keyboard back after an unlock.
     private weak var mainWindow: UIWindow?
-    private static weak var installed: OverlayPresenter?
+    private(set) static weak var installed: OverlayPresenter?
+
+    /// Whether the person sees the pages: Ovenlight unlocked and in front, with neither the
+    /// lock screen nor the privacy cover over them.
+    static var showsPages: Bool { installed.map { !$0.isLocked && $0.isActive } ?? false }
 
     /// Where a page's dialogs and sheets present: Ovenlight's own window, since the lock
     /// window is key while locked. Nil while locked, so nothing a page opens then lands on
@@ -518,12 +543,17 @@ final class OverlayPresenter: ObservableObject {
     }
 
     func update(isLocked: Bool, isActive: Bool) {
+        let hid = self.isLocked || !self.isActive
+        if isLocked { lockedSinceShown = true }
         // Only an unlock the lock screen showed fades it: at launch, before the window
         // exists, a launch that doesn't lock would otherwise flash it.
         if window != nil, self.isLocked && !isLocked { unlocked = true }
         self.isLocked = isLocked
         self.isActive = isActive
         apply()
+        guard hid, !isLocked, isActive else { return }
+        WebViewPool.shared.pagesAppeared(cameToFront: !lockedSinceShown)
+        lockedSinceShown = false
     }
 
     /// The cover appears at once, so nothing private reaches the app switcher snapshot.

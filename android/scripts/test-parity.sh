@@ -26,6 +26,7 @@ testAPageCantAnswerForItsViewport               # WebView has no script world ap
 testAnEndlessAddressGoesNowhere                 # Chromium loads no address past 2 MB, and Android hands on none past 64 KB (testAnOversizedAddressLeavesOvenlightRunning)
 testBlocksLoopbackAndLocalAddressesOnly         # iOS only: WebKit loads loopback and the phone's own address past the proxy; Android's proxy refuses them (proxy_test.go)
 testTheRulesCompile                             # iOS only, as above: WebKit's content rule list
+testPagesAndTheirFramesHaveNoWebTransport       # iOS only: WebKit sends WebTransport past the proxy on iOS 26, Chromium refuses it behind one
 testRedirectsToAddressesComeBackAndNamesFollow  # iOS only, as above: a redirect could take URLSession to them past the proxy
 testSkipsLinksAndIconsOnOtherHosts              # iOS only, as above: a page's link or icon off its own host could name them
 testATakenBackDownloadHoldsItsPlaceForHalfAMinute  # iOS only: WebKit leaks a process assertion for each download a later navigation replaced; Android's DownloadListener holds none
@@ -49,7 +50,22 @@ testAStarterFindsItsClaimAfter10SavesTheMemberships  # iPhone only, as above
 testAStarterAnotherInviteClaimedKeepsItsCopy   # iPhone only, as above
 testRemovingAStarterWithdrawsItsInvite         # iPhone only, as above
 testOnlyAStateWithNoLoginRegistersWithTheKey   # iPhone only, as above: whether a starter may open
+testAnotherAppsViewReachesTheHostLiveWhileItsCopyShows  # iPhone only: no front proxy. Android routes per view by interception (shouldInterceptRequest)
 testOpeningFindsACopyNotReadYet                 # iPhone only: Android's openCopy reads the copy itself, and asks no stamp first
+testARefusedWriteOverTheLimitGetsItsAnswer      # iPhone only: WebView never hands a copy a request's body, which the copy server reads and drops
+testALockedPageNeitherChecksNorLooks            # iPhone only: on Android the lock takes the page out of composition, which ends both
+testTheEmptyPageStaysOutOfTheBackForwardCache   # iPhone only: WebView keeps no back-forward cache
+testBackDoesntBringTheCopysOwnDocumentToTheLiveApp     # iPhone only, as above
+testForwardDoesntBringTheCopysOwnDocumentToTheLiveApp  # iPhone only, as above
+testBackDoesntBringALivePageIntoItsCopy                # iPhone only, as above
+testBackGoesBetweenTheCopysOwnPages                    # iPhone only, as above
+testBackGoesBetweenLivePagesAfterACopy                 # iPhone only, as above
+testTheCopysPageComesAfterABackRefusedAsItOpens        # iPhone only, as above
+testBackDoesntBringALivePageThatMovedAsItsCopyOpened   # iPhone only, as above
+testTheCopysPageComesAfterTheLivePageStepsBackAsItOpens  # iPhone only, as above
+testTheCopysPageComesAfterAStepBackAsItLoads           # iPhone only, as above, and WebView refuses no step
+testReloadLoadsACopysPageThatStepsBackAtEveryLoad      # iPhone only, as above
+testTheCopysPageComesAfterThePagesProcessEndsAsItOpens   # iPhone only: Android starts over in a new view when the renderer goes (onRenderProcessGone)
 EOF
 }
 

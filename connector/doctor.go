@@ -32,9 +32,8 @@ type Check struct {
 	Actor   string `json:"actor,omitempty"`
 	URL     string `json:"url,omitempty"`
 
-	unanswered   string   // the request the app didn't answer, for checkApp
-	startNoStore bool     // the start page answered with no-store, for appChecks
-	noStore      []string // the paths Message names, which whoever sent the requests chose, for fenceNoStore
+	unanswered   string // the request the app didn't answer, for checkApp
+	startNoStore bool   // the start page answered with no-store, for appChecks
 }
 
 const (
@@ -697,20 +696,6 @@ func nodeHost(app App, reply *controlReply) string {
 	return ""
 }
 
-// keepWarmDataCheck warns about the answers the proxy saw the app mark no-store, which
-// copies leave out, while it keeps copies. Nil when there are none.
-func keepWarmDataCheck(app App, st *NodeStatus) *Check {
-	if st == nil || len(st.NoStore) == 0 || app.KeepWarm == keepWarmOff {
-		return nil
-	}
-	return &Check{ID: "keep-warm-data", App: app.Slug, Status: statusWarn, Actor: actorAgent,
-		Message: keepWarmDataMessage(app.Name, st.NoStore), Fix: noCacheFix, noStore: st.NoStore}
-}
-
-func keepWarmDataMessage(name string, paths []string) string {
-	return fmt.Sprintf("%s answered %s with Cache-Control: no-store, so its copies show those pages without it", name, strings.Join(paths, ", "))
-}
-
 // sharingChecks covers what invites need: the owner recorded, an API credential, and
 // shareable apps running as tagged nodes.
 func sharingChecks(cfg *Config, configPath string, reply *controlReply) []Check {
@@ -837,9 +822,6 @@ func nodeChecks(app App, reply *controlReply, p *paths) []Check {
 		login.Status, login.Message = statusWarn, "the node is "+st.State+" ("+st.Backend+")"
 	}
 	checks := []Check{login}
-	if c := keepWarmDataCheck(app, st); c != nil {
-		checks = append(checks, *c)
-	}
 	if st.KeyExpiry != nil && time.Until(*st.KeyExpiry) < keyExpiryWarning {
 		checks = append(checks, keyExpiryCheck(app.Slug, st.DNSName, *st.KeyExpiry))
 	}

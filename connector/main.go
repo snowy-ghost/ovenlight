@@ -685,7 +685,7 @@ func cmdPublish(args []string) error {
 		}
 		if *keepWarm != "" {
 			fmt.Println(keepWarmLine(res.App.Name, res.App.KeepWarm))
-			if existing.KeepWarm == keepWarmEveryone && res.App.KeepWarm != keepWarmEveryone {
+			if existing.KeepWarm == keepWarmEveryone && res.App.KeepWarm == keepWarmOwner {
 				fmt.Println(guestCopiesGoLine)
 			}
 		}

@@ -86,8 +86,9 @@ Values that aren't plain ASCII are RFC 2047 encoded, as `tailscale serve` does.
 
 Incoming `X-Forwarded-*`, `X-Real-IP` and `Forwarded` are dropped (underscore spellings
 too), and the connector sets `X-Forwarded-For`, `X-Forwarded-Host` and
-`X-Forwarded-Proto`. The request keeps its tailnet `Host`
-(`<slug>.<tailnet>.ts.net`).
+`X-Forwarded-Proto`, except on Keep Warm's requests for a copy, which carry no
+`X-Forwarded-For` ([Keep Warm copies](#keep-warm-copies)). The request keeps its tailnet
+`Host` (`<slug>.<tailnet>.ts.net`).
 
 ### HTTPS, streaming and WebSockets
 
@@ -240,8 +241,10 @@ What a copy keeps:
   it. Since a browser takes cached answers without asking, a path the app answers for a
   new copy also counts as used when the person last opened the app. So a path stays
   while the person keeps opening the app and the app keeps answering it, and drops out
-  30 days after either stops. A copy holds one answer for each path and query, asked
-  with the `Accept` the person sent last, and answers only those.
+  30 days after either stops. Once the person hasn't opened the app for 30 days, they
+  have no copy at all, and their phone deletes the one it has. A copy holds one answer
+  for each path and query, asked with the `Accept` the person sent last, and answers
+  only those.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that
@@ -251,10 +254,14 @@ and no `X-Forwarded-For`.
 In a copy, every answer carries `Ovenlight-Copy` with when the copy was made and
 `Cache-Control: no-store`. A write (POST, PUT, PATCH, DELETE) gets 503 with the code
 `read_only` in `Ovenlight-Error` and the JSON body, or, sent by a form, 204 with that
-header, which leaves the page as it was. A write refused as `read_only` is final, so the
-app shows it as failed and doesn't queue it to send again once live, where it would land
-long after the person stopped expecting it. A WebSocket gets 503 `unavailable`, and a
-path the copy doesn't hold gets 404 `not_in_copy`, as a short page for a navigation.
+header, which leaves the page as it was. A write made in a page loaded from a copy is
+final, however it fails: the app shows it as failed and doesn't queue it to send once
+live, where it would land long after the person stopped expecting it. A page knows it's
+a copy from whoami's `copy` field as it starts, or from `Ovenlight-Copy` on its answers.
+The app keeps writes queued while live in the page's storage rather than in memory,
+since the copy can take a live page's place. A page loaded from a copy leaves them there
+unsent, for the live page to send. A WebSocket gets 503 `unavailable`, and a path the
+copy doesn't hold gets 404 `not_in_copy`, as a short page for a navigation.
 `GET /__ovenlight/whoami` answers as the connector did, with
 `"copy": {"at": "<when it was made>"}` added.
 

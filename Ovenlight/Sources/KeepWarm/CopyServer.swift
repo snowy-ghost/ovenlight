@@ -177,9 +177,10 @@ final class CopyServer: @unchecked Sendable {
 
     /// How long a connection or an announcement waits for its other half.
     static let rendezvous: TimeInterval = 2
-    /// How long a connection may sit between requests.
+    /// How long a connection may sit between requests, or between a body's pieces.
     static let idle: TimeInterval = 30
-    static let maxRequestBody = 1 << 20
+    /// How much of a request's body the server reads and drops: past it, the connection ends.
+    static let maxRequestBody = 256 << 20
 
     private init(responder: CopyResponder, identity: SecIdentity, certificate: Data, refused: @escaping @Sendable () -> Void) throws {
         self.host = responder.host
@@ -294,30 +295,38 @@ final class CopyServer: @unchecked Sendable {
                 let split = buffer.range(of: end)!
                 guard let head = HTTPHead.parse(buffer[..<split.lowerBound]) else { return }
                 buffer = Data(buffer[split.upperBound...])
-                // A body is read and dropped: a copy takes no writes. One it can't frame
-                // or that is too large ends the connection after the answer.
-                var mustClose = head.closes
-                if head.headers["transfer-encoding"] != nil {
-                    mustClose = true
-                } else if let length = Int(head.headers["content-length"] ?? "0"), (0...Self.maxRequestBody).contains(length) {
-                    while buffer.count < length { buffer.append(try await receive(on: connection)) }
-                    buffer.removeFirst(length)
-                } else {
-                    mustClose = true
-                }
-                let reply = responder.reply(to: head)
+                // A body is read and dropped as it comes, never kept: a copy takes no writes.
+                // Closing with one unread resets the connection, which can lose the answer and
+                // leave the page with a network error. One with a length is read before the
+                // answer, one it can't frame (chunked) after it, until the client closes, and
+                // one past `maxRequestBody` not at all.
+                let chunked = head.headers["transfer-encoding"] != nil
+                let length = chunked ? 0 : Int(head.headers["content-length"] ?? "0").flatMap { (0...Self.maxRequestBody).contains($0) ? $0 : nil }
+                if let length { try await drop(length, of: &buffer, on: connection) }
+                let mustClose = head.closes || chunked || length == nil
+                var reply = responder.reply(to: head)
                 if reply.header("Ovenlight-Error") == "read_only" { refused() }
+                if mustClose { reply.headers.append(("Connection", "close")) }
                 try await connection.send(reply.encoded(head: head.method == "HEAD"))
+                if chunked { try await drop(Self.maxRequestBody, of: &buffer, on: connection) }
                 if mustClose { return }
             }
         } catch {}
     }
 
-    private func receive(on connection: NWConnection) async throws -> Data {
+    private func receive(on connection: NWConnection, atMost max: Int = 64 * 1024) async throws -> Data {
         let watchdog = DispatchWorkItem { connection.cancel() }
         queue.asyncAfter(deadline: .now() + Self.idle, execute: watchdog)
         defer { watchdog.cancel() }
-        return try await connection.receive(atMost: 64 * 1024)
+        return try await connection.receive(atMost: max)
+    }
+
+    /// Reads `count` bytes of a body, those already in `buffer` first, and keeps none.
+    private func drop(_ count: Int, of buffer: inout Data, on connection: NWConnection) async throws {
+        let held = min(buffer.count, count)
+        buffer.removeFirst(held)
+        var left = count - held
+        while left > 0 { left -= try await receive(on: connection, atMost: min(left, 64 * 1024)).count }
     }
 
     /// Stops listening and closes every connection.

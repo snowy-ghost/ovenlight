@@ -244,9 +244,17 @@ final class AppRegistry: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// For tests: the launch's sweep has run, and won't take a test's copy any more.
+    static var swept = false
+    #endif
+
     /// Removes data stores no app uses: ones a removal couldn't delete while a web view
     /// still held them. Runs once WebKit is up, after launch.
     func sweepUnusedDataStores() async {
+        #if DEBUG
+        defer { Self.swept = true }
+        #endif
         if readInFull {
             CopyStore.shared.sweep(keeping: Set(apps.map(\.dataStoreID)))
             await CopyContentRules.sweep(keeping: Set(apps.map(\.host)))

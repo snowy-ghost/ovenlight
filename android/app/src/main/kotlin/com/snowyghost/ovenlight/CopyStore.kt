@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
@@ -23,7 +24,6 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -118,6 +118,9 @@ interface CopySeal {
     /** A new key in place of the one there was: nothing sealed before opens again. */
     fun newKey()
 
+    /** Whether a key this seal no longer uses is still here, as one made before an update: nothing sealed under it opens. */
+    val hasOldKey: Boolean get() = false
+
     companion object {
         const val NONCE = 12
         const val TAG_BITS = 128
@@ -163,15 +166,21 @@ open class KeySeal(@Volatile private var key: SecretKey) : CopySeal {
 }
 
 /**
- * The phone's seal: an AES-256 key in Android Keystore that works only while the phone is
- * unlocked, as the iPhone's copies are readable only then. From Android 15, a phone without a
- * screen lock counts as unlocked, as an iPhone without a passcode does. Android 12 to 14 can't
- * make or use the key without a screen lock, delete it when the screen lock is removed, and
- * keep refusing it after a face or trust-agent unlock until the next PIN, pattern, password or
- * strong biometric. Only [CopyStore] makes the key, once every copy sealed under the one
- * before has gone.
+ * The phone's seal: an AES-256 key in Android Keystore. From Android 15 the key works only
+ * while the phone is unlocked, as the iPhone's copies are readable only then, and a phone
+ * without a screen lock counts as unlocked, as an iPhone without a passcode does. Below 15 the
+ * key has no such limit, so a copy is kept as the app's own files are, readable from the first
+ * unlock after a restart. Android advises the limit only from 15: Android 12 to 14 can't make
+ * or use such a key without a screen lock, delete it when the screen lock is removed, and keep
+ * refusing it after a face or trust-agent unlock. Only [CopyStore] makes the key, once every
+ * copy sealed under the one before has gone. A key keeps its limits through an update to 15,
+ * so each kind has its own alias: the first launch after the update finds the old key, and
+ * every copy goes as an unlocked-only key takes its place.
  */
 class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
+    /** Whether the key works only while the phone is unlocked (see the class). */
+    private val unlockedOnly = Build.VERSION.SDK_INT >= 35
+
     override fun seal(plain: ByteArray, name: String): ByteArray {
         val cipher = Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
         return CopySeal.sealed(cipher, plain, name)
@@ -180,24 +189,31 @@ class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
     override fun open(sealed: ByteArray, name: String): ByteArray =
         CopySeal.opened({ Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key(), it) } }, sealed, name)
 
-    override val isLocked: Boolean get() = keyguard.isDeviceLocked
+    /** False below Android 15, where the key works while the phone is locked. */
+    override val isLocked: Boolean get() = unlockedOnly && keyguard.isDeviceLocked
 
-    /** Replaces the key under [ALIAS], and with it a key Keystore can no longer use. */
+    /** Replaces the key, and with it a key Keystore can no longer use. The other kind's goes too. */
     override fun newKey() {
-        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        keyStore().deleteEntry(alias(!unlockedOnly))
+        val spec = KeyGenParameterSpec.Builder(alias(unlockedOnly), KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .setUnlockedDeviceRequired(true)
+            .setUnlockedDeviceRequired(unlockedOnly)
             .build()
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
     }
 
-    private fun key(): SecretKey =
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as? SecretKey ?: throw InvalidKeyException("no key")
+    /** The other kind's key: after an update to Android 15, the one made before it. */
+    override val hasOldKey: Boolean get() = keyStore().containsAlias(alias(!unlockedOnly))
+
+    private fun key(): SecretKey = keyStore().getKey(alias(unlockedOnly), null) as? SecretKey ?: throw InvalidKeyException("no key")
+
+    private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     private companion object {
-        const val ALIAS = "keep-warm-copies"
+        /** Each kind of key under its own name (see the class). */
+        fun alias(unlockedOnly: Boolean) = if (unlockedOnly) "keep-warm-copies-unlocked" else "keep-warm-copies"
     }
 }
 
@@ -218,15 +234,18 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * One lock per store, held by [commit] from its check to its rename, by [remove] (and so [removeAll]), and by
-     * [discard] from comparing to deleting: a copy file read and found wanting is deleted only
+     * [discard] and [warm] from comparing to deleting: a copy file read and found wanting is deleted only
      * while it is still the one on disk. Never held while a file is opened, and [stamp] takes none.
      */
     private val locks = ConcurrentHashMap<UUID, Any>()
 
     private inline fun <T> locked(storeID: UUID, work: () -> T): T = synchronized(locks.computeIfAbsent(storeID) { Any() }, work)
 
-    /** Held by a seal the key refused while it tries again, and makes a new key (see [sealed]). Taken before any store's lock. */
+    /** Held by a seal the key refused while it tries again, and makes a new key (see [sealed]), and by [warm] as it replaces an old key. Taken before any store's lock. */
     private val rekeying = Any()
+
+    /** [warm] has looked for an old key this launch, and replaced any, under [rekeying]. */
+    private var oldKeyChecked = false
 
     private fun know(storeID: UUID, known: Known) {
         if (stamps.put(storeID, known) != known) mutableStamped.update { it + 1 }
@@ -308,15 +327,37 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { young(it.fetched, now) }
 
     /**
-     * Reads each store's stamp from disk, once, off the main thread, at launch. A copy that
-     * can't be read yet (it opens only while the phone is unlocked) counts as none until the
-     * next commit, or until [copy] opens it, and one too old is deleted.
+     * Reads the stamp of each store not read yet from disk, off the main thread, as Ovenlight
+     * comes to the front, and deletes what is too old: a copy fetched more than [maxAge] ago, and
+     * a store whose every file is older than that, such as the bodies of a fetch cut off before
+     * its commit, or a copy the key no longer opens. A copy that can't be read yet (from Android
+     * 15 it opens only while the phone is unlocked, and below that from the first unlock after a
+     * restart) counts as none until the next commit, or until [copy] opens it. After an update
+     * that left an old key, every copy goes, as none opens again, and a new key takes its place,
+     * as for a broken key ([sealed]). Only an OS update leaves one, and it restarts Ovenlight, so
+     * that's looked for once per launch: each look asks Keystore.
      */
     fun warm(now: Instant = Instant.now()) {
+        synchronized(rekeying) {
+            if (!oldKeyChecked) {
+                runCatching {
+                    if (seal.hasOldKey) {
+                        removeAll()
+                        seal.newKey()
+                    }
+                    oldKeyChecked = true
+                }
+            }
+        }
         root.listFiles()?.forEach { folder ->
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull() ?: return@forEach
             // A commit or removal meanwhile knows better.
-            stamps.putIfAbsent(id, read(id, now))
+            val known = stamps[id] ?: read(id, now).also { stamps.putIfAbsent(id, it) }
+            // A fetch under way has new files, and its commit waits for the lock.
+            locked(id) {
+                val aged = known is Known.Copy && !young(known.stamp.fetched, now) && stamps[id] == known
+                if (aged || folder.walk().all { !young(Instant.ofEpochMilli(it.lastModified()), now) }) remove(id)
+            }
         }
         mutableStamped.update { it + 1 }
     }
@@ -381,12 +422,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * [plain] sealed as the store's file [name]. A fetch runs only while Ovenlight is in use, so
-     * a key refused twice, and not for the lock, is missing (as Android 12 to 14 leave it once
-     * the screen lock is removed) or broken for good (as KeyMint leaves one after a firmware
-     * update). Then every copy goes, since none can be read again and a fetch would count their
-     * bodies as here, and a new key takes its place: the next fetch brings every body again.
-     * The second try waits for any new key another seal is making, so the bodies sealed at once
-     * share one.
+     * a key refused twice, and not for the lock, is missing (as before the first copy) or broken
+     * for good (as KeyMint leaves one after a firmware update). Then every copy goes, since none
+     * can be read again and a fetch would count their bodies as here, and a new key takes its
+     * place: the next fetch brings every body again. The second try waits for any new key
+     * another seal is making, so the bodies sealed at once share one.
      */
     private fun sealed(plain: ByteArray, storeID: UUID, name: String): ByteArray {
         val under = sealedName(directory(storeID), name)
@@ -398,8 +438,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             try {
                 return seal.seal(plain, under)
             } catch (refusal: GeneralSecurityException) {
-                // The lock's refusal: Keystore's own word for it (which Android 12 to 14 also give
-                // after a face or trust-agent unlock), or any refusal while the phone is locked.
+                // The lock's refusal: Keystore's own word for it (which some phones also give after
+                // a face unlock), or any refusal while the phone is locked.
                 if (refusal is UserNotAuthenticatedException || seal.isLocked) throw refusal
             }
             removeAll()
@@ -453,7 +493,6 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
         fun start(context: Context) {
             shared = CopyStore(File(context.noBackupFilesDir, "Ovenlight/copies"), KeystoreSeal(context.getSystemService(KeyguardManager::class.java)))
-            thread(name = "CopyStamps") { shared.warm() }
         }
     }
 }

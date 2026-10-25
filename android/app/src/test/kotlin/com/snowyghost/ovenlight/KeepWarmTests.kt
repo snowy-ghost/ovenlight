@@ -1,22 +1,42 @@
 package com.snowyghost.ovenlight
 
+import android.app.KeyguardManager
+import android.content.Context
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.UserNotAuthenticatedException
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.URI
 import java.nio.file.Files
 import java.security.InvalidKeyException
+import java.security.Key
+import java.security.KeyStoreSpi
+import java.security.Provider
+import java.security.SecureRandom
+import java.security.Security
+import java.security.cert.Certificate
+import java.security.spec.AlgorithmParameterSpec
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Collections
+import java.util.Date
+import java.util.Enumeration
 import java.util.UUID
 import javax.crypto.KeyGenerator
+import javax.crypto.KeyGeneratorSpi
 import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -34,11 +54,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 private fun json(data: ByteArray) = Json.parseToJsonElement(data.decodeToString()).jsonObject
 
@@ -125,7 +149,26 @@ class KeepWarmTests {
         assertFalse(store.directory(id).exists())
     }
 
-    /** The launcher's view of a copy: read once, off the main thread, then kept as copies come and go. */
+    /**
+     * The bodies of a fetch cut off before its commit go once they're 30 days old, as a copy
+     * does: no copy says when they came, so their own files do.
+     */
+    @Test
+    fun testBodiesWithNoCopyGoAfter30Days() {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        recipeBox.take(2).forEach { store.writeBody(it.body.toByteArray(), sha(it.body), id) }
+        val written = Instant.now()
+        store.warm(written + CopyStore.maxAge.toJavaDuration() - 1.hours.toJavaDuration())
+        assertTrue("kept until then", store.hasBody(sha(recipeBox[0].body), id))
+        store.warm(written + CopyStore.maxAge.toJavaDuration() + 1.hours.toJavaDuration())
+        assertFalse(store.directory(id).exists())
+    }
+
+    /**
+     * The launcher's view of a copy: read once, off the main thread, then kept as copies come and
+     * go. One too old goes the next time Ovenlight comes to the front.
+     */
     @Test
     fun testStampFollowsTheCopy() {
         val seal = KeySeal.random()
@@ -142,6 +185,8 @@ class KeepWarmTests {
         assertEquals("read from the copy on disk", fetched, launched.stamp(id, fetched)?.fetched)
         assertNotEquals("and tiles drawn before it draw again", drawn, launched.stamped.value)
         assertNull("too old to show", store.stamp(id, fetched + CopyStore.maxAge.toJavaDuration()))
+        launched.warm(fetched + CopyStore.maxAge.toJavaDuration())
+        assertFalse("and deleted", store.directory(id).exists())
         store.remove(id)
         assertNull(store.stamp(id, fetched))
     }
@@ -233,8 +278,8 @@ class KeepWarmTests {
 
     /**
      * Android only: a seal refused for the lock fails, and leaves every copy and the key as they
-     * were. Keystore says so itself while keyguard says unlocked, as after a face or trust-agent
-     * unlock on Android 12 to 14.
+     * were. Keystore says so itself while keyguard says unlocked, as some phones do after a face
+     * unlock.
      */
     @Test
     fun testASealRefusedWhileLockedDeletesNothing() {
@@ -295,6 +340,132 @@ class KeepWarmTests {
         saveCopy(recipeBox, store, id)
         val copy = store.copy(id)!!
         assertEquals(recipeBox[2].body, copy.body(copy.manifest.entries[2])?.decodeToString())
+    }
+
+    /**
+     * Android only: from Android 15 the phone's key works only while the phone is unlocked, and
+     * a refusal while keyguard says locked is the lock's. Below 15, where Android advises against
+     * that limit, the key has none, so keyguard says nothing about a refusal.
+     */
+    @Test
+    @Config(sdk = [35])
+    fun testTheKeyWorksOnlyUnlockedFromAndroid15() {
+        StandInKeystore().use { assertKeyUnlockedOnly(true, it) }
+    }
+
+    /**
+     * Android only: the same, on Android 14. A key keeps its limits through an update to 15, so
+     * there the key made on 14 counts as none: its copies read as none, and the first launch
+     * after the update deletes them and the key, for one that works only unlocked.
+     */
+    @Test
+    @Config(sdk = [34])
+    fun testTheKeyHasNoLockLimitBeforeAndroid15() = StandInKeystore().use { keystore ->
+        val keyguard = assertKeyUnlockedOnly(false, keystore)
+        shadowOf(keyguard).setIsDeviceLocked(false)
+        val store = temporaryStore(KeystoreSeal(keyguard))
+        val id = saveCopy(recipeBox, store)
+        assertNotNull(store.copy(id))
+        store.warm()
+        assertTrue("before the update, the launch keeps it", store.exists(id))
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", 35)
+        val updated = CopyStore(store.root, KeystoreSeal(keyguard))
+        assertNull("no copy after the update", updated.copy(id))
+        assertTrue("a read deletes nothing", updated.exists(id))
+        assertNull(updated.apply { warm() }.stamp(id))
+        assertFalse("the launch deletes the copy sealed under the old key", updated.directory(id).exists())
+        assertTrue("for a key that works only unlocked", keystore.specs.last().isUnlockedDeviceRequired)
+        assertEquals("and the old key goes", setOf(keystore.specs.last().keystoreAlias), keystore.byAlias.keys)
+        val made = keystore.specs.size
+        val looks = keystore.aliasLooks
+        updated.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID())
+        updated.warm()
+        assertEquals("the next seal and return to the front keep it", made, keystore.specs.size)
+        assertEquals("and the return asks Keystore for no old key: only an update leaves one, and it starts Ovenlight anew", looks, keystore.aliasLooks)
+    }
+
+    /** Makes the phone's key with [keystore] in Android Keystore's place, and returns the keyguard, locked. */
+    private fun assertKeyUnlockedOnly(expected: Boolean, keystore: StandInKeystore): KeyguardManager {
+        val keyguard = ApplicationProvider.getApplicationContext<Context>().getSystemService(KeyguardManager::class.java)
+        shadowOf(keyguard).setIsDeviceLocked(true)
+        val seal = KeystoreSeal(keyguard)
+        seal.newKey()
+        assertEquals("unlocked only", expected, keystore.specs.single().isUnlockedDeviceRequired)
+        assertEquals("locked, for the seal", expected, seal.isLocked)
+        return keyguard
+    }
+
+    /**
+     * A stand-in for Android Keystore, which Robolectric lacks, while it's open: its AES keys by
+     * alias, and the spec each was made with.
+     */
+    @Suppress("DEPRECATION") // Android's API has only the constructor with a Double version.
+    private class StandInKeystore : Provider("AndroidKeyStore", 1.0, "keeps keys by alias, and the spec each is made with"), AutoCloseable {
+        val byAlias = mutableMapOf<String, SecretKey>()
+        val specs = mutableListOf<KeyGenParameterSpec>()
+
+        /** How many times a key was looked for by its alias. */
+        var aliasLooks = 0
+
+        init {
+            putService(object : Service(this, "KeyGenerator", "AES", "", null, null) {
+                override fun newInstance(constructorParameter: Any?) = object : KeyGeneratorSpi() {
+                    override fun engineInit(random: SecureRandom?) {}
+
+                    override fun engineInit(params: AlgorithmParameterSpec?, random: SecureRandom?) {
+                        specs += params as KeyGenParameterSpec
+                    }
+
+                    override fun engineInit(keysize: Int, random: SecureRandom?) {}
+
+                    override fun engineGenerateKey(): SecretKey =
+                        SecretKeySpec(ByteArray(32).also(SecureRandom()::nextBytes), "AES").also { byAlias[specs.last().keystoreAlias] = it }
+                }
+            })
+            putService(object : Service(this, "KeyStore", "AndroidKeyStore", "", null, null) {
+                override fun newInstance(constructorParameter: Any?) = object : KeyStoreSpi() {
+                    override fun engineLoad(stream: InputStream?, password: CharArray?) {}
+
+                    override fun engineGetKey(alias: String, password: CharArray?): Key? = byAlias[alias]
+
+                    override fun engineDeleteEntry(alias: String) {
+                        byAlias.remove(alias)
+                    }
+
+                    override fun engineContainsAlias(alias: String) = (alias in byAlias).also { aliasLooks++ }
+
+                    override fun engineIsKeyEntry(alias: String) = alias in byAlias
+
+                    override fun engineAliases(): Enumeration<String> = Collections.enumeration(byAlias.keys)
+
+                    override fun engineSize() = byAlias.size
+
+                    // Certificates, and saving: the seal uses neither.
+                    override fun engineGetCertificateChain(alias: String): Array<Certificate>? = null
+
+                    override fun engineGetCertificate(alias: String): Certificate? = null
+
+                    override fun engineGetCreationDate(alias: String): Date? = null
+
+                    override fun engineSetKeyEntry(alias: String, key: Key, password: CharArray?, chain: Array<out Certificate>?) = throw UnsupportedOperationException()
+
+                    override fun engineSetKeyEntry(alias: String, key: ByteArray, chain: Array<out Certificate>?) = throw UnsupportedOperationException()
+
+                    override fun engineSetCertificateEntry(alias: String, cert: Certificate) = throw UnsupportedOperationException()
+
+                    override fun engineIsCertificateEntry(alias: String) = false
+
+                    override fun engineGetCertificateAlias(cert: Certificate): String? = null
+
+                    override fun engineStore(stream: OutputStream?, password: CharArray?) = throw UnsupportedOperationException()
+                }
+            })
+            Security.addProvider(this)
+        }
+
+        override fun close() {
+            Security.removeProvider(name)
+        }
     }
 
     /** Android only: a body sealed for one store doesn't open in another's place. */
@@ -467,6 +638,14 @@ class KeepWarmTests {
         val turbo = r.reply(request("/recipes", mapOf("accept" to "text/vnd.turbo-stream.html, text/html"), method = "POST"))
         assertEquals(503, turbo.status)
         assertEquals("read_only", turbo.header("Ovenlight-Error"))
+        // Android only: as the copy leaves, a script's request gets the same answer, with no "Not saved".
+        var refusals = 0
+        val leaving = CopyServer(r) { refusals += 1 }.apply { leaving = true }.answer(CopyRequest("POST", "https://$appHost/api/recipes"))!!
+        assertEquals(503, leaving.status)
+        assertEquals("read_only", leaving.header("Ovenlight-Error"))
+        assertEquals("2026-10-11T14:02:07Z", leaving.header("Ovenlight-Copy"))
+        assertEquals(fetched.text, leaving.text)
+        assertEquals(0, refusals)
     }
 
     @Test
@@ -603,23 +782,18 @@ class KeepWarmTests {
 
     private val sessionApp get() = WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)
 
-    /**
-     * Two opens at once, as Reload while the load gate's own open runs: one opens the copy, the
-     * other waits for it, and from the first no new copy is fetched under it.
-     */
+    /** From the moment the copy starts to open, no new copy is fetched under it. */
     @Test
-    fun testOpensAtOnceShareOneAndNoFetchStartsUnderThem() = runTest {
+    fun testNoFetchStartsUnderAnOpen() = runTest {
         val app = sessionApp
         saveCopy(recipeBox, shared, app.dataStoreID)
         val session = KeepWarmSession(app, { null }, this)
-        val first = async { session.open() }
+        val opening = async { session.open(app.name) }
         testScheduler.runCurrent()
         // An hour on, when a new copy is due.
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
         assertNull("a fetch started under the copy opening", KeepWarmSession.fetches[app.dataStoreID])
-        val second = session.open()
-        assertNotNull(first.await())
-        assertNull(second)
+        assertNotNull(opening.await())
         assertTrue(session.isOpen)
         session.close()
     }
@@ -648,16 +822,35 @@ class KeepWarmTests {
         saveCopy(recipeBox, shared, app.dataStoreID)
         val dropped = KeepWarmSession(app, { null }, this)
         val replacement = KeepWarmSession(app, { null }, this)
-        val opening = async { dropped.open() }
+        val opening = async { dropped.open(app.name) }
         testScheduler.runCurrent()
         dropped.close()
-        assertNotNull(replacement.open())
+        assertNotNull(replacement.open(app.name))
         // As the dropped view's page does with an open that ends after it went.
         if (opening.await() != null) dropped.close()
         KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
         assertNull("the replacement's copy lost its guard", KeepWarmSession.fetches[app.dataStoreID])
         assertEquals("the address goes to the replacement's copy", 200, replacement.server?.answer(CopyRequest("GET", "https://$appHost/"))?.status)
         replacement.close()
+    }
+
+    /**
+     * The copy answers nothing until the page on screen has made way for it (AppPage.clearPage).
+     * A page that doesn't keeps the copy closed, and a new copy may come again.
+     */
+    @Test
+    fun testTheCopyAnswersOnlyOnceThePageMakesWay() = runTest {
+        val app = sessionApp
+        saveCopy(recipeBox, shared, app.dataStoreID)
+        val session = KeepWarmSession(app, { null }, this)
+        assertNull(session.open(app.name) { assertFalse("the copy answered before the page made way", session.isOpen); false })
+        assertFalse(session.isOpen)
+        KeepWarmSession.refreshIfDue(app, { null }, this, now = Instant.now() + 1.hours.toJavaDuration())
+        assertNotNull("the copy that didn't open kept its guard", KeepWarmSession.fetches[app.dataStoreID])
+        assertNotNull(session.open(app.name) { true })
+        assertTrue(session.isOpen)
+        session.close()
+        testScheduler.advanceUntilIdle()
     }
 
     /**
@@ -687,7 +880,7 @@ class KeepWarmTests {
     /**
      * An app opened while the look's fetch waits: its page's own fetch, after its load, takes
      * the look's place, so the look's doesn't run while the page loads, and the page's isn't
-     * dropped for it.
+     * dropped for it. The page's own keeps its place as the page loads again.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
@@ -703,10 +896,101 @@ class KeepWarmTests {
         advanceTimeBy(half)
         var pageSessions = 0
         KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
+        val page = KeepWarmSession.fetches[app.dataStoreID]
+        KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
+        assertEquals("the page's fetch started its wait again", page, KeepWarmSession.fetches[app.dataStoreID])
         advanceTimeBy(half + 1)
         assertEquals("the look's fetch gave way", 0, clients.copySessions)
         advanceTimeBy(half)
         assertEquals("the page's own came once its page had settled", 1, pageSessions)
+    }
+
+    /**
+     * An app opened while a look's fetch waits, from a screen still closing as the wait ends,
+     * whose page loads only after it: the look's fetch leaves the app to its page and doesn't
+     * count as a try, so the page's own fetch, which holds what this visit asked for, still runs.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testALooksFetchLeavesAnAppOpenedWhileItWaits() = runTest {
+        val clients = FakeClients()
+        val app = sessionApp
+        val nodes = ownerServing(listOf(app), clients)
+        val router = Router()
+        router.present(RootSheet.Settings())
+        router.sheetAppeared()
+        nodes.openApp = { router.openOrOpening }
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals("its computer answered", mapOf(app.host to true), nodes.owner.answers.value)
+        nodes.pollingPaused = true
+        // The look landed at once. Half a second before its wait ends, Settings opens the app,
+        // whose page loads as the screen closes.
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds - 3_000)
+        router.open(app)
+        advanceTimeBy(1_000)
+        assertEquals("the look's fetch asked while the app's page loads", 0, clients.copySessions)
+        assertNull("the look's wait hasn't ended", KeepWarmSession.fetches[app.dataStoreID])
+        router.sheetDismissed()
+        assertEquals("the app opened", app, router.openApp.value)
+        // The page finishes loading.
+        var pageSessions = 0
+        KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        assertEquals("the page's own fetch was dropped", 1, pageSessions)
+    }
+
+    /**
+     * Ovenlight leaving ends every fetch still in its wait, and starts none until it's back: a
+     * wait counts only time in front, and one that hasn't asked never counted as a try, so the
+     * return's look and the page back on screen each start their own. A fetch that has asked runs
+     * on.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAWaitCountsOnlyTimeInFront() = runTest {
+        val asking = sessionApp
+        val look = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), discovered = true)
+        val page = WebApp(name = "Garden", startURL = URI("https://garden.tailabc123.ts.net/"), discovered = true)
+        // Its computer is making the copy.
+        val making: Send = { awaitCancellation() }
+        KeepWarmSession.refreshIfDue(asking, { making }, this)
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        val under = KeepWarmSession.fetches[asking.dataStoreID]
+        assertNotNull("the fetch that asked isn't under way", under)
+        val asked = mutableListOf<String>()
+        KeepWarmSession.refreshIfDue(look, { asked += look.name; null }, this, afterLook = true)
+        KeepWarmSession.refreshIfDue(page, { asked += page.name; null }, this)
+        KeepWarmSession.setAway(true)
+        try {
+            assertNull("a look's fetch still waits", KeepWarmSession.fetches[look.dataStoreID])
+            assertNull("a page's fetch still waits", KeepWarmSession.fetches[page.dataStoreID])
+            assertSame("the fetch that asked was dropped", under, KeepWarmSession.fetches[asking.dataStoreID])
+            assertTrue("the fetch that asked was cancelled", under!!.isActive)
+            // A look that lands, and a page that loads, once Ovenlight has left.
+            KeepWarmSession.refreshIfDue(look, { asked += look.name; null }, this, afterLook = true)
+            KeepWarmSession.refreshIfDue(page, { asked += page.name; null }, this)
+            assertNull("a look's fetch started while Ovenlight was away", KeepWarmSession.fetches[look.dataStoreID])
+            assertNull("a page's fetch started while Ovenlight was away", KeepWarmSession.fetches[page.dataStoreID])
+            advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+            assertEquals("a fetch asked after Ovenlight left", emptyList<String>(), asked)
+        } finally {
+            // Back in front.
+            KeepWarmSession.setAway(false)
+        }
+        KeepWarmSession.refreshIfDue(page, { asked += page.name; null }, this)
+        assertNotNull("the fetch that ended counted as a try", KeepWarmSession.fetches[page.dataStoreID])
+        KeepWarmSession.removing(asking.dataStoreID) {}
+    }
+
+    /** A copy fetched while the phone's clock ran a day ahead is due once the clock is set right, as the lock counts such a time. */
+    @Test
+    fun testACopyFetchedAheadOfTheClockIsDue() = runTest {
+        val app = sessionApp
+        saveCopy(recipeBox, shared, app.dataStoreID, fetched = Instant.now() + 24.hours.toJavaDuration())
+        KeepWarmSession.refreshIfDue(app, { null }, this)
+        assertNotNull(KeepWarmSession.fetches[app.dataStoreID])
+        testScheduler.advanceUntilIdle()
     }
 
     /** The owner's nodes, whose computers serve [apps], each with a copy an hour old, so due for a new one. */

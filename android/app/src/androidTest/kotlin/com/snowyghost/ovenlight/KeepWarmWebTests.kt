@@ -7,6 +7,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.webkit.ProfileStore
@@ -21,12 +23,12 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.toJavaDuration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
-import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,19 +43,6 @@ import org.junit.runner.RunWith
 /** Waits for WebView's set-up, as every page does before its first load. */
 private fun webViewReady() {
     runBlocking { withTimeout(30_000) { WebViewSetup.state.first { it == WebViewSetup.State.Ready } } }
-}
-
-/** Runs [script] in [view] and returns its value, a string as itself and anything else as JSON. */
-private fun evaluate(view: WebView, script: String): String? {
-    val done = CountDownLatch(1)
-    var value: String? = null
-    onMain { view.evaluateJavascript(script) { value = it; done.countDown() } }
-    assertTrue("no answer from $script", done.await(10, TimeUnit.SECONDS))
-    return when (val decoded = JSONTokener(value ?: "null").nextValue()) {
-        is String -> decoded
-        JSONObject.NULL -> null
-        else -> decoded.toString()
-    }
 }
 
 /**
@@ -464,6 +453,29 @@ class CoordinatorLoadTests {
     }
 }
 
+/** The phone's copies, as Ovenlight comes and goes. */
+@RunWith(AndroidJUnit4::class)
+class CopyLifecycleTests {
+    /** A copy that grows too old while Ovenlight runs goes the next time it comes to the front, not at the next launch. */
+    @Test
+    fun testAnAgedCopyGoesWithoutARelaunch() {
+        val model = OvenlightApp.model
+        val store = CopyStore.shared
+        // An app's store, which the sweep of stores no app uses leaves alone.
+        val app = onMain { model.registry.add(URI("https://aged-copy.example.invalid/")) }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.moveToState(Lifecycle.State.CREATED)
+                saveCopy(recipeBox, store, app.dataStoreID, fetched = Instant.now() - CopyStore.maxAge.toJavaDuration() - java.time.Duration.ofMinutes(1))
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                waitFor("the copy to go") { !store.directory(app.dataStoreID).exists() }
+            }
+        } finally {
+            runBlocking(Dispatchers.Main) { model.registry.remove(app.id) }
+        }
+    }
+}
+
 /**
  * Android only: the phone's seal, with no key yet, as a copy's first bodies are sealed at once:
  * they share the one key the store makes, and a new key replaces it.
@@ -473,7 +485,8 @@ class KeystoreSealTests {
     @Test
     fun testFirstSealsAtOnceShareOneKey() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("keep-warm-copies")
+        val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        listOf("keep-warm-copies", "keep-warm-copies-unlocked").forEach(keyStore::deleteEntry)
         val seal = KeystoreSeal(context.getSystemService(KeyguardManager::class.java))
         val root = File(context.cacheDir, "copies-${UUID.randomUUID()}")
         try {

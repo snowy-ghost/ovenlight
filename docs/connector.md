@@ -367,13 +367,14 @@ ovenlight publish --slug recipe-box --keep-warm everyone
 - `off`: none.
 
 `status` shows any app that isn't on the default, and `share` says with each invite whose
-phones keep a copy. `check` warns about answers marked `Cache-Control: no-store`, which
-copies leave out. The connector keeps each person's copy, and the paths they used, in the
-`copies` folder of its state directory. It deletes both when the person is removed, when
-the setting no longer covers them, or when you unpublish the app. A copy also goes once
-it's 30 days old, and a path once the person hasn't used it for 30 days. A guest keeps
-their copy until Ovenlight on their phone next goes online and learns of it, 30 days at
-most.
+phones keep a copy. `check` warns when the app's start page is marked
+`Cache-Control: no-store`, which keeps every phone from keeping a copy. The connector
+keeps each person's copy, and the paths they used, in the `copies` folder of its state
+directory. It deletes both when the person is removed, when the setting no longer covers
+them, when you unpublish the app, or when you uninstall the connector. A copy also goes
+once it's 30 days old, a path once the person hasn't used it for 30 days, and both once
+the person hasn't opened the app for 30 days. Each phone keeps its copy, yours as well as
+a guest's, until Ovenlight there next goes online and learns of it, 30 days at most.
 
 ### Keep an app running
 
@@ -548,14 +549,18 @@ runs for apps, and the API credential) and its state (node state, guests and inv
 a Mac they are `~/.config/ovenlight` and `~/Library/Application Support/ovenlight`; on
 Linux, `~/.config/ovenlight` and `~/.local/state/ovenlight`, or under `$XDG_CONFIG_HOME`
 and `$XDG_STATE_HOME` when those are set; on Windows, one folder holds both:
-`%LOCALAPPDATA%\ovenlight`. Back them up. To move, stop the old computer's connector if it
-still runs (the uninstall script stops it and keeps its data), copy the folders to the new
-computer and install the connector there: every app and guest carries over. An app the
-connector runs needs its project folder at the same path on the new computer, and the
-tools its command uses; otherwise publish it again from its new folder with `--dir`. After
-restoring an older backup, run `ovenlight guests` and revoke anyone who shouldn't be
-there: a guest removed after that backup can regain access, and anyone who joined after it
-needs a new invite.
+`%LOCALAPPDATA%\ovenlight`. Back them up. Time Machine leaves out the Keep Warm copies, in
+the state folder's `copies`, and so does a Linux tool that honors its `CACHEDIR.TAG`, such
+as borg, restic or tar run with `--exclude-caches`. With any other tool, and on Windows,
+leave `copies` out yourself, so no backup keeps a person's pages past their 30 days. To
+move, stop the old computer's connector if it still runs (the uninstall script stops it
+and keeps its data, all but the Keep Warm copies), copy the folders to the new computer
+and install the connector there: every app and guest carries over. An app the connector
+runs needs its project folder at the same path on the new computer, and the tools its
+command uses; otherwise publish it again from its new folder with `--dir`. After restoring
+an older backup, run `ovenlight guests` and revoke anyone who shouldn't be there: a guest
+removed after that backup can regain access, and anyone who joined after it needs a new
+invite.
 
 Without a backup, first delete the old computer's app nodes in the admin console
 (Machines). Otherwise the new nodes come up named `<slug>-1`, and every saved tile and
@@ -598,4 +603,5 @@ since other services of yours may need it: `loginctl disable-linger` turns it of
 `--purge` deletes node state, the config, the stored API credential, guest records, the
 feedback inbox, the policy backups, the updater's record and settings, and the logs.
 Without it, all of that stays, so a reinstall needs no new logins and keeps updates off if
-you turned them off.
+you turned them off. Either way, the Keep Warm copies on this computer go, since only a
+running connector deletes them as they age. A reinstall needs none of them.
