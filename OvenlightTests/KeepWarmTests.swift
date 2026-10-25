@@ -207,6 +207,7 @@ final class CopyStoreTests: XCTestCase {
         // The next launch's: stores made since a launch wait for the next one's sweep.
         let store = CopyStore(root: made.root)
         XCTAssertNotNil(store.readStamp(for: kept))
+        XCTAssertNotNil(store.readStamp(for: gone))
         store.sweep(keeping: [kept])
         XCTAssertNotNil(store.stamp(for: kept), "still known, with nothing read again")
         XCTAssertNil(store.stamp(for: gone))
