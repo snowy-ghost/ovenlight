@@ -420,6 +420,40 @@ func TestARefusedStartPageIsNoCopy(t *testing.T) {
 	removedSoon(t, filepath.Join(s.dir, "bodies", first.Entries[0].Body))
 }
 
+// A refusal first noted while the clock ran ahead still ends the copy once the grace has
+// passed after the clock was set right, not once the clock catches up.
+func TestARefusalNotedAheadStillEnds(t *testing.T) {
+	s, c := storeIn(t)
+	var refused atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if refused.Load() {
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	opens(t, s, "sam", "/", "text/html")
+	if _, err := build(); err != nil {
+		t.Fatal(err)
+	}
+	c.add(6 * time.Hour)
+	refused.Store(true)
+	build()
+	c.add(-6 * time.Hour)
+	var err error
+	for i := range 60 {
+		c.add(time.Minute + time.Second)
+		if i%3 == 0 {
+			s.Keep(func(string) bool { return true })
+		}
+		_, err = build()
+	}
+	if !errors.Is(err, ErrNoCopy) {
+		t.Errorf("refused for an hour since the clock was set right: err = %v", err)
+	}
+}
+
 // A member who never opened / starts somewhere else, and / refused costs them nothing,
 // even after builds got answers for it.
 func TestAStartPageElsewhere(t *testing.T) {
@@ -731,6 +765,30 @@ func TestACopyGoesAMonthAfterThePersonStopsOpeningTheApp(t *testing.T) {
 			t.Fatalf("day %d: man = %+v, err = %v, paths %q", day, man, err, paths(s, "sam"))
 		}
 		c.add(24 * time.Hour)
+	}
+}
+
+// An open noted while the clock ran ahead ages from when the clock was set right, whether
+// the person's phone keeps asking for their copy (sam) or never asks again (kim).
+func TestAnOpenNotedAheadStillAges(t *testing.T) {
+	s, c := storeIn(t)
+	a := newApp(t, recipes)
+	c.add(10 * 24 * time.Hour)
+	opens(t, s, "sam", "/", "text/html")
+	opens(t, s, "kim", "/", "text/html")
+	c.add(-10 * 24 * time.Hour)
+	s.Keep(func(string) bool { return true })
+	var err error
+	for range 31 {
+		c.add(24 * time.Hour)
+		_, err = s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+		s.Keep(func(string) bool { return true })
+	}
+	s.mu.Lock()
+	kim := s.members["kim"]
+	s.mu.Unlock()
+	if !errors.Is(err, ErrNoCopy) || kim != nil {
+		t.Errorf("31 days after the clock was set right, with no open: sam's err = %v, kim's record %+v", err, kim)
 	}
 }
 
