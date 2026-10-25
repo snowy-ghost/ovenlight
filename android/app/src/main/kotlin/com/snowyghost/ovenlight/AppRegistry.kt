@@ -39,7 +39,7 @@ class AppRegistry(
          * Forgets what was kept about a removed app outside its data store, such as its status bar
          * tint, and disables its home screen shortcut.
          */
-        fun forget(app: WebApp) {}
+        suspend fun forget(app: WebApp) {}
 
         /** Deletes a data store's cookies, storage and caches, even while a web view still uses it. */
         suspend fun clear(store: UUID)

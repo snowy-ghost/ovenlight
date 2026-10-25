@@ -89,34 +89,38 @@ class PushRegistration(
      * to forget this phone for it, now or each time Ovenlight looks until it can be: a computer
      * asleep when the app goes would otherwise go on sealing copies for a key that's gone.
      */
-    fun forget(app: WebApp, apps: List<WebApp>) {
+    suspend fun forget(app: WebApp, apps: List<WebApp>) {
         val host = Discovery.normalizedHost(app.host)
         if (apps.any { Discovery.normalizedHost(it.host) == host }) return
-        forget(host, telling = app.hasConnector, through = app.membershipID)
+        val key = withContext(Dispatchers.IO) { keys.all().firstOrNull { it.host == host }?.key }
+        forget(host, key, telling = app.hasConnector, through = app.membershipID)
     }
 
     /**
      * Forgets, as [forget] does, each key whose app is gone, as one a removal cut short leaves. A
      * guest's key is told through the membership of its network, if one is left.
      */
-    fun sweep(keeping: List<WebApp>, memberships: List<Membership>) {
+    suspend fun sweep(keeping: List<WebApp>, memberships: List<Membership>) {
         val hosts = keeping.map { Discovery.normalizedHost(it.host) }.toSet()
-        for (key in keys.all()) {
+        for (key in withContext(Dispatchers.IO) { keys.all() }) {
             if (key.host in hosts) continue
             val membership = memberships.firstOrNull { it.networkDomain == InviteLink.networkDomain(key.host) }
-            forget(key.host, telling = key.owner || membership != null, through = if (key.owner) null else membership?.id)
+            forget(key.host, key.key, telling = key.owner || membership != null, through = if (key.owner) null else membership?.id)
         }
     }
 
-    /** [telling]: its connector has this phone's registration, which goes through the membership's node, or the owner's for null. */
-    private fun forget(host: String, telling: Boolean, through: String?) {
+    /**
+     * [key]: the app's, if this phone has one. [telling]: its connector has this phone's
+     * registration, which goes through the membership's node, or the owner's for null. The keys'
+     * file is read and written off the main thread, as Keystore opens each key.
+     */
+    private suspend fun forget(host: String, key: ByteArray?, telling: Boolean, through: String?) {
         sent.remove(host)
-        val key = keys.all().firstOrNull { it.host == host }?.key
         // The removal names the key, so it's made before the key goes.
         if (telling && key != null) {
             pending = pending + (host to Pending(removal(keys.publicKey(key)), through, now().toEpochMilli()))
         }
-        keys.delete(host)
+        withContext(Dispatchers.IO) { keys.delete(host) }
         if (telling && key != null) retryPending()
     }
 

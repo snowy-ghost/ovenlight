@@ -257,6 +257,50 @@ class MailboxTests {
         assertNull(store.copy(storeID, later))
     }
 
+    /**
+     * A mailbox copy ages from when its computer made it, not from when it came: one the relay
+     * withheld or replays lasts no longer than one fetched from the computer that day.
+     */
+    @Test
+    fun testAMailboxCopyAgesFromWhenItWasMade() = runTest {
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        val made = Instant.parse("2026-10-23T18:30:00Z")
+        assertEquals(made, store.stamp(storeID, now)?.fetched)
+        val end = made.plusMillis(CopyStore.maxAge.inWholeMilliseconds)
+        assertNotNull(store.copy(storeID, end.minusSeconds(1)))
+        assertNull(store.copy(storeID, end))
+    }
+
+    /**
+     * An ETag no request header can carry is never kept or sent: a request with it couldn't be
+     * made, and the slot would never be asked again. One a ledger already holds goes.
+     */
+    @Test
+    fun testAnETagNoHeaderCanCarryIsDropped() = runTest {
+        serve("copy", etag = "\"caf\u00e9\"")
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(304)
+        assertEquals(Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
+        assertNull(relayStub.seen.last().header("If-None-Match"))
+
+        val ledger = MailboxLedger(File(root, "old.json"))
+        ledger.set(MailboxLedger.Record(1, etag = "caf\u00e9"), target.slot)
+        val old = Mailbox(relay, relayStub.send, store, ledger, File(root, "staged"), sealing)
+        assertEquals(Mailbox.Outcome.Unchanged, old.refresh(target, unlocked = true, now))
+        assertNull(relayStub.seen.last().header("If-None-Match"))
+        assertNull(ledger.read()?.get(target.slot)?.etag)
+    }
+
+    /** What was staged for a store no app uses goes with the sweep of copies. */
+    @Test
+    fun testStagedCopiesOfStoresGoneAreSwept() = runTest {
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        mailbox.sweepStaged(setOf(storeID))
+        assertTrue(mailbox.hasStaged(storeID))
+        mailbox.sweepStaged(emptySet())
+        assertFalse(mailbox.hasStaged(storeID))
+    }
+
     /** A locked wake asks with the staged manifest's ETag, and a staging cut short keeps the bodies it brought for the next try. */
     @Test
     fun testStagedBodiesAndETagOutlastATry() = runTest {

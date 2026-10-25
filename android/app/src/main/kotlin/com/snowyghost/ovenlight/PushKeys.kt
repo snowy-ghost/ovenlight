@@ -115,7 +115,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     @Synchronized
     fun key(host: String, owner: Boolean, create: Boolean): ByteArray? {
         val name = Discovery.normalizedHost(host)
-        val saved = read()
+        val saved = read() ?: return null
         saved[name]?.let { found ->
             opened(name, found)?.let { key ->
                 if (found.owner != owner) write(saved + (name to Saved(owner, found.key)))
@@ -124,13 +124,13 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         }
         if (!create) return null
         val key = sealing.newPushKey()
-        write(read() + (name to Saved(owner, Base64.getEncoder().encodeToString(sealed(key, name)))))
+        write(saved + (name to Saved(owner, Base64.getEncoder().encodeToString(sealed(key, name)))))
         return key
     }
 
     /** Every app's key, for a wake's record to be tried with. */
     @Synchronized
-    fun all(): List<AppKey> = read().mapNotNull { (host, saved) -> opened(host, saved)?.let { AppKey(host, saved.owner, it) } }
+    fun all(): List<AppKey> = read().orEmpty().mapNotNull { (host, saved) -> opened(host, saved)?.let { AppKey(host, saved.owner, it) } }
 
     /** The public half, as connectors take it: its raw 32 bytes in standard base64. */
     fun publicKey(key: ByteArray): String = Base64.getEncoder().encodeToString(sealing.publicKey(key))
@@ -138,7 +138,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     /** An app removed from Ovenlight: what its connector still seals no longer opens. */
     @Synchronized
     fun delete(host: String) {
-        val saved = read()
+        val saved = read() ?: return
         val name = Discovery.normalizedHost(host)
         if (name in saved) write(saved - name)
     }
@@ -161,8 +161,12 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         return seal.seal(key, host)
     }
 
-    private fun read(): Map<String, Saved> =
-        runCatching { if (file.exists()) json.decodeFromString<Map<String, Saved>>(file.readText()) else emptyMap() }.getOrDefault(emptyMap())
+    /**
+     * The file's keys, or null when it's there but can't be read: nothing is written over it then,
+     * which would lose every key it holds, so no key is made or deleted until it reads.
+     */
+    private fun read(): Map<String, Saved>? =
+        runCatching { if (file.exists()) json.decodeFromString<Map<String, Saved>>(file.readText()) else emptyMap() }.getOrNull()
 
     private fun write(saved: Map<String, Saved>) = CopyStore.write(file, json.encodeToString(saved).toByteArray())
 

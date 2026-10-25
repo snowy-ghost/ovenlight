@@ -505,6 +505,8 @@ class AppPage(
                     Reach.Unreachable -> Unit
                 }
             }
+            // A copy the mailbox brought meanwhile stands in for Can't Reach.
+            if (mutableGate.value == AppLoadGate.Unreachable && copyMade.value == null && keepWarm?.hasCopy == true && showCopy()) continue
             if (until?.hasPassedNow() == true) return
             delay(AppLoadGate.quietRetryInterval)
             if (!shown) return

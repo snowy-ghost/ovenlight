@@ -104,7 +104,7 @@ class PushTests {
 
     /** Keys of apps gone go at launch, and the owner's connector is told to forget this phone. */
     @Test
-    fun testTheKeysOfAppsGoneAreSwept() {
+    fun testTheKeysOfAppsGoneAreSwept() = runTest {
         val preferences = MemoryStore()
         for ((host, owner) in listOf("chores.example.ts.net" to true, "gone.example.ts.net" to true, "guide.other.ts.net" to false)) {
             assertNotNull(keys.key(host, owner, create = true))
@@ -120,7 +120,7 @@ class PushTests {
 
     /** Android only: a removed app's key goes and its connector is owed the removal, unless another app at its host keeps the key. */
     @Test
-    fun testARemovedAppsKeyGoesUnlessAnotherAppKeepsIt() {
+    fun testARemovedAppsKeyGoesUnlessAnotherAppKeepsIt() = runTest {
         val preferences = MemoryStore()
         val push = registration(preferences)
         val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
@@ -144,6 +144,16 @@ class PushTests {
         assertFalse("sealed", onDisk.contains(Base64.getEncoder().encodeToString(key)))
         assertArrayEquals("after a restart", key, PushKeys(file, seal, sealing).key("chores.example.ts.net", owner = true, create = false))
         assertNull("under another Keystore key, none", PushKeys(file, KeySeal.random(), sealing).key("chores.example.ts.net", owner = true, create = false))
+    }
+
+    /** Android only: a keys file that can't be read is never written over, which would lose every key in it. */
+    @Test
+    fun testAnUnreadableKeysFileIsKept() {
+        val file = File(temp.root, "keys.json").apply { writeText("{not json") }
+        val keys = PushKeys(file, KeySeal.random(), sealing)
+        assertNull(keys.key("chores.example.ts.net", owner = true, create = true))
+        keys.delete("chores.example.ts.net")
+        assertEquals("{not json", file.readText())
     }
 }
 

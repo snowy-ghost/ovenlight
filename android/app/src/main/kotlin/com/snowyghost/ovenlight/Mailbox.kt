@@ -138,14 +138,20 @@ class Mailbox(
         val record = records[target.slot]
         // The ETag says only that the copy here, or the one staged while locked, is that
         // manifest's, so it's asked with only while that copy is still here.
-        val etag = (if (unlocked) null else stagedETag(target.storeID))
-            ?: record?.etag?.takeIf { record.store == null || (record.store == target.storeID.toString() && store.exists(target.storeID)) }
+        var stored = record?.etag?.takeIf { record.store == null || (record.store == target.storeID.toString() && store.exists(target.storeID)) }
+        // One no request can carry, as a ledger from before ETags were checked may hold, is dropped.
+        if (stored != null && !isHeaderValue(stored)) {
+            ledger.set(record!!.copy(etag = null), target.slot)
+            stored = null
+        }
+        val etag = (if (unlocked) null else stagedETag(target.storeID)) ?: stored
         val answer = get("v1/box/m/${target.slot}", MAX_OBJECT, etag) ?: return Outcome.Failed
         if (!currentCoroutineContext().isActive) return Outcome.Failed
         return when (answer.status) {
             304 -> Outcome.Unchanged
             404 -> Outcome.None
-            200 -> apply(answer.body, answer.header("ETag"), target, record, unlocked, now, stagedFirst(target.storeID))
+            // An ETag no request could carry back is none.
+            200 -> apply(answer.body, answer.header("ETag")?.takeIf(::isHeaderValue), target, record, unlocked, now, stagedFirst(target.storeID))
             else -> Outcome.Failed
         }
     }
@@ -179,10 +185,16 @@ class Mailbox(
         stagingFolder(storeID).deleteRecursively()
     }
 
+    /** Deletes what was staged for stores no app uses, as a removal cut short leaves it. */
+    fun sweepStaged(keeping: Set<UUID>) {
+        val kept = keeping.map { it.toString().uppercase() }.toSet()
+        staging.listFiles()?.filter { it.name !in kept }?.forEach { it.deleteRecursively() }
+    }
+
     private fun stagingFolder(storeID: UUID) = File(staging, storeID.toString().uppercase())
 
     private fun stagedETag(storeID: UUID): String? =
-        if (hasStaged(storeID)) runCatching { File(stagingFolder(storeID), ETAG).readText() }.getOrNull()?.ifEmpty { null } else null
+        if (hasStaged(storeID)) runCatching { File(stagingFolder(storeID), ETAG).readText() }.getOrNull()?.takeIf(::isHeaderValue) else null
 
     /** A body object as staged, or else from the relay. */
     private fun stagedFirst(storeID: UUID): BodyFetch {
@@ -234,8 +246,10 @@ class Mailbox(
                     ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
                     return Outcome.Unchanged
                 }
+                // Aged from when its computer made it, not when it came: a copy the relay withheld
+                // or replays lasts no longer than one fetched from the computer that day would.
                 if (!bring(copy, manifest.sealedBodies, target.storeID, fetch) || !currentCoroutineContext().isActive ||
-                    runCatching { store.commit(plain, now, target.storeID) }.isFailure
+                    runCatching { store.commit(plain, minOf(now, copy.made), target.storeID) }.isFailure
                 ) {
                     return Outcome.Failed
                 }
@@ -365,6 +379,9 @@ class Mailbox(
         private const val MANIFEST = "manifest"
         private const val ETAG = "etag"
 
+        /** Whether a request header can carry [text] as it is: OkHttp takes tab and printable ASCII only. */
+        fun isHeaderValue(text: String): Boolean = text.isNotEmpty() && text.all { it == '\t' || it in ' '..'~' }
+
         /** An object's name: 16 bytes in unpadded base64url. */
         fun isName(text: String): Boolean = text.length == 22 && text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }
     }
@@ -381,11 +398,18 @@ object PilotLightRelay {
         (if (debugBuild) preferences.getString(OVERRIDE_KEY) else null)?.let { if (it.endsWith("/")) it else "$it/" }?.takeIf { it.toHttpUrlOrNull() != null }
             ?: PRODUCTION
 
+    /** The longest a body object's request may take, all told. */
+    const val BODY_LIMIT_SECONDS = 120L
+
+    /** The longest a manifest or starter's request may take, all told. */
+    const val MANIFEST_LIMIT_SECONDS = 30L
+
     /**
      * A session straight to the relay, never through the core's proxy or one the phone has set,
      * with no cache, which follows a redirect only to the relay itself over HTTPS. A request ends
-     * after 15 seconds with nothing arriving, never for its size, so a full copy lands on a slow
-     * link.
+     * after 15 seconds with nothing arriving, and after [BODY_LIMIT_SECONDS] in all for a body
+     * object or [MANIFEST_LIMIT_SECONDS] for any other, so a relay that sends a byte now and then
+     * can't hold a fetch, and the store it's for, for long.
      */
     fun session(relay: String): Send {
         val home = relay.toHttpUrl()
@@ -397,7 +421,9 @@ object PilotLightRelay {
                 chain.proceed(chain.request())
             }
             .build()
-        return { request -> client.fetch(request) }
+        val bodies = client.newBuilder().callTimeout(BODY_LIMIT_SECONDS, TimeUnit.SECONDS).build()
+        val others = client.newBuilder().callTimeout(MANIFEST_LIMIT_SECONDS, TimeUnit.SECONDS).build()
+        return { request -> (if (request.url.encodedPath.startsWith("/v1/box/c/")) bodies else others).fetch(request) }
     }
 
     fun follows(url: HttpUrl, relay: HttpUrl): Boolean = url.isHttps && url.host == relay.host && url.port == relay.port
