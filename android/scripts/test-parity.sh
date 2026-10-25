@@ -42,14 +42,33 @@ testOnlyTLSGoesThrough                          # iPhone only: the front proxy. 
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
-testAClaimGivesTheStarterAppItsNames           # iPhone only: starter copies are Pilot Light's mailbox
-testAStarterAppIsSavedWhere10SkipsIt           # iPhone only, as above
-testAClaimEndsTheStarter                       # iPhone only, as above
-testAStarterWaitsOnItsInvitesClaim             # iPhone only, as above
-testAStarterFindsItsClaimAfter10SavesTheMemberships  # iPhone only, as above
-testAStarterAnotherInviteClaimedKeepsItsCopy   # iPhone only, as above
-testRemovingAStarterWithdrawsItsInvite         # iPhone only, as above
-testOnlyAStateWithNoLoginRegistersWithTheKey   # iPhone only, as above: whether a starter may open
+testAClaimGivesTheStarterAppItsNames           # starter copies: the Android Pilot Light plan's phase 4b
+testAStarterAppIsSavedWhere10SkipsIt           # phase 4b, as above
+testAClaimEndsTheStarter                       # phase 4b, as above
+testAStarterWaitsOnItsInvitesClaim             # phase 4b, as above
+testAStarterFindsItsClaimAfter10SavesTheMemberships  # phase 4b, as above
+testAStarterAnotherInviteClaimedKeepsItsCopy   # phase 4b, as above
+testRemovingAStarterWithdrawsItsInvite         # phase 4b, as above
+testOnlyAStateWithNoLoginRegistersWithTheKey   # phase 4b, as above: whether a starter may open
+testAStarterOpensOnlyWithTheConnectorsSignature  # phase 4b, as above. android/core's TestOpensTheMailboxVectors opens the starter vectors
+testTheInviteLinkCarriesTheSigningKey          # phase 4b, as above
+testOpensAStarterOnlyWhenSigned                # phase 4b, as above
+testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
+testAppMessagesShowUnderTheAppAndComeQuietlyWhenOld  # notifications: the Android Pilot Light plan's phase 2 (FCM)
+testTheSleepAlertNamesTheComputerAndItsApps    # phase 2, as above
+testRenderingOpensReplacesAndRemembers         # phase 2, as above
+testATapOpensOnlyWhatAKeyOpens                 # phase 2, as above
+testAMessageOpensOnlyAsTheAppWhoseKeyOpensIt   # phase 2, as above
+testSeenForgetsAfterADay                       # phase 2, as above
+testANotificationsPageStaysOnItsApp            # phase 2, as above
+testAClaimSaysHowLongItWaited                  # Pilot Light's counts for the owner (claim waits, missing copies) aren't on Android yet
+testMissesRideWithTheRegistration              # as above: a registration carries no misses until Android counts them
+testTheTestOpensOnlyWithTheSelfKey             # the purchase and its status: Play Billing, the Android Pilot Light plan's phase 5
+testAConnectorWithoutPilotLightIsTooOld        # phase 5, as above
+testTheCardSaysWhatWasMissed                   # phase 5, as above
+testAShortWaitIsLessThanAMinute                # phase 5, as above
+testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play Billing's tests come with phase 5
+testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only, as above
 testAnotherAppsViewReachesTheHostLiveWhileItsCopyShows  # iPhone only: no front proxy. Android routes per view by interception (shouldInterceptRequest)
 testOpeningFindsACopyNotReadYet                 # iPhone only: Android's openCopy reads the copy itself, and asks no stamp first
 testARefusedWriteOverTheLimitGetsItsAnswer      # iPhone only: WebView never hands a copy a request's body, which the copy server reads and drops
@@ -72,8 +91,6 @@ EOF
 # Swift test files with no Kotlin twins, each with its reason: every test in them is excluded.
 excluded_files() {
   sed 's/#.*//' <<'EOF' | awk 'NF { print $1 }'
-OvenlightTests/PushTests.swift      # Pilot Light is iPhone only until Android's Pilot Light plan
-OvenlightTests/MailboxTests.swift   # the mailbox is Pilot Light's, iPhone only until the same plan
 EOF
 }
 
