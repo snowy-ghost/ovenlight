@@ -13,6 +13,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.net.URI
 import java.util.Collections
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -459,6 +462,91 @@ class WebViewPoolTests {
         onMain { page.appeared() }
         waitFor("the copy, at the next return", 20_000) { onMain { page.copyMade.value != null } }
     }
+
+    /**
+     * A live page of the app at /notes, [body], after its start page, marked kept. Its computer
+     * goes while it's on screen, so it gives way to its copy, at the copy's start page. [script]
+     * runs in the live page as the copy opens, before its page's load starts, or with [started]
+     * once WebView has asked for the copy's page, which waits for it. The copy's page comes all
+     * the same.
+     */
+    private fun copysPageComes(body: String, script: String, started: Boolean = false) {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val asked = CountDownLatch(1)
+        val ran = CountDownLatch(1)
+        val page = open(app, reachable = reachable::get) { request ->
+            when {
+                copyMade.value == null && request.url.path == "/notes" -> WebResourceResponse(
+                    "text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                    "<!doctype html><title>Notes</title>$body".byteInputStream(),
+                )
+                copyMade.value == null -> live()
+                // The copy's first page waits for the script.
+                request.isForMainFrame && asked.count > 0 -> {
+                    asked.countDown()
+                    ran.await(10, TimeUnit.SECONDS)
+                    null
+                }
+                else -> null
+            }
+        }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        onMain { page.view.loadUrl("${app.startURL}notes") }
+        waitFor("the live notes page") { onMain { page.hasLoadedOnce.value } && evaluate(page.view, "document.title") == "Notes" }
+        evaluate(page.view, "window.kept = 'yes'")
+        val ranIn = ArrayBlockingQueue<String>(1)
+        val run = { page.view.evaluateJavascript("$script; String(window.kept)") { ranIn.offer(it) } }
+        reachable.set(false)
+        onMain {
+            // At once as the copy shows, which comes just before its page's load.
+            if (!started) {
+                scope.launch(Dispatchers.Main.immediate) {
+                    page.copyMade.first { it != null }
+                    run()
+                }
+            }
+            page.appeared()
+        }
+        waitFor("the copy", 20_000) { onMain { page.copyMade.value != null } }
+        if (started) {
+            assertTrue("WebView never asked for the copy's page", asked.await(10, TimeUnit.SECONDS))
+            onMain { run() }
+        }
+        val result = try {
+            ranIn.poll(10, TimeUnit.SECONDS)
+        } finally {
+            ran.countDown()
+        }
+        assertEquals("the copy's page had come", "\"yes\"", result)
+        waitFor("the copy's page, not the live page at its address") { evaluate(page.view, "String(window.kept)") != "yes" }
+        assertEquals("Recipe Box", evaluate(page.view, "document.querySelector('h1').textContent"))
+    }
+
+    /**
+     * The person taps a link within the live page (`#top`) as its copy's first page is on its
+     * way. The copy's page comes all the same.
+     */
+    @Test
+    fun testTheCopysPageComesAfterAnAnchorTapAsItOpens() =
+        copysPageComes("<p id='top'>Notes</p><a id='up' href='#top'>Top</a>", "document.getElementById('up').click()")
+
+    /** As an anchor, a button made of `<a href="#">`. */
+    @Test
+    fun testTheCopysPageComesAfterAnEmptyHashLinkAsItOpens() =
+        copysPageComes("<a id='up' href='#'>Menu</a>", "document.getElementById('up').click()")
+
+    /** As an anchor, the live page's own script setting its fragment, as a hash router does. */
+    @Test
+    fun testTheCopysPageComesAfterAHashChangeAsItOpens() = copysPageComes("<p>Notes</p>", "location.hash = 'x'")
+
+    /** As a hash change as the copy opens, once WebView has asked for the copy's page. */
+    @Test
+    fun testTheCopysPageComesAfterAHashChangeOnceItStarted() = copysPageComes("<p>Notes</p>", "location.hash = 'x'", started = true)
+
+    /** The live page stops loading (`window.stop()`) as its copy's first page is on its way. */
+    @Test
+    fun testTheCopysPageComesAfterTheLivePageStopsAsItOpens() = copysPageComes("<p>Notes</p>", "window.stop()")
 
     @Test
     fun testAnAppNoLongerListedGetsNoWebView() {
