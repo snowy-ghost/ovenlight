@@ -295,8 +295,9 @@ func (m *member) openedLately(now time.Time) bool {
 }
 
 // settle moves the times noted while the clock ran ahead back to now, so they age from
-// when it was set right. A copy's time and a failed build's stay as they are, since fresh
-// reads a time ahead as stale.
+// when it was set right. A copy made ahead becomes one made Fresh ago, so it isn't handed
+// out as new, in a new manifest since a handler may still be writing the old one. A failed
+// build's time stays, since fresh reads a time ahead as stale.
 func (m *member) settle(now time.Time) bool {
 	moved := false
 	back := func(t *time.Time) {
@@ -309,6 +310,11 @@ func (m *member) settle(now time.Time) bool {
 	for i := range m.Requests {
 		back(&m.Requests[i].Seen)
 		back(&m.Requests[i].Answered)
+	}
+	if m.Manifest != nil && m.Manifest.Made.After(now) {
+		stale := *m.Manifest
+		stale.Made, moved = now.Add(-Fresh).UTC().Truncate(time.Second), true
+		m.Manifest = &stale
 	}
 	return moved
 }
