@@ -812,8 +812,8 @@ final class KeepWarmWebTests: XCTestCase {
     }
 
     /// A large write, as a photo's upload, gets the copy's answer every time: the page reads
-    /// read_only, final, and never a dropped connection it could take for the network and
-    /// send again once live.
+    /// read_only, and never a dropped connection it could take for the network and send
+    /// again once live.
     func testARefusedWriteOverTheLimitGetsItsAnswer() async throws {
         let server = try await showCopy()
         let browser = try makeBrowser()
