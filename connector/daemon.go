@@ -488,7 +488,9 @@ type controlReply struct {
 	EnvError string `json:"envError,omitempty"`
 	// PilotLight is in the status, notify and pilot-light replies.
 	PilotLight *pilotView `json:"pilotLight,omitempty"`
-	Notified   *int       `json:"notified,omitempty"` // devices a notify went to
+	Notified   *int       `json:"notified,omitempty"` // phones a notify went to
+	// NotifyPhoneLimit is the phones a notify is for that the relay held it back from.
+	NotifyPhoneLimit int `json:"notifyPhoneLimit,omitempty"`
 	// SelfUpdating is set when the connector updates itself (see selfUpdating).
 	SelfUpdating bool `json:"selfUpdating,omitempty"`
 }

@@ -127,7 +127,7 @@ func (d *daemon) notifyHandler(addr string) http.Handler {
 			writeError(w, http.StatusBadRequest, codeBadRequest, `"to" is a list of user IDs, as Ovenlight-User-Id gives them, or "everyone"`)
 			return
 		}
-		devices, err := d.notify(r.Context(), slug, to, everyone, body.Title, body.Body, body.Path)
+		sent, err := d.notify(r.Context(), slug, to, everyone, body.Title, body.Body, body.Path)
 		var ne *notifyError
 		switch {
 		case errors.As(err, &ne):
@@ -139,7 +139,7 @@ func (d *daemon) notifyHandler(addr string) http.Handler {
 			log.Printf("[%s] notifying: %v", slug, err)
 			writeError(w, http.StatusInternalServerError, codeInternal, fmt.Sprintf("the connector couldn't send it: %v", err))
 		default:
-			writeJSON(w, http.StatusOK, map[string]int{"devices": devices})
+			writeJSON(w, http.StatusOK, sent)
 		}
 	})
 }

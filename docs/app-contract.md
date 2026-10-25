@@ -293,10 +293,14 @@ service reads none of it ([security.md](security.md#pilot-light)).
   time the connector itself starts.
 - **From anything else:** `ovenlight notify <slug> --to <person> --title <text>`
   ([connector.md](connector.md#notifications)).
-- **Answers:** 200 `{"devices": n}`, the iPhones it went to, which is 0 while nobody it's
-  for has a device that takes the app's notifications. 400 `bad_request`, 401 for another
-  token, 402 `not_subscribed` without the owner's Pilot Light, 429 `rate_limited` with
-  `Retry-After`, and 503 `unavailable` while Pilot Light's relay can't be reached.
+- **Answers:** 200 `{"devices": n}`, the phones it went to, which is 0 while nobody it's
+  for has a phone that takes the app's notifications. `phoneLimit`, present when any, is
+  the phones it's for that Pilot Light's relay held it back from: it sends a computer's
+  notifications and sleep alerts to at most 10 phones in 30 days, and a phone's place
+  frees up 30 days after its last one, so the owner makes room by removing guests who no
+  longer use the app. 400 `bad_request`, 401 for another token, 402 `not_subscribed`
+  without the owner's Pilot Light, 429 `rate_limited` with `Retry-After`, and 503
+  `unavailable` while Pilot Light's relay can't be reached.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
   that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most 60
   messages an hour to one person and 600 an hour in all.

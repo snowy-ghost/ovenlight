@@ -46,7 +46,7 @@ func (d *daemon) handlePilotControl(req controlRequest, reply controlReply) cont
 		if err != nil {
 			return controlReply{Error: err.Error()}
 		}
-		reply.Notified = &sent
+		reply.Notified, reply.NotifyPhoneLimit = &sent.Devices, sent.PhoneLimit
 	case "pilot-light":
 		if req.Alerts != nil {
 			if err := d.pilot.setAlerts(*req.Alerts); err != nil {
@@ -130,22 +130,34 @@ func cmdNotify(args []string) error {
 	if err != nil {
 		return daemonRequired(p, err)
 	}
-	sent := 0
+	sent := notified{PhoneLimit: reply.NotifyPhoneLimit}
 	if reply.Notified != nil {
-		sent = *reply.Notified
+		sent.Devices = *reply.Notified
 	}
 	if *asJSON {
-		return json.NewEncoder(os.Stdout).Encode(map[string]int{"devices": sent})
+		return json.NewEncoder(os.Stdout).Encode(sent)
 	}
-	switch sent {
-	case 0:
-		fmt.Println("Sent to no device: nobody it's for has a device that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there.")
-	case 1:
-		fmt.Println("Sent to 1 device.")
-	default:
-		fmt.Printf("Sent to %d devices.\n", sent)
-	}
+	fmt.Println(notifiedLine(sent))
 	return nil
+}
+
+// phoneLineHelp says what the relay's 10-phone line is and how the owner makes room.
+const phoneLineHelp = "Pilot Light's relay sends this computer's notifications and sleep alerts to at most 10 phones in 30 days, " +
+	"and a phone's place frees up 30 days after its last one. To make room, remove guests who no longer use your apps: " +
+	"ovenlight guests shows when each last opened them, and ovenlight revoke <name> removes one."
+
+// notifiedLine says where a notify went, for notify.
+func notifiedLine(sent notified) string {
+	switch {
+	case sent.Devices == 0 && sent.PhoneLimit > 0:
+		return "Sent to no phone: the relay's line of 10 phones for this computer is full, and the phones it's for are past it. " + phoneLineHelp
+	case sent.Devices == 0:
+		return "Sent to no phone: nobody it's for has a phone that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there."
+	case sent.PhoneLimit > 0:
+		return fmt.Sprintf("Sent to %s. The relay's line of 10 phones for this computer is full, so %s didn't get it. %s",
+			plural(sent.Devices, "phone"), plural(sent.PhoneLimit, "more phone"), phoneLineHelp)
+	}
+	return fmt.Sprintf("Sent to %s.", plural(sent.Devices, "phone"))
 }
 
 func cmdPilotLight(args []string) error {
@@ -189,7 +201,7 @@ func pilotLine(v *pilotView) string {
 	if v == nil {
 		return "Pilot Light: the running connector predates it; restart it."
 	}
-	devices := plural(v.Devices, "device") + " registered"
+	devices := plural(v.Devices, "phone") + " registered"
 	alert := "the sleep alert is on"
 	if !v.Alerts {
 		alert = "the sleep alert is off (ovenlight pilot-light alerts on)"
