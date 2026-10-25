@@ -1087,7 +1087,11 @@ final class KeepWarmWebTests: XCTestCase {
         let credential = front.credential(for: ownView)
         let wrong = try await frontProxyAnswer(username: credential.username, password: "guess")
         XCTAssertEqual(wrong, Data([1, 1]))
-        let guessed = try await frontProxyAnswer(username: "guess." + ownView.uuidString, password: credential.password)
+        // A guess as long as the real username, so that only the prefix turns it away.
+        let store = "." + ownView.uuidString
+        XCTAssertTrue(credential.username.hasSuffix(store))
+        XCTAssertNotNil(UUID(uuidString: String(credential.username.dropLast(store.count))), "the guess would be the wrong length")
+        let guessed = try await frontProxyAnswer(username: UUID().uuidString + store, password: credential.password)
         XCTAssertEqual(guessed, Data([1, 1]), "a store's name alone lets it in")
         let right = try await frontProxyAnswer(username: credential.username, password: credential.password)
         XCTAssertEqual(right, Data([1, 0]))
