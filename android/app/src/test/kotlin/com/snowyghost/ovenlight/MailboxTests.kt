@@ -539,6 +539,26 @@ class MailboxTests {
         assertFalse("due at once", KeepWarmSession.recent(store.stamp(fresh.storeID, now)!!.fetched, now))
     }
 
+    /** Missing and old copies ride with the next registration, and a 200 clears what it took. */
+    @Test
+    fun testMissesRideWithTheRegistration() {
+        val misses = CopyMisses(MemoryStore())
+        assertNull(misses.counts(host))
+        misses.note(CopyMisses.Kind.None, host)
+        misses.note(CopyMisses.Kind.None, host.uppercase())
+        misses.note(CopyMisses.Kind.Old, host)
+        val counts = misses.counts(host)!!
+        assertEquals(CopyMisses.Counts(none = 2, old = 1), counts)
+        val fields = Json.parseToJsonElement(PushRegistration.body(PushRegistration.body("k"), counts)).jsonObject
+        assertEquals(JsonObject(mapOf("none" to JsonPrimitive(2), "old" to JsonPrimitive(1))), fields["misses"])
+        assertEquals(JsonPrimitive("k"), fields["key"])
+        misses.note(CopyMisses.Kind.Old, host) // while the registration was on its way
+        misses.clear(counts, host)
+        assertEquals(CopyMisses.Counts(none = 0, old = 1), misses.counts(host))
+        misses.clear(CopyMisses.Counts(none = 0, old = 1), host)
+        assertNull(misses.counts(host))
+    }
+
     /** A copy brought from the computer, made at [made]. */
     private fun commitDirect(made: String, into: UUID) {
         val body = MailboxVectors.bodyPlain

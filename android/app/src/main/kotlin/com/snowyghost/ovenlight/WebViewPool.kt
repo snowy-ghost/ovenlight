@@ -23,6 +23,8 @@ class WebViewPool(
     private val scope: CoroutineScope,
     /** Ovenlight is locked: nothing downloads, captures or opens a page's dialogs. */
     val isLocked: StateFlow<Boolean>,
+    /** Where pages count the copies they missed, for the next registration to take. */
+    val misses: CopyMisses = CopyMisses(PreferencesStore(context)),
 ) {
     private val pages = mutableMapOf<UUID, AppPage>()
     private val recent = mutableListOf<UUID>()

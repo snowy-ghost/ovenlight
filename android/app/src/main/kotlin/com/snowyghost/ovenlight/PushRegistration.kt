@@ -4,6 +4,7 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -38,6 +39,7 @@ class PushRegistration(
      */
     private val sent = ConcurrentHashMap<String, String>()
     private val sending = mutableSetOf<String>()
+    private val misses = CopyMisses(preferences)
 
     /** Registers each app whose computer answered its node's last look, when due, and sends each removal still owed. */
     fun registerAll(apps: List<WebApp>) {
@@ -53,16 +55,20 @@ class PushRegistration(
     /** Sends this phone's registration to the app's connector, when due. */
     fun registerIfDue(app: WebApp, node: MembershipNode) {
         val host = Discovery.normalizedHost(app.host)
-        // One sent stands while its key does: nothing on Android changes a registration yet.
-        if (sent.containsKey(host) || host in sending || host in pending) return
+        // One sent stands while its key does, nothing on Android changing a registration yet,
+        // unless copies were missed since.
+        if ((sent.containsKey(host) && misses.counts(host) == null) || host in sending || host in pending) return
         val session = node.makeSession(TIMEOUT) ?: return
         sending += host
         scope.launch {
             try {
                 // The key is read, or made, off the main thread: Keystore and a file.
-                val body = withContext(Dispatchers.IO) { due(app) } ?: return@launch
-                when (val outcome = post(body, host, session)) {
-                    Outcome.Registered -> sent[host] = body
+                val (body, missed) = withContext(Dispatchers.IO) { due(app) } ?: return@launch
+                when (val outcome = post(missed?.let { body(body, it) } ?: body, host, session)) {
+                    Outcome.Registered -> {
+                        sent[host] = body
+                        missed?.let { misses.clear(it, host) }
+                    }
                     is Outcome.Refused -> log("$host refused the registration with ${outcome.status}")
                     // A connector without Pilot Light, or not reached: asked again at the next look.
                     Outcome.Unsupported, null -> {}
@@ -74,13 +80,16 @@ class PushRegistration(
     }
 
     /**
-     * The registration the app's connector is owed, with the app's key, made on first use. Due
-     * once each launch and again whenever it changes. Null while none is due.
+     * The registration the app's connector is owed, with the app's key, made on first use, and
+     * the copies missed since the last one, which ride along and are counted once. Due once each
+     * launch and again whenever it changes. Null while none is due.
      */
-    fun due(app: WebApp): String? {
+    fun due(app: WebApp): Pair<String, CopyMisses.Counts?>? {
         val host = Discovery.normalizedHost(app.host)
         val key = keys.key(host, owner = !app.isShared, create = true) ?: return null
-        return body(keys.publicKey(key)).takeIf { sent[host] != it }
+        val body = body(keys.publicKey(key))
+        val missed = misses.counts(host)
+        return (body to missed).takeIf { sent[host] != body || missed != null }
     }
 
     /**
@@ -203,7 +212,55 @@ class PushRegistration(
             sortedMapOf("key" to JsonPrimitive(key), "alerts" to JsonPrimitive(false), "wakes" to JsonPrimitive(false), "sleep" to JsonPrimitive(false)),
         ).toString()
 
+        /** A registration with the copies missed since the last one. */
+        fun body(body: String, misses: CopyMisses.Counts): String {
+            val fields = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return body
+            val counts = listOf("none" to misses.none, "old" to misses.old).filter { it.second > 0 }.associate { (kind, n) -> kind to JsonPrimitive(n) }
+            return JsonObject((fields + ("misses" to JsonObject(counts))).toSortedMap()).toString()
+        }
+
         /** A removed app's: forget this phone's registration, by the key the app had. */
         fun removal(key: String): String = JsonObject(sortedMapOf("key" to JsonPrimitive(key), "remove" to JsonPrimitive(true))).toString()
+    }
+}
+
+/**
+ * The openings, per app host, where a copy would have stepped in for an app whose computer
+ * couldn't be reached, but there was none (`none`: no copy, or none with its start page) or
+ * only one older than a day (`old`). Each registration takes them to the app's connector, which
+ * tells the owner, and a 200 clears what it took. Pages count on the main thread and
+ * registrations read off it, so each change holds one lock.
+ */
+class CopyMisses(private val preferences: KeyValueStore) {
+    enum class Kind { None, Old }
+
+    @Serializable
+    data class Counts(val none: Int = 0, val old: Int = 0)
+
+    private var all: Map<String, Counts>
+        get() = preferences.getString(KEY)?.let { runCatching { json.decodeFromString<Map<String, Counts>>(it) }.getOrNull() }.orEmpty()
+        set(value) = preferences.putString(KEY, json.encodeToString(value))
+
+    fun note(kind: Kind, host: String) = synchronized(CopyMisses) {
+        val host = Discovery.normalizedHost(host)
+        val counts = all[host] ?: Counts()
+        all = all + (host to if (kind == Kind.None) counts.copy(none = counts.none + 1) else counts.copy(old = counts.old + 1))
+    }
+
+    /** Null when there are none. */
+    fun counts(host: String): Counts? = synchronized(CopyMisses) { all[Discovery.normalizedHost(host)]?.takeIf { it != Counts() } }
+
+    /** Takes away what a registration carried, keeping any counted while it was on its way. */
+    fun clear(sent: Counts, host: String) = synchronized(CopyMisses) {
+        val host = Discovery.normalizedHost(host)
+        val counts = all[host] ?: return@synchronized
+        val left = Counts(none = maxOf(counts.none - sent.none, 0), old = maxOf(counts.old - sent.old, 0))
+        all = if (left == Counts()) all - host else all + (host to left)
+    }
+
+    companion object {
+        const val KEY = "keepWarm.misses"
+        val oldAfter = 24.hours
+        private val json = Json { ignoreUnknownKeys = true }
     }
 }

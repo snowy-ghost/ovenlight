@@ -60,9 +60,12 @@ class PushTests {
     @Test
     fun testRegistersWithoutAToken() {
         val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
-        val due = registration().due(app)
+        val preferences = MemoryStore()
+        val due = registration(preferences).due(app)
         val key = keys.key(app.host, owner = true, create = false)!!
-        assertEquals(PushRegistration.body(keys.publicKey(key)), due)
+        assertEquals(PushRegistration.body(keys.publicKey(key)) to null, due)
+        CopyMisses(preferences).note(CopyMisses.Kind.Old, app.host)
+        assertEquals("and the copies missed since", CopyMisses.Counts(old = 1), registration(preferences).due(app)?.second)
     }
 
     @Test
