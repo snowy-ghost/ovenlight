@@ -237,8 +237,9 @@ class AppPage(
     private var clearingStarted = false
 
     /**
-     * The copy's opening gave up on its empty page before anything committed, and the page may
-     * still commit (see [clearPage]). Ovenlight's own next load replaces it.
+     * The copy's opening gave up on its empty page, which may still finish (see [clearPage]): a
+     * late empty page is one whose finish comes after the wait gave up. Any other page that
+     * commits, and Ovenlight's own next load, take its place.
      */
     private var clearingLate = false
 
@@ -809,9 +810,10 @@ class AppPage(
         loadAnew(page, keepFragment = false)
         val cleared = withTimeoutOrNull(CLEARING_WAIT) { done.await() }
         if (clearing === done) endClearing(false)
-        // A page that holds its renderer past the wait commits the empty page later, with the
-        // copy given up. Leaving loads the copy's page again in its place (see [leaveCopy]).
-        clearingLate = cleared == null && !clearingStarted && copyMade.value == null
+        // A page that holds its renderer past the wait has the empty page finish later, whether
+        // it committed in time or not, with the copy given up. Leaving loads the copy's page
+        // again in its place (see [leaveCopy]).
+        clearingLate = cleared == null && copyMade.value == null
         return cleared ?: false
     }
 
@@ -946,15 +948,12 @@ class AppPage(
             emptyPage(request) ?: testAnswers?.invoke(request) ?: keepWarm?.server?.answer(request)
 
         /**
-         * The empty page of an opening that gave up on it committed after all: the page from
+         * The empty page of an opening that gave up on it finished after all: the page from
          * before is gone, so the page loads again through the gate, which opens the copy, the
-         * live app, or its live failure. The empty page itself never counts as loaded.
+         * live app, or its live failure.
          */
         private fun emptyPageCameLate() {
             OvenlightLog.i("${app.host}: the empty page came after its copy gave up, loading again")
-            loaded.value = false
-            unloads += 1
-            navigationFailed = true
             scope.launch {
                 copyOpening?.await()
                 if (!destroyed && copyMade.value == null) reload()
@@ -986,7 +985,7 @@ class AppPage(
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
             val empty = url?.let(::withoutFragment) == clearingPage
-            if (clearing != null && empty) {
+            if (empty && (clearing != null || clearingLate)) {
                 clearingStarted = true
                 // The page from before is gone, and the placeholder covers the empty one.
                 loaded.value = false
@@ -994,9 +993,8 @@ class AppPage(
             } else if (clearing != null && copyMade.value == null) {
                 // As the copy opens, a page of the live app's own took the empty page's place.
                 endClearing(false)
-            } else if (clearingLate) {
+            } else {
                 clearingLate = false
-                if (empty) emptyPageCameLate()
             }
             bridge.documentStarted()
             edges.pageStarted(url)
@@ -1006,11 +1004,17 @@ class AppPage(
         override fun onPageFinished(view: WebView, url: String?) {
             edges.pageFinished(url)
             bridge.documentFinished()
-            // The empty page only ends the wait for it. As the copy leaves, nothing else counts,
-            // and as it opens, a page of the live app's own loads live as ever.
+            // The empty page ends the wait for it, or, finishing after the wait gave up, loads the
+            // page again. Only one that committed counts: WebView also finishes a load it dropped,
+            // with no commit before. As the copy leaves, nothing else counts, and as it opens, a
+            // page of the live app's own loads live as ever.
+            val empty = clearingStarted && url?.let(::withoutFragment) == clearingPage
             if (clearing != null) {
-                if (clearingStarted && url?.let(::withoutFragment) == clearingPage) return endClearing(true)
+                if (empty) return endClearing(true)
                 if (copyMade.value != null) return
+            } else if (clearingLate && empty) {
+                clearingLate = false
+                return emptyPageCameLate()
             }
             if (navigationFailed || url == null || url == "about:blank" || destroyed) return
             if (!loaded.value && clearHistoryOnLoad) {
