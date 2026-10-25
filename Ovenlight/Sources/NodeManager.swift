@@ -675,9 +675,12 @@ final class MembershipNode: ObservableObject {
     }
 
     #if DEBUG
-    /// For tests: as if the node were up, checking apps through `session`.
-    func pretend(readyWith session: URLSession) {
+    /// For tests: as if the node were up, checking apps through `session`, with `answers`
+    /// from its last look. Its other sessions go nowhere.
+    func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil) {
         cachedSession = session
+        proxy = Self.closedProxy
+        self.answers = answers
         state = .ready
     }
     #endif

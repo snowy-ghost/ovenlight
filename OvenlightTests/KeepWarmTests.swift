@@ -1480,28 +1480,26 @@ final class KeepWarmSessionTests: XCTestCase {
     /// count as a try, so the page's own fetch, which holds what this visit asked for, still
     /// runs.
     func testALooksFetchLeavesAnAppOpenedWhileItWaits() async throws {
-        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let (app, node) = try await guestApp()
         try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-3600))
-        defer { CopyStore.shared.remove(app.dataStoreID) }
-        let nowhere = URLSessionConfiguration.ephemeral
-        nowhere.proxyConfigurations = [MembershipNode.closedProxy]
         let router = Router()
         router.present(.settings)
         router.sheetAppeared()
         defer { WebViewPool.shared.discard(app.id) }
-        var looks = 0
-        // As NodeManager.refreshCopies asks: no session for the app open or opening.
-        KeepWarmSession.refreshIfDue(app: app, makeSession: {
-            guard router.openOrOpening?.id != app.id else { return nil }
-            looks += 1
-            return URLSession(configuration: nowhere)
-        }, afterLook: true)
+        let nodes = NodeManager.shared
+        let (apps, openApp) = (nodes.appsForCopies, nodes.openApp)
+        defer { (nodes.appsForCopies, nodes.openApp) = (apps, openApp) }
+        nodes.appsForCopies = { [app] }
+        nodes.openApp = { router.openOrOpening }
+        // The look finds the computer. A fetch through its node would go nowhere, and count.
+        node.pretend(readyWith: StubProtocol.session(), answering: [Discovery.normalizedHost(app.host): true])
+        nodes.refreshCopies()
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the look brings no copy")
         // A second before the look's wait ends, Settings opens the app, whose page loads as
         // the sheet closes.
         try await Task.sleep(for: KeepWarm.settle - .seconds(1))
         router.open(app)
         try await Task.sleep(for: .milliseconds(1500))
-        XCTAssertEqual(looks, 0, "the look's fetch asked while the app's page loads")
         XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the look's wait hasn't ended")
         router.sheetDismissed()
         XCTAssertEqual(router.openApp?.id, app.id, "the app didn't open")
