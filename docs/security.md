@@ -341,7 +341,8 @@ Showing a copy at the app's own address takes three things on the iPhone:
   port 443, only while that view shows the copy, and only those exact bytes. Any other
   certificate gets WebKit's usual check. WebKit remembers a certificate it accepted for
   the rest of its session, so the route is what keeps it away from the live app: the
-  app's address reaches the copy server only while the copy shows.
+  app's address reaches the copy server only while the copy shows, and each switch waits
+  until the page on screen has given way to an empty one.
 
 WebKit takes that certificate only because Ovenlight's Info.plist excepts `ts.net` from
 App Transport Security with `NSExceptionAllowsInsecureHTTPLoads`, Apple's documented key
@@ -355,9 +356,11 @@ On Android, the app's own web view answers its copy, from `shouldInterceptReques
 there's no server, port or certificate. It answers only the app's host, over HTTPS on
 443. Anything else the page asks for, another host or port or a WebSocket, goes to the
 node, and while the copy shows, the node refuses the view everything: the app's route is
-cleared. Going live, the copy's page is replaced by an empty one before the route comes
-back, so nothing the copy's page sends reaches the live app, and a view dropped while it
-showed its copy keeps the route cleared a second longer.
+cleared. Opening, the live page gives way to an empty one before the copy answers
+anything, so it never runs at the copy's address. Going live, the copy's page is replaced
+by an empty one before the route comes back, so nothing the copy's page sends reaches the
+live app, and a view dropped while it showed its copy keeps the route cleared a second
+longer.
 
 ## Feedback
 

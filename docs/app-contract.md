@@ -252,13 +252,12 @@ In a copy, every answer carries `Ovenlight-Copy` with when the copy was made and
 header, which leaves the page as it was. A write made in a page loaded from a copy is
 final, however it fails: the app shows it as failed and doesn't queue it to send once
 live, where it would land long after the person stopped expecting it. A page knows it's
-a copy from whoami's `copy` field as it starts, never from a refusal: a live page's write
-sent as the copy takes its place gets the same one, `Ovenlight-Copy` and all. The app
-keeps writes queued while live, or sent as the copy took over, in the page's storage
-rather than in memory, since the copy can take a live page's place. A page loaded from a
-copy leaves them there unsent, for the live page to send. A WebSocket gets 503
-`unavailable`, and a path the copy doesn't hold gets 404 `not_in_copy`, as a short page
-for a navigation. `GET /__ovenlight/whoami` answers as the connector did, with
+a copy from whoami's `copy` field as it starts, or from `Ovenlight-Copy` on its answers.
+The app keeps writes queued while live in the page's storage rather than in memory,
+since the copy can take a live page's place. A page loaded from a copy leaves them there
+unsent, for the live page to send. A WebSocket gets 503 `unavailable`, and a path the
+copy doesn't hold gets 404 `not_in_copy`, as a short page for a navigation.
+`GET /__ovenlight/whoami` answers as the connector did, with
 `"copy": {"at": "<when it was made>"}` added.
 
 On Android, WebView takes no redirect from Ovenlight's answers and hands it no
