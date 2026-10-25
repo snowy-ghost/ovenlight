@@ -98,6 +98,8 @@ final class KeepWarmSession {
     let app: WebApp
     let node: MembershipNode
     private var server: CopyServer?
+    /// The app's address goes to `server` (see `route`).
+    private var routed = false
     /// The open under way (see `open`), and whether a close came during it.
     private var opening: Task<Date?, Never>?
     private var abandoned = false
@@ -121,10 +123,10 @@ final class KeepWarmSession {
         self.node = node
     }
 
-    /// Serves the copy at the app's address, closing the app's open connections, and
-    /// returns when the copy was made, or nil when there's none to show: no copy, or one
-    /// without the app's start page. `refused` runs for each change the copy turns down.
-    /// Its one caller opens one copy at a time (see `WebCoordinator.showCopy`).
+    /// Starts serving the copy, and returns when the copy was made, or nil when there's none
+    /// to show: no copy, or one without the app's start page. The app's address goes to it
+    /// with `route`. `refused` runs for each change the copy turns down. Its one caller
+    /// opens one copy at a time (see `WebCoordinator.showCopy`).
     func open(refused: @escaping @Sendable () -> Void = {}) async -> Date? {
         guard server == nil else { return nil }
         // From here no new copy may replace the copy's files under the page, and a fetch
@@ -156,18 +158,27 @@ final class KeepWarmSession {
             return nil
         }
         self.server = server
-        node.front.route(app.host, to: server)
         return copy.manifest.made
     }
 
-    /// Sends the app's address back to its computer, or, while the copy opens, keeps the
-    /// open from taking it.
+    /// Sends the app's address to the copy `open` started, closing the app's open
+    /// connections.
+    func route() {
+        guard let server else { return }
+        node.front.route(app.host, to: server)
+        routed = true
+    }
+
+    /// Stops the copy, sending the app's address back to its computer if `route` sent it to
+    /// the copy, or, while the copy opens, keeps the open from taking it. A copy never routed
+    /// leaves the app's connections alone: they're the live app's.
     func close() {
         if opening != nil { abandoned = true }
         guard let server else { return }
         self.server = nil
         Self.stopShowing(app.dataStoreID)
-        node.front.route(app.host, to: nil)
+        if routed { node.front.route(app.host, to: nil) }
+        routed = false
         server.stop()
     }
 
@@ -194,7 +205,7 @@ final class KeepWarmSession {
     }
 
     func credential(for challenge: URLAuthenticationChallenge) -> URLCredential? {
-        guard let server else { return nil }
+        guard let server, routed else { return nil }
         return KeepWarmTrust.credential(for: challenge, appHost: app.host, certificate: server.certificate)
     }
 
@@ -379,7 +390,7 @@ enum CopyContentRules {
         return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
     }
 
-    /// While the copy's page gives way to an empty one (see `WebCoordinator.clearCopysPage`),
+    /// While the copy's page gives way to an empty one (see `WebCoordinator.clearPage`),
     /// nothing but a page loads. What the copy's page sends as it unloads, a beacon or a
     /// keepalive fetch, outlives it and could otherwise reach the computer once the
     /// address goes back.
