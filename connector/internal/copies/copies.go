@@ -277,7 +277,7 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 		if r.Path != path {
 			continue
 		}
-		if r.Accept == accept && r.Opened && now.Sub(r.Seen) < seenEvery {
+		if age := now.Sub(r.Seen); r.Accept == accept && r.Opened && age >= 0 && age < seenEvery {
 			return
 		}
 		m.Requests[i].Accept, m.Requests[i].Seen, m.Requests[i].Opened = accept, now, true
