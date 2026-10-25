@@ -79,6 +79,9 @@ struct CopyStore: Sendable {
     /// How many fetches may be writing to each store (see `fetching`), where nothing goes
     /// for its age meanwhile (see `expire`).
     private let fetches = OSAllocatedUnfairLock<[UUID: Int]>(initialState: [:])
+    /// Stores made since launch, which `sweep` leaves: one is filled before its app names it,
+    /// as a starter's is while its join adds the app.
+    private let madeSinceLaunch = OSAllocatedUnfairLock<Set<UUID>>(initialState: [])
 
     static let shared = CopyStore(root: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Ovenlight/copies", isDirectory: true))
@@ -277,11 +280,12 @@ struct CopyStore: Sendable {
         stamps.withLock { $0[storeID] = Known.none }
     }
 
-    /// Deletes the copies of stores no app uses any more.
+    /// Deletes the copies of stores no app uses any more, but for stores made since launch.
     func sweep(keeping storeIDs: Set<UUID>) {
+        let made = madeSinceLaunch.withLock { $0 }
         for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
             let id = UUID(uuidString: name)
-            if let id, storeIDs.contains(id) { continue }
+            if let id, storeIDs.contains(id) || made.contains(id) { continue }
             try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
             if let id { stamps.withLock { $0[id] = Known.none } }
         }
@@ -290,6 +294,10 @@ struct CopyStore: Sendable {
     /// Creates the store's folder, keeping every copy out of backups: they belong to this
     /// iPhone, and a fresh one comes from the computer.
     private func prepare(_ storeID: UUID) throws {
+        // Noted before the folder is made, so a sweep never finds it unnoted.
+        if !FileManager.default.fileExists(atPath: directory(for: storeID).path) {
+            madeSinceLaunch.withLock { _ = $0.insert(storeID) }
+        }
         try FileManager.default.createDirectory(at: directory(for: storeID), withIntermediateDirectories: true)
         var root = root
         root.excludeFromBackup()

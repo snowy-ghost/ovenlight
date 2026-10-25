@@ -185,11 +185,28 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder), "kept past 30 days")
     }
 
-    func testSweepKeepsTheStoresStillInUse() throws {
+    /// A store made since launch, as a starter's is before its join adds the app, waits for
+    /// the next launch's sweep.
+    func testSweepLeavesAStoreMadeSinceLaunch() throws {
         let store = temporaryStore(self)
-        let kept = try saveCopy(recipeBox, in: store), gone = try saveCopy(recipeBox, in: store)
+        let id = UUID()
+        let bodies = recipeBox.map { Data($0.body.utf8) }
+        try store.writeBody(bodies[0], hash: sha(bodies[0]), in: id)
+        store.sweep(keeping: [])
+        for body in bodies.dropFirst() { try store.writeBody(body, hash: sha(body), in: id) }
+        try store.commit(manifest: try manifest(recipeBox), fetched: .now, for: id)
+        store.sweep(keeping: [])
+        XCTAssertNotNil(store.copy(for: id))
+        CopyStore(root: store.root).sweep(keeping: [])
+        XCTAssertNil(store.copy(for: id))
+    }
+
+    func testSweepKeepsTheStoresStillInUse() throws {
+        let made = temporaryStore(self)
+        let kept = try saveCopy(recipeBox, in: made), gone = try saveCopy(recipeBox, in: made)
+        // The next launch's: stores made since a launch wait for the next one's sweep.
+        let store = CopyStore(root: made.root)
         store.sweep(keeping: [kept])
-        XCTAssertNotNil(store.stamp(for: kept), "still known, with nothing read again")
         XCTAssertNil(store.stamp(for: gone))
         XCTAssertNotNil(store.copy(for: kept))
         XCTAssertNil(store.copy(for: gone))
