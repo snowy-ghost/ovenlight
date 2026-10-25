@@ -193,23 +193,35 @@ final class PushMessageTests: XCTestCase {
 @MainActor
 final class PushRegistrationTests: XCTestCase {
     func testTheBody() throws {
-        let body = PushRegistration.body(token: "ab12", key: "k", enabled: false)
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        XCTAssertEqual(json["token"] as? String, "ab12")
-        XCTAssertEqual(json["key"] as? String, "k")
-        XCTAssertEqual(json["enabled"] as? Bool, false)
-        XCTAssertEqual(json["sandbox"] as? Bool, PushRegistration.sandbox)
-        XCTAssertEqual(body, PushRegistration.body(token: "ab12", key: "k", enabled: false), "the same registration, byte for byte")
+        let body = PushRegistration.body(key: "k", token: "ab12", alerts: false, sleep: true)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? NSDictionary)
+        XCTAssertEqual(json, ["key": "k", "to": ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]],
+                              "alerts": false, "wakes": true, "sleep": true])
+        XCTAssertEqual(body, PushRegistration.body(key: "k", token: "ab12", alerts: false, sleep: true), "the same registration, byte for byte")
+        let noToken = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.body(key: "k", token: nil, alerts: true, sleep: true)) as? NSDictionary)
+        XCTAssertEqual(noToken, ["key": "k", "alerts": true, "wakes": true, "sleep": true], "no address, and copies still sealed to the key")
 
-        let removal = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.removal(token: "ab12")) as? [String: Any])
-        XCTAssertEqual(removal["remove"] as? Bool, true)
-        XCTAssertEqual(removal["token"] as? String, "ab12")
-        let removalWithoutToken = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.removal(token: nil)) as? [String: Any])
-        XCTAssertNil(removalWithoutToken["token"], "the connector finds the device’s own registration without one")
+        let removal = try XCTUnwrap(JSONSerialization.jsonObject(with: PushRegistration.removal(key: "k")) as? NSDictionary)
+        XCTAssertEqual(removal, ["key": "k", "remove": true])
+    }
+
+    /// An iPhone with no token still registers its key, so its connector seals copies for it.
+    @MainActor
+    func testRegistersWithoutAToken() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let registration = PushRegistration(defaults: defaults)
+        XCTAssertNil(registration.token)
+        let due = try XCTUnwrap(registration.due(app)?.body)
+        let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: true, create: false))
+        XCTAssertEqual(due, PushRegistration.body(key: PushKeys.publicKey(of: key), token: nil, alerts: true, sleep: true))
     }
 
     func testPostingReadsTheConnectorsAnswer() async throws {
-        let body = PushRegistration.body(token: "ab12", key: "k", enabled: true)
+        let body = PushRegistration.body(key: "k", token: "ab12", alerts: true, sleep: true)
         let notFound = try JSONSerialization.data(withJSONObject: ["error": "404 page not found", "code": "not_found"])
         for (answer, want) in [((200, Data("{}".utf8)), PushRegistration.Outcome.registered),
                                ((404, notFound), .unsupported), ((404, Data()), .refused(404)), ((400, Data()), .refused(400))] {
@@ -248,11 +260,15 @@ final class PushRegistrationTests: XCTestCase {
                               (PushKeys.selfHost, false)] {
             XCTAssertNotNil(PushKeys.key(for: host, owner: owner, create: true))
         }
+        let gone = try XCTUnwrap(PushKeys.key(for: "gone.example.ts.net", owner: true, create: false))
         let kept = WebApp(name: "Chores", startURL: URL(string: "https://Chores.Example.ts.net./")!)
         PushRegistration(defaults: defaults).sweep(keeping: [kept], memberships: [])
         XCTAssertEqual(Set(PushKeys.all().map(\.host)), ["chores.example.ts.net", PushKeys.selfHost])
         let owed = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey).flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
         XCTAssertEqual(Array(owed.keys), ["gone.example.ts.net"], "a guest's network that's gone forgot this iPhone with it")
+        let removal = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey)
+            .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0)["gone.example.ts.net"]?.body })
+        XCTAssertEqual(removal, PushRegistration.removal(key: PushKeys.publicKey(of: gone)), "by the key the app had")
     }
 
     func testANotificationsPageStaysOnItsApp() throws {

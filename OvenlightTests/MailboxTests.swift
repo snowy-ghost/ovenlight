@@ -340,10 +340,10 @@ final class PilotLightCountTests: XCTestCase {
         misses.note(.old, for: host)
         let counts = try XCTUnwrap(misses.counts(for: host))
         XCTAssertEqual(counts, CopyMisses.Counts(none: 2, old: 1))
-        let body = PushRegistration.body(PushRegistration.body(token: "00ff", key: "k", enabled: true), misses: counts)
+        let body = PushRegistration.body(PushRegistration.body(key: "k", token: nil, alerts: true, sleep: true), misses: counts)
         let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(fields["misses"] as? [String: Int], ["none": 2, "old": 1])
-        XCTAssertEqual(fields["token"] as? String, "00ff")
+        XCTAssertEqual(fields["key"] as? String, "k")
         misses.note(.old, for: host) // while the registration was on its way
         misses.clear(counts, for: host)
         XCTAssertEqual(misses.counts(for: host), CopyMisses.Counts(none: 0, old: 1))

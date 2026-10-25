@@ -2,9 +2,10 @@ import os
 import UIKit
 import UserNotifications
 
-/// Pilot Light's notifications on this iPhone: it asks iOS for an APNs token, registers the
-/// token and the app's own key (PushKeys) with the connector of each app it has, and opens
-/// the app a notification is about when it's tapped.
+/// Pilot Light's notifications on this iPhone: it registers the app's own key (PushKeys)
+/// with the connector of each app it has, with the APNs token once iOS gives one, and opens
+/// the app a notification is about when it's tapped. Copies are sealed to the key alone, so
+/// an iPhone with no token still gets them.
 ///
 /// Nobody is asked anything up front: Ovenlight takes provisional authorization, so the
 /// first notifications arrive quietly in Notification Center, with Keep and Turn Off there.
@@ -35,9 +36,6 @@ final class PushRegistration: NSObject, ObservableObject {
     #endif
     static let offKey = "pilotLight.off"
     static let pendingKey = "pilotLight.pendingOff"
-    /// The last APNs token iOS gave, kept for removals: one made before iOS answers this
-    /// launch still finds a registration another tailnet device of this iPhone made.
-    static let lastTokenKey = "pilotLight.lastToken"
     /// How long a removal waits for its computer before giving up on it.
     static let pendingFor: TimeInterval = 30 * 24 * 3600
 
@@ -122,7 +120,6 @@ final class PushRegistration: NSObject, ObservableObject {
         if UserDefaults.standard.string(forKey: "pushToken") != nil { return }
         #endif
         token = deviceToken.map { String(format: "%02x", $0) }.joined()
-        defaults.set(token, forKey: Self.lastTokenKey)
         NodeManager.shared.registerForNotifications()
     }
 
@@ -163,11 +160,11 @@ final class PushRegistration: NSObject, ObservableObject {
         let host = PushKeys.normalized(host)
         sent[host] = nil
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
+        let key = PushKeys.all().first { $0.host == host }?.key
         defer { PushKeys.delete(host: host) }
-        guard telling else { return }
+        guard telling, let key else { return }
         var all = pending
-        all[host] = Pending(body: Self.removal(token: token ?? defaults.string(forKey: Self.lastTokenKey)),
-                            membershipID: membershipID, since: .now)
+        all[host] = Pending(body: Self.removal(key: PushKeys.publicKey(of: key)), membershipID: membershipID, since: .now)
         pending = all
         retryPending()
     }
@@ -206,16 +203,10 @@ final class PushRegistration: NSObject, ObservableObject {
         pending = all
     }
 
-    /// Sends this iPhone's registration to the app's connector, once each launch and again
-    /// whenever it changes.
+    /// Sends this iPhone's registration to the app's connector, when due.
     func registerIfDue(_ app: WebApp, node: MembershipNode) {
         let host = PushKeys.normalized(app.host)
-        guard let token, !sending.contains(host), pending[host] == nil,
-              let key = PushKeys.key(for: host, owner: !app.isShared, create: true) else { return }
-        let body = Self.body(token: token, key: PushKeys.publicKey(of: key), enabled: !denied && !off.contains(host))
-        // Copies missed since the last registration ride along, and are counted once.
-        let misses = CopyMisses(defaults: defaults).counts(for: host)
-        guard sent[host] != body || misses != nil, let session = node.makeSession(timeout: 20) else { return }
+        guard let (body, misses) = due(app), let session = node.makeSession(timeout: 20) else { return }
         sending.insert(host)
         Task {
             let outcome = await Self.post(misses.map { Self.body(body, misses: $0) } ?? body, to: host, session: session)
@@ -234,6 +225,18 @@ final class PushRegistration: NSObject, ObservableObject {
                 break
             }
         }
+    }
+
+    /// The registration the app's connector is owed, and the copies missed since the last
+    /// one, which ride along and are counted once. Due once each launch and again whenever it
+    /// changes, as when iOS gives a token. Nil while none is due.
+    func due(_ app: WebApp) -> (body: Data, misses: CopyMisses.Counts?)? {
+        let host = PushKeys.normalized(app.host)
+        guard !sending.contains(host), pending[host] == nil,
+              let key = PushKeys.key(for: host, owner: !app.isShared, create: true) else { return nil }
+        let body = Self.body(key: PushKeys.publicKey(of: key), token: token, alerts: !denied && !off.contains(host), sleep: !denied)
+        let misses = CopyMisses(defaults: defaults).counts(for: host)
+        return sent[host] != body || misses != nil ? (body, misses) : nil
     }
 
     enum Outcome: Equatable {
@@ -258,8 +261,18 @@ final class PushRegistration: NSObject, ObservableObject {
         }
     }
 
-    nonisolated static func body(token: String, key: String, enabled: Bool) -> Data {
-        let fields: [String: Any] = ["token": token, "sandbox": sandbox, "key": key, "enabled": enabled]
+    /// Where the relay reaches this iPhone, as connectors and the relay take it.
+    nonisolated static func address(token: String) -> [String: Any] {
+        ["apns": ["token": token, "sandbox": sandbox]]
+    }
+
+    /// A registration: the app's key, this iPhone's address once it has a token, and its
+    /// switches. `alerts` sends the app's notifications, `sleep` the computer's sleep alert
+    /// (read only from the owner), and wakes are always on, since a background push needs no
+    /// permission.
+    nonisolated static func body(key: String, token: String?, alerts: Bool, sleep: Bool) -> Data {
+        var fields: [String: Any] = ["key": key, "alerts": alerts, "wakes": true, "sleep": sleep]
+        if let token { fields["to"] = address(token: token) }
         return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
     }
 
@@ -273,12 +286,9 @@ final class PushRegistration: NSObject, ObservableObject {
         return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? body
     }
 
-    /// A removed app's: forget this iPhone, by the device the request comes from and, when
-    /// known, by its token.
-    nonisolated static func removal(token: String?) -> Data {
-        var fields: [String: Any] = ["remove": true]
-        if let token { fields["token"] = token }
-        return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
+    /// A removed app's: forget this iPhone's registration, by the key the app had.
+    nonisolated static func removal(key: String) -> Data {
+        (try? JSONSerialization.data(withJSONObject: ["key": key, "remove": true], options: .sortedKeys)) ?? Data()
     }
 
     /// A removal owed to a removed app's connector, the guest membership whose node reaches
