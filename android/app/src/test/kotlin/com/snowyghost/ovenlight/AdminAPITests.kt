@@ -97,12 +97,12 @@ class AdminAPITests {
                 // Pilot Light's state, which only the iPhone reads for now: its shape stays put.
                 name == "pilot-light" -> {
                     val state = json(data).jsonObject
-                    assertEquals(listOf("active", "alerts", "apps", "devices", "expires", "product"), state.keys.sorted())
+                    assertEquals(listOf("active", "alerts", "apps", "devices", "expires", "product", "sleepPhoneLimit"), state.keys.sorted())
                     assertNotNull(string(data, "expires"))
                     val apps = state["apps"] as JsonArray
                     assertEquals(listOf("coach", "chores"), apps.map { (it.jsonObject["slug"] as JsonPrimitive).content })
                     assertEquals(
-                        listOf("copiesOff", "missing", "old", "refused", "slug", "waits"),
+                        listOf("copiesOff", "missing", "old", "phoneLimit", "refused", "slug", "waits"),
                         apps[0].jsonObject.keys.sorted(),
                     )
                 }
