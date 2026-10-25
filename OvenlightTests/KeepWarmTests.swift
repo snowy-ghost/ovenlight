@@ -201,6 +201,8 @@ final class CopyStoreTests: XCTestCase {
 /// Answers every request from a table, keyed by path, for the fetcher's tests.
 final class StubProtocol: URLProtocol {
     static var answers: [String: (status: Int, headers: [String: String], body: Data)] = [:]
+    /// How long each answer takes, in seconds.
+    static var delay: TimeInterval = 0
 
     static func session() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -213,6 +215,7 @@ final class StubProtocol: URLProtocol {
     override func stopLoading() {}
 
     override func startLoading() {
+        if Self.delay > 0 { Thread.sleep(forTimeInterval: Self.delay) }
         let url = request.url!
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
@@ -1477,28 +1480,26 @@ final class KeepWarmSessionTests: XCTestCase {
     /// count as a try, so the page's own fetch, which holds what this visit asked for, still
     /// runs.
     func testALooksFetchLeavesAnAppOpenedWhileItWaits() async throws {
-        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let (app, node) = try await guestApp()
         try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-3600))
-        defer { CopyStore.shared.remove(app.dataStoreID) }
-        let nowhere = URLSessionConfiguration.ephemeral
-        nowhere.proxyConfigurations = [MembershipNode.closedProxy]
         let router = Router()
         router.present(.settings)
         router.sheetAppeared()
         defer { WebViewPool.shared.discard(app.id) }
-        var looks = 0
-        // As NodeManager.refreshCopies asks: no session for the app open or opening.
-        KeepWarmSession.refreshIfDue(app: app, makeSession: {
-            guard router.openOrOpening?.id != app.id else { return nil }
-            looks += 1
-            return URLSession(configuration: nowhere)
-        }, afterLook: true)
+        let nodes = NodeManager.shared
+        let (apps, openApp) = (nodes.appsForCopies, nodes.openApp)
+        defer { (nodes.appsForCopies, nodes.openApp) = (apps, openApp) }
+        nodes.appsForCopies = { [app] }
+        nodes.openApp = { router.openOrOpening }
+        // The look finds the computer. A fetch through its node would go nowhere, and count.
+        node.pretend(readyWith: StubProtocol.session(), answering: [Discovery.normalizedHost(app.host): true])
+        nodes.refreshCopies()
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the look brings no copy")
         // A second before the look's wait ends, Settings opens the app, whose page loads as
         // the sheet closes.
         try await Task.sleep(for: KeepWarm.settle - .seconds(1))
         router.open(app)
         try await Task.sleep(for: .milliseconds(1500))
-        XCTAssertEqual(looks, 0, "the look's fetch asked while the app's page loads")
         XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the look's wait hasn't ended")
         router.sheetDismissed()
         XCTAssertEqual(router.openApp?.id, app.id, "the app didn't open")
@@ -1688,6 +1689,23 @@ final class KeepWarmSessionTests: XCTestCase {
         overlay.update(isLocked: false, isActive: true)
         copy.pageAppeared()
         XCTAssertNotEqual(copy.gateTask, look, "unlocked, the copy doesn't look")
+
+        // Try Again, then Lock from the app menu while the look's probe is out: the copy stays
+        // under the lock, and goes live once unlocked.
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        StubProtocol.delay = 1
+        defer { StubProtocol.delay = 0 }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.reload()
+        let probing = try XCTUnwrap(copy.gateTask)
+        try await Task.sleep(for: .milliseconds(300))
+        overlay.update(isLocked: true, isActive: true)
+        await probing.value
+        XCTAssertNotNil(copy.copyMade, "the copy went live under the lock")
+        overlay.update(isLocked: false, isActive: true)
+        copy.pageAppeared()
+        for _ in 0..<100 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "unlocked, the copy doesn't go live")
     }
 
     /// A live page back on screen whose computer is gone gives way to its copy, unless the

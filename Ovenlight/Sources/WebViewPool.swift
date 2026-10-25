@@ -514,7 +514,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     // A copy whose computer answers goes live only once the app does too: the
                     // connector answers the probe itself, the app up or not.
                     if copyMade != nil, !copyLooksForLive, await !Self.appAnswers(app, through: node.session()) { break }
-                    guard !Task.isCancelled, gate == .unreachable || gate == .copy else { return }
+                    // The copy may have gone off screen while the probe was out.
+                    guard !Task.isCancelled, gate == .unreachable || gate == .copy, copyMade == nil || isOnScreen else { return }
                     if copyMade != nil {
                         Self.log.notice("\(self.app.host, privacy: .public): its computer is back")
                         // Once the copy's page is gone, the live app loads, whatever started
