@@ -53,6 +53,8 @@ testBackGoesBetweenTheCopysOwnPages                    # iPhone only, as above
 testBackGoesBetweenLivePagesAfterACopy                 # iPhone only, as above
 testTheCopysPageComesAfterABackRefusedAsItOpens        # iPhone only, as above
 testBackDoesntBringALivePageThatMovedAsItsCopyOpened   # iPhone only, as above
+testTheCopysPageComesAfterTheLivePageStepsBackAsItOpens  # iPhone only, as above
+testTheCopysPageComesAfterThePagesProcessEndsAsItOpens   # iPhone only: Android starts over in a new view when the renderer goes (onRenderProcessGone)
 EOF
 }
 

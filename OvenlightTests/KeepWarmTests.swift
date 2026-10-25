@@ -1376,14 +1376,16 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(here, "yes", "the page on screen went")
     }
 
-    /// Opens a live page of the app at /notes, `body`, after /home, marks it `kept`, and opens
-    /// the copy over it: from a link tapped in the page that couldn't reach the computer, or
-    /// as when the computer answers and the app's pages don't load. `script` runs in the live
-    /// page as WebKit asks about, or starts, the opening's first load. Then either the copy's
-    /// page shows, or the live page stays live with no pill: the live page never runs under
-    /// the pill or at the copy's address. Returns whether the copy opened.
+    /// Opens live pages of the app at /home, then /notes, `body`, marks both `kept`, and opens
+    /// the copy over /notes: from a link tapped in the page that couldn't reach the computer,
+    /// or as when the computer answers and the app's pages don't load. `script` runs in the
+    /// live page as WebKit asks about, or starts, the opening's first load, and `act` with it.
+    /// Then either the copy's page shows, or the live page stays live with no pill: the live
+    /// page never runs under the pill or at the copy's address. Past the bound, the live page
+    /// is still there, or, gone after all, loads again. Returns whether the copy opened.
     @discardableResult
-    private func copyOpens(over body: String, tapped: Bool, running script: String, _ moment: LoadStarts.Moment = .asked)
+    private func copyOpens(over body: String, tapped: Bool, running script: String, _ moment: LoadStarts.Moment = .asked,
+                           act: @escaping @MainActor (WebCoordinator, WKWebView) -> Void = { _, _ in })
         async throws -> (webView: WKWebView, opened: Bool) {
         try await waitOutTheLaunchSweep()
         let (app, node) = try await guestApp()
@@ -1391,13 +1393,14 @@ final class KeepWarmSessionTests: XCTestCase {
         let (coordinator, webView, _) = page(of: app, through: node)
         addTeardownBlock { @MainActor in coordinator.stop() }
         try await simulateLive("/home", "<p>Home</p>", in: webView)
+        _ = try await run("window.kept = 'yes'; return ''", in: webView)
         try await simulateLive("/notes", body + "<a id='away' href='/elsewhere'></a>", in: webView)
         _ = try await run("window.kept = 'yes'; return ''", in: webView)
         if tapped {
             _ = try await run("document.getElementById('away').click(); return ''", in: webView)
             try await Task.sleep(for: .milliseconds(300))
         }
-        let starts = LoadStarts(running: "\(script); String(window.kept)", moment, for: coordinator)
+        let starts = LoadStarts(running: "\(script); String(window.kept)", moment, for: coordinator) { act(coordinator, webView) }
         webView.navigationDelegate = starts
         if tapped {
             coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
@@ -1413,7 +1416,7 @@ final class KeepWarmSessionTests: XCTestCase {
             XCTAssertFalse(coordinator.hasLoadedOnce, "the page took touches as the copy's first page came")
             XCTAssertFalse(webView.allowsBackForwardNavigationGestures, "a swipe could step as the copy's first page came")
         }
-        for _ in 0..<100 where starts.ranIn == nil { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<400 where starts.ranIn == nil { try await Task.sleep(for: .milliseconds(10)) }
         // As WebKit asks, the page there is still the live one. Once the load has started, it
         // can be the empty page already.
         if moment == .asked {
@@ -1431,7 +1434,13 @@ final class KeepWarmSessionTests: XCTestCase {
             XCTAssertTrue(webView.allowsBackForwardNavigationGestures, "swipes stayed off")
         } else {
             XCTAssertNil(coordinator.copyMade, "the pill over the live page")
-            if tapped { XCTAssertTrue(coordinator.hasLoadedOnce, "the live page went") }
+            try await Task.sleep(for: WebCoordinator.clearingWait)
+            if try await run("return String(window.kept)", in: webView) == "yes" {
+                if tapped { XCTAssertTrue(coordinator.hasLoadedOnce, "the live page went") }
+            } else {
+                XCTAssertFalse(coordinator.hasLoadedOnce, "the empty page passed for the live one")
+                XCTAssertNotEqual(coordinator.gate, .ready, "the empty page stayed, with nothing on its way")
+            }
         }
         return (webView, opened)
     }
@@ -1886,6 +1895,7 @@ final class KeepWarmSessionTests: XCTestCase {
         try await waitForPage(in: webView) { $0.path == "/list" }
         try await goLive(coordinator, through: node)
         try await stepGoesNowhere(in: webView, { webView.goBack() }, "the copy's document came back from the cache")
+        XCTAssertTrue(webView.isLoading, "the live app's first page stopped")
     }
 
     /// As Back, Forward: the copy's page went Back from its own document to the copy's start
@@ -1957,9 +1967,32 @@ final class KeepWarmSessionTests: XCTestCase {
     }
 
     /// A link the person tapped couldn't reach the computer, so the copy opens over the live
-    /// page, which steps Back (`history.back()`) as it does. Across the copy the step would be
-    /// refused, and WebKit stops the page's loads before it asks, the copy's page among them.
+    /// page, and a swipe held across the crossing steps Back as the copy's first page is on
+    /// its way. The step is refused, and WebKit stops that page before it asks: it loads again.
     func testTheCopysPageComesAfterABackRefusedAsItOpens() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        try saveCopy(withList, in: .shared, id: app.dataStoreID)
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        try await simulateLive("/notes", "<p>Notes</p><a href='/elsewhere'>Elsewhere</a>", in: webView)
+        _ = try await run("document.querySelector('a').click(); return ''", in: webView)
+        try await Task.sleep(for: .milliseconds(300))
+        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
+        for _ in 0..<5000 where coordinator.copyMade == nil { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertNotNil(coordinator.copyMade, "no copy")
+        XCTAssertFalse(webView.allowsBackForwardNavigationGestures, "the copy's page had come")
+        webView.goBack()
+        for _ in 0..<50 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.hasLoadedOnce, "the copy's page didn't come")
+        XCTAssertEqual(webView.url?.path, "/")
+    }
+
+    /// As the copy opens over a link the person tapped that couldn't reach the computer, the
+    /// live page steps Back (`history.back()`). Across the copy the step would be refused,
+    /// and WebKit stops the page's loads before it asks, the copy's page among them.
+    func testTheCopysPageComesAfterTheLivePageStepsBackAsItOpens() async throws {
         try await copyOpens(over: "<p>Notes</p>", tapped: true, running: "history.back()")
     }
 
@@ -2007,10 +2040,29 @@ final class KeepWarmSessionTests: XCTestCase {
         try await copyOpens(over: "<form id='f' method='post' action='/save'><input name='a' value='typed'></form>", tapped: true,
                             running: "document.getElementById('f').submit()")
     }
+
+    /// The live page is busy past `clearingWait` (a long task, or an `alert()` the person
+    /// hasn't answered) as its copy opens from a link that couldn't reach the computer. The
+    /// copy doesn't open, and the empty page lands later all the same: the page loads again.
+    func testALivePageThatGivesWayLateLoadsAgain() async throws {
+        let (_, opened) = try await copyOpens(over: "<p>Notes</p>", tapped: true,
+                                              running: "const end = Date.now() + 3000; while (Date.now() < end) {}")
+        XCTAssertFalse(opened, "the empty page came in time")
+    }
+
+    /// The page's process ends as the live page gives way to the empty one, from a link that
+    /// couldn't reach the computer: the page from before is gone, and the copy's page comes.
+    func testTheCopysPageComesAfterThePagesProcessEndsAsItOpens() async throws {
+        let (_, opened) = try await copyOpens(over: "<p>Notes</p>", tapped: true, running: "''") {
+            $0.webViewWebContentProcessDidTerminate($1)
+        }
+        XCTAssertTrue(opened, "no copy")
+    }
 }
 
 /// Passes a page's navigation callbacks on to its coordinator, and runs `script` in the page
-/// as WebKit asks about, or starts, the next load, noting whether the copy's pill was up.
+/// as WebKit asks about, or starts, the next load, noting whether the copy's pill was up, and
+/// `act` with it.
 @MainActor
 final class LoadStarts: NSObject, WKNavigationDelegate {
     enum Moment { case asked, started }
@@ -2018,13 +2070,15 @@ final class LoadStarts: NSObject, WKNavigationDelegate {
     private weak var coordinator: WebCoordinator?
     private var script: String?
     private let moment: Moment
+    private let act: @MainActor () -> Void
     private(set) var ranIn: String?
     private(set) var ranUnderPill = false
 
-    init(running script: String, _ moment: Moment, for coordinator: WebCoordinator) {
+    init(running script: String, _ moment: Moment, for coordinator: WebCoordinator, act: @escaping @MainActor () -> Void = {}) {
         self.script = script
         self.moment = moment
         self.coordinator = coordinator
+        self.act = act
     }
 
     override func responds(to selector: Selector!) -> Bool {
@@ -2052,5 +2106,6 @@ final class LoadStarts: NSObject, WKNavigationDelegate {
         self.script = nil
         ranUnderPill = coordinator?.copyMade != nil
         webView.evaluateJavaScript(script) { [weak self] result, _ in self?.ranIn = result as? String }
+        act()
     }
 }
