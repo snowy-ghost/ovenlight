@@ -46,6 +46,9 @@ testOpeningFindsACopyNotReadYet                 # iPhone only: Android's openCop
 testARefusedWriteOverTheLimitGetsItsAnswer      # iPhone only: WebView never hands a copy a request's body, which the copy server reads and drops
 testALockedPageNeitherChecksNorLooks            # iPhone only: on Android the lock takes the page out of composition, which ends both
 testTheEmptyPageStaysOutOfTheBackForwardCache   # iPhone only: WebView keeps no back-forward cache
+testBackDoesntBringTheCopysOwnDocumentToTheLiveApp     # iPhone only, as above
+testForwardDoesntBringTheCopysOwnDocumentToTheLiveApp  # iPhone only, as above
+testBackDoesntBringALivePageIntoItsCopy                # iPhone only, as above
 EOF
 }
 
