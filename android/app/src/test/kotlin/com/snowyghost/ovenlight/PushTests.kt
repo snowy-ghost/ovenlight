@@ -137,6 +137,22 @@ class PushTests {
             .getValue("chores.example.ts.net").jsonObject.string("body"))
     }
 
+    /** A removed app's missed copies go with its registration, and so do those of apps gone at launch. */
+    @Test
+    fun testARemovedAppsMissesGo() = runTest {
+        val preferences = MemoryStore()
+        val misses = CopyMisses(preferences)
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val kept = WebApp("Guide", URI("https://guide.example.ts.net/"), discovered = true)
+        for (host in listOf(app.host, kept.host, "gone.example.ts.net")) misses.note(CopyMisses.Kind.None, host)
+        registration(preferences).forget(app, apps = listOf(kept))
+        assertNull(misses.counts(app.host))
+        assertNotNull(misses.counts("gone.example.ts.net"))
+        registration(preferences).sweep(keeping = listOf(kept), memberships = emptyList())
+        assertNull("a host with no key left", misses.counts("gone.example.ts.net"))
+        assertEquals(CopyMisses.Counts(none = 1), misses.counts(kept.host))
+    }
+
     /** Android only: the private keys are on disk only sealed, and the same keys come back after a restart. */
     @Test
     fun testPushKeysAreSealedAndOutlastARestart() {

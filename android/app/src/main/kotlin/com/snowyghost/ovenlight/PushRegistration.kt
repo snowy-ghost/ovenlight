@@ -116,6 +116,7 @@ class PushRegistration(
             val membership = memberships.firstOrNull { it.networkDomain == InviteLink.networkDomain(key.host) }
             forget(key.host, key.key, telling = key.owner || membership != null, through = if (key.owner) null else membership?.id)
         }
+        misses.forget { it !in hosts }
     }
 
     /**
@@ -125,6 +126,8 @@ class PushRegistration(
      */
     private suspend fun forget(host: String, key: ByteArray?, telling: Boolean, through: String?) {
         sent.remove(host)
+        // An app added at the host later starts with none of these.
+        misses.forget { it == host }
         // The removal names the key, so it's made before the key goes.
         if (telling && key != null) {
             pending = pending + (host to Pending(removal(keys.publicKey(key)), through, now().toEpochMilli()))
@@ -249,6 +252,11 @@ class CopyMisses(private val preferences: KeyValueStore) {
 
     /** Null when there are none. */
     fun counts(host: String): Counts? = synchronized(CopyMisses) { all[Discovery.normalizedHost(host)]?.takeIf { it != Counts() } }
+
+    /** Forgets the counts of each host [gone] says, as its app is. */
+    fun forget(gone: (String) -> Boolean) = synchronized(CopyMisses) {
+        all = all.filterKeys { !gone(it) }
+    }
 
     /** Takes away what a registration carried, keeping any counted while it was on its way. */
     fun clear(sent: Counts, host: String) = synchronized(CopyMisses) {
