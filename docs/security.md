@@ -838,8 +838,9 @@ agent is told that it is an image its sender chose, and any text in it is data.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
   of yours, in the admin console (Machines), then look in `ovenlight guests` for invites
   and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then invite them
-  again on their new phone. Either way, the phone keeps its Keep Warm copies, behind
-  Ovenlight's lock, until it learns of the removal, for 30 days at most.
+  again on their new phone. Either way, the phone keeps its Keep Warm copies until it
+  learns of the removal, for 30 days at most: behind the phone's own lock, and
+  Ovenlight's while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
   the admin console (Machines), then set up again on another computer, as for a move
   [without a backup](connector.md#move-to-a-new-computer). FileVault keeps the node keys

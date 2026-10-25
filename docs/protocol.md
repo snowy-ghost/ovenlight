@@ -345,16 +345,17 @@ one someone shared, when its host is a `ts.net` name:
   down or its pages won't load. A page already open gives way to its copy when a tapped
   link or Reload can't reach the computer, and when it comes back on screen, from the
   launcher or another app, and the computer hasn't answered 10 seconds of probes, or its
-  node or the phone hasn't been online for 30 seconds. One the person is typing in stays.
-  When the owner's own node then needs a sign-in or the phone's approval in Tailscale,
-  that screen shows over the copy. The copy opens on the page the person was on, or was
-  going to, when it holds that page, and otherwise on the start page. A copy without the
-  app's start page isn't shown. The copy is served on the phone at the app's own address:
-  on iPhone by a copy server, on Android by the app's own web view
-  ([security.md](security.md#keep-warm)). Ovenlight's capsule at the top says "Copy from
-  2:14 PM", its handle "Copy 2:14 PM", and VoiceOver and TalkBack hear when a copy opens
-  and when a live page has loaded again. In the launcher, an app whose computer doesn't
-  answer keeps its icon, with a clock badge, when it has a copy, and dims when it doesn't.
+  node or the phone hasn't been online for 30 seconds. One the person has touched since it
+  came back, or is typing in, stays. When the owner's own node then needs a sign-in or the
+  phone's approval in Tailscale, that screen shows over the copy. The copy opens on the
+  page the person was on, or was going to, when it holds that page, and otherwise on the
+  start page. A copy without the app's start page isn't shown. The copy is served on the
+  phone at the app's own address: on iPhone by a copy server, on Android by the app's own
+  web view ([security.md](security.md#keep-warm)). Ovenlight's capsule at the top says
+  "Copy from 2:14 PM", its handle "Copy 2:14 PM", and VoiceOver and TalkBack hear when a
+  copy opens and when a live page has loaded again. In the launcher, an app whose computer
+  doesn't answer keeps its icon, with a clock badge, when it has a copy, and dims when it
+  doesn't.
 - While the copy shows because the computer can't be reached, it looks for the computer
   every few seconds for as long as it stays on screen. A copy shown because the app is
   down, or its pages won't load, looks only as the app opens, after Ovenlight's lock and
