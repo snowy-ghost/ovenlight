@@ -1316,6 +1316,18 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertTrue(coordinator.hasLoadedOnce, "the copy's page didn't load")
     }
 
+    /// Waits until the launch's sweep, 5 seconds after Ovenlight starts, has removed the
+    /// copies of apps not on its list, a test's among them (see `sweepUnusedDataStores`).
+    private func waitOutTheLaunchSweep() async throws {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        XCTAssertEqual(sysctl(&name, 4, &info, &size, nil, 0), 0)
+        let started = Date(timeIntervalSince1970: TimeInterval(info.kp_proc.p_starttime.tv_sec))
+        let left = started.addingTimeInterval(8).timeIntervalSinceNow
+        if left > 0 { try await Task.sleep(for: .seconds(left)) }
+    }
+
     /// A live page's check that its computer is still there ends once the page closes to the
     /// launcher: off screen it would swap the page the pool keeps for its copy. Opening the
     /// app again starts a new one.
@@ -1676,5 +1688,38 @@ final class KeepWarmSessionTests: XCTestCase {
         overlay.update(isLocked: false, isActive: true)
         copy.pageAppeared()
         XCTAssertNotEqual(copy.gateTask, look, "unlocked, the copy doesn't look")
+    }
+
+    /// A live page back on screen whose computer is gone gives way to its copy, unless the
+    /// person has touched it since it came back: they're using it. The next return checks
+    /// anew.
+    func testATouchedPageStaysLiveWhenItsComputerGoes() async throws {
+        // The check outlasts the sweep, which would take the copies with it.
+        try await waitOutTheLaunchSweep()
+        let touched = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let untouched = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!, discovered: true)
+        for app in [touched, untouched] { try saveCopy(recipeBox, in: .shared, id: app.dataStoreID) }
+        defer { for app in [touched, untouched] { CopyStore.shared.remove(app.dataStoreID) } }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let pages = [touched, untouched].map { page(of: $0, through: node) }
+        defer { pages.forEach { $0.0.stop() } }
+        for (coordinator, webView, _) in pages {
+            webView.loadHTMLString("<p>Live</p>", baseURL: coordinator.app.startURL)
+            for _ in 0..<50 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+            coordinator.pretend(gate: .ready)
+            coordinator.appeared()
+        }
+        let checks = pages.compactMap { $0.0.liveCheck }
+        XCTAssertEqual(checks.count, 2, "a page doesn't check")
+        try await Task.sleep(for: .seconds(1))
+        let watcher = try XCTUnwrap(pages[0].1.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first)
+        watcher.touchesBegan([], with: UIEvent())
+        // Their node isn't up, which the check gives 30 seconds.
+        for check in checks { await check.value }
+        XCTAssertNil(pages[0].0.copyMade, "the touched page gave way to its copy")
+        XCTAssertNotNil(pages[1].0.copyMade, "the untouched page kept its place")
     }
 }

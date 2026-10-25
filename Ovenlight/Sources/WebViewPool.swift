@@ -830,12 +830,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// screen meanwhile, so this gives up more slowly than the load gate: the node gets 30
     /// seconds to connect, or the phone to come online, and the computer 10 seconds of
     /// probes, from a second in, as Ovenlight checks that the node outlived the time away
-    /// (see `NodeManager.didBecomeActive`). A page the person is typing in stays. The check
-    /// ends as the page leaves the screen, under the lock screen and the app switcher too,
-    /// where its copy would replace a page the person hasn't seen: the return checks anew.
+    /// (see `NodeManager.didBecomeActive`). A page the person has touched since it came back,
+    /// or is typing in, stays: they're using it. The check ends as the page leaves the screen,
+    /// under the lock screen and the app switcher too, where its copy would replace a page the
+    /// person hasn't seen. The page's next return checks anew.
     private func checkStillLive() {
         guard let node, keepWarm != nil, gate == .ready, copyMade == nil else { return }
         liveCheck?.cancel()
+        let cameBack = Date.now
         liveCheck = Task { [weak self] in
             guard await self?.keepWarm?.hasCopy == true else { return }
             let start = ContinuousClock.now
@@ -858,7 +860,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }
                 }
             }
-            guard let self, copyMade == nil, gate == .ready, !stopped, await !isTyping(), !Task.isCancelled,
+            guard let self, copyMade == nil, gate == .ready, !stopped, lastTouch < cameBack, await !isTyping(), !Task.isCancelled,
                   isOnScreen else { return }
             if await showCopy() { watchForLive() }
         }
