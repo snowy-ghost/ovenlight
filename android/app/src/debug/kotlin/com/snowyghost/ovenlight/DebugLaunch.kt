@@ -71,6 +71,7 @@ import okhttp3.Request
  *   --ez lockNow true                          locks Ovenlight where it is, as Lock Ovenlight does
  *   --ez sharingFixture true                   sample sharing data for screenshots (see SharingFixture)
  *   --es relayURL http://localhost:8787/       Pilot Light's relay, as `wrangler dev` (after adb reverse), from the next launch
+ *   --ez mailboxNow true                       the mailbox's work for a wake (MailboxRefresh.backgroundWork), logging each app's outcome
  *
  * Results go to logcat under OvenlightLab, never a secret or a sign-in link. Commands wait
  * until WebViewSetup is Ready, which means it found every WebView feature they use.
@@ -127,6 +128,14 @@ object DebugLaunch {
         if (intent.hasExtra("sharingFixture")) {
             SharingFixture.isOn = intent.getBooleanExtra("sharingFixture", false)
             model.scope.launch { model.refreshSharing() }
+        }
+        // Android has no wake yet (the plan's phase 2): the e2e runs a wake's work by hand.
+        if (intent.getBooleanExtra("mailboxNow", false)) {
+            model.scope.launch {
+                withTimeoutOrNull(10_000) { model.registry.appsFlow.first { it.isNotEmpty() } }
+                val outcomes = model.mailbox.backgroundWork(30.seconds)
+                Log.i(TAG, "mailboxNow: ${outcomes.entries.joinToString { "${it.key} ${it.value.name.lowercase()}" }.ifEmpty { "nothing" }}")
+            }
         }
         intent.getStringExtra("openApp")?.let { name ->
             model.router.handle(URI("ovenlight", "open", null, "app=$name", null), model.registry.apps)
