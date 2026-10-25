@@ -325,8 +325,10 @@ struct Mailbox: Sendable {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged
             }
+            // Aged from when the computer made it, not from when it came: a relay serving a
+            // copy at 29 days, while it withholds a revocation, gives one more day, not 30.
             guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch), !Task.isCancelled,
-                  (try? store.commit(manifest: plain, fetched: now, for: target.storeID)) != nil else { return .failed }
+                  (try? store.commit(manifest: plain, fetched: min(now, copy.made), for: target.storeID)) != nil else { return .failed }
             ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
             try? FileManager.default.removeItem(at: stagingFolder(target))
             return .updated

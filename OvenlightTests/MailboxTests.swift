@@ -347,6 +347,17 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"))
     }
 
+    /// A mailbox copy ages from when the computer made it: one a relay serves at 29 days,
+    /// while it withholds a revocation, lasts one more day.
+    func testAMailboxCopyAgesFromWhenItWasMade() async throws {
+        let made = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:30:00Z"))
+        let late = made + 29 * 24 * 3600
+        let fetched = await mailbox.refresh(target, unlocked: true, now: late)
+        XCTAssertEqual(fetched, .updated)
+        XCTAssertNotNil(store.copy(for: storeID, now: late))
+        XCTAssertNil(store.copy(for: storeID, now: late + 24 * 3600))
+    }
+
     /// A revocation made before the copy here, as a relay could replay to a guest invited
     /// again whose copies since came direct, is refused by fetch and by wake.
     func testARevocationOlderThanTheCopyHereIsRefused() async throws {
