@@ -139,6 +139,22 @@ func TestRecordKeepsRecentPathsAndSavesThem(t *testing.T) {
 	}
 }
 
+// The store keeps wall clock times alone (see newStore), so a laptop's sleep counts toward
+// its 30 days.
+func TestTheStoreKeepsWallClockTimes(t *testing.T) {
+	s := Open(t.TempDir())
+	t.Cleanup(s.Flush)
+	opens(t, s, "sam", "/a", "text/html")
+	s.mu.Lock()
+	last, seen := s.members["sam"].LastOpened, s.members["sam"].Requests[0].Seen
+	s.mu.Unlock()
+	for name, v := range map[string]time.Time{"LastOpened": last, "Seen": seen} {
+		if v != v.Round(0) {
+			t.Errorf("%s has a monotonic reading: %v", name, v)
+		}
+	}
+}
+
 // app answers as the identity headers say, and counts what it was asked.
 type app struct {
 	*httptest.Server
@@ -311,16 +327,16 @@ func TestBuildIsReusedWhileFreshAndRunsOnce(t *testing.T) {
 	if n := a.asked.Load(); n != 4 {
 		t.Errorf("asked %d times, want a build once the clock was set back", n)
 	}
-	// And an open noted while the clock ran ahead moves back with the next one.
+	// And an open, and a path, noted while the clock ran ahead move back with the next one.
 	c.add(24 * time.Hour)
 	opens(t, s, "sam", "/", "text/html")
 	c.add(-24 * time.Hour)
 	opens(t, s, "sam", "/", "text/html")
 	s.mu.Lock()
-	last := s.members["sam"].LastOpened
+	last, seen := s.members["sam"].LastOpened, s.members["sam"].Requests[0].Seen
 	s.mu.Unlock()
-	if !last.Equal(c.Now()) {
-		t.Errorf("last opened %v, now %v", last, c.Now())
+	if !last.Equal(c.Now()) || !seen.Equal(c.Now()) {
+		t.Errorf("last opened %v, / seen %v, now %v", last, seen, c.Now())
 	}
 }
 

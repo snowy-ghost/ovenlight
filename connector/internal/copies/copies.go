@@ -145,8 +145,11 @@ func Open(dir string) *Store {
 	return s
 }
 
+// newStore's clock is the wall clock alone: Go compares two times that carry a monotonic
+// reading by that reading, which stops while macOS or Linux sleeps, so a laptop's 30 days
+// would otherwise be 30 days awake.
 func newStore(dir string) *Store {
-	return &Store{dir: dir, Now: time.Now, members: map[string]*member{}}
+	return &Store{dir: dir, Now: func() time.Time { return time.Now().Round(0) }, members: map[string]*member{}}
 }
 
 // Worth reports whether a GET the connector passed to the app belongs in the member's
@@ -274,7 +277,7 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 		if r.Path != path {
 			continue
 		}
-		if r.Accept == accept && r.Opened && now.Sub(r.Seen) < seenEvery {
+		if age := now.Sub(r.Seen); r.Accept == accept && r.Opened && age >= 0 && age < seenEvery {
 			return
 		}
 		m.Requests[i].Accept, m.Requests[i].Seen, m.Requests[i].Opened = accept, now, true
