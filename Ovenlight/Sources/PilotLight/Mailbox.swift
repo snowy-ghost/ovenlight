@@ -186,6 +186,11 @@ struct Mailbox: Sendable {
                                 ledger: MailboxLedger(file: SavedJSON.directory.appendingPathComponent("mailbox.json")),
                                 staging: SavedJSON.directory.appendingPathComponent("mailbox", isDirectory: true))
 
+    /// How long a manifest or starter, and a body, may take to arrive, as on Android: a
+    /// fetch holds its store's slot, which the live app's own refresh waits for.
+    var objectWithin: Duration = .seconds(30)
+    var bodyWithin: Duration = .seconds(120)
+
     /// A manifest or starter, as the relay takes them.
     static let maxObject = 1 << 20
     static let parallel = 4
@@ -232,7 +237,7 @@ struct Mailbox: Sendable {
         } else if let record, let etag = record.etag, record.store == nil || (record.store == target.storeID && store.exists(target.storeID)) {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
-        guard let (data, response) = try? await session.cappedData(for: request, limit: Self.maxObject),
+        guard let (data, response) = try? await session.cappedData(for: request, limit: Self.maxObject, within: objectWithin),
               let http = response as? HTTPURLResponse, !Task.isCancelled else { return .failed }
         switch http.statusCode {
         case 304: return .unchanged
@@ -397,7 +402,8 @@ struct Mailbox: Sendable {
     /// A body object, read up to its body's size plus its nonce and tag.
     @Sendable func fetchBody(_ chunk: String, size: Int) async -> Data? {
         guard MailboxSeal.isName(chunk), let url = URL(string: "v1/box/c/\(chunk)", relativeTo: relay),
-              let (data, response) = try? await session.cappedData(from: url, limit: size + MailboxSeal.overhead),
+              let (data, response) = try? await session.cappedData(for: URLRequest(url: url), limit: size + MailboxSeal.overhead,
+                                                                   within: bodyWithin),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return data
     }
@@ -420,7 +426,8 @@ struct Mailbox: Sendable {
         guard claim.registeredNode == true, let signingKey = invite.sign else { return nil }
         let starter = MailboxSeal.Starter(authKey: invite.key, host: invite.host)
         guard let url = URL(string: "v1/box/s/\(starter.name)", relativeTo: relay),
-              let (object, response) = try? await session.cappedData(from: url, limit: Self.maxObject),
+              let (object, response) = try? await session.cappedData(for: URLRequest(url: url), limit: Self.maxObject,
+                                                                     within: objectWithin),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let plain = try? MailboxSeal.openStarter(object, starter: starter, signedBy: signingKey),
               let manifest = MailboxManifest.decode(plain), manifest.kind == "starter",

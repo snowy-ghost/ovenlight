@@ -768,6 +768,21 @@ extension URLSession {
         try await Self.capped(bytes(from: url), limit: limit)
     }
 
+    /// The same, given up on after `within` however the bytes come: the session's timeout
+    /// counts only the wait for each, so a byte now and then would hold it for hours.
+    func cappedData(for request: URLRequest, limit: Int = maxBody, within: Duration) async throws -> (Data, URLResponse) {
+        try await withThrowingTaskGroup(of: (Data, URLResponse)?.self) { group in
+            group.addTask { try await self.cappedData(for: request, limit: limit) }
+            group.addTask {
+                try await Task.sleep(for: within)
+                return nil
+            }
+            defer { group.cancelAll() }
+            guard let answer = try await group.next() ?? nil else { throw URLError(.timedOut) }
+            return answer
+        }
+    }
+
     private static func capped(_ answer: (AsyncBytes, URLResponse), limit: Int) async throws -> (Data, URLResponse) {
         var data = Data()
         for try await byte in answer.0 {

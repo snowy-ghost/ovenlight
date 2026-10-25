@@ -358,6 +358,26 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: storeID, now: late + 24 * 3600))
     }
 
+    /// A relay that sends a byte now and then, inside the session's timeout, is given up on
+    /// at each object's ceiling, so the store's fetch slot comes free.
+    func testADribblingRelayIsGivenUpOn() async throws {
+        mailbox.objectWithin = .seconds(1)
+        mailbox.bodyWithin = .seconds(2)
+        defer { StubProtocol.dribbled = [] }
+        StubProtocol.dribbled = ["/v1/box/m/\(vectors.device.slot)"]
+        var start = ContinuousClock.now
+        let manifest = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(manifest, .failed)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(4))
+        StubProtocol.dribbled = ["/v1/box/c/AAECAwQFBgcICQoLDA0ODw"]
+        start = .now
+        let body = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(body, .failed)
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .seconds(2), "a body gets its own, longer ceiling")
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+        XCTAssertNil(store.copy(for: storeID, now: now))
+    }
+
     /// A revocation made before the copy here, as a relay could replay to a guest invited
     /// again whose copies since came direct, is refused by fetch and by wake.
     func testARevocationOlderThanTheCopyHereIsRefused() async throws {

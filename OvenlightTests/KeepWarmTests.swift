@@ -205,6 +205,9 @@ final class StubProtocol: URLProtocol {
     static var seen: [URLRequest] = []
     /// How long each answer takes, in seconds.
     static var delay: TimeInterval = 0
+    /// Paths answered a byte every half second, never finishing.
+    static var dribbled: Set<String> = []
+    private var dribble: Timer?
 
     static func session() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -214,7 +217,7 @@ final class StubProtocol: URLProtocol {
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    override func stopLoading() { dribble?.invalidate() }
 
     override func startLoading() {
         if Self.delay > 0 { Thread.sleep(forTimeInterval: Self.delay) }
@@ -223,6 +226,14 @@ final class StubProtocol: URLProtocol {
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
                                                               headerFields: answer.headers)!, cacheStoragePolicy: .notAllowed)
+        if Self.dribbled.contains(url.path) {
+            // On this thread's run loop, where the client is told.
+            dribble = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                client?.urlProtocol(self, didLoad: Data([0]))
+            }
+            return
+        }
         client?.urlProtocol(self, didLoad: answer.body)
         client?.urlProtocolDidFinishLoading(self)
     }
