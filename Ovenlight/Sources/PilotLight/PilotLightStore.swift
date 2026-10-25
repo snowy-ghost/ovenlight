@@ -10,9 +10,9 @@ import UserNotifications
 @MainActor
 final class PilotLightStore: ObservableObject {
     static let shared = PilotLightStore()
-    /// Monthly at $4.99 and yearly at $39.99, with a month's free trial. The yearly price
-    /// isn't confirmed yet.
-    nonisolated static let productIDs = ["com.snowyghost.ovenlight.pilotlight.monthly", "com.snowyghost.ovenlight.pilotlight.yearly"]
+    /// Yearly at $39.99 and monthly at $4.99, each with a month's free trial. The store screen
+    /// lists them in this order and starts with the first selected.
+    nonisolated static let productIDs = ["com.snowyghost.ovenlight.pilotlight.yearly", "com.snowyghost.ovenlight.pilotlight.monthly"]
 
     /// The purchase that covers now, as the App Store signed it.
     @Published private(set) var transaction: String?

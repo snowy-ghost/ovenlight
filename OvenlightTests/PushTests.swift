@@ -276,10 +276,14 @@ final class PilotLightProductsTests: XCTestCase {
         let subscriptions = try XCTUnwrap(groups.first?["subscriptions"] as? [[String: Any]])
         XCTAssertEqual(Set(subscriptions.compactMap { $0["productID"] as? String }), Set(PilotLightStore.productIDs))
         let byID = Dictionary(uniqueKeysWithValues: subscriptions.map { ($0["productID"] as? String ?? "", $0) })
-        XCTAssertEqual(byID[PilotLightStore.productIDs[0]]?["displayPrice"] as? String, "4.99")
-        XCTAssertEqual(byID[PilotLightStore.productIDs[0]]?["recurringSubscriptionPeriod"] as? String, "P1M")
-        XCTAssertEqual(byID[PilotLightStore.productIDs[1]]?["displayPrice"] as? String, "39.99")
-        XCTAssertEqual(byID[PilotLightStore.productIDs[1]]?["recurringSubscriptionPeriod"] as? String, "P1Y")
+        let yearly = byID[PilotLightStore.productIDs[0]], monthly = byID[PilotLightStore.productIDs[1]]
+        XCTAssertEqual(yearly?["displayPrice"] as? String, "39.99")
+        XCTAssertEqual(yearly?["recurringSubscriptionPeriod"] as? String, "P1Y")
+        XCTAssertEqual(monthly?["displayPrice"] as? String, "4.99")
+        XCTAssertEqual(monthly?["recurringSubscriptionPeriod"] as? String, "P1M")
+        // The levels App Store Connect has: yearly at the top, so a switch to it is an upgrade.
+        XCTAssertEqual(yearly?["groupNumber"] as? Int, 1)
+        XCTAssertEqual(monthly?["groupNumber"] as? Int, 2)
         for subscription in subscriptions {
             XCTAssertEqual(subscription["familyShareable"] as? Bool, false, "off at launch, as the rollout plans")
             let trial = try XCTUnwrap(subscription["introductoryOffer"] as? [String: Any])

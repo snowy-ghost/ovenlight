@@ -74,33 +74,6 @@
         {
           "adHocOffers" : [],
           "codeOffers" : [],
-          "displayPrice" : "4.99",
-          "familyShareable" : false,
-          "groupNumber" : 1,
-          "internalID" : "6500000001",
-          "introductoryOffer" : {
-            "internalID" : "PILOTLIGHTTRIAL1",
-            "paymentMode" : "free",
-            "subscriptionPeriod" : "P1M",
-            "numberOfPeriods" : 1
-          },
-          "localizations" : [
-            {
-              "description" : "Notifications and apps that open while computers sleep.",
-              "displayName" : "Pilot Light",
-              "locale" : "en_US"
-            }
-          ],
-          "productID" : "com.snowyghost.ovenlight.pilotlight.monthly",
-          "recurringSubscriptionPeriod" : "P1M",
-          "referenceName" : "Pilot Light Monthly",
-          "subscriptionGroupID" : "21500001",
-          "type" : "RecurringSubscription",
-          "winbackOffers" : []
-        },
-        {
-          "adHocOffers" : [],
-          "codeOffers" : [],
           "displayPrice" : "39.99",
           "familyShareable" : false,
           "groupNumber" : 1,
@@ -121,6 +94,33 @@
           "productID" : "com.snowyghost.ovenlight.pilotlight.yearly",
           "recurringSubscriptionPeriod" : "P1Y",
           "referenceName" : "Pilot Light Yearly",
+          "subscriptionGroupID" : "21500001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "4.99",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6500000001",
+          "introductoryOffer" : {
+            "internalID" : "PILOTLIGHTTRIAL1",
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1M",
+            "numberOfPeriods" : 1
+          },
+          "localizations" : [
+            {
+              "description" : "Notifications and apps that open while computers sleep.",
+              "displayName" : "Pilot Light",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.snowyghost.ovenlight.pilotlight.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Pilot Light Monthly",
           "subscriptionGroupID" : "21500001",
           "type" : "RecurringSubscription",
           "winbackOffers" : []
