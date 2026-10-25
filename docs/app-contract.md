@@ -254,9 +254,12 @@ and no `X-Forwarded-For`.
 In a copy, every answer carries `Ovenlight-Copy` with when the copy was made and
 `Cache-Control: no-store`. A write (POST, PUT, PATCH, DELETE) gets 503 with the code
 `read_only` in `Ovenlight-Error` and the JSON body, or, sent by a form, 204 with that
-header, which leaves the page as it was. A write made in a page loaded from a copy is
-final, however it fails: the app shows it as failed and doesn't queue it to send once
-live, where it would land long after the person stopped expecting it. A page knows it's
+header, which leaves the page as it was. By default, a write made in a page loaded from
+a copy is final: the app shows it as failed and doesn't queue it to send once live,
+where it would land long after the person stopped expecting it. An app may queue one
+when sending it late is still what the person wants, such as a note or a checklist item,
+as long as it shows the write as waiting until it's sent. Never queue anything that only
+makes sense now, such as an order, a message or a command to a device. A page knows it's
 a copy from whoami's `copy` field as it starts, or from `Ovenlight-Copy` on its answers.
 The app keeps writes queued while live in the page's storage rather than in memory,
 since the copy can take a live page's place. A page loaded from a copy leaves them there

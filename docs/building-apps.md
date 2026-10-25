@@ -420,11 +420,12 @@ finds its storage as the person left it
   a copy keeps one answer for each path and query.
 - Let the page ask `/__ovenlight/whoami` as it starts to notice it's a copy (a `copy`
   field says so). Ovenlight already says when the copy was made, in its pill at the top,
-  so turn editing off rather than show an error. A write made in a copy gets 503
-  with `Ovenlight-Error: read_only` (a form's leaves the page as it was) and is final
-  however it fails, so don't queue it for later. Keep writes queued while live in the
-  page's storage, not in memory, since a copy can take a live page's place. A page loaded
-  from a copy leaves them unsent, for a live one to send.
+  so turn editing off rather than show an error. A write made in a copy gets 503 with
+  `Ovenlight-Error: read_only` (a form's leaves the page as it was). Don't queue it for
+  later unless sending it late is still right (a note, not an order), and then show it
+  as waiting. Keep writes queued while live in the page's storage, not in memory, since
+  a copy can take a live page's place. A page loaded from a copy leaves them unsent, for
+  a live one to send.
 - The connector's requests for a copy carry `Ovenlight-Copy: 1`, so leave them out of
   anything that counts visits.
 
