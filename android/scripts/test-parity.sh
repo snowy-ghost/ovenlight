@@ -42,6 +42,7 @@ testOnlyTLSGoesThrough                          # iPhone only: the front proxy. 
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
+testAnotherAppsViewReachesTheHostLiveWhileItsCopyShows  # iPhone only: no front proxy. Android routes per view by interception (shouldInterceptRequest)
 testOpeningFindsACopyNotReadYet                 # iPhone only: Android's openCopy reads the copy itself, and asks no stamp first
 testARefusedWriteOverTheLimitGetsItsAnswer      # iPhone only: WebView never hands a copy a request's body, which the copy server reads and drops
 testALockedPageNeitherChecksNorLooks            # iPhone only: on Android the lock takes the page out of composition, which ends both
@@ -54,6 +55,8 @@ testBackGoesBetweenLivePagesAfterACopy                 # iPhone only, as above
 testTheCopysPageComesAfterABackRefusedAsItOpens        # iPhone only, as above
 testBackDoesntBringALivePageThatMovedAsItsCopyOpened   # iPhone only, as above
 testTheCopysPageComesAfterTheLivePageStepsBackAsItOpens  # iPhone only, as above
+testTheCopysPageComesAfterAStepBackAsItLoads           # iPhone only, as above, and WebView refuses no step
+testReloadLoadsACopysPageThatStepsBackAtEveryLoad      # iPhone only, as above
 testTheCopysPageComesAfterThePagesProcessEndsAsItOpens   # iPhone only: Android starts over in a new view when the renderer goes (onRenderProcessGone)
 EOF
 }

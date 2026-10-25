@@ -4,13 +4,16 @@ import os
 
 /// The SOCKS5 proxy between a node's web views and the node. Every data store the node
 /// carries goes through it instead of straight to TailscaleKit's proxy, so that Keep Warm
-/// can send one app's host to its copy server and back, and close that host's open
-/// connections as it does: WebKit keeps using a connection after its store's proxy
+/// can send one view's connections to its app's host to that view's copy server and back,
+/// and close them as it does: WebKit keeps using a connection after its store's proxy
 /// changes, so changing the store's proxy alone would leave the page on the old path.
 ///
 /// It listens on loopback with a credential of its own, so no other program on the iPhone
 /// can use it to reach the tailnet, and passes only TLS, so no page reaches a tailnet host
-/// in plain HTTP. With no node running it refuses everything but copies.
+/// in plain HTTP. Each data store presents the credential under a username of its own, so
+/// the proxy knows which view a connection comes from: only a copy's own view reaches its
+/// copy server, and every other view's connections to that host go to the node. With no
+/// node running it refuses everything but copies.
 final class FrontProxy: @unchecked Sendable {
     /// The node's own SOCKS5 proxy.
     struct Upstream: Equatable {
@@ -21,9 +24,16 @@ final class FrontProxy: @unchecked Sendable {
     }
 
     private struct Tunnel {
+        var store: UUID?
         var host = ""
         var toCopy = false
         var connections: [NWConnection] = []
+    }
+
+    /// Where a copy shows: its view's data store, and its app's host.
+    private struct Route: Hashable {
+        var store: UUID
+        var host: String
     }
 
     private let queue = DispatchQueue(label: "com.snowyghost.ovenlight.front-proxy")
@@ -32,23 +42,32 @@ final class FrontProxy: @unchecked Sendable {
     private var port: UInt16?
     private var secret = (username: "", password: "")
     private var upstream: Upstream?
-    private var copies: [String: CopyServer] = [:]
+    private var copies: [Route: CopyServer] = [:]
     private var tunnels: [UUID: Tunnel] = [:]
     private static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "keep-warm")
 
     static let handshakeTimeout: TimeInterval = 10
 
-    /// The proxy for a data store, or nil until the proxy runs.
-    var configuration: ProxyConfiguration? {
-        guard let (port, credential) = lock.withLock({ port.map { ($0, secret) } }), let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
+    /// The proxy for the data store the node keeps under `store`, its app's ID (see
+    /// `MembershipNode.attach`), or nil until the proxy runs.
+    func configuration(for store: UUID) -> ProxyConfiguration? {
+        guard let (port, credential) = lock.withLock({ port.map { ($0, Self.credential(secret, for: store)) } }),
+              let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
         let configuration = ProxyConfiguration(socksv5Proxy: .hostPort(host: .ipv4(.loopback), port: nwPort))
         configuration.applyCredential(username: credential.username, password: credential.password)
         return configuration
     }
 
-    /// What web views present to it, made anew with each listener: a store still set to the
-    /// port of one iOS reclaimed can only hand a spent credential to whoever took that port.
-    var credential: (username: String, password: String) { lock.withLock { secret } }
+    /// What a store's web views present to it, made anew with each listener: a store still
+    /// set to the port of one iOS reclaimed can only hand a spent credential to whoever took
+    /// that port. The secret is one for every store, and the username names the store.
+    func credential(for store: UUID) -> (username: String, password: String) {
+        lock.withLock { Self.credential(secret, for: store) }
+    }
+
+    private static func credential(_ secret: (username: String, password: String), for store: UUID) -> (username: String, password: String) {
+        (secret.username + "." + store.uuidString, secret.password)
+    }
 
     /// The loopback port it listens on, while it does.
     var listeningPort: UInt16? { lock.withLock { port } }
@@ -139,12 +158,13 @@ final class FrontProxy: @unchecked Sendable {
         if changed { cut { !$0.toCopy } }
     }
 
-    /// Sends `host` to its copy server, or back to the node with nil, and closes every
-    /// connection open to it, so the page's next request takes the new path.
-    func route(_ host: String, to server: CopyServer?) {
+    /// Sends the connections of `store`'s views to `host` to its copy server, or back to the
+    /// node with nil, and closes those open, so the page's next request takes the new path.
+    /// Other stores' connections to `host` go to the node throughout.
+    func route(_ host: String, for store: UUID, to server: CopyServer?) {
         let host = Discovery.normalizedHost(host)
-        lock.withLock { copies[host] = server }
-        cut { $0.host == host }
+        lock.withLock { copies[Route(store: store, host: host)] = server }
+        cut { $0.store == store && $0.host == host }
     }
 
     private func cut(where doomed: (Tunnel) -> Bool) {
@@ -161,10 +181,11 @@ final class FrontProxy: @unchecked Sendable {
 
     /// Holds a tunnel's connections, the client's from the start and the next leg once
     /// made, so that a cut, the watchdog or the tunnel's end closes them all.
-    private func track(_ id: UUID, host: String? = nil, toCopy: Bool = false, _ connections: NWConnection...) -> Bool {
+    private func track(_ id: UUID, store: UUID? = nil, host: String? = nil, toCopy: Bool = false, _ connections: NWConnection...) -> Bool {
         lock.withLock {
             guard listener != nil else { return false }
             var tunnel = tunnels[id] ?? Tunnel()
+            if let store { tunnel.store = store }
             if let host { tunnel.host = host }
             if toCopy { tunnel.toCopy = true }
             tunnel.connections += connections
@@ -189,10 +210,10 @@ final class FrontProxy: @unchecked Sendable {
         defer { watchdog.cancel() }
         do {
             try await client.start(on: queue, timeout: Self.handshakeTimeout)
-            let target = try await handshake(client)
-            guard track(id, host: target.host) else { throw KeepWarmNetError.closed }
+            let (store, target) = try await handshake(client)
+            guard track(id, store: store, host: target.host) else { throw KeepWarmNetError.closed }
             let next: NWConnection
-            if let server = lock.withLock({ copies[target.host] }), target.port == 443 {
+            if let server = lock.withLock({ copies[Route(store: store, host: target.host)] }), target.port == 443 {
                 next = try await connectToCopy(server, id: id)
             } else if let upstream = lock.withLock({ self.upstream }) {
                 next = try await connectThrough(upstream, to: target, id: id)
@@ -217,9 +238,9 @@ final class FrontProxy: @unchecked Sendable {
         }
     }
 
-    /// Greeting, credential and CONNECT request. Anything but this proxy's credential and
-    /// a CONNECT is refused.
-    private func handshake(_ client: NWConnection) async throws -> SOCKS5.Target {
+    /// Greeting, credential and CONNECT request, and the store the credential names.
+    /// Anything but this proxy's credential and a CONNECT is refused.
+    private func handshake(_ client: NWConnection) async throws -> (store: UUID, target: SOCKS5.Target) {
         let greeting = try await client.receive(exactly: 2)
         guard greeting[0] == SOCKS5.version else { throw KeepWarmNetError.malformed("version") }
         let methods = try await client.receive(exactly: Int(greeting[1]))
@@ -232,8 +253,11 @@ final class FrontProxy: @unchecked Sendable {
         let user = try await client.receive(exactly: Int(authVersion[1]))
         let passwordLength = try await client.receive(exactly: 1)
         let pass = try await client.receive(exactly: Int(passwordLength[0]))
-        let expected = credential
-        guard authVersion[0] == 1, constantTimeEqual(user, Data(expected.username.utf8)), constantTimeEqual(pass, Data(expected.password.utf8)) else {
+        let expected = lock.withLock { secret }
+        let prefix = Data((expected.username + ".").utf8)
+        let store = user.count == prefix.count + 36 ? UUID(uuidString: String(decoding: user.suffix(36), as: UTF8.self)) : nil
+        guard authVersion[0] == 1, let store, constantTimeEqual(Data(user.prefix(prefix.count)), prefix),
+              constantTimeEqual(pass, Data(expected.password.utf8)) else {
             try await client.send(Data([1, 1]))
             throw KeepWarmNetError.malformed("credential")
         }
@@ -242,7 +266,7 @@ final class FrontProxy: @unchecked Sendable {
         guard request[0] == SOCKS5.version, request[1] == SOCKS5.commandConnect else {
             throw KeepWarmNetError.socks(SOCKS5.Reply.commandNotSupported.rawValue)
         }
-        return try await SOCKS5.readTarget(from: client)
+        return (store, try await SOCKS5.readTarget(from: client))
     }
 
     private func connectToCopy(_ server: CopyServer, id: UUID) async throws -> NWConnection {

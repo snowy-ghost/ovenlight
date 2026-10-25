@@ -326,11 +326,14 @@ Showing a copy at the app's own address takes three things on the iPhone:
 
 - **A front proxy.** Each node's web views reach the node through a SOCKS5 proxy of
   Ovenlight's own. It listens on loopback with a random credential, a new one each time
-  it starts listening, so no other program on the iPhone can use it. It sends each
-  connection to the node, or to the app's copy server while the copy shows, and closes
-  the app's open connections as it switches, because WebKit keeps using a connection
-  after its proxy changes. It passes only TLS, so no page reaches a tailnet host in plain
-  HTTP, on any port.
+  it starts listening, so no other program on the iPhone can use it. Each app's data
+  store presents that credential under a username of its own, so the proxy knows which
+  app's view a connection comes from. While a copy shows, only its own app's view reaches
+  the copy server, and every other connection goes to the node, other apps' connections
+  to the same host included. As the copy opens or closes, the proxy closes that view's
+  open connections to the app, because WebKit keeps using a connection after its proxy
+  changes. It passes only TLS, so no page reaches a tailnet host in plain HTTP, on any
+  port.
 - **A copy server.** While the copy shows, a TLS server on a loopback port answers for the
   app's address. It serves only connections the front proxy opened and announced, and
   only that app's host.
@@ -341,8 +344,9 @@ Showing a copy at the app's own address takes three things on the iPhone:
   port 443, only while that view shows the copy, and only those exact bytes. Any other
   certificate gets WebKit's usual check. WebKit remembers a certificate it accepted for
   the rest of its session, so the route is what keeps it away from the live app: the
-  app's address reaches the copy server only while the copy shows, and each switch waits
-  until the page on screen has given way to an empty one.
+  app's address reaches the copy server only from the view that shows the copy, only
+  while it shows, and each switch waits until the page on screen has given way to an
+  empty one.
 
 WebKit takes that certificate only because Ovenlight's Info.plist excepts `ts.net` from
 App Transport Security with `NSExceptionAllowsInsecureHTTPLoads`, Apple's documented key
