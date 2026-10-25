@@ -1108,7 +1108,7 @@ class AppPage(
         private const val MAX_FAILED_LOADS = 2
 
         /** How long the empty page that takes a page's place may take to load (see [clearPage]). */
-        private val CLEARING_WAIT = 5.seconds
+        internal val CLEARING_WAIT = 5.seconds
 
         /** How long after the person's touch a change the copy turns down counts as theirs (see [refused]). */
         private const val TOUCH_WINDOW_MILLIS = 10_000L

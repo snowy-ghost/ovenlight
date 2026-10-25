@@ -1,10 +1,18 @@
 package com.snowyghost.ovenlight
 
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +29,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -615,6 +624,76 @@ class WebViewPoolTests {
         waitFor("the copy, once the gate finds the computer away", 60_000) {
             onMain { page.copyMade.value != null && page.hasLoadedOnce.value } && evaluate(page.view, "document.querySelector('h1')?.textContent") == "Recipe Box"
         }
+    }
+
+    /**
+     * The empty page commits within the wait as the copy opens, and WebView tells of its finish
+     * only after the wait gave up. The copy doesn't open then, and the page loads again through
+     * the gate, which finds the computer still away and opens the copy.
+     */
+    @Test
+    fun testAnEmptyPageThatFinishesLateLoadsAgain() {
+        val notes = liveNotes("<p>Notes</p>")
+        val page = notes.page
+        val inner = onMain { page.view.webViewClient }
+        // Every callback the page's own client takes passes through, so only the finish differs.
+        val forwards = HoldingFinish::class.java.declaredMethods.map { it.name to it.parameterTypes.toList() }.toSet()
+        val overrides = inner.javaClass.declaredMethods.filter { runCatching { WebViewClient::class.java.getMethod(it.name, *it.parameterTypes) }.isSuccess }
+        assertTrue("no callbacks found", overrides.isNotEmpty())
+        assertEquals("callbacks not passed on", emptyList<String>(), overrides.filter { (it.name to it.parameterTypes.toList()) !in forwards }.map { it.name })
+        val holding = HoldingFinish(inner) { page.copyMade.value != null }
+        onMain { page.view.webViewClient = holding }
+        notes.computerGoes()
+        holding.armed = true
+        waitFor("the copy, once the gate finds the computer away", 60_000) {
+            onMain { page.copyMade.value != null && page.hasLoadedOnce.value } && evaluate(page.view, "document.querySelector('h1')?.textContent") == "Recipe Box"
+        }
+        assertEquals("the copy as the empty page's finish came", false, holding.copyAsItFinished)
+    }
+
+    /**
+     * Passes each callback on to [inner], the page's own client, holding back the finish of the
+     * first page to commit once [armed], the empty page, until the wait for it has passed and half
+     * a second more.
+     */
+    private class HoldingFinish(private val inner: WebViewClient, private val copyMade: () -> Boolean) : WebViewClient() {
+        @Volatile
+        var armed = false
+        private var holding = false
+
+        /** Whether the copy had opened as the held finish went on. */
+        @Volatile
+        var copyAsItFinished: Boolean? = null
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = inner.shouldInterceptRequest(view, request)
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = inner.shouldOverrideUrlLoading(view, request)
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            if (armed) {
+                armed = false
+                holding = true
+            }
+            inner.onPageStarted(view, url, favicon)
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (!holding) return inner.onPageFinished(view, url)
+            holding = false
+            // On the main thread's queue: a view with no window holds what's posted to it.
+            Handler(Looper.getMainLooper()).postDelayed({
+                copyAsItFinished = copyMade()
+                inner.onPageFinished(view, url)
+            }, (AppPage.CLEARING_WAIT + 500.milliseconds).inWholeMilliseconds)
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) = inner.onReceivedError(view, request, error)
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) = inner.onReceivedHttpError(view, request, response)
+
+        override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String?, realm: String?) = inner.onReceivedHttpAuthRequest(view, handler, host, realm)
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = inner.onRenderProcessGone(view, detail)
     }
 
     @Test
