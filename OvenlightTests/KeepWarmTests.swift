@@ -1605,7 +1605,7 @@ final class KeepWarmSessionTests: XCTestCase {
     /// A copy shown because the app on its computer is down: a look that finds the computer,
     /// on reopen or at Try Again, leaves it while the app is still down, where the connector
     /// answers the look itself. It goes live once the app answers. Ovenlight back in front
-    /// doesn't look.
+    /// looks only while Try Again still says it's looking.
     func testADownAppsCopyStaysWhileItsAppIsDown() async throws {
         let (app, node) = try await guestApp()
         let (coordinator, webView, _) = page(of: app, through: node)
@@ -1617,6 +1617,16 @@ final class KeepWarmSessionTests: XCTestCase {
         let shown = coordinator.gateTask
         coordinator.pageAppeared(cameToFront: true)
         XCTAssertEqual(coordinator.gateTask, shown, "back in front, the copy looks")
+        // Try Again, then the app switcher, which ends the look without locking.
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        coordinator.reload()
+        let tryAgain = try XCTUnwrap(coordinator.gateTask)
+        overlay.update(isLocked: false, isActive: false)
+        await tryAgain.value
+        overlay.update(isLocked: false, isActive: true)
+        coordinator.pageAppeared(cameToFront: true)
+        XCTAssertNotEqual(coordinator.gateTask, tryAgain, "back in front during Try Again, the copy doesn't look")
         coordinator.appeared()
         try await Task.sleep(for: .seconds(4))
         XCTAssertNotNil(coordinator.copyMade, "the copy went for an app still down")

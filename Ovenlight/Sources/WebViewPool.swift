@@ -814,12 +814,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// (`cameToFront`). One that shows its copy looks for its computer, and a live one brings
     /// a new copy when it's due, and checks that its computer is still there. A copy that
     /// doesn't look by itself looks on reopen and unlock, as the error screen it stands in
-    /// for tried again, and at Try Again, but not as Ovenlight comes back to the front: its
-    /// look can't tell a page that won't load from a live app, and would hand over to it.
+    /// for tried again, and at Try Again. Its look can't tell a page that won't load from a
+    /// live app, and would hand over to it, so back in front it looks only to carry on a Try
+    /// Again the app switcher cut short, while Try Again still says it's looking.
     func pageAppeared(cameToFront: Bool = false) {
         guard isOnScreen else { return }
         if copyMade != nil {
-            if copyLooksForLive || !cameToFront { watchForLive() }
+            if copyLooksForLive || !cameToFront || lookingForLive { watchForLive() }
         } else if hasLoadedOnce {
             keepWarm?.refreshIfDue()
             checkStillLive()
