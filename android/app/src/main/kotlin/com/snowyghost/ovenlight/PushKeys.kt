@@ -128,7 +128,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         return key
     }
 
-    /** Every app's key, for a wake's record to be tried with. */
+    /** Every app's key, for the keys of apps gone to be found and forgotten (see PushRegistration). */
     @Synchronized
     fun all(): List<AppKey> = read().orEmpty().mapNotNull { (host, saved) -> opened(host, saved)?.let { AppKey(host, saved.owner, it) } }
 
