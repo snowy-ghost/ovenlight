@@ -388,10 +388,12 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   and shows itself.
   Never an app's name, the text or who it's from. The relay also keeps, for 30 days, a
   hash of each address a connector sent alerts to, to hold its alerts to 10 phones.
-- **The purchase.** The owner's iPhone gives each of the owner's connectors its Pilot
-  Light purchase as the App Store signed it (`apple:` and the signed transaction), over
-  the tailnet, and the connector keeps it in its state directory. The relay checks
-  Apple's signature on every request, so no account is needed. Whoever holds the proof
+- **The purchase.** The owner's phone gives each of the owner's connectors its Pilot
+  Light purchase as the store that sold it proves it (`apple:` and the App Store's signed
+  transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
+  connector keeps it in its state directory without reading it. The relay checks it,
+  Apple's signature on every request or the purchase with Google Play, so no account is
+  needed. Whoever holds the proof
   can use the relay as that purchase, so
   it travels only between the owner's own devices, and the relay limits each purchase to
   ten connectors, 100 messages a minute and 2,000 a day.
