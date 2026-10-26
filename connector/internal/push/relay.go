@@ -92,11 +92,15 @@ type Relay struct {
 }
 
 // Send hands the relay sealed messages, MaxBatch at a time, and returns what became of
-// each, in order. It stops at the first batch the relay refuses.
+// each, in order. It stops at the first batch the relay refuses. With none it sends one
+// empty batch, which asks the relay about the purchase alone.
 func (r *Relay) Send(ctx context.Context, proof, connector string, msgs []Outgoing) ([]Result, error) {
 	var results []Result
-	for start := 0; start < len(msgs); start += MaxBatch {
+	for start := 0; start == 0 || start < len(msgs); start += MaxBatch {
 		batch := msgs[start:min(start+MaxBatch, len(msgs))]
+		if batch == nil {
+			batch = []Outgoing{} // the relay takes a list, never null
+		}
 		var reply struct {
 			Results []Result `json:"results"`
 		}

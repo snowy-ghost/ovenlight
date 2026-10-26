@@ -665,7 +665,7 @@ func TestProofOnlyInTheAdminAPI(t *testing.T) {
 // What the connector shows of a purchase, and which proof it keeps, come from the relay:
 // until when each counts, and the newer proof it holds for a replaced one.
 func TestProofsComeFromTheRelay(t *testing.T) {
-	d, relay, clock := pilotDaemon(t)
+	d, relay, _ := pilotDaemon(t)
 	n := d.nodes["coach"]
 	register(n, ownerID, newDevice(t, "a1").body(true))
 	whoIsAs(n, ownerID)
@@ -712,46 +712,11 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 		t.Fatalf("the PUT asked the relay: %d sends", len(sends))
 	}
 
-	// Past its until with no later answer, the stored purchase doesn't count, after a
-	// restart too, so the phones hand on another or offer Pilot Light.
-	clock.add(day(31).Sub(clock.now()))
-	lapsed := func(why string, until time.Time) {
-		t.Helper()
-		v := d.pilotView()
-		if v.Active || v.Refused || !v.Expires.Equal(until) || d.pilot.active() {
-			t.Fatalf("%s: %+v", why, v)
-		}
-		if !strings.Contains(pilotLine(&v), "off since "+until.Local().Format("2 Jan 2006")) {
-			t.Errorf("%s: pilot-light says %q", why, pilotLine(&v))
-		}
-		again, _ := openPilot(d.stateDir)
-		again.now = clock.now
-		if v := again.view(); v.Active {
-			t.Fatalf("%s, after a restart: %+v", why, v)
-		}
-	}
-	lapsed("past its until", day(30))
-	// The relay's answer with a later until, once the store renewed it, counts again.
-	setUntil("play:a", day(45))
-	d.notify(t.Context(), "coach", nil, true, "Renewed", "", "")
-	if v := d.pilotView(); !v.Active || !v.Expires.Equal(day(45)) {
-		t.Fatalf("renewed: %+v", v)
-	}
-	// Lapsed again, a purchase handed on takes its place.
-	clock.add(day(46).Sub(clock.now()))
-	lapsed("lapsed again", day(45))
-	if v := put(other); d.pilot.st.Proof != other || !v.Active || v.Expires != nil {
-		t.Fatalf("a lapsed purchase wasn't replaced: %+v, %q", v, d.pilot.st.Proof)
-	}
-	d.notify(t.Context(), "coach", nil, true, "Covered", "", "")
-	if v := d.pilotView(); !v.Active || !v.Expires.Equal(day(60)) {
-		t.Fatalf("the purchase handed on: %+v", v)
-	}
-	// So does one handed on in place of a purchase the relay turned down.
+	// One handed on in place of a purchase the relay turned down takes its place.
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
 	d.notify(t.Context(), "coach", nil, true, "Refused", "", "")
 	relay.setRefuse(nil)
-	if v := put("play:b"); d.pilot.st.Proof != "play:b" || !v.Active {
+	if v := put(other); d.pilot.st.Proof != other || !v.Active {
 		t.Fatalf("a refused purchase wasn't replaced: %+v, %q", v, d.pilot.st.Proof)
 	}
 
@@ -1465,10 +1430,10 @@ func TestPilotLine(t *testing.T) {
 	for v, want := range map[*pilotView]string{
 		nil: "predates it",
 		{}:  "Pilot Light: off.",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}: "on until 12 Nov 2026, the sleep alert is on, 1 phone registered.",
-		{Active: true, Expires: &exp, Devices: 2}:               "the sleep alert is off (ovenlight pilot-light alerts on), 2 phones",
-		{Refused: true, Expires: &exp, Devices: 2}:              "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
-		{Expires: &past, Alerts: true, Devices: 1}:              "Pilot Light: off since 1 Jan 2020, when the purchase this computer holds ran out, unless the store renewed it. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 phone registered.",
+		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (ovenlight pilot-light alerts on), 2 phones",
+		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
+		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The sleep alert is on, 1 phone",
 		// Another store's purchase shows no product or expiry.
 		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 10 phones, 3 phones registered.",
 		{Refused: true, Devices: 1}:                                  "no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
@@ -1535,4 +1500,91 @@ func TestNotifyWaitsForTheNodesName(t *testing.T) {
 	if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); !isNotify(err, 503, codeUnavailable) {
 		t.Fatalf("before the node's name: %v", err)
 	}
+}
+
+// Only the relay says a purchase lapsed: past its until it stays on, and the connector
+// asks the relay, which asks the store.
+func TestRenewalAskedOnceUntilPasses(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	day := func(n int) time.Time { return wireT0.AddDate(5, 0, n).UTC() }
+	setUntil := func(at time.Time) { relay.mu.Lock(); relay.until["play:a"] = at; relay.mu.Unlock() }
+	asks := func() int {
+		count := 0
+		for _, c := range relay.calls("/v1/send") {
+			if len(c.Body["messages"].([]any)) == 0 {
+				count++
+			}
+		}
+		return count
+	}
+	covered := func(why string, want bool) {
+		t.Helper()
+		v := d.pilotView()
+		rec := register(n, ownerID, phone.body(true))
+		reply := fmt.Sprintf(`{"notifies":%v,"push":%v}`, want, want)
+		if v.Active != want || v.Refused == want || strings.TrimSpace(rec.Body.String()) != reply {
+			t.Fatalf("%s: %+v, registration answered %s", why, v, rec.Body)
+		}
+	}
+	setUntil(day(30))
+	clock.add(day(0).Sub(clock.now()))
+	d.pilot.setProof("play:a")
+	d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+	d.pilot.askRenewal()
+	if asks() != 0 {
+		t.Fatal("asked while the purchase counts")
+	}
+
+	// Past its until, before anyone has asked, it's still on, and the next pass asks.
+	clock.add(day(30).Sub(clock.now()))
+	covered("at its until", true)
+	d.pilot.askRenewal()
+	if asks() != 1 || relay.calls("/v1/send")[1].Body["proof"] != "play:a" {
+		t.Fatalf("asks %d", asks())
+	}
+	// The relay counting it on grace answers the same until: asked again only hourly.
+	d.pilot.askRenewal()
+	clock.add(59 * time.Minute)
+	d.pilot.askRenewal()
+	if asks() != 1 {
+		t.Fatalf("grace answers asked %d times", asks())
+	}
+	covered("on grace", true)
+	clock.add(time.Minute)
+	d.pilot.askRenewal()
+	if asks() != 2 {
+		t.Fatalf("not asked again after an hour: %d", asks())
+	}
+
+	// A renewal's later until stops the asking.
+	setUntil(day(60))
+	clock.add(time.Hour)
+	d.pilot.askRenewal()
+	clock.add(2 * time.Hour)
+	d.pilot.askRenewal()
+	if asks() != 3 || !d.pilotView().Expires.Equal(day(60)) {
+		t.Fatalf("after the renewal: asks %d, %+v", asks(), d.pilotView())
+	}
+	covered("renewed", true)
+
+	// A restart past the until asks at once; the relay's 402 turns it off.
+	clock.add(day(61).Sub(clock.now()))
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now = relay.URL, clock.now
+	d.pilot = again
+	d.nodes["coach"].host.pilot = again
+	covered("restarted, not yet asked", true)
+	again.askRenewal()
+	if asks() != 4 {
+		t.Fatalf("not asked at startup: %d", asks())
+	}
+	covered("refused", false)
+	relay.setRefuse(nil)
 }

@@ -215,17 +215,17 @@ func pilotLine(v *pilotView) string {
 	switch {
 	case v.Active && v.Expires == nil:
 		return fmt.Sprintf("Pilot Light: on, %s, %s.", alert, devices)
-	case v.Active:
+	case v.Active && v.Expires.After(time.Now()):
 		return fmt.Sprintf("Pilot Light: on until %s, %s, %s.", v.Expires.Local().Format("2 Jan 2006"), alert, devices)
+	case v.Active:
+		return fmt.Sprintf("Pilot Light: on, renewing: the purchase this computer holds ran to %s, and Pilot Light's relay checks its renewal with the store that sold it. %s, %s.",
+			v.Expires.Local().Format("2 Jan 2006"), upperFirst(alert), devices)
 	case v.Refused && v.Expires != nil:
 		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer takes the purchase this computer holds, which ran to %s. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
 			v.Expires.Local().Format("2 Jan 2006"), upperFirst(devices))
 	case v.Refused:
 		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
 			upperFirst(devices))
-	case v.Expires != nil:
-		return fmt.Sprintf("Pilot Light: off since %s, when the purchase this computer holds ran out, unless the store renewed it. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
-			v.Expires.Local().Format("2 Jan 2006"), upperFirst(devices))
 	}
 	return "Pilot Light: off. The owner subscribes in Ovenlight on their phone, under Settings."
 }

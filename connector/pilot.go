@@ -99,6 +99,9 @@ type pilot struct {
 	// until it takes one: notify asks again after notifyRefusalKept, uploads hourly.
 	unpaid   string
 	unpaidAt time.Time
+	// heard is when the relay last answered about the stored purchase, or was last asked
+	// by askRenewal.
+	heard time.Time
 	// sleepHeld is how many of the owner's phones the sleep alert can't reach, past the
 	// relay's 10-phone line, as of the last check-in.
 	sleepHeld int
@@ -192,7 +195,8 @@ func checkInEvery() time.Duration {
 // show it.
 type pilotView struct {
 	// Active is whether this computer has Pilot Light (see pilot.standing): a purchase is
-	// stored, the relay didn't turn it down, and Expires hasn't passed.
+	// stored and the relay didn't turn it down. Past Expires it stays on while the relay
+	// asks the store whether it renewed (see pilot.askRenewal).
 	Active bool `json:"active"`
 	// Refused is a stored purchase the relay turned down, the last time it was asked.
 	Refused bool `json:"refused,omitempty"`
@@ -271,23 +275,47 @@ func (p *pilot) paid(proof string, err error) {
 const notifyRefusalKept = 10 * time.Minute
 
 // standing is whether the stored purchase counts, as every reader of it sees it: active,
-// one is stored, the relay didn't turn it down at its last answer, and the until it last
-// answered hasn't passed; refused, the relay turned it down. Past its until the connector
-// still sends under it, and the relay asks the store whether it renewed: an answer with a
-// later until makes it active again. p.mu is held.
+// one is stored and the relay didn't turn it down at its last answer; refused, it did. Only
+// the relay says a purchase lapsed, never the clock: past its until the relay asks the
+// store, and askRenewal makes sure it's asked. p.mu is held.
 func (p *pilot) standing() (active, refused bool) {
-	if p.st.Proof == "" {
-		return false, false
-	}
-	refused = p.unpaid == p.st.Proof
-	lapsed := p.st.Until != nil && !p.now().Before(*p.st.Until)
-	return !refused && !lapsed, refused
+	refused = p.st.Proof != "" && p.unpaid == p.st.Proof
+	return p.st.Proof != "" && !refused, refused
 }
 
-// setProof keeps proof in place of a stored one that doesn't count (see standing), or
-// none, and otherwise leaves the stored one: the owner's phones hand one on only to a
-// computer whose Pilot Light isn't active. The relay's next answer says until when it
-// counts.
+// askRenewalEvery is how often askRenewal asks the relay about a purchase that's past
+// its until or refused: the relay asks the store at most hourly too.
+const askRenewalEvery = time.Hour
+
+// askRenewal asks the relay about the stored purchase once the until it last answered has
+// passed, or the relay refused it, so a computer with no watch and no mailbox round still
+// hears of a renewal (a later until, or a newer proof) or a lapse (402). Any other answer
+// about it moves heard on, so it asks only after askRenewalEvery without one: an answer
+// that takes the purchase with its until still past, as while the relay counts it on
+// grace, is asked about again hourly.
+func (p *pilot) askRenewal() {
+	p.mu.Lock()
+	proof, now := p.st.Proof, p.now()
+	due := proof != "" && (p.unpaid == proof || p.st.Until != nil && !now.Before(*p.st.Until)) && now.Sub(p.heard) >= askRenewalEvery
+	if due {
+		p.heard = now
+	}
+	p.mu.Unlock()
+	if !due {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, err := p.relay.Send(ctx, proof, p.connectorID(), nil)
+	p.paid(proof, err)
+	if err != nil {
+		log.Printf("Pilot Light: asking the relay whether the purchase renewed: %v", err)
+	}
+}
+
+// setProof keeps proof in place of a stored one the relay turned down, or none, and
+// otherwise leaves the stored one: the owner's phones hand one on only to a computer
+// whose Pilot Light isn't active. The relay's next answer says until when it counts.
 func (p *pilot) setProof(proof string) error {
 	if err := push.CheckProof(proof); err != nil {
 		return err
@@ -317,6 +345,7 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 	if sent != p.st.Proof {
 		return
 	}
+	p.heard = p.now()
 	st := p.st
 	if newer != "" && push.CheckProof(newer) == nil {
 		st.Proof = newer
@@ -758,6 +787,7 @@ func (d *daemon) heartbeatLoop() {
 	defer tick.Stop()
 	for {
 		d.heartbeat()
+		p.askRenewal() // after the check-in, whose answer may have said it renewed
 		select {
 		case <-d.stopping():
 			d.stopHeartbeat()
