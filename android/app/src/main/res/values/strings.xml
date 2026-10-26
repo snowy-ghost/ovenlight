@@ -36,6 +36,8 @@
     <string name="contact_us">Contact us</string>
     <string name="open_settings">Open settings</string>
     <string name="not_now">Not now</string>
+    <string name="continue_button">Continue</string>
+    <string name="notifications">Notifications</string>
 
     <!-- Contact us and Report a problem, on a phone with no email app. -->
     <string name="mail_no_app_title">No email app</string>

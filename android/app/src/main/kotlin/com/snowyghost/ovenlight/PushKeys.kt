@@ -29,6 +29,9 @@ interface Sealing {
     /** The name of this phone's manifest for an app on the relay, from its push key's public half. */
     fun slotName(publicKey: ByteArray): String
 
+    /** A notification as the relay carried it (standard base64), opened with an app's push key: its JSON. Throws for one sealed to another key. */
+    fun openPush(privateKey: ByteArray, sealed: String): ByteArray
+
     /** A manifest object, or a wake's record, opened with the app's push key: its JSON. Throws for one sealed to another key. */
     fun openManifest(privateKey: ByteArray, sealed: ByteArray): ByteArray
 
@@ -51,6 +54,8 @@ interface Sealing {
         override fun publicKey(privateKey: ByteArray): ByteArray = Core.publicKey(privateKey)
 
         override fun slotName(publicKey: ByteArray): String = Core.slotName(publicKey)
+
+        override fun openPush(privateKey: ByteArray, sealed: String): ByteArray = Core.openPush(privateKey, sealed)
 
         override fun openManifest(privateKey: ByteArray, sealed: ByteArray): ByteArray = Core.openManifest(privateKey, sealed)
 
@@ -128,7 +133,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         return key
     }
 
-    /** Every app's key, for the keys of apps gone to be found and forgotten (see PushRegistration). */
+    /** Every app's key, for a notification or a wake's record to be tried with, and for the keys of apps gone to be found and forgotten (see PushRegistration). */
     @Synchronized
     fun all(): List<AppKey> = read().orEmpty().mapNotNull { (host, saved) -> opened(host, saved)?.let { AppKey(host, saved.owner, it) } }
 

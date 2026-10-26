@@ -43,13 +43,6 @@ testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. T
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
-testAppMessagesShowUnderTheAppAndComeQuietlyWhenOld  # notifications: the Android Pilot Light plan's phase 2 (FCM)
-testTheSleepAlertNamesTheComputerAndItsApps    # phase 2, as above
-testRenderingOpensReplacesAndRemembers         # phase 2, as above
-testATapOpensOnlyWhatAKeyOpens                 # phase 2, as above
-testAMessageOpensOnlyAsTheAppWhoseKeyOpensIt   # phase 2, as above
-testSeenForgetsAfterADay                       # phase 2, as above
-testANotificationsPageStaysOnItsApp            # phase 2, as above
 testTheTestOpensOnlyWithTheSelfKey             # the purchase and its status: Play Billing, the Android Pilot Light plan's phase 5
 testAConnectorWithoutPilotLightIsTooOld        # phase 5, as above
 testTheCardSaysWhatWasMissed                   # phase 5, as above

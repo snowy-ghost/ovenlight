@@ -1,0 +1,166 @@
+package com.snowyghost.ovenlight
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Task
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.installations.FirebaseInstallations
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import kotlin.coroutines.resume
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Android's notifications, for [PushRegistration] and [PushDelivery]. */
+class AndroidNotices(private val context: Context) : Notices {
+    private val manager = NotificationManagerCompat.from(context)
+
+    override val enabled: Boolean get() = manager.areNotificationsEnabled()
+
+    override fun allows(channel: String): Boolean =
+        manager.getNotificationChannel(channel)?.let { it.importance != NotificationManager.IMPORTANCE_NONE } == true
+
+    override fun channels(): Set<String> = manager.notificationChannels.map { it.id }.toSet()
+
+    override fun makeChannel(id: String, name: String) {
+        manager.createNotificationChannel(NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH))
+    }
+
+    override fun removeChannel(id: String) = manager.deleteNotificationChannel(id)
+
+    override fun post(channel: String, id: String, shown: PushPresentation, tap: String?) {
+        val open = Intent(context, MainActivity::class.java).setAction(OPEN_NOTIFICATION).apply { tap?.let { putExtra(SEALED, it) } }
+        val notification = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(shown.title)
+            .setContentText(shown.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(shown.body))
+            .apply { if (shown.subtitle.isNotEmpty()) setSubText(shown.subtitle) }
+            .setGroup(shown.thread)
+            .setSilent(shown.quiet)
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(context, id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build()
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            return
+        }
+        // Allowed a moment ago: one taken back since posts nothing.
+        runCatching { manager.notify(id, 0, notification) }
+    }
+
+    companion object {
+        /** A tapped notification's intent, which carries its sealed message (MainActivity). */
+        const val OPEN_NOTIFICATION = "com.snowyghost.ovenlight.OPEN_NOTIFICATION"
+        const val SEALED = "s"
+    }
+}
+
+/**
+ * Firebase Cloud Messaging, which sleeps until a connector has something to send (rule 6):
+ * nothing starts it at launch (FirebaseInitProvider is out of the manifest, and auto-init is
+ * off), and it's started by hand from the settings the build read from the project's
+ * google-services.json. With none, Ovenlight has no push address, and everything else works.
+ */
+class FirebasePush(private val context: Context) : PushAddress {
+    override val available: Boolean get() = options != null
+
+    /** The token a [token] call waits for, which Firebase hands the messaging service (onRegistered). */
+    @Volatile
+    private var waiting: CompletableDeferred<String>? = null
+
+    override suspend fun token(): String? {
+        if (start() == null) return null
+        val registered = CompletableDeferred<String>().also { waiting = it }
+        try {
+            if (!runCatching { FirebaseMessaging.getInstance().register() }.getOrNull().succeeded()) return null
+            return withTimeoutOrNull(30.seconds) { registered.await() }
+        } finally {
+            waiting = null
+        }
+    }
+
+    /** Firebase gave the messaging service a token: false when no [token] call was waiting for it, so it's a new one. */
+    fun registered(token: String): Boolean = waiting?.complete(token) == true
+
+    override suspend fun delete() {
+        if (start() == null) return
+        runCatching { FirebaseMessaging.getInstance().unregister() }.getOrNull().succeeded()
+        runCatching { FirebaseInstallations.getInstance().delete() }.getOrNull().succeeded()
+    }
+
+    /**
+     * Firebase, started once per process: at launch while this phone has a token (see
+     * OvenlightApp), so a message that starts the process finds it, or when one is first wanted.
+     */
+    fun start(): FirebaseApp? {
+        val options = options ?: return null
+        return FirebaseApp.getApps(context).firstOrNull() ?: runCatching { FirebaseApp.initializeApp(context, options) }.getOrNull()
+    }
+
+    private val options: FirebaseOptions? by lazy {
+        val fields = listOf(BuildConfig.FIREBASE_PROJECT_ID, BuildConfig.FIREBASE_APP_ID, BuildConfig.FIREBASE_API_KEY, BuildConfig.FIREBASE_SENDER_ID)
+        if (fields.any { it.isEmpty() }) {
+            null
+        } else {
+            FirebaseOptions.Builder().setProjectId(BuildConfig.FIREBASE_PROJECT_ID).setApplicationId(BuildConfig.FIREBASE_APP_ID)
+                .setApiKey(BuildConfig.FIREBASE_API_KEY).setGcmSenderId(BuildConfig.FIREBASE_SENDER_ID).build()
+        }
+    }
+}
+
+/** The task finished without an error; false for none. */
+private suspend fun Task<*>?.succeeded(): Boolean = this != null && suspendCancellableCoroutine { done ->
+    addOnCompleteListener { task -> done.resume(task.isSuccessful) }
+}
+
+/**
+ * Firebase's messages: data messages only, so Google draws nothing it can read. Each runs on
+ * Firebase's own thread, which waits until it's done, inside the time Android gives one.
+ */
+// onRegistered replaces onNewToken in Firebase Messaging 26, under register() (see FirebasePush).
+@SuppressLint("MissingFirebaseInstanceTokenRefresh")
+class OvenlightMessagingService : FirebaseMessagingService() {
+    override fun onMessageReceived(message: RemoteMessage) {
+        val data = message.data
+        runBlocking { withTimeoutOrNull(18.seconds) { withContext(Dispatchers.Main) { OvenlightApp.model.pushReceived(data) } } }
+    }
+
+    /** Firebase's token, after each register() and whenever Firebase replaces it. */
+    override fun onRegistered(token: String) {
+        runBlocking { withContext(Dispatchers.Main) { OvenlightApp.model.pushRegistered(token) } }
+    }
+}
+
+/**
+ * Android blocked or allowed Ovenlight's notifications, or one of its channels: each app
+ * registers again, so its connector sends what will show. Android sends these only to the app
+ * itself.
+ */
+class NotificationSettingsReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED, NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED ->
+                OvenlightApp.model.notificationsChanged()
+        }
+    }
+}

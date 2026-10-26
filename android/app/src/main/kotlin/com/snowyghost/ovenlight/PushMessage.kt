@@ -1,0 +1,250 @@
+package com.snowyghost.ovenlight
+
+import java.time.Instant
+import java.util.Base64
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * A Pilot Light notification once opened: what a connector sealed for this phone
+ * (connector/internal/push). An app's message, or the sleep alert, which the relay sends when a
+ * computer stops checking in. [at]: when it was sealed, in Unix seconds.
+ */
+@Serializable
+data class PushMessage(
+    val v: Int,
+    val kind: String,
+    val id: String,
+    val at: Long,
+    // An app's message.
+    val host: String? = null,
+    val app: String? = null,
+    val title: String? = null,
+    val body: String? = null,
+    val path: String? = null,
+    // The sleep alert: the apps it names, and how many more there are.
+    val computer: String? = null,
+    val apps: List<String>? = null,
+    val more: Int? = null,
+) {
+    val sealedAt: Instant get() = Instant.ofEpochSecond(at)
+
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true }
+
+        fun decode(plain: ByteArray): PushMessage? = runCatching { json.decodeFromString<PushMessage>(plain.decodeToString()) }.getOrNull()
+    }
+}
+
+/**
+ * What an opened message shows. A message this phone has shown already, or one too old to be
+ * news, comes quietly, with no sound or heads-up, so a relay that sends one again interrupts
+ * nobody.
+ */
+data class PushPresentation(
+    val title: String,
+    val subtitle: String,
+    val body: String,
+    /** Groups an app's notifications together. */
+    val thread: String,
+    val quiet: Boolean,
+) {
+    companion object {
+        /**
+         * How old a message may be and still interrupt: a day for an app's, which waits at Google
+         * while the phone is off, and 30 minutes for the sleep alert, which is sealed at the
+         * computer's last check-in and sent about ten minutes after.
+         */
+        val appNews: Duration = 24.hours
+        val alertNews: Duration = 30.minutes
+
+        /** Null for a message this version doesn't know how to show: nothing shows. */
+        fun of(message: PushMessage, now: Instant, seenBefore: Boolean): PushPresentation? {
+            if (message.v != 1) return null
+            val age = java.time.Duration.between(message.sealedAt, now).toMillis()
+            return when (message.kind) {
+                "app" -> {
+                    val host = message.host ?: return null
+                    val title = message.title?.takeIf { it.isNotEmpty() } ?: return null
+                    PushPresentation(title, message.app.orEmpty(), message.body.orEmpty(), host, seenBefore || age > appNews.inWholeMilliseconds)
+                }
+                "down" -> {
+                    val computer = message.computer?.takeIf { it.isNotEmpty() } ?: "Your computer"
+                    PushPresentation(
+                        PushCopy.unreachableTitle(computer), "", PushCopy.unreachableBody(message.apps.orEmpty(), message.more ?: 0), "computers",
+                        seenBefore || age > alertNews.inWholeMilliseconds,
+                    )
+                }
+                "test" -> {
+                    val title = message.title?.takeIf { it.isNotEmpty() } ?: return null
+                    PushPresentation(title, "", message.body.orEmpty(), "pilot-light", seenBefore || age > appNews.inWholeMilliseconds)
+                }
+                else -> null
+            }
+        }
+    }
+}
+
+/** The IDs of messages shown in the last day, so each shows once. */
+class PushSeen(private val preferences: KeyValueStore) {
+    /** Notes the ID, reporting whether it was shown already. */
+    fun note(id: String, now: Instant): Boolean = synchronized(PushSeen) {
+        val since = now.epochSecond - PushPresentation.appNews.inWholeSeconds
+        val seen = preferences.getString(KEY)?.let { runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty()
+            .filterValues { it > since }
+        preferences.putString(KEY, json.encodeToString(seen + (id to now.epochSecond)))
+        id in seen
+    }
+
+    companion object {
+        const val KEY = "pilotLight.seen"
+        private val json = Json { ignoreUnknownKeys = true }
+    }
+}
+
+object PushRendering {
+    /**
+     * The message a sealed notification holds, from the app whose key opens it: an app's message
+     * only when it names that app's host, and the sleep alert only when that app is the owner's
+     * own. A connector holds only its own apps' keys, so it can't pass a message off as another
+     * app's. Android has no key of its own yet, which only the test notification opens with
+     * (Play Billing, the Android Pilot Light plan's phase 5).
+     */
+    fun open(sealed: String, keys: List<PushKeys.AppKey>, sealing: Sealing): PushMessage? {
+        for (appKey in keys) {
+            val plain = runCatching { sealing.openPush(appKey.key, sealed) }.getOrNull() ?: continue
+            val message = PushMessage.decode(plain) ?: return null
+            return when (message.kind) {
+                "app" -> message.takeIf { message.host?.let(Discovery::normalizedHost) == appKey.host }
+                "down" -> message.takeIf { appKey.owner }
+                "test" -> null
+                else -> message
+            }
+        }
+        return null
+    }
+
+    /**
+     * Where a tap on a notification opens: the app and page its sealed message names, once that
+     * app's own key opens it. A host or path the relay could add in the clear counts for nothing,
+     * so a relay can't choose what a tap opens.
+     */
+    fun target(sealed: String?, keys: List<PushKeys.AppKey>, sealing: Sealing): Pair<String, String?>? {
+        val message = sealed?.let { open(it, keys, sealing) }?.takeIf { it.kind == "app" } ?: return null
+        return (message.host ?: return null) to message.path
+    }
+}
+
+/** The sleep alert's words, and the channels'. */
+object PushCopy {
+    fun unreachableTitle(computer: String) = "$computer can’t be reached"
+
+    /** The connector names three apps at most and counts the rest (`more`). */
+    fun unreachableBody(apps: List<String>, more: Int): String {
+        val named = apps.take(3)
+        val others = more + apps.size - named.size
+        if (named.isEmpty()) return "It may be asleep or offline. Your apps on it aren’t live until it’s back."
+        val items = if (others > 0) named + "$others more" else named
+        val list = when (items.size) {
+            1 -> items[0]
+            2 -> "${items[0]} and ${items[1]}"
+            else -> items.dropLast(1).joinToString(", ") + ", and " + items.last()
+        }
+        return "It may be asleep or offline. $list ${if (named.size + others == 1) "isn’t" else "aren’t"} live until it’s back."
+    }
+
+    /** The sleep alert's channel, in Android's settings. */
+    const val COMPUTERS_CHANNEL = "Computer asleep or offline"
+
+    /** Before Android's question, once a computer has something to send this phone (see AppModel.notificationPrompt). */
+    fun prompt(owner: String?, app: String): String =
+        if (owner == null) {
+            "$app can send notifications to your phone. To see them as they arrive, allow notifications when asked."
+        } else {
+            "$owner’s $app can send notifications to your phone. To see them as they arrive, allow notifications when asked."
+        }
+}
+
+/** Pilot Light's notification channels: one for each app with a connector, named after it, and one for the sleep alert. */
+object PushChannels {
+    const val COMPUTERS = "computers"
+    private const val APP = "app:"
+
+    fun app(host: String) = APP + Discovery.normalizedHost(host)
+
+    /** The channels [apps] want, by ID, with their names: the sleep alert's only on an owner's phone. */
+    fun of(apps: List<WebApp>): Map<String, String> {
+        val connected = apps.filter { it.hasConnector }
+        val channels = connected.associate { app(it.host) to it.name }
+        return if (connected.any { !it.isShared }) channels + (COMPUTERS to PushCopy.COMPUTERS_CHANNEL) else channels
+    }
+}
+
+/** What Android shows, behind a seam the JVM tests fake (AndroidNotices is the phone's). */
+interface Notices {
+    /** Android shows Ovenlight's notifications at all: on Android 13 and later, once allowed. */
+    val enabled: Boolean
+
+    /** The channel is there and not blocked. */
+    fun allows(channel: String): Boolean
+
+    /** Every channel Ovenlight made, by ID. */
+    fun channels(): Set<String>
+
+    /** Makes the channel, or renames it. */
+    fun makeChannel(id: String, name: String)
+
+    fun removeChannel(id: String)
+
+    /** Shows [shown] on [channel], under [id] so the same message replaces itself. [tap]: the sealed message, for a tap to open again (see [PushRendering.target]). */
+    fun post(channel: String, id: String, shown: PushPresentation, tap: String?)
+}
+
+/** This phone's push address, behind a seam the JVM tests fake (FirebasePush is the phone's). */
+interface PushAddress {
+    /** Firebase's settings were given at build time: without them, Ovenlight never has an address. */
+    val available: Boolean
+
+    /** Starts Firebase if it isn't, and gives its registration token; null when it can't. */
+    suspend fun token(): String?
+
+    /** Deletes the token and Firebase's installation ID. */
+    suspend fun delete()
+}
+
+/**
+ * A Pilot Light message as Firebase hands it, with no network call before anything shows:
+ * `s`, a notification sealed to one of this phone's push keys, shows on its app's channel, and
+ * nothing shows for one no key opens. `w`, a wake, runs the mailbox's work ([wake]), with `r`,
+ * a sealed revocation record, when the wake carries one.
+ */
+class PushDelivery(
+    private val keys: () -> List<PushKeys.AppKey>,
+    private val sealing: Sealing,
+    private val notices: Notices,
+    private val seen: PushSeen,
+    private val wake: suspend (record: ByteArray?) -> Unit,
+) {
+    suspend fun receive(data: Map<String, String>, now: Instant = Instant.now()) {
+        data["s"]?.let { show(it, now) }
+        if (data["w"] != null) wake(data["r"]?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() })
+    }
+
+    private suspend fun show(sealed: String, now: Instant) {
+        // Keystore opens each key, off the main thread.
+        val message = withContext(Dispatchers.IO) { PushRendering.open(sealed, keys(), sealing) } ?: return
+        val channel = when (message.kind) {
+            "app" -> PushChannels.app(message.host ?: return)
+            "down" -> PushChannels.COMPUTERS
+            else -> return
+        }
+        if (!notices.enabled || !notices.allows(channel)) return
+        val shown = PushPresentation.of(message, now, seen.note(message.id, now)) ?: return
+        notices.post(channel, message.id, shown, sealed.takeIf { message.kind == "app" })
+    }
+}

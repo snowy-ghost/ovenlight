@@ -222,6 +222,9 @@ class AppPage(
      * loading until a live page has, and the page the copy opened on.
      */
     private var returnTo: String? = null
+
+    /** The page a tapped notification names, for the first live load (see [open]). */
+    private var firstPage: String? = null
     private var copyLanding: String? = null
 
     /** The copy opening, which every call to show it meanwhile waits for (see [showCopy]). */
@@ -562,8 +565,17 @@ class AppPage(
         when {
             page != null -> scope.launch { loadAnew(page) }
             reload && current != null -> view.reload()
-            else -> view.loadUrl(app.startURL.toString())
+            else -> view.loadUrl(firstPage ?: app.startURL.toString())
         }
+    }
+
+    /**
+     * Opens a page of the app, as a notification's tap asks: at once over a live page, or as the
+     * first live load when none has loaded, or when the live app takes over from a copy.
+     */
+    fun open(url: String) {
+        firstPage = url
+        if (loaded.value && copyMade.value == null) loadStart()
     }
 
     /** Home, from a page elsewhere: the start page, the copy's when the copy shows. */
@@ -1072,6 +1084,7 @@ class AppPage(
                 if (!inCopy) {
                     if (returnTo != null) mutableLiveAfterCopy.value += 1
                     returnTo = null
+                    firstPage = null
                     keepWarm?.refreshIfDue()
                 } else if (copyLanding == null) {
                     copyLanding = url

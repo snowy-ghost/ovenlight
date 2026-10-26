@@ -294,6 +294,32 @@ class MailboxTests {
         assertNull(store.copy(app.dataStoreID, now))
     }
 
+    /** A wake from Firebase carrying an off record wipes the copy it names, as Android's push handler hands it to the mailbox. */
+    @Test
+    fun testAWakesRecordWipesACopy() = runTest {
+        val host = "wake.tailabc123.ts.net"
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley")
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        val refresh = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, backgroundScope)
+        val key = keys.key(host, owner = false, create = true)!!
+        val record = sealing.seal(
+            JsonObject(
+                mapOf(
+                    "version" to JsonPrimitive(1), "kind" to JsonPrimitive("off"), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(1),
+                    "made" to JsonPrimitive("2026-10-23T18:45:00Z"), "entries" to JsonArray(emptyList()),
+                ),
+            ).toString().toByteArray(),
+            key,
+        )
+        val notices = FakeNotices()
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) { it?.let { record -> refresh.revoke(record) } }
+        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
+        assertNotNull(store.copy(app.dataStoreID, now))
+        delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString(record)), now)
+        assertNull("the copy is gone", store.copy(app.dataStoreID, now))
+        assertEquals("and nothing shows", emptyList<FakeNotices.Posted>(), notices.posted)
+    }
+
     /** While the phone is locked, the sealed objects wait, and the copy is committed once it's unlocked, without the network. */
     @Test
     fun testStagesWhileLocked() = runTest {
@@ -562,7 +588,7 @@ class MailboxTests {
         misses.note(CopyMisses.Kind.Old, host)
         val counts = misses.counts(host)!!
         assertEquals(CopyMisses.Counts(none = 2, old = 1), counts)
-        val fields = Json.parseToJsonElement(PushRegistration.body(PushRegistration.body("k"), counts)).jsonObject
+        val fields = Json.parseToJsonElement(PushRegistration.body(PushRegistration.body("k", null, alerts = true, sleep = true), counts)).jsonObject
         assertEquals(JsonObject(mapOf("none" to JsonPrimitive(2), "old" to JsonPrimitive(1))), fields["misses"])
         assertEquals(JsonPrimitive("k"), fields["key"])
         misses.note(CopyMisses.Kind.Old, host) // while the registration was on its way

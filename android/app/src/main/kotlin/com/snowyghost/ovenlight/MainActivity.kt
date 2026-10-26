@@ -254,6 +254,11 @@ class MainActivity : ComponentActivity() {
     /** A link: an App Link to an invite, `ovenlight://join` or `ovenlight://open`, held while locked. */
     private fun receive(intent: Intent) {
         DebugLaunch.receive(this, intent)
+        // A tapped notification: Ovenlight, and the app it names when a key opens it.
+        if (intent.action == AndroidNotices.OPEN_NOTIFICATION) {
+            intent.getStringExtra(AndroidNotices.SEALED)?.let(model::openNotification)
+            return
+        }
         if (intent.action != Intent.ACTION_VIEW) return
         val url = intent.dataString?.let { runCatching { URI(it) }.getOrNull() } ?: return
         // The link goes in front of an invite not yet made, as iOS's composer goes with the sheet
