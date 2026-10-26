@@ -330,6 +330,23 @@ class PilotLightTests {
         assertEquals("one billing client a launch", 1, billingsMade)
     }
 
+    /** The launcher's card shows in one launch only, as the iPhone's tip shows once, and goes when closed. */
+    @Test
+    fun testTheCardShowsInOneLaunchOnly() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val launch = store(computers)
+        assertTrue(launch.cardDue.value)
+        launch.cardShown()
+        assertTrue("still this launch", launch.cardDue.value)
+        launch.cardClosed()
+        assertFalse(launch.cardDue.value)
+        assertFalse("the next launch", store(computers).cardDue.value)
+        assertTrue("a phone where it never showed", store(computers, MemoryStore()).cardDue.value)
+        assertFalse(PilotLightStore.active(null, mapOf("a" to PilotLightComputer.TooOld)))
+        assertTrue(PilotLightStore.active(purchase("t1"), emptyMap()))
+        assertTrue(PilotLightStore.active(null, mapOf("a" to PilotLightComputer.Status(PilotLightStatus(active = true)))))
+    }
+
     /** Play's offers: yearly first, a trial this account can have from its free phase, and the price it renews at. */
     @Test
     fun testThePlansComeFromPlaysOffers() {

@@ -640,9 +640,12 @@ sealed class RootSheet {
         override val id: String get() = "add"
     }
 
-    /** Settings, holding whether Acknowledgements is open over it, so the lock keeps that too. */
-    class Settings : RootSheet() {
-        val pages = mutableStateListOf(SettingsPage.List)
+    /**
+     * Settings, holding whether Acknowledgements or Pilot Light is open over it, so the lock
+     * keeps that too. The launcher's Pilot Light card opens Pilot Light alone ([first]).
+     */
+    class Settings(first: SettingsPage = SettingsPage.List) : RootSheet() {
+        val pages = mutableStateListOf(first)
         override val id: String get() = "settings"
     }
 

@@ -140,6 +140,10 @@ data class LauncherState(
     /** A menu opened: its People count and Share come up to date. */
     val refreshSharing: () -> Unit = {},
     val share: (OwnerSharing.Machine, AdminApp) -> Unit = { _, _ -> },
+    /** The Pilot Light card's line, while it's due (see [PilotLightStore.cardDue]). */
+    val pilotLightCard: String? = null,
+    val pilotLightCardShown: () -> Unit = {},
+    val closePilotLightCard: () -> Unit = {},
 ) {
     /** Nothing saved yet: the welcome, in place of the grid. */
     val showsWelcome: Boolean get() = apps.isEmpty() && !ownerEnabled && memberships.isEmpty()
@@ -172,6 +176,13 @@ fun LauncherView(model: AppModel) {
     val openApp by model.router.openApp.collectAsState()
     // The menus' Share and People follow what the connectors report.
     val machines by model.sharing.machines.collectAsState()
+    val pilotLightDue by model.pilotLight.cardDue.collectAsState()
+    val pilotLightPurchase by model.pilotLight.purchase.collectAsState()
+    val pilotLightComputers by model.pilotLight.computerStates.collectAsState()
+    val pilotLightCard = remember(ownerEnabled, pilotLightDue, pilotLightPurchase, pilotLightComputers, machines) {
+        if (!ownerEnabled || !pilotLightDue || PilotLightStore.active(pilotLightPurchase, pilotLightComputers)) return@remember null
+        PilotLightCard.line(pilotLightComputers) { slug, host -> machines.firstOrNull { it.adminHost == host }?.apps?.firstOrNull { it.slug == slug }?.name ?: slug }
+    }
     val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates) {
         apps.filter(nodes::isOffline).map { it.id }.toSet()
     }
@@ -213,6 +224,9 @@ fun LauncherView(model: AppModel) {
             sharing = remember(machines) { { app: WebApp -> model.sharing.info(app) } },
             refreshSharing = { scope.launch { model.refreshSharing() } },
             share = { machine, app -> model.composer.value = InviteComposer(machine, app) },
+            pilotLightCard = pilotLightCard,
+            pilotLightCardShown = model.pilotLight::cardShown,
+            closePilotLightCard = model.pilotLight::cardClosed,
         ),
     )
 }
@@ -274,6 +288,7 @@ fun LauncherView(state: LauncherState) {
                                 state.pendingInvites, state.phases, open = { state.present(RootSheet.Join(JoinRequest(Result.success(it)))) },
                                 modifier = Modifier.padding(horizontal = 24.dp),
                             )
+                            state.pilotLightCard?.let { line -> PilotLightCardView(line, state) }
                         },
                     ) { app, close ->
                         AppMenu(
@@ -443,8 +458,8 @@ private fun TailnetBanner(state: LauncherState, connect: (URI) -> Unit, approve:
             LauncherCard(
                 R.drawable.ic_lan, stringResource(if (again) R.string.launcher_sign_in_again_title else R.string.launcher_connect_title),
                 AnnotatedString(stringResource(if (again) R.string.launcher_sign_in_again_body else R.string.launcher_connect_body)),
-                stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect), card,
-            ) { connect(node.url) }
+                stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect), card, action = { connect(node.url) },
+            )
         }
         NodeState.AwaitingApproval -> LauncherCard(
             R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(state.deviceName), stringResource(R.string.launcher_open_machines),
@@ -452,6 +467,17 @@ private fun TailnetBanner(state: LauncherState, connect: (URI) -> Unit, approve:
         )
         else -> Unit
     }
+}
+
+/** The Pilot Light card, once, the first time Pilot Light would have helped (PilotLightCard on iPhone). */
+@Composable
+private fun PilotLightCardView(line: String, state: LauncherState) {
+    LaunchedEffect(Unit) { state.pilotLightCardShown() }
+    LauncherCard(
+        R.drawable.ic_local_fire_department, stringResource(R.string.settings_pilot_light), AnnotatedString(line), PilotLightCopy.SEE_PILOT_LIGHT,
+        Modifier.padding(horizontal = 24.dp, vertical = 6.dp), action = { state.present(RootSheet.Settings(SettingsPage.PilotLight)) },
+        close = state.closePilotLightCard,
+    )
 }
 
 /** How to approve this phone, its name in bold. */
@@ -480,6 +506,8 @@ internal fun LauncherCard(
     container: Color = cardColor,
     below: @Composable ColumnScope.() -> Unit = {},
     action: () -> Unit,
+    /** Closes a card that can be put away. */
+    close: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     ElevatedCard(shape = RoundedCornerShape(28.dp), colors = CardDefaults.elevatedCardColors(containerColor = container), modifier = modifier.fillMaxWidth()) {
@@ -488,7 +516,10 @@ internal fun LauncherCard(
                 Box(Modifier.size(40.dp).background(colors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(painterResource(icon), contentDescription = null, tint = colors.onPrimaryContainer)
                 }
-                Text(title, style = MaterialTheme.typography.titleMedium, color = colors.onSurface, modifier = Modifier.semantics { heading() })
+                Text(title, style = MaterialTheme.typography.titleMedium, color = colors.onSurface, modifier = Modifier.weight(1f).semantics { heading() })
+                close?.let {
+                    IconButton(onClick = it) { Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close), tint = colors.onSurfaceVariant) }
+                }
             }
             body?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) }
             Button(onClick = action, modifier = Modifier.fillMaxWidth().height(56.dp)) {

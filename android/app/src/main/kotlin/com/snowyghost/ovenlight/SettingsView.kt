@@ -217,7 +217,7 @@ enum class SettingsPage { List, Acknowledgements, PilotLight }
 fun SettingsScreen(state: SettingsState, onClose: () -> Unit, pages: SnapshotStateList<SettingsPage> = remember { mutableStateListOf(SettingsPage.List) }) {
     // Outlives the slide to Acknowledgements, so coming back keeps the place in the list.
     val scroll = rememberScrollState()
-    val back = { if (pages.size > 1) pages.removeAt(pages.lastIndex) }
+    val back: () -> Unit = { if (pages.size > 1) pages.removeAt(pages.lastIndex) else onClose() }
     PageStack(pages) { page ->
         when (page) {
             SettingsPage.List -> SettingsList(state, scroll, onClose, open = { next ->
