@@ -642,7 +642,6 @@ class AdminClient(val host: String, private val session: Send) {
         val response = session(request) ?: return PilotLightAnswer.Failed
         return when {
             response.status == 200 -> runCatching { PilotLightAnswer.Status(PilotLightStatus.decode(response.body)) }.getOrDefault(PilotLightAnswer.Failed)
-            response.status == 402 -> PilotLightAnswer.Refused
             response.status == 404 && ConnectorError(response.header(ConnectorError.header), response.body) == ConnectorError.NotFound -> PilotLightAnswer.TooOld
             else -> PilotLightAnswer.Failed
         }

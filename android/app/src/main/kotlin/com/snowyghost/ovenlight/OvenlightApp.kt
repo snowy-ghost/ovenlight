@@ -182,6 +182,7 @@ class AppModel(context: Context) {
         sendTest = { proof ->
             PilotLightTest.sendIfDue(proof, push.fcmAddress, pushKeys, Sealing.GoCore, preferences) { PilotLightTest.post(relay, PilotLightRelay.session(relay), it) }
         },
+        notificationsAllowed = { Build.VERSION.SDK_INT < 33 || RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS) },
         now = SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) },
     )
@@ -285,8 +286,8 @@ class AppModel(context: Context) {
         // A message that starts the process finds Firebase started, while this phone has an address.
         if (push.fcmAddress != null) firebase.start()
         push.onNotifies = ::askForNotifications
-        // Only when Play hasn't heard a purchase was taken does this start Play's billing (rule 6).
-        scope.launch { pilotLight.launched() }
+        // A Pilot Light test that waited for an address goes once there is one.
+        push.onAddress = { scope.launch { pilotLight.addressArrived() } }
         // A deletion Google didn't confirm is tried again at launch and each time the network comes back (rule 6).
         scope.launch { TailnetCore.online.collect { if (it) push.retryDelete() } }
         nodes.canHear = { TailnetCore.online.value && !lifecycle.inExcursion }
@@ -397,6 +398,8 @@ class AppModel(context: Context) {
         TailnetCore.reportNetwork()
         nodes.didBecomeActive()
         scope.launch { guests.resumePending() }
+        // Only while Play hasn't heard a purchase was taken does this start Play's billing (rule 6).
+        scope.launch { pilotLight.cameToFront() }
         askForNotifications()
         // Back from another app, the page on screen looks for its computer or brings a copy.
         pool.cameToFront()
@@ -788,6 +791,17 @@ private fun DialogLayer(model: AppModel) {
                 }) { Text(stringResource(R.string.continue_button)) }
             },
         )
+    }
+    // After a purchase, Android's own question, before Pilot Light's test notification, as the iPhone asks.
+    val pilotLightQuestion by model.pilotLight.notificationQuestion.collectAsState()
+    LaunchedEffect(pilotLightQuestion) {
+        if (pilotLightQuestion == null) return@LaunchedEffect
+        // Asked only where Android needs a yes (see notificationsAllowed).
+        if (Build.VERSION.SDK_INT < 33) return@LaunchedEffect model.pilotLight.notificationsAnswered(true)
+        RuntimePermissions.request(context, listOf(Manifest.permission.POST_NOTIFICATIONS)) { allowed ->
+            model.notificationsChanged()
+            model.pilotLight.notificationsAnswered(allowed)
+        }
     }
     val notice by model.guests.notice.collectAsState()
     notice?.let { shown ->

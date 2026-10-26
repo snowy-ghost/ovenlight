@@ -60,6 +60,16 @@ class PilotLightScreenTests {
         }
     }
 
+    /** Until this opening has read Play and every computer, nothing is offered and nothing says it's on. */
+    @Test
+    fun testNothingIsOfferedBeforeTheComputersAreRead() {
+        show(PilotLightScreenState(ready = false, plans = listOf(yearly, monthly)))
+        inEveryLook {
+            assertShows(PilotLightCopy.HEADLINE, PilotLightCopy.RESTORE)
+            assertLacks("Yearly", PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.ON, PilotLightCopy.MANAGED_ELSEWHERE)
+        }
+    }
+
     @Test
     fun testWithoutPilotLightThePlansAreOffered() {
         val bought = mutableListOf<PilotLightPlan>()

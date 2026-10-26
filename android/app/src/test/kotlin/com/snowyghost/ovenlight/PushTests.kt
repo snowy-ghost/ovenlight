@@ -261,6 +261,8 @@ class PushTests {
         val preferences = MemoryStore()
         val address = FakeAddress()
         val push = registration(preferences, address)
+        var addresses = 0
+        push.onAddress = { addresses++ }
         val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
         val guide = WebApp("Guide", URI("https://guide.example.ts.net/"), discovered = true)
         push.replied(chores.host, push = false)
@@ -269,6 +271,7 @@ class PushTests {
         push.replied(chores.host, push = true)
         assertEquals(1, address.started)
         assertEquals(FakeAddress.fid(1), push.fcmAddress)
+        assertEquals("Pilot Light's test that waited for an address hears of it", 1, addresses)
         val key = keys.key(chores.host, owner = true, create = true)!!
         assertEquals("each registration carries it", PushRegistration.body(keys.publicKey(key), FakeAddress.fid(1), alerts = true, sleep = true), push.due(chores)?.first)
         push.replied(guide.host, push = true)
@@ -284,6 +287,7 @@ class PushTests {
         push.replied(chores.host, push = true)
         push.addressChanged(FakeAddress.fid(9))
         assertEquals("a new address replaces it", FakeAddress.fid(9), push.fcmAddress)
+        assertEquals(3, addresses)
         push.sweep(keeping = listOf(guide), memberships = emptyList())
         assertEquals("an app gone at launch takes its reply with it", 2, address.deleted)
         assertNull(push.fcmAddress)
