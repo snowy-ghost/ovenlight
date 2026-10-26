@@ -496,18 +496,32 @@ func (p *pilot) active() bool {
 	return p.st.Proof != "" && p.unpaid != p.st.Proof
 }
 
+// pilotAdminView is Pilot Light as the owner's admin API answers it: the view, and the
+// stored proof as kept, which the owner's phones read to hand on to another of the owner's
+// computers. The proof is a bearer credential, so it lives in this type alone, which only
+// pilotRoutes builds: status, the CLI and the MCP server, which agents on this computer
+// read, carry pilotView, which has none.
+type pilotAdminView struct {
+	pilotView
+	Proof string `json:"proof,omitempty"`
+}
+
 // pilotRoutes are Pilot Light's routes in the owner's admin API.
 func (d *daemon) pilotRoutes(mux *http.ServeMux) {
+	adminView := func() pilotAdminView {
+		proof, _ := d.pilot.current(0)
+		return pilotAdminView{d.pilotView(), proof}
+	}
 	answer := func(w http.ResponseWriter, err error) {
 		if err != nil {
 			log.Printf("Pilot Light: %v", err)
 			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
 			return
 		}
-		writeJSON(w, http.StatusOK, d.pilotView())
+		writeJSON(w, http.StatusOK, adminView())
 	}
 	mux.HandleFunc("GET /v1/pilot-light", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, d.pilotView())
+		writeJSON(w, http.StatusOK, adminView())
 	})
 	mux.HandleFunc("PUT /v1/pilot-light", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

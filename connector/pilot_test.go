@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -607,6 +608,58 @@ func TestPilotLightAdminRoutes(t *testing.T) {
 	if rec := adminCall(n, "GET", "/v1/pilot-light", ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("a guest read Pilot Light: %d", rec.Code)
 	}
+}
+
+// The stored proof, a bearer credential, reaches the owner's phones through the admin API
+// and nothing an agent on this computer reads: status, the CLI's JSON or the MCP server.
+func TestProofOnlyInTheAdminAPI(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	const proof = "play:secret-purchase-token"
+	if err := d.pilot.setProof(t.Context(), proof); err != nil {
+		t.Fatal(err)
+	}
+	n := d.nodes["coach"]
+	whoIsAs(n, ownerID)
+	var admin map[string]any
+	if rec := adminCall(n, "GET", "/v1/pilot-light", ""); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &admin) != nil || admin["proof"] != proof {
+		t.Fatalf("the admin API: %d %s", rec.Code, rec.Body)
+	}
+
+	// A socket path has to be short, shorter than t.TempDir's.
+	state, err := os.MkdirTemp("", "ol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go d.serveControl(ln)
+	p := &paths{config: d.configPath, state: state}
+	leaks := func(what string, v any) {
+		t.Helper()
+		out, err := json.Marshal(v)
+		if err != nil || strings.Contains(string(out), "secret-purchase-token") || !strings.Contains(string(out), `"active":true`) {
+			t.Errorf("%s: %s, %v", what, out, err)
+		}
+	}
+	status, err := collectStatus(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaks("status", status)
+	reply, err := callDaemonWith(state, controlRequest{Cmd: "pilot-light"}, 15*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaks("pilot-light --json", reply.PilotLight)
+	mcp, err := callTool("status", json.RawMessage(`{}`), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaks("the MCP status tool", mcp)
 }
 
 // What the connector shows of a purchase, and which proof it keeps, come from the relay:
