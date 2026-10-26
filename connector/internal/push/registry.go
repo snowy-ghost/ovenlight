@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +35,7 @@ type Registration struct {
 // Address is where a phone takes pushes: exactly one transport.
 type Address struct {
 	APNs *APNs `json:"apns,omitempty"`
+	FCM  *FCM  `json:"fcm,omitempty"`
 }
 
 // APNs is an iPhone's device token, lowercase hex.
@@ -42,24 +44,52 @@ type APNs struct {
 	Sandbox bool   `json:"sandbox"`
 }
 
+// FCM is an Android phone's Firebase Cloud Messaging registration token, kept as given:
+// unlike an APNs token, its case matters.
+type FCM struct {
+	Token string `json:"token"`
+}
+
 // ErrAddress is an address that names no transport Ovenlight knows, or a malformed one.
-var ErrAddress = errors.New(`"to" must be {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}}`)
+var ErrAddress = errors.New(`"to" must be {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}} or {"fcm": {"token": "<FCM registration token>"}}`)
 
 // Check reports whether a is an address pushes can go to.
 func (a *Address) Check() error {
-	if a == nil || a.APNs == nil || !ValidToken(a.APNs.Token) {
+	switch {
+	case a == nil || (a.APNs == nil) == (a.FCM == nil):
+		return ErrAddress
+	case a.APNs != nil && !ValidToken(a.APNs.Token), a.FCM != nil && !validFCMToken(a.FCM.Token):
 		return ErrAddress
 	}
 	return nil
 }
 
+// validFCMToken reports whether t looks like an FCM registration token: 32 to 4,096
+// letters, digits and _:.-
+func validFCMToken(t string) bool {
+	if len(t) < 32 || len(t) > 4096 {
+		return false
+	}
+	for _, c := range t {
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.ContainsRune("_:.-", c)) {
+			return false
+		}
+	}
+	return true
+}
+
 // ID is the address as one string, its transport first: the same for one phone however
 // it registers.
 func (a *Address) ID() string {
-	if a == nil || a.APNs == nil {
+	switch {
+	case a == nil:
 		return ""
+	case a.APNs != nil:
+		return "apns:" + a.APNs.Token
+	case a.FCM != nil:
+		return "fcm:" + a.FCM.Token
 	}
-	return "apns:" + a.APNs.Token
+	return ""
 }
 
 // Registry is the connector's registrations, saved in one file after every change.

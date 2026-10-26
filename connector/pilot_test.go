@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -148,11 +149,14 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 var errCut = &push.Error{}
 
 // tokenOf is the APNs token a message or wake is addressed to.
+// tokenOf is a message's APNs or FCM token.
 func tokenOf(m any) string {
 	to, _ := m.(map[string]any)["to"].(map[string]any)
-	apns, _ := to["apns"].(map[string]any)
-	token, _ := apns["token"].(string)
-	return token
+	for _, transport := range to {
+		token, _ := transport.(map[string]any)["token"].(string)
+		return token
+	}
+	return ""
 }
 
 func (f *fakeRelay) setGone(token string) { f.setResult(token, push.Result{Status: push.StatusGone}) }
@@ -356,6 +360,79 @@ func TestPushRegistration(t *testing.T) {
 	}
 	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return r.Key == newDevice(t, "d4").key }); len(got) != 0 {
 		t.Fatalf("a page's registration was kept: %+v", got)
+	}
+}
+
+// fcmToken is an FCM registration token as Firebase makes them, mixed case.
+const fcmToken = "eXaMpLe_Token:APA91bH-x.y" + "ZZ_yy-0123456789abcdefABCDEF"
+
+// toOf is a relay message's address, as JSON.
+func toOf(m any) string {
+	out, _ := json.Marshal(m.(map[string]any)["to"])
+	return string(out)
+}
+
+// An Android phone registers its FCM token as its address, which every send passes to
+// the relay as given: alerts and the sleep alert, beside an iPhone's APNs token.
+func TestFCMRegistration(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	iphone, pixel := newDevice(t, "a1"), newDevice(t, "b2")
+	fcmTo := `{"fcm":{"token":"` + fcmToken + `"}}`
+	as := func(device string) Identity { who := ownerID; who.DeviceID = device; return who }
+	register(n, ownerID, iphone.body(true))
+	if rec := register(n, as("nPixel"), `{"key": "`+pixel.key+`", "to": `+fcmTo+`, "alerts": true, "wakes": true, "sleep": true}`); rec.Code != 200 {
+		t.Fatalf("FCM: %d %s", rec.Code, rec.Body)
+	}
+	again, err := push.OpenRegistry(filepath.Join(d.stateDir, "push.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := again.For("coach", func(r push.Registration) bool { return r.Device == "nPixel" })
+	if len(got) != 1 || got[0].To.FCM == nil || got[0].To.FCM.Token != fcmToken || got[0].To.ID() != "fcm:"+fcmToken {
+		t.Fatalf("stored = %+v", got)
+	}
+	for _, bad := range []string{fcmToken[:31], fcmToken + "/", fcmToken + " ", strings.Repeat("a", 4097)} {
+		body := `{"key": "` + pixel.key + `", "to": {"fcm": {"token": "` + bad + `"}}, "alerts": true}`
+		if rec := register(n, as("nPixel"), body); rec.Code != 400 || !strings.Contains(rec.Body.String(), "fcm") {
+			t.Errorf("token %.40q: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
+	if rec := register(n, as("nPixel"), `{"key": "`+pixel.key+`", "to": {"fcm": {"token": "`+fcmToken+`"}, "apns": {"token": "`+iphone.token+`", "sandbox": true}}}`); rec.Code != 400 {
+		t.Errorf("two transports: %d %s", rec.Code, rec.Body)
+	}
+
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 2 {
+		t.Fatalf("notify: %+v, %v", sent, err)
+	}
+	byTo := map[string]string{}
+	for _, m := range relay.calls("/v1/send")[0].Body["messages"].([]any) {
+		byTo[toOf(m)] = m.(map[string]any)["sealed"].(string)
+	}
+	var msg push.AppMessage
+	openMessage(t, iphone, byTo[`{"apns":{"sandbox":true,"token":"`+iphone.token+`"}}`], &msg)
+	openMessage(t, pixel, byTo[fcmTo], &msg)
+	if len(byTo) != 2 || msg.Title != "Hi" {
+		t.Fatalf("sent to %v", byTo)
+	}
+
+	d.heartbeat()
+	down := map[string]string{}
+	for _, m := range relay.calls("/v1/heartbeat")[0].Body["down"].([]any) {
+		down[toOf(m)] = m.(map[string]any)["sealed"].(string)
+	}
+	var alert push.DownMessage
+	openMessage(t, pixel, down[fcmTo], &alert)
+	if len(down) != 2 || alert.Kind != "down" {
+		t.Fatalf("the sleep alert went to %v", down)
+	}
+
+	// A token FCM no longer takes is forgotten by its address.
+	relay.setResult(fcmToken, push.Result{Status: push.StatusGone})
+	d.notify(t.Context(), "coach", nil, true, "Again", "", "")
+	if got := d.pilot.reg.For("coach", func(r push.Registration) bool { return r.To != nil && r.To.FCM != nil }); len(got) != 0 {
+		t.Fatalf("after gone: %+v", got)
 	}
 }
 

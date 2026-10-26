@@ -354,7 +354,8 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 			Old  int `json:"old"`
 		} `json:"misses"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); err != nil {
+	// An FCM token alone runs to 4,096 characters.
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, codeBadRequest, `send {"key", "to", "alerts", "wakes", "sleep"}, or {"key", "remove": true}`)
 		return
 	}

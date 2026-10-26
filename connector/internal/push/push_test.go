@@ -144,9 +144,40 @@ func TestAddress(t *testing.T) {
 			t.Errorf("%+v.Check() = %v", bad, err)
 		}
 	}
-	var fcm Address
-	if json.Unmarshal([]byte(`{"fcm": {"fid": "x"}}`), &fcm) != nil || fcm.Check() == nil {
+	var other Address
+	if json.Unmarshal([]byte(`{"web": {"token": "x"}}`), &other) != nil || other.Check() == nil {
 		t.Error("a transport this connector doesn't know passed")
+	}
+}
+
+func TestFCMAddress(t *testing.T) {
+	token := "dQw4w9WgXcQ:APA91b-Hx_" + strings.Repeat("Ab.9", 40)
+	var a Address
+	if err := json.Unmarshal([]byte(`{"fcm": {"token": "`+token+`"}}`), &a); err != nil || a.Check() != nil || a.ID() != "fcm:"+token {
+		t.Fatalf("a good FCM address: %v, %v, %q", err, a.Check(), a.ID())
+	}
+	if out, _ := json.Marshal(a); string(out) != `{"fcm":{"token":"`+token+`"}}` {
+		t.Errorf("written back as %s", out)
+	}
+	for _, bad := range []*Address{
+		{FCM: &FCM{Token: strings.Repeat("a", 31)}},
+		{FCM: &FCM{Token: strings.Repeat("a", 4097)}},
+		{FCM: &FCM{Token: strings.Repeat("a", 40) + "/"}},
+		{FCM: &FCM{Token: strings.Repeat("a", 40) + " "}},
+		{FCM: &FCM{Token: strings.Repeat("é", 40)}},
+		{FCM: &FCM{Token: token}, APNs: apns("ab").APNs},
+	} {
+		if err := bad.Check(); !errors.Is(err, ErrAddress) {
+			t.Errorf("%+v.Check() = %v", bad, err)
+		}
+	}
+	if (&Address{FCM: &FCM{Token: strings.Repeat("a", 32)}}).Check() != nil || (&Address{FCM: &FCM{Token: strings.Repeat("a", 4096)}}).Check() != nil {
+		t.Error("a token at either end of the range refused")
+	}
+	// FCM tokens keep their case, so two that differ only in case are two phones.
+	upper := Address{FCM: &FCM{Token: strings.ToUpper(token)}}
+	if upper.ID() == a.ID() {
+		t.Error("tokens differing in case share an ID")
 	}
 }
 
@@ -231,6 +262,16 @@ func TestOwnersBySleep(t *testing.T) {
 	r.Set(Registration{App: "chores", Device: "android", UserID: "me", Owner: true, Key: "k4", Sleep: true, Updated: t0})
 	if got := r.Owners(); len(got) != 1 || got[0].Key != "k1" {
 		t.Fatalf("owners = %+v", got)
+	}
+	// An Android phone with its FCM token takes the sleep alert, one registration for it.
+	pixel := &Address{FCM: &FCM{Token: strings.Repeat("Pixel_", 8)}}
+	r.Set(Registration{App: "chores", Device: "android", UserID: "me", Owner: true, To: pixel, Key: "k4", Sleep: true, Updated: t0})
+	r.Set(Registration{App: "notes", Device: "android", UserID: "me", Owner: true, To: pixel, Key: "k5", Sleep: true, Updated: t0.Add(time.Hour)})
+	if got := r.Owners(); len(got) != 2 || got[1].Key != "k5" || got[1].To.ID() != pixel.ID() {
+		t.Fatalf("owners with an FCM phone = %+v", got)
+	}
+	if err := r.DropAddresses([]string{pixel.ID()}); err != nil || len(r.Owners()) != 1 {
+		t.Fatalf("dropping the FCM address: %v, %+v", err, r.Owners())
 	}
 }
 
