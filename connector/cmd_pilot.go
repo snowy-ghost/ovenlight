@@ -206,7 +206,10 @@ func pilotLine(v *pilotView) string {
 	if !v.Alerts {
 		alert = "the sleep alert is off (ovenlight pilot-light alerts on)"
 	}
-	if v.SleepPhoneLimit > 0 {
+	switch {
+	case v.SleepWatchedElsewhere:
+		alert += " but another Pilot Light purchase is watching this computer, so the relay takes no check-in under this one (asked again hourly)"
+	case v.SleepPhoneLimit > 0:
 		alert += fmt.Sprintf(" but can't reach %s of the owner's, past the relay's 10 phones", plural(v.SleepPhoneLimit, "phone"))
 	}
 	switch {

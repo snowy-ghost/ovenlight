@@ -101,8 +101,11 @@ type pilot struct {
 	// sleepHeld is how many of the owner's phones the sleep alert can't reach, past the
 	// relay's 10-phone line, as of the last check-in.
 	sleepHeld int
-	box       *mailboxState // the mailbox loop's (mailbox.go)
-	counts    *pilotCounts  // what the owner's card shows (pilot_counts.go)
+	// watchedElsewhere is whether the relay answered the last check-in 403 not_yours:
+	// another purchase is watching this computer, so it takes none under this one.
+	watchedElsewhere bool
+	box              *mailboxState // the mailbox loop's (mailbox.go)
+	counts           *pilotCounts  // what the owner's card shows (pilot_counts.go)
 	// loopDone closes once the heartbeat loop has sent its last check-in or stop.
 	loopDone chan struct{}
 }
@@ -203,17 +206,21 @@ type pilotView struct {
 	// SleepPhoneLimit is how many of the owner's phones the sleep alert can't reach, past
 	// the relay's 10 phones, as of the last check-in.
 	SleepPhoneLimit int `json:"sleepPhoneLimit,omitempty"`
+	// SleepWatchedElsewhere is set while another purchase is watching this computer for
+	// the sleep alert, so the relay takes no check-in under this one (asked again hourly).
+	SleepWatchedElsewhere bool `json:"sleepWatchedElsewhere,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
 }
 
 func (p *pilot) view() pilotView {
 	p.mu.Lock()
-	proof, until, alertsOff, unpaid, held := p.st.Proof, p.st.Until, p.st.AlertsOff, p.unpaid, p.sleepHeld
+	proof, until, alertsOff, unpaid, held, elsewhere := p.st.Proof, p.st.Until, p.st.AlertsOff, p.unpaid, p.sleepHeld, p.watchedElsewhere
 	p.mu.Unlock()
 	v := pilotView{Alerts: !alertsOff, Apps: []appCounts{}}
 	if !alertsOff {
 		v.SleepPhoneLimit = held // an alert that's off reaches no phone, held back or not
+		v.SleepWatchedElsewhere = elsewhere
 	}
 	if proof != "" {
 		v.Refused = unpaid == proof
@@ -798,7 +805,7 @@ func (d *daemon) heartbeat() {
 	case !want && watched == "":
 		// Nothing to check in, so no answer will say the line holds any phone back.
 		p.mu.Lock()
-		p.sleepHeld, p.lineFull = 0, ""
+		p.sleepHeld, p.lineFull, p.watchedElsewhere = 0, "", false
 		p.mu.Unlock()
 		return
 	case since < time.Minute:
@@ -862,7 +869,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			p.sleepHeld = len(held)
 			log.Printf("Pilot Light: the relay's 10-phone line keeps the sleep alert from %s of the owner's", plural(len(held), "phone"))
 		}
-		p.refused, p.lineFull = "", ""
+		p.refused, p.lineFull, p.watchedElsewhere = "", "", false
 		if len(down) > 0 && len(held) == len(down) {
 			p.lineFull = line
 		}
@@ -871,13 +878,19 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			st.Watched = proof
 		}
 	case refusedForGood(err):
-		log.Printf("Pilot Light: the relay refused a check-in: %v", err)
+		var e *push.Error
+		elsewhere := errors.As(err, &e) && e.Code == push.CodeNotYours
+		if elsewhere {
+			log.Printf("Pilot Light: another purchase is watching this computer for the sleep alert, so the relay takes no check-in under this one; asking again hourly")
+		} else {
+			log.Printf("Pilot Light: the relay refused a check-in: %v", err)
+		}
 		if len(down) == 0 {
 			// A purchase the relay no longer takes has no alert to stop: it sends none
 			// for one that doesn't count.
 			st.Watched = ""
 		} else {
-			p.refused = proof
+			p.refused, p.watchedElsewhere = proof, elsewhere
 		}
 	default:
 		log.Printf("Pilot Light: checking in with the relay: %v", err)

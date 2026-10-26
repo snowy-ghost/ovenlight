@@ -1013,6 +1013,37 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 	}
 }
 
+// A check-in the relay answers 403 not_yours, since another purchase is watching this
+// computer, says so and is sent again hourly, until the relay takes one.
+func TestSleepAlertWatchedElsewhere(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(t.Context(), "play:mine")
+	relay.setRefuse(&push.Error{Status: 403, Code: push.CodeNotYours, Message: "Another purchase watches this connector."})
+	beats := func() int { return len(relay.calls("/v1/heartbeat")) }
+	d.heartbeat()
+	v := d.pilotView()
+	if beats() != 1 || !v.SleepWatchedElsewhere || d.pilot.st.Watched != "" {
+		t.Fatalf("%d check-ins, view %+v", beats(), v)
+	}
+	if line := pilotLine(&v); !strings.Contains(line, "another Pilot Light purchase is watching this computer") {
+		t.Errorf("pilot-light says %q", line)
+	}
+	for range 59 {
+		clock.add(time.Minute)
+		d.heartbeat()
+	}
+	if beats() != 1 {
+		t.Fatalf("%d check-ins within the hour", beats())
+	}
+	relay.setRefuse(nil)
+	clock.add(time.Minute)
+	d.heartbeat()
+	if v := d.pilotView(); beats() != 2 || v.SleepWatchedElsewhere || d.pilot.st.Watched != "play:mine" {
+		t.Fatalf("an hour on: %d check-ins, view %+v, watched %q", beats(), v, d.pilot.st.Watched)
+	}
+}
+
 func TestSweepPush(t *testing.T) {
 	d, _, _ := pilotDaemon(t)
 	n := d.nodes["coach"]
