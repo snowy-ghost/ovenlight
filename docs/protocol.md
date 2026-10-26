@@ -454,9 +454,11 @@ one someone shared, when its host is a `ts.net` name:
   than a day, and a sleep alert older than 30 minutes: no sound or banner.
 - **A tap** opens the app at the message's `path`, once Ovenlight is unlocked. A path that
   isn't on the app's own origin opens the app where it was.
-- **The purchase:** Ovenlight sends the proof to each of the owner's computers
-  (`PUT /v1/pilot-light`) after a purchase, on StoreKit's updates, whenever the owner's
-  computers answer, and each time it comes to the front.
+- **The purchase:** Ovenlight sends a proof (`PUT /v1/pilot-light`) only to the owner's
+  computers whose Pilot Light isn't active: the phone's own purchase or, with none, one an
+  active computer holds, whatever store sold it. It checks after a purchase or a renewal,
+  whenever the owner's computers answer, and each time it comes to the front, and tries a
+  computer again until it answers 200.
 
 ## When sharing ends, on the phone
 
