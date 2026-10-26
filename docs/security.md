@@ -396,8 +396,8 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   it travels only between the owner's own devices, and the relay limits each purchase to
   ten connectors, 100 messages a minute and 2,000 a day.
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
-  relay an alert sealed for each of the owner's iPhones, and the relay sends it once when
-  two check-ins go missing. An iPhone shows a sleep alert older than 30 minutes, an app's
+  relay an alert sealed for each of the owner's phones, and the relay sends it once when
+  two check-ins go missing. A phone shows a sleep alert older than 30 minutes, an app's
   message older than a day, or any message it has already shown, quietly, with no sound
   or banner, so a replay interrupts nobody.
 - **Apps on the computer** notify through a server on `127.0.0.1` with a token of their
@@ -407,7 +407,7 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   control socket, like every other command.
 - **Who registers.** Only Ovenlight itself: the connector refuses a registration that
   carries `Origin` or `Sec-Fetch-Site`, so no web page, not even the app's own, can send
-  someone's notifications to a device of its choosing. A message the iPhone can't open,
+  someone's notifications to a device of its choosing. A message the phone can't open,
   which anyone holding its token could send, shows Apple's generic text quietly on an
   iPhone and nothing on Android.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
