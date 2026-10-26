@@ -1087,6 +1087,39 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("the revocation's wakes, after the copies' at %v: %v", woken, at)
 			}
 		}},
+		{"7 a revocation's wake to an Android phone outlasts an FCM outage", func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			dv := newDevice(t, "b2")
+			dv.token = "cR_8x-Q2zF0aB1cD2eF3gH" // an installation ID
+			pixel := s.phoneWith("coach", samDev, "Sam", dv, `{"key": "`+dv.key+`", "to": {"fcm": {"fid": "`+dv.token+`"}}, "alerts": true, "wakes": true}`)
+			s.round(0)
+			// FCM fails each way it says may pass, then takes the wake.
+			from := s.requests()
+			reasons := []string{"UNAVAILABLE", "INTERNAL", "QUOTA_EXCEEDED"}
+			s.relay.setResult(dv.token, push.Result{Status: push.StatusFailed, Reason: reasons[0]})
+			s.remove(sam)
+			pixel.want = mailbox.KindRemoved
+			seen := 0
+			for end := s.clock.now().Add(5 * time.Hour); s.clock.now().Before(end); {
+				s.tick(time.Minute)
+				got := s.wakesOf(pixel, from)
+				if len(got) == seen {
+					continue
+				}
+				seen = len(got)
+				s.isRecord(pixel, got[seen-1])
+				if seen < len(reasons) {
+					s.relay.setResult(dv.token, push.Result{Status: push.StatusFailed, Reason: reasons[seen]})
+				} else {
+					s.relay.setResult(dv.token, push.Result{Status: push.StatusSent})
+				}
+			}
+			if seen != len(reasons)+1 {
+				t.Errorf("the revocation woke the Android phone %d times, not %d", seen, len(reasons)+1)
+			}
+		}},
 		{"7 a revocation's wake goes once", func(t *testing.T, s *scene) {
 			// One sent, one failed for good, and one to a phone with no push address, which
 			// gets copies and no wake.
