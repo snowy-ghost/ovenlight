@@ -366,6 +366,27 @@ class PushTests {
     }
 
     /**
+     * An owner covered any way (a purchase here, a restore, a new phone, a purchase on the other
+     * store) is asked for notifications once: the first reply from their computer that says its
+     * app sends them asks, and once asked, no reply or later launch asks again.
+     */
+    @Test
+    fun testAnOwnerCoveredAnyWayIsAskedOnce() {
+        val preferences = MemoryStore()
+        val push = registration(preferences)
+        val chores = WebApp("Chores", URI("https://chores.tail1.ts.net/"), discovered = true)
+        val notes = WebApp("Notes", URI("https://notes.tail1.ts.net/"), discovered = true)
+        notices.enabled = false
+        push.replied(chores.host, push = true, notifies = true)
+        assertEquals(chores, push.askFor(listOf(chores, notes), sdk = 33))
+        push.asked()
+        assertTrue(preferences.getBoolean(PushRegistration.ASKED_KEY))
+        push.replied(notes.host, push = true, notifies = true)
+        assertNull("another computer's reply", push.askFor(listOf(chores, notes), sdk = 33))
+        assertNull("the next launch", registration(preferences).askFor(listOf(chores, notes), sdk = 33))
+    }
+
+    /**
      * Ovenlight's line waits for the screen to clear, and shows then only if it should still
      * ask: not after Android's own question came first (a purchase's, say), nor once
      * notifications are allowed.

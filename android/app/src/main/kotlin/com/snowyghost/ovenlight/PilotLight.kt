@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import android.app.Activity
 import java.security.SecureRandom
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
@@ -35,6 +36,8 @@ data class PilotLightStatus(
     val refused: Boolean = false,
     val proof: String? = null,
     val apps: List<AppCounts> = emptyList(),
+    /** When the purchase stops counting, as the relay last told the connector: none before its first answer. */
+    val expires: Instant? = null,
 ) {
     /** What one published app missed for want of Pilot Light, over 7 days. */
     @Serializable
@@ -67,7 +70,10 @@ data class PilotLightStatus(
             val fields = json.jsonObject
             fun flag(key: String) = (fields[key] as? JsonPrimitive)?.content == "true"
             val apps = runCatching { EachDecoded.decode(fields.getValue("apps"), AppEntry).elements }.getOrDefault(emptyList())
-            return PilotLightStatus(flag("active"), flag("refused"), fields.string("proof")?.takeIf { it.isNotEmpty() }, apps)
+            return PilotLightStatus(
+                flag("active"), flag("refused"), fields.string("proof")?.takeIf { it.isNotEmpty() }, apps,
+                expires = runCatching { fields.date("expires") }.getOrNull(),
+            )
         }
 
         /** An app's counts, with its waits read one by one. */
@@ -231,6 +237,8 @@ class PilotLightStore(
      */
     private val turnedOn: () -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
+    /** The time of day, for a remembered computer's expiry. */
+    private val clock: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
 ) {
     private var billing: Billing? = null
@@ -256,7 +264,7 @@ class PilotLightStore(
     val pending: StateFlow<Boolean> = mutablePending
 
     private val mutableComputers = MutableStateFlow<Map<String, PilotLightComputer>>(
-        preferences.getString(ACTIVE_KEY)?.split(' ')?.filter { it.isNotEmpty() }?.associateWith { rememberedOn }.orEmpty(),
+        remembered(preferences.getString(ACTIVE_KEY), clock()),
     )
 
     /** Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered. */
@@ -464,6 +472,8 @@ class PilotLightStore(
     suspend fun cameToFront() {
         val settled = token != null && acknowledged == token
         if (!settled && (token != null || holdsOne || buying)) restore()
+        // A test the relay couldn't get to this phone goes again, once a return, while the purchase is still this phone's.
+        testOwed?.takeIf { it == ownProof }?.let { test(it) }
     }
 
     /**
@@ -489,7 +499,7 @@ class PilotLightStore(
         // second subscription when Pilot Light matters most.
         val owned = computers.owned()
         for ((host, computer) in mutableComputers.value) {
-            if (host !in found && isOn(computer) && owned?.contains(host) != false) found[host] = computer
+            if (host !in found && isOn(computer) && !lapsed(computer, clock()) && owned?.contains(host) != false) found[host] = computer
         }
         setComputers(found)
         forward()
@@ -545,9 +555,15 @@ class PilotLightStore(
      */
     private fun setComputers(computers: Map<String, PilotLightComputer>) {
         mutableComputers.value = computers
-        val on = computers.filterValues(::isOn).keys.sorted()
+        val now = clock()
+        val on = computers.filterValues(::isOn).toSortedMap().map { (host, computer) ->
+            "$host=${((computer as PilotLightComputer.Status).status.expires ?: now).epochSecond}"
+        }
         if (on.isEmpty()) preferences.remove(ACTIVE_KEY) else preferences.putString(ACTIVE_KEY, on.joinToString(" "))
     }
+
+    /** The owner stopped using their own computers: none of theirs is remembered. */
+    fun ownerForgotten() = setComputers(emptyMap())
 
     /** A purchase one of the owner's computers holds that the relay takes. */
     private fun handedOn(): String? = mutableComputers.value.values.firstNotNullOfOrNull { computer ->
@@ -566,8 +582,24 @@ class PilotLightStore(
         const val TEST_OWED_KEY = "pilotLight.testOwed"
         const val ACTIVE_KEY = "pilotLight.activeComputers"
 
-        /** A computer not heard from this launch, whose Pilot Light was on when it last answered (see [setComputers]). */
-        private val rememberedOn = PilotLightComputer.Status(PilotLightStatus(active = true))
+        /** How long the relay keeps counting a purchase past its expiry, while the store catches up. */
+        private val GRACE = Duration.ofDays(3)
+
+        /**
+         * The computers not heard from this launch whose Pilot Light was on when they last
+         * answered, as [setComputers] keeps them, "host=expiry", with each expiry in seconds:
+         * each counts until its expiry and the relay's grace, and one with none from [now].
+         */
+        private fun remembered(saved: String?, now: Instant): Map<String, PilotLightComputer> =
+            saved.orEmpty().split(' ').filter { it.isNotEmpty() }.associate { entry ->
+                val host = entry.substringBefore('=')
+                val expires = entry.substringAfter('=', "").toLongOrNull()?.let(Instant::ofEpochSecond) ?: now
+                host to PilotLightComputer.Status(PilotLightStatus(active = true, expires = expires))
+            }.filterValues { !lapsed(it, now) }
+
+        /** Past its expiry and the relay's grace: a remembered computer no longer counts. */
+        private fun lapsed(computer: PilotLightComputer, now: Instant) =
+            (computer as? PilotLightComputer.Status)?.status?.expires?.let { now.isAfter(it.plus(GRACE)) } == true
 
         private fun isOn(computer: PilotLightComputer) = (computer as? PilotLightComputer.Status)?.status?.active == true
         private const val LOOK_EVERY = 60_000L
@@ -625,11 +657,16 @@ object PilotLightTest {
         return true
     }
 
-    /** `POST /v1/test` to [relay]: whether it answered 200. */
+    /**
+     * `POST /v1/test` to [relay]: whether it reached the phone. The relay answers 200 whatever
+     * FCM said, with `{"result": {"status": ...}}`, and only `sent` means it went.
+     */
     suspend fun post(relay: String, session: Send, body: String): Boolean {
         val request = Request.Builder().url("${relay}v1/test").post(body.toRequestBody("application/json".toMediaType())).build()
         return try {
-            session(request)?.status == 200
+            val response = session(request)?.takeIf { it.status == 200 } ?: return false
+            val result = ovenlightJSON.parseToJsonElement(strictUTF8(response.body)).jsonObject["result"]?.jsonObject
+            (result?.get("status") as? JsonPrimitive)?.content == "sent"
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

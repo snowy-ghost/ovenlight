@@ -106,6 +106,7 @@ class PilotLightTests {
     private var allowed = true
     private var testsGo = true
     private var registeredAgain = 0
+    private var wall = Instant.ofEpochSecond(1_800_000_000)
 
     private fun TestScope.store(computers: FakeComputers, preferences: KeyValueStore = this@PilotLightTests.preferences) = PilotLightStore(
         preferences, computers,
@@ -113,7 +114,7 @@ class PilotLightTests {
             billingsMade++
             FakeBilling(preferences, { owned }, updated).also { billing = it }
         },
-        scope = this, sendTest = { tests += it; testsGo }, notificationsAllowed = { allowed }, turnedOn = { registeredAgain++ }, now = { clock },
+        scope = this, sendTest = { tests += it; testsGo }, notificationsAllowed = { allowed }, turnedOn = { registeredAgain++ }, now = { clock }, clock = { wall },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -177,8 +178,9 @@ class PilotLightTests {
     @Test
     fun testCoverageRemembersAComputerThatDoesntAnswer() = runTest {
         fun coverage(store: PilotLightStore) = PilotLightStore.coverage(store.purchase.value, store.computerStates.value)
-        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws"))).computersAnswered(emptyList())
-        assertEquals("a.ts.net", preferences.getString(PilotLightStore.ACTIVE_KEY))
+        val expires = wall.plusSeconds(30 * 86_400)
+        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws", expires = expires))).computersAnswered(emptyList())
+        assertEquals("the host and its expiry, never the proof", "a.ts.net=${expires.epochSecond}", preferences.getString(PilotLightStore.ACTIVE_KEY))
 
         val asleep = FakeComputers()
         val launch = store(asleep)
@@ -196,6 +198,63 @@ class PilotLightTests {
         preferences.putString(PilotLightStore.ACTIVE_KEY, "a.ts.net")
         store(FakeComputers("a.ts.net" to off)).apply { opened(emptyList()) }.let { assertEquals("a fresh answer", Coverage.None, coverage(it)) }
         assertNull(preferences.getString(PilotLightStore.ACTIVE_KEY))
+
+        // Counted until its expiry and the relay's 3 days of grace, however long it sleeps.
+        preferences.putString(PilotLightStore.ACTIVE_KEY, "a.ts.net=${expires.epochSecond}")
+        wall = expires.plusSeconds(3 * 86_400 - 60)
+        assertEquals("in the grace", Coverage.Elsewhere, coverage(store(FakeComputers())))
+        wall = expires.plusSeconds(3 * 86_400 + 60)
+        assertEquals("past it", Coverage.None, coverage(store(FakeComputers())))
+        store(FakeComputers()).opened(emptyList())
+        assertNull(preferences.getString(PilotLightStore.ACTIVE_KEY))
+
+        // One the relay gave no expiry counts from when it was last heard.
+        preferences.putString(PilotLightStore.ACTIVE_KEY, "a.ts.net")
+        store(FakeComputers()).opened(emptyList())
+        assertEquals("a.ts.net=${wall.epochSecond}", preferences.getString(PilotLightStore.ACTIVE_KEY))
+        wall = wall.plusSeconds(4 * 86_400)
+        assertEquals(Coverage.None, coverage(store(FakeComputers())))
+
+        // Signing out of their own computers forgets them all.
+        preferences.putString(PilotLightStore.ACTIVE_KEY, "a.ts.net")
+        val signedIn = store(FakeComputers())
+        assertEquals(Coverage.Elsewhere, coverage(signedIn))
+        signedIn.ownerForgotten()
+        assertEquals(Coverage.None, coverage(signedIn))
+        assertNull(preferences.getString(PilotLightStore.ACTIVE_KEY))
+    }
+
+    /**
+     * The relay answers 200 whatever FCM said, so the test counts as sent only when its result
+     * is `sent`. Until then it stays owed and goes again once each return, while the purchase is
+     * still this phone's.
+     */
+    @Test
+    fun testTheTestIsSentOnlyWhenItReachesThePhone() = runTest {
+        suspend fun post(status: Int, body: String) =
+            PilotLightTest.post("https://relay.example/", { FetchResponse(status, body.toByteArray()) }, "{}")
+        assertTrue(post(200, """{"result":{"status":"sent"}}"""))
+        assertFalse("FCM failed", post(200, """{"result":{"status":"failed","reason":"UNAVAILABLE"}}"""))
+        assertFalse("the address is gone", post(200, """{"result":{"status":"gone"}}"""))
+        assertFalse(post(200, "{}"))
+        assertFalse(post(429, """{"result":{"status":"sent"}}"""))
+
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        testsGo = false
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals(listOf("play:t1"), tests)
+        store.cameToFront()
+        assertEquals("once a return", listOf("play:t1", "play:t1"), tests)
+        testsGo = true
+        store.cameToFront()
+        store.cameToFront()
+        assertEquals("sent: not again", 3, tests.size)
+        // Owed for a purchase that's no longer this phone's: it isn't sent.
+        preferences.putString(PilotLightStore.TEST_OWED_KEY, "play:t0")
+        store.cameToFront()
+        assertEquals(3, tests.size)
     }
 
     /**
