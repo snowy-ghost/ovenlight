@@ -369,19 +369,23 @@ longer.
 ## Pilot Light
 
 Pilot Light's notifications, sleep alert and mailbox pass through two services that aren't
-the owner's: Snowy Ghost's relay, a Cloudflare Worker, and Apple's push service. Neither
-can read them.
+the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push service
+(Apple's, or on Android, Google's Firebase Cloud Messaging). Neither can read them.
 
-- **Sealed on the computer.** Each iPhone makes a key pair for each app, keeps the private
-  keys in its Keychain for this device only, and gives each app's connector only that
-  app's public key, over the tailnet. The connector seals each message for each device
+- **Sealed on the computer.** Each phone makes a key pair for each app and keeps the
+  private keys on that phone only: an iPhone in its Keychain for this device only, an
+  Android phone in Ovenlight's own storage, sealed with an Android Keystore key and left
+  out of backups. It gives each app's connector only that app's public key, over the
+  tailnet. The connector seals each message for each device
   with HPKE (RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305),
-  and only that device's key for that app opens it. The iPhone shows a message only as the
+  and only that device's key for that app opens it. A phone shows a message only as the
   app whose key opened it, and a sleep alert only from one of the owner's own apps, so
   someone who shares one app with you can't send a message that passes for another. No
   public key reaches the relay, so it can't make a message of its own either.
-- **What the relay and Apple see:** device tokens, sizes and times, and a generic alert
-  ("Ovenlight", "New notification") that the iPhone replaces once it opens the message.
+- **What the relay, Apple and Google see:** device tokens, sizes and times. To Apple, a
+  generic alert ("Ovenlight", "New notification") that the iPhone replaces once it opens
+  the message. To Google, only the sealed message as data, which the Android phone opens
+  and shows itself.
   Never an app's name, the text or who it's from. The relay also keeps, for 30 days, a
   hash of each address a connector sent alerts to, to hold its alerts to 10 phones.
 - **The purchase.** The owner's iPhone gives each of the owner's connectors its Pilot
@@ -404,7 +408,8 @@ can read them.
 - **Who registers.** Only Ovenlight itself: the connector refuses a registration that
   carries `Origin` or `Sec-Fetch-Site`, so no web page, not even the app's own, can send
   someone's notifications to a device of its choosing. A message the iPhone can't open,
-  which anyone holding its token could send, shows Apple's generic text quietly.
+  which anyone holding its token could send, shows Apple's generic text quietly on an
+  iPhone and nothing on Android.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
   guest is removed, and for every device of an unpublished app.
 
