@@ -555,6 +555,21 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(own.hosts, ["b.ts.net"])
     }
 
+    /// An owner covered is never offered Pilot Light again, wherever they bought it: their
+    /// own App Store purchase gets Apple's management sheet, and one a computer holds from
+    /// another store shows Pilot Light on, with no offer and no sheet.
+    @MainActor
+    func testWhatThePilotLightScreenOffers() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func status(active: Bool) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": active, "apps": []])))
+        }
+        XCTAssertEqual(PilotLightStore.coverage(expires: now + 3600, computers: ["a": try status(active: true)], now: now), .own)
+        XCTAssertEqual(PilotLightStore.coverage(expires: nil, computers: ["a": try status(active: false), "b": try status(active: true)], now: now),
+                       .elsewhere)
+        XCTAssertEqual(PilotLightStore.coverage(expires: now - 1, computers: ["a": try status(active: false), "b": .tooOld], now: now), .none)
+    }
+
     /// The card speaks of the first thing Pilot Light would have helped with: a wait, then a
     /// refused notification, then missing copies.
     func testTheCardSaysWhatWasMissed() throws {

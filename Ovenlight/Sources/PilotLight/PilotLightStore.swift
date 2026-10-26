@@ -41,7 +41,27 @@ final class PilotLightStore: ObservableObject {
     private var lastLook: Date?
     static let lookEvery: TimeInterval = 60
 
-    var isActive: Bool { expires.map { $0 > .now } ?? false }
+    /// What covers the owner: a purchase on this iPhone's App Store account, or one a computer
+    /// holds that the relay takes, bought through another store.
+    enum Coverage: Equatable {
+        /// The Pilot Light screen offers Apple's management sheet.
+        case own
+        /// The screen shows Pilot Light on, with no offer and no management sheet: the store
+        /// it was bought from manages it.
+        case elsewhere
+        /// The screen offers the subscription.
+        case none
+    }
+
+    var coverage: Coverage { Self.coverage(expires: expires, computers: computers) }
+    /// Never offered again while covered, so nobody pays twice.
+    var isActive: Bool { coverage != .none }
+
+    static func coverage(expires: Date?, computers: [String: Computer], now: Date = .now) -> Coverage {
+        if let expires, expires > now { return .own }
+        let active = computers.values.contains { if case .status(let status) = $0 { status.active } else { false } }
+        return active ? .elsewhere : .none
+    }
 
     /// At launch: purchases made elsewhere (another iPhone, a renewal) arrive as updates.
     func start() {
@@ -310,10 +330,36 @@ struct PilotLightView: View {
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
 
     var body: some View {
+        Group {
+            if store.coverage == .elsewhere {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        PilotLightPitch()
+                        VStack(spacing: 4) {
+                            Text(PilotLightCopy.isOn).font(.headline)
+                            Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        PilotLightComputers(computers: store.computers, apps: registry.apps)
+                    }
+                }
+            } else {
+                subscriptionStore
+            }
+        }
+        .navigationTitle("Pilot Light")
+        .navigationBarTitleDisplayMode(.inline)
+        .mailComposer($mail)
+        .manageSubscriptionsSheet(isPresented: $managing)
+        .task { await store.loadComputers(apps: registry.apps) }
+    }
+
+    private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             VStack(spacing: 16) {
                 // The store has no control of its own for changing or cancelling a subscription.
-                if store.isActive {
+                if store.coverage == .own {
                     Button(PilotLightCopy.manage) { managing = true }
                         .buttonStyle(.bordered)
                 }
@@ -354,11 +400,6 @@ struct PilotLightView: View {
         } message: {
             Text(failure ?? "")
         }
-        .navigationTitle("Pilot Light")
-        .navigationBarTitleDisplayMode(.inline)
-        .mailComposer($mail)
-        .manageSubscriptionsSheet(isPresented: $managing)
-        .task { await store.loadComputers(apps: registry.apps) }
     }
 }
 
@@ -483,7 +524,9 @@ enum PilotLightCopy {
     static let tellUs = "Leaving Pilot Light? Tell Us Why"
     static let manage = "Manage Subscription"
     static let seePilotLight = "See Pilot Light"
-    static let testTitle = "Pilot Light Is On"
+    static let isOn = "Pilot Light Is On"
+    static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
+    static let testTitle = isOn
     static let testBody = "Notifications from your apps arrive like this, and you’ll get one when your computer can’t be reached."
     static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
     static let trialEndsBody = "Your subscription starts then and renews until you cancel. To avoid a charge, cancel in Settings at least a day before the trial ends."
