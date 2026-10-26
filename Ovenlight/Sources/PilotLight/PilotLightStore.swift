@@ -149,8 +149,8 @@ final class PilotLightStore: ObservableObject {
         await loadComputers(apps: apps)
     }
 
-    /// Hands each computer what `handOffs` says, once a launch, so a purchase the relay turns
-    /// down isn't sent again and again.
+    /// Hands each computer what `handOffs` says. One that took it isn't handed it again this
+    /// launch; one that didn't is tried again as the computers next answer.
     func forward() async {
         guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent),
               let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
@@ -161,12 +161,10 @@ final class PilotLightStore: ObservableObject {
                     .send("PUT", "/v1/pilot-light", body: ["proof": proof], as: PilotLightStatus.self)
                 sent[host] = proof
                 computers[host] = .status(status)
-            } catch AdminError.unreachable {
-                // Asked again as the computers next answer.
             } catch AdminError.notFound {
                 computers[host] = .tooOld
             } catch {
-                sent[host] = proof
+                // Tried again as the computers next answer.
             }
         }
     }
