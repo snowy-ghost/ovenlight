@@ -322,6 +322,8 @@ struct RootView: View {
     @StateObject private var overlay = OverlayPresenter()
     /// The line before a guest is asked for notifications (`PushRegistration.guestPrompt`).
     @State private var guestPrompt: String?
+    /// Pilot Light's question for notifications that interrupt is owed (`PilotLightStore.owesAlertsQuestion`).
+    @State private var alertsOwed = false
     @Environment(\.requestReview) private var requestReview
     @Namespace private var launch
 
@@ -449,6 +451,15 @@ struct RootView: View {
             Button("OK", role: .cancel) {}
         } message: { notice in
             Text(notice.message)
+        }
+        .onReceive(PilotLightStore.shared.$owesAlertsQuestion) { alertsOwed = $0 }
+        // On the launcher, in front and unlocked, once nothing is over it.
+        .onChange(of: alertsOwed && !lock.isLocked && scenePhase == .active, initial: true) { _, due in
+            guard due else { return }
+            router.afterClear {
+                guard !lock.isLocked else { return }
+                Task { await PilotLightStore.shared.askForAlerts() }
+            }
         }
         .alert(guestPrompt ?? "", isPresented: Binding(get: { guestPrompt != nil }, set: { if !$0 { guestPrompt = nil } })) {
             Button("Continue") { Task { await PushRegistration.shared.askGuest() } }

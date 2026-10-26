@@ -114,12 +114,24 @@ final class PilotLightStore: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.rememberedKey)
     }
 
-    /// The first time Pilot Light covers this phone, whatever covered it (a purchase here or
-    /// restored, Ask to Buy approved later, or one through another store), notifications that
-    /// interrupt are asked for, once: until then the sleep alert would arrive quietly.
+    /// Pilot Light covers this phone and notifications that interrupt haven't been asked for:
+    /// until they are, the sleep alert would arrive quietly. The launcher asks, once it's on
+    /// screen and unlocked with nothing over it (see `askForAlerts`), never over the lock or
+    /// an app opening.
+    @Published private(set) var owesAlertsQuestion = false
+
+    /// Whatever covered this phone first (a purchase here or restored, Ask to Buy approved
+    /// later, or one through another store), the question is owed.
     private func coverageChanged() {
-        guard coverage != .none else { return }
-        Task { await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() } }
+        owesAlertsQuestion = coverage != .none && !UserDefaults.standard.bool(forKey: Self.askedKey)
+    }
+
+    /// The owed question, once, then this phone's own purchase sends its test, which arrives
+    /// as the alerts will.
+    func askForAlerts() async {
+        await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
+        owesAlertsQuestion = false
+        if transaction != nil { await PilotLightTest.sendIfDue() }
     }
 
     /// The question while it's up, so a caller that comes meanwhile (refresh, before its
@@ -161,12 +173,10 @@ final class PilotLightStore: ObservableObject {
         isLapsing = await Self.isLapsing()
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
         await forward()
+        coverageChanged()
         // Owed until the relay says it reached this phone: tried at each refresh, which every
-        // return to the front brings.
-        if transaction != nil {
-            await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
-            await PilotLightTest.sendIfDue()
-        }
+        // return to the front brings, once the question has been asked (else after it).
+        if transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
     }
 
     /// What the subscription's renewal info says, true when it can't say.
