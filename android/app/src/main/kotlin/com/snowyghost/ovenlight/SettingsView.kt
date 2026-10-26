@@ -159,7 +159,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, onClos
     val noScreenLock by model.lock.noPasscode.collectAsState()
     val pilotLightPurchase by model.pilotLight.purchase.collectAsState()
     val pilotLightComputers by model.pilotLight.computerStates.collectAsState()
-    val pilotLightOn = PilotLightStore.active(pilotLightPurchase, pilotLightComputers)
+    val pilotLightOn = PilotLightStore.coverage(pilotLightPurchase, pilotLightComputers) != Coverage.None
     // The store isn't observable, and only this screen changes it.
     var lockAfter by remember { mutableIntStateOf(model.lock.lockAfterSeconds) }
     val version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"

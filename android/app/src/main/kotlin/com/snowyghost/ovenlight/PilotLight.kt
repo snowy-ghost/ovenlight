@@ -145,6 +145,18 @@ object PilotLightPlans {
     }.sortedBy { listOf("yearly", "monthly").indexOf(it.basePlan).let { index -> if (index < 0) 2 else index } }
 }
 
+/** What covers the owner, as the Pilot Light screen shows it. */
+enum class Coverage {
+    /** The screen offers Manage subscription, Play's page for it. */
+    Own,
+
+    /** The screen shows Pilot Light on, with no offer and no Manage: the store it was bought from manages it. */
+    Elsewhere,
+
+    /** The screen offers the subscription. */
+    None,
+}
+
 /** A subscription as Play's purchases say it. */
 data class PlayPurchase(
     val token: String,
@@ -285,8 +297,8 @@ class PilotLightStore(
     /** This phone's own purchase as connectors and the relay take it. */
     val ownProof: String? get() = token?.let { "play:$it" }
 
-    /** Pilot Light covers the owner (see [active]). */
-    val isActive: Boolean get() = active(mutablePurchase.value, mutableComputers.value)
+    /** Pilot Light covers the owner, so it's never offered again: nobody pays twice (see [coverage]). */
+    val isActive: Boolean get() = coverage(mutablePurchase.value, mutableComputers.value) != Coverage.None
 
     private fun billing(): Billing = billing ?: makeBilling { update -> scope.launch { updated(update) } }.also {
         billing = it
@@ -442,9 +454,12 @@ class PilotLightStore(
         const val CARD_KEY = "pilotLight.cardShown"
         private const val LOOK_EVERY = 60_000L
 
-        /** Pilot Light covers the owner: bought on this phone's Play account, or one of their computers has a purchase the relay takes. */
-        fun active(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>): Boolean =
-            purchase?.state == PlayPurchase.State.Purchased || computers.values.any { (it as? PilotLightComputer.Status)?.status?.active == true }
+        /** What covers the owner: a purchase on this phone's Play account, or one a computer holds that the relay takes, bought through another store. */
+        fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>): Coverage = when {
+            purchase?.state == PlayPurchase.State.Purchased -> Coverage.Own
+            computers.values.any { (it as? PilotLightComputer.Status)?.status?.active == true } -> Coverage.Elsewhere
+            else -> Coverage.None
+        }
 
         /** Play's own page for the subscription, where it's changed or cancelled. */
         fun manageURL(packageName: String) = "https://play.google.com/store/account/subscriptions?sku=$PRODUCT&package=$packageName"

@@ -342,9 +342,22 @@ class PilotLightTests {
         assertFalse(launch.cardDue.value)
         assertFalse("the next launch", store(computers).cardDue.value)
         assertTrue("a phone where it never showed", store(computers, MemoryStore()).cardDue.value)
-        assertFalse(PilotLightStore.active(null, mapOf("a" to PilotLightComputer.TooOld)))
-        assertTrue(PilotLightStore.active(purchase("t1"), emptyMap()))
-        assertTrue(PilotLightStore.active(null, mapOf("a" to PilotLightComputer.Status(PilotLightStatus(active = true)))))
+    }
+
+    /**
+     * What the screen offers follows what covers the owner: a purchase on this phone's Play
+     * account gets Manage subscription, and one a computer holds from another store shows
+     * Pilot Light on, with no offer and no Manage.
+     */
+    @Test
+    fun testWhatThePilotLightScreenOffers() {
+        fun status(active: Boolean) = PilotLightComputer.Status(PilotLightStatus.decode("""{"active":$active,"apps":[]}""".toByteArray()))
+        assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a" to status(active = true))))
+        assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, mapOf("a" to status(active = false), "b" to status(active = true))))
+        assertEquals(
+            "a purchase still pending",
+            Coverage.None, PilotLightStore.coverage(purchase("t1", PlayPurchase.State.Pending), mapOf("a" to status(active = false), "b" to PilotLightComputer.TooOld)),
+        )
     }
 
     /** Play's offers: yearly first, a trial this account can have from its free phase, and the price it renews at. */

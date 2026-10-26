@@ -180,7 +180,7 @@ fun LauncherView(model: AppModel) {
     val pilotLightPurchase by model.pilotLight.purchase.collectAsState()
     val pilotLightComputers by model.pilotLight.computerStates.collectAsState()
     val pilotLightCard = remember(ownerEnabled, pilotLightDue, pilotLightPurchase, pilotLightComputers, machines) {
-        if (!ownerEnabled || !pilotLightDue || PilotLightStore.active(pilotLightPurchase, pilotLightComputers)) return@remember null
+        if (!ownerEnabled || !pilotLightDue || PilotLightStore.coverage(pilotLightPurchase, pilotLightComputers) != Coverage.None) return@remember null
         PilotLightCard.line(pilotLightComputers) { slug, host -> machines.firstOrNull { it.adminHost == host }?.apps?.firstOrNull { it.slug == slug }?.name ?: slug }
     }
     val offline = remember(apps, ownerState, ownerStatus, ownerAnswers, guestStates) {

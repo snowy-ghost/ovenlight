@@ -87,9 +87,10 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
     val computers by store.computerStates.collectAsState()
     val problem by store.problem.collectAsState()
     LaunchedEffect(Unit) { model.pilotLightOpened() }
+    val coverage = PilotLightStore.coverage(purchase, computers)
     val state = PilotLightScreenState(
-        plans = plans, plansFailed = plansFailed, boughtHere = purchase != null,
-        active = PilotLightStore.active(purchase, computers),
+        plans = plans, plansFailed = plansFailed,
+        active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own,
         willAutoRenew = purchase?.autoRenewing != false, pending = pending, computers = computers,
         appsOn = { host -> machines.firstOrNull { it.adminHost == host }?.apps?.map { it.name }.orEmpty() },
         name = { slug, host ->
