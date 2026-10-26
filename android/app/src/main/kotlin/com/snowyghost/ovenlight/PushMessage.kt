@@ -205,16 +205,19 @@ interface Notices {
     fun post(channel: String, id: String, shown: PushPresentation, tap: String?)
 }
 
-/** This phone's push address, behind a seam the JVM tests fake (FirebasePush is the phone's). */
+/**
+ * This phone's push address, behind a seam the JVM tests fake: FirebasePush is the phone's,
+ * which a debug build can stand in for (PushAddressStandIn).
+ */
 interface PushAddress {
-    /** Firebase's settings were given at build time: without them, Ovenlight never has an address. */
+    /** Firebase can run here: its settings were given at build time, and the phone has Google Play services. */
     val available: Boolean
 
-    /** Starts Firebase if it isn't, and gives its registration token; null when it can't. */
-    suspend fun token(): String?
+    /** Starts Firebase if it isn't, and registers: its installation ID, or on older Play services a registration token; null when it can't. */
+    suspend fun register(): String?
 
-    /** Deletes the token and Firebase's installation ID. */
-    suspend fun delete()
+    /** Deletes Firebase's registration and installation ID: true once Google confirms both. */
+    suspend fun delete(): Boolean
 }
 
 /**

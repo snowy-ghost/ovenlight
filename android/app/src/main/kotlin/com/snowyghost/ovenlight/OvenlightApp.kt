@@ -43,6 +43,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import java.io.File
 import java.net.URI
 import java.util.UUID
@@ -137,7 +139,7 @@ class AppModel(context: Context) {
     private val pushKeys = PushKeys(File(pilotLight, "push-keys.json"), KeystorePushSeal(), Sealing.GoCore)
     private val notices = AndroidNotices(context)
     private val firebase = FirebasePush(context)
-    val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, firebase, log = { OvenlightLog.i(it) })
+    val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), log = { OvenlightLog.i(it) })
     private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences)) { record ->
         record?.let { mailbox.revoke(it) }
         mailbox.backgroundWork(15.seconds)
@@ -215,9 +217,9 @@ class AppModel(context: Context) {
     /** A Firebase message, on the main thread (OvenlightMessagingService). */
     suspend fun pushReceived(data: Map<String, String>) = delivery.receive(data)
 
-    /** Firebase's token, as the messaging service hands it: the answer to a registration waiting for one, or a new one. */
-    fun pushRegistered(token: String) {
-        if (!firebase.registered(token)) push.tokenRefreshed(token)
+    /** Firebase's address, as the messaging service hands it: the answer to a registration waiting for one, or a new one. */
+    fun pushRegistered(address: String) {
+        if (!firebase.registered(address)) push.addressChanged(address)
     }
 
     /** Android blocked or allowed Ovenlight's notifications or a channel, or the person answered its question. */
@@ -232,14 +234,14 @@ class AppModel(context: Context) {
     }
 
     /**
-     * Android 13 and later start every app with notifications off, so Ovenlight asks once, when a
-     * computer first has something to send this phone (a reply said `push`), with a line naming
-     * the app first, as the iPhone's question for a guest does.
+     * Android 13 and later start every app with notifications off, so Ovenlight asks once, while
+     * it's in front, when a computer's reply first says its app can send this phone
+     * notifications ([PushRegistration.askFor]), with a line naming the app first, as the
+     * iPhone's question for a guest does.
      */
     private fun askForNotifications() {
-        if (Build.VERSION.SDK_INT < 33 || notices.enabled || preferences.getBoolean(ASKED_NOTIFICATIONS_KEY)) return
-        val hosts = push.wantedHosts
-        val app = registry.apps.firstOrNull { it.hasConnector && Discovery.normalizedHost(it.host) in hosts } ?: return
+        if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || notificationPrompt.value != null) return
+        val app = push.askFor(registry.apps, Build.VERSION.SDK_INT) ?: return
         val line = PushCopy.prompt(app.sharedBy, app.name)
         router.afterClear { notificationPrompt.value = line }
     }
@@ -247,12 +249,15 @@ class AppModel(context: Context) {
     /** The line was answered: Android's own question follows a Continue, once. */
     fun notificationPromptAnswered() {
         notificationPrompt.value = null
-        preferences.putBoolean(ASKED_NOTIFICATIONS_KEY, true)
+        push.asked()
     }
 
     init {
-        // A message that starts the process finds Firebase started, while this phone has a token.
-        if (push.token != null) firebase.start()
+        // A message that starts the process finds Firebase started, while this phone has an address.
+        if (push.fcmAddress != null) firebase.start()
+        push.onNotifies = ::askForNotifications
+        // A deletion Google didn't confirm is tried again at launch and each time the network comes back (rule 6).
+        scope.launch { TailnetCore.online.collect { if (it) push.retryDelete() } }
         nodes.canHear = { TailnetCore.online.value && !lifecycle.inExcursion }
         nodes.owner.launcherApps = { registry.apps }
         nodes.appsForCopies = { registry.apps }
@@ -637,8 +642,6 @@ internal val launcherIcons = mutableMapOf<UUID, Offset>()
 
 private const val APP_ZOOM_MILLIS = 300
 
-/** Ovenlight asked for notifications once (AppModel.askForNotifications). */
-private const val ASKED_NOTIFICATIONS_KEY = "pilotLight.asked"
 
 /**
  * The open app over the launcher, growing from its icon and shrinking back into it (the

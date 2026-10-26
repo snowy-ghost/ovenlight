@@ -13,6 +13,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailabilityLight
 import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -79,16 +81,19 @@ class AndroidNotices(private val context: Context) : Notices {
  * Firebase Cloud Messaging, which sleeps until a connector has something to send (rule 6):
  * nothing starts it at launch (FirebaseInitProvider is out of the manifest, and auto-init is
  * off), and it's started by hand from the settings the build read from the project's
- * google-services.json. With none, Ovenlight has no push address, and everything else works.
+ * google-services.json. With none, or on a phone without Google Play services, Ovenlight has no
+ * push address, and everything else works.
  */
 class FirebasePush(private val context: Context) : PushAddress {
-    override val available: Boolean get() = options != null
+    override val available: Boolean
+        get() = options != null &&
+            GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
 
-    /** The token a [token] call waits for, which Firebase hands the messaging service (onRegistered). */
+    /** The address a [register] call waits for, which Firebase hands the messaging service (onRegistered). */
     @Volatile
     private var waiting: CompletableDeferred<String>? = null
 
-    override suspend fun token(): String? {
+    override suspend fun register(): String? {
         if (start() == null) return null
         val registered = CompletableDeferred<String>().also { waiting = it }
         try {
@@ -99,17 +104,19 @@ class FirebasePush(private val context: Context) : PushAddress {
         }
     }
 
-    /** Firebase gave the messaging service a token: false when no [token] call was waiting for it, so it's a new one. */
-    fun registered(token: String): Boolean = waiting?.complete(token) == true
+    /** Firebase gave the messaging service an address: false when no [register] call was waiting for it, so it's a new one. */
+    fun registered(address: String): Boolean = waiting?.complete(address) == true
 
-    override suspend fun delete() {
-        if (start() == null) return
-        runCatching { FirebaseMessaging.getInstance().unregister() }.getOrNull().succeeded()
-        runCatching { FirebaseInstallations.getInstance().delete() }.getOrNull().succeeded()
+    override suspend fun delete(): Boolean {
+        // A build without Firebase's settings never registered.
+        if (options == null) return true
+        if (start() == null) return false
+        val unregistered = runCatching { FirebaseMessaging.getInstance().unregister() }.getOrNull().succeeded()
+        return unregistered && runCatching { FirebaseInstallations.getInstance().delete() }.getOrNull().succeeded()
     }
 
     /**
-     * Firebase, started once per process: at launch while this phone has a token (see
+     * Firebase, started once per process: at launch while this phone has an address (see
      * OvenlightApp), so a message that starts the process finds it, or when one is first wanted.
      */
     fun start(): FirebaseApp? {
@@ -145,7 +152,7 @@ class OvenlightMessagingService : FirebaseMessagingService() {
         runBlocking { withTimeoutOrNull(18.seconds) { withContext(Dispatchers.Main) { OvenlightApp.model.pushReceived(data) } } }
     }
 
-    /** Firebase's token, after each register() and whenever Firebase replaces it. */
+    /** Firebase's address, after each register() and whenever Firebase replaces it. */
     override fun onRegistered(token: String) {
         runBlocking { withContext(Dispatchers.Main) { OvenlightApp.model.pushRegistered(token) } }
     }

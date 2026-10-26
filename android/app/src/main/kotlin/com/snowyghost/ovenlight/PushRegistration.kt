@@ -23,9 +23,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * app's connector, through the app's node, which makes the connector seal copies for it in the
  * mailbox, and with a push address once one is wanted. A registration goes without an address
  * until a connector's reply says it has something to send (`push`): then Firebase starts, and
- * every app registers again with its token. Once no reply says so, the token and Firebase's
- * installation ID go, and every app registers again without one. Main thread only, like the
- * nodes; [scope] runs on it.
+ * every app registers again with its address. Once no reply says so, Firebase's registration
+ * and installation ID go, tried again until Google confirms, and every app registers again
+ * without one. Main thread only, like the nodes; [scope] runs on it.
  */
 class PushRegistration(
     private val keys: PushKeys,
@@ -44,6 +44,9 @@ class PushRegistration(
      */
     private val sent = ConcurrentHashMap<String, String>()
     private val sending = mutableSetOf<String>()
+
+    /** Hosts whose registration on its way says something out of date: each is sent again once it's done. */
+    private val stale = mutableSetOf<String>()
     private val misses = CopyMisses(preferences)
 
     /** The apps the last [registerAll] was for, for registering again when the address or Android's settings change. */
@@ -62,10 +65,23 @@ class PushRegistration(
         get() = preferences.getString(WANTED_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
         set(value) = preferences.putString(WANTED_KEY, json.encodeToString(value.sorted()))
 
-    /** Firebase's registration token, once Firebase started and gave one. */
-    var token: String?
-        get() = preferences.getString(TOKEN_KEY)
-        private set(value) = if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
+    /** The hosts whose connector's last reply said the app can send this phone notifications. */
+    private var notifying: Set<String>
+        get() = preferences.getString(NOTIFIES_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
+        set(value) = preferences.putString(NOTIFIES_KEY, json.encodeToString(value.sorted()))
+
+    /** This phone's FCM address, once Firebase started and gave one: an installation ID, or on older Play services a registration token. */
+    var fcmAddress: String?
+        get() = preferences.getString(ADDRESS_KEY)
+        private set(value) = if (value == null) preferences.remove(ADDRESS_KEY) else preferences.putString(ADDRESS_KEY, value)
+
+    /** Firebase's registration and installation ID are owed a deletion Google hasn't confirmed (rule 6). */
+    private var deleteOwed: Boolean
+        get() = preferences.getBoolean(DELETE_OWED_KEY)
+        set(value) = if (value) preferences.putBoolean(DELETE_OWED_KEY, true) else preferences.remove(DELETE_OWED_KEY)
+
+    /** A reply said an app can send notifications (see [askFor]). */
+    var onNotifies: () -> Unit = {}
 
     /** Firebase is starting or stopping. */
     private var changingAddress = false
@@ -89,25 +105,29 @@ class PushRegistration(
      */
     fun registerAgain() {
         sent.clear()
+        stale += sending
         registerAll(apps)
     }
 
     /** Sends this phone's registration to the app's connector, when due. */
-    fun registerIfDue(app: WebApp, node: MembershipNode) {
+    fun registerIfDue(app: WebApp, node: MembershipNode) = registerIfDue(app) { node.makeSession(TIMEOUT) }
+
+    /** [session]: a session through the app's node, null while it can't make one. */
+    internal fun registerIfDue(app: WebApp, session: () -> Send?) {
         val host = Discovery.normalizedHost(app.host)
         // One sent stands until something it says changes (see registerAgain), unless copies were missed since.
         if ((sent.containsKey(host) && misses.counts(host) == null) || host in sending || host in pending) return
-        val session = node.makeSession(TIMEOUT) ?: return
+        val send = session() ?: return
         sending += host
         scope.launch {
             try {
                 // The key is read, or made, off the main thread: Keystore and a file.
                 val (body, missed) = withContext(Dispatchers.IO) { due(app) } ?: return@launch
-                when (val outcome = post(missed?.let { body(body, it) } ?: body, host, session)) {
+                when (val outcome = post(missed?.let { body(body, it) } ?: body, host, send)) {
                     is Outcome.Registered -> {
                         sent[host] = body
                         missed?.let { misses.clear(it, host) }
-                        replied(host, outcome.push)
+                        replied(host, outcome.push, outcome.notifies)
                     }
                     is Outcome.Refused -> log("$host refused the registration with ${outcome.status}")
                     // A connector without Pilot Light, or not reached: asked again at the next look.
@@ -115,6 +135,11 @@ class PushRegistration(
                 }
             } finally {
                 sending -= host
+            }
+            // What it said changed on its way: the registration as it is now goes after it.
+            if (stale.remove(host)) {
+                sent.remove(host)
+                registerIfDue(app, session)
             }
         }
     }
@@ -127,7 +152,7 @@ class PushRegistration(
     fun due(app: WebApp): Pair<String, CopyMisses.Counts?>? {
         val host = Discovery.normalizedHost(app.host)
         val key = keys.key(host, owner = !app.isShared, create = true) ?: return null
-        val body = body(keys.publicKey(key), token, alerts = alerts(app), sleep = sleep())
+        val body = body(keys.publicKey(key), fcmAddress, alerts = alerts(app), sleep = sleep())
         val missed = misses.counts(host)
         return (body to missed).takeIf { sent[host] != body || missed != null }
     }
@@ -145,52 +170,94 @@ class PushRegistration(
         val host = Discovery.normalizedHost(app.host)
         off = if (on) off - host else off + host
         sent.remove(host)
+        if (host in sending) stale += host
         nodes.node(app)?.let { registerIfDue(app, it) }
     }
 
     /**
-     * A connector's reply: whether it has something to send this phone. Firebase starts at the
-     * first that does, and its token goes once none does.
+     * A connector's reply: whether it has something to send this phone (`push`), and whether the
+     * app can send it notifications (`notifies`). Firebase starts at the first that has
+     * something to send, and its registration goes once none has.
      */
-    internal fun replied(host: String, push: Boolean) {
+    internal fun replied(host: String, push: Boolean, notifies: Boolean = false) {
         val host = Discovery.normalizedHost(host)
         wanted = if (push) wanted + host else wanted - host
+        notifying = if (notifies) notifying + host else notifying - host
         followWanted()
+        if (notifies) onNotifies()
     }
 
-    /** Firebase gave a new token: every app registers again with it. */
-    fun tokenRefreshed(new: String) {
-        if (token == null || token == new) return
-        token = new
+    /** Firebase gave a new address: every app registers again with it. */
+    fun addressChanged(new: String) {
+        if (fcmAddress == null || fcmAddress == new) return
+        fcmAddress = new
         registerAgain()
     }
 
-    /** The hosts whose connector's last reply said it has something to send. */
-    val wantedHosts: Set<String> get() = wanted
+    /**
+     * The app to name when Ovenlight asks for notifications, or null when it shouldn't ask: on
+     * Android 13 and later ([sdk]) while they're off, once, and only once a connector's reply
+     * said its app can send this phone notifications, on a phone where Firebase can run.
+     */
+    fun askFor(apps: List<WebApp>, sdk: Int): WebApp? {
+        if (sdk < 33 || notices.enabled || !address.available || preferences.getBoolean(ASKED_KEY)) return null
+        val hosts = notifying
+        return apps.firstOrNull { it.hasConnector && Discovery.normalizedHost(it.host) in hosts }
+    }
+
+    /** Ovenlight asked: it never asks again, as Android shows its own question twice at most. */
+    fun asked() = preferences.putBoolean(ASKED_KEY, true)
 
     /**
-     * Starts Firebase when a connector has something to send and there's no token yet, and
-     * deletes the token when none has. One that gives no token waits for the next reply.
+     * Starts Firebase when a connector has something to send and there's no address yet, and
+     * deletes Firebase's registration when none has. A start that gives no address waits for
+     * the next reply, and a deletion Google doesn't confirm is owed (see [retryDelete]).
      */
     private fun followWanted() {
         if (changingAddress) return
         val want = wanted.isNotEmpty() && address.available
-        if (want == (token != null)) return
+        if (want == (fcmAddress != null)) return
         changingAddress = true
         scope.launch {
             try {
                 if (want) {
-                    token = address.token()
+                    address.register()?.let {
+                        fcmAddress = it
+                        deleteOwed = false
+                    }
                 } else {
-                    address.delete()
-                    token = null
+                    // No registration goes out with it from here on, whatever Google answers.
+                    fcmAddress = null
+                    deleteOwed = true
+                    if (address.delete()) deleteOwed = false
                 }
             } finally {
                 changingAddress = false
             }
-            if (want != (token != null)) return@launch
-            log(if (want) "notifications: Firebase started" else "notifications: Firebase's token deleted")
+            if (want != (fcmAddress != null)) return@launch
+            log(if (want) "notifications: Firebase started" else "notifications: Firebase's registration deleted")
             registerAgain()
+            // A reply that came meanwhile.
+            followWanted()
+        }
+    }
+
+    /**
+     * Tries again a deletion Google didn't confirm, at each launch and when the network comes
+     * back, starting nothing else.
+     */
+    fun retryDelete() {
+        if (!deleteOwed || changingAddress || fcmAddress != null) return
+        changingAddress = true
+        scope.launch {
+            try {
+                if (address.delete()) {
+                    deleteOwed = false
+                    log("notifications: Firebase's registration deleted")
+                }
+            } finally {
+                changingAddress = false
+            }
             // A reply that came meanwhile.
             followWanted()
         }
@@ -231,6 +298,7 @@ class PushRegistration(
         }
         // A host can have misses, or a reply, and no key left.
         misses.forget { it !in hosts }
+        if (notifying.any { it !in hosts }) notifying = notifying.filter { it in hosts }.toSet()
         if (wanted.any { it !in hosts }) {
             wanted = wanted.filter { it in hosts }.toSet()
             followWanted()
@@ -247,6 +315,7 @@ class PushRegistration(
         // An app added at the host later starts with none of these.
         misses.forget { it == host }
         if (host in off) off = off - host
+        if (host in notifying) notifying = notifying - host
         notices.removeChannel(PushChannels.app(host))
         channels = null
         // The removal names the key, so it's made before the key goes.
@@ -289,8 +358,8 @@ class PushRegistration(
     }
 
     sealed interface Outcome {
-        /** [push]: the connector has something to send this phone, so an address would be used. */
-        data class Registered(val push: Boolean = false) : Outcome
+        /** [push]: the connector has something to send this phone, so an address would be used. [notifies]: the app can send it notifications. */
+        data class Registered(val push: Boolean = false, val notifies: Boolean = false) : Outcome
 
         data object Unsupported : Outcome
 
@@ -302,7 +371,7 @@ class PushRegistration(
     class Pending(val body: String, val membershipID: String? = null, val since: Long)
 
     @Serializable
-    private class Reply(val push: Boolean = false)
+    private class Reply(val push: Boolean = false, val notifies: Boolean = false)
 
     private var pending: Map<String, Pending>
         get() = preferences.getString(PENDING_KEY)?.let { runCatching { json.decodeFromString<Map<String, Pending>>(it) }.getOrNull() }.orEmpty()
@@ -312,7 +381,13 @@ class PushRegistration(
         const val PENDING_KEY = "pilotLight.pendingOff"
         const val OFF_KEY = "pilotLight.off"
         const val WANTED_KEY = "pilotLight.push"
-        const val TOKEN_KEY = "pilotLight.fcmToken"
+        const val NOTIFIES_KEY = "pilotLight.notifies"
+        const val ADDRESS_KEY = "pilotLight.fcmAddress"
+        const val DELETE_OWED_KEY = "pilotLight.fcmDeleteOwed"
+        const val ASKED_KEY = "pilotLight.asked"
+
+        /** An installation ID, as Firebase gives one on Play services that register by it: anything else is a registration token. */
+        private val installationID = Regex("[A-Za-z0-9_-]{22}")
 
         /** How long a removal waits for its computer before giving up on it. */
         val PENDING_FOR = 30.days
@@ -330,24 +405,28 @@ class PushRegistration(
                 null
             } ?: return null
             return when {
-                answer.status == 200 -> Outcome.Registered(runCatching { json.decodeFromString<Reply>(answer.body.decodeToString()).push }.getOrDefault(false))
+                answer.status == 200 -> runCatching { json.decodeFromString<Reply>(answer.body.decodeToString()) }.getOrNull()
+                    .let { Outcome.Registered(push = it?.push == true, notifies = it?.notifies == true) }
                 answer.status == 404 && ConnectorError(answer.header(ConnectorError.header), answer.body) == ConnectorError.NotFound -> Outcome.Unsupported
                 else -> Outcome.Refused(answer.status)
             }
         }
 
         /**
-         * A registration: the app's key, with Firebase's [token] when there is one, and its
-         * switches. `alerts` sends the app's notifications, `wakes` the relay's wakes, which need
+         * A registration: the app's key, with this phone's FCM [address] when there is one, as
+         * `fid` or `token` by its shape, and its switches. `alerts` sends the app's notifications, `wakes` the relay's wakes, which need
          * no permission, and `sleep` the computer's sleep alert (read only from the owner). With
          * no address, its connector seals copies for this phone and sends it nothing. Keys in
          * order, so the same registration is the same bytes.
          */
-        fun body(key: String, token: String?, alerts: Boolean, sleep: Boolean): String {
+        fun body(key: String, address: String?, alerts: Boolean, sleep: Boolean): String {
             val fields = sortedMapOf<String, JsonElement>(
                 "key" to JsonPrimitive(key), "alerts" to JsonPrimitive(alerts), "wakes" to JsonPrimitive(true), "sleep" to JsonPrimitive(sleep),
             )
-            token?.let { fields["to"] = JsonObject(mapOf("fcm" to JsonObject(mapOf("token" to JsonPrimitive(it))))) }
+            address?.let {
+                val field = if (installationID.matches(it)) "fid" else "token"
+                fields["to"] = JsonObject(mapOf("fcm" to JsonObject(mapOf(field to JsonPrimitive(it)))))
+            }
             return JsonObject(fields).toString()
         }
 

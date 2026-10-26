@@ -8,6 +8,9 @@ import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -53,19 +56,29 @@ internal class FakeNotices : Notices {
     }
 }
 
-/** Firebase as a test sets it: never contacted, counting each start and delete. */
+/**
+ * Firebase as a test sets it: never contacted, counting each start and deletion, and giving
+ * installation IDs ([fid]). [deletes]: whether a deletion goes through.
+ */
 internal class FakeAddress(override val available: Boolean = true) : PushAddress {
     var started = 0
     var deleted = 0
+    var deletes = true
 
-    override suspend fun token(): String? = if (available) "token-${++started}" else null
+    override suspend fun register(): String? = if (available) fid(++started) else null
 
-    override suspend fun delete() {
+    override suspend fun delete(): Boolean {
         deleted++
+        return deletes
+    }
+
+    companion object {
+        /** The [n]th installation ID: 22 characters, as Firebase's are. */
+        fun fid(n: Int) = "cZ3k8_Qb-9wXyT2mN4pR" + n.toString().padStart(2, '0')
     }
 }
 
-/** Pilot Light's push keys and registrations, as `PushTests.swift` has them, with Firebase's token for the APNs one. */
+/** Pilot Light's push keys and registrations, as `PushTests.swift` has them, with Firebase's address for the APNs token. */
 class PushTests {
     @get:Rule
     val temp = TemporaryFolder()
@@ -84,13 +97,19 @@ class PushTests {
 
     @Test
     fun testTheBody() {
-        val body = PushRegistration.body("k", "ab12", alerts = false, sleep = true)
-        val to = JsonObject(mapOf("fcm" to JsonObject(mapOf("token" to JsonPrimitive("ab12")))))
+        val fid = FakeAddress.fid(1)
+        val body = PushRegistration.body("k", fid, alerts = false, sleep = true)
+        fun to(field: String, value: String) = JsonObject(mapOf("fcm" to JsonObject(mapOf(field to JsonPrimitive(value)))))
         assertEquals(
-            JsonObject(mapOf("key" to JsonPrimitive("k"), "to" to to, "alerts" to JsonPrimitive(false), "wakes" to JsonPrimitive(true), "sleep" to JsonPrimitive(true))),
+            JsonObject(mapOf("key" to JsonPrimitive("k"), "to" to to("fid", fid), "alerts" to JsonPrimitive(false), "wakes" to JsonPrimitive(true), "sleep" to JsonPrimitive(true))),
             json(body),
         )
-        assertEquals("the same registration, byte for byte", body, PushRegistration.body("k", "ab12", alerts = false, sleep = true))
+        assertEquals("the same registration, byte for byte", body, PushRegistration.body("k", fid, alerts = false, sleep = true))
+        // Older Play services give a registration token, and anything not shaped like an installation ID goes as one.
+        val token = "dXNlcl90b2tlbg:APA91bH" + "x".repeat(140)
+        for (address in listOf(token, fid + "a", fid.dropLast(1), fid.dropLast(1) + ":")) {
+            assertEquals(address, to("token", address), json(PushRegistration.body("k", address, alerts = true, sleep = true))["to"])
+        }
         assertEquals(
             "no address, and copies still sealed to the key",
             JsonObject(mapOf("key" to JsonPrimitive("k"), "alerts" to JsonPrimitive(true), "wakes" to JsonPrimitive(true), "sleep" to JsonPrimitive(true))),
@@ -105,7 +124,7 @@ class PushTests {
         val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
         val preferences = MemoryStore()
         val registration = registration(preferences)
-        assertNull(registration.token)
+        assertNull(registration.fcmAddress)
         val due = registration.due(app)
         val key = keys.key(app.host, owner = true, create = false)!!
         assertEquals(PushRegistration.body(keys.publicKey(key), null, alerts = true, sleep = true) to null, due)
@@ -115,11 +134,12 @@ class PushTests {
 
     @Test
     fun testPostingReadsTheConnectorsAnswer() = runTest {
-        val body = PushRegistration.body("k", "ab12", alerts = true, sleep = true)
+        val body = PushRegistration.body("k", FakeAddress.fid(1), alerts = true, sleep = true)
         val notFound = """{"error":"404 page not found","code":"not_found"}""".toByteArray()
         for ((answer, want) in listOf(
             FetchResponse(200, "{}".toByteArray()) to PushRegistration.Outcome.Registered(push = false),
-            FetchResponse(200, """{"push":true}""".toByteArray()) to PushRegistration.Outcome.Registered(push = true),
+            FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray()) to PushRegistration.Outcome.Registered(push = true, notifies = true),
+            FetchResponse(200, """{"push":false,"notifies":true}""".toByteArray()) to PushRegistration.Outcome.Registered(push = false, notifies = true),
             FetchResponse(404, notFound) to PushRegistration.Outcome.Unsupported,
             FetchResponse(404) to PushRegistration.Outcome.Refused(404),
             FetchResponse(400) to PushRegistration.Outcome.Refused(400),
@@ -233,7 +253,7 @@ class PushTests {
 
     /**
      * Android only: Firebase sleeps until a connector's reply says it has something to send, starts
-     * at the first that does, and its token and installation go once none does. Without the
+     * at the first that does, and its registration and installation go once none does. Without the
      * project's settings it never starts.
      */
     @Test
@@ -245,35 +265,147 @@ class PushTests {
         val guide = WebApp("Guide", URI("https://guide.example.ts.net/"), discovered = true)
         push.replied(chores.host, push = false)
         assertEquals("no reply says push", 0, address.started)
-        assertNull(push.token)
+        assertNull(push.fcmAddress)
         push.replied(chores.host, push = true)
         assertEquals(1, address.started)
-        assertEquals("token-1", push.token)
+        assertEquals(FakeAddress.fid(1), push.fcmAddress)
         val key = keys.key(chores.host, owner = true, create = true)!!
-        assertEquals("each registration carries it", PushRegistration.body(keys.publicKey(key), "token-1", alerts = true, sleep = true), push.due(chores)?.first)
+        assertEquals("each registration carries it", PushRegistration.body(keys.publicKey(key), FakeAddress.fid(1), alerts = true, sleep = true), push.due(chores)?.first)
         push.replied(guide.host, push = true)
         assertEquals("started once", 1, address.started)
         push.replied(chores.host, push = false)
         assertEquals("one connector still has something to send", 0, address.deleted)
-        assertEquals("token-1", registration(preferences, address).token)
+        assertEquals(FakeAddress.fid(1), registration(preferences, address).fcmAddress)
         push.forget(guide, apps = listOf(chores))
         assertEquals("the last one went", 1, address.deleted)
-        assertNull(push.token)
-        assertEquals(emptySet<String>(), push.wantedHosts)
+        assertNull(push.fcmAddress)
         assertEquals(PushRegistration.body(keys.publicKey(key), null, alerts = true, sleep = true), push.due(chores)?.first)
 
         push.replied(chores.host, push = true)
-        push.tokenRefreshed("token-new")
-        assertEquals("a new token replaces it", "token-new", push.token)
+        push.addressChanged(FakeAddress.fid(9))
+        assertEquals("a new address replaces it", FakeAddress.fid(9), push.fcmAddress)
         push.sweep(keeping = listOf(guide), memberships = emptyList())
         assertEquals("an app gone at launch takes its reply with it", 2, address.deleted)
-        assertNull(push.token)
+        assertNull(push.fcmAddress)
 
         val unavailable = FakeAddress(available = false)
         val without = registration(MemoryStore(), unavailable)
         without.replied(chores.host, push = true)
         assertEquals("no project settings, no Firebase", 0, unavailable.started)
-        assertNull(without.token)
+        assertNull(without.fcmAddress)
+    }
+
+    /**
+     * Android only: a deletion Google doesn't confirm is owed, and tried again at each launch and
+     * when the network comes back, starting nothing else, until it goes through (rule 6). An
+     * address wanted again meanwhile settles it.
+     */
+    @Test
+    fun testADeletionGoogleDoesntConfirmIsTriedAgain() = runTest {
+        val preferences = MemoryStore()
+        val address = FakeAddress().apply { deletes = false }
+        val push = registration(preferences, address)
+        val host = "chores.example.ts.net"
+        push.replied(host, push = true)
+        push.replied(host, push = false)
+        assertEquals(1, address.deleted)
+        assertNull("no registration carries the address meanwhile", push.fcmAddress)
+        val relaunched = registration(preferences, address)
+        relaunched.retryDelete()
+        assertEquals("tried again at launch", 2, address.deleted)
+        address.deletes = true
+        relaunched.retryDelete()
+        assertEquals("and when the network comes back", 3, address.deleted)
+        relaunched.retryDelete()
+        registration(preferences, address).retryDelete()
+        assertEquals("done once Google confirms it", 3, address.deleted)
+        assertEquals("starting nothing", 1, address.started)
+
+        address.deletes = false
+        relaunched.replied(host, push = true)
+        relaunched.replied(host, push = false)
+        assertEquals(4, address.deleted)
+        relaunched.replied(host, push = true)
+        assertEquals(FakeAddress.fid(3), relaunched.fcmAddress)
+        registration(preferences, address).retryDelete()
+        assertEquals("a registration made since is kept", 4, address.deleted)
+    }
+
+    /**
+     * Android only: on Android 13 and later Ovenlight asks for notifications once a reply says the
+     * app can send them, whether or not its computer has anything to send yet, as the reply
+     * arrives, and once. Not where Firebase can't run, without Play services or its settings.
+     */
+    @Test
+    fun testAsksForNotificationsOnceAReplySaysTheAppSendsThem() {
+        val preferences = MemoryStore()
+        val push = registration(preferences)
+        var heard = 0
+        push.onNotifies = { heard++ }
+        val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        notices.enabled = false
+        assertNull("no reply yet", push.askFor(listOf(guide), sdk = 33))
+        push.replied(guide.host, push = false, notifies = true)
+        assertEquals("asked as the reply arrives", 1, heard)
+        assertEquals("a guest's app with nothing to send yet", guide, push.askFor(listOf(guide), sdk = 33))
+        assertNull("Android 12 and earlier show notifications unasked", push.askFor(listOf(guide), sdk = 32))
+        notices.enabled = true
+        assertNull("allowed already", push.askFor(listOf(guide), sdk = 33))
+        notices.enabled = false
+        assertNull("Firebase can't run", registration(preferences, FakeAddress(available = false)).askFor(listOf(guide), sdk = 33))
+        push.replied(guide.host, push = false, notifies = false)
+        assertEquals(1, heard)
+        assertNull("its computer lost Pilot Light", push.askFor(listOf(guide), sdk = 33))
+        push.replied(guide.host, push = false, notifies = true)
+        push.asked()
+        assertNull("once", push.askFor(listOf(guide), sdk = 33))
+    }
+
+    /**
+     * Android only: a registration on its way when what it says changes (the address arrives, or
+     * the app's switch flips) is sent again as it is now once it's answered, not left standing.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARegistrationOnItsWayIsSentAgainWhenWhatItSaysChanges() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress())
+        val app = WebApp("Recipes", URI("https://recipes.example.ts.net/"), discovered = true)
+        val posted = Channel<JsonObject>(Channel.UNLIMITED)
+        val answers = Channel<FetchResponse>(Channel.UNLIMITED)
+        val send: Send = { request ->
+            posted.send(json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()))
+            answers.receive()
+        }
+        val session = { send }
+        val pushes = """{"push":true,"notifies":true}""".toByteArray()
+
+        push.registerIfDue(app, session)
+        assertNull(posted.receive()["to"])
+        // Another app's reply starts Firebase while this one is on its way.
+        push.replied("pantry.example.ts.net", push = true)
+        runCurrent()
+        assertEquals(FakeAddress.fid(1), push.fcmAddress)
+        answers.send(FetchResponse(200, pushes))
+        assertEquals(JsonPrimitive(FakeAddress.fid(1)), posted.receive()["to"]?.jsonObject?.get("fcm")?.jsonObject?.get("fid"))
+        answers.send(FetchResponse(200, pushes))
+        runCurrent()
+        push.registerIfDue(app, session)
+        runCurrent()
+        assertTrue("sent once it stands", posted.isEmpty)
+
+        push.setOn(false, app)
+        push.registerIfDue(app, session)
+        assertEquals(JsonPrimitive(false), posted.receive()["alerts"])
+        push.setOn(true, app)
+        answers.send(FetchResponse(200, pushes))
+        assertEquals("the switch as it is now", JsonPrimitive(true), posted.receive()["alerts"])
+        answers.send(FetchResponse(200, pushes))
+        runCurrent()
+        assertTrue(posted.isEmpty)
     }
 
     /**
