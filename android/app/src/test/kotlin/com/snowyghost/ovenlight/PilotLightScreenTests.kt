@@ -50,6 +50,19 @@ class PilotLightScreenTests {
         assertEquals(1, managed)
     }
 
+    /** A phone that bought on Play here keeps Manage subscription while Play no longer returns the purchase, on account hold, beside the plans. */
+    @Test
+    fun testManageShowsForAPhoneThatBoughtHere() {
+        var managed = 0
+        show(PilotLightScreenState(boughtOnPlay = true, plans = listOf(yearly, monthly), manage = { managed++ }))
+        inEveryLook {
+            assertShows("Yearly", PilotLightCopy.MANAGE)
+            assertLacks(PilotLightCopy.ON, PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.TELL_US)
+        }
+        composeRule.onNodeWithText(PilotLightCopy.MANAGE).performScrollTo().performClick()
+        assertEquals(1, managed)
+    }
+
     /** On through another store's purchase on one of the owner's computers: no offer, and no Manage, which would open Play's page. */
     @Test
     fun testAnotherStoresPurchaseIsOnWithNoManage() {

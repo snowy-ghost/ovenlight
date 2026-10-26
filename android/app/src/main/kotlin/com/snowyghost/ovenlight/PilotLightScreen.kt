@@ -3,7 +3,6 @@ package com.snowyghost.ovenlight
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Intent
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,7 +43,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 
 /** What the Pilot Light screen shows and what its controls do, so tests can drive it without a store. */
 data class PilotLightScreenState(
@@ -58,6 +56,8 @@ data class PilotLightScreenState(
     val active: Boolean = false,
     /** This phone's Play account has the subscription, which Manage subscription changes. */
     val boughtHere: Boolean = false,
+    /** This phone ever bought on Play: Manage subscription shows though Play no longer returns the purchase, on account hold. */
+    val boughtOnPlay: Boolean = false,
     val willAutoRenew: Boolean = true,
     val pending: Boolean = false,
     val computers: Map<String, PilotLightComputer> = emptyMap(),
@@ -93,7 +93,7 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
     val coverage = PilotLightStore.coverage(purchase, computers)
     val state = PilotLightScreenState(
         ready = ready, plans = plans, plansFailed = plansFailed,
-        active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own,
+        active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
         willAutoRenew = purchase?.autoRenewing != false, pending = pending, computers = computers,
         appsOn = { host -> machines.firstOrNull { it.adminHost == host }?.apps?.map { it.name }.orEmpty() },
         name = { slug, host ->
@@ -103,7 +103,7 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
         problem = problem,
         buy = store::buy,
         restore = { model.pilotLightRestore() },
-        manage = { context.startOrFalse(Intent(Intent.ACTION_VIEW, PilotLightStore.manageURL(context.packageName).toUri())) },
+        manage = { PilotLightStore.openManage(context) },
         tellUs = { MailDraft.contactUs(context, model.nodes).copy(subject = PilotLightCopy.CHANNEL).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
         problemShown = store::problemShown,
@@ -136,7 +136,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
                 else -> Plans(state.plans) { plan -> state.buy(plan, activity) }
             }
             Column(Modifier.padding(horizontal = 4.dp)) {
-                if (state.boughtHere) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
+                if (state.boughtHere || state.boughtOnPlay) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
                 // Set not to renew: the one way to hear why, with no accounts.
                 if (state.boughtHere && !state.willAutoRenew) TextButton(onClick = { noEmailApp = state.tellUs() }) { Text(PilotLightCopy.TELL_US) }
                 TextButton(onClick = state.restore) { Text(PilotLightCopy.RESTORE) }

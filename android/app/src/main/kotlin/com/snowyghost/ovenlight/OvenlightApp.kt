@@ -187,6 +187,7 @@ class AppModel(context: Context) {
         },
         notificationsAllowed = { Build.VERSION.SDK_INT < 33 || RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS) },
         turnedOn = { push.registerAgain() },
+        openManage = { PilotLightStore.openManage(context) },
         now = SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) },
     )
