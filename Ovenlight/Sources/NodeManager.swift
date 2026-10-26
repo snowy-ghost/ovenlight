@@ -981,10 +981,10 @@ final class NodeManager: ObservableObject {
         node.onAnswers = { [weak self, weak node] in
             self?.refreshCopies()
             self?.registerForNotifications()
-            // The owner's computers answer: the Pilot Light purchase, a renewal included, goes
-            // to each that doesn't have it, even when Ovenlight was launched cold.
+            // The owner's computers answer: a Pilot Light purchase goes to each that lacks one,
+            // even when Ovenlight was launched cold.
             if node?.isOwner == true, let apps = self?.appsForCopies() {
-                Task { await PilotLightStore.shared.forward(apps: apps) }
+                Task { await PilotLightStore.shared.computersAnswered(apps: apps) }
             }
         }
         node.onLooked = { [weak node] answered in

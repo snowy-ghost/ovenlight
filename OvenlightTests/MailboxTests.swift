@@ -531,6 +531,30 @@ final class PilotLightActivationTests: XCTestCase {
         } catch {}
     }
 
+    /// A phone with no purchase of its own hands one a computer holds, whatever store sold it,
+    /// to the computers with none the relay takes, once a launch, and one whose purchase the
+    /// relay takes keeps it, so two phones don't take turns replacing it.
+    @MainActor
+    func testAProofOnOneComputerGoesToTheOthers() throws {
+        func status(active: Bool, proof: String? = nil, refused: Bool = false) throws -> PilotLightStore.Computer {
+            var fields: [String: Any] = ["active": active, "refused": refused, "apps": []]
+            fields["proof"] = proof
+            return .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: fields)))
+        }
+        let computers = ["a.ts.net": try status(active: true, proof: "play:token"), "b.ts.net": try status(active: false),
+                         "c.ts.net": try status(active: false, refused: true), "d.ts.net": .tooOld]
+        let handed = try XCTUnwrap(PilotLightStore.handOffs(own: nil, computers: computers, sent: [:]))
+        XCTAssertEqual(handed.proof, "play:token")
+        XCTAssertEqual(handed.hosts, ["b.ts.net", "c.ts.net"])
+        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: computers, sent: ["b.ts.net": "play:token", "c.ts.net": "play:token"]))
+        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: ["a.ts.net": try status(active: true), "b.ts.net": try status(active: false)], sent: [:]),
+                     "a computer that doesn't show its purchase has none to hand on")
+        let own = try XCTUnwrap(PilotLightStore.handOffs(own: "apple:jws", computers: ["a.ts.net": try status(active: true, proof: "play:token"),
+                                                                                         "b.ts.net": try status(active: false)], sent: [:]))
+        XCTAssertEqual(own.proof, "apple:jws")
+        XCTAssertEqual(own.hosts, ["b.ts.net"])
+    }
+
     /// The card speaks of the first thing Pilot Light would have helped with: a wait, then a
     /// refused notification, then missing copies.
     func testTheCardSaysWhatWasMissed() throws {

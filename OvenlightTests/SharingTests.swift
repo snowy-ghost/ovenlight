@@ -896,6 +896,8 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(status.apps.first?.waits.first?.name, "Sam")
                 XCTAssertEqual(status.apps.map(\.missed), [true, false], "copies off for guests is no miss")
                 XCTAssertEqual(status.apps.last?.copiesOff, 4)
+                XCTAssertTrue(status.active)
+                XCTAssertEqual(status.proof, "play:example-purchase-token")
             case _ where name.hasPrefix("error-"):
                 XCTAssertEqual(ConnectorError(header: nil, body: data)?.rawValue, String(name.dropFirst("error-".count)))
                 XCTAssertNotNil(AdminAPI.errorMessage(data))

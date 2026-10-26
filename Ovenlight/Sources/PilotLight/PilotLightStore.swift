@@ -35,8 +35,11 @@ final class PilotLightStore: ObservableObject {
     }
 
     private var updates: Task<Void, Never>?
-    /// Each computer's admin host, and the purchase it was last sent.
+    /// Each computer's admin host, and the purchase it was handed this launch.
     private var sent: [String: String] = [:]
+    /// When the owner's computers were last read.
+    private var lastLook: Date?
+    static let lookEvery: TimeInterval = 60
 
     var isActive: Bool { expires.map { $0 > .now } ?? false }
 
@@ -92,8 +95,9 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Reads each of the owner's computers' Pilot Light: the counts its apps keep, and
-    /// whether its connector is too old for Pilot Light.
+    /// whether its connector is too old for Pilot Light. Then hands each what it lacks.
     func loadComputers(apps: [WebApp]) async {
+        lastLook = .now
         let sharing = OwnerSharing.shared
         await sharing.refreshIfStale(apps: apps)
         guard let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return }
@@ -115,24 +119,49 @@ final class PilotLightStore: ObservableObject {
             for await (host, computer) in group { found[host] = computer ?? computers[host] }
         }
         if found != computers { computers = found }
+        await forward()
     }
 
-    /// Sends the purchase to each of the owner's computers that doesn't have this one: on
-    /// purchase, on renewal, as the owner's computers answer and each time Ovenlight comes
-    /// to the front.
-    func forward(apps: [WebApp]? = nil) async {
-        guard let proof else { return }
-        let sharing = OwnerSharing.shared
-        if let apps { await sharing.refreshIfStale(apps: apps) }
-        let waiting = sharing.machines.filter { sent[$0.adminHost] != proof }
-        guard !waiting.isEmpty, let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
+    /// The owner's computers answered, or Ovenlight came to the front: they're read again, at
+    /// most once a minute, so a purchase reaches each, one set up later included.
+    func computersAnswered(apps: [WebApp]) async {
+        if let lastLook, Date.now.timeIntervalSince(lastLook) < Self.lookEvery { return }
+        await loadComputers(apps: apps)
+    }
+
+    /// Hands each computer what `handOffs` says, once a launch, so a purchase the relay turns
+    /// down isn't sent again and again.
+    func forward() async {
+        guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent),
+              let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
         defer { session.finishTasksAndInvalidate() }
-        for machine in waiting {
-            let client = AdminClient(host: machine.adminHost, session: session)
-            if (try? await client.send("PUT", "/v1/pilot-light", body: ["proof": proof], as: PilotLightStatus.self)) != nil {
-                sent[machine.adminHost] = proof
+        for host in hosts {
+            do {
+                let status = try await AdminClient(host: host, session: session)
+                    .send("PUT", "/v1/pilot-light", body: ["proof": proof], as: PilotLightStatus.self)
+                sent[host] = proof
+                computers[host] = .status(status)
+            } catch AdminError.unreachable {
+                // Asked again as the computers next answer.
+            } catch AdminError.notFound {
+                computers[host] = .tooOld
+            } catch {
+                sent[host] = proof
             }
         }
+    }
+
+    /// What to hand on, and to which computers: this iPhone's own purchase or, with none here,
+    /// one a computer holds that the relay takes, whatever store sold it, to each computer
+    /// with none the relay takes that wasn't handed it this launch. A computer whose purchase
+    /// the relay takes keeps it, so two phones with a purchase each don't take turns replacing it.
+    static func handOffs(own: String?, computers: [String: Computer], sent: [String: String]) -> (proof: String, hosts: [String])? {
+        let statuses = computers.compactMap { host, computer in
+            if case .status(let status) = computer { (host: host, status: status) } else { nil }
+        }.sorted { $0.host < $1.host }
+        guard let proof = own ?? statuses.lazy.filter(\.status.active).compactMap(\.status.proof).first else { return nil }
+        let hosts = statuses.filter { !$0.status.active && sent[$0.host] != proof }.map(\.host)
+        return hosts.isEmpty ? nil : (proof, hosts)
     }
 }
 
@@ -208,9 +237,15 @@ enum PilotLightTest {
     }
 }
 
-/// A connector's Pilot Light, as `GET /v1/pilot-light` answers (connector/pilot.go).
-/// Only the counts: the purchase this iPhone holds is the one that decides what shows.
+/// A connector's Pilot Light, as `GET /v1/pilot-light` answers (connector/pilot.go): whether
+/// it sends, the purchase it holds and what each app missed. The purchase this iPhone holds
+/// is the one that decides what shows.
 struct PilotLightStatus: Decodable, Equatable {
+    /// It holds a purchase the relay takes.
+    var active: Bool
+    /// That purchase, which this iPhone hands to the owner's computers that have none,
+    /// whatever store sold it. Anyone holding it could send as the owner: never logged or shown.
+    var proof: String?
     /// What each published app missed for want of Pilot Light, over 7 days.
     var apps: [AppCounts]
 
@@ -253,10 +288,12 @@ struct PilotLightStatus: Decodable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        active = (try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? false
+        proof = (try? c.decodeIfPresent(String.self, forKey: .proof)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
     }
 
-    private enum CodingKeys: String, CodingKey { case apps }
+    private enum CodingKeys: String, CodingKey { case active, proof, apps }
 }
 
 /// Settings, Pilot Light: Apple's subscription store, with prices, terms and restore, under
@@ -301,7 +338,7 @@ struct PilotLightView: View {
             case .success(.success(.verified(let transaction))):
                 await transaction.finish()
                 await store.refresh()
-                await store.forward(apps: registry.apps)
+                await store.loadComputers(apps: registry.apps)
                 await PushRegistration.shared.askForFullAuthorization()
                 await PilotLightTest.sendIfDue()
             case .success(.success(.unverified(_, let error))):

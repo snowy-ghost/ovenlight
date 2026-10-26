@@ -370,10 +370,11 @@ struct RootView: View {
                     // apps whose computers answer (NodeManager.refreshCopies).
                     await node.rediscover()
                     await registry.refreshAllMissingIcons()
-                    // A renewal reaches the owner's computers the next time Ovenlight opens, and
-                    // a subscription set not to renew in Settings loses its trial reminder.
+                    // A purchase reaches each of the owner's computers that lacks one the next
+                    // time Ovenlight opens, and a subscription set not to renew in Settings
+                    // loses its trial reminder.
                     await PilotLightStore.shared.refresh()
-                    if PilotLightStore.shared.isActive { await PilotLightStore.shared.forward(apps: registry.apps) }
+                    await PilotLightStore.shared.computersAnswered(apps: registry.apps)
                 }
             default: break
             }
