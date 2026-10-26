@@ -227,6 +227,9 @@ type boxRound struct {
 	// maxBoxApp, and of devices sweepPush is yet to revoke.
 	kept     map[string]bool
 	tooLarge map[string]bool
+	// rejoined are the slots of revocations whose phone holds the app's key as a member
+	// again: they go, from the ledger and so from the relay.
+	rejoined []string
 }
 
 func (d *daemon) mailboxRound() {
@@ -350,6 +353,12 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 		owner := n.ownerLogin()
 		people := map[string][]keyed{}
 		for _, reg := range sealable(d.pilot.reg.For(app.Slug, func(reg push.Registration) bool { return d.stillReaches(reg, app, owner) })) {
+			// A revocation sealed for this key, as for a guest removed and invited again
+			// on the same phone, would end the access they have now: it goes.
+			if key := slotKey(reg); r.rec.Slots[key].Device != nil {
+				delete(r.rec.Slots, key)
+				r.rejoined = append(r.rejoined, key)
+			}
 			role := RoleGuest
 			if reg.Owner {
 				role = RoleOwner
@@ -945,6 +954,9 @@ func (r *boxRound) settle(sent []sentSlot) {
 			if raw, err := push.ParseKey(rev.Key); err == nil {
 				pending[push.BoxManifest+"/"+seal.SlotName(raw)] = true
 			}
+		}
+		for _, key := range r.rejoined {
+			delete(f.Slots, key)
 		}
 		for _, s := range sent {
 			f.Slots[s.target.key] = s.slot

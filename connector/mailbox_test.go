@@ -746,6 +746,60 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Fatalf("after Kim was removed: %+v", got)
 			}
 		}},
+		{"1 invited again", func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.addApp("zeta")
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			// Sam has zeta too, so the owner can invite his phone to coach again.
+			phone := samDev
+			phone.Tags = []string{guestTag, policy.GuestTag("zeta")}
+			sam := s.guest("coach", "Sam", phone)
+			again := func(slug string) {
+				t.Helper()
+				res, err := s.d.createInvite(guestRef{Person: sam}, slug, "terminal", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				link, _ := parseInviteLink(res.Link)
+				app, _ := s.d.cfg.Find(slug)
+				if code, out := claimApp(t, s.d, phone, link.Key, app); code != 200 {
+					t.Fatalf("claiming %s: %d %v", slug, code, out)
+				}
+			}
+			again("zeta")
+			tablet := s.phone("coach", phone, "Sam", "b2", true)
+			s.round(0)
+			if _, err := s.d.revoke(sam, "coach", true); err != nil {
+				t.Fatal(err)
+			}
+			s.round(mailboxPace)
+			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+				t.Fatalf("after the removal: %+v", got)
+			}
+
+			// Sam is invited again and claims on the same phone, whose key for the app
+			// stayed. While the app can't build his copy, the revocation goes no more:
+			// not sent, not woken for, not kept.
+			again("coach")
+			if rec := s.send("coach", phone, http.MethodPost, pushPath, tablet.body(true)); rec.Code != 200 {
+				t.Fatalf("registering again: %d %s", rec.Code, rec.Body)
+			}
+			s.send("coach", phone, http.MethodGet, "/", "")
+			a := s.apps["coach"]
+			a.down.Store(true)
+			from := s.requests()
+			s.round(mailboxPace)
+			if puts := s.manifestPuts(from); slices.Contains(puts, slotOf(t, tablet.device)) {
+				t.Errorf("sent to the phone a member again: %v", puts)
+			}
+			if w := s.wakesOf(tablet, from); slices.ContainsFunc(w, func(r string) bool { return r != "" }) {
+				t.Errorf("woken with a record: %v", w)
+			}
+			if slot, ok := s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)]; ok && slot.Device != nil {
+				t.Errorf("the revocation stayed: %+v", slot)
+			}
+			a.down.Store(false)
+		}},
 		{"1 unpublished", func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
