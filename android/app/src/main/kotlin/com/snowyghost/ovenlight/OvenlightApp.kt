@@ -296,9 +296,7 @@ class AppModel(context: Context) {
      */
     private fun askForNotifications() {
         if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || notificationPrompt.value != null) return
-        val app = push.askFor(registry.apps, Build.VERSION.SDK_INT) ?: return
-        val line = PushCopy.prompt(app.sharedBy, app.name)
-        router.afterClear { notificationPrompt.value = line }
+        push.askWhenClear({ registry.apps }, Build.VERSION.SDK_INT, router::afterClear) { app -> notificationPrompt.value = PushCopy.prompt(app.sharedBy, app.name) }
     }
 
     /** The line was answered: Android's own question follows a Continue, once. */
@@ -825,6 +823,8 @@ private fun DialogLayer(model: AppModel) {
         if (pilotLightQuestion == null) return@LaunchedEffect
         // Asked only where Android needs a yes (see notificationsAllowed).
         if (Build.VERSION.SDK_INT < 33) return@LaunchedEffect model.pilotLight.notificationsAnswered(true)
+        // Android's question counts as Ovenlight's: its own line, which a reply may have queued meanwhile, won't follow.
+        model.push.asked()
         RuntimePermissions.request(context, listOf(Manifest.permission.POST_NOTIFICATIONS)) { allowed ->
             model.notificationsChanged()
             model.pilotLight.notificationsAnswered(allowed)
