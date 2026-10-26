@@ -516,9 +516,9 @@ run, and [security.md](security.md#later-changes) has the details.
 
 ## Notifications
 
-With Pilot Light, a subscription you buy in Ovenlight on your iPhone (Settings, Pilot
+With Pilot Light, a subscription you buy in Ovenlight on your phone (Settings, Pilot
 Light), your apps can notify the people who use them, and this computer tells your
-iPhone when it can't be reached.
+phone when it can't be reached.
 
 ```sh
 ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --path /tonight
@@ -534,7 +534,7 @@ ovenlight pilot-light
 
 says whether Pilot Light covers this computer. While it does, the connector checks in
 with Pilot Light's relay every five minutes, and when two check-ins go missing (the
-computer asleep or offline), your iPhone gets an alert. A connector that stops on purpose,
+computer asleep or offline), your phone gets an alert. A connector that stops on purpose,
 as for a restart, says so first, so no alert follows. For a computer that sleeps every
 night, turn it off:
 
