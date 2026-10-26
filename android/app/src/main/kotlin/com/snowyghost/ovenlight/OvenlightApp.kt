@@ -355,6 +355,7 @@ class AppModel(context: Context) {
             // What the owner's connectors said, and an invite being made, go with the owner.
             composer.value = null
             sharing.forget()
+            pilotLight.ownerForgotten()
         }
         scope.launch { nodes.finishSignOut() }
         // Opening an app, from anywhere, clears its new dot. Closing one drops its Send feedback;
