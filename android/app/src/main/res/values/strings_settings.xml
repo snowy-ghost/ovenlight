@@ -30,6 +30,8 @@
     <string name="settings_sign_out_detail">This removes the apps found on your computers and everything they stored on this phone.</string>
     <string name="settings_stop_using_my_own_computers">Stop using my own computers</string>
 
+    <string name="settings_pilot_light">Pilot Light</string>
+    <string name="settings_pilot_light_on">On</string>
     <string name="settings_advanced">Advanced</string>
     <string name="settings_status">Status</string>
     <string name="settings_tailscale_account">Tailscale account</string>

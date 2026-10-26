@@ -1,0 +1,428 @@
+package com.snowyghost.ovenlight
+
+import android.app.Activity
+import java.io.File
+import java.time.Instant
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import okhttp3.Request
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * Google Play as a test sets it: never contacted. [owned] is what a restore finds (null when
+ * Play can't be reached), and [acknowledged] each token acknowledged, with whether it had been
+ * saved for handing on first.
+ */
+internal class FakeBilling(
+    private val preferences: KeyValueStore,
+    private val owned: () -> List<PlayPurchase>?,
+    val updated: (PurchaseUpdate) -> Unit,
+) : Billing {
+    var plans: List<PilotLightPlan>? = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"))
+    var problem: BillingProblem? = null
+    val bought = mutableListOf<PilotLightPlan>()
+    val acknowledged = mutableListOf<Pair<String, Boolean>>()
+    var acknowledges = true
+    var restores = 0
+
+    override suspend fun plans() = plans
+
+    override suspend fun purchases(): List<PlayPurchase>? {
+        restores++
+        return owned()
+    }
+
+    override fun buy(plan: PilotLightPlan, activity: Activity?) = problem.also { if (it == null) bought += plan }
+
+    override suspend fun acknowledge(token: String): Boolean {
+        acknowledged += token to (preferences.getString(PilotLightStore.TOKEN_KEY) == token)
+        return acknowledges
+    }
+}
+
+/**
+ * The owner's computers as a test sets them: each answers `GET` with its status, takes a `PUT`
+ * by storing the purchase as active, unless it's among [refusing] (402) or the computer is
+ * [tooOld] or [unreachable].
+ */
+internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) : PilotLightComputers {
+    val statuses = mutableMapOf(*computers)
+    val tooOld = mutableSetOf<String>()
+    val unreachable = mutableSetOf<String>()
+    val refusing = mutableSetOf<String>()
+    val puts = mutableListOf<Pair<String, String>>()
+
+    override suspend fun hosts(apps: List<WebApp>) = (statuses.keys + tooOld).sorted()
+
+    override suspend fun pilotLight(host: String, proof: String?): PilotLightAnswer {
+        if (host in tooOld) return PilotLightAnswer.TooOld
+        if (host in unreachable) return PilotLightAnswer.Failed
+        val status = statuses[host] ?: return PilotLightAnswer.Failed
+        proof ?: return PilotLightAnswer.Status(status)
+        puts += host to proof
+        if (proof in refusing) return PilotLightAnswer.Refused
+        return PilotLightAnswer.Status(status.copy(active = true, refused = false, proof = proof)).also { statuses[host] = it.status }
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PilotLightTests {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private val preferences = MemoryStore()
+    private val sealing = FakeSealing()
+    private var billing: FakeBilling? = null
+    private var owned: List<PlayPurchase>? = emptyList()
+    private var billingsMade = 0
+    private val tests = mutableListOf<String>()
+    private var clock = 1_000_000L
+
+    private fun TestScope.store(computers: FakeComputers, preferences: KeyValueStore = this@PilotLightTests.preferences) = PilotLightStore(
+        preferences, computers,
+        makeBilling = { updated ->
+            billingsMade++
+            FakeBilling(preferences, { owned }, updated).also { billing = it }
+        },
+        scope = this, sendTest = { tests += it }, now = { clock },
+    )
+
+    private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
+        PlayPurchase(token, listOf(PilotLightStore.PRODUCT), state, acknowledged, autoRenewing = true)
+
+    private val off = PilotLightStatus()
+
+    /** Bought on Play: `play:<token>` goes to each of the owner's computers, then Play hears it was taken, once it's saved for handing on. */
+    @Test
+    fun testAPurchaseGoesToEveryOwnerComputerAndIsAcknowledged() = runTest {
+        val computers = FakeComputers("a.ts.net" to off, "b.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        assertEquals(listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial")), store.plans.value)
+        store.buy(store.plans.value!!.first(), activity = null)
+        assertEquals(1, billing!!.bought.size)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals(listOf("a.ts.net" to "play:t1", "b.ts.net" to "play:t1"), computers.puts)
+        assertEquals("acknowledged once, after it was saved", listOf("t1" to true), billing!!.acknowledged)
+        assertEquals(listOf("play:t1"), tests)
+        assertTrue(store.isActive)
+        assertEquals(setOf(true), store.computerStates.value.values.map { (it as PilotLightComputer.Status).status.active }.toSet())
+        // Each computer has it now, so the next look sends nothing.
+        clock += 61_000
+        store.computersAnswered(emptyList())
+        assertEquals(2, computers.puts.size)
+    }
+
+    /** A purchase waiting for its payment shows as pending and hands nothing over, until Play confirms it. */
+    @Test
+    fun testAPendingPurchaseHandsNothingOver() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", PlayPurchase.State.Pending))))
+        runCurrent()
+        assertTrue(store.pending.value)
+        assertFalse(store.isActive)
+        assertEquals(emptyList<Pair<String, String>>(), computers.puts)
+        assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
+        assertEquals(emptyList<String>(), tests)
+        assertNull(preferences.getString(PilotLightStore.TOKEN_KEY))
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertFalse(store.pending.value)
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+        assertEquals(listOf("t1" to true), billing!!.acknowledged)
+    }
+
+    /** A payment that comes through while Ovenlight is closed is found at the next launch, handed on and acknowledged. */
+    @Test
+    fun testAPendingPurchaseIsFoundAtTheNextLaunch() = runTest {
+        store(FakeComputers("a.ts.net" to off)).apply {
+            opened(emptyList())
+            billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", PlayPurchase.State.Pending))))
+            runCurrent()
+        }
+        owned = listOf(purchase("t1"))
+        val computers = FakeComputers("a.ts.net" to off)
+        store(computers).computersAnswered(emptyList())
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+        assertEquals(listOf("t1" to true), billing!!.acknowledged)
+    }
+
+    /** An acknowledgment Play didn't take is asked again at the next launch, though every computer has the purchase. */
+    @Test
+    fun testAFailedAcknowledgmentIsAskedAgainAtLaunch() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        store(computers).apply {
+            opened(emptyList())
+            billing!!.acknowledges = false
+            billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+            runCurrent()
+        }
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+        owned = listOf(purchase("t1"))
+        billingsMade = 0
+        store(computers).launched()
+        assertEquals(1, billingsMade)
+        assertEquals(listOf("t1" to true), billing!!.acknowledged)
+        // Taken: the next launch asks Play nothing.
+        billingsMade = 0
+        store(computers).launched()
+        assertEquals(0, billingsMade)
+        // Nor when Play says it was acknowledged elsewhere.
+        preferences.remove(PilotLightStore.ACKNOWLEDGED_KEY)
+        owned = listOf(purchase("t1", acknowledged = true))
+        store(computers).launched()
+        store(computers).launched()
+        assertEquals(1, billingsMade)
+    }
+
+    /** Restore purchases finds the account's subscription and hands it on; one acknowledged already isn't again. */
+    @Test
+    fun testRestoreHandsOnTheAccountsPurchase() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.computersAnswered(emptyList())
+        owned = listOf(purchase("t1", acknowledged = true))
+        store.restore()
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+        assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
+        assertEquals("a restore sends no test", emptyList<String>(), tests)
+        // Play has none any more: the saved token goes, and nothing is handed on.
+        owned = emptyList()
+        store.restore()
+        assertNull(store.ownProof)
+        // Play couldn't be reached: what was saved stays.
+        owned = listOf(purchase("t2", acknowledged = true))
+        store.restore()
+        owned = null
+        store.restore()
+        assertEquals("play:t2", store.ownProof)
+        // Already owned: the sheet's answer restores.
+        owned = listOf(purchase("t3", acknowledged = true))
+        billing!!.updated(PurchaseUpdate.Owned)
+        runCurrent()
+        assertEquals("play:t3", store.ownProof)
+    }
+
+    /**
+     * A phone with no purchase of its own hands what one of the owner's computers holds,
+     * whatever store sold it, to each that has none the relay takes, and never starts Play's
+     * billing to do it.
+     */
+    @Test
+    fun testAProofOnOneComputerGoesToTheOthers() = runTest {
+        val computers = FakeComputers(
+            "a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws"), "b.ts.net" to off, "c.ts.net" to PilotLightStatus(refused = true),
+        )
+        val store = store(computers)
+        store.computersAnswered(emptyList())
+        assertEquals(listOf("b.ts.net" to "apple:jws", "c.ts.net" to "apple:jws"), computers.puts)
+        assertFalse(store.billingStarted)
+        // A computer that doesn't show its purchase has none to hand on.
+        val hidden = FakeComputers("a.ts.net" to PilotLightStatus(active = true), "b.ts.net" to off)
+        store(hidden).computersAnswered(emptyList())
+        assertEquals(emptyList<Pair<String, String>>(), hidden.puts)
+        // One whose purchase the relay takes keeps it, so two phones don't take turns replacing it.
+        preferences.putString(PilotLightStore.TOKEN_KEY, "t1")
+        val both = FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws"), "b.ts.net" to off)
+        store(both).computersAnswered(emptyList())
+        assertEquals(listOf("b.ts.net" to "play:t1"), both.puts)
+    }
+
+    /** Play may still say a purchase isn't acknowledged after it was: it's acknowledged once, across launches too. */
+    @Test
+    fun testAnAcknowledgmentIsNotRepeated() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        repeat(2) { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
+        runCurrent()
+        owned = listOf(purchase("t1"))
+        store.restore()
+        assertEquals(listOf("t1" to true), billing!!.acknowledged)
+        // Each update asks for the test, which goes once a purchase (testTheTestOpensOnlyWithTheSelfKey).
+        assertEquals(listOf("play:t1", "play:t1"), tests)
+        val again = store(FakeComputers("a.ts.net" to off))
+        again.restore()
+        assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
+        // A new purchase, a resubscribe say, is acknowledged too.
+        owned = listOf(purchase("t2"))
+        again.restore()
+        assertEquals(listOf("t2" to true), billing!!.acknowledged)
+    }
+
+    /** A purchase the connector's relay turns down (402) shows on the screen, and isn't sent again this launch. */
+    @Test
+    fun testARefusedProofShows() = runTest {
+        val computers = FakeComputers("a.ts.net" to off, "b.ts.net" to PilotLightStatus(refused = true))
+        computers.refusing += "play:t1"
+        val store = store(computers)
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals(listOf("a.ts.net" to "play:t1", "b.ts.net" to "play:t1"), computers.puts)
+        val shown = store.computerStates.value.mapValues { (it.value as PilotLightComputer.Status).status.refused }
+        assertEquals(mapOf("a.ts.net" to true, "b.ts.net" to true), shown)
+        clock += 61_000
+        store.computersAnswered(emptyList())
+        assertEquals(2, computers.puts.size)
+        assertEquals(
+            "The computer with Chores has a Pilot Light subscription that ended or couldn’t be confirmed.",
+            PilotLightCopy.refused(listOf("Chores")),
+        )
+        // The connector's own 402, through the admin API.
+        val client = AdminClient("a.ts.net") { FetchResponse(402, """{"error":"not subscribed","code":"not_subscribed"}""".toByteArray()) }
+        assertEquals(PilotLightAnswer.Refused, client.pilotLight("play:t1"))
+        // A problem Play's sheet reports shows as the purchase screen's alert.
+        billing!!.problem = BillingProblem.Offline
+        store.buy(store.plans.value!!.first(), activity = null)
+        assertEquals(BillingProblem.Offline.message, store.problem.value)
+        store.problemShown()
+        billing!!.updated(PurchaseUpdate.Failed(BillingProblem.Unavailable))
+        runCurrent()
+        assertEquals(BillingProblem.Unavailable.message, store.problem.value)
+    }
+
+    /**
+     * Rule 6: Play's billing starts when the person opens Pilot Light or restores, or at a
+     * launch only when this phone bought on Play before and one of the owner's computers lacks
+     * a purchase the relay takes, and then once a launch.
+     */
+    @Test
+    fun testBillingStartsOnlyWhenItsNeeded() = runTest {
+        val covered = FakeComputers("a.ts.net" to PilotLightStatus(active = true))
+        store(covered).computersAnswered(emptyList())
+        val lacking = FakeComputers("a.ts.net" to off)
+        val neverBought = store(lacking)
+        neverBought.computersAnswered(emptyList())
+        neverBought.launched()
+        assertEquals("never bought here", 0, billingsMade)
+        preferences.putBoolean(PilotLightStore.BOUGHT_KEY, true)
+        store(covered).computersAnswered(emptyList())
+        assertEquals("every computer covered", 0, billingsMade)
+        val launch = store(lacking)
+        launch.computersAnswered(emptyList())
+        assertEquals(1, billingsMade)
+        assertEquals(1, billing!!.restores)
+        clock += 61_000
+        launch.computersAnswered(emptyList())
+        assertEquals("once a launch", 1, billing!!.restores)
+        clock += 10_000
+        launch.computersAnswered(emptyList())
+        assertEquals("a look waits a minute", 1, billing!!.restores)
+        launch.opened(emptyList())
+        assertEquals("opening Pilot Light asks Play", 2, billing!!.restores)
+        assertEquals("one billing client a launch", 1, billingsMade)
+    }
+
+    /** Play's offers: yearly first, a trial this account can have from its free phase, and the price it renews at. */
+    @Test
+    fun testThePlansComeFromPlaysOffers() {
+        val yearly = PilotLightPlans.Offer("yearly", null, "year", listOf(PilotLightPlans.Phase("$39.99", 39_990_000, "P1Y")))
+        val yearlyTrial = PilotLightPlans.Offer("yearly", "free-month", "year-trial", listOf(PilotLightPlans.Phase("Free", 0, "P1M"), PilotLightPlans.Phase("$39.99", 39_990_000, "P1Y")))
+        val monthly = PilotLightPlans.Offer("monthly", null, "month", listOf(PilotLightPlans.Phase("$4.99", 4_990_000, "P1M")))
+        assertEquals(
+            listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"), PilotLightPlan("monthly", "$4.99", "P1M", null, "month")),
+            PilotLightPlans.from(listOf(monthly, yearly, yearlyTrial)),
+        )
+        val plans = PilotLightPlans.from(listOf(yearly, monthly))
+        assertEquals("no trial for an account that had one", listOf("year" to null, "month" to null), plans.map { it.offerToken to it.trial })
+        assertEquals("Free for 1 month, then $39.99 a year. Renews until you cancel in Google Play.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
+        assertEquals("$4.99 a month. Renews until you cancel in Google Play.", PilotLightCopy.terms(plans[1]))
+        assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
+        for (text in PilotLightCopy.pitch + PilotLightCopy.HEADLINE + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+            CopyRules.assertNeutral(text)
+        }
+    }
+
+    /** The test after a purchase opens only with this phone's own key: no connector holds it. */
+    @Test
+    fun testTheTestOpensOnlyWithTheSelfKey() = runTest {
+        val keys = PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing)
+        val own = keys.key(PushKeys.SELF_HOST, owner = false, create = true)!!
+        val now = Instant.ofEpochSecond(1_800_000_000)
+        val sealed = sealing.sealPush(sealing.publicKey(own), PilotLightTest.message("AAECAwQFBgcICQoLDA0ODw", now))
+        val message = PushRendering.open(sealed, keys.all(), sealing)!!
+        assertEquals("test", message.kind)
+        val shown = PushPresentation.of(message, now, seenBefore = false)!!
+        assertEquals(PilotLightCopy.TEST_TITLE, shown.title)
+        assertFalse(shown.quiet)
+        val app = keys.key("chores.example.ts.net", owner = true, create = true)!!
+        val byApp = sealing.sealPush(sealing.publicKey(app), PilotLightTest.message(now = now))
+        assertNull("a test sealed to an app's key", PushRendering.open(byApp, keys.all(), sealing))
+        val body = Json.parseToJsonElement(PilotLightTest.body("play:t1", FakeAddress.fid(1), sealed)).jsonObject
+        assertEquals(
+            JsonObject(mapOf("to" to PushRegistration.to(FakeAddress.fid(1)), "sealed" to JsonPrimitive(sealed), "proof" to JsonPrimitive("play:t1"))),
+            body,
+        )
+        // It shows on Pilot Light's own channel, and goes once a purchase.
+        val notices = FakeNotices()
+        PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) {}.receive(mapOf("s" to sealed), now)
+        assertEquals(listOf(PushChannels.PILOT_LIGHT), notices.posted.map { it.channel })
+        val posted = mutableListOf<String>()
+        suspend fun send(address: String?) = PilotLightTest.sendIfDue("play:t1", address, keys, sealing, preferences) { posted += it; true }
+        assertFalse("no address yet", send(null))
+        assertTrue(send(FakeAddress.fid(1)))
+        assertFalse(send(FakeAddress.fid(1)))
+        assertEquals(1, posted.size)
+        val sent = Json.parseToJsonElement(posted[0]).jsonObject
+        assertEquals("test", PushRendering.open((sent["sealed"] as JsonPrimitive).content, keys.all(), sealing)?.kind)
+    }
+
+    /** Every released connector before Pilot Light answers its route with a 404 `not_found`. */
+    @Test
+    fun testAConnectorWithoutPilotLightIsTooOld() = runTest {
+        var answer = FetchResponse(404, """{"error":"404 page not found","code":"not_found"}""".toByteArray(), mapOf("Ovenlight-Error" to "not_found"))
+        val requests = mutableListOf<Request>()
+        val client = AdminClient("chores.example.ts.net") { requests += it; answer }
+        assertEquals(PilotLightAnswer.TooOld, client.pilotLight())
+        answer = FetchResponse(404, "Not Found".toByteArray())
+        assertEquals("a 404 that isn't the connector's", PilotLightAnswer.Failed, client.pilotLight())
+        answer = FetchResponse(200, """{"active":true,"proof":"apple:jws","apps":[]}""".toByteArray())
+        assertEquals(PilotLightAnswer.Status(PilotLightStatus(active = true, proof = "apple:jws")), client.pilotLight("play:t1"))
+        assertEquals(listOf("GET", "GET", "PUT"), requests.map { it.method })
+        assertEquals("/v1/pilot-light", requests.last().url.encodedPath)
+        assertEquals("""{"proof":"play:t1"}""", okio.Buffer().also { requests.last().body!!.writeTo(it) }.readUtf8())
+    }
+
+    private fun status(apps: String) = PilotLightComputer.Status(PilotLightStatus.decode("""{"active":false,"apps":$apps}""".toByteArray()))
+
+    /** The card speaks of the first thing Pilot Light would have helped with: a wait, then a refused notification, then missing copies. */
+    @Test
+    fun testTheCardSaysWhatWasMissed() {
+        val quiet = """{"slug":"chores","refused":0,"waits":[],"missing":0,"old":0,"copiesOff":3}"""
+        val name: (String, String) -> String = { slug, _ -> if (slug == "chores") "Chores" else "Recipe Box" }
+        assertNull("copies off for guests is no offer", PilotLightCard.line(mapOf("a" to status("[$quiet]")), name))
+        val refused = """{"slug":"chores","refused":3}"""
+        val waited = """{"slug":"recipes","waits":[{"name":"Sam","seconds":600,"at":"2026-10-23T18:30:00Z"}]}"""
+        assertEquals(PilotLightCopy.cardRefused("Chores", 3), PilotLightCard.line(mapOf("a" to status("[$refused]")), name))
+        assertEquals(PilotLightCopy.cardWaited("Sam", "Recipe Box"), PilotLightCard.line(mapOf("a" to status("[$refused]"), "b" to status("[$waited]")), name))
+        assertEquals(
+            PilotLightCopy.cardMissed("Chores", 3),
+            PilotLightCard.line(mapOf("a" to PilotLightComputer.TooOld, "b" to status("""[{"slug":"chores","missing":2,"old":1}]""")), name),
+        )
+        assertEquals("Sam waited 10 minutes to join.", PilotLightCopy.counts(status("[$waited]").status.apps[0]))
+    }
+
+    /** A wait under a minute reads as such, not as "0 minutes". */
+    @Test
+    fun testAShortWaitIsLessThanAMinute() {
+        val decoded = status("""[{"slug":"recipes","waits":[{"name":"Sam","seconds":25,"at":"2026-10-23T18:30:00Z"}]}]""")
+        assertEquals("Sam waited less than a minute to join.", PilotLightCopy.counts(decoded.status.apps[0]))
+    }
+}

@@ -225,7 +225,7 @@ object ConnectionCopy {
         "This removes the app and everything it stored on this phone. You’ll need a new invite from $owner to open it again."
 
     /** "A", "A and B", "A, B, and C", as iOS's list formatter writes English. */
-    private fun listed(items: List<String>): String = when (items.size) {
+    fun listed(items: List<String>): String = when (items.size) {
         0 -> ""
         1 -> items[0]
         2 -> "${items[0]} and ${items[1]}"

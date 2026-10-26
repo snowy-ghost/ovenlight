@@ -175,13 +175,13 @@ class PushTests {
     @Test
     fun testTheKeysOfAppsGoneAreSwept() = runTest {
         val preferences = MemoryStore()
-        for ((host, owner) in listOf("chores.example.ts.net" to true, "gone.example.ts.net" to true, "guide.other.ts.net" to false)) {
+        for ((host, owner) in listOf("chores.example.ts.net" to true, "gone.example.ts.net" to true, "guide.other.ts.net" to false, PushKeys.SELF_HOST to false)) {
             assertNotNull(keys.key(host, owner, create = true))
         }
         val gone = keys.key("gone.example.ts.net", owner = true, create = false)!!
         val kept = WebApp("Chores", URI("https://Chores.Example.ts.net./"))
         registration(preferences).sweep(keeping = listOf(kept), memberships = emptyList())
-        assertEquals(listOf("chores.example.ts.net"), keys.all().map { it.host })
+        assertEquals("the phone's own key, for Pilot Light's test, stays", setOf("chores.example.ts.net", PushKeys.SELF_HOST), keys.all().map { it.host }.toSet())
         val owed = json(preferences.getString(PushRegistration.PENDING_KEY)!!)
         assertEquals("a guest's network that's gone forgot this phone with it", setOf("gone.example.ts.net"), owed.keys)
         assertEquals("by the key the app had", PushRegistration.removal(keys.publicKey(gone)), owed.getValue("gone.example.ts.net").jsonObject.string("body"))
@@ -410,7 +410,7 @@ class PushTests {
 
     /**
      * Android only: each app with a connector has a notification channel named after it, and an
-     * owner's phone one for the sleep alert; each goes with its app.
+     * owner's phone one for the sleep alert and one for Pilot Light's test; each goes with its app.
      */
     @Test
     fun testChannelsComeAndGoWithTheApps() = runTest {
@@ -422,13 +422,16 @@ class PushTests {
         assertEquals("a guest gets no sleep alert", mapOf(PushChannels.app(guide.host) to "House Guide"), notices.made)
         push.registerAll(listOf(chores, guide, bookmark))
         assertEquals(
-            mapOf(PushChannels.app(chores.host) to "Chores", PushChannels.app(guide.host) to "House Guide", PushChannels.COMPUTERS to PushCopy.COMPUTERS_CHANNEL),
+            mapOf(
+                PushChannels.app(chores.host) to "Chores", PushChannels.app(guide.host) to "House Guide", PushChannels.COMPUTERS to PushCopy.COMPUTERS_CHANNEL,
+                PushChannels.PILOT_LIGHT to "Pilot Light",
+            ),
             notices.made,
         )
         push.forget(guide, apps = listOf(chores, bookmark))
-        assertEquals(setOf(PushChannels.app(chores.host), PushChannels.COMPUTERS), notices.made.keys)
+        assertEquals(setOf(PushChannels.app(chores.host), PushChannels.COMPUTERS, PushChannels.PILOT_LIGHT), notices.made.keys)
         push.registerAll(listOf(bookmark))
-        assertEquals("the last owner's app takes the sleep alert's", emptyMap<String, String>(), notices.made)
+        assertEquals("the last owner's app takes the sleep alert's and Pilot Light's", emptyMap<String, String>(), notices.made)
     }
 
     /**

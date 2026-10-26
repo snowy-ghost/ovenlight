@@ -43,12 +43,8 @@ testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. T
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
-testTheTestOpensOnlyWithTheSelfKey             # the purchase and its status: Play Billing, the Android Pilot Light plan's phase 5
-testAConnectorWithoutPilotLightIsTooOld        # phase 5, as above
-testTheCardSaysWhatWasMissed                   # phase 5, as above
-testAShortWaitIsLessThanAMinute                # phase 5, as above
-testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play Billing's tests come with phase 5
-testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only, as above
+testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a purchase no expiry or offer to time a reminder by
+testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only: Play Console holds the plans, which the phone reads from Play (testThePlansComeFromPlaysOffers)
 testAnotherAppsViewReachesTheHostLiveWhileItsCopyShows  # iPhone only: no front proxy. Android routes per view by interception (shouldInterceptRequest)
 testOpeningFindsACopyNotReadYet                 # iPhone only: Android's openCopy reads the copy itself, and asks no stamp first
 testARefusedWriteOverTheLimitGetsItsAnswer      # iPhone only: WebView never hands a copy a request's body, which the copy server reads and drops

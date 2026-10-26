@@ -37,7 +37,9 @@ internal class FakeSealing : Sealing {
     }
 
     /** [plain] sealed as a notification for [privateKey]'s public half. */
-    fun sealPush(plain: String, privateKey: ByteArray): String = Base64.getEncoder().encodeToString(publicKey(privateKey) + plain.toByteArray())
+    fun sealPush(plain: String, privateKey: ByteArray): String = sealPush(publicKey(privateKey), plain.toByteArray())
+
+    override fun sealPush(publicKey: ByteArray, plain: ByteArray): String = Base64.getEncoder().encodeToString(publicKey + plain)
 
     override fun openManifest(privateKey: ByteArray, sealed: ByteArray): ByteArray {
         if (sealed.size <= 32 || !sealed.copyOf(32).contentEquals(publicKey(privateKey))) throw GeneralSecurityException("sealed to another key")

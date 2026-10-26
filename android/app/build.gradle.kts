@@ -302,6 +302,8 @@ dependencies {
     // Pilot Light's notifications and wakes, started only once a computer has something to send.
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+    // Pilot Light bought on Google Play: the client connects only when the person opens it or restores.
+    implementation(libs.play.billing)
     constraints {
         implementation(libs.androidx.fragment) { because("Play services ask for Fragment 1.1.0, from before activity results worked") }
     }

@@ -23,6 +23,8 @@ play-publisher = "4.1.1"
 firebase-bom = "35.0.0"
 # Play services under Firebase Cloud Messaging ask for Fragment 1.1.0, whose activity results lint flags.
 fragment = "1.9.1"
+# Play Billing for Pilot Light, connected only when the person opens it or restores (rule 6).
+billing = "9.1.0"
 
 [libraries]
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -52,6 +54,7 @@ androidx-test-runner = { module = "androidx.test:runner", version.ref = "android
 firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebase-bom" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
+play-billing = { module = "com.android.billingclient:billing", version.ref = "billing" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

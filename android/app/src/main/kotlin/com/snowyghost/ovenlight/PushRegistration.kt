@@ -292,7 +292,7 @@ class PushRegistration(
     suspend fun sweep(keeping: List<WebApp>, memberships: List<Membership>) {
         val hosts = keeping.map { Discovery.normalizedHost(it.host) }.toSet()
         for (key in withContext(Dispatchers.IO) { keys.all() }) {
-            if (key.host in hosts) continue
+            if (key.host in hosts || key.host == PushKeys.SELF_HOST) continue
             val membership = memberships.firstOrNull { it.networkDomain == InviteLink.networkDomain(key.host) }
             forget(key.host, key.key, telling = key.owner || membership != null, through = if (key.owner) null else membership?.id)
         }
@@ -423,11 +423,14 @@ class PushRegistration(
             val fields = sortedMapOf<String, JsonElement>(
                 "key" to JsonPrimitive(key), "alerts" to JsonPrimitive(alerts), "wakes" to JsonPrimitive(true), "sleep" to JsonPrimitive(sleep),
             )
-            address?.let {
-                val field = if (installationID.matches(it)) "fid" else "token"
-                fields["to"] = JsonObject(mapOf("fcm" to JsonObject(mapOf(field to JsonPrimitive(it)))))
-            }
+            address?.let { fields["to"] = to(it) }
             return JsonObject(fields).toString()
+        }
+
+        /** This phone's FCM address as the relay takes it: `fid` or `token`, by its shape. */
+        fun to(address: String): JsonObject {
+            val field = if (installationID.matches(address)) "fid" else "token"
+            return JsonObject(mapOf("fcm" to JsonObject(mapOf(field to JsonPrimitive(address)))))
         }
 
         /** A registration with the copies missed since the last one. */
