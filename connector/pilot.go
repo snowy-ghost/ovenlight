@@ -33,7 +33,7 @@ import (
 // Light's relay (see internal/push), and the sleep alert. Ovenlight registers each
 // phone with each app's connector:
 //
-//	POST /__ovenlight/push  {"key", "to", "alerts", "wakes", "sleep"} -> {"push"}
+//	POST /__ovenlight/push  {"key", "to", "alerts", "wakes", "sleep"} -> {"push", "notifies"}
 //
 // and gives the owner's purchase, a proof from the store that sold it, to the admin API
 // (/v1/pilot-light). Apps notify through `ovenlight notify`, or through
@@ -328,11 +328,12 @@ func (p *pilot) pokeHeartbeat() {
 // even the app's own, sends Origin or Sec-Fetch-Site, and one that could register a
 // device could send someone's notifications to it.
 //
-// A registration's answer is {"push": bool}: whether this computer has Pilot Light and the
-// registration would get an alert or a wake, so whether an address would be used. An
-// Android phone starts Firebase only once one says so. A change after it (Pilot Light
-// starting or lapsing, the app's Keep Warm) reaches the phone at its next registration,
-// which comes at each start of Ovenlight.
+// A registration's answer is {"push": bool, "notifies": bool}. notifies: this computer has
+// Pilot Light, so the app can notify the phone. push: it has, and the registration would
+// get an alert (its own, or the owner's sleep alert while it's on) or a wake, so an
+// address would be used now. An Android phone starts Firebase only once one says push. A
+// change after it (Pilot Light starting or lapsing, the sleep alert, the app's Keep Warm)
+// reaches the phone at its next registration, which comes at each start of Ovenlight.
 func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	if n.host == nil || n.host.pilot == nil {
 		writeError(w, http.StatusNotFound, codeNotFound, "404 page not found")
@@ -410,7 +411,11 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)
-	writeJSON(w, http.StatusOK, map[string]bool{"push": p.active() && (reg.Alerts || reg.Sleep || reg.Wakes && copies)})
+	p.mu.Lock()
+	sleepOn := !p.st.AlertsOff
+	p.mu.Unlock()
+	active := p.active()
+	writeJSON(w, http.StatusOK, map[string]bool{"notifies": active, "push": active && (reg.Alerts || reg.Sleep && sleepOn || reg.Wakes && copies)})
 }
 
 // active is whether this computer has Pilot Light: a purchase stored that the relay

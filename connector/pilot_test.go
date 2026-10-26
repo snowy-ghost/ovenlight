@@ -462,9 +462,10 @@ func TestPushReplySaysWhetherAnAddressIsUsed(t *testing.T) {
 	reg := func(dv device, alerts, wakes, sleep bool) string {
 		return fmt.Sprintf(`{"key": %q, "alerts": %v, "wakes": %v, "sleep": %v}`, dv.key, alerts, wakes, sleep)
 	}
+	answer := func(notifies, push bool) string { return fmt.Sprintf(`{"notifies":%v,"push":%v}`, notifies, push) }
 	claimSam(t, d)
 	keepWarm(keepWarmOff)
-	if got := reply(ownerID, phone.body(true)); got != `{"push":false}` {
+	if got := reply(ownerID, phone.body(true)); got != answer(false, false) {
 		t.Errorf("without Pilot Light: %s", got)
 	}
 	proof := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
@@ -472,27 +473,32 @@ func TestPushReplySaysWhetherAnAddressIsUsed(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		keepWarm string
+		sleepOff bool // this computer's sleep alert
 		who      Identity
 		body     string
-		want     bool
+		wantPush bool
 	}{
-		{"alerts on", keepWarmOff, ownerID, reg(phone, true, true, false), true},
-		{"alerts off and no copies", keepWarmOff, ownerID, reg(phone, false, true, false), false},
-		{"the owner's sleep alert", keepWarmOff, ownerID, reg(phone, false, false, true), true},
-		{"the owner's copies", keepWarmOwner, ownerID, reg(phone, false, true, false), true},
-		{"copies but no wakes", keepWarmOwner, ownerID, reg(phone, false, false, false), false},
-		{"a guest's sleep, which only the owner takes", keepWarmOwner, samDev, reg(tablet, false, true, true), false},
-		{"a guest with mailbox copies", keepWarmEveryone, samDev, reg(tablet, false, true, false), true},
-		{"a guest's alerts", keepWarmOff, samDev, reg(tablet, true, false, false), true},
+		{"alerts on", keepWarmOff, false, ownerID, reg(phone, true, true, false), true},
+		{"alerts off and no copies", keepWarmOff, false, ownerID, reg(phone, false, true, false), false},
+		{"the owner's sleep alert", keepWarmOff, false, ownerID, reg(phone, false, false, true), true},
+		{"the owner's sleep alone, with the sleep alert off", keepWarmOff, true, ownerID, reg(phone, false, false, true), false},
+		{"alerts on, with the sleep alert off", keepWarmOff, true, ownerID, reg(phone, true, false, true), true},
+		{"the owner's copies", keepWarmOwner, false, ownerID, reg(phone, false, true, false), true},
+		{"copies but no wakes", keepWarmOwner, false, ownerID, reg(phone, false, false, false), false},
+		{"a guest's sleep, which only the owner takes", keepWarmOwner, false, samDev, reg(tablet, false, true, true), false},
+		{"a guest, with Keep Warm for the owner alone", keepWarmOwner, false, samDev, reg(tablet, false, true, false), false},
+		{"a guest with mailbox copies", keepWarmEveryone, false, samDev, reg(tablet, false, true, false), true},
+		{"a guest's alerts", keepWarmOff, false, samDev, reg(tablet, true, false, false), true},
 	} {
 		keepWarm(c.keepWarm)
-		if got := reply(c.who, c.body); got != fmt.Sprintf(`{"push":%v}`, c.want) {
+		d.pilot.setAlerts(!c.sleepOff)
+		if got := reply(c.who, c.body); got != answer(true, c.wantPush) {
 			t.Errorf("%s: %s", c.name, got)
 		}
 	}
 	// A purchase the relay turned down is no Pilot Light.
 	d.pilot.paid(proof, &push.Error{Status: 402, Code: push.CodeNotSubscribed})
-	if got := reply(ownerID, reg(phone, true, true, true)); got != `{"push":false}` {
+	if got := reply(ownerID, reg(phone, true, true, true)); got != answer(false, false) {
 		t.Errorf("a refused purchase: %s", got)
 	}
 	if got := reply(ownerID, `{"key": "`+phone.key+`", "remove": true}`); got != `{}` {
