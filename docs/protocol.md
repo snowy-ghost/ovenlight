@@ -198,8 +198,10 @@ this app (Pilot Light):
 ```
 
 `to` is where the phone takes pushes, an object naming exactly one transport: `apns` for
-an iPhone's APNs device token, or `{"fcm": {"token": "<FCM registration token>"}}` for an
-Android phone's, 32 to 4,096 letters, digits and `_:.-`, kept as given since its case
+an iPhone's APNs device token, or an Android phone's Firebase installation ID (FID),
+`{"fcm": {"fid": "<FID>"}}`, 22 letters, digits, `_` and `-`, or on a phone whose Play
+services predate FID registration `{"fcm": {"token": "<FCM registration token>"}}`, 32 to
+4,096 letters, digits and `_:.-`: exactly one of the two, kept as given since its case
 matters. A phone with none, such as an iPhone whose push registration failed or an Android
 phone before an answer says `push`, leaves it out, and still gets mailbox copies. `alerts`
 sends it this app's notifications, `wakes` a push when its mailbox copy changes, and
@@ -212,12 +214,15 @@ app while its computer couldn't be reached and found no copy (`none`) or an old 
 (`old`). They count toward the app's `missing` and `old` in `GET /v1/pilot-light`, or
 its `copiesOff` when Keep Warm keeps no copy for that person, at most 100 a device a day.
 
-A registration answers `{"push": bool}`: `true` when this computer has Pilot Light and the
-registration gets alerts (`alerts`, or `sleep` from the owner) or wakes (`wakes`, for an
-app that keeps this person's copies in the mailbox), so its address would be used. An
-Android phone starts Firebase only once an answer says so, and the iPhone ignores it. A
-change after the answer (Pilot Light starting or lapsing, the app's Keep Warm) reaches the
-phone at its next registration, which comes at each launch.
+A registration answers `{"push": bool, "notifies": bool}`. `notifies` is `true` when this
+computer has Pilot Light, so the app can send this phone notifications, and the phone may
+ask for permission to show them. `push` is `true` when it has, and the registration as
+sent gets alerts (`alerts`, or `sleep` from the owner while the computer's sleep alert is
+on) or wakes (`wakes`, for an app that keeps this person's copies in the mailbox), so its
+address would be used now. An Android phone starts Firebase only once an answer says
+`push`, and the iPhone ignores both. A change after the answer (Pilot Light starting or
+lapsing, the sleep alert, the app's Keep Warm) reaches the phone at its next registration,
+which comes at each launch.
 
 `{"key": "...", "remove": true}` is for an app removed from Ovenlight, which deletes its
 key there: the connector forgets the calling device's registration for the app, and the
