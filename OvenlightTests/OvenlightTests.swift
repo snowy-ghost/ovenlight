@@ -1894,3 +1894,30 @@ private final class FakeFaceID: LAContext {
 
     override func evaluatePolicy(_ policy: LAPolicy, localizedReason: String) async throws -> Bool { true }
 }
+
+final class RatingPromptTests: XCTestCase {
+    func testTheRatingPromptWaitsForAMomentOfSuccess() {
+        XCTAssertTrue(RatingPrompt.isDue(opened: true, launcherEmpty: false, days: 3, lastAsked: nil, version: "1.1.0"))
+        XCTAssertFalse(RatingPrompt.isDue(opened: false, launcherEmpty: false, days: 3, lastAsked: nil, version: "1.1.0"), "over an error")
+        XCTAssertFalse(RatingPrompt.isDue(opened: true, launcherEmpty: true, days: 3, lastAsked: nil, version: "1.1.0"), "on the welcome screen")
+        XCTAssertFalse(RatingPrompt.isDue(opened: true, launcherEmpty: false, days: 2, lastAsked: nil, version: "1.1.0"))
+        XCTAssertFalse(RatingPrompt.isDue(opened: true, launcherEmpty: false, days: 9, lastAsked: "1.1.0", version: "1.1.0"))
+        XCTAssertTrue(RatingPrompt.isDue(opened: true, launcherEmpty: false, days: 9, lastAsked: "1.0.6", version: "1.1.1"))
+
+        // Days count once each, only when an app opened, and the version asked is kept.
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let day: TimeInterval = 86_400
+        let start = Calendar.current.startOfDay(for: Date(timeIntervalSinceReferenceDate: 800_000_000)) + 2 * 3600
+        func cameBack(_ opened: Bool, after days: Double) -> Bool {
+            RatingPrompt.cameBack(opened: opened, launcherEmpty: false, now: start + days * day, defaults: defaults, version: "1.1.0")
+        }
+        XCTAssertFalse(cameBack(true, after: 0))
+        XCTAssertFalse(cameBack(true, after: 0.1))
+        XCTAssertFalse(cameBack(false, after: 1))
+        XCTAssertFalse(cameBack(true, after: 2))
+        XCTAssertTrue(cameBack(true, after: 3), "the third day an app opened")
+        XCTAssertFalse(cameBack(true, after: 4), "once a version")
+    }
+}

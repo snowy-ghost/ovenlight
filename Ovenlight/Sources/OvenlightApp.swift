@@ -1,3 +1,4 @@
+import StoreKit
 import SwiftUI
 import TipKit
 
@@ -302,6 +303,9 @@ struct RootView: View {
     @StateObject private var overlay = OverlayPresenter()
     /// The line before a guest is asked for notifications (`PushRegistration.guestPrompt`).
     @State private var guestPrompt: String?
+    /// The app the cover last showed, for the rating prompt once it closes.
+    @State private var shownApp: UUID?
+    @Environment(\.requestReview) private var requestReview
     @Namespace private var launch
 
     var body: some View {
@@ -311,14 +315,17 @@ struct RootView: View {
                 // Hidden while locked: at launch the lock window draws a few frames after this
                 // one, and the apps' names mustn't show before it does.
                 .opacity(lock.isLocked ? 0 : 1)
-                .fullScreenCover(item: $router.openApp, onDismiss: router.appDismissed) { app in
+                .fullScreenCover(item: $router.openApp, onDismiss: appClosed) { app in
                     AppHostView(app: app) { router.openApp = nil }
                         .launchDestination(for: app, in: launch)
                         // The launcher under it leaves VoiceOver's reach.
                         .accessibilityAddTraits(.isModal)
                         // Pulling down or pinching would fight the page's own gestures.
                         .interactiveDismissDisabled()
-                        .onAppear(perform: router.appAppeared)
+                        .onAppear {
+                            router.appAppeared()
+                            shownApp = app.id
+                        }
                 }
         }
         .background(WindowCatcher { window in overlay.install(over: window, lock: lock) })
@@ -431,6 +438,16 @@ struct RootView: View {
         }
         .alert(guestPrompt ?? "", isPresented: Binding(get: { guestPrompt != nil }, set: { if !$0 { guestPrompt = nil } })) {
             Button("Continue") { Task { await PushRegistration.shared.askGuest() } }
+        }
+    }
+
+    /// Back at the launcher, unless another app or a sheet takes its place or the lock is up:
+    /// the rating prompt, at its moment (see `RatingPrompt`).
+    private func appClosed() {
+        router.appDismissed()
+        guard let id = shownApp, router.openApp == nil, router.sheet == nil, !lock.isLocked else { return }
+        if RatingPrompt.cameBack(opened: WebViewPool.shared.hasOpened(id), launcherEmpty: registry.apps.isEmpty) {
+            requestReview()
         }
     }
 

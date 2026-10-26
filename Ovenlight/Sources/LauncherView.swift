@@ -569,6 +569,11 @@ struct SettingsView: View {
                             SettingsSymbol(systemName: "envelope.fill", color: .blue)
                         }
                     }
+                    Link(destination: AppLinks.writeReview) {
+                        Label { Text("Rate Ovenlight") } icon: {
+                            SettingsSymbol(systemName: "star.fill", color: .yellow)
+                        }
+                    }
                     Button { showingPrivacyPolicy = true } label: {
                         Label { Text("Privacy Policy") } icon: {
                             SettingsSymbol(systemName: "hand.raised.fill", color: .gray)
