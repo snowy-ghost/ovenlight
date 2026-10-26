@@ -383,7 +383,7 @@ claimed, so a relaunch finishes an interrupted join.
 
 ## Keep Warm, on the phone
 
-From version 1.0.3, Ovenlight keeps a copy of an app it found on the owner's tailnet, or
+From version 1.1.0, Ovenlight keeps a copy of an app it found on the owner's tailnet, or
 one someone shared, when its host is a `ts.net` name:
 
 - It asks for the copy 10 seconds after the app's page loads live, so the page's own
