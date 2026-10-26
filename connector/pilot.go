@@ -100,8 +100,9 @@ type pilot struct {
 	unpaid   string
 	unpaidAt time.Time
 	// heard is when the relay last answered about the stored purchase, or was last asked
-	// by askRenewal.
+	// by askRenewal, and ask that a phone handed it on since, so askRenewal asks at once.
 	heard time.Time
+	ask   bool
 	// sleepHeld is how many of the owner's phones the sleep alert can't reach, past the
 	// relay's 10-phone line, as of the last check-in.
 	sleepHeld int
@@ -284,22 +285,24 @@ func (p *pilot) standing() (active, refused bool) {
 }
 
 // askRenewalEvery is how often askRenewal asks the relay about a purchase that's past
-// its until: the relay asks the store at most hourly too.
+// its until, or has none yet: the relay asks the store at most hourly too.
 const askRenewalEvery = time.Hour
 
 // askRenewal asks the relay about the stored purchase once the until it last answered has
-// passed, so a computer with no watch and no mailbox round still hears of a renewal (a
-// later until, or a newer proof) or a lapse (402). A refused one isn't asked about: a
-// renewal reaches the computer from the owner's phones, which hand one on. Any other answer
-// about it moves heard on, so it asks only after askRenewalEvery without one: an answer
-// that takes the purchase with its until still past, as while the relay counts it on
-// grace, is asked about again hourly.
+// passed, or while it has answered none, so a computer with no watch and no mailbox round
+// still hears of a renewal (a later until, or a newer proof) or a lapse (402). Any other
+// answer about it moves heard on, so it asks only after askRenewalEvery without one: an
+// answer that takes the purchase with its until still past, as while the relay counts it
+// on grace, is asked about again hourly. A refused one is asked about only once a phone
+// hands it on again (see setProof), as a Play purchase back from account hold keeps its
+// token.
 func (p *pilot) askRenewal() {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now()
-	due := proof != "" && p.unpaid != proof && p.st.Until != nil && !now.Before(*p.st.Until) && now.Sub(p.heard) >= askRenewalEvery
+	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
+	due := proof != "" && (p.ask || p.unpaid != proof && lapsed && now.Sub(p.heard) >= askRenewalEvery)
 	if due {
-		p.heard = now
+		p.heard, p.ask = now, false
 	}
 	p.mu.Unlock()
 	if !due {
@@ -316,14 +319,21 @@ func (p *pilot) askRenewal() {
 
 // setProof keeps proof in place of a stored one the relay turned down, or none, and
 // otherwise leaves the stored one: the owner's phones hand one on only to a computer
-// whose Pilot Light isn't active. The relay's next answer says until when it counts.
+// whose Pilot Light isn't active. Either way a proof handed on in place of a refused one,
+// or the refused one again, has askRenewal ask the relay at once, whose answer says until
+// when it counts.
 func (p *pilot) setProof(proof string) error {
 	if err := push.CheckProof(proof); err != nil {
 		return err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if active, _ := p.standing(); active || proof == p.st.Proof {
+	active, refused := p.standing()
+	if active || proof == p.st.Proof {
+		if refused {
+			p.ask = true
+			p.pokeHeartbeat()
+		}
 		return nil
 	}
 	st := p.st
@@ -332,6 +342,7 @@ func (p *pilot) setProof(proof string) error {
 		return err
 	}
 	p.st = st
+	p.ask = true
 	p.pokeHeartbeat()
 	p.pokeMailbox()
 	return nil
@@ -346,7 +357,7 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 	if sent != p.st.Proof {
 		return
 	}
-	p.heard = p.now()
+	p.heard, p.ask = p.now(), false
 	st := p.st
 	if newer != "" && push.CheckProof(newer) == nil {
 		st.Proof = newer
