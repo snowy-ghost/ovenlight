@@ -1,6 +1,9 @@
 package com.snowyghost.ovenlight
 
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import androidx.core.net.toUri
 import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
@@ -236,6 +239,8 @@ class PilotLightStore(
      * again, so the connectors that now have something to send say so, and push starts.
      */
     private val turnedOn: () -> Unit = {},
+    /** Opens Play's page for the subscription (see [openManage]). */
+    private val openManage: () -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
     /** The time of day, for a remembered computer's expiry. */
     private val clock: () -> Instant = Instant::now,
@@ -331,6 +336,9 @@ class PilotLightStore(
         get() = preferences.getBoolean(BOUGHT_HERE_KEY) || holdsOne
         set(value) = preferences.putBoolean(BOUGHT_HERE_KEY, value)
 
+    /** This phone ever bought Pilot Light on Play: Manage subscription shows, for one on hold that Play no longer returns too. */
+    val boughtOnPlayHere: Boolean get() = boughtHere
+
     /**
      * Play's purchase sheet was shown and Play hasn't been asked since: a purchase it took while
      * Ovenlight's process ended, before its listener ran, is found at the next return.
@@ -381,10 +389,11 @@ class PilotLightStore(
     }
 
     /** Asks Play for this account's subscription, as Restore Purchases does, and hands it on. */
-    suspend fun restore() {
-        val purchases = billing().purchases() ?: return
+    suspend fun restore(): Boolean {
+        val purchases = billing().purchases() ?: return false
         take(purchases)
         forward()
+        return true
     }
 
     /** Shows Play's purchase sheet. */
@@ -407,7 +416,9 @@ class PilotLightStore(
                 ownProof?.takeIf { mutablePurchase.value != null }?.let { purchased(it) }
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
-            PurchaseUpdate.Owned -> restore()
+            // Play says the account has it, yet shows no purchase of ours: on account hold, which
+            // queryPurchasesAsync leaves out. Play's page for it is where the payment is fixed.
+            PurchaseUpdate.Owned -> if (restore() && mutablePurchase.value == null && !mutablePending.value) openManage()
             PurchaseUpdate.Canceled -> {}
         }
     }
@@ -613,6 +624,10 @@ class PilotLightStore(
 
         /** Play's own page for the subscription, where it's changed or cancelled. */
         fun manageURL(packageName: String) = "https://play.google.com/store/account/subscriptions?sku=$PRODUCT&package=$packageName"
+
+        /** Opens [manageURL], in a task of its own. */
+        fun openManage(context: Context): Boolean =
+            context.startOrFalse(Intent(Intent.ACTION_VIEW, manageURL(context.packageName).toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 

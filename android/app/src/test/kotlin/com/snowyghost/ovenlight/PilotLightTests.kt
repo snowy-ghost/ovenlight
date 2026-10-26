@@ -107,6 +107,7 @@ class PilotLightTests {
     private var testsGo = true
     private var registeredAgain = 0
     private var wall = Instant.ofEpochSecond(1_800_000_000)
+    private var managesOpened = 0
 
     private fun TestScope.store(computers: FakeComputers, preferences: KeyValueStore = this@PilotLightTests.preferences) = PilotLightStore(
         preferences, computers,
@@ -114,7 +115,7 @@ class PilotLightTests {
             billingsMade++
             FakeBilling(preferences, { owned }, updated).also { billing = it }
         },
-        scope = this, sendTest = { tests += it; testsGo }, notificationsAllowed = { allowed }, turnedOn = { registeredAgain++ }, now = { clock }, clock = { wall },
+        scope = this, sendTest = { tests += it; testsGo }, notificationsAllowed = { allowed }, turnedOn = { registeredAgain++ }, openManage = { managesOpened++ }, now = { clock }, clock = { wall },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -298,6 +299,41 @@ class PilotLightTests {
         billingsMade = 0
         store(computers).cameToFront()
         assertEquals(0, billingsMade)
+    }
+
+    /**
+     * On account hold, Play's queryPurchasesAsync leaves the subscription out, so it reads as
+     * none and the plans show, but buying again finds it owned. Manage subscription still shows
+     * for a phone that bought here, and an owned answer with no purchase opens Play's page,
+     * where the payment is fixed.
+     */
+    @Test
+    fun testAHeldSubscriptionCanBeFixedFromTheApp() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        assertFalse(store.boughtOnPlayHere)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        // On hold: Play returns nothing.
+        owned = emptyList()
+        store.restore()
+        assertEquals(Coverage.None, PilotLightStore.coverage(store.purchase.value, emptyMap()))
+        assertTrue("Manage still shows", store.boughtOnPlayHere)
+        assertTrue(store(FakeComputers()).boughtOnPlayHere)
+
+        store.buy(store.plans.value!!.first(), activity = null)
+        billing!!.updated(PurchaseUpdate.Owned)
+        runCurrent()
+        assertEquals("Play's page opens", 1, managesOpened)
+        owned = null
+        billing!!.updated(PurchaseUpdate.Owned)
+        runCurrent()
+        assertEquals("not while Play can't be asked", 1, managesOpened)
+        owned = listOf(purchase("t1", acknowledged = true))
+        billing!!.updated(PurchaseUpdate.Owned)
+        runCurrent()
+        assertEquals("not once Play shows it again", 1, managesOpened)
+        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, emptyMap()))
     }
 
     /** A Play subscription in its grace period, which Billing still returns as purchased, covers the owner whatever the computers say. */
