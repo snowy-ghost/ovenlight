@@ -324,9 +324,9 @@ class PilotLightStore(
     private val mutableReady = MutableStateFlow(false)
 
     /**
-     * This opening of the purchase screen has read Play and every computer, so what covers the
-     * owner is known: until then the screen offers nothing, so a covered owner is never offered
-     * a second subscription.
+     * What covers the owner is known for this opening of the purchase screen: at once when
+     * Play says this phone holds the purchase, else once every computer was read. Until then
+     * the screen offers nothing, so a covered owner is never offered a second subscription.
      */
     val ready: StateFlow<Boolean> = mutableReady
 
@@ -337,6 +337,8 @@ class PilotLightStore(
         mutablePlans.value = plans
         mutablePlansFailed.value = plans == null
         restore()
+        // Its own purchase covers the owner, whatever the computers say.
+        if (mutablePurchase.value != null) mutableReady.value = true
         look(apps)
         mutableReady.value = true
     }

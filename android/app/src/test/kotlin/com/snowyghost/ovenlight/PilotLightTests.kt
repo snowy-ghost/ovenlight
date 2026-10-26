@@ -368,6 +368,22 @@ class PilotLightTests {
         assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
     }
 
+    /** This phone's own purchase covers the owner, so the screen decides without waiting on a computer that's slow to answer. */
+    @Test
+    fun testOwnPurchaseShowsWithoutWaiting() = runTest {
+        owned = listOf(purchase("t1", acknowledged = true))
+        val computers = FakeComputers("a.ts.net" to off)
+        val gate = CompletableDeferred<Unit>().also { computers.gate = it }
+        val store = store(computers)
+        launch { store.opened(emptyList()) }
+        runCurrent()
+        assertTrue(store.ready.value)
+        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("handed on once the computer answers", listOf("a.ts.net" to "play:t1"), computers.puts)
+    }
+
     /**
      * As the iPhone asks before its test: after a purchase, Android 13 and later ask for
      * notifications first, and the test goes only if they're allowed, once there's an address.
