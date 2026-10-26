@@ -13,6 +13,26 @@ plugins {
 
 fun intProperty(name: String) = providers.gradleProperty(name).get().toInt()
 
+// Firebase's settings for the app, read from the project's google-services.json when it's there
+// (-Povenlight.googleServices=<path>, by default ~/vault/ovenlight/google-services.json): no
+// google-services plugin, and nothing copied into the repo. Without the file each is empty, and
+// Ovenlight has no push address (FirebasePush).
+val firebase: Map<String, String> = run {
+    val path = providers.gradleProperty("ovenlight.googleServices").orElse(providers.systemProperty("user.home").map { "$it/vault/ovenlight/google-services.json" }).get()
+    val text = providers.fileContents(layout.projectDirectory.file(path)).asText.orNull
+    val json = text?.let { groovy.json.JsonSlurper().parseText(it) as Map<*, *> }
+    val project = json?.get("project_info") as? Map<*, *>
+    val client = (json?.get("client") as? List<*>)?.map { it as Map<*, *> }?.firstOrNull { client ->
+        ((client["client_info"] as? Map<*, *>)?.get("android_client_info") as? Map<*, *>)?.get("package_name") == "com.snowyghost.ovenlight"
+    }
+    mapOf(
+        "FIREBASE_PROJECT_ID" to project?.get("project_id"),
+        "FIREBASE_SENDER_ID" to project?.get("project_number"),
+        "FIREBASE_APP_ID" to (client?.get("client_info") as? Map<*, *>)?.get("mobilesdk_app_id"),
+        "FIREBASE_API_KEY" to ((client?.get("api_key") as? List<*>)?.firstOrNull() as? Map<*, *>)?.get("current_key"),
+    ).mapValues { (_, value) -> value?.toString().orEmpty() }
+}
+
 // The Go core, which scripts/build-android-core.sh builds into libs/ (cached) before every
 // build: arm64-v8a only for local debug builds, the release set when a release or bundle
 // task is asked for.
@@ -84,14 +104,20 @@ abstract class Acknowledgements : DefaultTask() {
         val names = Regex("<license>.*?<name>(.*?)</name>", RegexOption.DOT_MATCHES_ALL).findAll(text).map { it.groupValues[1].trim() }.toList()
         val urls = Regex("<license>.*?<url>(.*?)</url>", RegexOption.DOT_MATCHES_ALL).findAll(text).map { it.groupValues[1].trim() }.toList()
         val all = (names + urls).joinToString(" ").lowercase()
-        return if ("apache" in all) "Apache License 2.0" else null
+        return when {
+            "apache" in all -> "Apache License 2.0"
+            // Google Play services' client libraries, under Firebase Cloud Messaging.
+            "android software development kit license" in all -> "Android Software Development Kit License (https://developer.android.com/studio/terms)"
+            else -> null
+        }
     }
 
-    // Modules whose POM leaves the license to a parent POM, each checked by hand.
+    // Modules whose POM leaves the license to a parent POM, or names one only its own notice covers, each checked by hand.
     private val inherited = mapOf(
         "com.google.guava:listenablefuture" to "Apache License 2.0", // guava-parent
         "com.google.auto.value:auto-value-annotations" to "Apache License 2.0", // auto-parent
         "com.google.zxing:core" to "Apache License 2.0", // zxing-parent
+        "androidx.datastore:datastore-preferences-external-protobuf" to "BSD 3-Clause License (Protocol Buffers, below)", // licenses/protobuf.txt
     )
 
     @TaskAction
@@ -170,6 +196,7 @@ android {
         // The Go core's ABIs. A library built for any other (AndroidX ships x86) would let
         // a phone install Ovenlight without its core.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        for ((name, value) in firebase) buildConfigField("String", name, "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
     }
 
     // The upload key, from ship-play's environment. Without it a release build is unsigned,
@@ -272,6 +299,12 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
+    // Pilot Light's notifications and wakes, started only once a computer has something to send.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
+    constraints {
+        implementation(libs.androidx.fragment) { because("Play services ask for Fragment 1.1.0, from before activity results worked") }
+    }
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
