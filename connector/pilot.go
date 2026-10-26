@@ -33,7 +33,7 @@ import (
 // Light's relay (see internal/push), and the sleep alert. Ovenlight registers each
 // phone with each app's connector:
 //
-//	POST /__ovenlight/push  {"key", "to", "alerts", "wakes", "sleep"}
+//	POST /__ovenlight/push  {"key", "to", "alerts", "wakes", "sleep"} -> {"push"}
 //
 // and gives the owner's purchase, a proof from the store that sold it, to the admin API
 // (/v1/pilot-light). Apps notify through `ovenlight notify`, or through
@@ -327,6 +327,12 @@ func (p *pilot) pokeHeartbeat() {
 // switches, or with "remove" forgets it. Only Ovenlight itself registers: a web page,
 // even the app's own, sends Origin or Sec-Fetch-Site, and one that could register a
 // device could send someone's notifications to it.
+//
+// A registration's answer is {"push": bool}: whether this computer has Pilot Light and the
+// registration would get an alert or a wake, so whether an address would be used. An
+// Android phone starts Firebase only once one says so. A change after it (Pilot Light
+// starting or lapsing, the app's Keep Warm) reaches the phone at its next registration,
+// which comes at each start of Ovenlight.
 func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	if n.host == nil || n.host.pilot == nil {
 		writeError(w, http.StatusNotFound, codeNotFound, "404 page not found")
@@ -402,8 +408,17 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		}
 		p.pokeMailbox()
 	}
-	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, n.App().keepsCopiesFor(c.Role))
-	writeJSON(w, http.StatusOK, struct{}{})
+	copies := n.App().keepsCopiesFor(c.Role)
+	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)
+	writeJSON(w, http.StatusOK, map[string]bool{"push": p.active() && (reg.Alerts || reg.Sleep || reg.Wakes && copies)})
+}
+
+// active is whether this computer has Pilot Light: a purchase stored that the relay
+// hasn't turned down, as the view's Active.
+func (p *pilot) active() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.st.Proof != "" && p.unpaid != p.st.Proof
 }
 
 // pilotRoutes are Pilot Light's routes in the owner's admin API.

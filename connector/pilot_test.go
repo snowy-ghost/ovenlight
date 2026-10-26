@@ -436,6 +436,66 @@ func TestFCMRegistration(t *testing.T) {
 	}
 }
 
+// The registration's answer says whether the phone's address would be used: Pilot Light
+// on this computer, and an alert or a wake for this registration.
+func TestPushReplySaysWhetherAnAddressIsUsed(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone, tablet := newDevice(t, "a1"), newDevice(t, "b2")
+	keepWarm := func(mode string) {
+		app := n.App()
+		app.KeepWarm = mode
+		n.setApp(app)
+	}
+	reply := func(who Identity, body string) string {
+		t.Helper()
+		rec := register(n, who, body)
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+		return strings.TrimSpace(rec.Body.String())
+	}
+	reg := func(dv device, alerts, wakes, sleep bool) string {
+		return fmt.Sprintf(`{"key": %q, "alerts": %v, "wakes": %v, "sleep": %v}`, dv.key, alerts, wakes, sleep)
+	}
+	claimSam(t, d)
+	keepWarm(keepWarmOff)
+	if got := reply(ownerID, phone.body(true)); got != `{"push":false}` {
+		t.Errorf("without Pilot Light: %s", got)
+	}
+	proof := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+	d.pilot.setProof(proof)
+	for _, c := range []struct {
+		name     string
+		keepWarm string
+		who      Identity
+		body     string
+		want     bool
+	}{
+		{"alerts on", keepWarmOff, ownerID, reg(phone, true, true, false), true},
+		{"alerts off and no copies", keepWarmOff, ownerID, reg(phone, false, true, false), false},
+		{"the owner's sleep alert", keepWarmOff, ownerID, reg(phone, false, false, true), true},
+		{"the owner's copies", keepWarmOwner, ownerID, reg(phone, false, true, false), true},
+		{"copies but no wakes", keepWarmOwner, ownerID, reg(phone, false, false, false), false},
+		{"a guest's sleep, which only the owner takes", keepWarmOwner, samDev, reg(tablet, false, true, true), false},
+		{"a guest with mailbox copies", keepWarmEveryone, samDev, reg(tablet, false, true, false), true},
+		{"a guest's alerts", keepWarmOff, samDev, reg(tablet, true, false, false), true},
+	} {
+		keepWarm(c.keepWarm)
+		if got := reply(c.who, c.body); got != fmt.Sprintf(`{"push":%v}`, c.want) {
+			t.Errorf("%s: %s", c.name, got)
+		}
+	}
+	// A purchase the relay turned down is no Pilot Light.
+	d.pilot.paid(proof, &push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	if got := reply(ownerID, reg(phone, true, true, true)); got != `{"push":false}` {
+		t.Errorf("a refused purchase: %s", got)
+	}
+	if got := reply(ownerID, `{"key": "`+phone.key+`", "remove": true}`); got != `{}` {
+		t.Errorf("removal: %s", got)
+	}
+}
+
 // Turning an app's notifications off reaches the registration whichever tailnet device
 // made it: a phone reaches a connector as Ovenlight's node or the Tailscale app's.
 func TestTurningOffReachesTheRegistrationByKey(t *testing.T) {
