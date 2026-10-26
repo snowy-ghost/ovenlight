@@ -563,10 +563,10 @@ final class PilotLightActivationTests: XCTestCase {
         func status(active: Bool) throws -> PilotLightStore.Computer {
             .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": active, "apps": []])))
         }
-        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: ["a": try status(active: true)], remembered: [:]), .own)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: ["a": try status(active: true)], remembered: [:], now: .now), .own)
         XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": try status(active: true)],
-                                                remembered: [:]), .elsewhere)
-        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": .tooOld], remembered: [:]), .none)
+                                                remembered: [:], now: .now), .elsewhere)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": .tooOld], remembered: [:], now: .now), .none)
     }
 
     /// A computer that doesn't answer, as at a cold launch while it sleeps, covers the owner as
