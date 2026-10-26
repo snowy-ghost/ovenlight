@@ -1389,11 +1389,22 @@ final class GuestActivityTests: XCTestCase {
     }
 
     func testANewInviteExpiresInDaysNotNextWeek() {
-        var fresh = AdminInvite(id: "i", to: "Sam", person: "p", app: "coach", state: AdminInvite.sent,
-                                expires: .now.addingTimeInterval(7 * 86_400 - 60))
-        XCTAssertEqual(fresh.expiresIn, "in 7 days")
-        fresh.expires = .now.addingTimeInterval(90 * 86_400)
-        XCTAssertEqual(fresh.expiresIn, "in 3 months")
+        var newYork = Calendar(identifier: .gregorian)
+        newYork.timeZone = TimeZone(identifier: "America/New_York")!
+        newYork.locale = Locale(identifier: "en_US")
+        func at(_ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
+            newYork.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute))!
+        }
+        func expiresIn(from now: Date, after seconds: TimeInterval) -> String {
+            AdminInvite(id: "i", to: "Sam", person: "p", app: "coach", state: AdminInvite.sent,
+                        expires: now + seconds).expiresIn(now: now, calendar: newYork)
+        }
+        let week = 7 * 86_400.0 - 60
+        XCTAssertEqual(expiresIn(from: at(6, 15, 0, 30), after: week), "in 7 days")
+        XCTAssertEqual(expiresIn(from: at(6, 15, 0, 30), after: 90 * 86_400), "in 3 months")
+        // Clocks go back on Nov 1: a week of seconds from just after midnight ends late on the 6th day.
+        XCTAssertEqual(expiresIn(from: at(10, 26, 0, 30), after: week), "in 6 days")
+        XCTAssertEqual(expiresIn(from: at(10, 26, 12, 0), after: week), "in 7 days")
     }
 
     func testPeopleWhoOpenedAppsMostRecentlyComeFirst() {

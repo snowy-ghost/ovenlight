@@ -54,10 +54,12 @@ struct AdminInvite: Decodable, Equatable, Identifiable {
     var review: Bool?
 
     /// When it expires, as people say it: "in 7 days", "tomorrow". Days rather than weeks,
-    /// or a new invite would expire "next week".
-    var expiresIn: String {
-        expires.formatted(Date.RelativeFormatStyle(allowedFields: [.year, .month, .day, .hour, .minute, .second],
-                                                   presentation: .named))
+    /// or a new invite would expire "next week". Counted in `calendar`'s days from `now`, so
+    /// one that ends just before midnight after a clock change is a day sooner.
+    func expiresIn(now: Date = .now, calendar: Calendar = .autoupdatingCurrent) -> String {
+        // The anchored style says where its anchor is, seen from the date it formats.
+        now.formatted(Date.AnchoredRelativeFormatStyle(anchor: expires, allowedFields: [.year, .month, .day, .hour, .minute, .second],
+                                                       presentation: .named, calendar: calendar))
     }
 }
 
