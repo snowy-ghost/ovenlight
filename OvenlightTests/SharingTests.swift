@@ -1206,7 +1206,7 @@ final class RouterTests: XCTestCase {
     func testInviteOverAnOpenAppWaitsForItToClose() throws {
         let router = Router()
         router.open(WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!))
-        router.appAppeared()
+        router.appAppeared(router.openApp!)
         router.handle(URL(string: connectorLink)!, apps: [])
         XCTAssertNil(router.openApp)
         XCTAssertNil(router.sheet, "a sheet can't present while the cover is closing")
@@ -1220,7 +1220,7 @@ final class RouterTests: XCTestCase {
         let router = Router()
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!)
         router.open(app)
-        router.appAppeared()
+        router.appAppeared(router.openApp!)
         let composer = UUID()
         router.hold(composer, true)
         router.handle(URL(string: universalLink)!, apps: [])
@@ -1249,7 +1249,7 @@ final class RouterTests: XCTestCase {
     func testAppReplacedByAppStaysOnScreen() {
         let router = Router()
         router.open(WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!))
-        router.appAppeared()
+        router.appAppeared(router.openApp!)
         router.open(WebApp(name: "Notes", startURL: URL(string: "https://notes.example.com/")!))
         // The replaced app's dismissal leaves the new one up.
         router.appDismissed()

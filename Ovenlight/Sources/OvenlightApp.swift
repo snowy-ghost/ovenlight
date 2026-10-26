@@ -19,7 +19,7 @@ struct OvenlightApp: App {
         _router = StateObject(wrappedValue: router)
         NodeManager.shared.onOwnerForgotten = { [weak registry, weak router] in
             // As access ending closes a guest's app: one open as it goes closes first.
-            if let open = router?.openApp, open.discovered, !open.isShared { router?.openApp = nil }
+            if let open = router?.openApp, open.discovered, !open.isShared { router?.closeForGood() }
             await registry?.removeDiscovered()
         }
         NodeManager.shared.owner.launcherApps = { [weak registry] in registry?.apps ?? [] }
@@ -36,6 +36,8 @@ struct OvenlightApp: App {
         if UserDefaults.standard.bool(forKey: "resetTips") { try? Tips.resetDatastore() }
         #endif
         try? Tips.configure()
+        // Read before it's set, so the whole first launch knows it's the first.
+        _ = RatingPrompt.firstLaunch
         // Guest nodes get their hooks from the first one on.
         _ = GuestManager.shared
         // Its first report comes a moment after it starts, so it starts with the app.
@@ -116,6 +118,8 @@ final class Router: ObservableObject {
     private var whenClear: [() -> Void] = []
     /// The app `open` has made the page of while a sheet closes before it.
     private var opening: WebApp?
+    /// The app the cover last showed.
+    private var shownApp: UUID?
 
     private var isClear: Bool { openApp == nil && sheet == nil && !appOnScreen && !sheetOnScreen }
 
@@ -148,7 +152,21 @@ final class Router: ObservableObject {
         if isClear { action() } else { whenClear.append(action) }
     }
 
-    func appAppeared() { appOnScreen = true }
+    func appAppeared(_ app: WebApp) {
+        appOnScreen = true
+        shownApp = app.id
+    }
+
+    /// Closes the open app as it goes (Leave, access ending, the owner's computers
+    /// forgotten): no rating prompt follows.
+    func closeForGood() {
+        shownApp = nil
+        openApp = nil
+    }
+
+    /// The app the launcher is back from, for the rating prompt: nil while another app or a
+    /// sheet takes its place, or after `closeForGood`.
+    var cameBackFrom: UUID? { isClear ? shownApp : nil }
     func sheetAppeared() { sheetOnScreen = true }
 
     /// Both are also called when one item replaces another; the new one is still up then.
@@ -303,8 +321,6 @@ struct RootView: View {
     @StateObject private var overlay = OverlayPresenter()
     /// The line before a guest is asked for notifications (`PushRegistration.guestPrompt`).
     @State private var guestPrompt: String?
-    /// The app the cover last showed, for the rating prompt once it closes.
-    @State private var shownApp: UUID?
     @Environment(\.requestReview) private var requestReview
     @Namespace private var launch
 
@@ -316,16 +332,13 @@ struct RootView: View {
                 // one, and the apps' names mustn't show before it does.
                 .opacity(lock.isLocked ? 0 : 1)
                 .fullScreenCover(item: $router.openApp, onDismiss: appClosed) { app in
-                    AppHostView(app: app) { router.openApp = nil }
+                    AppHostView(app: app, onClose: { router.openApp = nil }, onLeave: router.closeForGood)
                         .launchDestination(for: app, in: launch)
                         // The launcher under it leaves VoiceOver's reach.
                         .accessibilityAddTraits(.isModal)
                         // Pulling down or pinching would fight the page's own gestures.
                         .interactiveDismissDisabled()
-                        .onAppear {
-                            router.appAppeared()
-                            shownApp = app.id
-                        }
+                        .onAppear { router.appAppeared(app) }
                 }
         }
         .background(WindowCatcher { window in overlay.install(over: window, lock: lock) })
@@ -441,11 +454,11 @@ struct RootView: View {
         }
     }
 
-    /// Back at the launcher, unless another app or a sheet takes its place or the lock is up:
-    /// the rating prompt, at its moment (see `RatingPrompt`).
+    /// Back at the launcher from an app, unless the lock is up: the rating prompt, at its
+    /// moment (see `RatingPrompt` and `Router.cameBackFrom`).
     private func appClosed() {
         router.appDismissed()
-        guard let id = shownApp, router.openApp == nil, router.sheet == nil, !lock.isLocked else { return }
+        guard let id = router.cameBackFrom, !lock.isLocked else { return }
         if RatingPrompt.cameBack(opened: WebViewPool.shared.hasOpened(id), launcherEmpty: registry.apps.isEmpty) {
             requestReview()
         }
