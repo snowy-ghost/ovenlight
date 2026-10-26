@@ -571,25 +571,48 @@ final class PilotLightActivationTests: XCTestCase {
 
     /// A computer that doesn't answer, as at a cold launch while it sleeps, covers the owner as
     /// it last said, so an owner who bought through another store isn't offered a second
-    /// subscription. Its answer replaces the bit, and a computer no longer the owner's drops it.
+    /// subscription, until its expiry and the relay's grace pass. Its answer replaces what's
+    /// remembered, and a computer no longer the owner's, or the owner signing out, drops it.
     @MainActor
     func testCoverageRemembersAComputerThatDoesntAnswer() throws {
-        func status(active: Bool) throws -> PilotLightStore.Computer {
-            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": active, "apps": []])))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86_400
+        func status(active: Bool, expires: Date? = nil) throws -> PilotLightStore.Computer {
+            var fields: [String: Any] = ["active": active, "apps": []]
+            if let expires { fields["expires"] = ISO8601DateFormatter().string(from: expires) }
+            return .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: fields)))
         }
-        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: [:], remembered: ["a.ts.net": true]), .elsewhere)
-        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: [:], remembered: ["a.ts.net": false]), .none)
-        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a.ts.net": try status(active: false)], remembered: ["a.ts.net": true]),
-                       .none, "its answer counts over the bit")
+        func coverage(_ remembered: [String: Date], computers: [String: PilotLightStore.Computer] = [:], at time: Date = now) -> PilotLightStore.Coverage {
+            PilotLightStore.coverage(entitled: false, computers: computers, remembered: remembered, now: time)
+        }
+        let expires = now + 30 * day
+        XCTAssertEqual(coverage(["a.ts.net": expires]), .elsewhere)
+        XCTAssertEqual(coverage(["a.ts.net": expires], computers: ["a.ts.net": try status(active: false)]), .none,
+                       "its answer counts over what's remembered")
+        // Counted until its expiry and the relay's 3 days of grace, however long it sleeps.
+        XCTAssertEqual(coverage(["a.ts.net": expires], at: expires + 3 * day - 60), .elsewhere, "in the grace")
+        XCTAssertEqual(coverage(["a.ts.net": expires], at: expires + 3 * day + 60), .none, "past it")
 
-        var kept = PilotLightStore.remembering([:], computers: ["a.ts.net": try status(active: true), "b.ts.net": .tooOld], owners: [])
-        XCTAssertEqual(kept, ["a.ts.net": true])
-        kept = PilotLightStore.remembering(kept, computers: [:], owners: [])
-        XCTAssertEqual(kept, ["a.ts.net": true], "no answer keeps it")
-        kept = PilotLightStore.remembering(kept, computers: [:], owners: ["a.ts.net", "c.ts.net"])
-        XCTAssertEqual(kept, ["a.ts.net": true], "still the owner's, asleep")
-        XCTAssertEqual(PilotLightStore.remembering(kept, computers: ["a.ts.net": try status(active: false)], owners: []), ["a.ts.net": false])
-        XCTAssertEqual(PilotLightStore.remembering(kept, computers: [:], owners: ["c.ts.net"]), [:], "removed")
+        var kept = PilotLightStore.remembering([:], computers: ["a.ts.net": try status(active: true, expires: expires), "b.ts.net": .tooOld,
+                                                                "c.ts.net": try status(active: true)], owners: [], now: now)
+        XCTAssertEqual(kept, ["a.ts.net": expires, "c.ts.net": now], "its expiry, or when it was heard when the relay gave none")
+        kept = PilotLightStore.remembering(kept, computers: [:], owners: [], now: now + day)
+        XCTAssertEqual(kept, ["a.ts.net": expires, "c.ts.net": now], "no answer keeps them")
+        XCTAssertEqual(PilotLightStore.remembering(kept, computers: [:], owners: [], now: now + 4 * day), ["a.ts.net": expires],
+                       "one heard with no expiry, past the grace")
+        XCTAssertEqual(PilotLightStore.remembering(kept, computers: [:], owners: ["a.ts.net", "c.ts.net", "d.ts.net"], now: now), kept,
+                       "still the owner's, asleep")
+        XCTAssertEqual(PilotLightStore.remembering(kept, computers: ["a.ts.net": try status(active: false)], owners: [], now: now),
+                       ["c.ts.net": now])
+        XCTAssertEqual(PilotLightStore.remembering(kept, computers: [:], owners: ["d.ts.net"], now: now), [:], "removed")
+
+        // Signing out of the owner's computers, or stopping using them, forgets them all.
+        let store = PilotLightStore.shared
+        UserDefaults.standard.set(["a.ts.net": expires.timeIntervalSince1970], forKey: "pilotLightOn")
+        store.ownerForgotten()
+        XCTAssertEqual(store.remembered, [:])
+        XCTAssertTrue(store.computers.isEmpty)
+        XCTAssertNil(UserDefaults.standard.object(forKey: "pilotLightOn"))
     }
 
     /// A subscription in Apple's billing grace period is past its expiry but still this
@@ -598,8 +621,35 @@ final class PilotLightActivationTests: XCTestCase {
     func testAPurchaseInGraceIsStillOwn() throws {
         let active = PilotLightStore.Computer.status(try AdminAPI.decoder.decode(PilotLightStatus.self,
             from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []])))
-        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: ["a.ts.net": active], remembered: [:]), .own)
-        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: [:], remembered: [:]), .own)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: ["a.ts.net": active], remembered: [:], now: .now), .own)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: [:], remembered: [:], now: .now), .own)
+    }
+
+    /// However Pilot Light first covers this phone (bought here, restored, Ask to Buy approved
+    /// later, or bought through another store), notifications that interrupt are asked for
+    /// once, and never again.
+    @MainActor
+    func testAnOwnerCoveredAnyWayIsAskedOnce() async {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var asked = 0
+        await PilotLightStore.askOnce(defaults: defaults) { asked += 1 }
+        await PilotLightStore.askOnce(defaults: defaults) { asked += 1 }
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(defaults.bool(forKey: PilotLightStore.askedKey))
+    }
+
+    /// The relay answers 200 whatever the push service said, so the test counts as sent only
+    /// when its result is `sent`; until then it stays owed, and goes again at the next refresh.
+    func testTheTestIsSentOnlyWhenItReachesThePhone() {
+        func reached(_ status: Int, _ body: String) -> Bool { PilotLightTest.reached(Data(body.utf8), status: status) }
+        XCTAssertTrue(reached(200, #"{"until":"2026-11-25T00:00:00Z","result":{"status":"sent"}}"#))
+        XCTAssertFalse(reached(200, #"{"result":{"status":"failed","reason":"Unregistered"}}"#), "the push service failed")
+        XCTAssertFalse(reached(200, #"{"result":{"status":"gone"}}"#), "the address is gone")
+        XCTAssertFalse(reached(200, "{}"))
+        XCTAssertFalse(reached(429, #"{"result":{"status":"sent"}}"#))
+        XCTAssertFalse(PilotLightTest.reached(Data(), status: nil))
     }
 
     /// Without a purchase of its own, the screen shows nothing until this opening has read the
