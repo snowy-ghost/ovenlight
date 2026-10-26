@@ -111,6 +111,9 @@ interface PilotLightComputers {
 
     /** `GET /v1/pilot-light`, or `PUT` with [proof]. */
     suspend fun pilotLight(host: String, proof: String? = null): PilotLightAnswer
+
+    /** Every host of the owner's computers the tailnet lists now, asleep ones too, or null while that isn't known. */
+    fun owned(): Set<String>? = null
 }
 
 /** A plan Google Play offers for Pilot Light, as its ProductDetails say: nothing about it is written here. */
@@ -222,6 +225,11 @@ class PilotLightStore(
     private val sendTest: suspend (proof: String) -> Boolean = { true },
     /** Android shows Ovenlight's notifications: on Android 13 and later only once the person allowed them. */
     private val notificationsAllowed: () -> Boolean = { true },
+    /**
+     * A purchase this phone handed on turned a computer's Pilot Light on: this phone registers
+     * again, so the connectors that now have something to send say so, and push starts.
+     */
+    private val turnedOn: () -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
 ) {
@@ -247,7 +255,9 @@ class PilotLightStore(
     /** A purchase waits for its payment (cash, say): nothing is handed over until Play confirms it. */
     val pending: StateFlow<Boolean> = mutablePending
 
-    private val mutableComputers = MutableStateFlow<Map<String, PilotLightComputer>>(emptyMap())
+    private val mutableComputers = MutableStateFlow<Map<String, PilotLightComputer>>(
+        preferences.getString(ACTIVE_KEY)?.split(' ')?.filter { it.isNotEmpty() }?.associateWith { rememberedOn }.orEmpty(),
+    )
 
     /** Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered. */
     val computerStates: StateFlow<Map<String, PilotLightComputer>> = mutableComputers
@@ -268,8 +278,10 @@ class PilotLightStore(
     /** Purchases this launch asked notifications for, so a refusal isn't asked again. */
     private val asked = mutableSetOf<String>()
 
-    /** A purchase whose test didn't go yet, for want of an address. */
-    private var testOwed: String? = null
+    /** A purchase whose test didn't go yet, for want of an address: kept across launches, since push may start only in a later one. */
+    private var testOwed: String?
+        get() = preferences.getString(TEST_OWED_KEY)
+        set(value) = if (value == null) preferences.remove(TEST_OWED_KEY) else preferences.putString(TEST_OWED_KEY, value)
 
     private val mutableCardDue = MutableStateFlow(!preferences.getBoolean(CARD_KEY))
 
@@ -301,6 +313,14 @@ class PilotLightStore(
     private var holdsOne: Boolean
         get() = preferences.getBoolean(BOUGHT_KEY)
         set(value) = preferences.putBoolean(BOUGHT_KEY, value)
+
+    /**
+     * Play's purchase sheet was shown and Play hasn't been asked since: a purchase it took while
+     * Ovenlight's process ended, before its listener ran, is found at the next return.
+     */
+    private var buying: Boolean
+        get() = preferences.getBoolean(BUYING_KEY)
+        set(value) = if (value) preferences.putBoolean(BUYING_KEY, true) else preferences.remove(BUYING_KEY)
 
     /** The last token acknowledged, so an acknowledgment is never sent twice. */
     private var acknowledged: String?
@@ -352,7 +372,10 @@ class PilotLightStore(
 
     /** Shows Play's purchase sheet. */
     fun buy(plan: PilotLightPlan, activity: Activity?) {
-        mutableProblem.value = billing().buy(plan, activity)?.message
+        buying = true
+        val problem = billing().buy(plan, activity)
+        if (problem != null) buying = false
+        mutableProblem.value = problem?.message
     }
 
     fun problemShown() {
@@ -401,6 +424,7 @@ class PilotLightStore(
      * has none, the saved token goes: the subscription ended, or was bought on another account.
      */
     internal suspend fun take(purchases: List<PlayPurchase>) {
+        buying = false
         val ours = purchases.filter { PRODUCT in it.products }
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
@@ -421,11 +445,15 @@ class PilotLightStore(
     }
 
     /**
-     * Ovenlight came to the front, at launch too: an acknowledgment Play didn't take is asked
-     * again each time until it does, since Play refunds a purchase not acknowledged in 3 days.
+     * Ovenlight came to the front, at launch too: Play is asked again each time until this
+     * phone's purchase is acknowledged, since Play refunds one not acknowledged in 3 days. That
+     * covers an acknowledgment Play didn't take, a payment that cleared while Ovenlight was
+     * closed, and a purchase whose sheet outlived Ovenlight's process. Billing started for each
+     * already (rule 6).
      */
     suspend fun cameToFront() {
-        if (owesAcknowledgment) restore()
+        val settled = token != null && acknowledged == token
+        if (!settled && (token != null || holdsOne || buying)) restore()
     }
 
     /**
@@ -445,7 +473,14 @@ class PilotLightStore(
                 PilotLightAnswer.Failed -> mutableComputers.value[host]?.let { found[host] = it }
             }
         }
-        mutableComputers.value = found
+        // One that didn't answer, asleep since before this launch say, stays on if it was when it
+        // last answered, unless it's no longer the owner's: so a covered owner isn't offered a
+        // second subscription when Pilot Light matters most.
+        val owned = computers.owned()
+        for ((host, computer) in mutableComputers.value) {
+            if (host !in found && isOn(computer) && owned?.contains(host) != false) found[host] = computer
+        }
+        setComputers(found)
         forward()
         if (holdsOne && lacking().isNotEmpty() && !restoredThisLaunch) {
             restoredThisLaunch = true
@@ -476,18 +511,31 @@ class PilotLightStore(
      */
     internal suspend fun forward() {
         val proof = ownProof ?: handedOn() ?: return
+        var turnedOnOne = false
         for ((host, computer) in mutableComputers.value) {
             val status = (computer as? PilotLightComputer.Status)?.status ?: continue
             if (status.active || sent[host] == proof) continue
             when (val answer = computers.pilotLight(host, proof)) {
                 is PilotLightAnswer.Status -> {
                     sent[host] = proof
-                    mutableComputers.value += host to PilotLightComputer.Status(answer.status)
+                    setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
+                    if (answer.status.active) turnedOnOne = true
                 }
-                PilotLightAnswer.TooOld -> mutableComputers.value += host to PilotLightComputer.TooOld
+                PilotLightAnswer.TooOld -> setComputers(mutableComputers.value + (host to PilotLightComputer.TooOld))
                 PilotLightAnswer.Failed -> {}
             }
         }
+        if (turnedOnOne) turnedOn()
+    }
+
+    /**
+     * The computers as now known. Which have Pilot Light on is kept across launches, the bit only
+     * and never a proof, for a computer that doesn't answer in a later one.
+     */
+    private fun setComputers(computers: Map<String, PilotLightComputer>) {
+        mutableComputers.value = computers
+        val on = computers.filterValues(::isOn).keys.sorted()
+        if (on.isEmpty()) preferences.remove(ACTIVE_KEY) else preferences.putString(ACTIVE_KEY, on.joinToString(" "))
     }
 
     /** A purchase one of the owner's computers holds that the relay takes. */
@@ -502,12 +550,20 @@ class PilotLightStore(
         const val BOUGHT_KEY = "pilotLight.playBought"
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
         const val CARD_KEY = "pilotLight.cardShown"
+        const val BUYING_KEY = "pilotLight.playBuying"
+        const val TEST_OWED_KEY = "pilotLight.testOwed"
+        const val ACTIVE_KEY = "pilotLight.activeComputers"
+
+        /** A computer not heard from this launch, whose Pilot Light was on when it last answered (see [setComputers]). */
+        private val rememberedOn = PilotLightComputer.Status(PilotLightStatus(active = true))
+
+        private fun isOn(computer: PilotLightComputer) = (computer as? PilotLightComputer.Status)?.status?.active == true
         private const val LOOK_EVERY = 60_000L
 
         /** What covers the owner: a purchase on this phone's Play account, or one a computer holds that the relay takes, bought through another store. */
         fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>): Coverage = when {
             purchase?.state == PlayPurchase.State.Purchased -> Coverage.Own
-            computers.values.any { (it as? PilotLightComputer.Status)?.status?.active == true } -> Coverage.Elsewhere
+            computers.values.any(::isOn) -> Coverage.Elsewhere
             else -> Coverage.None
         }
 

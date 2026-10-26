@@ -67,7 +67,12 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     var gate: CompletableDeferred<Unit>? = null
     val puts = mutableListOf<Pair<String, String>>()
 
+    /** The owner's computers the tailnet lists, asleep ones too: null while not known. */
+    var owned: Set<String>? = null
+
     override suspend fun hosts(apps: List<WebApp>) = (statuses.keys + tooOld).sorted()
+
+    override fun owned() = owned
 
     override suspend fun pilotLight(host: String, proof: String?): PilotLightAnswer {
         if (host in tooOld) return PilotLightAnswer.TooOld
@@ -96,6 +101,7 @@ class PilotLightTests {
     private var clock = 1_000_000L
     private var allowed = true
     private var testsGo = true
+    private var registeredAgain = 0
 
     private fun TestScope.store(computers: FakeComputers, preferences: KeyValueStore = this@PilotLightTests.preferences) = PilotLightStore(
         preferences, computers,
@@ -103,7 +109,7 @@ class PilotLightTests {
             billingsMade++
             FakeBilling(preferences, { owned }, updated).also { billing = it }
         },
-        scope = this, sendTest = { tests += it; testsGo }, notificationsAllowed = { allowed }, now = { clock },
+        scope = this, sendTest = { tests += it; testsGo }, notificationsAllowed = { allowed }, turnedOn = { registeredAgain++ }, now = { clock },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -131,6 +137,116 @@ class PilotLightTests {
         clock += 61_000
         store.computersAnswered(emptyList())
         assertEquals(2, computers.puts.size)
+    }
+
+    /**
+     * The phone that buys registers again once its purchase turns a computer's Pilot Light on,
+     * so push starts in this launch. A test that waits for an address waits across launches.
+     */
+    @Test
+    fun testABuyRegistersAgainAndTheTestWaitsAcrossLaunches() = runTest {
+        val computers = FakeComputers("a.ts.net" to off, "b.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        assertEquals("nothing on yet", 0, registeredAgain)
+        testsGo = false
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("once, for both computers", 1, registeredAgain)
+        assertEquals(listOf("play:t1"), tests)
+        clock += 61_000
+        store.computersAnswered(emptyList())
+        assertEquals("each has it: nothing turned on", 1, registeredAgain)
+        // Ovenlight closed before push gave an address: the next launch sends the test once it has one.
+        testsGo = true
+        store(computers).addressArrived()
+        assertEquals(listOf("play:t1", "play:t1"), tests)
+        store(computers).addressArrived()
+        assertEquals("sent", 2, tests.size)
+    }
+
+    /**
+     * A computer that doesn't answer at a launch, asleep say, still covers the owner if its Pilot
+     * Light was on when it last answered: only that bit is kept, never its proof. A fresh answer
+     * replaces it, and a computer no longer the owner's drops it.
+     */
+    @Test
+    fun testCoverageRemembersAComputerThatDoesntAnswer() = runTest {
+        fun coverage(store: PilotLightStore) = PilotLightStore.coverage(store.purchase.value, store.computerStates.value)
+        store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "apple:jws"))).computersAnswered(emptyList())
+        assertEquals("a.ts.net", preferences.getString(PilotLightStore.ACTIVE_KEY))
+
+        val asleep = FakeComputers()
+        val launch = store(asleep)
+        assertEquals("from the start of the launch", Coverage.Elsewhere, coverage(launch))
+        launch.opened(emptyList())
+        assertEquals("not listed at all", Coverage.Elsewhere, coverage(launch))
+        val unreachable = FakeComputers("a.ts.net" to off).apply { this.unreachable += "a.ts.net" }
+        store(unreachable).apply { opened(emptyList()) }.let { assertEquals("listed, but no answer", Coverage.Elsewhere, coverage(it)) }
+        assertTrue("nothing handed on from a remembered bit", unreachable.puts.isEmpty() && asleep.puts.isEmpty())
+
+        asleep.owned = setOf("b.ts.net")
+        store(asleep).apply { opened(emptyList()) }.let { assertEquals("no longer the owner's", Coverage.None, coverage(it)) }
+        assertNull(preferences.getString(PilotLightStore.ACTIVE_KEY))
+
+        preferences.putString(PilotLightStore.ACTIVE_KEY, "a.ts.net")
+        store(FakeComputers("a.ts.net" to off)).apply { opened(emptyList()) }.let { assertEquals("a fresh answer", Coverage.None, coverage(it)) }
+        assertNull(preferences.getString(PilotLightStore.ACTIVE_KEY))
+    }
+
+    /**
+     * Play is asked at each return until this phone's purchase is acknowledged, so it isn't
+     * refunded: a payment that cleared while Ovenlight was closed, and a purchase whose sheet
+     * outlived Ovenlight's process. Once Play says there's none, a return asks nothing.
+     */
+    @Test
+    fun testAPurchaseIsAcknowledgedThoughOvenlightClosedMeanwhile() = runTest {
+        store(FakeComputers("a.ts.net" to off)).apply {
+            opened(emptyList())
+            billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", PlayPurchase.State.Pending))))
+            runCurrent()
+        }
+        owned = listOf(purchase("t1"))
+        val computers = FakeComputers("a.ts.net" to off)
+        store(computers).cameToFront()
+        assertEquals("the payment cleared", listOf("t1" to true), billing!!.acknowledged)
+
+        preferences.remove(PilotLightStore.TOKEN_KEY)
+        preferences.remove(PilotLightStore.BOUGHT_KEY)
+        owned = emptyList()
+        store(computers).apply {
+            opened(emptyList())
+            buy(plans.value!!.first(), activity = null)
+        }
+        // The process ended with Play's sheet up, and the purchase went through.
+        owned = listOf(purchase("t2"))
+        store(computers).cameToFront()
+        assertEquals(listOf("t2" to true), billing!!.acknowledged)
+
+        // A sheet closed with nothing bought: one return asks Play, and the next asks nothing.
+        preferences.remove(PilotLightStore.TOKEN_KEY)
+        preferences.remove(PilotLightStore.BOUGHT_KEY)
+        owned = emptyList()
+        store(computers).apply {
+            opened(emptyList())
+            buy(plans.value!!.first(), activity = null)
+        }
+        store(computers).cameToFront()
+        billingsMade = 0
+        store(computers).cameToFront()
+        assertEquals(0, billingsMade)
+    }
+
+    /** A Play subscription in its grace period, which Billing still returns as purchased, covers the owner whatever the computers say. */
+    @Test
+    fun testAPurchaseInGraceIsStillOwn() = runTest {
+        owned = listOf(purchase("t1", acknowledged = true))
+        val refused = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "play:t1"))
+        val store = store(refused)
+        store.opened(emptyList())
+        assertEquals(Coverage.Own, PilotLightStore.coverage(store.purchase.value, store.computerStates.value))
+        assertTrue(store.isActive)
+        assertEquals(Coverage.Own, PilotLightStore.coverage(purchase("t1"), mapOf("a.ts.net" to PilotLightComputer.Status(PilotLightStatus(refused = true)))))
     }
 
     /** A purchase waiting for its payment shows as pending and hands nothing over, until Play confirms it. */
