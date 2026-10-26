@@ -209,6 +209,15 @@ class PushRegistration(
         return apps.firstOrNull { it.hasConnector && Discovery.normalizedHost(it.host) in hosts }
     }
 
+    /**
+     * Shows Ovenlight's line once [whenClear] runs, if it should still ask then: Android's own
+     * question, after a purchase say, may have been asked meanwhile, or notifications allowed.
+     */
+    fun askWhenClear(apps: () -> List<WebApp>, sdk: Int, whenClear: (() -> Unit) -> Unit, show: (WebApp) -> Unit) {
+        askFor(apps(), sdk) ?: return
+        whenClear { askFor(apps(), sdk)?.let(show) }
+    }
+
     /** Ovenlight asked: it never asks again, as Android shows its own question twice at most. */
     fun asked() = preferences.putBoolean(ASKED_KEY, true)
 

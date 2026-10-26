@@ -64,6 +64,9 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     val statuses = mutableMapOf(*computers)
     val tooOld = mutableSetOf<String>()
     val unreachable = mutableSetOf<String>()
+
+    /** Purchases the relay turns down, as a lapsed one. */
+    val refusedProofs = mutableSetOf<String>()
     var gate: CompletableDeferred<Unit>? = null
     val puts = mutableListOf<Pair<String, String>>()
 
@@ -83,7 +86,8 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
             return PilotLightAnswer.Status(status)
         }
         puts += host to proof
-        return PilotLightAnswer.Status(status.copy(active = true, refused = false, proof = proof)).also { statuses[host] = it.status }
+        val taken = proof !in refusedProofs
+        return PilotLightAnswer.Status(status.copy(active = taken, refused = !taken, proof = proof)).also { statuses[host] = it.status }
     }
 }
 
@@ -428,8 +432,9 @@ class PilotLightTests {
 
     /**
      * Rule 6: Play's billing starts when the person opens Pilot Light or restores, or at a
-     * launch only when this phone bought on Play before and one of the owner's computers lacks
-     * a purchase the relay takes, and then once a launch.
+     * launch only when this phone ever bought on Play and one of the owner's computers lacks a
+     * purchase the relay takes, and then once a launch. A phone that never bought on Play never
+     * starts it.
      */
     @Test
     fun testBillingStartsOnlyWhenItsNeeded() = runTest {
@@ -440,7 +445,7 @@ class PilotLightTests {
         neverBought.computersAnswered(emptyList())
         neverBought.cameToFront()
         assertEquals("never bought here", 0, billingsMade)
-        preferences.putBoolean(PilotLightStore.BOUGHT_KEY, true)
+        preferences.putBoolean(PilotLightStore.BOUGHT_HERE_KEY, true)
         store(covered).computersAnswered(emptyList())
         assertEquals("every computer covered", 0, billingsMade)
         val launch = store(lacking)
@@ -456,12 +461,46 @@ class PilotLightTests {
         launch.opened(emptyList())
         assertEquals("opening Pilot Light asks Play", 2, billing!!.restores)
         assertEquals("one billing client a launch", 1, billingsMade)
-        // Play found none of ours: the subscription ended, or the phone is on another Play
-        // account. The next launch starts no billing, though a computer still lacks one.
+        // Play found none of ours: the subscription ended, say. A later launch still asks once
+        // while a computer lacks one, for a resubscribe made in the Play Store, and not when
+        // every computer is covered.
         assertFalse(preferences.getBoolean(PilotLightStore.BOUGHT_KEY))
         billingsMade = 0
-        store(lacking).computersAnswered(emptyList())
+        store(covered).computersAnswered(emptyList())
         assertEquals(0, billingsMade)
+        store(lacking).computersAnswered(emptyList())
+        assertEquals(1, billingsMade)
+        assertEquals(1, billing!!.restores)
+    }
+
+    /**
+     * After a lapse, the owner resubscribes in the Play Store, which makes a new token: the next
+     * launch finds it while a computer's purchase is refused, hands it on and acknowledges it,
+     * so Play doesn't refund it.
+     */
+    @Test
+    fun testAResubscribeOutsideTheAppIsAcknowledged() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        store(computers).apply {
+            opened(emptyList())
+            billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+            runCurrent()
+        }
+        // It lapsed: the relay refuses the old purchase, and Play has none.
+        computers.statuses["a.ts.net"] = PilotLightStatus(refused = true, proof = "play:t1")
+        computers.refusedProofs += "play:t1"
+        owned = emptyList()
+        store(computers).computersAnswered(emptyList())
+        assertFalse(preferences.getBoolean(PilotLightStore.BOUGHT_KEY))
+        assertNull(preferences.getString(PilotLightStore.TOKEN_KEY))
+
+        owned = listOf(purchase("t2"))
+        billingsMade = 0
+        store(computers).cameToFront()
+        assertEquals("a return alone asks nothing", 0, billingsMade)
+        store(computers).computersAnswered(emptyList())
+        assertEquals(listOf("t2" to true), billing!!.acknowledged)
+        assertEquals("a.ts.net" to "play:t2", computers.puts.last())
     }
 
     /**

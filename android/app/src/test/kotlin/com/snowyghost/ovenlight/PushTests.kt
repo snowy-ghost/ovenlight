@@ -366,6 +366,37 @@ class PushTests {
     }
 
     /**
+     * Ovenlight's line waits for the screen to clear, and shows then only if it should still
+     * ask: not after Android's own question came first (a purchase's, say), nor once
+     * notifications are allowed.
+     */
+    @Test
+    fun testANotificationLineWaitingWhileAndroidAsksIsDropped() {
+        val push = registration(MemoryStore())
+        val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        notices.enabled = false
+        push.replied(guide.host, push = false, notifies = true)
+        val waiting = mutableListOf<() -> Unit>()
+        val shown = mutableListOf<WebApp>()
+        fun ask() = push.askWhenClear({ listOf(guide) }, sdk = 33, whenClear = { waiting += it }) { shown += it }
+
+        ask()
+        notices.enabled = true
+        waiting.removeAt(0)()
+        assertEquals("allowed meanwhile", emptyList<WebApp>(), shown)
+        notices.enabled = false
+        ask()
+        waiting.removeAt(0)()
+        assertEquals(listOf(guide), shown)
+        ask()
+        push.asked()
+        waiting.removeAt(0)()
+        assertEquals("Android asked meanwhile", listOf(guide), shown)
+        ask()
+        assertTrue("nothing waits once asked", waiting.isEmpty())
+    }
+
+    /**
      * Android only: a registration on its way when what it says changes (the address arrives, or
      * the app's switch flips) is sent again as it is now once it's answered, not left standing.
      */
