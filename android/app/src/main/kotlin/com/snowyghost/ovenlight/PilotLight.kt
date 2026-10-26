@@ -7,6 +7,9 @@ import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -96,9 +99,6 @@ sealed interface PilotLightAnswer {
     data class Status(val status: PilotLightStatus) : PilotLightAnswer
 
     data object TooOld : PilotLightAnswer
-
-    /** 402: the relay turned the purchase down, so the connector won't take it. */
-    data object Refused : PilotLightAnswer
 
     /** Not reached, or an answer this version can't use. */
     data object Failed : PilotLightAnswer
@@ -218,8 +218,10 @@ class PilotLightStore(
     /** Makes the billing client, handing it where Play's purchases go: only when it's first needed. */
     private val makeBilling: (updated: (PurchaseUpdate) -> Unit) -> Billing,
     private val scope: CoroutineScope,
-    /** Sends the test notification for a purchase (see [PilotLightTest]). */
-    private val sendTest: suspend (proof: String) -> Unit = {},
+    /** Sends the test notification for a purchase (see [PilotLightTest]): false while it's owed, with no address yet, say. */
+    private val sendTest: suspend (proof: String) -> Boolean = { true },
+    /** Android shows Ovenlight's notifications: on Android 13 and later only once the person allowed them. */
+    private val notificationsAllowed: () -> Boolean = { true },
     private val now: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
 ) {
@@ -255,6 +257,20 @@ class PilotLightStore(
     /** Why a purchase couldn't go through, while the screen shows it. */
     val problem: StateFlow<String?> = mutableProblem
 
+    private val mutableNotificationQuestion = MutableStateFlow<String?>(null)
+
+    /**
+     * After a purchase, the purchase whose test notification waits for Android's notification
+     * question, which the root asks (as the iPhone asks before its test). Null once answered.
+     */
+    val notificationQuestion: StateFlow<String?> = mutableNotificationQuestion
+
+    /** Purchases this launch asked notifications for, so a refusal isn't asked again. */
+    private val asked = mutableSetOf<String>()
+
+    /** A purchase whose test didn't go yet, for want of an address. */
+    private var testOwed: String? = null
+
     private val mutableCardDue = MutableStateFlow(!preferences.getBoolean(CARD_KEY))
 
     /**
@@ -281,8 +297,8 @@ class PilotLightStore(
         get() = preferences.getString(TOKEN_KEY)
         set(value) = if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
 
-    /** This phone bought Pilot Light on Play, restored it or has a purchase waiting for its payment: only then does a launch ask Play. */
-    private var boughtHere: Boolean
+    /** Play last said this phone's account has Pilot Light, or a purchase of it waiting for its payment: only then does a launch ask Play. */
+    private var holdsOne: Boolean
         get() = preferences.getBoolean(BOUGHT_KEY)
         set(value) = preferences.putBoolean(BOUGHT_KEY, value)
 
@@ -305,13 +321,24 @@ class PilotLightStore(
         log("Pilot Light: Google Play billing started")
     }
 
+    private val mutableReady = MutableStateFlow(false)
+
+    /**
+     * This opening of the purchase screen has read Play and every computer, so what covers the
+     * owner is known: until then the screen offers nothing, so a covered owner is never offered
+     * a second subscription.
+     */
+    val ready: StateFlow<Boolean> = mutableReady
+
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
     suspend fun opened(apps: List<WebApp>) {
+        mutableReady.value = false
         val plans = billing().plans()
         mutablePlans.value = plans
         mutablePlansFailed.value = plans == null
         restore()
         look(apps)
+        mutableReady.value = true
     }
 
     /** Asks Play for this account's subscription, as Restore Purchases does, and hands it on. */
@@ -335,12 +362,35 @@ class PilotLightStore(
             is PurchaseUpdate.Purchases -> {
                 take(update.purchases)
                 forward()
-                ownProof?.takeIf { mutablePurchase.value != null }?.let { sendTest(it) }
+                ownProof?.takeIf { mutablePurchase.value != null }?.let { purchased(it) }
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
             PurchaseUpdate.Owned -> restore()
             PurchaseUpdate.Canceled -> {}
         }
+    }
+
+    /** Bought: the test notification, once Android shows notifications, which it asks for first where it must. */
+    private suspend fun purchased(proof: String) {
+        if (notificationsAllowed()) return test(proof)
+        if (!asked.add(proof)) return
+        mutableNotificationQuestion.value = proof
+    }
+
+    /** Android's notification question was answered: the test goes only if they're allowed. */
+    fun notificationsAnswered(allowed: Boolean) {
+        val proof = mutableNotificationQuestion.value ?: return
+        mutableNotificationQuestion.value = null
+        if (allowed) scope.launch { test(proof) }
+    }
+
+    /** This phone has a push address now: a test that waited for one goes. */
+    suspend fun addressArrived() {
+        testOwed?.let { test(it) }
+    }
+
+    private suspend fun test(proof: String) {
+        testOwed = if (sendTest(proof)) null else proof
     }
 
     /**
@@ -353,51 +403,52 @@ class PilotLightStore(
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
         mutablePurchase.value = bought
-        // A payment that comes through while Ovenlight is closed is found at a launch.
-        if (mutablePending.value) boughtHere = true
+        // A launch asks Play only while it holds one of ours: a payment that comes through
+        // while Ovenlight is closed is found then, and once the subscription ends, or the phone
+        // is on another Play account, no launch starts billing.
+        holdsOne = bought != null || mutablePending.value
         if (bought == null) {
             token = null
             return
         }
         token = bought.token
-        boughtHere = true
         when {
             bought.acknowledged -> acknowledged = bought.token
             acknowledged != bought.token -> if (billing().acknowledge(bought.token)) acknowledged = bought.token
         }
     }
 
-    /** At launch: an acknowledgment Play didn't take is asked again, without waiting for the owner's computers. */
-    suspend fun launched() {
-        if (owesAcknowledgment) restoreOnce()
-    }
-
-    /** Asks Play once a launch, for what [look] and [launched] need. */
-    private suspend fun restoreOnce() {
-        if (restoredThisLaunch) return
-        restoredThisLaunch = true
-        restore()
+    /**
+     * Ovenlight came to the front, at launch too: an acknowledgment Play didn't take is asked
+     * again each time until it does, since Play refunds a purchase not acknowledged in 3 days.
+     */
+    suspend fun cameToFront() {
+        if (owesAcknowledgment) restore()
     }
 
     /**
      * Each of the owner's computers' Pilot Light, then what each lacks: the purchase this phone
-     * holds, or one another computer holds. While a computer still has none, or Play hasn't
-     * heard the purchase was taken, a phone that bought on Play asks Play once a launch, in case
-     * the purchase changed (a resubscribe, or a payment that came through, say).
+     * holds, or one another computer holds. While a computer still has none, a phone whose Play
+     * account holds Pilot Light asks Play once a launch, in case the purchase changed (a
+     * resubscribe, or a payment that came through, say). The computers are asked all at once.
      */
     suspend fun look(apps: List<WebApp>) {
         lastLook = now()
+        val answers = coroutineScope { computers.hosts(apps).map { host -> async { host to computers.pilotLight(host) } }.awaitAll() }
         val found = mutableMapOf<String, PilotLightComputer>()
-        for (host in computers.hosts(apps)) {
-            when (val answer = computers.pilotLight(host)) {
+        for ((host, answer) in answers) {
+            when (answer) {
                 is PilotLightAnswer.Status -> found[host] = PilotLightComputer.Status(answer.status)
                 PilotLightAnswer.TooOld -> found[host] = PilotLightComputer.TooOld
-                PilotLightAnswer.Refused, PilotLightAnswer.Failed -> mutableComputers.value[host]?.let { found[host] = it }
+                PilotLightAnswer.Failed -> mutableComputers.value[host]?.let { found[host] = it }
             }
         }
         mutableComputers.value = found
         forward()
-        if (boughtHere && (lacking().isNotEmpty() || owesAcknowledgment)) restoreOnce()
+        if (holdsOne && lacking().isNotEmpty() && !restoredThisLaunch) {
+            restoredThisLaunch = true
+            restore()
+        }
     }
 
     /**
@@ -416,9 +467,10 @@ class PilotLightStore(
 
     /**
      * Hands each computer without a purchase the relay takes this phone's own, or, with none
-     * here, the one another computer holds, whatever store sold it: once a launch each, so a
-     * purchase the relay turns down isn't sent again and again. A computer whose purchase the
-     * relay takes keeps it, so two phones with a purchase each don't take turns replacing it.
+     * here, the one another computer holds, whatever store sold it: once a launch each, so one
+     * the relay turns down isn't sent again and again. A computer whose purchase the relay
+     * takes keeps it (its connector keeps it too), so two phones with a purchase each don't
+     * take turns replacing it.
      */
     internal suspend fun forward() {
         val proof = ownProof ?: handedOn() ?: return
@@ -429,10 +481,6 @@ class PilotLightStore(
                 is PilotLightAnswer.Status -> {
                     sent[host] = proof
                     mutableComputers.value += host to PilotLightComputer.Status(answer.status)
-                }
-                PilotLightAnswer.Refused -> {
-                    sent[host] = proof
-                    mutableComputers.value += host to PilotLightComputer.Status(status.copy(active = false, refused = true))
                 }
                 PilotLightAnswer.TooOld -> mutableComputers.value += host to PilotLightComputer.TooOld
                 PilotLightAnswer.Failed -> {}
@@ -487,7 +535,7 @@ object PilotLightTest {
         sortedMapOf("proof" to JsonPrimitive(proof), "sealed" to JsonPrimitive(sealed), "to" to PushRegistration.to(address)),
     ).toString()
 
-    /** Sends it unless it went for this purchase already: false when it didn't go. */
+    /** Sends it unless it went for this purchase already: false while it's owed (no address yet, or the relay didn't take it). */
     suspend fun sendIfDue(
         proof: String,
         address: String?,
@@ -496,7 +544,8 @@ object PilotLightTest {
         preferences: KeyValueStore,
         post: suspend (body: String) -> Boolean,
     ): Boolean {
-        if (address == null || preferences.getString(SENT_KEY) == proof) return false
+        if (preferences.getString(SENT_KEY) == proof) return true
+        if (address == null) return false
         val sealed = withContext(Dispatchers.IO) {
             val key = keys.key(PushKeys.SELF_HOST, owner = false, create = true) ?: return@withContext null
             runCatching { sealing.sealPush(sealing.publicKey(key), message()) }.getOrNull()

@@ -48,6 +48,8 @@ import androidx.core.net.toUri
 
 /** What the Pilot Light screen shows and what its controls do, so tests can drive it without a store. */
 data class PilotLightScreenState(
+    /** Play and every computer were read this opening, so what covers the owner is known: nothing is offered before. */
+    val ready: Boolean = true,
     /** Play's plans, null while they're asked for. */
     val plans: List<PilotLightPlan>? = null,
     /** Play couldn't be asked: it isn't on this phone, or can't be reached. */
@@ -86,10 +88,11 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
     val pending by store.pending.collectAsState()
     val computers by store.computerStates.collectAsState()
     val problem by store.problem.collectAsState()
+    val ready by store.ready.collectAsState()
     LaunchedEffect(Unit) { model.pilotLightOpened() }
     val coverage = PilotLightStore.coverage(purchase, computers)
     val state = PilotLightScreenState(
-        plans = plans, plansFailed = plansFailed,
+        ready = ready, plans = plans, plansFailed = plansFailed,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own,
         willAutoRenew = purchase?.autoRenewing != false, pending = pending, computers = computers,
         appsOn = { host -> machines.firstOrNull { it.adminHost == host }?.apps?.map { it.name }.orEmpty() },
@@ -121,6 +124,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
                 for (line in PilotLightCopy.pitch) Text(line, style = MaterialTheme.typography.bodyLarge)
             }
             when {
+                !state.ready -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
                 state.pending -> Footer(PilotLightCopy.PENDING)
                 state.active -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Footer(PilotLightCopy.ON)

@@ -83,6 +83,9 @@ class PushRegistration(
     /** A reply said an app can send notifications (see [askFor]). */
     var onNotifies: () -> Unit = {}
 
+    /** Firebase gave this phone an address, a first or a new one. */
+    var onAddress: () -> Unit = {}
+
     /** Firebase is starting or stopping. */
     private var changingAddress = false
 
@@ -192,6 +195,7 @@ class PushRegistration(
         if (fcmAddress == null || fcmAddress == new) return
         fcmAddress = new
         registerAgain()
+        onAddress()
     }
 
     /**
@@ -237,6 +241,7 @@ class PushRegistration(
             if (want != (fcmAddress != null)) return@launch
             log(if (want) "notifications: Firebase started" else "notifications: Firebase's registration deleted")
             registerAgain()
+            if (want) onAddress()
             // A reply that came meanwhile.
             followWanted()
         }
