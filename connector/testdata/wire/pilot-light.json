@@ -1,6 +1,5 @@
 {
   "active": true,
-  "product": "com.snowyghost.ovenlight.pilotlight.monthly",
   "expires": "2026-10-28T12:04:05.123-07:00",
   "alerts": true,
   "devices": 2,

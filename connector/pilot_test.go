@@ -579,7 +579,7 @@ func TestPilotLightAdminRoutes(t *testing.T) {
 		return adminCall(n, "PUT", "/v1/pilot-light", fmt.Sprintf(`{"proof": %q}`, proof))
 	}
 	// A Play proof is kept as given, and shows no expiry until the relay's first answer.
-	if v := view(put("play:token-1")); !v.Active || v.Product != "" || v.Expires != nil || d.pilot.st.Proof != "play:token-1" {
+	if v := view(put("play:token-1")); !v.Active || v.Expires != nil || d.pilot.st.Proof != "play:token-1" {
 		t.Fatalf("after a purchase: %+v", v)
 	}
 	if len(relay.requests) != 0 {
@@ -637,7 +637,7 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 	if call := relay.calls("/v1/send")[0]; call.Body["proof"] != "play:a" {
 		t.Fatalf("sent under %v", call.Body["proof"])
 	}
-	if v := d.pilotView(); !v.Active || v.Expires == nil || !v.Expires.Equal(day(30)) || v.Product != "" {
+	if v := d.pilotView(); !v.Active || v.Expires == nil || !v.Expires.Equal(day(30)) {
 		t.Fatalf("a Play purchase: %+v", v)
 	}
 	if v := d.pilotView(); !strings.Contains(pilotLine(&v), "on until "+day(30).Local().Format("2 Jan 2006")) {

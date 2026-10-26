@@ -195,9 +195,6 @@ type pilotView struct {
 	Active bool `json:"active"`
 	// Refused is a stored purchase the relay turned down, the last time it was asked.
 	Refused bool `json:"refused,omitempty"`
-	// Product was an Apple purchase's product, read from its proof, which the connector
-	// no longer reads: it stays empty.
-	Product string `json:"product,omitempty"`
 	// Expires is when the stored purchase stops counting, as the relay last said, for any
 	// store: none before its first answer.
 	Expires *time.Time `json:"expires,omitempty"`
