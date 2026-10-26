@@ -169,7 +169,7 @@ class SharingViewTests {
         text("2 devices · opened today").assertIsDisplayed()
         text("1 device · opened yesterday").assertIsDisplayed()
         text("Unused, expires tomorrow").assertIsDisplayed()
-        text("Review invite, expires ${machine.guests.invites[1].expiresIn}").assertIsDisplayed()
+        text("Review invite, expires ${machine.guests.invites[1].expiresIn()}").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Sam options").performClick()
         composeRule.onNodeWithText("Add a device for Sam").assertIsDisplayed()
         composeRule.onNodeWithText("Remove Sam").performClick()
@@ -391,7 +391,7 @@ class SharingViewTests {
         var locked by mutableStateOf(false)
         composeRule.setContent { OvenlightTheme { if (!locked) SharingScreen(state(), place, onClose = {}, scope = rememberCoroutineScope()) } }
         val offset = { composeRule.onNode(hasScrollAction()).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() }
-        text("Review invite, expires ${machine.guests.invites[1].expiresIn}")
+        text("Review invite, expires ${machine.guests.invites[1].expiresIn()}")
         val scrolled = offset()
         assertTrue(scrolled > 0f)
         composeRule.runOnIdle { locked = true }

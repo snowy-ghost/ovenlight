@@ -47,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import java.io.File
 import java.net.URI
+import java.time.LocalDate
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -187,6 +188,9 @@ class AppModel(context: Context) {
         log = { OvenlightLog.i(it) },
     )
 
+    /** Ovenlight's own rating question at a moment of success, in the phone's local days (see [RatingPrompt]). */
+    val rating = RatingPrompt(preferences, BuildConfig.VERSION_NAME) { LocalDate.now().toEpochDay() }
+
     /** The invite composer, over whatever opened it (see [InviteComposer]). */
     val composer = MutableStateFlow<InviteComposer?>(null)
     /** The router's sheet showing in a Custom Tab, kept with the process so a recreated activity returns from it. */
@@ -241,6 +245,24 @@ class AppModel(context: Context) {
 
     /** Android blocked or allowed Ovenlight's notifications or a channel, or the person answered its question. */
     fun notificationsChanged() = push.registerAgain()
+
+    /**
+     * The person closed an app, [opened] or not. Once it has finished closing, the rating prompt
+     * sees where that left them: the launcher, unless the lock came over it.
+     */
+    fun appClosed(opened: Boolean) {
+        router.afterClear {
+            if (lock.isLocked.value) return@afterClear
+            val welcome = registry.apps.isEmpty() && !nodes.ownerEnabled.value && nodes.memberships.memberships.isEmpty()
+            rating.appClosed(
+                when {
+                    !opened -> RatingPrompt.Place.OverAnError
+                    welcome -> RatingPrompt.Place.Welcome
+                    else -> RatingPrompt.Place.Launcher
+                },
+            )
+        }
+    }
 
     /** Settings, Pilot Light opened: Play's plans and purchases, and each computer's Pilot Light. */
     fun pilotLightOpened() {
@@ -792,6 +814,8 @@ private fun DialogLayer(model: AppModel) {
             },
         )
     }
+    val rating by model.rating.shown.collectAsState()
+    if (rating) RatingDialog(answered = model.rating::answered)
     // After a purchase, Android's own question, before Pilot Light's test notification, as the iPhone asks.
     val pilotLightQuestion by model.pilotLight.notificationQuestion.collectAsState()
     LaunchedEffect(pilotLightQuestion) {

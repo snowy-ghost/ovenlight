@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
@@ -605,6 +606,15 @@ object InviteScanner {
 object LauncherWelcome {
     const val title = "Welcome to Ovenlight"
     const val message = "Open the invite a friend sent you, or connect the computers where your own apps run."
+    const val noInvite = "No invite? Your apps run on a computer. Set it up at ovenlight.app"
+    const val share = "Share ovenlight.app"
+    const val setUp = "https://ovenlight.app"
+
+    /** The setup page through the Android Sharesheet, so it can be sent to that computer. */
+    fun shareSetUp(context: Context) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, setUp)
+        context.startOrFalse(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 }
 
 /**
@@ -625,6 +635,17 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
         }
         Spacer(Modifier.height(14.dp))
         TextButton(onClick = useOwnComputers) { Text(stringResource(R.string.use_my_own_computers)) }
+        Spacer(Modifier.height(24.dp))
+        val context = LocalContext.current
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                LauncherWelcome.noInvite, Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
+            IconButton(onClick = { LauncherWelcome.shareSetUp(context) }) {
+                Icon(painterResource(R.drawable.ic_share), contentDescription = LauncherWelcome.share, tint = colors.primary)
+            }
+        }
     }
 }
 

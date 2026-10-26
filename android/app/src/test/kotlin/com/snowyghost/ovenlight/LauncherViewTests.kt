@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -126,6 +127,20 @@ class LauncherViewTests {
         assertTrue(enabled)
         composeRule.onNodeWithContentDescription("More").performClick()
         composeRule.onNodeWithText("Add app").assertDoesNotExist()
+    }
+
+    /** Someone with no invite learns where apps come from, and can send the setup page to that computer. */
+    @Test
+    fun testTheWelcomeScreenPointsToTheSetup() {
+        show(LauncherState())
+        composeRule.onNodeWithText("No invite? Your apps run on a computer. Set it up at ovenlight.app").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Share ovenlight.app").performClick()
+        val chooser = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33.
+        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals(Intent.ACTION_SEND, send.action)
+        assertEquals("https://ovenlight.app", send.getStringExtra(Intent.EXTRA_TEXT))
     }
 
     @Test

@@ -97,10 +97,11 @@ data class AdminInvite(
 ) {
     /**
      * When it expires, as people say it: "in 7 days", "tomorrow". Days rather than weeks, or a
-     * new invite would expire "next week".
+     * new invite would expire "next week". Days are calendar dates in [zone], so a week that
+     * gains an hour can end on the sixth date.
      */
-    val expiresIn: String
-        get() = RelativePhrase.relative(expires, Instant.now(), ZoneId.systemDefault(), RelativePhrase.withoutWeeks)
+    fun expiresIn(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String =
+        RelativePhrase.relative(expires, now, zone, RelativePhrase.withoutWeeks)
 
     companion object {
         const val sent = "sent"

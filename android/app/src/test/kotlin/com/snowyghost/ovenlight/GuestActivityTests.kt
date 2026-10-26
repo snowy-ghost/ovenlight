@@ -91,10 +91,20 @@ class GuestActivityTests {
 
     @Test
     fun testANewInviteExpiresInDaysNotNextWeek() {
-        var fresh = AdminInvite(id = "i", to = "Sam", person = "p", app = "coach", state = AdminInvite.sent, expires = Instant.now().plusSeconds(7 * 86_400 - 60))
-        assertEquals("in 7 days", fresh.expiresIn)
-        fresh = fresh.copy(expires = Instant.now().plusSeconds(90 * 86_400))
-        assertEquals("in 3 months", fresh.expiresIn)
+        val newYork = ZoneId.of("America/New_York")
+        val june = LocalDateTime.of(2026, 6, 15, 0, 30).atZone(newYork).toInstant()
+        var fresh = AdminInvite(id = "i", to = "Sam", person = "p", app = "coach", state = AdminInvite.sent, expires = june.plusSeconds(7 * 86_400 - 60))
+        assertEquals("in 7 days", fresh.expiresIn(june, newYork))
+        fresh = fresh.copy(expires = june.plusSeconds(90 * 86_400))
+        assertEquals("in 3 months", fresh.expiresIn(june, newYork))
+        // Days are calendar dates. Just after midnight, a week that gains an hour on Nov 1 ends on that date; from midday it ends on Nov 2.
+        val beforeFallBack = LocalDateTime.of(2026, 10, 26, 0, 30).atZone(newYork).toInstant()
+        fresh = fresh.copy(expires = beforeFallBack.plusSeconds(7 * 86_400 - 60))
+        assertEquals(LocalDateTime.of(2026, 11, 1, 23, 29), fresh.expires.atZone(newYork).toLocalDateTime())
+        assertEquals("in 6 days", fresh.expiresIn(beforeFallBack, newYork))
+        val midday = LocalDateTime.of(2026, 10, 26, 12, 0).atZone(newYork).toInstant()
+        fresh = fresh.copy(expires = midday.plusSeconds(7 * 86_400 - 60))
+        assertEquals("in 7 days", fresh.expiresIn(midday, newYork))
     }
 
     /**
