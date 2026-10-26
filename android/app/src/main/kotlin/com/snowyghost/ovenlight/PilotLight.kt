@@ -315,6 +315,15 @@ class PilotLightStore(
         set(value) = preferences.putBoolean(BOUGHT_KEY, value)
 
     /**
+     * This phone bought Pilot Light on Play, or restored a purchase of it, ever: an answer with
+     * none doesn't clear it. Only such a phone asks Play while a computer lacks a purchase (rule
+     * 6), so a resubscribe made in the Play Store, with a new token, is found and acknowledged.
+     */
+    private var boughtHere: Boolean
+        get() = preferences.getBoolean(BOUGHT_HERE_KEY) || holdsOne
+        set(value) = preferences.putBoolean(BOUGHT_HERE_KEY, value)
+
+    /**
      * Play's purchase sheet was shown and Play hasn't been asked since: a purchase it took while
      * Ovenlight's process ended, before its listener ran, is found at the next return.
      */
@@ -433,6 +442,7 @@ class PilotLightStore(
         // while Ovenlight is closed is found then, and once the subscription ends, or the phone
         // is on another Play account, no launch starts billing.
         holdsOne = bought != null || mutablePending.value
+        if (holdsOne) boughtHere = true
         if (bought == null) {
             token = null
             return
@@ -458,9 +468,10 @@ class PilotLightStore(
 
     /**
      * Each of the owner's computers' Pilot Light, then what each lacks: the purchase this phone
-     * holds, or one another computer holds. While a computer still has none, a phone whose Play
-     * account holds Pilot Light asks Play once a launch, in case the purchase changed (a
-     * resubscribe, or a payment that came through, say). The computers are asked all at once.
+     * holds, or one another computer holds. While a computer has none the relay takes, a phone
+     * that bought on Play here asks Play once a launch, in case the purchase changed (a
+     * resubscribe in the Play Store, or a payment that came through, say). The computers are
+     * asked all at once.
      */
     suspend fun look(apps: List<WebApp>) {
         lastLook = now()
@@ -482,7 +493,7 @@ class PilotLightStore(
         }
         setComputers(found)
         forward()
-        if (holdsOne && lacking().isNotEmpty() && !restoredThisLaunch) {
+        if (boughtHere && lacking().isNotEmpty() && !restoredThisLaunch) {
             restoredThisLaunch = true
             restore()
         }
@@ -551,6 +562,7 @@ class PilotLightStore(
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
         const val CARD_KEY = "pilotLight.cardShown"
         const val BUYING_KEY = "pilotLight.playBuying"
+        const val BOUGHT_HERE_KEY = "pilotLight.playBoughtHere"
         const val TEST_OWED_KEY = "pilotLight.testOwed"
         const val ACTIVE_KEY = "pilotLight.activeComputers"
 
