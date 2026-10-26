@@ -177,6 +177,8 @@ class AppModel(context: Context) {
         object : PilotLightComputers {
             override suspend fun hosts(apps: List<WebApp>) = sharing.machines.value.filter { it.problem == null }.map { it.adminHost }
             override suspend fun pilotLight(host: String, proof: String?) = sharing.client(host)?.pilotLight(proof) ?: PilotLightAnswer.Failed
+            // An empty list says only that the tailnet status isn't in yet.
+            override fun owned() = nodes.ownersHosts.takeIf { nodes.ownerIsConnected && it.isNotEmpty() }
         },
         makeBilling = { updated -> PlayBilling(context, updated) },
         scope = scope,
@@ -184,6 +186,7 @@ class AppModel(context: Context) {
             PilotLightTest.sendIfDue(proof, push.fcmAddress, pushKeys, Sealing.GoCore, preferences) { PilotLightTest.post(relay, PilotLightRelay.session(relay), it) }
         },
         notificationsAllowed = { Build.VERSION.SDK_INT < 33 || RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS) },
+        turnedOn = { push.registerAgain() },
         now = SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) },
     )

@@ -33,6 +33,22 @@ val firebase: Map<String, String> = run {
     ).mapValues { (_, value) -> value?.toString().orEmpty() }
 }
 
+// A bundle signed for Play never ships without push: its build stops when any of Firebase's
+// settings is missing. Debug builds, and unsigned release builds such as CI's, go without them.
+val checkFirebase = tasks.register("checkFirebase") {
+    val missing = firebase.filterValues { it.isEmpty() }.keys.sorted()
+    val signed = providers.environmentVariable("PLAY_UPLOAD_KEYSTORE").isPresent
+    doLast {
+        if (signed && missing.isNotEmpty()) {
+            throw GradleException(
+                "No Firebase settings (${missing.joinToString()}), so this release would ship with push off: put google-services.json at " +
+                    "~/vault/ovenlight/google-services.json, or name it with -Povenlight.googleServices=<path>",
+            )
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkFirebase) }
+
 // The Go core, which scripts/build-android-core.sh builds into libs/ (cached) before every
 // build: arm64-v8a only for local debug builds, the release set when a release or bundle
 // task is asked for.

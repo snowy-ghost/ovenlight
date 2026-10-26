@@ -2,7 +2,8 @@
 # Checks a release bundle against what Play and the plan require: the SDK level, the
 # Go core's three ABIs aligned to 16 KB pages and built without a peerAPI server, the
 # license notices, no advertising ID or media permissions, the camera and microphone not
-# required, WebView metrics and Safe Browsing off, and nothing backed up or transferred.
+# required, WebView metrics and Safe Browsing off, Firebase asleep at launch, and nothing backed
+# up or transferred.
 # ship-play runs it as VERIFY_CMD, against the exact file it then uploads.
 #
 #   android/scripts/verify-bundle.sh <app-release.aab>
@@ -77,6 +78,12 @@ done
   fail "WebView metrics aren't opted out"
 [ "$(attr "/manifest/application/meta-data[@android:name='android.webkit.WebView.EnableSafeBrowsing']/@android:value")" = false ] ||
   fail "Safe Browsing isn't off"
+# Firebase sleeps until a computer has something to send (rule 6): nothing starts it at launch,
+# and it never fetches a token by itself.
+[ -z "$(attr "/manifest/application/provider[@android:name='com.google.firebase.provider.FirebaseInitProvider']/@android:name")" ] ||
+  fail "FirebaseInitProvider would start Firebase at launch"
+[ "$(attr "/manifest/application/meta-data[@android:name='firebase_messaging_auto_init_enabled']/@android:value")" = false ] ||
+  fail "Firebase Messaging would fetch a token by itself"
 [ "$(attr /manifest/application/@android:allowBackup)" = false ] && [ -n "$(attr /manifest/application/@android:dataExtractionRules)" ] ||
   fail "backups or device transfer could carry Ovenlight's data"
 
