@@ -570,6 +570,24 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightStore.coverage(expires: now - 1, computers: ["a": try status(active: false), "b": .tooOld], now: now), .none)
     }
 
+    /// Without a purchase of its own, the screen shows nothing until this opening has read the
+    /// owner's computers, so an owner covered through another store is never offered a second
+    /// subscription meanwhile.
+    @MainActor
+    func testTheOfferWaitsForTheComputers() {
+        for coverage in [PilotLightStore.Coverage.elsewhere, .none] {
+            XCTAssertNil(PilotLightView.shown(coverage, loaded: false))
+            XCTAssertEqual(PilotLightView.shown(coverage, loaded: true), coverage)
+        }
+    }
+
+    /// This iPhone's own purchase shows at once, with no wait for a computer that may sleep.
+    @MainActor
+    func testOwnPurchaseShowsWithoutWaiting() {
+        XCTAssertEqual(PilotLightView.shown(.own, loaded: false), .own)
+        XCTAssertEqual(PilotLightView.shown(.own, loaded: true), .own)
+    }
+
     /// The card speaks of the first thing Pilot Light would have helped with: a wait, then a
     /// refused notification, then missing copies.
     func testTheCardSaysWhatWasMissed() throws {

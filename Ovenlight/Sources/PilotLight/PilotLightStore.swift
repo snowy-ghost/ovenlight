@@ -149,8 +149,8 @@ final class PilotLightStore: ObservableObject {
         await loadComputers(apps: apps)
     }
 
-    /// Hands each computer what `handOffs` says, once a launch, so a purchase the relay turns
-    /// down isn't sent again and again.
+    /// Hands each computer what `handOffs` says. One that took it isn't handed it again this
+    /// launch; one that didn't is tried again as the computers next answer.
     func forward() async {
         guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent),
               let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
@@ -161,12 +161,10 @@ final class PilotLightStore: ObservableObject {
                     .send("PUT", "/v1/pilot-light", body: ["proof": proof], as: PilotLightStatus.self)
                 sent[host] = proof
                 computers[host] = .status(status)
-            } catch AdminError.unreachable {
-                // Asked again as the computers next answer.
             } catch AdminError.notFound {
                 computers[host] = .tooOld
             } catch {
-                sent[host] = proof
+                // Tried again as the computers next answer.
             }
         }
     }
@@ -325,13 +323,25 @@ struct PilotLightView: View {
     @State private var failure: String?
     @State private var mail: MailDraft?
     @State private var managing = false
+    /// This opening has read the owner's computers.
+    @State private var loaded = false
 
     static let privacyPolicy = URL(string: "https://ovenlight.app/privacy")!
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
 
+    /// What the screen shows: this iPhone's own purchase at once, else nothing until this
+    /// opening has read the owner's computers, so an owner covered through another store is
+    /// never offered a second subscription meanwhile.
+    static func shown(_ coverage: PilotLightStore.Coverage, loaded: Bool) -> PilotLightStore.Coverage? {
+        coverage == .own || loaded ? coverage : nil
+    }
+
     var body: some View {
         Group {
-            if store.coverage == .elsewhere {
+            switch Self.shown(store.coverage, loaded: loaded) {
+            case nil:
+                ProgressView()
+            case .elsewhere?:
                 ScrollView {
                     VStack(spacing: 16) {
                         PilotLightPitch()
@@ -344,7 +354,7 @@ struct PilotLightView: View {
                         PilotLightComputers(computers: store.computers, apps: registry.apps)
                     }
                 }
-            } else {
+            case .own?, .none?:
                 subscriptionStore
             }
         }
@@ -352,7 +362,10 @@ struct PilotLightView: View {
         .navigationBarTitleDisplayMode(.inline)
         .mailComposer($mail)
         .manageSubscriptionsSheet(isPresented: $managing)
-        .task { await store.loadComputers(apps: registry.apps) }
+        .task {
+            await store.loadComputers(apps: registry.apps)
+            loaded = true
+        }
     }
 
     private var subscriptionStore: some View {
