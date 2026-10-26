@@ -142,4 +142,27 @@ class RouterTests {
         router.appsChanged(listOf(app))
         assertEquals(app.id, router.openApp.value?.id)
     }
+
+    @Test
+    fun testANotificationsPageStaysOnItsApp() {
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"))
+        assertEquals("https://chores.example.ts.net/today?x=1#y", Router.page("/today?x=1#y", app))
+        assertEquals("https://chores.example.ts.net/", Router.page("/", app))
+        for (path in listOf(null, "", "today", "//evil.example/", "https://evil.example/", "/\\evil.example")) {
+            assertNull(path ?: "null", Router.page(path, app))
+        }
+    }
+
+    /** Android only: a tap on an app's notification opens the app at its page, and one for an app not on this phone opens nothing. */
+    @Test
+    fun testANotificationOpensItsAppAtItsPage() {
+        val opened = mutableListOf<Pair<String, String>>()
+        val router = Router(openPage = { app, url -> opened += app.name to url })
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        router.openNotification("other.example.ts.net", "/today", listOf(app))
+        assertNull(router.openApp.value)
+        router.openNotification("Chores.Example.ts.net.", "/today", listOf(app))
+        assertEquals(app.id, router.openApp.value?.id)
+        assertEquals(listOf("Chores" to "https://chores.example.ts.net/today"), opened)
+    }
 }

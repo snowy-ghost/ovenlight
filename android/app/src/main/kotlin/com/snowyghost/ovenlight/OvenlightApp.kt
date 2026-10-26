@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import android.Manifest
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -7,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.icu.text.Normalizer2
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -38,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import java.io.File
@@ -118,7 +121,10 @@ class AppModel(context: Context) {
         bootCount = { android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 0) },
     )
     // No page before WebView is ready: the update screen holds every one back.
-    val router = Router(isLocked = { lock.holdsLinks }, prepare = { if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(it) })
+    val router = Router(
+        isLocked = { lock.holdsLinks }, prepare = { if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(it) },
+        openPage = { app, url -> if (WebViewSetup.state.value == WebViewSetup.State.Ready) pool.page(app).open(url) },
+    )
     val nodes = NodeManager(
         TailnetCore, preferences, MembershipStore(ovenlight), nodesDirectory, scope, Dispatchers.IO, SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) }, debugBuild = BuildConfig.DEBUG,
@@ -129,7 +135,16 @@ class AppModel(context: Context) {
     // in the mailbox. Everything kept for it is in noBackupFilesDir, never backed up.
     private val pilotLight = File(context.noBackupFilesDir, "Ovenlight")
     private val pushKeys = PushKeys(File(pilotLight, "push-keys.json"), KeystorePushSeal(), Sealing.GoCore)
-    private val push = PushRegistration(pushKeys, preferences, nodes, scope, log = { OvenlightLog.i(it) })
+    private val notices = AndroidNotices(context)
+    private val firebase = FirebasePush(context)
+    val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, firebase, log = { OvenlightLog.i(it) })
+    private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences)) { record ->
+        record?.let { mailbox.revoke(it) }
+        mailbox.backgroundWork(15.seconds)
+    }
+
+    /** The line before Android's notification question, while it shows (see [askForNotifications]). */
+    val notificationPrompt = MutableStateFlow<String?>(null)
     private val relay = PilotLightRelay.url(preferences, BuildConfig.DEBUG)
     private val box = Mailbox(
         relay, PilotLightRelay.session(relay), CopyStore.shared, MailboxLedger(File(pilotLight, "mailbox.json")), File(pilotLight, "mailbox"), Sealing.GoCore,
@@ -197,7 +212,47 @@ class AppModel(context: Context) {
         heldLink = url
     }
 
+    /** A Firebase message, on the main thread (OvenlightMessagingService). */
+    suspend fun pushReceived(data: Map<String, String>) = delivery.receive(data)
+
+    /** Firebase's token, as the messaging service hands it: the answer to a registration waiting for one, or a new one. */
+    fun pushRegistered(token: String) {
+        if (!firebase.registered(token)) push.tokenRefreshed(token)
+    }
+
+    /** Android blocked or allowed Ovenlight's notifications or a channel, or the person answered its question. */
+    fun notificationsChanged() = push.registerAgain()
+
+    /** A tapped notification: the app its sealed message names, at its page, once a key opens it. */
+    fun openNotification(sealed: String) {
+        scope.launch {
+            val (host, path) = withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } ?: return@launch
+            router.openNotification(host, path, registry.apps)
+        }
+    }
+
+    /**
+     * Android 13 and later start every app with notifications off, so Ovenlight asks once, when a
+     * computer first has something to send this phone (a reply said `push`), with a line naming
+     * the app first, as the iPhone's question for a guest does.
+     */
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || notices.enabled || preferences.getBoolean(ASKED_NOTIFICATIONS_KEY)) return
+        val hosts = push.wantedHosts
+        val app = registry.apps.firstOrNull { it.hasConnector && Discovery.normalizedHost(it.host) in hosts } ?: return
+        val line = PushCopy.prompt(app.sharedBy, app.name)
+        router.afterClear { notificationPrompt.value = line }
+    }
+
+    /** The line was answered: Android's own question follows a Continue, once. */
+    fun notificationPromptAnswered() {
+        notificationPrompt.value = null
+        preferences.putBoolean(ASKED_NOTIFICATIONS_KEY, true)
+    }
+
     init {
+        // A message that starts the process finds Firebase started, while this phone has a token.
+        if (push.token != null) firebase.start()
         nodes.canHear = { TailnetCore.online.value && !lifecycle.inExcursion }
         nodes.owner.launcherApps = { registry.apps }
         nodes.appsForCopies = { registry.apps }
@@ -306,6 +361,7 @@ class AppModel(context: Context) {
         TailnetCore.reportNetwork()
         nodes.didBecomeActive()
         scope.launch { guests.resumePending() }
+        askForNotifications()
         // Back from another app, the page on screen looks for its computer or brings a copy.
         pool.cameToFront()
         // The launcher has no pull to refresh; Ovenlight looks for new apps each time it comes
@@ -342,6 +398,8 @@ class Router(
     private val isLocked: () -> Boolean = { false },
     /** Makes the app's page, so it loads while a screen closes before it opens. */
     private val prepare: (WebApp) -> Unit = {},
+    /** Opens a page of the app's, as a notification's tap asks (see [openNotification]). */
+    private val openPage: (WebApp, String) -> Unit = { _, _ -> },
 ) {
     val openApp = MutableStateFlow<WebApp?>(null)
     val sheet = MutableStateFlow<RootSheet?>(null)
@@ -354,6 +412,9 @@ class Router(
      * or that waits for Ovenlight to unlock.
      */
     private var pending: ((WebApp) -> Boolean)? = null
+
+    /** The page a tapped notification names, for the app [pending] waits for. */
+    private var pendingPage: String? = null
 
     /** True from the moment the app or a sheet shows until it has finished closing. */
     private var appOnScreen = false
@@ -456,6 +517,7 @@ class Router(
         fun item(key: String) = items.firstOrNull { removingPercentEncoding(it[0]) == key }?.getOrNull(1)?.let(::removingPercentEncoding)
         val id = item("id")
         val name = item("app")
+        pendingPage = null
         pending = when {
             id != null -> { app -> app.id.toString() == id }
             name != null -> { app -> sameName(app.name, name) }
@@ -470,7 +532,28 @@ class Router(
         val wanted = pending ?: return
         val app = apps.firstOrNull(wanted) ?: return
         pending = null
+        pendingPage?.let { page(it, app) }?.let { openPage(app, it) }
+        pendingPage = null
         open(app)
+    }
+
+    /** A tapped notification: its app, at the page it names, once Ovenlight is unlocked. */
+    fun openNotification(host: String, path: String?, apps: List<WebApp>) {
+        val host = Discovery.normalizedHost(host)
+        if (apps.none { Discovery.normalizedHost(it.host) == host }) return
+        pending = { Discovery.normalizedHost(it.host) == host }
+        pendingPage = path
+        appsChanged(apps)
+    }
+
+    companion object {
+        /** A page of the app a notification names: a path on the app's own host, never another site. */
+        fun page(path: String?, app: WebApp): String? {
+            if (path == null || !path.startsWith("/") || path.startsWith("//") || '\\' in path) return null
+            val start = app.startURL
+            val url = runCatching { start.resolve(URI(path)) }.getOrNull() ?: return null
+            return url.takeIf { it.scheme == start.scheme && it.host == start.host && it.port == start.port }?.toString()
+        }
     }
 }
 
@@ -553,6 +636,9 @@ fun RootView(model: AppModel) {
 internal val launcherIcons = mutableMapOf<UUID, Offset>()
 
 private const val APP_ZOOM_MILLIS = 300
+
+/** Ovenlight asked for notifications once (AppModel.askForNotifications). */
+private const val ASKED_NOTIFICATIONS_KEY = "pilotLight.asked"
 
 /**
  * The open app over the launcher, growing from its icon and shrinking back into it (the
@@ -649,6 +735,20 @@ private fun DialogLayer(model: AppModel) {
             onDispose { router.sheetDismissed() }
         }
         AddAppView(model, onClose = { if (router.sheet.value == RootSheet.AddApp) router.sheet.value = null })
+    }
+    val prompt by model.notificationPrompt.collectAsState()
+    val context = LocalContext.current
+    prompt?.let { line ->
+        AlertDialog(
+            onDismissRequest = model::notificationPromptAnswered,
+            text = { Text(line) },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.notificationPromptAnswered()
+                    if (Build.VERSION.SDK_INT >= 33) RuntimePermissions.request(context, listOf(Manifest.permission.POST_NOTIFICATIONS)) { model.notificationsChanged() }
+                }) { Text(stringResource(R.string.continue_button)) }
+            },
+        )
     }
     val notice by model.guests.notice.collectAsState()
     notice?.let { shown ->

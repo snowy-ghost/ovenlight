@@ -70,6 +70,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RichTooltip
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipAnchorPosition
@@ -110,6 +111,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -147,8 +150,12 @@ data class AppChromeActions(
     val lock: () -> Unit = {},
     /** While a copy shows: what it is, and Try again. */
     val aboutCopy: () -> Unit = {},
+    /** Apps served by an Ovenlight connector: whether this phone takes the app's notifications (Pilot Light), and the switch. */
+    val notifications: Notifications? = null,
 ) {
     data class Leave(val owner: String, val action: () -> Unit)
+
+    data class Notifications(val isOn: Boolean, val set: (Boolean) -> Unit)
 }
 
 /**
@@ -689,6 +696,18 @@ private fun AppMenuItems(app: WebApp, actions: AppChromeActions, close: () -> Un
             )
         }
     }
+    actions.notifications?.let { notifications ->
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.notifications)) },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_notifications), contentDescription = null) },
+            trailingIcon = { Switch(checked = notifications.isOn, onCheckedChange = null) },
+            onClick = {
+                close()
+                notifications.set(!notifications.isOn)
+            },
+            modifier = Modifier.semantics { toggleableState = ToggleableState(notifications.isOn) },
+        )
+    }
     AppMenuItem(close, ConnectionCopy.reportProblem, R.drawable.ic_flag, action = actions.reportProblem)
     actions.leave?.let { AppMenuItem(close, ConnectionCopy.leaveApps(it.owner), R.drawable.ic_logout, destructive = true, action = it.action) }
     HorizontalDivider()
@@ -826,6 +845,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     val online by TailnetCore.online.collectAsState()
     var notSaved by remember { mutableStateOf(false) }
     var aboutCopy by remember { mutableStateOf(false) }
+    var notificationsOn by remember(app.host) { mutableStateOf(model.push.isOn(app)) }
     val haptics = LocalHapticFeedback.current
     val announcer = remember(page) { CopyAnnouncer() }
 
@@ -898,6 +918,14 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
             leave = membership?.let { owner -> AppChromeActions.Leave(owner.ownerName) { leaving = owner } },
             lock = model.lock::lock,
             aboutCopy = { aboutCopy = true },
+            notifications = if (app.hasConnector) {
+                AppChromeActions.Notifications(notificationsOn) {
+                    notificationsOn = it
+                    model.push.setOn(it, app)
+                }
+            } else {
+                null
+            },
         ),
         controller,
         header,

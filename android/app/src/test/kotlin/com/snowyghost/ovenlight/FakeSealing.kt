@@ -28,6 +28,17 @@ internal class FakeSealing : Sealing {
     override fun slotName(publicKey: ByteArray): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(sha256("ovenlight slot v1".toByteArray() + publicKey).copyOf(16))
 
+    /** As a manifest is sealed here, in standard base64, as the relay carries a notification. */
+    override fun openPush(privateKey: ByteArray, sealed: String): ByteArray {
+        val raw = Base64.getDecoder().decode(sealed)
+        val key = publicKey(privateKey)
+        if (raw.size <= key.size || !raw.copyOf(key.size).contentEquals(key)) throw GeneralSecurityException("sealed to another key")
+        return raw.copyOfRange(key.size, raw.size)
+    }
+
+    /** [plain] sealed as a notification for [privateKey]'s public half. */
+    fun sealPush(plain: String, privateKey: ByteArray): String = Base64.getEncoder().encodeToString(publicKey(privateKey) + plain.toByteArray())
+
     override fun openManifest(privateKey: ByteArray, sealed: ByteArray): ByteArray {
         if (sealed.size <= 32 || !sealed.copyOf(32).contentEquals(publicKey(privateKey))) throw GeneralSecurityException("sealed to another key")
         return sealed.copyOfRange(32, sealed.size)
