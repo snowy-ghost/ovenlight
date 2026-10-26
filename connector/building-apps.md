@@ -431,7 +431,7 @@ finds its storage as the person left it
 
 ## Notifications
 
-When the owner has Pilot Light, a subscription in Ovenlight on their iPhone, an app can
+When the owner has Pilot Light, a subscription in Ovenlight on their phone, an app can
 notify the people who use it. Without it, the connector answers 402 with
 `not_subscribed`, so build nothing that only works with notifications.
 
@@ -457,9 +457,9 @@ and `--path`, or `--everyone`.
 
 - Notify from something that happened (a chore given to someone, a timer done), only the
   people it concerns, and never on a visit. Each app may send 60 an hour to one person.
-- Keep the title short: the iPhone already shows the app's name above it.
+- Keep the title short: the phone already shows the app's name above it.
 - To try it, `ovenlight notify <slug> --to <the owner's login> --title Test`. "Sent to no
-  device" means the owner's iPhone hasn't registered yet: ask them to open the app in
+  phone" means the owner's phone hasn't registered yet: ask them to open the app in
   Ovenlight once.
 
 ## The loop

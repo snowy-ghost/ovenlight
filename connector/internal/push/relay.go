@@ -89,6 +89,9 @@ type Relay struct {
 	// the purchase counts, and the newer proof the relay holds for it (a renewal or a
 	// replaced token), "" for none, which the connector keeps in place of its own.
 	Answered func(sent, newer string, until time.Time)
+	// Hold, when set, answers a request under proof in the relay's place: an error it
+	// returns, the request returns without sending anything.
+	Hold func(proof string) error
 }
 
 // Send hands the relay sealed messages, MaxBatch at a time, and returns what became of
@@ -155,6 +158,11 @@ func requestTimeout(size int) time.Duration {
 
 // do sends one request carrying proof, and hands Answered what the answer says of it.
 func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any) error {
+	if r.Hold != nil {
+		if err := r.Hold(proof); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout(len(data)))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, r.Base+path, bytes.NewReader(data))

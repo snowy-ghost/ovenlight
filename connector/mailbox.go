@@ -227,12 +227,15 @@ type boxRound struct {
 	// maxBoxApp, and of devices sweepPush is yet to revoke.
 	kept     map[string]bool
 	tooLarge map[string]bool
+	// rejoined are the slots of revocations whose phone holds the app's key as a member
+	// again: they go, from the ledger and so from the relay.
+	rejoined []string
 }
 
 func (d *daemon) mailboxRound() {
 	p, box := d.pilot, d.pilot.box
 	now := p.now().Round(0)
-	proof, refused := p.current(time.Hour)
+	proof, refused := p.current()
 	box.mu.Lock()
 	held := now.Before(box.hold) || refused // the round the failure set stays due
 	if !held {
@@ -350,6 +353,12 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 		owner := n.ownerLogin()
 		people := map[string][]keyed{}
 		for _, reg := range sealable(d.pilot.reg.For(app.Slug, func(reg push.Registration) bool { return d.stillReaches(reg, app, owner) })) {
+			// A revocation sealed for this key, as for a guest removed and invited again
+			// on the same phone, would end the access they have now: it goes.
+			if key := slotKey(reg); r.rec.Slots[key].Device != nil {
+				delete(r.rec.Slots, key)
+				r.rejoined = append(r.rejoined, key)
+			}
 			role := RoleGuest
 			if reg.Owner {
 				role = RoleOwner
@@ -946,6 +955,9 @@ func (r *boxRound) settle(sent []sentSlot) {
 				pending[push.BoxManifest+"/"+seal.SlotName(raw)] = true
 			}
 		}
+		for _, key := range r.rejoined {
+			delete(f.Slots, key)
+		}
 		for _, s := range sent {
 			f.Slots[s.target.key] = s.slot
 		}
@@ -1102,7 +1114,8 @@ func (r *boxRound) retryWake(to push.Address) time.Time {
 }
 
 // failed backs the loop off after the relay refused this computer or couldn't be
-// reached: a 402 for an hour (current), a rate limit for its Retry-After, another
+// reached: a 402 for an hour (and none goes while the purchase stays refused, see
+// pilot.hold), a rate limit for its Retry-After, another
 // refusal for an hour, and anything else for mailboxRetry.
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box

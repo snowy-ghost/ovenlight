@@ -835,16 +835,20 @@ func TestNotify(t *testing.T) {
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) || !strings.Contains(err.Error(), "Opening Ovenlight") {
 		t.Errorf("refused purchase: %v", err)
 	}
-	// The refusal is kept for ten minutes: notify answers it without asking the relay.
+	// The refusal is kept until a phone hands the purchase on: notify answers it without
+	// asking the relay.
 	relay.setRefuse(nil)
 	asked := len(relay.calls("/v1/send"))
+	clock.add(3 * time.Hour)
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) || len(relay.calls("/v1/send")) != asked {
 		t.Errorf("a refusal kept: %v, %d sends", err, len(relay.calls("/v1/send"))-asked)
 	}
 	if v := d.pilotView(); !v.Refused || v.Active || v.Apps[0].Refused != 3 {
 		t.Errorf("view after a refusal: %+v", v)
 	}
-	clock.add(notifyRefusalKept)
+	if proof, _ := d.pilot.current(); d.pilot.setProof(proof) != nil {
+		t.Fatal("handing it on again")
+	}
 	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); err != nil {
 		t.Errorf("asked again after the refusal: %v", err)
 	}
@@ -1186,10 +1190,10 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 		t.Fatal("still watched after the stop")
 	}
 
-	// A relay that refuses the purchase isn't asked again each minute: only once the
-	// purchase or the owner's devices change.
+	// A relay that refuses this computer, past the purchase's 10, isn't asked again each
+	// minute: only hourly, or once the purchase or the owner's devices change.
 	clock.add(heartbeatEvery)
-	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	relay.setRefuse(&push.Error{Status: 403, Code: push.CodeTooManyConnectors})
 	d.heartbeat()
 	n0 := len(relay.calls("/v1/heartbeat"))
 	clock.add(2 * time.Minute)
@@ -1208,6 +1212,27 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	d.heartbeat()
 	if len(relay.calls("/v1/heartbeat")) != n0+2 || d.pilot.st.Watched == "" {
 		t.Fatal("a change of devices didn't try again")
+	}
+
+	// A purchase the relay answers 402 for gets no request at all, a change of devices
+	// included, until a phone hands it on: its watch ends without one too.
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	relay.setRefuse(nil)
+	n1 := len(relay.requests)
+	for range 3 {
+		clock.add(time.Hour)
+		register(n, ownerID, newDevice(t, "g7").body(true))
+		d.heartbeat()
+	}
+	if len(relay.requests) != n1 || d.pilot.st.Watched != "" {
+		t.Fatalf("under a refused purchase: %d requests, watched %q", len(relay.requests)-n1, d.pilot.st.Watched)
+	}
+	d.pilot.setProof(d.pilot.st.Proof)
+	d.heartbeat()
+	if len(relay.calls("/v1/heartbeat")) != n0+4 || d.pilot.st.Watched == "" {
+		t.Fatal("handing it on didn't check in")
 	}
 }
 
