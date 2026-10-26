@@ -825,7 +825,7 @@ private suspend fun WebView.evaluate(script: String): String? = suspendCancellab
  * problem and Leave. [app] is as the registry lists it now, so a rename shows.
  */
 @Composable
-fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, onClose: () -> Unit) {
+fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val loaded by page.hasLoadedOnce.collectAsState()
@@ -892,7 +892,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     AppChrome(
         app, icon, loaded,
         AppChromeActions(
-            home = onClose,
+            home = exits::home,
             reload = page::reload,
             share = shareable?.let { (machine, admin) -> { model.composer.value = InviteComposer(machine, admin) } },
             sendFeedback = if (app.hasConnector && loaded && copyMade == null) {
@@ -961,7 +961,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     leaving?.let { membership ->
         LeaveConfirmation(membership.ownerName, onDismiss = { leaving = null }) {
             // As iOS: the app closes first, then its owner's apps go, this one among them.
-            onClose()
+            exits.leaving()
             model.scope.launch { model.guests.leave(membership.id) }
         }
     }

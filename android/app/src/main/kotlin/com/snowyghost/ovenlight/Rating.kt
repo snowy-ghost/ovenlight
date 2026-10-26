@@ -59,6 +59,19 @@ class RatingPrompt(private val store: KeyValueStore, private val version: String
     }
 }
 
+/**
+ * The ways out of an open app. Back to the launcher may ask for a rating (see [RatingPrompt]).
+ * Leaving the app's owner never does, since the app goes, and the launcher may become the welcome.
+ */
+class AppExits(private val close: () -> Unit, private val opened: () -> Boolean, private val backOnLauncher: (opened: Boolean) -> Unit) {
+    fun home() {
+        backOnLauncher(opened())
+        close()
+    }
+
+    fun leaving() = close()
+}
+
 /** Ovenlight's page on Google Play, in the Play Store app, or on the web where there's none, in a task of its own. */
 object StorePage {
     const val MARKET = "market://details?id=com.snowyghost.ovenlight"
