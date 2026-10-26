@@ -197,31 +197,41 @@ this app (Pilot Light):
 {"key": "<the phone's X25519 public key for this app, base64>", "to": {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}}, "alerts": true, "wakes": true, "sleep": true, "misses": {"none": 1, "old": 2}}
 ```
 
-`to` is where the phone takes pushes, an object naming exactly one transport (`apns` now).
-A phone with none, such as an iPhone whose push registration failed, leaves it out, and
-still gets mailbox copies. `alerts` sends it this app's notifications, `wakes` a push
-when its mailbox copy changes, and `sleep` the computer's sleep alert, honored only from
-the owner. Each needs `to`. On iPhone, `alerts` is notifications allowed and the app not
-muted, `sleep` is notifications allowed, and `wakes` is always true, since a background
-push needs no permission.
+`to` is where the phone takes pushes, an object naming exactly one transport: `apns` for
+an iPhone's APNs device token, or `{"fcm": {"token": "<FCM registration token>"}}` for an
+Android phone's, 32 to 4,096 letters, digits and `_:.-`, kept as given since its case
+matters. A phone with none, such as an iPhone whose push registration failed or an Android
+phone before an answer says `push`, leaves it out, and still gets mailbox copies. `alerts`
+sends it this app's notifications, `wakes` a push when its mailbox copy changes, and
+`sleep` the computer's sleep alert, honored only from the owner. Each needs `to`. On
+iPhone, `alerts` is notifications allowed and the app not muted, `sleep` is notifications
+allowed, and `wakes` is always true, since a background push needs no permission.
 
 `misses` is optional: the times since the last registration that the person opened the
 app while its computer couldn't be reached and found no copy (`none`) or an old one
 (`old`). They count toward the app's `missing` and `old` in `GET /v1/pilot-light`, or
 its `copiesOff` when Keep Warm keeps no copy for that person, at most 100 a device a day.
 
+A registration answers `{"push": bool}`: `true` when this computer has Pilot Light and the
+registration gets alerts (`alerts`, or `sleep` from the owner) or wakes (`wakes`, for an
+app that keeps this person's copies in the mailbox), so its address would be used. An
+Android phone starts Firebase only once an answer says so, and the iPhone ignores it. A
+change after the answer (Pilot Light starting or lapsing, the app's Keep Warm) reaches the
+phone at its next registration, which comes at each launch.
+
 `{"key": "...", "remove": true}` is for an app removed from Ovenlight, which deletes its
 key there: the connector forgets the calling device's registration for the app, and the
-same person's with that key. Answers `{}`, 400 `bad_request` for a malformed body, key
-(one nothing can be sealed for included) or `to`, and 405 `bad_request` for a method
-other than POST. Ovenlight sends it when the app's computer answers, once each launch and
-again whenever it changes (a new address, key or switch), at once when the person turns
-the app's notifications on or off in its menu, and with `remove: true` when they remove
-the app, at each look until the connector takes it, for 30 days at most. The connector
-keeps one registration for each app and device, and for each app and person's key, since
-one phone can reach it as two tailnet devices. Two phones keep two, with or without an
-address. It forgets one once the device no longer reaches the app or the push service no longer
-takes its address. How messages are sealed: [security.md](security.md#pilot-light).
+same person's with that key. It answers `{}`. Both answer 400 `bad_request` for a
+malformed body, key (one nothing can be sealed for included) or `to`, and 405
+`bad_request` for a method other than POST. Ovenlight registers when the app's computer
+answers, once each launch and again whenever it changes (a new address, key or switch), at
+once when the person turns the app's notifications on or off in its menu, and sends
+`remove: true` when they remove the app, at each look until the connector takes it, for 30
+days at most. The connector keeps one registration for each app and device, and for each
+app and person's key, since one phone can reach it as two tailnet devices. Two phones keep
+two, with or without an address. It forgets one once the device no longer reaches the app
+or the push service no longer takes its address. How messages are sealed:
+[security.md](security.md#pilot-light).
 
 ### `POST /__ovenlight/feedback`
 
