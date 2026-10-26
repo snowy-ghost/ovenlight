@@ -149,11 +149,15 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 var errCut = &push.Error{}
 
 // tokenOf is the APNs token a message or wake is addressed to.
-// tokenOf is a message's APNs or FCM token.
+// tokenOf is a message's APNs token, or its FCM token or installation ID.
 func tokenOf(m any) string {
 	to, _ := m.(map[string]any)["to"].(map[string]any)
 	for _, transport := range to {
-		token, _ := transport.(map[string]any)["token"].(string)
+		fields, _ := transport.(map[string]any)
+		if fid, ok := fields["fid"].(string); ok {
+			return fid
+		}
+		token, _ := fields["token"].(string)
 		return token
 	}
 	return ""

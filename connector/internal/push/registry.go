@@ -44,24 +44,36 @@ type APNs struct {
 	Sandbox bool   `json:"sandbox"`
 }
 
-// FCM is an Android phone's Firebase Cloud Messaging registration token, kept as given:
-// unlike an APNs token, its case matters.
+// FCM is an Android phone's address with Firebase Cloud Messaging: its installation ID,
+// or on a phone whose Play services predate FID registration, its registration token.
+// Exactly one, kept as given: unlike an APNs token, its case matters.
 type FCM struct {
-	Token string `json:"token"`
+	FID   string `json:"fid,omitempty"`
+	Token string `json:"token,omitempty"`
 }
 
 // ErrAddress is an address that names no transport Ovenlight knows, or a malformed one.
-var ErrAddress = errors.New(`"to" must be {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}} or {"fcm": {"token": "<FCM registration token>"}}`)
+var ErrAddress = errors.New(`"to" must be {"apns": {"token": "<APNs device token, lowercase hex>", "sandbox": false}}, {"fcm": {"fid": "<Firebase installation ID>"}} or {"fcm": {"token": "<FCM registration token>"}}`)
 
 // Check reports whether a is an address pushes can go to.
 func (a *Address) Check() error {
 	switch {
 	case a == nil || (a.APNs == nil) == (a.FCM == nil):
 		return ErrAddress
-	case a.APNs != nil && !ValidToken(a.APNs.Token), a.FCM != nil && !validFCMToken(a.FCM.Token):
+	case a.APNs != nil && !ValidToken(a.APNs.Token):
+		return ErrAddress
+	case a.FCM != nil && (a.FCM.FID == "") == (a.FCM.Token == ""),
+		a.FCM != nil && a.FCM.FID != "" && !validFID(a.FCM.FID),
+		a.FCM != nil && a.FCM.Token != "" && !validFCMToken(a.FCM.Token):
 		return ErrAddress
 	}
 	return nil
+}
+
+// validFID reports whether f looks like a Firebase installation ID: 22 letters, digits,
+// _ and -.
+func validFID(f string) bool {
+	return len(f) == 22 && strings.Trim(f, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
 }
 
 // validFCMToken reports whether t looks like an FCM registration token: 32 to 4,096
@@ -86,6 +98,8 @@ func (a *Address) ID() string {
 		return ""
 	case a.APNs != nil:
 		return "apns:" + a.APNs.Token
+	case a.FCM != nil && a.FCM.FID != "":
+		return "fcm:" + a.FCM.FID
 	case a.FCM != nil:
 		return "fcm:" + a.FCM.Token
 	}

@@ -179,6 +179,27 @@ func TestFCMAddress(t *testing.T) {
 	if upper.ID() == a.ID() {
 		t.Error("tokens differing in case share an ID")
 	}
+
+	// An installation ID, where the phone's Play services register by it.
+	const fid = "cR_8x-Q2zF0aB1cD2eF3gH"
+	var f Address
+	if err := json.Unmarshal([]byte(`{"fcm": {"fid": "`+fid+`"}}`), &f); err != nil || f.Check() != nil || f.ID() != "fcm:"+fid {
+		t.Fatalf("a good FID address: %v, %v, %q", err, f.Check(), f.ID())
+	}
+	if out, _ := json.Marshal(f); string(out) != `{"fcm":{"fid":"`+fid+`"}}` {
+		t.Errorf("written back as %s", out)
+	}
+	for _, bad := range []string{"", fid[:21], fid + "a", fid[:21] + ".", fid[:21] + ":", fid[:21] + "é"[:1]} {
+		if err := (&Address{FCM: &FCM{FID: bad}}).Check(); !errors.Is(err, ErrAddress) {
+			t.Errorf("FID %q: %v", bad, err)
+		}
+	}
+	if err := (&Address{FCM: &FCM{FID: fid, Token: token}}).Check(); !errors.Is(err, ErrAddress) {
+		t.Errorf("a FID and a token at once: %v", err)
+	}
+	if !strings.Contains(ErrAddress.Error(), `"fid"`) || !strings.Contains(ErrAddress.Error(), `"token"`) {
+		t.Errorf("ErrAddress doesn't name both FCM shapes: %v", ErrAddress)
+	}
 }
 
 func TestRegistryKeepsOnePerAppAndKey(t *testing.T) {
