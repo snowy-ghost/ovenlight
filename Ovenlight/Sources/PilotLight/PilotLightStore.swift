@@ -15,7 +15,9 @@ final class PilotLightStore: ObservableObject {
     nonisolated static let productIDs = ["com.snowyghost.ovenlight.pilotlight.yearly", "com.snowyghost.ovenlight.pilotlight.monthly"]
 
     /// The purchase that covers now, as the App Store signed it.
-    @Published private(set) var transaction: String?
+    @Published private(set) var transaction: String? {
+        didSet { coverageChanged() }
+    }
     /// The purchase as connectors and the relay take it.
     var proof: String? { transaction.map { "apple:" + $0 } }
     /// False once the subscription is set not to renew: the Pilot Light screen's mail link
@@ -28,10 +30,21 @@ final class PilotLightStore: ObservableObject {
     @Published private(set) var computers: [String: Computer] = [:] {
         didSet { remember() }
     }
-    /// Each computer's last `active` bit, by admin host, kept across launches (the bit only,
-    /// never its purchase): one that doesn't answer still covers the owner as it last said.
-    @Published private(set) var remembered = UserDefaults.standard.dictionary(forKey: PilotLightStore.rememberedKey) as? [String: Bool] ?? [:]
-    private static let rememberedKey = "pilotLightActive"
+    /// Each computer whose Pilot Light was on when it last answered, by admin host, with the
+    /// expiry the relay gave it, or the time it answered when the relay gave none. Kept across
+    /// launches, never with its purchase: one that doesn't answer still covers the owner, until
+    /// that time and the relay's grace pass.
+    @Published private(set) var remembered: [String: Date] = PilotLightStore.saved() {
+        didSet { coverageChanged() }
+    }
+    private static let rememberedKey = "pilotLightOn"
+    private static func saved() -> [String: Date] {
+        (UserDefaults.standard.dictionary(forKey: rememberedKey) as? [String: Double] ?? [:]).mapValues(Date.init(timeIntervalSince1970:))
+    }
+    /// How long the relay counts a purchase past its expiry while the store catches up.
+    static let grace: TimeInterval = 3 * 24 * 3600
+    /// Set once notifications that interrupt have been asked for (see `coverageChanged`).
+    static let askedKey = "pilotLightAskedForAlerts"
 
     enum Computer: Equatable {
         case status(PilotLightStatus)
@@ -58,36 +71,69 @@ final class PilotLightStore: ObservableObject {
         case none
     }
 
-    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered) }
+    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, now: .now) }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
 
     /// `entitled` is any purchase this iPhone holds, one in a billing grace period, past its
     /// expiry, included: the relay still takes it, and Apple's sheet is where to fix the payment.
-    /// A computer that hasn't answered this launch counts as it last said.
-    static func coverage(entitled: Bool, computers: [String: Computer], remembered: [String: Bool]) -> Coverage {
+    /// A computer that hasn't answered this launch counts as it last said, until its time in
+    /// `remembered` and the relay's grace pass.
+    static func coverage(entitled: Bool, computers: [String: Computer], remembered: [String: Date], now: Date) -> Coverage {
         if entitled { return .own }
         let answered = computers.values.contains { if case .status(let status) = $0 { status.active } else { false } }
-        let unanswered = remembered.contains { host, active in active && computers[host] == nil }
+        let unanswered = remembered.contains { host, until in computers[host] == nil && now <= until + grace }
         return answered || unanswered ? .elsewhere : .none
     }
 
-    /// The bits to keep: each computer's answer replaces its own, a connector too old for
-    /// Pilot Light keeps none, and a computer no longer among the owner's (`owners`, when the
-    /// owner's network is known) drops its.
-    static func remembering(_ remembered: [String: Bool], computers: [String: Computer], owners: Set<String>) -> [String: Bool] {
-        var kept = owners.isEmpty ? remembered : remembered.filter { owners.contains(Discovery.normalizedHost($0.key)) }
+    /// The computers to keep: each answer replaces its computer's, on with its expiry or `now`
+    /// and dropped when off or too old for Pilot Light. One past its time and the relay's
+    /// grace, and one no longer among the owner's (`owners`, when the owner's network is
+    /// known), drop out.
+    static func remembering(_ remembered: [String: Date], computers: [String: Computer], owners: Set<String>, now: Date) -> [String: Date] {
+        var kept = remembered.filter { host, until in
+            now <= until + grace && (owners.isEmpty || owners.contains(Discovery.normalizedHost(host)))
+        }
         for (host, computer) in computers {
-            if case .status(let status) = computer { kept[host] = status.active } else { kept[host] = nil }
+            if case .status(let status) = computer, status.active { kept[host] = status.expires ?? now } else { kept[host] = nil }
         }
         return kept
     }
 
     private func remember() {
-        let kept = Self.remembering(remembered, computers: computers, owners: NodeManager.shared.ownersHosts)
+        let kept = Self.remembering(remembered, computers: computers, owners: NodeManager.shared.ownersHosts, now: .now)
         guard kept != remembered else { return }
         remembered = kept
-        UserDefaults.standard.set(kept, forKey: Self.rememberedKey)
+        UserDefaults.standard.set(kept.mapValues(\.timeIntervalSince1970), forKey: Self.rememberedKey)
+    }
+
+    /// Stop Using My Own Computers and Sign Out: none of the owner's computers is remembered.
+    func ownerForgotten() {
+        computers = [:]
+        remembered = [:]
+        UserDefaults.standard.removeObject(forKey: Self.rememberedKey)
+    }
+
+    /// The first time Pilot Light covers this phone, whatever covered it (a purchase here or
+    /// restored, Ask to Buy approved later, or one through another store), notifications that
+    /// interrupt are asked for, once: until then the sleep alert would arrive quietly.
+    private func coverageChanged() {
+        guard coverage != .none else { return }
+        Task { await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() } }
+    }
+
+    /// The question while it's up, so a caller that comes meanwhile (refresh, before its
+    /// test) waits for the answer.
+    private static var asking: Task<Void, Never>?
+
+    static func askOnce(defaults: UserDefaults, _ ask: @escaping @MainActor () async -> Void) async {
+        if let asking { return await asking.value }
+        guard !defaults.bool(forKey: askedKey) else { return }
+        defaults.set(true, forKey: askedKey)
+        let task = Task { await ask() }
+        asking = task
+        await task.value
+        asking = nil
     }
 
     /// At launch: purchases made elsewhere (another iPhone, a renewal) arrive as updates.
@@ -115,6 +161,12 @@ final class PilotLightStore: ObservableObject {
         isLapsing = await Self.isLapsing()
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
         await forward()
+        // Owed until the relay says it reached this phone: tried at each refresh, which every
+        // return to the front brings.
+        if transaction != nil {
+            await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
+            await PilotLightTest.sendIfDue()
+        }
     }
 
     /// What the subscription's renewal info says, true when it can't say.
@@ -164,7 +216,7 @@ final class PilotLightStore: ObservableObject {
             }
             for await (host, computer) in group { found[host] = computer ?? computers[host] }
         }
-        if found != computers { computers = found }
+        if found != computers { computers = found } else { remember() }
         await forward()
     }
 
@@ -263,8 +315,23 @@ enum PilotLightTest {
         return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
     }
 
+    /// A test under way, so a second refresh meanwhile doesn't send another.
+    @MainActor private static var sending = false
+
+    /// Whether the relay's answer says the test reached the phone. It answers 200 whatever
+    /// the push service said, with `{"result": {"status": ...}}`, and only `sent` means it went.
+    static func reached(_ data: Data, status: Int?) -> Bool {
+        guard status == 200, let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = answer["result"] as? [String: Any] else { return false }
+        return result["status"] as? String == "sent"
+    }
+
+    /// Sends the test once per original transaction, counted only once it reached the phone.
     @MainActor
     static func sendIfDue(defaults: UserDefaults = .standard) async {
+        guard !sending else { return }
+        sending = true
+        defer { sending = false }
         guard let proof = PilotLightStore.shared.proof, let token = PushRegistration.shared.token,
               let original = await PilotLightStore.originalID(), let key = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true),
               !(defaults.stringArray(forKey: sentKey) ?? []).contains(original),
@@ -276,7 +343,8 @@ enum PilotLightTest {
         request.httpBody = body(proof: proof, token: token, sealed: sealed)
         let session = PilotLightRelay.session()
         defer { session.finishTasksAndInvalidate() }
-        guard let (_, response) = try? await session.cappedData(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+        guard let (data, response) = try? await session.cappedData(for: request),
+              reached(data, status: (response as? HTTPURLResponse)?.statusCode) else { return }
         defaults.set((defaults.stringArray(forKey: sentKey) ?? []) + [original], forKey: sentKey)
     }
 }
@@ -292,6 +360,9 @@ struct PilotLightStatus: Decodable, Equatable {
     var proof: String?
     /// What each published app missed for want of Pilot Light, over 7 days.
     var apps: [AppCounts]
+    /// When the purchase stops counting, as the relay last told the connector: none before its
+    /// first answer.
+    var expires: Date?
 
     struct AppCounts: Decodable, Equatable {
         var slug: String
@@ -335,9 +406,10 @@ struct PilotLightStatus: Decodable, Equatable {
         active = (try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? false
         proof = (try? c.decodeIfPresent(String.self, forKey: .proof)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
+        expires = (try? c.decodeIfPresent(Date.self, forKey: .expires)).flatMap { $0 }
     }
 
-    private enum CodingKeys: String, CodingKey { case active, proof, apps }
+    private enum CodingKeys: String, CodingKey { case active, proof, apps, expires }
 }
 
 /// Settings, Pilot Light: Apple's subscription store, with prices, terms and restore, under
@@ -377,6 +449,15 @@ struct PilotLightView: View {
                         }
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
+                        // A purchase on this iPhone's App Store account, one a remembered
+                        // computer covers meanwhile, still has a way back.
+                        Button(PilotLightCopy.restore) {
+                            Task {
+                                try? await AppStore.sync()
+                                await store.refresh()
+                            }
+                        }
+                        .buttonStyle(.bordered)
                         PilotLightComputers(computers: store.computers, apps: registry.apps)
                     }
                 }
@@ -422,10 +503,10 @@ struct PilotLightView: View {
             switch result {
             case .success(.success(.verified(let transaction))):
                 await transaction.finish()
+                // Asked at once, so the test that refresh sends arrives as alerts will.
+                await PilotLightStore.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
                 await store.refresh()
                 await store.loadComputers(apps: registry.apps)
-                await PushRegistration.shared.askForFullAuthorization()
-                await PilotLightTest.sendIfDue()
             case .success(.success(.unverified(_, let error))):
                 failure = error.localizedDescription
             case .failure(let error):
@@ -562,6 +643,7 @@ struct PilotLightCard: View {
 enum PilotLightCopy {
     static let tellUs = "Leaving Pilot Light? Tell Us Why"
     static let manage = "Manage Subscription"
+    static let restore = "Restore Subscription"
     static let seePilotLight = "See Pilot Light"
     static let isOn = "Pilot Light Is On"
     static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
