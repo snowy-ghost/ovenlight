@@ -604,7 +604,7 @@ object PilotLightCopy {
         "Hear when your computer can’t be reached.",
         "Your apps can notify you and the people you share them with.",
         "Sealed on your computer, so nobody in between can read them.",
-        "Keeps Ovenlight free and open source.",
+        "Keeps Ovenlight open source.",
     )
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"

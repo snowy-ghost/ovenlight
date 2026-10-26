@@ -606,7 +606,7 @@ struct PilotLightPitch: View {
                 Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")
                 Label("Your apps can notify you and the people you share them with.", systemImage: "app.badge")
                 Label("Sealed on your computer, so nobody in between can read them.", systemImage: "lock")
-                Label("Keeps Ovenlight free and open source.", systemImage: "heart")
+                Label("Keeps Ovenlight open source.", systemImage: "heart")
             }
             .font(.subheadline)
         }
