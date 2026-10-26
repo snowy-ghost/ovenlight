@@ -191,7 +191,7 @@ android {
         targetSdk = providers.gradleProperty("targetSdk").orNull?.toInt() ?: intProperty("ovenlight.targetSdk")
         // Play gives every upload its versionCode (the highest on any track plus one).
         versionCode = 1
-        versionName = "1.0.3"
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The Go core's ABIs. A library built for any other (AndroidX ships x86) would let
         // a phone install Ovenlight without its core.
