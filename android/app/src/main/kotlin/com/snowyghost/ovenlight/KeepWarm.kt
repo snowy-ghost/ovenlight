@@ -245,8 +245,10 @@ class KeepWarmSession(
     fun refreshIfDue(now: Instant = Instant.now()) = refreshIfDue(app, makeSession, scope, now)
 
     companion object {
-        /** When each store last asked its computer for a copy, this launch. */
-        private val asked = mutableMapOf<UUID, Instant>()
+        /** When each store last asked its computer for a copy, this launch, and whether a look asked (see [refreshIfDue]). */
+        private val asked = mutableMapOf<UUID, Ask>()
+
+        private class Ask(val at: Instant, val byLook: Boolean)
 
         /** The fetch under way for each store. */
         val fetches = mutableMapOf<UUID, Job>()
@@ -296,12 +298,14 @@ class KeepWarmSession(
          * replaces a fetch a look started ([afterLook]) that hasn't asked yet: its app opened
          * meanwhile, and the page's own fetch, after its load, holds what that load asked for. It
          * never replaces a page's own, so a page that loads itself again every few seconds still
-         * gets its fetch 10 seconds after its first load.
+         * gets its fetch 10 seconds after its first load. A look's try never stands for a page's:
+         * one that found no copy, as for a guest who hasn't opened the app since Keep Warm covered
+         * guests, would otherwise keep the copy this load makes from the phone for ten minutes.
          */
         fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now(), afterLook: Boolean = false) {
             val id = app.dataStoreID
             if (away || showing[id] != null || going.containsKey(id)) return
-            if (asked[id]?.let { recent(it, now) } == true) return
+            if (asked[id]?.let { recent(it.at, now) && (afterLook || !it.byLook) } == true) return
             if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
             fetches[id]?.let { under ->
                 if (afterLook || waits[under] != true) return
@@ -317,7 +321,7 @@ class KeepWarmSession(
                     // A session through the node as it is once the wait is over, and the try counts from here.
                     val send = makeSession() ?: return@launch
                     waits -= job
-                    asked[id] = Instant.now()
+                    asked[id] = Ask(Instant.now(), afterLook)
                     val outcome = withContext(Dispatchers.IO) { CopyFetcher.refresh(host, start, id, send, CopyStore.shared) }
                     OvenlightLog.i("$host: copy ${outcome.name.lowercase().replace("updated", "fetched")}")
                 } finally {

@@ -876,6 +876,31 @@ class KeepWarmTests {
     }
 
     /**
+     * A look's fetch that asked and found no copy, as a guest's does before their first opening
+     * since Keep Warm covered guests, doesn't stand for the page's: the app opened just after
+     * still fetches once its page has settled, since its load is what makes the copy. A look's
+     * own next try still waits.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testALooksTryLeavesAPageItsOwn() = runTest {
+        val app = sessionApp
+        val noCopy: Send = { FetchResponse(404) }
+        KeepWarmSession.refreshIfDue(app, { noCopy }, this, afterLook = true)
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        // It asks off the test's thread.
+        KeepWarmSession.fetches[app.dataStoreID]?.join()
+        var looks = 0
+        KeepWarmSession.refreshIfDue(app, { looks++; null }, this, afterLook = true)
+        assertNull("a look's fetch started right after the last", KeepWarmSession.fetches[app.dataStoreID])
+        var pageSessions = 0
+        KeepWarmSession.refreshIfDue(app, { pageSessions++; null }, this)
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        assertEquals("the page's own fetch was dropped for the look's try", 1, pageSessions)
+        assertEquals(0, looks)
+    }
+
+    /**
      * Ovenlight leaving ends every fetch still in its wait, and starts none until it's back: a
      * wait counts only time in front, and one that hasn't asked never counted as a try, so the
      * return's look and the page back on screen each start their own. A fetch that has asked runs
