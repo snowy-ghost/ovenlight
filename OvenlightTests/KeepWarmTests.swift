@@ -1697,6 +1697,23 @@ final class KeepWarmSessionTests: XCTestCase {
         await KeepWarmSession.stopFetching(app.dataStoreID)
     }
 
+    /// A look's fetch that asked and found no copy, as a guest's does before their first
+    /// opening since Keep Warm covered guests, doesn't stand for the page's: the app opened
+    /// just after still fetches once its page has settled, since its load is what makes the
+    /// copy. A look's own next try still waits.
+    func testALooksTryLeavesAPageItsOwn() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        StubProtocol.answers = [:]
+        KeepWarmSession.refreshIfDue(app: app, makeSession: { StubProtocol.session() }, afterLook: true)
+        let look = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID])
+        await look.value
+        KeepWarmSession.refreshIfDue(app: app, makeSession: { nil }, afterLook: true)
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a look's fetch started right after the last")
+        KeepWarmSession.refreshIfDue(app: app) { nil }
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the page's own fetch was dropped for the look's try")
+        await KeepWarmSession.stopFetching(app.dataStoreID)
+    }
+
     /// An app opened while a look's fetch waits, from a sheet still closing as the wait ends,
     /// whose page loads only after it: the look's fetch leaves the app to its page and doesn't
     /// count as a try, so the page's own fetch, which holds what this visit asked for, still

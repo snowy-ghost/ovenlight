@@ -296,7 +296,7 @@ struct SharingAppView: View {
                             ForEach(invites) { invite in
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("For \(invite.to)")
-                                    Text("\(invite.review == true ? "Review invite" : "Unused"), expires \(invite.expiresIn)")
+                                    Text("\(invite.review == true ? "Review invite" : "Unused"), expires \(invite.expiresIn())")
                                         .font(.caption).foregroundStyle(Color.secondaryText)
                                 }
                                 .accessibilityElement(children: .combine)
@@ -572,7 +572,7 @@ struct InviteResultView: View {
                         Text("Invite for \(invite.to)")
                             .font(.display(.title2))
                             .accessibilityAddTraits(.isHeader)
-                        Text("Works once. Expires \(invite.expiresIn), at \(invite.expires.formatted(date: .omitted, time: .shortened)).")
+                        Text("Works once. Expires \(invite.expiresIn()), at \(invite.expires.formatted(date: .omitted, time: .shortened)).")
                             .font(.subheadline)
                             .foregroundStyle(Color.secondaryText)
                     }
