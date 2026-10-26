@@ -40,6 +40,9 @@
 
     <string name="settings_support">Support</string>
     <string name="settings_privacy_policy">Privacy policy</string>
+    <string name="rate_ovenlight">Rate Ovenlight</string>
+    <string name="rating_prompt_body">A rating on Google Play helps other people find Ovenlight.</string>
+    <string name="rating_prompt_rate">Rate Ovenlight on Google Play</string>
     <string name="settings_acknowledgements">Acknowledgements</string>
     <string name="settings_version">Version</string>
 </resources>

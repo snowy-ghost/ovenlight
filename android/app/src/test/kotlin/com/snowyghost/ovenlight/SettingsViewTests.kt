@@ -79,18 +79,21 @@ class SettingsViewTests {
     @Test
     fun testAFreshInstallOffersTheLockAndYourOwnComputers() {
         var used = false
-        show { SettingsState(version = "1.0.0 (12)", useMyOwnComputers = { used = true }) }
+        var rated = false
+        show { SettingsState(version = "1.0.0 (12)", useMyOwnComputers = { used = true }, rate = { rated = true }) }
         inEveryLook {
             assertShows(
                 "Require screen lock", "After 1 minute", "How long Ovenlight can stay in the background before it locks, if at all.",
                 "Use my own computers", "Open apps that run on your own computers. You’ll sign in once to connect them.",
-                "Support", "Contact us", "Privacy policy", "Acknowledgements", "Version", "1.0.0 (12)",
+                "Support", "Contact us", "Rate Ovenlight", "Privacy policy", "Acknowledgements", "Version", "1.0.0 (12)",
             )
             assertLacks("Shared with you", "Your computers", "Sign in to your computers", "Advanced", "Set screen lock")
             shownText().forEach(CopyRules::assertNeutral)
         }
         row("Use my own computers").performClick()
         assertTrue(used)
+        row("Rate Ovenlight").performClick()
+        assertTrue(rated)
     }
 
     @Test

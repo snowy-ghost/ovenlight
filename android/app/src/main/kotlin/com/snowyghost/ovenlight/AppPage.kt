@@ -116,6 +116,10 @@ class AppPage(
     private val mutableCopyMade = MutableStateFlow<Instant?>(null)
     val copyMade: StateFlow<Instant?> = mutableCopyMade
 
+    /** The app's own page shows, live, with nothing wrong over it: a moment of success for the rating prompt. */
+    val opened: Boolean
+        get() = loaded.value && mutableCopyMade.value == null && error.value == null && !cantReachAlert.value
+
     /** While Try again or Reload looks for the computer under a copy (see [lookAgain]). */
     private val mutableLookingForLive = MutableStateFlow(false)
     val lookingForLive: StateFlow<Boolean> = mutableLookingForLive

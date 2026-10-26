@@ -136,6 +136,8 @@ data class SettingsState(
     /** Opens Contact us in the mail app; the draft when the phone has none. */
     val contactUs: () -> MailDraft? = { null },
     val privacyPolicy: () -> Unit = {},
+    /** Ovenlight's page on Google Play (see [StorePage]). */
+    val rate: () -> Unit = {},
     /** The licenses for Acknowledgements, or null when the build lacks them. */
     val notices: suspend () -> String? = { null },
     /** Pilot Light covers the owner, which its row says. */
@@ -202,6 +204,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, onClos
         },
         contactUs = { MailDraft.contactUs(context, nodes).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
+        rate = { StorePage.open(context) },
         notices = { withContext(Dispatchers.IO) { Acknowledgements.notices { context.assets.open(it) } } },
         pilotLightOn = pilotLightOn,
         pilotLight = { onBack -> PilotLightPage(model, onBack) },
@@ -311,6 +314,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                 row { shape ->
                     SettingsRow(shape, stringResource(R.string.contact_us), icon = R.drawable.ic_mail, onClick = { noEmailApp = state.contactUs() })
                 }
+                row { shape -> SettingsRow(shape, stringResource(R.string.rate_ovenlight), icon = R.drawable.ic_star, onClick = state.rate) }
                 row { shape -> SettingsRow(shape, stringResource(R.string.settings_privacy_policy), icon = R.drawable.ic_privacy_tip, onClick = state.privacyPolicy) }
                 row { shape -> SettingsRow(shape, stringResource(R.string.settings_acknowledgements), icon = R.drawable.ic_description, onClick = { open(SettingsPage.Acknowledgements) }) }
             }

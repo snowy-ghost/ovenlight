@@ -143,6 +143,12 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val neverConnected by page.neverConnected.collectAsState()
     val look by page.look.collectAsState()
     val copyMade by page.copyMade.collectAsState()
+    // A live load counts the day for the rating prompt, which may ask once an app that opened closes (see RatingPrompt).
+    LaunchedEffect(loaded, copyMade, error) { if (page.opened) model.rating.appOpened() }
+    val close = {
+        model.appClosed(opened = page.opened)
+        onClose()
+    }
 
     DisposableEffect(page) {
         model.pool.onScreen = app.id
@@ -154,7 +160,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
             page.detach()
         }
     }
-    val back = rememberAppBack(canGoBack = page.view::canGoBack, goBack = page.view::goBack, close = onClose)
+    val back = rememberAppBack(canGoBack = page.view::canGoBack, goBack = page.view::goBack, close = close)
     val tint = rememberStatusBarTint(app)
 
     val plain = LocalOvenColors.current.pageBackground
@@ -207,10 +213,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                         Cover.Placeholder -> LaunchPlaceholder(app, icon)
                         // A refused app has no way in that Try again could find.
                         is Cover.CantReach -> LoadErrorView(
-                            R.drawable.ic_wifi_off, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, onClose,
+                            R.drawable.ic_wifi_off, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
                         )
-                        Cover.Offline -> LoadErrorView(R.drawable.ic_wifi_off, ConnectionCopy.offline, ConnectionCopy.offlineDetail, page::reload, onClose)
-                        is Cover.Error -> LoadErrorView(R.drawable.ic_warning, stringResource(R.string.app_cant_open, app.name), cover.message, page::reload, onClose)
+                        Cover.Offline -> LoadErrorView(R.drawable.ic_wifi_off, ConnectionCopy.offline, ConnectionCopy.offlineDetail, page::reload, close)
+                        is Cover.Error -> LoadErrorView(R.drawable.ic_warning, stringResource(R.string.app_cant_open, app.name), cover.message, page::reload, close)
                         is Cover.Node -> {
                             NodeActionCard(
                                 app, cover.action, deviceName = model.nodes.deviceName,
@@ -222,14 +228,14 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                                     }
                                 },
                                 retry = retryNode,
-                                close = onClose,
+                                close = close,
                             )
                         }
                     }
                 }
             }
         }
-        AppChromeHost(model, page, app, icon, band, onClose)
+        AppChromeHost(model, page, app, icon, band, close)
         // Last, so full screen covers everything else and its Back comes first.
         PageEdgesLayer(page.edges, app.name)
     }
