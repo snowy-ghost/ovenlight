@@ -573,7 +573,7 @@ final class PilotLightActivationTests: XCTestCase {
     /// Until this opening of the screen has read the owner's computers, nothing shows, so an
     /// owner covered through another store is never offered a second subscription meanwhile.
     @MainActor
-    func testNothingIsOfferedUntilTheComputersAreRead() {
+    func testTheOfferWaitsForTheComputers() {
         for coverage in [PilotLightStore.Coverage.own, .elsewhere, .none] {
             XCTAssertNil(PilotLightView.shown(coverage, loaded: false))
             XCTAssertEqual(PilotLightView.shown(coverage, loaded: true), coverage)
