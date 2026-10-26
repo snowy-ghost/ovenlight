@@ -487,6 +487,9 @@ struct LauncherWelcome: View {
 
     static let title = "Welcome to Ovenlight"
     static let message = "Open the invite a friend sent you, or connect the computers where your own apps run."
+    static let setup = "No invite? Your apps run on a computer. Set it up at ovenlight.app"
+    static let site = URL(string: "https://ovenlight.app")!
+    static let share = "Share ovenlight.app"
 
     var body: some View {
         // Scrolls only when the largest text sizes don't fit.
@@ -514,6 +517,11 @@ struct LauncherWelcome: View {
                 Button { node.enableOwner() } label: { Text("Use My Own Computers").minimumHitArea() }
             }
             .padding(.top, 14)
+            Text(Self.setup)
+                .font(.subheadline)
+                .foregroundStyle(Color.secondaryText)
+                .padding(.top, 14)
+            ShareLink(item: Self.site) { Label(Self.share, systemImage: "square.and.arrow.up").minimumHitArea() }
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 32)

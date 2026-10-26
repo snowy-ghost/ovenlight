@@ -1921,3 +1921,12 @@ final class RatingPromptTests: XCTestCase {
         XCTAssertFalse(cameBack(true, after: 4), "once a version")
     }
 }
+
+final class LauncherWelcomeTests: XCTestCase {
+    func testTheWelcomeScreenPointsToTheSetup() {
+        XCTAssertEqual(LauncherWelcome.setup, "No invite? Your apps run on a computer. Set it up at ovenlight.app")
+        XCTAssertEqual(LauncherWelcome.site, URL(string: "https://ovenlight.app"))
+        XCTAssertEqual(LauncherWelcome.share, "Share ovenlight.app")
+        CopyRules.assertNeutral(LauncherWelcome.setup)
+    }
+}
