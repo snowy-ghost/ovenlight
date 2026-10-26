@@ -121,7 +121,11 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
             }
             when {
                 state.pending -> Footer(PilotLightCopy.PENDING)
-                state.active -> Footer(PilotLightCopy.ON)
+                state.active -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Footer(PilotLightCopy.ON)
+                    // Manage subscription opens Play's page, which only a Play purchase is on.
+                    if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
+                }
                 state.plansFailed -> Footer(PilotLightCopy.UNAVAILABLE)
                 state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
                 else -> Plans(state.plans) { plan -> state.buy(plan, activity) }
