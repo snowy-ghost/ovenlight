@@ -67,17 +67,23 @@
 # saying it's a copy, and goes live once the connector is back. A copy left for Home goes live
 # on return, and in airplane mode a cold open shows the copy at once and says the phone is
 # offline.
-# pilotlight runs Pilot Light's mailbox with no push, against a frozen copy of the relay under
-# wrangler dev (RELAY_REF of ~/src/ovenlight-relay-android, android-pilot-light by default) and a
-# connector holding a purchase the relay's test root signed. The owner's phone registers with no
-# address; a write through Recipes reaches the relay sealed at the connector's round; with the
-# connector stopped and the phone's own copy deleted, a look fetches the copy from the mailbox,
-# which opens read-only at the app's address. Then a fresh guest opens an invite with the
-# connector stopped and gets its starter copy, which keeps its storage once the claim lands; the
-# guest's removal reaches the relay, and the mailbox's removed record, taken as a wake would
-# (the debug build's mailboxNow), wipes the copy and ends access.
-# Last, the owner's pass again with Play services disabled. It boots -read-only, since it
-# disables Play services.
+# pilotlight runs Pilot Light's mailbox and notifications against a frozen copy of the relay under
+# wrangler dev (RELAY_REF of ~/src/ovenlight-relay-android, android-pilot-light by default) with a
+# fake FCM, and a connector holding a purchase the relay's test root signed. With no Firebase
+# project, the debug build's pushAddress stands in for Firebase's (an installation ID, or a token
+# with FCM_FIELD=token), and each send the fake FCM prints is handed to the phone through
+# DebugPushReceiver. The owner's phone registers its FCM address once a reply says push, and with
+# alerts on once notifications are allowed; a notify reaches the fake at high priority with only
+# the sealed message, and shows on the app's channel; a write through Recipes reaches the relay
+# sealed at the connector's round; with the connector stopped and the phone's own copy deleted, a
+# look fetches the copy from the mailbox, which opens read-only at the app's address; once Pilot
+# Light lapses, the phone deletes its registration and registers without its address. Then a fresh
+# guest opens an invite with the connector stopped and gets its starter copy, which keeps its
+# storage once the claim lands; a message no key opens shows nothing; removed with Ovenlight in
+# the background and the network off, the guest's wake reaches the fake at normal priority with
+# the removed record, which wipes the copy, ends access and deletes the registration. Last, the
+# owner's pass again with Play services disabled, with no address and no question about
+# notifications. It boots -read-only, since it disables Play services.
 # Each writes what it saw to
 # android/e2e/out/: gates.txt, logs and screenshots.
 #
@@ -289,21 +295,26 @@ fi
 
 RELAY_ENV=
 if [[ $SCENARIO == pilotlight ]]; then
-  say "the relay at ${RELAY_REF:=android-pilot-light}, a frozen copy under wrangler dev, with a fake APNs, a fake App Store and a test root"
+  say "the relay at ${RELAY_REF:=android-pilot-light}, a frozen copy under wrangler dev, with a fake APNs, a fake FCM, a fake App Store and a test root"
   RELAY_REPO=${RELAY_REPO:-$HOME/src/ovenlight-relay-android}
   mkdir -p $D/relay
   git -C $RELAY_REPO archive "$RELAY_REF" | tar -x -C $D/relay
   cp -cR $RELAY_REPO/node_modules $D/relay/
-  APNSPORT=$(port) STOREPORT=$(port) RELAYPORT=$(port) INSPECTPORT=$(port)
+  APNSPORT=$(port) FCMPORT=$(port) STOREPORT=$(port) RELAYPORT=$(port) INSPECTPORT=$(port)
   RELAYURL=http://127.0.0.1:$RELAYPORT/
   # The connector's own address for it, and the phone's, through adb reverse.
   RELAY_ENV="OVENLIGHT_RELAY_URL=${RELAYURL%/}"
   PHONE_RELAY=http://localhost:$RELAYPORT/
   ( cd $D/relay && node scripts/dev-vars.mjs > $D/proof.txt )
-  sed -i '' -e "s|^APNS_BASE=.*|APNS_BASE=\"http://127.0.0.1:$APNSPORT\"|" -e "s|^APPSTORE_BASE=.*|APPSTORE_BASE=\"http://127.0.0.1:$STOREPORT\"|" $D/relay/.dev.vars
+  sed -i '' -e "s|^APNS_BASE=.*|APNS_BASE=\"http://127.0.0.1:$APNSPORT\"|" -e "s|^APPSTORE_BASE=.*|APPSTORE_BASE=\"http://127.0.0.1:$STOREPORT\"|" \
+    -e "s|http://127.0.0.1:8792|http://127.0.0.1:$FCMPORT|g" $D/relay/.dev.vars
+  # FCM_BASE, and the token_uri in FCM_SERVICE_ACCOUNT.
+  [[ $(grep -c "127.0.0.1:$FCMPORT" $D/relay/.dev.vars) == 2 ]] || fail "the relay's FCM settings don't name the fake FCM"
   ( cd $D/relay && exec node scripts/fake-apns.mjs $APNSPORT > $D/apns.jsonl 2> $D/apns.log ) &
   pids="$pids $!"
   ( cd $D/relay && exec node scripts/fake-appstore.mjs $STOREPORT > $D/appstore.jsonl 2> $D/appstore.log ) &
+  pids="$pids $!"
+  ( cd $D/relay && exec node scripts/fake-fcm.mjs $FCMPORT > $D/fcm.jsonl 2> $D/fcm.log ) &
   pids="$pids $!"
   # In a process group of its own, which cleanup stops whole: wrangler doesn't pass a signal on
   # to the workerd it starts.
@@ -937,18 +948,72 @@ EOF
   box() { node $HERE/box.mjs $D/st/mailbox.json $RELAYURL "$@"; }
   # How many times the relay was asked for an object, as wrangler logs each request.
   asked() { LC_ALL=C grep -c "GET /v1/box/$1 " $D/relay.log || true; }
-  # The key of an addressless registration for Recipes, the owner's ($1 owner) or a guest's, other
-  # than the keys after it, with alerts, wakes and the sleep alert off. Fails on any with an address.
-  registration() { python3 - $D/st/push.json "$@" <<'EOF'
-import json, sys
-role, known = sys.argv[2], sys.argv[3:]
-regs = [r for r in json.load(open(sys.argv[1]))["devices"] if r["app"] == "recipes"]
-assert not [r for r in regs if r.get("to")], "a registration with an address: %s" % regs
-new = [r for r in regs if bool(r.get("owner")) == (role == "owner") and r.get("key") and r["key"] not in known and not (r.get("alerts") or r.get("wakes") or r.get("sleep"))]
-if not new:
-    sys.exit(1)
-print(new[0]["key"])
+  # The key of a registration for Recipes with wakes on, the owner's ($1 owner) or a guest's, at
+  # the FCM token $2 (- for none: no address), with alerts on ($3 1) or off (0), other than the
+  # keys after. An owner's with alerts on has the sleep alert on too; a guest's never has.
+  registration() { FIELD=$FCM_FIELD python3 - $D/st/push.json "$@" <<'EOF'
+import json, os, sys
+FIELD = os.environ["FIELD"]
+role, token, alerts, known = sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5:]
+owner = role == "owner"
+to = None if token == "-" else {"fcm": {FIELD: token}}
+for r in json.load(open(sys.argv[1]))["devices"]:
+    if r["app"] != "recipes" or bool(r.get("owner")) != owner or not r.get("key") or r["key"] in known:
+        continue
+    if r.get("to") == to and r.get("wakes") and bool(r.get("alerts")) == alerts and bool(r.get("sleep")) == (owner and alerts):
+        print(r["key"])
+        sys.exit(0)
+sys.exit(1)
 EOF
+  }
+  # The fake FCM's sends after the first $1, as lines of JSON.
+  sends() { tail -n +$(($1 + 1)) $D/fcm.jsonl; }
+  sent_count() { wc -l < $D/fcm.jsonl | tr -d ' '; }
+  # The first send after the first $1 to address $2, with data $3 in it if given, as JSON.
+  send_to() { sends $1 | python3 -c 'import json, sys; [print(l.strip()) or sys.exit(0) for l in sys.stdin if json.loads(l).get(sys.argv[2]) == sys.argv[1] and (not sys.argv[3] or sys.argv[3] in json.loads(l)["data"])]; sys.exit(1)' "$2" $FCM_FIELD "${3:-}"; }
+  # A data message handed to Ovenlight as Firebase would, and done.
+  hand_over() {
+    local since=$(phone_now)
+    a shell "am broadcast -n $PKG/.DebugPushReceiver $*" >/dev/null
+    until_ok 30 logged "$since" "debugPush: done" OvenlightLab || fail "the debug receiver didn't finish: $(a logcat -d -T "$since" -s OvenlightLab Ovenlight 2>/dev/null | tail -10)"
+  }
+  # Ovenlight's notifications in the shade: channel, title and text, one per line.
+  shade() { a shell dumpsys notification --noredact | python3 -c '
+import re, sys
+for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
+    if " pkg=" + sys.argv[1] + " " not in block.split("\n", 1)[0]:
+        continue
+    field = lambda pattern: (re.search(pattern, block) or [None, "?"])[1]
+    print("%s|%s|%s" % (field(r"channel=(\S+)"), field(r"android\.title=\S+ \((.*)\)"), field(r"android\.text=\S+ \((.*)\)")))
+' $PKG; }
+  shows() { shade | grep -xF -- "$1" >/dev/null; }
+  # Back to the front through Ovenlight's icon, from Home, as a person returns.
+  return_to_front() { a shell input keyevent KEYCODE_HOME; sleep 2; a shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; }
+  # Ovenlight's line before Android's question, once it shows within $1 seconds.
+  asked_line() {
+    local seen
+    for i in $(seq 1 $1); do
+      seen=$(screen_text)
+      if grep -qxE 'Unlock Ovenlight|Ovenlight is locked' <<<"$seen"; then a emu finger touch 1 >/dev/null; sleep 1; continue; fi
+      grep 'can send notifications to your phone' <<<"$seen" | head -1 | grep . && return 0
+      sleep 1
+    done
+    return 1
+  }
+  # Ovenlight's line, then Android's question, both answered Allow, within $1 seconds; Android's
+  # granted by pm when its dialog can't be driven.
+  allow_notifications() {
+    local line
+    line=$(asked_line $1) || return 1
+    note "Ovenlight asked: $line"
+    tap_text Continue
+    if await_text 10 Allow; then
+      tap_text Allow
+    else
+      note "no Android question to answer; granted with pm"
+      a shell pm grant $PKG android.permission.POST_NOTIFICATIONS
+      return_to_front
+    fi
   }
   phone_now() { a shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r'; }
   # Whether Ovenlight logged a line holding $2 since $1, under its own tag or $3.
@@ -957,32 +1022,79 @@ EOF
   copies() { a shell run-as $PKG sh -c "'ls no_backup/Ovenlight/copies 2>/dev/null || true'" | tr -d '\r'; }
   # Ovenlight started afresh, with the extras given.
   launch() { a shell am force-stop $PKG; a shell "am start -W -n $PKG/.MainActivity $*" >/dev/null; }
-  # Ovenlight's relay, this run's, which takes from the next launch.
-  use_relay() { launch --es relayURL $PHONE_RELAY; a shell am force-stop $PKG; }
-  # Ovenlight from nothing: a new install has no push key, membership or copy.
+  # Ovenlight's relay, this run's, which takes from the next launch, and the stand-in FCM address $1, if given.
+  use_relay() { launch --es relayURL $PHONE_RELAY ${1:+--es pushAddress $1}; a shell am force-stop $PKG; }
+  # Ovenlight from nothing: a new install has no push key, membership, FCM address or copy.
   fresh_install() {
     a uninstall $PKG >/dev/null 2>&1 || true
     a install $APK >/dev/null
-    use_relay
+    use_relay "$@"
   }
+  # Stand-ins for the phone's FCM address: a Firebase installation ID, 22 characters, or with
+  # FCM_FIELD=token, a registration token as older Play services give.
+  FCM_FIELD=${FCM_FIELD:-fid}
+  standin() { if [[ $FCM_FIELD == fid ]]; then echo c$(openssl rand -base64 18 | tr '+/' '-_' | cut -c1-21); else echo e2e$1:APA91b$(openssl rand -hex 40); fi; }
+  owner_token=$(standin Owner) guest_token=$(standin Guest)
   known_slots=
   owner_keys=
-  # Checks 1 to 3 as the owner, on Ovenlight as installed with this run's relay and the connector
-  # serving: the phone registers with no address, a write through Recipes reaches the relay
-  # sealed at the connector's round, and with the connector stopped and the phone's own copy
-  # deleted (or the copy fetched over the tailnet would stand for ten minutes), a look brings the
-  # mailbox's, which opens read-only at the app's address. $1 names the pass. Leaves the
-  # connector stopped.
+  # The owner's checks, on Ovenlight as installed with this run's relay and the connector serving:
+  # the phone registers, at the FCM token $2 once a reply says push (- for no address), and
+  # with alerts on once notifications are allowed; with a token, a notify reaches the fake FCM
+  # sealed and shows on the app's channel; a write through Recipes reaches the relay sealed at
+  # the connector's round, and with the connector stopped and the phone's own copy deleted (or
+  # the copy fetched over the tailnet would stand for ten minutes), a look brings the mailbox's,
+  # which opens read-only at the app's address. $1 names the pass. Leaves the connector stopped.
   owner_pass() {
-    local pass=$1 start key slot before since_open
-    say "pilotlight ($pass): the owner's phone registers Recipes with no address"
-    launch --ei keepWarmSettleSeconds 2
-    owner_launcher
+    local pass=$1 token=$2 start key slot before since_open n send line
+    say "pilotlight ($pass): the owner's phone registers Recipes, $([[ $token == - ]] && echo "with no address" || echo "with its FCM address once a reply says push")"
+    since_open=$(phone_now)
+    # Signed in as owner_launcher signs in, but the question may cover the launcher before it's read.
+    launch --ei keepWarmSettleSeconds 2 --es controlURL $CTRL --es authKey $KEY
     start=$SECONDS
-    until_ok 120 registration owner $owner_keys || fail "no addressless registration for the owner's phone: $(cat $D/st/push.json 2>/dev/null)"
-    key=$(registration owner $owner_keys)
+    until_ok 120 registration owner $token 0 $owner_keys || fail "no registration for the owner's phone at token $token: $(cat $D/st/push.json 2>/dev/null)"
+    key=$(registration owner $token 0 $owner_keys)
+    if [[ $token == - ]]; then
+      ! logged "$since_open" "notifications: Firebase started" || fail "Ovenlight started Firebase with no Play services"
+      note "registered in $((SECONDS - start)) s after the launch: a key and wakes, no address, alerts and the sleep alert off"
+    else
+      logged "$since_open" "notifications: Firebase started" || fail "no reply said push: $(a logcat -d -T "$since_open" -s Ovenlight 2>/dev/null | tail -10)"
+      note "a reply said push, and the phone registered its FCM address $((SECONDS - start)) s after the launch, wakes on, alerts and the sleep alert off"
+    fi
+    if [[ $token == - ]]; then
+      ! line=$(asked_line 15) || { shot pilotlight-$pass-asked; fail "Ovenlight asked for notifications with no Play services: $line"; }
+      registration owner - 0 $owner_keys >/dev/null || fail "the registration changed: $(cat $D/st/push.json)"
+      note "no question about notifications in 15 s, and the registration as it was"
+    else
+      # The reply's notifies, with Ovenlight in front.
+      allow_notifications 30 || { shot pilotlight-$pass-ask-failed; fail "Ovenlight didn't ask for notifications: $(screen_text | tr '\n' '|')"; }
+      start=$SECONDS
+      until_ok 60 registration owner $token 1 $owner_keys || fail "the registration didn't turn alerts on: $(cat $D/st/push.json)"
+      [[ $(registration owner $token 1 $owner_keys) == "$key" ]] || fail "alerts came on for a key other than the one registered"
+      note "notifications allowed, and the registration has alerts and the sleep alert on $((SECONDS - start)) s later, at the same address"
+    fi
     owner_keys="$owner_keys $key"
-    note "registered in $((SECONDS - start)) s after the launcher showed: a key, no address, alerts, wakes and the sleep alert off"
+    await_text 60 Recipes Pantry || fail "no launcher with both apps: $(screen_text | tr '\n' '|')"
+
+    if [[ $token != - ]]; then
+      say "pilotlight ($pass): a notify reaches the fake FCM sealed, and shows on Recipes' channel"
+      n=$(sent_count)
+      c notify --config $D/config.json --state $D/st recipes --everyone --title "Soup's on" --body "Dinner at 7" --path / > $D/notify.txt 2>&1 || fail "notify: $(cat $D/notify.txt)"
+      grep -xF 'Sent to 1 phone.' $D/notify.txt >/dev/null || fail "notify didn't send to the phone: $(cat $D/notify.txt)"
+      until_ok 30 send_to $n $token || fail "nothing reached the fake FCM for the phone: $(sends $n)"
+      send=$(send_to $n $token)
+      python3 -c 'import json, sys; m = json.loads(sys.argv[1]); assert str(m["priority"]).lower() == "high", m["priority"]; assert sorted(m["data"]) == ["s"], sorted(m["data"])' "$send" ||
+        fail "the send isn't a high-priority message holding only s: $send"
+      ! LC_ALL=C grep -E "Soup|Dinner|recipes" $D/fcm.jsonl $D/fcm.log >/dev/null || fail "the fake FCM saw something readable: $(LC_ALL=C grep -E "Soup|Dinner|recipes" $D/fcm.jsonl $D/fcm.log | head -3)"
+      owner_sealed=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["data"]["s"])' "$send")
+      note "high priority, data holding only s (${#owner_sealed} characters), nothing readable in the fake's log"
+      start=$SECONDS
+      hand_over --es s "'$owner_sealed'"
+      until_ok 10 shows "app:recipes.$BASE|Soup's on|Dinner at 7" || fail "no notification on Recipes' channel: $(shade)"
+      note "handed to the phone, it shows on app:recipes.$BASE as Soup's on, Dinner at 7, $((SECONDS - start)) s later"
+      a shell cmd statusbar expand-notifications; sleep 2
+      shot pilotlight-notification
+      a shell cmd statusbar collapse; sleep 1
+    fi
 
     say "pilotlight ($pass): a write through Recipes, sealed on the relay at the connector's round"
     tap_text Recipes
@@ -1023,8 +1135,24 @@ EOF
   grep 'Pilot Light: on until' $D/pilot.txt >/dev/null || fail "the connector doesn't hold the purchase: $(cat $D/pilot.txt)"
   note "$(grep 'Pilot Light: on until' $D/pilot.txt)"
   shareable_recipes Owen
-  use_relay
-  owner_pass owner
+  use_relay $owner_token
+  owner_pass owner $owner_token
+
+  say "pilotlight: Pilot Light lapses, no reply says push, and the phone deletes its registration and registers without its address"
+  cp $D/st/pilot-light.json $D/pilot-light.saved
+  python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); s.pop("proof"); json.dump(s, open(sys.argv[1], "w"))' $D/st/pilot-light.json
+  start_connector
+  since_open=$(phone_now)
+  launch
+  await_text 90 Recipes Pantry || fail "no launcher: $(screen_text | tr '\n' '|')"
+  start=$SECONDS
+  until_ok 120 logged "$since_open" "notifications: Firebase's registration deleted" ||
+    fail "the phone kept its registration: $(a logcat -d -T "$since_open" -s Ovenlight 2>/dev/null | tail -20)"
+  logged "$since_open" "debugPush: registration deleted" OvenlightLab || fail "the registration deleted wasn't the stand-in's"
+  until_ok 60 registration owner - 1 || fail "the phone didn't register without its address: $(cat $D/st/push.json)"
+  note "Firebase's registration deleted, and Recipes registered with no address, alerts still on, $((SECONDS - start)) s after the launcher showed"
+  stop_connector
+  cp $D/pilot-light.saved $D/st/pilot-light.json
 
   say "pilotlight: an invite leaves its starter copy on the relay"
   start_connector
@@ -1037,7 +1165,7 @@ EOF
   stop_connector
 
   say "pilotlight: a fresh guest opens the invite with the connector stopped, and gets the starter copy"
-  fresh_install
+  fresh_install $guest_token
   a shell "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -p $PKG -d '$link'" >/dev/null
   await_text 30 "Join Owen’s Recipes?" Join || { shot pilotlight-starter-failed; fail "the invite didn't ask to join: $(screen_text | tr '\n' '|')"; }
   tap_text Join
@@ -1063,13 +1191,21 @@ EOF
   grep Sam $D/guests.txt >/dev/null || fail "the connector doesn't list Sam: $(cat $D/guests.txt)"
   note "claimed, and live with kept yes, $((SECONDS - start)) s after the connector served"
 
-  say "pilotlight: Keep Warm for guests, and Sam's phone registers with no address"
+  say "pilotlight: Keep Warm for guests, and Sam's phone registers its FCM address once a reply says push"
+  until_ok 60 registration guest - 0 || fail "no registration for Sam's phone: $(cat $D/st/push.json)"
   script -q /dev/null env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight publish --config $D/config.json --state $D/st \
     --slug recipes --keep-warm everyone < /dev/null > $D/keep-warm.txt 2>&1 || fail "keep-warm everyone: $(tail -5 $D/keep-warm.txt)"
-  until_ok 120 registration guest || fail "no addressless registration for Sam's phone: $(cat $D/st/push.json)"
-  # Sam's opening before Keep Warm covered guests counted for nothing: the copy waits for the next.
+  # Sam's opening before Keep Warm covered guests counted for nothing: the copy waits for the
+  # next, and so does a reply that says push.
+  since_open=$(phone_now)
   launch
+  start=$SECONDS
+  # The claim's reply said notifies, with Recipes open: the question waited for the launcher.
+  allow_notifications 60 || { shot pilotlight-guest-ask-failed; fail "Ovenlight didn't ask Sam for notifications: $(screen_text | tr '\n' '|')"; }
   await_text 60 "Recipes, from Owen" || fail "no Recipes in Sam's launcher: $(screen_text | tr '\n' '|')"
+  until_ok 60 registration guest $guest_token 1 || fail "Sam's phone didn't register its FCM address with alerts on: $(cat $D/st/push.json)"
+  logged "$since_open" "notifications: Firebase started" || fail "no reply said push to Sam's phone"
+  note "a reply said push, and Sam's phone registered its FCM address, wakes and alerts on, $((SECONDS - start)) s after the launch"
   tap_text "Recipes, from Owen"
   await_text 60 live || fail "Recipes didn't open live for Sam: $(screen_text | tr '\n' '|')"
   start=$SECONDS
@@ -1078,40 +1214,58 @@ EOF
   known_slots="$known_slots $guest_slot"
   note "$(box sealed $guest_slot 'Recipe Box'), $((SECONDS - start)) s after Sam's opening"
   read kind guest_seq sent <<< "$(box slot $guest_slot)"
-
-  say "pilotlight: Sam is removed, and the removed record reaches the relay"
   a shell input keyevent KEYCODE_BACK; sleep 2
-  # Out of the way, so the phone hears of it only at its next open.
-  a shell am force-stop $PKG
+
+  say "pilotlight: the owner's message, which no key on Sam's phone opens, shows nothing"
+  [[ -z $(shade) ]] || fail "notifications before the message: $(shade)"
+  hand_over --es s "'$owner_sealed'"
+  sleep 3
+  [[ -z $(shade) ]] || fail "a message no key opens showed: $(shade)"
+  note "handed over and done, with nothing in the shade"
+
+  say "pilotlight: Sam is removed with Ovenlight in the background and the network off, and the wake ends access"
+  a shell input keyevent KEYCODE_HOME; sleep 2
   kept=$(copies)
   [[ -n $kept ]] || fail "Sam's phone keeps no copy"
   sum=$(box sum $guest_slot)
+  # adb reverse outlasts airplane mode: the control server and the relay go out of reach too.
+  a shell cmd connectivity airplane-mode enable
+  a reverse --remove tcp:$HSPORT >/dev/null
+  a reverse --remove tcp:$RELAYPORT >/dev/null
+  n=$(sent_count)
   c revoke --config $D/config.json --state $D/st --app recipes Sam > $D/revoke.txt 2>&1 || fail "revoke: $(cat $D/revoke.txt)"
   grep 'Removed Sam from recipes' $D/revoke.txt >/dev/null || fail "revoke didn't remove Sam: $(cat $D/revoke.txt)"
   revoked() { local kind seq sent; read kind seq sent <<< "$(box slot $guest_slot)"; [[ $kind == removed ]] && (( seq > guest_seq )) && [[ $(box sum $guest_slot) != "$sum" ]]; }
   start=$SECONDS
   until_ok 120 revoked || fail "no removed record reached the relay: $(box slot $guest_slot)"
   note "the relay holds $guest_slot as removed at seq $(box slot $guest_slot | cut -d' ' -f2), $((SECONDS - start)) s after the revoke"
-  stop_connector
-
-  say "pilotlight: at Sam's next open, the mailbox's removed record wipes the copy and takes Recipes away"
-  # Android has no wake yet, and a look asks the mailbox only for a copy ten minutes old, so the
-  # debug build's mailboxNow runs a wake's work. The control server is out of the phone's reach:
-  # one that answers tells the phone first that its device is gone, and that ends access too.
-  a reverse --remove tcp:$HSPORT >/dev/null
+  # A wake for an updated copy may come first: the one with the record.
+  until_ok 60 send_to $n $guest_token r || fail "no wake with the removed record reached the fake FCM for Sam's phone: $(sends $n)"
+  send=$(send_to $n $guest_token r)
+  python3 -c 'import json, sys; m = json.loads(sys.argv[1]); assert str(m["priority"]).lower() == "normal", m["priority"]; assert sorted(m["data"]) == ["r", "w"] and m["data"]["w"] == "1" and m["data"]["r"], m["data"]' "$send" ||
+    fail "the send isn't a normal-priority wake with w and r: $send"
+  record=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["data"]["r"])' "$send")
+  note "the wake reached the fake FCM at normal priority, w and r (${#record} characters), $((SECONDS - start)) s after the revoke"
   since_open=$(phone_now)
-  launch --ez mailboxNow true
   start=$SECONDS
-  # await_text answers the lock first, which holds the launch's extras back.
-  await_text 60 "No longer shared with you" || { shot pilotlight-removed-failed; fail "Recipes wasn't taken away: $(screen_text | tr '\n' '|')"; }
-  logged "$since_open" "mailboxNow: recipes.$BASE removed" OvenlightLab ||
-    fail "something other than the mailbox's record removed Recipes: $(a logcat -d -T "$since_open" -s OvenlightLab Ovenlight 2>/dev/null | tail -20)"
-  note "the removed record took Recipes away $((SECONDS - start)) s after the open, with the notice"
-  shot pilotlight-removed
+  hand_over --es w 1 --es r "'$record'"
+  logged "$since_open" "mailbox: recipes.$BASE: removed" ||
+    fail "the wake's record didn't remove Recipes: $(a logcat -d -T "$since_open" -s OvenlightLab Ovenlight 2>/dev/null | tail -20)"
   for store in $kept; do [[ $(copies) != *$store* ]] || fail "the copy in $store is still on the phone"; done
-  note "the copy in $kept is gone"
+  note "handed to the phone offline, the removed record wiped the copy in $kept"
+  until_ok 30 logged "$since_open" "notifications: Firebase's registration deleted" ||
+    fail "the phone kept its registration with no app left: $(a logcat -d -T "$since_open" -s Ovenlight 2>/dev/null | tail -20)"
+  logged "$since_open" "debugPush: registration deleted" OvenlightLab || fail "the registration deleted wasn't the stand-in's"
+  note "with no app left, the phone deleted its registration $((SECONDS - start)) s after the wake"
+  return_to_front
+  await_text 60 "No longer shared with you" || { shot pilotlight-removed-failed; fail "Recipes wasn't taken away: $(screen_text | tr '\n' '|')"; }
+  note "back at the front, still offline: $(screen_text | grep -v '^OK$' | head -2 | tr '\n' '|')"
+  shot pilotlight-removed
   tap_text OK
+  a shell cmd connectivity airplane-mode disable
   a reverse tcp:$HSPORT tcp:$HSPORT >/dev/null
+  a reverse tcp:$RELAYPORT tcp:$RELAYPORT >/dev/null
+  stop_connector
 
   say "pilotlight: Play services off on this read-only boot, and the owner's pass again"
   a uninstall $PKG >/dev/null
@@ -1121,7 +1275,7 @@ EOF
   fresh_install
   uid=$(a shell pm list packages -U $PKG | tr -d '\r' | sed -n 's/.* uid:\([0-9]*\).*/\1/p')
   since_gms=$(phone_now)
-  owner_pass nogms
+  owner_pass nogms -
   a logcat -d -T "$since_gms" --uid=$uid '*:E' > $OUT/pilotlight-nogms-errors.log 2>/dev/null || true
   ! LC_ALL=C grep -E ' (Ovenlight[A-Za-z]*|AndroidRuntime) *:|[Gg]ms|GooglePlay|Firebase|FATAL' $OUT/pilotlight-nogms-errors.log >/dev/null ||
     fail "errors from Ovenlight without Play services: $(LC_ALL=C grep -E ' (Ovenlight[A-Za-z]*|AndroidRuntime) *:|[Gg]ms|GooglePlay|Firebase|FATAL' $OUT/pilotlight-nogms-errors.log | head -5)"
