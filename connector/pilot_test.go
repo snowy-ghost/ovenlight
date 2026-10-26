@@ -1594,3 +1594,94 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 		t.Fatalf("a refused purchase was asked about again: %d", asks())
 	}
 }
+
+// emptySends counts the relay requests that ask about a purchase alone.
+func emptySends(relay *fakeRelay) int {
+	count := 0
+	for _, c := range relay.calls("/v1/send") {
+		if len(c.Body["messages"].([]any)) == 0 {
+			count++
+		}
+	}
+	return count
+}
+
+// A Play purchase back from account hold keeps its token: the phone handing the refused
+// proof on again has the relay asked at once, which alone turns it back on.
+func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	whoIsAs(n, ownerID)
+	day := func(n int) time.Time { return wireT0.AddDate(5, 0, n).UTC() }
+	relay.mu.Lock()
+	relay.until["play:held"] = day(30)
+	relay.mu.Unlock()
+	d.pilot.setProof("play:held")
+	d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	d.notify(t.Context(), "coach", nil, true, "On hold", "", "")
+	d.pilot.askRenewal()
+	if v := d.pilotView(); v.Active || !v.Refused || emptySends(relay) != 0 {
+		t.Fatalf("on hold: %+v, %d asks", v, emptySends(relay))
+	}
+	clock.add(3 * time.Hour)
+	d.pilot.askRenewal()
+	if emptySends(relay) != 0 {
+		t.Fatal("a refused purchase was asked about unprompted")
+	}
+
+	// The owner fixes payment, and the phone hands the same token on.
+	relay.setRefuse(nil)
+	if rec := adminCall(n, "PUT", "/v1/pilot-light", `{"proof": "play:held"}`); rec.Code != 200 {
+		t.Fatalf("PUT: %d %s", rec.Code, rec.Body)
+	}
+	if v := d.pilotView(); v.Active || !v.Refused {
+		t.Fatalf("on before the relay agreed: %+v", v)
+	}
+	d.pilot.askRenewal()
+	if v := d.pilotView(); emptySends(relay) != 1 || !v.Active || v.Refused || !v.Expires.Equal(day(30)) {
+		t.Fatalf("after the ask: %+v, %d asks", v, emptySends(relay))
+	}
+	d.pilot.askRenewal()
+	if emptySends(relay) != 1 {
+		t.Fatal("asked again")
+	}
+}
+
+// A proof the relay hasn't yet said an until for is asked about at once, then hourly
+// until an answer gives one.
+func TestProofWithNoUntilAsked(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	d.pilot.setProof("play:quiet")
+	d.pilot.askRenewal()
+	d.pilot.askRenewal()
+	if emptySends(relay) != 1 {
+		t.Fatalf("asks %d, want 1", emptySends(relay))
+	}
+	clock.add(59 * time.Minute)
+	d.pilot.askRenewal()
+	clock.add(time.Minute)
+	d.pilot.askRenewal()
+	if emptySends(relay) != 2 {
+		t.Fatalf("asks %d after an hour, want 2", emptySends(relay))
+	}
+	until := wireT0.AddDate(5, 0, 30).UTC()
+	relay.mu.Lock()
+	relay.until["play:quiet"] = until
+	relay.mu.Unlock()
+	clock.add(time.Hour)
+	d.pilot.askRenewal()
+	clock.add(2 * time.Hour)
+	d.pilot.askRenewal()
+	if v := d.pilotView(); emptySends(relay) != 3 || !v.Active || !v.Expires.Equal(until) {
+		t.Fatalf("with an until: %+v, %d asks", v, emptySends(relay))
+	}
+	// A lapse the relay answers turns it off.
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	clock.add(until.Sub(clock.now()))
+	d.pilot.askRenewal()
+	if v := d.pilotView(); v.Active || !v.Refused {
+		t.Fatalf("lapsed: %+v", v)
+	}
+}
