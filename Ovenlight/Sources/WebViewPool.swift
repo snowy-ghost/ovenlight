@@ -112,9 +112,10 @@ final class WebViewPool: ObservableObject {
         coordinators[id].map { WebCoordinator.opening(gate: $0.gate, failure: $0.loadFailure) }
     }
 
-    /// Whether the app's page loaded and shows no error, for the rating prompt.
+    /// Whether the app's live page loaded and shows no error, for the rating prompt: its copy
+    /// doesn't count.
     func hasOpened(_ id: UUID) -> Bool {
-        coordinators[id].map { $0.hasLoadedOnce && $0.loadError == nil } ?? false
+        coordinators[id].map { $0.hasLoadedOnce && $0.loadError == nil && $0.copyMade == nil } ?? false
     }
 
     /// What every app view gets, whichever app it shows.

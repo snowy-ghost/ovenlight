@@ -9,6 +9,8 @@ import WebKit
 struct AppHostView: View {
     let app: WebApp
     let onClose: () -> Void
+    /// Closes it as Leave removes it.
+    let onLeave: () -> Void
 
     @ObservedObject private var pool = WebViewPool.shared
     // Any change to the nodes can change the app's route, which the pool checks.
@@ -23,7 +25,7 @@ struct AppHostView: View {
             // The same live web view on every call, unless the app's route changed since it
             // was made: then a new one through the right node, and a new page around it.
             let (webView, coordinator) = pool.webView(for: app)
-            AppPage(app: app, onClose: onClose, webView: webView, coordinator: coordinator)
+            AppPage(app: app, onClose: onClose, onLeave: onLeave, webView: webView, coordinator: coordinator)
                 .id(ObjectIdentifier(coordinator))
         } else {
             Color(.systemBackground)
@@ -35,6 +37,7 @@ struct AppHostView: View {
 private struct AppPage: View {
     let app: WebApp
     let onClose: () -> Void
+    let onLeave: () -> Void
 
     @EnvironmentObject private var lock: LockManager
     @EnvironmentObject private var node: NodeManager
@@ -57,9 +60,10 @@ private struct AppPage: View {
     @ObservedObject private var network = NetworkPath.shared
     @ObservedObject private var push = PushRegistration.shared
 
-    init(app: WebApp, onClose: @escaping () -> Void, webView: WKWebView, coordinator: WebCoordinator) {
+    init(app: WebApp, onClose: @escaping () -> Void, onLeave: @escaping () -> Void, webView: WKWebView, coordinator: WebCoordinator) {
         self.app = app
         self.onClose = onClose
+        self.onLeave = onLeave
         self.webView = webView
         self.coordinator = coordinator
     }
@@ -232,7 +236,7 @@ private struct AppPage: View {
             FeedbackSheet(app: app, screenshot: capture.image, pageURL: capture.pageURL)
         }
         .mailComposer($mail)
-        .leaveConfirmation($leaving, before: onClose)
+        .leaveConfirmation($leaving, before: onLeave)
         .onAppear {
             // Reopening an app that couldn't reach its computer, or couldn't load, tries again.
             if !coordinator.hasLoadedOnce, [.unreachable, .notConnected].contains(coordinator.gate) || coordinator.loadError != nil {

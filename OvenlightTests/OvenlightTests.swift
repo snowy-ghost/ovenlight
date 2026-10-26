@@ -1533,7 +1533,7 @@ final class AppHostViewTests: XCTestCase {
     }
 
     private func render(_ app: WebApp, registry: AppRegistry) {
-        let host = UIHostingController(rootView: AppHostView(app: app, onClose: {})
+        let host = UIHostingController(rootView: AppHostView(app: app, onClose: {}, onLeave: {})
             .environmentObject(registry)
             .environmentObject(NodeManager.shared)
             .environmentObject(LockManager()))
@@ -1897,12 +1897,14 @@ private final class FakeFaceID: LAContext {
 
 final class RatingPromptTests: XCTestCase {
     func testTheRatingPromptWaitsForAMomentOfSuccess() {
-        XCTAssertTrue(RatingPrompt.isDue(opened: true, launcherEmpty: false, days: 3, lastAsked: nil, version: "1.1.0"))
-        XCTAssertFalse(RatingPrompt.isDue(opened: false, launcherEmpty: false, days: 3, lastAsked: nil, version: "1.1.0"), "over an error")
-        XCTAssertFalse(RatingPrompt.isDue(opened: true, launcherEmpty: true, days: 3, lastAsked: nil, version: "1.1.0"), "on the welcome screen")
-        XCTAssertFalse(RatingPrompt.isDue(opened: true, launcherEmpty: false, days: 2, lastAsked: nil, version: "1.1.0"))
-        XCTAssertFalse(RatingPrompt.isDue(opened: true, launcherEmpty: false, days: 9, lastAsked: "1.1.0", version: "1.1.0"))
-        XCTAssertTrue(RatingPrompt.isDue(opened: true, launcherEmpty: false, days: 9, lastAsked: "1.0.6", version: "1.1.1"))
+        XCTAssertTrue(RatingPrompt.isDue(opened: true, launcherEmpty: false, firstLaunch: false, days: 3, lastAsked: nil, version: "1.1.0"))
+        XCTAssertFalse(RatingPrompt.isDue(opened: false, launcherEmpty: false, firstLaunch: false, days: 3, lastAsked: nil, version: "1.1.0"), "over an error")
+        XCTAssertFalse(RatingPrompt.isDue(opened: true, launcherEmpty: true, firstLaunch: false, days: 3, lastAsked: nil, version: "1.1.0"), "on the welcome screen")
+        XCTAssertFalse(RatingPrompt.isDue(opened: true, launcherEmpty: false, firstLaunch: false, days: 2, lastAsked: nil, version: "1.1.0"))
+        XCTAssertFalse(RatingPrompt.isDue(opened: true, launcherEmpty: false, firstLaunch: false, days: 9, lastAsked: "1.1.0", version: "1.1.0"))
+        XCTAssertTrue(RatingPrompt.isDue(opened: true, launcherEmpty: false, firstLaunch: false, days: 9, lastAsked: "1.0.6", version: "1.1.1"))
+        XCTAssertFalse(RatingPrompt.isDue(opened: true, launcherEmpty: false, firstLaunch: true, days: 3, lastAsked: nil, version: "1.1.0"),
+                       "in the first launch, even one kept alive past two midnights")
 
         // Days count once each, only when an app opened, and the version asked is kept.
         let suite = UUID().uuidString
@@ -1911,7 +1913,8 @@ final class RatingPromptTests: XCTestCase {
         let day: TimeInterval = 86_400
         let start = Calendar.current.startOfDay(for: Date(timeIntervalSinceReferenceDate: 800_000_000)) + 2 * 3600
         func cameBack(_ opened: Bool, after days: Double) -> Bool {
-            RatingPrompt.cameBack(opened: opened, launcherEmpty: false, now: start + days * day, defaults: defaults, version: "1.1.0")
+            RatingPrompt.cameBack(opened: opened, launcherEmpty: false, firstLaunch: false, now: start + days * day, defaults: defaults,
+                                  version: "1.1.0")
         }
         XCTAssertFalse(cameBack(true, after: 0))
         XCTAssertFalse(cameBack(true, after: 0.1))
@@ -1919,6 +1922,24 @@ final class RatingPromptTests: XCTestCase {
         XCTAssertFalse(cameBack(true, after: 2))
         XCTAssertTrue(cameBack(true, after: 3), "the third day an app opened")
         XCTAssertFalse(cameBack(true, after: 4), "once a version")
+    }
+
+    /// Leave, access ending and the owner's computers forgotten close the app for good, and
+    /// the launcher is back from nothing to rate.
+    @MainActor
+    func testLeavingAnOwnerAsksForNoRating() {
+        let router = Router()
+        let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tail0000.ts.net/")!)
+        router.open(app)
+        router.appAppeared(app)
+        router.openApp = nil
+        router.appDismissed()
+        XCTAssertEqual(router.cameBackFrom, app.id, "closed as usual")
+        router.open(app)
+        router.appAppeared(app)
+        router.closeForGood()
+        router.appDismissed()
+        XCTAssertNil(router.cameBackFrom, "left")
     }
 }
 

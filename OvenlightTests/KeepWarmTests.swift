@@ -1831,6 +1831,22 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(said, "This is a copy of Family Recipes, so changes are off until it’s live again.")
     }
 
+    /// An app showing its copy, its computer down, is no app that opened for the rating
+    /// prompt: only its live page is.
+    func testACopyIsNoOpeningToRate() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, _) = try await guestApp()
+        let pool = WebViewPool.shared
+        let id = app.id
+        addTeardownBlock { @MainActor in pool.discard(id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        inWindow(webView)
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        XCTAssertTrue(pool.hasOpened(id), "the live page")
+        try await showDownAppsCopy(coordinator, in: webView)
+        XCTAssertFalse(pool.hasOpened(id), "the copy")
+    }
+
     /// A view the pool drops while its copy opens, and the one that replaces it: the first
     /// open comes to nothing, and the copy the second shows keeps its address and its guard.
     func testAnOpenClosedMidwayLeavesTheNextCopyAlone() async throws {

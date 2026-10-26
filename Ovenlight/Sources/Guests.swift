@@ -648,7 +648,7 @@ final class GuestManager: ObservableObject {
         guard let first = apps.first else { return }
         log.notice("access ended for \(apps.map(\.host).joined(separator: ", "), privacy: .public)")
         if let open = router?.openApp, apps.contains(where: { $0.id == open.id }) {
-            router?.openApp = nil
+            router?.closeForGood()
         }
         let notice = GuestNotice.accessEnded(owner: first.sharedBy ?? "Its owner", apps: apps.map(\.name))
         Task {

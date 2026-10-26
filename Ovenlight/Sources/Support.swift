@@ -9,31 +9,41 @@ enum AppLinks {
     static let writeReview = URL(string: "https://apps.apple.com/app/id6817561066?action=write-review")!
 }
 
-/// When to ask for a rating: back at the launcher from an app that opened, once this phone
-/// has opened apps on three different days, and at most once a version. The system still
-/// decides whether its prompt shows. Only the day count, the last day counted and the
-/// version last asked are kept, on this phone.
+/// When to ask for a rating: back at the launcher from an app whose live page opened, once
+/// this phone has opened apps on three different days, never in Ovenlight's first launch,
+/// and at most once a version. The system still decides whether its prompt shows. Only
+/// whether Ovenlight has launched, the day count, the last day counted and the version last
+/// asked are kept, on this phone.
 enum RatingPrompt {
+    private static let launchedKey = "ratingLaunched"
     private static let daysKey = "ratingDays"
     private static let lastDayKey = "ratingLastDay"
     private static let askedKey = "ratingAskedVersion"
 
-    /// `opened` is false when the app closed over an error or before it loaded;
-    /// `launcherEmpty` covers the welcome screen.
-    static func isDue(opened: Bool, launcherEmpty: Bool, days: Int, lastAsked: String?, version: String) -> Bool {
-        opened && !launcherEmpty && days >= 3 && lastAsked != version
+    /// Whether this launch is Ovenlight's first on this phone, read as it starts
+    /// (`OvenlightApp.init`).
+    static let firstLaunch: Bool = {
+        defer { UserDefaults.standard.set(true, forKey: launchedKey) }
+        return !UserDefaults.standard.bool(forKey: launchedKey)
+    }()
+
+    /// `opened` is false when the app closed over an error, over its copy or before it
+    /// loaded; `launcherEmpty` covers the welcome screen.
+    static func isDue(opened: Bool, launcherEmpty: Bool, firstLaunch: Bool, days: Int, lastAsked: String?, version: String) -> Bool {
+        opened && !launcherEmpty && !firstLaunch && days >= 3 && lastAsked != version
     }
 
     /// Back at the launcher from an app: counts today if it opened, and says whether to ask,
     /// remembering this version when it does.
-    static func cameBack(opened: Bool, launcherEmpty: Bool, now: Date = .now, defaults: UserDefaults = .standard,
+    static func cameBack(opened: Bool, launcherEmpty: Bool, firstLaunch: Bool = RatingPrompt.firstLaunch, now: Date = .now,
+                         defaults: UserDefaults = .standard,
                          version: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") -> Bool {
         let today = Calendar.current.ordinality(of: .day, in: .era, for: now) ?? 0
         if opened, defaults.integer(forKey: lastDayKey) != today {
             defaults.set(today, forKey: lastDayKey)
             defaults.set(defaults.integer(forKey: daysKey) + 1, forKey: daysKey)
         }
-        guard isDue(opened: opened, launcherEmpty: launcherEmpty, days: defaults.integer(forKey: daysKey),
+        guard isDue(opened: opened, launcherEmpty: launcherEmpty, firstLaunch: firstLaunch, days: defaults.integer(forKey: daysKey),
                     lastAsked: defaults.string(forKey: askedKey), version: version) else { return false }
         defaults.set(version, forKey: askedKey)
         return true
