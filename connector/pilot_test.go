@@ -1238,22 +1238,48 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 		t.Fatalf("forgetting: %+v, watched %q", last.Body, d.pilot.st.Watched)
 	}
 
-	// A new purchase, another originalTransactionId: the old watch stops before the new one starts.
+	// A renewal the relay answers with is beaten under at once, with no stop: the relay
+	// takes it on the watch the purchase holds.
 	d.pilot.setProof(t.Context(), first)
 	clock.add(time.Minute)
 	d.heartbeat()
 	payload := fmt.Sprintf(`{"productId": %q, "originalTransactionId": "3000000002", "environment": "Production", "expiresDate": %d}`,
 		monthly, wireT0.Add(60*24*time.Hour).UnixMilli())
 	second := "apple:eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".c2ln"
-	d.pilot.setProof(t.Context(), second)
+	d.pilot.answered(first, second, time.Time{})
 	clock.add(time.Minute)
 	before := len(relay.calls("/v1/heartbeat"))
 	d.heartbeat()
 	beats = relay.calls("/v1/heartbeat")[before:]
-	if len(beats) != 2 || beats[0].Body["proof"] != first || len(beats[0].Body["down"].([]any)) != 0 ||
-		beats[1].Body["proof"] != second || d.pilot.st.Watched != second {
-		t.Fatalf("a new purchase: %+v", beats)
+	if len(beats) != 1 || beats[0].Body["proof"] != second || len(beats[0].Body["down"].([]any)) != 1 || d.pilot.st.Watched != second {
+		t.Fatalf("a renewal: %+v", beats)
 	}
+
+	// Under another purchase the relay answers not_yours while the one holding the watch
+	// counts: the watch stops under that one's proof, and the beat goes again.
+	d.pilot.answered(second, "play:another", time.Time{})
+	refused := false
+	relay.mu.Lock()
+	relay.refuseFor = func(path string) *push.Error {
+		if path == "/v1/heartbeat" && !refused {
+			refused = true
+			return &push.Error{Status: 403, Code: push.CodeNotYours}
+		}
+		return nil
+	}
+	relay.mu.Unlock()
+	clock.add(time.Minute)
+	before = len(relay.calls("/v1/heartbeat"))
+	d.heartbeat()
+	beats = relay.calls("/v1/heartbeat")[before:]
+	if len(beats) != 3 || beats[0].Body["proof"] != "play:another" || beats[1].Body["proof"] != second || len(beats[1].Body["down"].([]any)) != 0 ||
+		beats[2].Body["proof"] != "play:another" || d.pilot.st.Watched != "play:another" || d.pilot.view().SleepWatchedElsewhere {
+		t.Fatalf("another purchase: %+v, watched %q", beats, d.pilot.st.Watched)
+	}
+	relay.mu.Lock()
+	relay.refuseFor = nil
+	relay.mu.Unlock()
+	second = "play:another"
 
 	// Turning the alert off while the relay answers 503: the stop goes again a minute on.
 	d.pilot.setAlerts(false)

@@ -831,13 +831,11 @@ func (d *daemon) heartbeat() {
 	p.dirty.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	// A watch under another proof (a renewal, a new subscription, or the stored one
-	// forgotten) stops first: the relay lets only the purchase that holds a watch beat or
-	// stop it.
-	if watched != "" && (!want || watched != proof) {
-		if !p.checkIn(ctx, watched, nil, "", now) || !want {
-			return
-		}
+	// A watch no longer wanted (the alert off, the purchase forgotten) stops under the
+	// proof that holds it.
+	if watched != "" && !want {
+		p.checkIn(ctx, watched, nil, "", now)
+		return
 	}
 	msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), ID: push.NewID(), At: now.Unix()}
 	msg.Apps, msg.More = d.publishedNames(push.MaxDownApps)
@@ -853,7 +851,18 @@ func (d *daemon) heartbeat() {
 	if len(down) == 0 {
 		return
 	}
-	p.checkIn(ctx, proof, down, line, now)
+	// The relay takes a beat under a renewal or a successor of the purchase that holds the
+	// watch. One under another purchase it answers not_yours while that purchase counts:
+	// the watch stops under the proof that holds it, and the beat goes again.
+	if p.checkIn(ctx, proof, down, line, now) || watched == "" || watched == proof {
+		return
+	}
+	p.mu.Lock()
+	elsewhere := p.watchedElsewhere
+	p.mu.Unlock()
+	if elsewhere && p.checkIn(ctx, watched, nil, "", now) {
+		p.checkIn(ctx, proof, down, line, now)
+	}
 }
 
 // lineKey names a check-in by its purchase and the phones its down messages go to.
