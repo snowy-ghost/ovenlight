@@ -18,7 +18,6 @@ final class PilotLightStore: ObservableObject {
     @Published private(set) var transaction: String?
     /// The purchase as connectors and the relay take it.
     var proof: String? { transaction.map { "apple:" + $0 } }
-    @Published private(set) var expires: Date?
     /// False once the subscription is set not to renew: the Pilot Light screen's mail link
     /// then goes to the top.
     @Published private(set) var willAutoRenew = true
@@ -26,7 +25,13 @@ final class PilotLightStore: ObservableObject {
     /// shows meanwhile.
     @Published private(set) var isLapsing = false
     /// Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered.
-    @Published private(set) var computers: [String: Computer] = [:]
+    @Published private(set) var computers: [String: Computer] = [:] {
+        didSet { remember() }
+    }
+    /// Each computer's last `active` bit, by admin host, kept across launches (the bit only,
+    /// never its purchase): one that doesn't answer still covers the owner as it last said.
+    @Published private(set) var remembered = UserDefaults.standard.dictionary(forKey: PilotLightStore.rememberedKey) as? [String: Bool] ?? [:]
+    private static let rememberedKey = "pilotLightActive"
 
     enum Computer: Equatable {
         case status(PilotLightStatus)
@@ -53,14 +58,36 @@ final class PilotLightStore: ObservableObject {
         case none
     }
 
-    var coverage: Coverage { Self.coverage(expires: expires, computers: computers) }
+    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered) }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
 
-    static func coverage(expires: Date?, computers: [String: Computer], now: Date = .now) -> Coverage {
-        if let expires, expires > now { return .own }
-        let active = computers.values.contains { if case .status(let status) = $0 { status.active } else { false } }
-        return active ? .elsewhere : .none
+    /// `entitled` is any purchase this iPhone holds, one in a billing grace period, past its
+    /// expiry, included: the relay still takes it, and Apple's sheet is where to fix the payment.
+    /// A computer that hasn't answered this launch counts as it last said.
+    static func coverage(entitled: Bool, computers: [String: Computer], remembered: [String: Bool]) -> Coverage {
+        if entitled { return .own }
+        let answered = computers.values.contains { if case .status(let status) = $0 { status.active } else { false } }
+        let unanswered = remembered.contains { host, active in active && computers[host] == nil }
+        return answered || unanswered ? .elsewhere : .none
+    }
+
+    /// The bits to keep: each computer's answer replaces its own, a connector too old for
+    /// Pilot Light keeps none, and a computer no longer among the owner's (`owners`, when the
+    /// owner's network is known) drops its.
+    static func remembering(_ remembered: [String: Bool], computers: [String: Computer], owners: Set<String>) -> [String: Bool] {
+        var kept = owners.isEmpty ? remembered : remembered.filter { owners.contains(Discovery.normalizedHost($0.key)) }
+        for (host, computer) in computers {
+            if case .status(let status) = computer { kept[host] = status.active } else { kept[host] = nil }
+        }
+        return kept
+    }
+
+    private func remember() {
+        let kept = Self.remembering(remembered, computers: computers, owners: NodeManager.shared.ownersHosts)
+        guard kept != remembered else { return }
+        remembered = kept
+        UserDefaults.standard.set(kept, forKey: Self.rememberedKey)
     }
 
     /// At launch: purchases made elsewhere (another iPhone, a renewal) arrive as updates.
@@ -84,7 +111,6 @@ final class PilotLightStore: ObservableObject {
             if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
         }
         transaction = latest?.jws
-        expires = latest?.expires
         willAutoRenew = if let latest { await Self.renews(latest.transaction) } else { true }
         isLapsing = await Self.isLapsing()
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)

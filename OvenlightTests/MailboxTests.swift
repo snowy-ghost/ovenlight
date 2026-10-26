@@ -560,14 +560,46 @@ final class PilotLightActivationTests: XCTestCase {
     /// another store shows Pilot Light on, with no offer and no sheet.
     @MainActor
     func testWhatThePilotLightScreenOffers() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
         func status(active: Bool) throws -> PilotLightStore.Computer {
             .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": active, "apps": []])))
         }
-        XCTAssertEqual(PilotLightStore.coverage(expires: now + 3600, computers: ["a": try status(active: true)], now: now), .own)
-        XCTAssertEqual(PilotLightStore.coverage(expires: nil, computers: ["a": try status(active: false), "b": try status(active: true)], now: now),
-                       .elsewhere)
-        XCTAssertEqual(PilotLightStore.coverage(expires: now - 1, computers: ["a": try status(active: false), "b": .tooOld], now: now), .none)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: ["a": try status(active: true)], remembered: [:]), .own)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": try status(active: true)],
+                                                remembered: [:]), .elsewhere)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a": try status(active: false), "b": .tooOld], remembered: [:]), .none)
+    }
+
+    /// A computer that doesn't answer, as at a cold launch while it sleeps, covers the owner as
+    /// it last said, so an owner who bought through another store isn't offered a second
+    /// subscription. Its answer replaces the bit, and a computer no longer the owner's drops it.
+    @MainActor
+    func testCoverageRemembersAComputerThatDoesntAnswer() throws {
+        func status(active: Bool) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": active, "apps": []])))
+        }
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: [:], remembered: ["a.ts.net": true]), .elsewhere)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: [:], remembered: ["a.ts.net": false]), .none)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: false, computers: ["a.ts.net": try status(active: false)], remembered: ["a.ts.net": true]),
+                       .none, "its answer counts over the bit")
+
+        var kept = PilotLightStore.remembering([:], computers: ["a.ts.net": try status(active: true), "b.ts.net": .tooOld], owners: [])
+        XCTAssertEqual(kept, ["a.ts.net": true])
+        kept = PilotLightStore.remembering(kept, computers: [:], owners: [])
+        XCTAssertEqual(kept, ["a.ts.net": true], "no answer keeps it")
+        kept = PilotLightStore.remembering(kept, computers: [:], owners: ["a.ts.net", "c.ts.net"])
+        XCTAssertEqual(kept, ["a.ts.net": true], "still the owner's, asleep")
+        XCTAssertEqual(PilotLightStore.remembering(kept, computers: ["a.ts.net": try status(active: false)], owners: []), ["a.ts.net": false])
+        XCTAssertEqual(PilotLightStore.remembering(kept, computers: [:], owners: ["c.ts.net"]), [:], "removed")
+    }
+
+    /// A subscription in Apple's billing grace period is past its expiry but still this
+    /// iPhone's: the relay takes it, and Apple's management sheet is where to fix the payment.
+    @MainActor
+    func testAPurchaseInGraceIsStillOwn() throws {
+        let active = PilotLightStore.Computer.status(try AdminAPI.decoder.decode(PilotLightStatus.self,
+            from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []])))
+        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: ["a.ts.net": active], remembered: [:]), .own)
+        XCTAssertEqual(PilotLightStore.coverage(entitled: true, computers: [:], remembered: [:]), .own)
     }
 
     /// Without a purchase of its own, the screen shows nothing until this opening has read the
