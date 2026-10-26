@@ -1026,7 +1026,7 @@ func cmdStatus(args []string) error {
 			mode = " (DEV control server)"
 		}
 		fmt.Printf("Connector: running, pid %d, version %s%s\n", out.PID, orDash(out.DaemonVersion), mode)
-		if v := out.PilotLight; v != nil && (v.Active || v.Refused) { // only once the owner has had it: status never sells
+		if v := out.PilotLight; v != nil && (v.Active || v.Refused || v.Expires != nil) { // only once the owner has had it: status never sells
 			fmt.Println(pilotLine(v))
 		}
 		for _, line := range updateLines(out.Update, out.DaemonVersion, time.Now()) {

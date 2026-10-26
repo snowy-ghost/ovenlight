@@ -91,18 +91,6 @@ type Relay struct {
 	Answered func(sent, newer string, until time.Time)
 }
 
-// Check asks the relay about proof without sending anything, and returns until when the
-// purchase counts and the newer proof the relay holds for it, if any. The relay counts
-// this connector among the purchase's, as any request does.
-func (r *Relay) Check(ctx context.Context, proof, connector string) (until time.Time, newer string, err error) {
-	var reply struct {
-		Until time.Time `json:"until"`
-		Proof string    `json:"proof"`
-	}
-	err = r.post(ctx, "/v1/send", proof, map[string]any{"connector": connector, "messages": []Outgoing{}}, &reply)
-	return reply.Until, reply.Proof, err
-}
-
 // Send hands the relay sealed messages, MaxBatch at a time, and returns what became of
 // each, in order. It stops at the first batch the relay refuses.
 func (r *Relay) Send(ctx context.Context, proof, connector string, msgs []Outgoing) ([]Result, error) {

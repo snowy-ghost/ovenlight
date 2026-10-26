@@ -391,12 +391,9 @@ func TestRelayClient(t *testing.T) {
 	ctx := context.Background()
 	until := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
 
-	// Check sends nothing, and says until when the purchase counts and its newer proof.
-	if u, newer, err := r.Check(ctx, "play:old", "conn"); err != nil || !u.Equal(until) || newer != "play:new" {
-		t.Fatalf("Check = %v, %q, %v", u, newer, err)
-	}
-	if b := got[0]; b["proof"] != "play:old" || b["connector"] != "conn" || len(b["messages"].([]any)) != 0 {
-		t.Fatalf("Check sent %v", b)
+	// An answer says until when the purchase counts, and its newer proof.
+	if _, err := r.Send(ctx, "play:old", "conn", []Outgoing{{To: *apns("01"), Sealed: "s"}}); err != nil {
+		t.Fatal(err)
 	}
 	if len(answered) != 1 || answered[0] != (said{"play:old", "play:new", until}) {
 		t.Fatalf("answered %+v", answered)
