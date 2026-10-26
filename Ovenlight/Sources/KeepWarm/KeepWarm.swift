@@ -103,8 +103,9 @@ final class KeepWarmSession {
     /// The open under way (see `open`), and whether a close came during it.
     private var opening: Task<Date?, Never>?
     private var abandoned = false
-    /// When each store last asked its computer for a copy, this launch.
-    private static var asked: [UUID: Date] = [:]
+    /// When each store last asked its computer for a copy, this launch, and whether a look
+    /// asked (see `refreshIfDue`).
+    private static var asked: [UUID: (at: Date, byLook: Bool)] = [:]
     /// The fetch under way for each store.
     private(set) static var fetches: [UUID: Task<Void, Never>] = [:]
     /// The stores whose fetch hasn't asked yet, each true when a look started it (see
@@ -229,11 +230,13 @@ final class KeepWarmSession {
     /// (`afterLook`) that hasn't asked yet: its app opened meanwhile, and the page's own fetch,
     /// after its load, holds what that load asked for. It never replaces a page's own, so a
     /// page that loads itself again every few seconds still gets its fetch 10 seconds after
-    /// its first load.
+    /// its first load. A look's try never stands for a page's: one that found no copy, as for
+    /// a guest who hasn't opened the app since Keep Warm covered guests, would otherwise keep
+    /// the copy this load makes from the phone for ten minutes.
     static func refreshIfDue(app: WebApp, makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now, afterLook: Bool = false) {
         let id = app.dataStoreID
         guard !away, showing[id] == nil else { return }
-        if let last = asked[id], isRecent(last, now: now) { return }
+        if let last = asked[id], isRecent(last.at, now: now), afterLook || !last.byLook { return }
         if let stamp = CopyStore.shared.stamp(for: id, now: now), isRecent(stamp.fetched, now: now) { return }
         if let under = fetches[id] {
             guard !afterLook, waits[id] == true else { return }
@@ -243,7 +246,7 @@ final class KeepWarmSession {
         let host = app.host, start = app.copyStartTarget
         waits[id] = afterLook
         fetches[id] = Task.detached {
-            if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await fetchSession(for: id, makeSession) {
+            if (try? await Task.sleep(for: KeepWarm.settle)) != nil, let session = await fetchSession(for: id, byLook: afterLook, makeSession) {
                 _ = await CopyFetcher.refresh(host: host, start: start, storeID: id, session: session)
                 session.invalidateAndCancel()
             }
@@ -266,10 +269,10 @@ final class KeepWarmSession {
     /// here. None for a fetch replaced or stopped during its wait, or one `makeSession` has
     /// none for, which never counts as a try. A fetch with none stays in `waits` until it
     /// ends, so a page's call meanwhile still takes a look's place.
-    private static func fetchSession(for id: UUID, _ makeSession: @MainActor () -> URLSession?) -> URLSession? {
+    private static func fetchSession(for id: UUID, byLook: Bool, _ makeSession: @MainActor () -> URLSession?) -> URLSession? {
         guard !Task.isCancelled, let session = makeSession() else { return nil }
         waits.removeValue(forKey: id)
-        asked[id] = .now
+        asked[id] = (.now, byLook)
         return session
     }
 
