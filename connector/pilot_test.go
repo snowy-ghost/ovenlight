@@ -444,7 +444,7 @@ func TestFCMRegistration(t *testing.T) {
 		t.Errorf("two transports: %d %s", rec.Code, rec.Body)
 	}
 
-	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	if sent, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 2 {
 		t.Fatalf("notify: %+v, %v", sent, err)
 	}
@@ -507,7 +507,7 @@ func TestPushReplySaysWhetherAnAddressIsUsed(t *testing.T) {
 		t.Errorf("without Pilot Light: %s", got)
 	}
 	proof := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
-	d.pilot.setProof(t.Context(), proof)
+	d.pilot.setProof(proof)
 	for _, c := range []struct {
 		name     string
 		keepWarm string
@@ -615,7 +615,7 @@ func TestPilotLightAdminRoutes(t *testing.T) {
 func TestProofOnlyInTheAdminAPI(t *testing.T) {
 	d, _, _ := pilotDaemon(t)
 	const proof = "play:secret-purchase-token"
-	if err := d.pilot.setProof(t.Context(), proof); err != nil {
+	if err := d.pilot.setProof(proof); err != nil {
 		t.Fatal(err)
 	}
 	n := d.nodes["coach"]
@@ -665,7 +665,7 @@ func TestProofOnlyInTheAdminAPI(t *testing.T) {
 // What the connector shows of a purchase, and which proof it keeps, come from the relay:
 // until when each counts, and the newer proof it holds for a replaced one.
 func TestProofsComeFromTheRelay(t *testing.T) {
-	d, relay, _ := pilotDaemon(t)
+	d, relay, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
 	register(n, ownerID, newDevice(t, "a1").body(true))
 	whoIsAs(n, ownerID)
@@ -701,29 +701,59 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 		t.Fatalf("until not saved: %+v", again.st)
 	}
 
-	// A second proof that the relay says ends sooner leaves the stored one, and one that
-	// ends later takes its place. An Apple proof shows the relay's until, not its own.
-	short := signedTransaction(monthly, day(90)) // its payload says day 90; the relay says day 10
-	setUntil(short, day(10))
-	if v := put(short); d.pilot.st.Proof != "play:a" || !v.Expires.Equal(day(30)) {
-		t.Fatalf("a shorter purchase replaced the stored one: %+v, %q", v, d.pilot.st.Proof)
+	// While the stored purchase counts, another leaves it: the owner's phones hand one on
+	// only to a computer without Pilot Light. An Apple proof shows the relay's until.
+	other := signedTransaction(monthly, day(5)) // its payload says day 5; the relay says day 60
+	setUntil(other, day(60))
+	if v := put(other); d.pilot.st.Proof != "play:a" || !v.Active || !v.Expires.Equal(day(30)) {
+		t.Fatalf("a second purchase replaced one that counts: %+v, %q", v, d.pilot.st.Proof)
 	}
-	long := signedTransaction(monthly, day(5)) // its payload says day 5; the relay says day 60
-	setUntil(long, day(60))
-	if v := put(long); d.pilot.st.Proof != long || !v.Expires.Equal(day(60)) {
-		t.Fatalf("a longer purchase wasn't kept: %+v", v)
+	if sends := relay.calls("/v1/send"); len(sends) != 1 {
+		t.Fatalf("the PUT asked the relay: %d sends", len(sends))
 	}
-	// One the relay refuses leaves the stored one too.
+
+	// Past its until with no later answer, the stored purchase doesn't count, after a
+	// restart too, so the phones hand on another or offer Pilot Light.
+	clock.add(day(31).Sub(clock.now()))
+	lapsed := func(why string, until time.Time) {
+		t.Helper()
+		v := d.pilotView()
+		if v.Active || v.Refused || !v.Expires.Equal(until) || d.pilot.active() {
+			t.Fatalf("%s: %+v", why, v)
+		}
+		if !strings.Contains(pilotLine(&v), "off since "+until.Local().Format("2 Jan 2006")) {
+			t.Errorf("%s: pilot-light says %q", why, pilotLine(&v))
+		}
+		again, _ := openPilot(d.stateDir)
+		again.now = clock.now
+		if v := again.view(); v.Active {
+			t.Fatalf("%s, after a restart: %+v", why, v)
+		}
+	}
+	lapsed("past its until", day(30))
+	// The relay's answer with a later until, once the store renewed it, counts again.
+	setUntil("play:a", day(45))
+	d.notify(t.Context(), "coach", nil, true, "Renewed", "", "")
+	if v := d.pilotView(); !v.Active || !v.Expires.Equal(day(45)) {
+		t.Fatalf("renewed: %+v", v)
+	}
+	// Lapsed again, a purchase handed on takes its place.
+	clock.add(day(46).Sub(clock.now()))
+	lapsed("lapsed again", day(45))
+	if v := put(other); d.pilot.st.Proof != other || !v.Active || v.Expires != nil {
+		t.Fatalf("a lapsed purchase wasn't replaced: %+v, %q", v, d.pilot.st.Proof)
+	}
+	d.notify(t.Context(), "coach", nil, true, "Covered", "", "")
+	if v := d.pilotView(); !v.Active || !v.Expires.Equal(day(60)) {
+		t.Fatalf("the purchase handed on: %+v", v)
+	}
+	// So does one handed on in place of a purchase the relay turned down.
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
-	if put("play:lapsed"); d.pilot.st.Proof != long {
-		t.Fatalf("a refused purchase replaced the stored one: %q", d.pilot.st.Proof)
-	}
-	// A relay that can't be asked answers 503, so the phone sends it again.
-	relay.setRefuse(&push.Error{Status: 503, Code: "unavailable"})
-	if rec := adminCall(n, "PUT", "/v1/pilot-light", `{"proof": "play:b"}`); rec.Code != 503 || d.pilot.st.Proof != long {
-		t.Fatalf("with the relay away: %d %s, %q", rec.Code, rec.Body, d.pilot.st.Proof)
-	}
+	d.notify(t.Context(), "coach", nil, true, "Refused", "", "")
 	relay.setRefuse(nil)
+	if v := put("play:b"); d.pilot.st.Proof != "play:b" || !v.Active {
+		t.Fatalf("a refused purchase wasn't replaced: %+v, %q", v, d.pilot.st.Proof)
+	}
 
 	// A replaced Play token: the relay's answer under the old one names the new, which
 	// takes its place, with its until.
@@ -770,7 +800,7 @@ func TestNotify(t *testing.T) {
 	if _, err := d.notify(ctx, "coach", nil, true, "Bins", "", ""); !isNotify(err, 402, codeNotSubscribed) {
 		t.Fatalf("without Pilot Light: %v", err)
 	}
-	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 
 	sent, err := d.notify(ctx, "coach", nil, true, " Bins\x07 tonight ", "Green bin\nout by 8", "/today")
 	if err != nil || sent.Devices != 2 {
@@ -895,7 +925,7 @@ func TestNotifyLimits(t *testing.T) {
 	d, _, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
 	register(n, ownerID, newDevice(t, "a1").body(true))
-	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	d.pilot.limit = &push.Limiter{PerPerson: 2, PerApp: 10, Window: time.Hour}
 	for range 2 {
 		if _, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", ""); err != nil {
@@ -919,7 +949,7 @@ func TestNotifyPastThePhoneLine(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
 	phone := newDevice(t, "a1")
 	register(d.nodes["coach"], ownerID, phone.body(true))
-	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	relay.setResult(phone.token, push.Result{Status: push.StatusPhoneLimit})
 	d.pilot.tokens["t0k"] = "coach"
 	rec := httptest.NewRecorder()
@@ -961,7 +991,7 @@ func TestWhoGetsWhat(t *testing.T) {
 	if len(d.pilot.reg.All()) != 3 {
 		t.Fatalf("registrations: %+v", d.pilot.reg.All())
 	}
-	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	if sent, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 1 {
 		t.Fatalf("notify: %+v, %v", sent, err)
 	}
@@ -1008,7 +1038,7 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 	relay.sleepRefused[phone.token], relay.sleepRefused[pixel.token] = true, true
 	relay.mu.Unlock()
 	register(n, ownerID, phone.body(true))
-	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	beats := func() int { return len(relay.calls("/v1/heartbeat")) }
 	d.heartbeat()
 	if beats() != 1 || d.pilot.st.Watched != "" || d.pilot.view().SleepPhoneLimit != 1 {
@@ -1071,7 +1101,7 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 func TestSleepAlertWatchedElsewhere(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
-	d.pilot.setProof(t.Context(), "play:mine")
+	d.pilot.setProof("play:mine")
 	relay.setRefuse(&push.Error{Status: 403, Code: push.CodeNotYours, Message: "Another purchase watches this connector."})
 	beats := func() int { return len(relay.calls("/v1/heartbeat")) }
 	d.heartbeat()
@@ -1130,7 +1160,7 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	}
 	register(n, ownerID, phone.body(true))
 	register(n, samDevAfterClaim(t, d), newDevice(t, "b2").body(true)) // a guest's device takes no sleep alert
-	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	d.heartbeat()
 	beats := relay.calls("/v1/heartbeat")
 	if len(beats) != 1 || beats[0].Body["every"] != float64(300) || beats[0].Body["connector"] != d.pilot.st.Connector {
@@ -1223,7 +1253,7 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 	first := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
-	d.pilot.setProof(t.Context(), first)
+	d.pilot.setProof(first)
 	d.heartbeat()
 	if d.pilot.st.Watched != first {
 		t.Fatal("not watching")
@@ -1240,7 +1270,7 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 
 	// A renewal the relay answers with is beaten under at once, with no stop: the relay
 	// takes it on the watch the purchase holds.
-	d.pilot.setProof(t.Context(), first)
+	d.pilot.setProof(first)
 	clock.add(time.Minute)
 	d.heartbeat()
 	payload := fmt.Sprintf(`{"productId": %q, "originalTransactionId": "3000000002", "environment": "Production", "expiresDate": %d}`,
@@ -1323,7 +1353,7 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 func TestTheLoopStopsLast(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
-	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	go d.heartbeatLoop()
 	waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) > 0 }, "a check-in")
 	close(d.stopping())
@@ -1377,7 +1407,7 @@ func TestNotifyServer(t *testing.T) {
 	if resp, body := post(token, `{"to": "everyone", "title": "Hi"}`, nil); resp.StatusCode != 402 || !strings.Contains(body, codeNotSubscribed) {
 		t.Fatalf("without Pilot Light: %d %s", resp.StatusCode, body)
 	}
-	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	if resp, body := post(token, `{"to": "everyone", "title": "Hi", "path": "/x"}`, nil); resp.StatusCode != 200 || body != "{\"devices\":1}\n" {
 		t.Fatalf("everyone: %d %s", resp.StatusCode, body)
 	}
@@ -1435,10 +1465,10 @@ func TestPilotLine(t *testing.T) {
 	for v, want := range map[*pilotView]string{
 		nil: "predates it",
 		{}:  "Pilot Light: off.",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 phone registered.",
-		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (ovenlight pilot-light alerts on), 2 phones",
-		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
-		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The sleep alert is on, 1 phone",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}: "on until 12 Nov 2026, the sleep alert is on, 1 phone registered.",
+		{Active: true, Expires: &exp, Devices: 2}:               "the sleep alert is off (ovenlight pilot-light alerts on), 2 phones",
+		{Refused: true, Expires: &exp, Devices: 2}:              "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
+		{Expires: &past, Alerts: true, Devices: 1}:              "Pilot Light: off since 1 Jan 2020, when the purchase this computer holds ran out, unless the store renewed it. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
 		// Another store's purchase shows no product or expiry.
 		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 10 phones, 3 phones registered.",
 		{Refused: true, Devices: 1}:                                  "no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
@@ -1498,7 +1528,7 @@ func TestNotifyWaitsForTheNodesName(t *testing.T) {
 	d, _, _ := pilotDaemon(t)
 	n := d.nodes["coach"]
 	register(n, ownerID, newDevice(t, "a1").body(true))
-	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	n.mu.Lock()
 	n.dnsName = ""
 	n.mu.Unlock()

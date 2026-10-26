@@ -52,8 +52,9 @@ var errNotSubscribed = errors.New("notifications need Pilot Light, which the own
 
 // pilotState is <state>/pilot-light.json.
 type pilotState struct {
-	// Proof is the owner's purchase, "<store>:<proof>": the one the relay says lasts
-	// longest of those the owner's Ovenlight sent, or the newer one the relay answered with.
+	// Proof is the owner's purchase, "<store>:<proof>": the one the owner's Ovenlight
+	// handed on while none counted here (see setProof), or the newer one the relay
+	// answered with.
 	Proof string `json:"proof,omitempty"`
 	// Until is when Proof's purchase stops counting, as the relay last answered: none
 	// before its first answer.
@@ -190,8 +191,8 @@ func checkInEvery() time.Duration {
 // pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
 // show it.
 type pilotView struct {
-	// Active is whether the connector sends: a purchase is stored and the relay hasn't
-	// turned it down. Past Expires, the relay asks the store whether it renewed.
+	// Active is whether this computer has Pilot Light (see pilot.standing): a purchase is
+	// stored, the relay didn't turn it down, and Expires hasn't passed.
 	Active bool `json:"active"`
 	// Refused is a stored purchase the relay turned down, the last time it was asked.
 	Refused bool `json:"refused,omitempty"`
@@ -212,18 +213,13 @@ type pilotView struct {
 
 func (p *pilot) view() pilotView {
 	p.mu.Lock()
-	proof, until, alertsOff, unpaid, held, elsewhere := p.st.Proof, p.st.Until, p.st.AlertsOff, p.unpaid, p.sleepHeld, p.watchedElsewhere
+	v := pilotView{Alerts: !p.st.AlertsOff, Expires: p.st.Until, Apps: []appCounts{}}
+	v.Active, v.Refused = p.standing()
+	if v.Alerts {
+		v.SleepPhoneLimit = p.sleepHeld // an alert that's off reaches no phone, held back or not
+		v.SleepWatchedElsewhere = p.watchedElsewhere
+	}
 	p.mu.Unlock()
-	v := pilotView{Alerts: !alertsOff, Apps: []appCounts{}}
-	if !alertsOff {
-		v.SleepPhoneLimit = held // an alert that's off reaches no phone, held back or not
-		v.SleepWatchedElsewhere = elsewhere
-	}
-	if proof != "" {
-		v.Refused = unpaid == proof
-		v.Active = !v.Refused
-		v.Expires = until
-	}
 	seen := map[string]bool{}
 	for _, reg := range p.reg.All() {
 		seen[reg.Device] = true
@@ -274,56 +270,35 @@ func (p *pilot) paid(proof string, err error) {
 // notifyRefusalKept is how long notify answers a relay's 402 itself before asking again.
 const notifyRefusalKept = 10 * time.Minute
 
-// setProof keeps proof in place of the one stored, unless the relay says the stored one
-// counts for longer. With none stored, or one the relay turned down, proof is kept as it
-// is, and the relay's next answer says until when. Otherwise the relay is asked of each
-// whose until isn't known, which counts this computer among the offered purchase's
-// connectors. A proof the relay refuses leaves the stored one, and a relay that can't be
-// asked is a *notifyError, so the phone sends it again.
-func (p *pilot) setProof(ctx context.Context, proof string) error {
+// standing is whether the stored purchase counts, as every reader of it sees it: active,
+// one is stored, the relay didn't turn it down at its last answer, and the until it last
+// answered hasn't passed; refused, the relay turned it down. Past its until the connector
+// still sends under it, and the relay asks the store whether it renewed: an answer with a
+// later until makes it active again. p.mu is held.
+func (p *pilot) standing() (active, refused bool) {
+	if p.st.Proof == "" {
+		return false, false
+	}
+	refused = p.unpaid == p.st.Proof
+	lapsed := p.st.Until != nil && !p.now().Before(*p.st.Until)
+	return !refused && !lapsed, refused
+}
+
+// setProof keeps proof in place of a stored one that doesn't count (see standing), or
+// none, and otherwise leaves the stored one: the owner's phones hand one on only to a
+// computer whose Pilot Light isn't active. The relay's next answer says until when it
+// counts.
+func (p *pilot) setProof(proof string) error {
 	if err := push.CheckProof(proof); err != nil {
 		return err
 	}
 	p.mu.Lock()
-	old, oldUntil := p.st.Proof, p.st.Until
-	oldRefused := old != "" && p.unpaid == old
-	p.mu.Unlock()
-	if proof == old {
+	defer p.mu.Unlock()
+	if active, _ := p.standing(); active || proof == p.st.Proof {
 		return nil
 	}
-	var until *time.Time
-	if old != "" && !oldRefused {
-		u, newer, err := p.relay.Check(ctx, proof, p.connectorID())
-		switch {
-		case refusedForGood(err):
-			return nil // the relay doesn't take it: the stored one stays
-		case err != nil:
-			return relayRefusal(err)
-		}
-		if newer != "" && push.CheckProof(newer) == nil {
-			proof = newer
-		}
-		until = &u
-		if oldUntil == nil {
-			// Its answer reaches p.answered, which keeps the until and any newer proof.
-			ou, _, err := p.relay.Check(ctx, old, p.connectorID())
-			p.paid(old, err)
-			switch {
-			case refusedForGood(err):
-			case err != nil:
-				return relayRefusal(err)
-			default:
-				oldUntil = &ou
-			}
-		}
-		if oldUntil != nil && oldUntil.After(u) {
-			return nil
-		}
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	st := p.st
-	st.Proof, st.Until = proof, until
+	st.Proof, st.Until = proof, nil
 	if err := jsonfile.Save(p.path, st); err != nil {
 		return err
 	}
@@ -335,8 +310,7 @@ func (p *pilot) setProof(ctx context.Context, proof string) error {
 
 // answered keeps what the relay's answer to a request under sent says of it: until when
 // the purchase counts, and the newer proof it holds for it, which replaces the stored one
-// for any store. An answer about another proof (an old watch's stop, or one compared in
-// setProof) changes nothing.
+// for any store. An answer about another proof (an old watch's stop) changes nothing.
 func (p *pilot) answered(sent, newer string, until time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -488,12 +462,12 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	writeJSON(w, http.StatusOK, map[string]bool{"notifies": active, "push": active && (reg.Alerts || reg.Sleep && sleepOn || reg.Wakes && copies)})
 }
 
-// active is whether this computer has Pilot Light: a purchase stored that the relay
-// hasn't turned down, as the view's Active.
+// active is whether this computer has Pilot Light, as the view's Active.
 func (p *pilot) active() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.st.Proof != "" && p.unpaid != p.st.Proof
+	active, _ := p.standing()
+	return active
 }
 
 // pilotAdminView is Pilot Light as the owner's admin API answers it: the view, and the
@@ -531,17 +505,12 @@ func (d *daemon) pilotRoutes(mux *http.ServeMux) {
 			writeError(w, http.StatusBadRequest, codeBadRequest, `send {"proof": "<store>:<proof>"}`)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-		defer cancel()
-		var ne *notifyError
-		switch err := d.pilot.setProof(ctx, body.Proof); {
-		case errors.Is(err, push.ErrProof):
+		err := d.pilot.setProof(body.Proof)
+		if errors.Is(err, push.ErrProof) {
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
-		case errors.As(err, &ne):
-			writeError(w, ne.status, ne.code, "Pilot Light's relay couldn't compare this purchase with the one this computer holds: "+ne.msg)
-		default:
-			answer(w, err)
+			return
 		}
+		answer(w, err)
 	})
 	mux.HandleFunc("DELETE /v1/pilot-light", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, d.pilot.forgetProof())
