@@ -363,7 +363,11 @@ func TestRelayClient(t *testing.T) {
 					res[i] = Result{Status: StatusGone}
 				}
 			}
-			json.NewEncoder(w).Encode(map[string]any{"results": res})
+			reply := map[string]any{"results": res, "until": "2026-11-12T10:00:00.000Z"}
+			if body["proof"] == "play:old" {
+				reply["proof"] = "play:new"
+			}
+			json.NewEncoder(w).Encode(reply)
 		case "/v1/heartbeat":
 			// The second phone is past the 10-phone line.
 			reply := map[string]any{"watching": len(body["down"].([]any)) > 0}
@@ -378,8 +382,26 @@ func TestRelayClient(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	r := &Relay{Base: srv.URL}
+	type said struct {
+		sent, newer string
+		until       time.Time
+	}
+	var answered []said
+	r := &Relay{Base: srv.URL, Answered: func(sent, newer string, until time.Time) { answered = append(answered, said{sent, newer, until}) }}
 	ctx := context.Background()
+	until := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+
+	// Check sends nothing, and says until when the purchase counts and its newer proof.
+	if u, newer, err := r.Check(ctx, "play:old", "conn"); err != nil || !u.Equal(until) || newer != "play:new" {
+		t.Fatalf("Check = %v, %q, %v", u, newer, err)
+	}
+	if b := got[0]; b["proof"] != "play:old" || b["connector"] != "conn" || len(b["messages"].([]any)) != 0 {
+		t.Fatalf("Check sent %v", b)
+	}
+	if len(answered) != 1 || answered[0] != (said{"play:old", "play:new", until}) {
+		t.Fatalf("answered %+v", answered)
+	}
+	got, answered = nil, nil
 
 	msgs := make([]Outgoing, MaxBatch+1)
 	for i := range msgs {
@@ -392,6 +414,9 @@ func TestRelayClient(t *testing.T) {
 	}
 	if len(got) != 2 || got[0]["proof"] != "apple:jws" || got[0]["connector"] != "conn" || len(got[1]["messages"].([]any)) != 1 {
 		t.Fatalf("batches = %v", got)
+	}
+	if len(answered) != 2 || answered[1] != (said{"apple:jws", "", until}) {
+		t.Fatalf("answered %+v", answered)
 	}
 	if to, _ := json.Marshal(got[0]["messages"].([]any)[0].(map[string]any)["to"]); string(to) != `{"apns":{"sandbox":false,"token":"`+apns("01").APNs.Token+`"}}` {
 		t.Fatalf("a message's address: %s", to)
@@ -415,41 +440,18 @@ func TestRelayClient(t *testing.T) {
 	}
 }
 
-func TestReadTransaction(t *testing.T) {
-	jws := func(payload string) string {
-		return "apple:eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".sig"
-	}
-	exp := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
-	tx, err := ReadTransaction(jws(`{"productId": "com.snowyghost.ovenlight.pilotlight.monthly", "originalTransactionId": "2000000001",
-		"environment": "Sandbox", "expiresDate": ` + jsonInt(exp.UnixMilli()) + `}`))
-	if err != nil || tx.Product != "com.snowyghost.ovenlight.pilotlight.monthly" || tx.Original != "2000000001" || !tx.Expires.Equal(exp) || tx.Revoked {
-		t.Fatalf("ReadTransaction = %+v, %v", tx, err)
-	}
-	if !tx.Active(exp.Add(-time.Second)) || tx.Active(exp) {
-		t.Fatal("Active is wrong around the expiry")
-	}
-	revoked, _ := ReadTransaction(jws(`{"productId": "p", "originalTransactionId": "1", "expiresDate": 9999999999999, "revocationDate": 1}`))
-	if revoked.Active(exp) {
-		t.Fatal("a revoked purchase is active")
-	}
-	plain := strings.TrimPrefix(jws(`{"productId": "p", "originalTransactionId": "1", "expiresDate": 1}`), "apple:")
-	for _, bad := range []string{"", "apple:a.b", jws(`{}`), jws(`{"productId": "p"}`), "apple:a.!!.c", jws("not json"), plain, "play:" + plain} {
-		if _, err := ReadTransaction(bad); !errors.Is(err, ErrTransaction) {
-			t.Errorf("ReadTransaction(%q) = %v", bad, err)
-		}
-	}
-	// Another store's proof is opaque: kept as given, but never a bad Apple one.
+func TestCheckProof(t *testing.T) {
+	// Any store's proof is opaque, an Apple one included: kept as given, never read.
 	for proof, want := range map[string]error{
-		jws(`{"productId": "p", "originalTransactionId": "1", "expiresDate": 1}`): nil, "play:token": nil, "web:license": nil,
-		"apple:junk": ErrTransaction, plain: ErrProof, "play:": ErrProof, ":x": ErrProof, "Play:x": ErrProof,
+		"apple:eyJhbGciOiJFUzI1NiJ9.e30.sig": nil, "apple:junk": nil, "play:token-from-play.billing_1": nil, "web:license": nil,
+		"": ErrProof, "token": ErrProof, "play:": ErrProof, ":x": ErrProof, "Play:x": ErrProof, "pl4y:x": ErrProof,
+		"play:" + strings.Repeat("a", 16<<10): ErrProof,
 	} {
 		if err := CheckProof(proof); !errors.Is(err, want) {
-			t.Errorf("CheckProof(%q) = %v, want %v", proof, err, want)
+			t.Errorf("CheckProof(%.40q) = %v, want %v", proof, err, want)
 		}
 	}
 }
-
-func jsonInt(n int64) string { b, _ := json.Marshal(n); return string(b) }
 
 var update = flag.Bool("update", false, "rewrite testdata/push/vectors.json")
 
@@ -537,7 +539,7 @@ func TestMailboxRelayCalls(t *testing.T) {
 	}))
 	defer srv.Close()
 	var renewed string
-	r := &Relay{Base: srv.URL, Renewed: func(proof string) { renewed = proof }}
+	r := &Relay{Base: srv.URL, Answered: func(sent, newer string, _ time.Time) { renewed = sent + " " + newer }}
 	ctx := context.Background()
 
 	exp := time.UnixMilli(1761244200000)
@@ -555,7 +557,7 @@ func TestMailboxRelayCalls(t *testing.T) {
 		t.Fatalf("a stale manifest is tried once: %v, %d", err, len(puts))
 	}
 	missing, err := r.Index(ctx, "apple:jws", "conn", nil)
-	if err != nil || !slices.Equal(missing, []string{"c/a"}) || renewed != "apple:renewed" {
+	if err != nil || !slices.Equal(missing, []string{"c/a"}) || renewed != "apple:jws apple:renewed" {
 		t.Fatalf("Index = %v %v, renewed %q", missing, err, renewed)
 	}
 	if _, err := r.Wake(ctx, "apple:jws", "conn", []Device{{To: *apns("01")}}); !errors.As(err, &e) || e.RetryAfter != time.Minute {

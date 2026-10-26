@@ -85,9 +85,22 @@ func (e *Error) Error() string {
 type Relay struct {
 	Base      string
 	UserAgent string
-	// Renewed takes the newer proof the relay answers with when the store holds one, so
-	// the connector keeps it in place of its own.
-	Renewed func(proof string)
+	// Answered takes what each answer the relay took says of the proof sent: until when
+	// the purchase counts, and the newer proof the relay holds for it (a renewal or a
+	// replaced token), "" for none, which the connector keeps in place of its own.
+	Answered func(sent, newer string, until time.Time)
+}
+
+// Check asks the relay about proof without sending anything, and returns until when the
+// purchase counts and the newer proof the relay holds for it, if any. The relay counts
+// this connector among the purchase's, as any request does.
+func (r *Relay) Check(ctx context.Context, proof, connector string) (until time.Time, newer string, err error) {
+	var reply struct {
+		Until time.Time `json:"until"`
+		Proof string    `json:"proof"`
+	}
+	err = r.post(ctx, "/v1/send", proof, map[string]any{"connector": connector, "messages": []Outgoing{}}, &reply)
+	return reply.Until, reply.Proof, err
 }
 
 // Send hands the relay sealed messages, MaxBatch at a time, and returns what became of
@@ -99,7 +112,7 @@ func (r *Relay) Send(ctx context.Context, proof, connector string, msgs []Outgoi
 		var reply struct {
 			Results []Result `json:"results"`
 		}
-		err := r.post(ctx, "/v1/send", map[string]any{"proof": proof, "connector": connector, "messages": batch}, &reply)
+		err := r.post(ctx, "/v1/send", proof, map[string]any{"connector": connector, "messages": batch}, &reply)
 		if err != nil {
 			return results, err
 		}
@@ -122,22 +135,24 @@ func (r *Relay) Heartbeat(ctx context.Context, proof, connector string, every ti
 		Watching bool  `json:"watching"`
 		Refused  []int `json:"refused"`
 	}
-	err = r.post(ctx, "/v1/heartbeat", map[string]any{"proof": proof, "connector": connector,
+	err = r.post(ctx, "/v1/heartbeat", proof, map[string]any{"connector": connector,
 		"every": int(every / time.Second), "down": down}, &reply)
 	return reply.Watching, reply.Refused, err
 }
 
 // Stop tells the relay the connector is stopping on purpose, so no sleep alert follows.
 func (r *Relay) Stop(ctx context.Context, proof, connector string) error {
-	return r.post(ctx, "/v1/heartbeat/stop", map[string]any{"proof": proof, "connector": connector}, nil)
+	return r.post(ctx, "/v1/heartbeat/stop", proof, map[string]any{"connector": connector}, nil)
 }
 
-func (r *Relay) post(ctx context.Context, path string, body, reply any) error {
+// post sends body, with the proof, as JSON.
+func (r *Relay) post(ctx context.Context, path, proof string, body map[string]any, reply any) error {
+	body["proof"] = proof
 	data, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
-	return r.do(ctx, http.MethodPost, path, data, http.Header{"Content-Type": {"application/json"}}, reply)
+	return r.do(ctx, http.MethodPost, path, proof, data, http.Header{"Content-Type": {"application/json"}}, reply)
 }
 
 // requestTimeout is how long a request to the relay may take: 20 seconds, plus what its
@@ -146,7 +161,8 @@ func requestTimeout(size int) time.Duration {
 	return 20*time.Second + time.Duration(size)*time.Second/(32<<10)
 }
 
-func (r *Relay) do(ctx context.Context, method, path string, data []byte, header http.Header, reply any) error {
+// do sends one request carrying proof, and hands Answered what the answer says of it.
+func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any) error {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout(len(data)))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, r.Base+path, bytes.NewReader(data))
@@ -182,11 +198,12 @@ func (r *Relay) do(ctx context.Context, method, path string, data []byte, header
 		}
 		return e
 	}
-	var renewed struct {
-		Proof string `json:"proof"`
+	var said struct {
+		Proof string    `json:"proof"`
+		Until time.Time `json:"until"`
 	}
-	if json.Unmarshal(answer, &renewed) == nil && renewed.Proof != "" && r.Renewed != nil {
-		r.Renewed(renewed.Proof)
+	if json.Unmarshal(answer, &said) == nil && (said.Proof != "" || !said.Until.IsZero()) && r.Answered != nil {
+		r.Answered(proof, said.Proof, said.Until)
 	}
 	if reply == nil {
 		return nil

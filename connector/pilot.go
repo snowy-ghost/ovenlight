@@ -52,9 +52,12 @@ var errNotSubscribed = errors.New("notifications need Pilot Light, which the own
 
 // pilotState is <state>/pilot-light.json.
 type pilotState struct {
-	// Proof is the owner's purchase, "<store>:<proof>": the newest the owner's Ovenlight
-	// sent.
+	// Proof is the owner's purchase, "<store>:<proof>": the one the relay says lasts
+	// longest of those the owner's Ovenlight sent, or the newer one the relay answered with.
 	Proof string `json:"proof,omitempty"`
+	// Until is when Proof's purchase stops counting, as the relay last answered: none
+	// before its first answer.
+	Until *time.Time `json:"until,omitempty"`
 	// Connector is this connector's ID with the relay, made once.
 	Connector string `json:"connector"`
 	// Sign is the seed of this connector's Ed25519 key, made once, which signs the
@@ -138,11 +141,7 @@ func openPilot(stateDir string) (*pilot, error) {
 	if _, err := p.signer(); err != nil {
 		return nil, fmt.Errorf("%s holds a damaged signing key (%v); move it aside and restart, then open Ovenlight on your phone so it sends your Pilot Light purchase again", p.path, err)
 	}
-	p.relay.Renewed = func(proof string) {
-		if err := p.setProof(proof); err != nil {
-			log.Printf("Pilot Light: keeping the renewal the relay sent: %v", err)
-		}
-	}
+	p.relay.Answered = p.answered
 	if p.box, err = openMailbox(stateDir); err != nil {
 		return nil, err
 	}
@@ -189,12 +188,15 @@ func checkInEvery() time.Duration {
 // show it.
 type pilotView struct {
 	// Active is whether the connector sends: a purchase is stored and the relay hasn't
-	// turned it down. Past Expires, the relay asks Apple whether it renewed.
+	// turned it down. Past Expires, the relay asks the store whether it renewed.
 	Active bool `json:"active"`
 	// Refused is a stored purchase the relay turned down, the last time it was asked.
 	Refused bool `json:"refused,omitempty"`
-	// Product and Expires are an Apple purchase's. Another store's shows neither.
-	Product string     `json:"product,omitempty"`
+	// Product was an Apple purchase's product, read from its proof, which the connector
+	// no longer reads: it stays empty.
+	Product string `json:"product,omitempty"`
+	// Expires is when the stored purchase stops counting, as the relay last said, for any
+	// store: none before its first answer.
 	Expires *time.Time `json:"expires,omitempty"`
 	Alerts  bool       `json:"alerts"`  // this computer's sleep alert
 	Devices int        `json:"devices"` // devices registered for any app's notifications or copies
@@ -207,7 +209,7 @@ type pilotView struct {
 
 func (p *pilot) view() pilotView {
 	p.mu.Lock()
-	proof, alertsOff, unpaid, held := p.st.Proof, p.st.AlertsOff, p.unpaid, p.sleepHeld
+	proof, until, alertsOff, unpaid, held := p.st.Proof, p.st.Until, p.st.AlertsOff, p.unpaid, p.sleepHeld
 	p.mu.Unlock()
 	v := pilotView{Alerts: !alertsOff, Apps: []appCounts{}}
 	if !alertsOff {
@@ -216,9 +218,7 @@ func (p *pilot) view() pilotView {
 	if proof != "" {
 		v.Refused = unpaid == proof
 		v.Active = !v.Refused
-	}
-	if tx, err := push.ReadTransaction(proof); err == nil {
-		v.Product, v.Expires = tx.Product, &tx.Expires
+		v.Expires = until
 	}
 	seen := map[string]bool{}
 	for _, reg := range p.reg.All() {
@@ -245,7 +245,7 @@ func (d *daemon) pilotView() pilotView {
 
 // current is the stored purchase, and whether the relay turned it down (402) within
 // the last kept: the connector sends under any purchase stored, and the relay decides,
-// asking Apple about one whose expiry has passed.
+// asking the store about one whose expiry has passed.
 func (p *pilot) current(kept time.Duration) (proof string, refused bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -270,21 +270,56 @@ func (p *pilot) paid(proof string, err error) {
 // notifyRefusalKept is how long notify answers a relay's 402 itself before asking again.
 const notifyRefusalKept = 10 * time.Minute
 
-// setProof keeps proof in place of the one stored: an Apple one only if it runs later
-// than a stored Apple one.
-func (p *pilot) setProof(proof string) error {
+// setProof keeps proof in place of the one stored, unless the relay says the stored one
+// counts for longer. With none stored, or one the relay turned down, proof is kept as it
+// is, and the relay's next answer says until when. Otherwise the relay is asked of each
+// whose until isn't known, which counts this computer among the offered purchase's
+// connectors. A proof the relay refuses leaves the stored one, and a relay that can't be
+// asked is a *notifyError, so the phone sends it again.
+func (p *pilot) setProof(ctx context.Context, proof string) error {
 	if err := push.CheckProof(proof); err != nil {
 		return err
 	}
-	tx, err := push.ReadTransaction(proof)
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if old, oldErr := push.ReadTransaction(p.st.Proof); proof == p.st.Proof ||
-		err == nil && oldErr == nil && !tx.Expires.After(old.Expires) && !(old.Revoked && !tx.Revoked) {
+	old, oldUntil := p.st.Proof, p.st.Until
+	oldRefused := old != "" && p.unpaid == old
+	p.mu.Unlock()
+	if proof == old {
 		return nil
 	}
+	var until *time.Time
+	if old != "" && !oldRefused {
+		u, newer, err := p.relay.Check(ctx, proof, p.connectorID())
+		switch {
+		case refusedForGood(err):
+			return nil // the relay doesn't take it: the stored one stays
+		case err != nil:
+			return relayRefusal(err)
+		}
+		if newer != "" && push.CheckProof(newer) == nil {
+			proof = newer
+		}
+		until = &u
+		if oldUntil == nil {
+			// Its answer reaches p.answered, which keeps the until and any newer proof.
+			ou, _, err := p.relay.Check(ctx, old, p.connectorID())
+			p.paid(old, err)
+			switch {
+			case refusedForGood(err):
+			case err != nil:
+				return relayRefusal(err)
+			default:
+				oldUntil = &ou
+			}
+		}
+		if oldUntil != nil && oldUntil.After(u) {
+			return nil
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	st := p.st
-	st.Proof = proof
+	st.Proof, st.Until = proof, until
 	if err := jsonfile.Save(p.path, st); err != nil {
 		return err
 	}
@@ -294,8 +329,39 @@ func (p *pilot) setProof(proof string) error {
 	return nil
 }
 
+// answered keeps what the relay's answer to a request under sent says of it: until when
+// the purchase counts, and the newer proof it holds for it, which replaces the stored one
+// for any store. An answer about another proof (an old watch's stop, or one compared in
+// setProof) changes nothing.
+func (p *pilot) answered(sent, newer string, until time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if sent != p.st.Proof {
+		return
+	}
+	st := p.st
+	if newer != "" && push.CheckProof(newer) == nil {
+		st.Proof = newer
+	}
+	if !until.IsZero() && (st.Until == nil || !st.Until.Equal(until)) {
+		st.Until = &until
+	}
+	if st.Proof == p.st.Proof && st.Until == p.st.Until {
+		return
+	}
+	if err := jsonfile.Save(p.path, st); err != nil {
+		log.Printf("Pilot Light: keeping what the relay said of the purchase: %v", err)
+		return
+	}
+	if st.Proof != p.st.Proof {
+		p.pokeHeartbeat()
+		p.pokeMailbox()
+	}
+	p.st = st
+}
+
 func (p *pilot) forgetProof() error {
-	return p.update(func(st *pilotState) { st.Proof = "" })
+	return p.update(func(st *pilotState) { st.Proof, st.Until = "", nil })
 }
 
 func (p *pilot) setAlerts(on bool) error {
@@ -447,10 +513,15 @@ func (d *daemon) pilotRoutes(mux *http.ServeMux) {
 			writeError(w, http.StatusBadRequest, codeBadRequest, `send {"proof": "<store>:<proof>"}`)
 			return
 		}
-		if err := d.pilot.setProof(body.Proof); errors.Is(err, push.ErrProof) || errors.Is(err, push.ErrTransaction) {
+		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		defer cancel()
+		var ne *notifyError
+		switch err := d.pilot.setProof(ctx, body.Proof); {
+		case errors.Is(err, push.ErrProof):
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
-			return
-		} else {
+		case errors.As(err, &ne):
+			writeError(w, ne.status, ne.code, "Pilot Light's relay couldn't compare this purchase with the one this computer holds: "+ne.msg)
+		default:
 			answer(w, err)
 		}
 	})
@@ -742,9 +813,10 @@ func (d *daemon) heartbeat() {
 	p.dirty.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	// A watch under another purchase (a new subscription, or the stored one forgotten)
-	// stops first: the relay keeps a watch for each purchase.
-	if watched != "" && (!want || !samePurchase(watched, proof)) {
+	// A watch under another proof (a renewal, a new subscription, or the stored one
+	// forgotten) stops first: the relay lets only the purchase that holds a watch beat or
+	// stop it.
+	if watched != "" && (!want || watched != proof) {
 		if !p.checkIn(ctx, watched, nil, "", now) || !want {
 			return
 		}
@@ -827,14 +899,6 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 func refusedForGood(err error) bool {
 	var e *push.Error
 	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Status == http.StatusPaymentRequired || e.Status == http.StatusForbidden)
-}
-
-// samePurchase reports whether two proofs are of one purchase: the same, or Apple's
-// renewals of it.
-func samePurchase(a, b string) bool {
-	ta, errA := push.ReadTransaction(a)
-	tb, errB := push.ReadTransaction(b)
-	return a == b || errA == nil && errB == nil && ta.Original == tb.Original
 }
 
 // stopHeartbeat tells the relay the connector is stopping on purpose, so no sleep alert

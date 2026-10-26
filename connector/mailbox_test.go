@@ -32,7 +32,7 @@ func mailboxDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock, *copyApp) {
 	d, relay, clock := pilotDaemon(t)
 	n, a := serveCopyApp(t, d)
 	n.copies.Now = clock.now
-	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	return d, relay, clock, a
 }
 
@@ -223,7 +223,7 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 	}
 
 	// A 402 holds the mailbox back for an hour, unless the purchase changes.
-	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setProof(t.Context(), signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	relay.setRefuse(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
 	d.mailboxRound()
 	relay.setRefuse(nil)
@@ -243,7 +243,7 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 
 	// The relay's renewal replaces the stored purchase.
 	renewed := signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
-	d.pilot.relay.Renewed(renewed)
+	d.pilot.relay.Answered(d.pilot.st.Proof, renewed, time.Time{})
 	if d.pilot.st.Proof != renewed {
 		t.Error("the renewal wasn't kept")
 	}

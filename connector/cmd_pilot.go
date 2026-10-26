@@ -215,7 +215,7 @@ func pilotLine(v *pilotView) string {
 	case v.Active && v.Expires.After(time.Now()):
 		return fmt.Sprintf("Pilot Light: on until %s, %s, %s.", v.Expires.Local().Format("2 Jan 2006"), alert, devices)
 	case v.Active:
-		return fmt.Sprintf("Pilot Light: on, renewing: the purchase this computer holds ran to %s, and Pilot Light's relay checks its renewal with the App Store. %s, %s.",
+		return fmt.Sprintf("Pilot Light: on, renewing: the purchase this computer holds ran to %s, and Pilot Light's relay checks its renewal with the store that sold it. %s, %s.",
 			v.Expires.Local().Format("2 Jan 2006"), upperFirst(alert), devices)
 	case v.Refused && v.Expires != nil:
 		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer takes the purchase this computer holds, which ran to %s. Opening Ovenlight on the phone that bought it sends a renewal. %s.",

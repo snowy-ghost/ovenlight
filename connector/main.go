@@ -64,7 +64,7 @@ Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which
 
 Pilot Light (the owner subscribes in Ovenlight on their phone):
   ovenlight notify <slug> (--to <person> ... | --everyone) --title <text> [--body <text>] [--path </p>]
-  ovenlight pilot-light [--json]                  whether Pilot Light covers this computer
+  ovenlight pilot-light [--json]                  whether Pilot Light covers this computer, and until when
   ovenlight pilot-light alerts on|off             the alert when this computer can't be reached
 
 Every command also takes --config <file> and --state <dir>.
@@ -1026,7 +1026,7 @@ func cmdStatus(args []string) error {
 			mode = " (DEV control server)"
 		}
 		fmt.Printf("Connector: running, pid %d, version %s%s\n", out.PID, orDash(out.DaemonVersion), mode)
-		if v := out.PilotLight; v != nil && v.Expires != nil { // only once the owner has had it: status never sells
+		if v := out.PilotLight; v != nil && (v.Active || v.Refused) { // only once the owner has had it: status never sells
 			fmt.Println(pilotLine(v))
 		}
 		for _, line := range updateLines(out.Update, out.DaemonVersion, time.Now()) {

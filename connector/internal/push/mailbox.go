@@ -39,7 +39,7 @@ func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, da
 	case BoxStarter:
 		header.Set("Ovenlight-Expires", strconv.FormatInt(expires.UnixMilli(), 10))
 	}
-	return r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, data, header, nil)
+	return r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, proof, data, header, nil)
 }
 
 // Index sends the connector's full list of objects, as kind/name. The relay deletes this
@@ -51,7 +51,7 @@ func (r *Relay) Index(ctx context.Context, proof, connector string, names []stri
 	var reply struct {
 		Missing []string `json:"missing"`
 	}
-	err := r.post(ctx, "/v1/box/index", map[string]any{"proof": proof, "connector": connector, "names": names}, &reply)
+	err := r.post(ctx, "/v1/box/index", proof, map[string]any{"connector": connector, "names": names}, &reply)
 	return reply.Missing, err
 }
 
@@ -65,7 +65,7 @@ func (r *Relay) Wake(ctx context.Context, proof, connector string, devices []Dev
 		var reply struct {
 			Results []Result `json:"results"`
 		}
-		err := r.post(ctx, "/v1/wake", map[string]any{"proof": proof, "connector": connector, "devices": batch}, &reply)
+		err := r.post(ctx, "/v1/wake", proof, map[string]any{"connector": connector, "devices": batch}, &reply)
 		if err != nil {
 			return results, err
 		}
