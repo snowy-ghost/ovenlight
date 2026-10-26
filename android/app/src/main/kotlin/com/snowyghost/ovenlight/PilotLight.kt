@@ -544,6 +544,8 @@ object PilotLightCopy {
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
     const val ON = "Pilot Light is on. Your computers have your subscription."
+    /** On through a purchase from another store, which Google Play can't change or cancel. */
+    const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"
