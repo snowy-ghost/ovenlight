@@ -95,12 +95,12 @@ type pilot struct {
 	// lineFull is the check-in (see lineKey) whose every phone the relay refused, past its
 	// 10-phone line: sent again only hourly, or once the purchase or the phones change.
 	lineFull string
-	// unpaid is the purchase the relay last answered 402 not_subscribed for, and when,
-	// until it takes one: notify asks again after notifyRefusalKept, uploads hourly.
-	unpaid   string
-	unpaidAt time.Time
+	// unpaid is the purchase the relay last answered 402 not_subscribed for, until it
+	// takes one: no request goes under it (see hold) until a phone hands it on.
+	unpaid string
 	// heard is when the relay last answered about the stored purchase, or was last asked
-	// by askRenewal, and ask that a phone handed it on since, so askRenewal asks at once.
+	// by askRenewal, and ask that a phone handed a proof on since, which the relay hasn't
+	// answered about yet: askRenewal asks at once, and hold lets requests under it go.
 	heard time.Time
 	ask   bool
 	// sleepHeld is how many of the owner's phones the sleep alert can't reach, past the
@@ -149,7 +149,7 @@ func openPilot(stateDir string) (*pilot, error) {
 	if _, err := p.signer(); err != nil {
 		return nil, fmt.Errorf("%s holds a damaged signing key (%v); move it aside and restart, then open Ovenlight on your phone so it sends your Pilot Light purchase again", p.path, err)
 	}
-	p.relay.Answered = p.answered
+	p.relay.Answered, p.relay.Hold = p.answered, p.hold
 	if p.box, err = openMailbox(stateDir); err != nil {
 		return nil, err
 	}
@@ -248,32 +248,48 @@ func (d *daemon) pilotView() pilotView {
 	return v
 }
 
-// current is the stored purchase, and whether the relay turned it down (402) within
-// the last kept: the connector sends under any purchase stored, and the relay decides,
-// asking the store about one whose expiry has passed.
-func (p *pilot) current(kept time.Duration) (proof string, refused bool) {
+// current is the stored purchase, and whether hold keeps every request under it back.
+func (p *pilot) current() (proof string, held bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.st.Proof, p.st.Proof != "" && p.unpaid == p.st.Proof && p.now().Sub(p.unpaidAt) < kept
+	return p.st.Proof, p.heldLocked(p.st.Proof)
 }
+
+// hold is the one rule every request to the relay goes through (push.Relay.Hold): under
+// a purchase the relay refused (402) the connector asks nothing, and answers the relay's
+// 402 itself, until a phone hands a proof on (see setProof). A computer whose owner let
+// Pilot Light go costs the relay and the store nothing.
+func (p *pilot) hold(proof string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.heldLocked(proof) {
+		return &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed, Message: "Pilot Light's relay no longer takes this purchase"}
+	}
+	return nil
+}
+
+func (p *pilot) heldLocked(proof string) bool { return proof != "" && p.unpaid == proof && !p.ask }
 
 // paid notes how the relay answered a request under proof: a 402 not_subscribed is kept,
-// and anything it took clears one.
+// and anything it took clears one, letting the heartbeat and the mailbox go again. Any
+// answer about the stored purchase is the one a phone handing it on asked for (ask).
 func (p *pilot) paid(proof string, err error) {
 	var e *push.Error
-	unpaid := errors.As(err, &e) && e.Code == push.CodeNotSubscribed
+	answered := err == nil || errors.As(err, &e)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if answered && proof == p.st.Proof {
+		p.ask = false
+	}
 	switch {
-	case unpaid:
-		p.unpaid, p.unpaidAt = proof, p.now()
+	case e != nil && e.Code == push.CodeNotSubscribed:
+		p.unpaid = proof
 	case err == nil && p.unpaid == proof:
 		p.unpaid = ""
+		p.pokeHeartbeat()
+		p.pokeMailbox()
 	}
 }
-
-// notifyRefusalKept is how long notify answers a relay's 402 itself before asking again.
-const notifyRefusalKept = 10 * time.Minute
 
 // standing is whether the stored purchase counts, as every reader of it sees it: active,
 // one is stored and the relay didn't turn it down at its last answer; refused, it did. Only
@@ -300,9 +316,12 @@ func (p *pilot) askRenewal() {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now()
 	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
-	due := proof != "" && (p.ask || p.unpaid != proof && lapsed && now.Sub(p.heard) >= askRenewalEvery)
+	since := now.Sub(p.heard)
+	// A proof handed on is asked about at once, and while the relay can't be reached,
+	// each minute.
+	due := proof != "" && (p.ask && since >= time.Minute || p.unpaid != proof && lapsed && since >= askRenewalEvery)
 	if due {
-		p.heard, p.ask = now, false
+		p.heard = now
 	}
 	p.mu.Unlock()
 	if !due {
@@ -331,7 +350,7 @@ func (p *pilot) setProof(proof string) error {
 	active, refused := p.standing()
 	if active || proof == p.st.Proof {
 		if refused {
-			p.ask = true
+			p.ask, p.heard = true, time.Time{}
 			p.pokeHeartbeat()
 		}
 		return nil
@@ -342,7 +361,7 @@ func (p *pilot) setProof(proof string) error {
 		return err
 	}
 	p.st = st
-	p.ask = true
+	p.ask, p.heard = true, time.Time{}
 	p.pokeHeartbeat()
 	p.pokeMailbox()
 	return nil
@@ -524,7 +543,7 @@ type pilotAdminView struct {
 // pilotRoutes are Pilot Light's routes in the owner's admin API.
 func (d *daemon) pilotRoutes(mux *http.ServeMux) {
 	adminView := func() pilotAdminView {
-		proof, _ := d.pilot.current(0)
+		proof, _ := d.pilot.current()
 		return pilotAdminView{d.pilotView(), proof}
 	}
 	answer := func(w http.ResponseWriter, err error) {
@@ -603,12 +622,12 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	case !everyone && len(to) == 0:
 		return notified{}, &notifyError{http.StatusBadRequest, codeBadRequest, "say who it's for, or everyone", 0}
 	}
-	proof, refused := p.current(notifyRefusalKept)
+	proof, held := p.current()
 	switch {
 	case proof == "":
 		p.counts.refused(slug)
 		return notified{}, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
-	case refused:
+	case held:
 		p.counts.refused(slug)
 		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
 	}
@@ -812,8 +831,8 @@ func (d *daemon) heartbeatLoop() {
 
 func (d *daemon) heartbeat() {
 	p := d.pilot
-	proof, _ := p.current(0)
-	usable := proof != ""
+	proof, held := p.current()
+	usable := proof != "" && !held
 	p.mu.Lock()
 	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
 	p.mu.Unlock()

@@ -232,7 +232,7 @@ type boxRound struct {
 func (d *daemon) mailboxRound() {
 	p, box := d.pilot, d.pilot.box
 	now := p.now().Round(0)
-	proof, refused := p.current(time.Hour)
+	proof, refused := p.current()
 	box.mu.Lock()
 	held := now.Before(box.hold) || refused // the round the failure set stays due
 	if !held {
@@ -1102,7 +1102,8 @@ func (r *boxRound) retryWake(to push.Address) time.Time {
 }
 
 // failed backs the loop off after the relay refused this computer or couldn't be
-// reached: a 402 for an hour (current), a rate limit for its Retry-After, another
+// reached: a 402 for an hour (and none goes while the purchase stays refused, see
+// pilot.hold), a rate limit for its Retry-After, another
 // refusal for an hour, and anything else for mailboxRetry.
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box

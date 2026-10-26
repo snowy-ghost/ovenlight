@@ -222,7 +222,7 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 		t.Fatalf("without a purchase: %+v", relay.requests)
 	}
 
-	// A 402 holds the mailbox back for an hour, unless the purchase changes.
+	// A 402 holds the mailbox back until a phone hands a purchase on.
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	relay.setRefuse(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
 	d.mailboxRound()
@@ -235,10 +235,18 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 	if v := d.pilotView(); !v.Refused {
 		t.Errorf("the view after a 402: %+v", v)
 	}
-	clock.add(time.Minute)
+	clock.add(3 * time.Hour)
+	d.mailboxRound()
+	if got := len(relay.calls("/v1/box/index")); got != 1 {
+		t.Fatalf("indexes hours after a 402: %d", got)
+	}
+	d.pilot.setProof(d.pilot.st.Proof)
 	d.mailboxRound()
 	if relay.object(slotOf(t, phone)) == nil {
-		t.Fatal("nothing went up after the hour")
+		t.Fatal("nothing went up once the purchase was handed on")
+	}
+	if v := d.pilotView(); v.Refused || !v.Active {
+		t.Errorf("the view once the relay took it again: %+v", v)
 	}
 
 	// The relay's renewal replaces the stored purchase.
