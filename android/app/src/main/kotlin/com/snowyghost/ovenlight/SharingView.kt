@@ -557,7 +557,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                                 val title = stringResource(R.string.sharing_invite_for, invite.to)
                                 SettingsRow(
                                     shape, title,
-                                    supporting = stringResource(if (invite.review == true) R.string.sharing_review_invite else R.string.sharing_unused, invite.expiresIn),
+                                    supporting = stringResource(if (invite.review == true) R.string.sharing_review_invite else R.string.sharing_unused, invite.expiresIn()),
                                     trailing = {
                                         RowMenu(title) { close ->
                                             AppMenuItem(close, stringResource(R.string.sharing_cancel_invite), R.drawable.ic_close, destructive = true) {
@@ -818,7 +818,7 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(R.string.sharing_invite_title, invite.to), Modifier.semantics { heading() }, style = OvenType.displayTitle, textAlign = TextAlign.Center)
                 Text(
-                    stringResource(R.string.sharing_invite_expires, invite.expiresIn, DateFormat.getTimeFormat(context).format(Date.from(invite.expires))),
+                    stringResource(R.string.sharing_invite_expires, invite.expiresIn(), DateFormat.getTimeFormat(context).format(Date.from(invite.expires))),
                     style = MaterialTheme.typography.bodyMedium, color = muted, textAlign = TextAlign.Center,
                 )
             }
