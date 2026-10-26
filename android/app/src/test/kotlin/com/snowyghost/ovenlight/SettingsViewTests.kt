@@ -2,7 +2,10 @@ package com.snowyghost.ovenlight
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsNode
@@ -310,6 +313,37 @@ class SettingsViewTests {
         choose("After 5 minutes")
         assertEquals("back to a delay asks nothing", 2, asked.size)
         assertEquals(300, state.lockAfterSeconds)
+    }
+
+    /** The owner's Pilot Light row says On while it covers them, and opens Pilot Light over Settings. */
+    @Test
+    fun testThePilotLightRowSaysOnAndOpensIt() {
+        show {
+            SettingsState(
+                owner = OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"), pilotLightOn = true,
+                pilotLight = { onBack -> TextButton(onClick = onBack) { Text("Pilot Light page") } },
+            )
+        }
+        assertShows("Pilot Light", "On")
+        row("Pilot Light").performClick()
+        composeRule.onNodeWithText("Pilot Light page").performClick()
+        assertShows("Require screen lock")
+    }
+
+    /** Opened alone, from the launcher's card, Pilot Light's back goes to the launcher. */
+    @Test
+    fun testPilotLightFromTheCardClosesOnBack() {
+        var closed = false
+        composeRule.setContent {
+            Looked(look.value) {
+                SettingsScreen(
+                    SettingsState(pilotLight = { onBack -> TextButton(onClick = onBack) { Text("Pilot Light page") } }),
+                    onClose = { closed = true }, pages = remember { RootSheet.Settings(SettingsPage.PilotLight).pages },
+                )
+            }
+        }
+        composeRule.onNodeWithText("Pilot Light page").performClick()
+        assertTrue(closed)
     }
 
     @Test

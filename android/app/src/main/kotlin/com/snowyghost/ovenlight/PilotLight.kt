@@ -243,6 +243,22 @@ class PilotLightStore(
     /** Why a purchase couldn't go through, while the screen shows it. */
     val problem: StateFlow<String?> = mutableProblem
 
+    private val mutableCardDue = MutableStateFlow(!preferences.getBoolean(CARD_KEY))
+
+    /**
+     * The launcher's card may show: in one launch only, as the iPhone's tip shows once, and
+     * not again once closed. What it says, and whether Pilot Light would have helped at all,
+     * is [PilotLightCard.line].
+     */
+    val cardDue: StateFlow<Boolean> = mutableCardDue
+
+    /** The card showed: it won't at the next launch. */
+    fun cardShown() = preferences.putBoolean(CARD_KEY, true)
+
+    fun cardClosed() {
+        mutableCardDue.value = false
+    }
+
     /** Each computer's admin host, and the proof it took this launch. */
     private val sent = mutableMapOf<String, String>()
     private var lastLook: Long? = null
@@ -423,6 +439,7 @@ class PilotLightStore(
         const val TOKEN_KEY = "pilotLight.playToken"
         const val BOUGHT_KEY = "pilotLight.playBought"
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
+        const val CARD_KEY = "pilotLight.cardShown"
         private const val LOOK_EVERY = 60_000L
 
         /** Pilot Light covers the owner: bought on this phone's Play account, or one of their computers has a purchase the relay takes. */
@@ -491,10 +508,11 @@ object PilotLightTest {
 }
 
 /**
- * The card on the owner's launcher, the first time Pilot Light would have helped: what the
- * owner's computers counted, as one line, or null when nothing was missed.
+ * The card on the owner's launcher, once, the first time Pilot Light would have helped: only
+ * while the owner has no Pilot Light ([PilotLightStore.cardDue]).
  */
 object PilotLightCard {
+    /** What the owner's computers counted, as one line, or null when nothing was missed. */
     fun line(computers: Map<String, PilotLightComputer>, name: (slug: String, host: String) -> String): String? {
         val found = computers.entries.sortedBy { it.key }.flatMap { (host, computer) ->
             (computer as? PilotLightComputer.Status)?.status?.apps.orEmpty().filter { it.missed }.map { host to it }

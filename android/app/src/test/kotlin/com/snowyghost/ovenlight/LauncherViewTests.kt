@@ -216,6 +216,28 @@ class LauncherViewTests {
         assertTrue((columns() ?: 0) >= 7)
     }
 
+    /** The Pilot Light card says what was missed, opens Pilot Light on its own, and can be closed. */
+    @Test
+    fun testThePilotLightCard() {
+        val presented = mutableListOf<RootSheet>()
+        var shown = 0
+        var closed = false
+        val line = PilotLightCopy.cardWaited("Sam", "Recipe Box")
+        show(
+            LauncherState(
+                apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Ready, present = { presented += it }, pilotLightCard = line,
+                pilotLightCardShown = { shown++ }, closePilotLightCard = { closed = true },
+            ),
+        )
+        composeRule.onNodeWithText("Pilot Light").assertIsDisplayed()
+        composeRule.onNodeWithText(line).assertIsDisplayed()
+        assertEquals(1, shown)
+        composeRule.onNodeWithText("See Pilot Light").performClick()
+        assertEquals(listOf(SettingsPage.PilotLight), (presented.single() as RootSheet.Settings).pages.toList())
+        composeRule.onNodeWithContentDescription("Close").performClick()
+        assertTrue(closed)
+    }
+
     @Test
     fun testConnectCard() {
         val presented = mutableListOf<RootSheet>()
