@@ -570,6 +570,16 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightStore.coverage(expires: now - 1, computers: ["a": try status(active: false), "b": .tooOld], now: now), .none)
     }
 
+    /// Until this opening of the screen has read the owner's computers, nothing shows, so an
+    /// owner covered through another store is never offered a second subscription meanwhile.
+    @MainActor
+    func testNothingIsOfferedUntilTheComputersAreRead() {
+        for coverage in [PilotLightStore.Coverage.own, .elsewhere, .none] {
+            XCTAssertNil(PilotLightView.shown(coverage, loaded: false))
+            XCTAssertEqual(PilotLightView.shown(coverage, loaded: true), coverage)
+        }
+    }
+
     /// The card speaks of the first thing Pilot Light would have helped with: a wait, then a
     /// refused notification, then missing copies.
     func testTheCardSaysWhatWasMissed() throws {
