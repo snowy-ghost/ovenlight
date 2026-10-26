@@ -329,10 +329,11 @@ struct PilotLightView: View {
     static let privacyPolicy = URL(string: "https://ovenlight.app/privacy")!
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
 
-    /// What the screen shows: nothing until this opening has read the owner's computers, so
-    /// an owner covered through another store is never offered a second subscription meanwhile.
+    /// What the screen shows: this iPhone's own purchase at once, else nothing until this
+    /// opening has read the owner's computers, so an owner covered through another store is
+    /// never offered a second subscription meanwhile.
     static func shown(_ coverage: PilotLightStore.Coverage, loaded: Bool) -> PilotLightStore.Coverage? {
-        loaded ? coverage : nil
+        coverage == .own || loaded ? coverage : nil
     }
 
     var body: some View {
