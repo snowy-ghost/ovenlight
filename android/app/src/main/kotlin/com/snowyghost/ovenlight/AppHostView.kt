@@ -145,10 +145,8 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val copyMade by page.copyMade.collectAsState()
     // A live load counts the day for the rating prompt, which may ask once an app that opened closes (see RatingPrompt).
     LaunchedEffect(loaded, copyMade, error) { if (page.opened) model.rating.appOpened() }
-    val close = {
-        model.appClosed(opened = page.opened)
-        onClose()
-    }
+    val exits = remember(page, onClose) { AppExits(onClose, page::opened, model::appClosed) }
+    val close = exits::home
 
     DisposableEffect(page) {
         model.pool.onScreen = app.id
@@ -235,7 +233,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 }
             }
         }
-        AppChromeHost(model, page, app, icon, band, close)
+        AppChromeHost(model, page, app, icon, band, exits)
         // Last, so full screen covers everything else and its Back comes first.
         PageEdgesLayer(page.edges, app.name)
     }

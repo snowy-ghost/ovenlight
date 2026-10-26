@@ -118,7 +118,7 @@ class AppPage(
 
     /** The app's own page shows, live, with nothing wrong over it: a moment of success for the rating prompt. */
     val opened: Boolean
-        get() = loaded.value && mutableCopyMade.value == null && error.value == null && !cantReachAlert.value
+        get() = opened(loaded.value, mutableCopyMade.value, error.value, cantReachAlert.value)
 
     /** While Try again or Reload looks for the computer under a copy (see [lookAgain]). */
     private val mutableLookingForLive = MutableStateFlow(false)
@@ -1154,6 +1154,10 @@ class AppPage(
 
     companion object {
         private const val MAX_FAILED_LOADS = 2
+
+        /** See [opened]: a loaded page counts only live, never as a Keep Warm copy, an error or Can't Reach. */
+        fun opened(loaded: Boolean, copyMade: Instant?, error: String?, cantReach: Boolean): Boolean =
+            loaded && copyMade == null && error == null && !cantReach
 
         /** How long the empty page that takes a page's place may take to load (see [clearPage]). */
         internal val CLEARING_WAIT = 5.seconds

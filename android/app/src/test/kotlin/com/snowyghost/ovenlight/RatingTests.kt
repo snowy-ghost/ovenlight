@@ -68,6 +68,26 @@ class RatingTests {
         assertTrue("the next version asks again", launch("1.2.0").apply { appClosed(place) }.shown.value)
     }
 
+    /** Leaving an owner from inside one of their apps closes it without a rating question, even on a day it would ask. */
+    @Test
+    fun testLeavingAnOwnerAsksForNoRating() {
+        val store = MemoryStore()
+        store.putBoolean(RatingPrompt.LAUNCHED_KEY, true)
+        store.putInt(RatingPrompt.DAYS_KEY, RatingPrompt.DAYS)
+        val prompt = RatingPrompt(store, "1.1.0") { 20_000L }
+        var closed = 0
+        val exits = AppExits(close = { closed++ }, opened = { true }) { opened ->
+            prompt.appClosed(if (opened) RatingPrompt.Place.Launcher else RatingPrompt.Place.OverAnError)
+        }
+        exits.leaving()
+        assertEquals(1, closed)
+        assertFalse(prompt.shown.value)
+        assertNull("not spent on a leave", store.getString(RatingPrompt.ASKED_KEY))
+        exits.home()
+        assertEquals(2, closed)
+        assertTrue("home from the same app asks", prompt.shown.value)
+    }
+
     /** Either answer closes the question, and only one opens Play. Nothing asks how the person feels first. */
     @Test
     fun testTheRatingDialogOffersPlayOrNotNow() {
