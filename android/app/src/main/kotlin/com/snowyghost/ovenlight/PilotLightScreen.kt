@@ -1,0 +1,225 @@
+package com.snowyghost.ovenlight
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+
+/** What the Pilot Light screen shows and what its controls do, so tests can drive it without a store. */
+data class PilotLightScreenState(
+    /** Play's plans, null while they're asked for. */
+    val plans: List<PilotLightPlan>? = null,
+    /** Play couldn't be asked: it isn't on this phone, or can't be reached. */
+    val plansFailed: Boolean = false,
+    /** Pilot Light covers the owner, bought here or on a computer that has a purchase. */
+    val active: Boolean = false,
+    /** This phone's Play account has the subscription, which Manage subscription changes. */
+    val boughtHere: Boolean = false,
+    val willAutoRenew: Boolean = true,
+    val pending: Boolean = false,
+    val computers: Map<String, PilotLightComputer> = emptyMap(),
+    /** The owner's apps on a computer, by its admin host. */
+    val appsOn: (host: String) -> List<String> = { emptyList() },
+    /** An app's name, by its slug on a computer. */
+    val name: (slug: String, host: String) -> String = { slug, _ -> slug },
+    val problem: String? = null,
+    val buy: (PilotLightPlan, Activity?) -> Unit = { _, _ -> },
+    val restore: () -> Unit = {},
+    val manage: () -> Unit = {},
+    /** Opens a message to the team in the mail app; the draft when the phone has none. */
+    val tellUs: () -> MailDraft? = { null },
+    val privacyPolicy: () -> Unit = {},
+    val problemShown: () -> Unit = {},
+)
+
+/** Settings, Pilot Light: Google Play's plans for it, with terms and restore, under what it does (PilotLightView on iPhone). */
+@Composable
+fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val store = model.pilotLight
+    val apps by model.registry.appsFlow.collectAsState()
+    val machines by model.sharing.machines.collectAsState()
+    val plans by store.plans.collectAsState()
+    val plansFailed by store.plansFailed.collectAsState()
+    val purchase by store.purchase.collectAsState()
+    val pending by store.pending.collectAsState()
+    val computers by store.computerStates.collectAsState()
+    val problem by store.problem.collectAsState()
+    LaunchedEffect(Unit) { model.pilotLightOpened() }
+    val state = PilotLightScreenState(
+        plans = plans, plansFailed = plansFailed, boughtHere = purchase != null,
+        active = PilotLightStore.active(purchase, computers),
+        willAutoRenew = purchase?.autoRenewing != false, pending = pending, computers = computers,
+        appsOn = { host -> machines.firstOrNull { it.adminHost == host }?.apps?.map { it.name }.orEmpty() },
+        name = { slug, host ->
+            machines.firstOrNull { it.adminHost == host }?.apps?.firstOrNull { it.slug == slug }?.name
+                ?: apps.firstOrNull { !it.isShared && it.slug == slug }?.name ?: slug
+        },
+        problem = problem,
+        buy = store::buy,
+        restore = { model.pilotLightRestore() },
+        manage = { context.startOrFalse(Intent(Intent.ACTION_VIEW, PilotLightStore.manageURL(context.packageName).toUri())) },
+        tellUs = { MailDraft.contactUs(context, model.nodes).copy(subject = PilotLightCopy.CHANNEL).takeUnless { it.send(context) } },
+        privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
+        problemShown = store::problemShown,
+    )
+    PilotLightScreen(state, onBack)
+}
+
+@Composable
+fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
+    val activity = LocalActivity.current
+    val primary = MaterialTheme.colorScheme.primary
+    var noEmailApp by remember { mutableStateOf<MailDraft?>(null) }
+    GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState()) {
+        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = primary, modifier = Modifier.size(40.dp))
+                Text(PilotLightCopy.HEADLINE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                for (line in PilotLightCopy.pitch) Text(line, style = MaterialTheme.typography.bodyLarge)
+            }
+            when {
+                state.pending -> Footer(PilotLightCopy.PENDING)
+                state.active -> Footer(PilotLightCopy.ON)
+                state.plansFailed -> Footer(PilotLightCopy.UNAVAILABLE)
+                state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+                else -> Plans(state.plans) { plan -> state.buy(plan, activity) }
+            }
+            Column(Modifier.padding(horizontal = 4.dp)) {
+                if (state.boughtHere) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
+                // Set not to renew: the one way to hear why, with no accounts.
+                if (state.boughtHere && !state.willAutoRenew) TextButton(onClick = { noEmailApp = state.tellUs() }) { Text(PilotLightCopy.TELL_US) }
+                TextButton(onClick = state.restore) { Text(PilotLightCopy.RESTORE) }
+                TextButton(onClick = state.privacyPolicy) { Text(stringResource(R.string.settings_privacy_policy)) }
+            }
+            Computers(state)
+        }
+    }
+    noEmailApp?.let { NoEmailAppDialog(it, onDismiss = { noEmailApp = null }) }
+    state.problem?.let { problem ->
+        AlertDialog(
+            onDismissRequest = state.problemShown,
+            title = { Text(PilotLightCopy.COULDNT_SUBSCRIBE) },
+            text = { Text(problem) },
+            confirmButton = { TextButton(onClick = state.problemShown) { Text(stringResource(R.string.ok)) } },
+        )
+    }
+}
+
+/** Play's plans, the first chosen, with what each costs and Subscribe. */
+@Composable
+private fun Plans(plans: List<PilotLightPlan>, buy: (PilotLightPlan) -> Unit) {
+    var chosen by remember(plans) { mutableStateOf(plans.firstOrNull()) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            plans.forEachIndexed { index, plan ->
+                val shape = segmentShape(index, plans.size, MaterialTheme.shapes.large, MaterialTheme.shapes.extraSmall)
+                ListItem(
+                    headlineContent = { Text(PilotLightCopy.plan(plan.basePlan)) },
+                    modifier = Modifier.clip(shape).selectable(selected = plan == chosen, role = Role.RadioButton) { chosen = plan },
+                    supportingContent = { Text(PilotLightCopy.terms(plan)) },
+                    leadingContent = { RadioButton(selected = plan == chosen, onClick = null) },
+                    colors = ListItemDefaults.colors(containerColor = LocalOvenColors.current.groupedRow),
+                )
+            }
+        }
+        chosen?.let { plan ->
+            Button(onClick = { buy(plan) }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (plan.trial != null) PilotLightCopy.TRY_FREE else PilotLightCopy.SUBSCRIBE)
+            }
+        }
+    }
+}
+
+/**
+ * Each of the owner's computers: one too old for Pilot Light, or whose purchase the relay
+ * turned down, by its apps, and each app's counts of what it missed, with the line to give
+ * the owner's agent.
+ */
+@Composable
+private fun Computers(state: PilotLightScreenState) {
+    val context = LocalContext.current
+    val hosts = state.computers.keys.sorted()
+    if (hosts.isEmpty()) return
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        for (host in hosts) {
+            when (val computer = state.computers[host]) {
+                PilotLightComputer.TooOld -> Warning(PilotLightCopy.tooOld(state.appsOn(host)))
+                is PilotLightComputer.Status -> {
+                    if (computer.status.refused) Warning(PilotLightCopy.refused(state.appsOn(host)))
+                    for (counts in computer.status.apps) {
+                        val name = state.name(counts.slug, host)
+                        var copied by remember(host, counts.slug) { mutableStateOf(false) }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(name, style = MaterialTheme.typography.titleSmall)
+                            Text(PilotLightCopy.counts(counts), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // What to ask the owner's agent for, unless notifications from the app
+                            // were refused this week, so it already sends them.
+                            if (counts.refused == 0) {
+                                OutlinedButton(onClick = {
+                                    context.getSystemService(ClipboardManager::class.java)
+                                        .setPrimaryClip(ClipData.newPlainText(name, PilotLightCopy.agentLine(name)))
+                                    copied = true
+                                }) {
+                                    Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE)
+                                }
+                            }
+                        }
+                    }
+                }
+                null -> {}
+            }
+        }
+    }
+}
+
+@Composable
+private fun Warning(text: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = MaterialTheme.colorScheme.error)
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}

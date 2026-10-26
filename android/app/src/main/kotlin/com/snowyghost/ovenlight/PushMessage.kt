@@ -112,8 +112,8 @@ object PushRendering {
      * The message a sealed notification holds, from the app whose key opens it: an app's message
      * only when it names that app's host, and the sleep alert only when that app is the owner's
      * own. A connector holds only its own apps' keys, so it can't pass a message off as another
-     * app's. Android has no key of its own yet, which only the test notification opens with
-     * (Play Billing, the Android Pilot Light plan's phase 5).
+     * app's. The test notification opens only with this phone's own key ([PushKeys.SELF_HOST]),
+     * which no connector holds.
      */
     fun open(sealed: String, keys: List<PushKeys.AppKey>, sealing: Sealing): PushMessage? {
         for (appKey in keys) {
@@ -122,7 +122,7 @@ object PushRendering {
             return when (message.kind) {
                 "app" -> message.takeIf { message.host?.let(Discovery::normalizedHost) == appKey.host }
                 "down" -> message.takeIf { appKey.owner }
-                "test" -> null
+                "test" -> message.takeIf { appKey.host == PushKeys.SELF_HOST }
                 else -> message
             }
         }
@@ -173,15 +173,16 @@ object PushCopy {
 /** Pilot Light's notification channels: one for each app with a connector, named after it, and one for the sleep alert. */
 object PushChannels {
     const val COMPUTERS = "computers"
+    const val PILOT_LIGHT = "pilot-light"
     private const val APP = "app:"
 
     fun app(host: String) = APP + Discovery.normalizedHost(host)
 
-    /** The channels [apps] want, by ID, with their names: the sleep alert's only on an owner's phone. */
+    /** The channels [apps] want, by ID, with their names: the sleep alert's and Pilot Light's own only on an owner's phone. */
     fun of(apps: List<WebApp>): Map<String, String> {
         val connected = apps.filter { it.hasConnector }
         val channels = connected.associate { app(it.host) to it.name }
-        return if (connected.any { !it.isShared }) channels + (COMPUTERS to PushCopy.COMPUTERS_CHANNEL) else channels
+        return if (connected.any { !it.isShared }) channels + (COMPUTERS to PushCopy.COMPUTERS_CHANNEL) + (PILOT_LIGHT to PilotLightCopy.CHANNEL) else channels
     }
 }
 
@@ -244,6 +245,7 @@ class PushDelivery(
         val channel = when (message.kind) {
             "app" -> PushChannels.app(message.host ?: return)
             "down" -> PushChannels.COMPUTERS
+            "test" -> PushChannels.PILOT_LIGHT
             else -> return
         }
         if (!notices.enabled || !notices.allows(channel)) return

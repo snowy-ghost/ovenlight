@@ -135,8 +135,8 @@ class AppModel(context: Context) {
 
     // Pilot Light: each app's push key, registered with its connector, which seals copies for it
     // in the mailbox. Everything kept for it is in noBackupFilesDir, never backed up.
-    private val pilotLight = File(context.noBackupFilesDir, "Ovenlight")
-    private val pushKeys = PushKeys(File(pilotLight, "push-keys.json"), KeystorePushSeal(), Sealing.GoCore)
+    private val pilotLightFiles = File(context.noBackupFilesDir, "Ovenlight")
+    private val pushKeys = PushKeys(File(pilotLightFiles, "push-keys.json"), KeystorePushSeal(), Sealing.GoCore)
     private val notices = AndroidNotices(context)
     private val firebase = FirebasePush(context)
     val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), log = { OvenlightLog.i(it) })
@@ -149,7 +149,7 @@ class AppModel(context: Context) {
     val notificationPrompt = MutableStateFlow<String?>(null)
     private val relay = PilotLightRelay.url(preferences, BuildConfig.DEBUG)
     private val box = Mailbox(
-        relay, PilotLightRelay.session(relay), CopyStore.shared, MailboxLedger(File(pilotLight, "mailbox.json")), File(pilotLight, "mailbox"), Sealing.GoCore,
+        relay, PilotLightRelay.session(relay), CopyStore.shared, MailboxLedger(File(pilotLightFiles, "mailbox.json")), File(pilotLightFiles, "mailbox"), Sealing.GoCore,
     )
 
     val registry: AppRegistry = AppRegistry(
@@ -169,6 +169,22 @@ class AppModel(context: Context) {
         guests.starters = it
     }
     val sharing = OwnerSharing(nodes, scope, SystemClock::elapsedRealtime, log = { OvenlightLog.i(it) })
+
+    /** The owner's Pilot Light: Google Play's billing starts only when they open it or it restores (see [PilotLightStore]). */
+    val pilotLight = PilotLightStore(
+        preferences,
+        object : PilotLightComputers {
+            override suspend fun hosts(apps: List<WebApp>) = sharing.machines.value.filter { it.problem == null }.map { it.adminHost }
+            override suspend fun pilotLight(host: String, proof: String?) = sharing.client(host)?.pilotLight(proof) ?: PilotLightAnswer.Failed
+        },
+        makeBilling = { updated -> PlayBilling(context, updated) },
+        scope = scope,
+        sendTest = { proof ->
+            PilotLightTest.sendIfDue(proof, push.fcmAddress, pushKeys, Sealing.GoCore, preferences) { PilotLightTest.post(relay, PilotLightRelay.session(relay), it) }
+        },
+        now = SystemClock::elapsedRealtime,
+        log = { OvenlightLog.i(it) },
+    )
 
     /** The invite composer, over whatever opened it (see [InviteComposer]). */
     val composer = MutableStateFlow<InviteComposer?>(null)
@@ -225,6 +241,19 @@ class AppModel(context: Context) {
     /** Android blocked or allowed Ovenlight's notifications or a channel, or the person answered its question. */
     fun notificationsChanged() = push.registerAgain()
 
+    /** Settings, Pilot Light opened: Play's plans and purchases, and each computer's Pilot Light. */
+    fun pilotLightOpened() {
+        scope.launch {
+            if (nodes.ownerIsConnected) sharing.refreshIfStale(registry.apps)
+            pilotLight.opened(registry.apps)
+        }
+    }
+
+    /** Restore purchases. */
+    fun pilotLightRestore() {
+        scope.launch { pilotLight.restore() }
+    }
+
     /** A tapped notification: the app its sealed message names, at its page, once a key opens it. */
     fun openNotification(sealed: String) {
         scope.launch {
@@ -256,6 +285,8 @@ class AppModel(context: Context) {
         // A message that starts the process finds Firebase started, while this phone has an address.
         if (push.fcmAddress != null) firebase.start()
         push.onNotifies = ::askForNotifications
+        // Only when Play hasn't heard a purchase was taken does this start Play's billing (rule 6).
+        scope.launch { pilotLight.launched() }
         // A deletion Google didn't confirm is tried again at launch and each time the network comes back (rule 6).
         scope.launch { TailnetCore.online.collect { if (it) push.retryDelete() } }
         nodes.canHear = { TailnetCore.online.value && !lifecycle.inExcursion }
@@ -386,6 +417,8 @@ class AppModel(context: Context) {
         if (SharingFixture.isOn) return sharing.useFixture(SharingFixture.machines(registry.apps))
         if (!nodes.ownerIsConnected || registry.apps.none { !it.isShared && it.discovered }) return
         if (force) sharing.refresh(registry.apps) else sharing.refreshIfStale(registry.apps)
+        // As the owner's computers answer: a purchase or a renewal reaches each of them.
+        pilotLight.computersAnswered(registry.apps)
     }
 }
 

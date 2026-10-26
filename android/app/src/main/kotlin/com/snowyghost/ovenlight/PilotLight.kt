@@ -1,0 +1,623 @@
+package com.snowyghost.ovenlight
+
+import android.app.Activity
+import java.security.SecureRandom
+import java.time.Instant
+import java.util.Base64
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/**
+ * A connector's Pilot Light, as `GET /v1/pilot-light` answers (connector/pilot.go): whether it
+ * sends, and what each app missed. [proof]: the purchase it holds, where the connector shows
+ * it, which this phone hands to the owner's computers that have none, whatever store sold it.
+ */
+data class PilotLightStatus(
+    val active: Boolean = false,
+    /** The relay turned the purchase there down (402 `not_subscribed`). */
+    val refused: Boolean = false,
+    val proof: String? = null,
+    val apps: List<AppCounts> = emptyList(),
+) {
+    /** What one published app missed for want of Pilot Light, over 7 days. */
+    @Serializable
+    data class AppCounts(
+        val slug: String,
+        /** Notifications the relay refused. */
+        val refused: Int = 0,
+        /** Claims that waited for the computer. */
+        val waits: List<Wait> = emptyList(),
+        /** Openings with no copy, or an old one, for people the app keeps copies for. */
+        val missing: Int = 0,
+        val old: Int = 0,
+        /** Openings that found no copy because the app keeps none for that person. */
+        val copiesOff: Int = 0,
+        /** The mailbox skips the app: its copies pass 64 MiB. */
+        val tooLarge: Boolean = false,
+    ) {
+        @Serializable
+        data class Wait(val name: String, val seconds: Int)
+
+        /** Whether Pilot Light would have helped: what the card and the screen speak of. */
+        val missed: Boolean get() = refused > 0 || waits.isNotEmpty() || missing > 0 || old > 0
+    }
+
+    companion object {
+        /** Each field read on its own, and each app and wait too, so one this version can't read is left out, as iOS's EachDecoded does. */
+        fun decode(data: ByteArray): PilotLightStatus = decode(ovenlightJSON.parseToJsonElement(strictUTF8(data)))
+
+        fun decode(json: JsonElement): PilotLightStatus {
+            val fields = json.jsonObject
+            fun flag(key: String) = (fields[key] as? JsonPrimitive)?.content == "true"
+            val apps = runCatching { EachDecoded.decode(fields.getValue("apps"), AppEntry).elements }.getOrDefault(emptyList())
+            return PilotLightStatus(flag("active"), flag("refused"), fields.string("proof")?.takeIf { it.isNotEmpty() }, apps)
+        }
+
+        /** An app's counts, with its waits read one by one. */
+        private val AppEntry = ObjectDecoder("PilotLightAppCounts") { fields ->
+            fun count(key: String) = runCatching { fields.int(key)?.toInt() }.getOrNull() ?: 0
+            AppCounts(
+                slug = fields.string("slug") ?: throw kotlinx.serialization.SerializationException("slug"),
+                refused = count("refused"),
+                waits = fields["waits"]?.let { runCatching { EachDecoded.decode(it, AppCounts.Wait.serializer()).elements }.getOrNull() }.orEmpty(),
+                missing = count("missing"),
+                old = count("old"),
+                copiesOff = count("copiesOff"),
+                tooLarge = (fields["tooLarge"] as? JsonPrimitive)?.content == "true",
+            )
+        }
+    }
+}
+
+/** One of the owner's computers, for Pilot Light. */
+sealed interface PilotLightComputer {
+    data class Status(val status: PilotLightStatus) : PilotLightComputer
+
+    /** Its connector predates Pilot Light: every released connector before it answers 404 `not_found`. */
+    data object TooOld : PilotLightComputer
+}
+
+/** How a computer answered `GET` or `PUT /v1/pilot-light`. */
+sealed interface PilotLightAnswer {
+    data class Status(val status: PilotLightStatus) : PilotLightAnswer
+
+    data object TooOld : PilotLightAnswer
+
+    /** 402: the relay turned the purchase down, so the connector won't take it. */
+    data object Refused : PilotLightAnswer
+
+    /** Not reached, or an answer this version can't use. */
+    data object Failed : PilotLightAnswer
+}
+
+/** The owner's computers, as Pilot Light reaches them: behind a seam the JVM tests fake (AppModel's goes through OwnerSharing). */
+interface PilotLightComputers {
+    /** Each of the owner's computers, by the host its admin API answers on. */
+    suspend fun hosts(apps: List<WebApp>): List<String>
+
+    /** `GET /v1/pilot-light`, or `PUT` with [proof]. */
+    suspend fun pilotLight(host: String, proof: String? = null): PilotLightAnswer
+}
+
+/** A plan Google Play offers for Pilot Light, as its ProductDetails say: nothing about it is written here. */
+data class PilotLightPlan(
+    /** `yearly` or `monthly`, the base plan's ID in Play Console. */
+    val basePlan: String,
+    /** What each period costs, as Play formats it. */
+    val price: String,
+    /** The period it renews by, as ISO 8601 (`P1Y`, `P1M`). */
+    val period: String,
+    /** The free trial's length, as ISO 8601, when this account can have one. */
+    val trial: String?,
+    /** Play's token for the offer bought: the trial's when there is one, else the base plan's. */
+    val offerToken: String,
+)
+
+/** Pilot Light's plans from Play's offers for it, one for each base plan. */
+object PilotLightPlans {
+    data class Phase(val price: String, val micros: Long, val period: String)
+
+    /** One of Play's offers: a base plan's own ([id] null), or one such as `free-month` this account can have. */
+    data class Offer(val basePlan: String, val id: String?, val token: String, val phases: List<Phase>)
+
+    /**
+     * Yearly first, then monthly, then any other. A base plan with an offer this account can
+     * have shows that offer, whose free phase is the trial; its last phase is what it renews at.
+     */
+    fun from(offers: List<Offer>): List<PilotLightPlan> = offers.groupBy { it.basePlan }.mapNotNull { (basePlan, all) ->
+        val offer = all.firstOrNull { it.id != null && it.phases.any { phase -> phase.micros == 0L } } ?: all.firstOrNull { it.id == null } ?: return@mapNotNull null
+        val renews = offer.phases.lastOrNull() ?: return@mapNotNull null
+        PilotLightPlan(basePlan, renews.price, renews.period, offer.phases.firstOrNull { it.micros == 0L }?.period, offer.token)
+    }.sortedBy { listOf("yearly", "monthly").indexOf(it.basePlan).let { index -> if (index < 0) 2 else index } }
+}
+
+/** A subscription as Play's purchases say it. */
+data class PlayPurchase(
+    val token: String,
+    val products: List<String>,
+    val state: State,
+    val acknowledged: Boolean,
+    val autoRenewing: Boolean,
+) {
+    enum class State { Purchased, Pending, Other }
+}
+
+/** What Play said about a purchase it was asked for, or found on its own. */
+sealed interface PurchaseUpdate {
+    data class Purchases(val purchases: List<PlayPurchase>) : PurchaseUpdate
+
+    data object Canceled : PurchaseUpdate
+
+    /** This Play account has it already: a restore finds it. */
+    data object Owned : PurchaseUpdate
+
+    data class Failed(val problem: BillingProblem) : PurchaseUpdate
+}
+
+/** Why Play couldn't, in the words the purchase screen shows. */
+enum class BillingProblem(val message: String) {
+    Unavailable("Google Play can’t take payments on your phone right now."),
+    Offline("Couldn’t reach Google Play. Check your connection and try again."),
+    Failed("Google Play couldn’t finish the purchase. Try again in a moment."),
+}
+
+/**
+ * Google Play's billing, behind a seam the JVM tests fake (PlayBilling is the phone's). Made only
+ * when the person opens Pilot Light or Ovenlight restores (rule 6), and connected on first use.
+ */
+interface Billing {
+    /** The plans for Pilot Light, yearly first; null when Play can't be reached. */
+    suspend fun plans(): List<PilotLightPlan>?
+
+    /** The subscriptions this Play account has; null when Play can't be reached. */
+    suspend fun purchases(): List<PlayPurchase>?
+
+    /** Shows Play's purchase sheet over [activity]: null once it shows, and what it buys comes as a [PurchaseUpdate]. */
+    fun buy(plan: PilotLightPlan, activity: Activity?): BillingProblem?
+
+    /** Tells Play the purchase was taken, which it refunds after 3 days without. */
+    suspend fun acknowledge(token: String): Boolean
+}
+
+/**
+ * The owner's Pilot Light, bought with Google Play: the phone that buys hands `play:<token>`
+ * to each of the owner's computers (`PUT /v1/pilot-light`), whose connector shows it to the
+ * relay with every request, as the iPhone hands an `apple:` proof. A computer without one gets
+ * whatever proof another computer has, whatever store sold it. Main thread only; [scope] runs
+ * on it.
+ */
+class PilotLightStore(
+    private val preferences: KeyValueStore,
+    private val computers: PilotLightComputers,
+    /** Makes the billing client, handing it where Play's purchases go: only when it's first needed. */
+    private val makeBilling: (updated: (PurchaseUpdate) -> Unit) -> Billing,
+    private val scope: CoroutineScope,
+    /** Sends the test notification for a purchase (see [PilotLightTest]). */
+    private val sendTest: suspend (proof: String) -> Unit = {},
+    private val now: () -> Long = System::currentTimeMillis,
+    private val log: (String) -> Unit = {},
+) {
+    private var billing: Billing? = null
+
+    /** Whether Billing was made: tests hold it to rule 6. */
+    val billingStarted: Boolean get() = billing != null
+
+    private val mutablePlans = MutableStateFlow<List<PilotLightPlan>?>(null)
+    val plans: StateFlow<List<PilotLightPlan>?> = mutablePlans
+
+    /** The plans couldn't be read: Play isn't on this phone or can't be reached. */
+    private val mutablePlansFailed = MutableStateFlow(false)
+    val plansFailed: StateFlow<Boolean> = mutablePlansFailed
+
+    private val mutablePurchase = MutableStateFlow<PlayPurchase?>(null)
+
+    /** This phone's Play subscription, as Play last said. */
+    val purchase: StateFlow<PlayPurchase?> = mutablePurchase
+
+    private val mutablePending = MutableStateFlow(false)
+
+    /** A purchase waits for its payment (cash, say): nothing is handed over until Play confirms it. */
+    val pending: StateFlow<Boolean> = mutablePending
+
+    private val mutableComputers = MutableStateFlow<Map<String, PilotLightComputer>>(emptyMap())
+
+    /** Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered. */
+    val computerStates: StateFlow<Map<String, PilotLightComputer>> = mutableComputers
+
+    private val mutableProblem = MutableStateFlow<String?>(null)
+
+    /** Why a purchase couldn't go through, while the screen shows it. */
+    val problem: StateFlow<String?> = mutableProblem
+
+    /** Each computer's admin host, and the proof it took this launch. */
+    private val sent = mutableMapOf<String, String>()
+    private var lastLook: Long? = null
+    private var restoredThisLaunch = false
+
+    /** The token of this phone's Play purchase, saved so it can be handed on without asking Play. */
+    private var token: String?
+        get() = preferences.getString(TOKEN_KEY)
+        set(value) = if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
+
+    /** This phone bought Pilot Light on Play, restored it or has a purchase waiting for its payment: only then does a launch ask Play. */
+    private var boughtHere: Boolean
+        get() = preferences.getBoolean(BOUGHT_KEY)
+        set(value) = preferences.putBoolean(BOUGHT_KEY, value)
+
+    /** The last token acknowledged, so an acknowledgment is never sent twice. */
+    private var acknowledged: String?
+        get() = preferences.getString(ACKNOWLEDGED_KEY)
+        set(value) = if (value == null) preferences.remove(ACKNOWLEDGED_KEY) else preferences.putString(ACKNOWLEDGED_KEY, value)
+
+    /** Play hasn't heard the saved purchase was taken: a failed acknowledgment is asked again, since Play refunds after 3 days without. */
+    private val owesAcknowledgment: Boolean get() = token != null && acknowledged != token
+
+    /** This phone's own purchase as connectors and the relay take it. */
+    val ownProof: String? get() = token?.let { "play:$it" }
+
+    /** Pilot Light covers the owner (see [active]). */
+    val isActive: Boolean get() = active(mutablePurchase.value, mutableComputers.value)
+
+    private fun billing(): Billing = billing ?: makeBilling { update -> scope.launch { updated(update) } }.also {
+        billing = it
+        log("Pilot Light: Google Play billing started")
+    }
+
+    /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
+    suspend fun opened(apps: List<WebApp>) {
+        val plans = billing().plans()
+        mutablePlans.value = plans
+        mutablePlansFailed.value = plans == null
+        restore()
+        look(apps)
+    }
+
+    /** Asks Play for this account's subscription, as Restore Purchases does, and hands it on. */
+    suspend fun restore() {
+        val purchases = billing().purchases() ?: return
+        take(purchases)
+        forward()
+    }
+
+    /** Shows Play's purchase sheet. */
+    fun buy(plan: PilotLightPlan, activity: Activity?) {
+        mutableProblem.value = billing().buy(plan, activity)?.message
+    }
+
+    fun problemShown() {
+        mutableProblem.value = null
+    }
+
+    private suspend fun updated(update: PurchaseUpdate) {
+        when (update) {
+            is PurchaseUpdate.Purchases -> {
+                take(update.purchases)
+                forward()
+                ownProof?.takeIf { mutablePurchase.value != null }?.let { sendTest(it) }
+            }
+            is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
+            PurchaseUpdate.Owned -> restore()
+            PurchaseUpdate.Canceled -> {}
+        }
+    }
+
+    /**
+     * Play's word on the account's subscription. A purchase is saved before anything else, so
+     * it can be handed on, then acknowledged once; a pending one hands nothing over. When Play
+     * has none, the saved token goes: the subscription ended, or was bought on another account.
+     */
+    internal suspend fun take(purchases: List<PlayPurchase>) {
+        val ours = purchases.filter { PRODUCT in it.products }
+        val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
+        mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
+        mutablePurchase.value = bought
+        // A payment that comes through while Ovenlight is closed is found at a launch.
+        if (mutablePending.value) boughtHere = true
+        if (bought == null) {
+            token = null
+            return
+        }
+        token = bought.token
+        boughtHere = true
+        when {
+            bought.acknowledged -> acknowledged = bought.token
+            acknowledged != bought.token -> if (billing().acknowledge(bought.token)) acknowledged = bought.token
+        }
+    }
+
+    /** At launch: an acknowledgment Play didn't take is asked again, without waiting for the owner's computers. */
+    suspend fun launched() {
+        if (owesAcknowledgment) restoreOnce()
+    }
+
+    /** Asks Play once a launch, for what [look] and [launched] need. */
+    private suspend fun restoreOnce() {
+        if (restoredThisLaunch) return
+        restoredThisLaunch = true
+        restore()
+    }
+
+    /**
+     * Each of the owner's computers' Pilot Light, then what each lacks: the purchase this phone
+     * holds, or one another computer holds. While a computer still has none, or Play hasn't
+     * heard the purchase was taken, a phone that bought on Play asks Play once a launch, in case
+     * the purchase changed (a resubscribe, or a payment that came through, say).
+     */
+    suspend fun look(apps: List<WebApp>) {
+        lastLook = now()
+        val found = mutableMapOf<String, PilotLightComputer>()
+        for (host in computers.hosts(apps)) {
+            when (val answer = computers.pilotLight(host)) {
+                is PilotLightAnswer.Status -> found[host] = PilotLightComputer.Status(answer.status)
+                PilotLightAnswer.TooOld -> found[host] = PilotLightComputer.TooOld
+                PilotLightAnswer.Refused, PilotLightAnswer.Failed -> mutableComputers.value[host]?.let { found[host] = it }
+            }
+        }
+        mutableComputers.value = found
+        forward()
+        if (boughtHere && (lacking().isNotEmpty() || owesAcknowledgment)) restoreOnce()
+    }
+
+    /**
+     * The owner's computers answered: Pilot Light looks again, at most once a minute, so a
+     * purchase or a renewal reaches each computer, one set up later included.
+     */
+    suspend fun computersAnswered(apps: List<WebApp>) {
+        lastLook?.let { if (now() - it < LOOK_EVERY) return }
+        look(apps)
+    }
+
+    /** The computers that take a purchase and have none the relay takes. */
+    private fun lacking(): List<String> = mutableComputers.value.filter { (_, computer) ->
+        computer is PilotLightComputer.Status && !computer.status.active
+    }.keys.toList()
+
+    /**
+     * Hands each computer without a purchase the relay takes this phone's own, or, with none
+     * here, the one another computer holds, whatever store sold it: once a launch each, so a
+     * purchase the relay turns down isn't sent again and again. A computer whose purchase the
+     * relay takes keeps it, so two phones with a purchase each don't take turns replacing it.
+     */
+    internal suspend fun forward() {
+        val proof = ownProof ?: handedOn() ?: return
+        for ((host, computer) in mutableComputers.value) {
+            val status = (computer as? PilotLightComputer.Status)?.status ?: continue
+            if (status.active || sent[host] == proof) continue
+            when (val answer = computers.pilotLight(host, proof)) {
+                is PilotLightAnswer.Status -> {
+                    sent[host] = proof
+                    mutableComputers.value += host to PilotLightComputer.Status(answer.status)
+                }
+                PilotLightAnswer.Refused -> {
+                    sent[host] = proof
+                    mutableComputers.value += host to PilotLightComputer.Status(status.copy(active = false, refused = true))
+                }
+                PilotLightAnswer.TooOld -> mutableComputers.value += host to PilotLightComputer.TooOld
+                PilotLightAnswer.Failed -> {}
+            }
+        }
+    }
+
+    /** A purchase one of the owner's computers holds that the relay takes. */
+    private fun handedOn(): String? = mutableComputers.value.values.firstNotNullOfOrNull { computer ->
+        (computer as? PilotLightComputer.Status)?.status?.takeIf { it.active }?.proof
+    }
+
+    companion object {
+        /** The subscription's product ID in Play Console, which can't be changed or reused. */
+        const val PRODUCT = "pilotlight"
+        const val TOKEN_KEY = "pilotLight.playToken"
+        const val BOUGHT_KEY = "pilotLight.playBought"
+        const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
+        private const val LOOK_EVERY = 60_000L
+
+        /** Pilot Light covers the owner: bought on this phone's Play account, or one of their computers has a purchase the relay takes. */
+        fun active(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>): Boolean =
+            purchase?.state == PlayPurchase.State.Purchased || computers.values.any { (it as? PilotLightComputer.Status)?.status?.active == true }
+
+        /** Play's own page for the subscription, where it's changed or cancelled. */
+        fun manageURL(packageName: String) = "https://play.google.com/store/account/subscriptions?sku=$PRODUCT&package=$packageName"
+    }
+}
+
+/**
+ * The notification the owner sends themself through the relay right after buying, so Pilot
+ * Light shows working with no computer in reach. It's sealed to a key of this phone's own
+ * ([PushKeys.SELF_HOST]) as kind `test`, which opens only with that key, and sent once per
+ * purchase, once the phone has a push address.
+ */
+object PilotLightTest {
+    const val SENT_KEY = "pilotLight.testSent"
+
+    fun message(id: String = newID(), now: Instant = Instant.now()): ByteArray = JsonObject(
+        sortedMapOf<String, JsonElement>(
+            "v" to JsonPrimitive(1), "kind" to JsonPrimitive("test"), "id" to JsonPrimitive(id), "at" to JsonPrimitive(now.epochSecond),
+            "title" to JsonPrimitive(PilotLightCopy.TEST_TITLE), "body" to JsonPrimitive(PilotLightCopy.TEST_BODY),
+        ),
+    ).toString().toByteArray()
+
+    /** The relay's `POST /v1/test`: the address it goes to, the sealed message and the purchase. */
+    fun body(proof: String, address: String, sealed: String): String = JsonObject(
+        sortedMapOf("proof" to JsonPrimitive(proof), "sealed" to JsonPrimitive(sealed), "to" to PushRegistration.to(address)),
+    ).toString()
+
+    /** Sends it unless it went for this purchase already: false when it didn't go. */
+    suspend fun sendIfDue(
+        proof: String,
+        address: String?,
+        keys: PushKeys,
+        sealing: Sealing,
+        preferences: KeyValueStore,
+        post: suspend (body: String) -> Boolean,
+    ): Boolean {
+        if (address == null || preferences.getString(SENT_KEY) == proof) return false
+        val sealed = withContext(Dispatchers.IO) {
+            val key = keys.key(PushKeys.SELF_HOST, owner = false, create = true) ?: return@withContext null
+            runCatching { sealing.sealPush(sealing.publicKey(key), message()) }.getOrNull()
+        } ?: return false
+        if (!post(body(proof, address, sealed))) return false
+        preferences.putString(SENT_KEY, proof)
+        return true
+    }
+
+    /** `POST /v1/test` to [relay]: whether it answered 200. */
+    suspend fun post(relay: String, session: Send, body: String): Boolean {
+        val request = Request.Builder().url("${relay}v1/test").post(body.toRequestBody("application/json".toMediaType())).build()
+        return try {
+            session(request)?.status == 200
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** A random message ID, as connectors make them. */
+    private fun newID(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
+}
+
+/**
+ * The card on the owner's launcher, the first time Pilot Light would have helped: what the
+ * owner's computers counted, as one line, or null when nothing was missed.
+ */
+object PilotLightCard {
+    fun line(computers: Map<String, PilotLightComputer>, name: (slug: String, host: String) -> String): String? {
+        val found = computers.entries.sortedBy { it.key }.flatMap { (host, computer) ->
+            (computer as? PilotLightComputer.Status)?.status?.apps.orEmpty().filter { it.missed }.map { host to it }
+        }
+        found.firstOrNull { it.second.waits.isNotEmpty() }?.let { (host, counts) ->
+            return PilotLightCopy.cardWaited(counts.waits.first().name, name(counts.slug, host))
+        }
+        found.firstOrNull { it.second.refused > 0 }?.let { (host, counts) -> return PilotLightCopy.cardRefused(name(counts.slug, host), counts.refused) }
+        return found.firstOrNull()?.let { (host, counts) -> PilotLightCopy.cardMissed(name(counts.slug, host), counts.missing + counts.old) }
+    }
+}
+
+/** Pilot Light's words, as the iPhone's, with Android's sentence case: the counts, the card, the screen and the test notification. */
+object PilotLightCopy {
+    const val TELL_US = "Leaving Pilot Light? Tell us why"
+    const val MANAGE = "Manage subscription"
+    const val SEE_PILOT_LIGHT = "See Pilot Light"
+    const val TEST_TITLE = "Pilot Light is on"
+    const val TEST_BODY = "Notifications from your apps arrive like this, and you’ll get one when your computer can’t be reached."
+    const val HEADLINE = "When your computer sleeps, Pilot Light stays lit."
+    val pitch = listOf(
+        "Even while your computer sleeps, your apps and invites open as you left them.",
+        "Hear when your computer can’t be reached.",
+        "Your apps can notify you and the people you share them with.",
+        "Sealed on your computer, so nobody in between can read them.",
+        "Keeps Ovenlight free and open source.",
+    )
+    const val SUBSCRIBE = "Subscribe"
+    const val TRY_FREE = "Try it free"
+    const val RESTORE = "Restore purchases"
+    const val ON = "Pilot Light is on. Your computers have your subscription."
+    const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
+    const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
+    const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"
+    const val COPY_LINE = "Copy a line for your agent"
+    const val COPIED = "Copied"
+    const val CHANNEL = "Pilot Light"
+
+    fun plan(basePlan: String) = when (basePlan) {
+        "yearly" -> "Yearly"
+        "monthly" -> "Monthly"
+        else -> basePlan.replaceFirstChar { it.uppercase() }
+    }
+
+    /** What a plan costs, as Play's terms say it: "$39.99 a year", or after a trial "Free for 1 month, then $39.99 a year". */
+    fun terms(plan: PilotLightPlan): String {
+        val price = "${plan.price} ${every(plan.period)}"
+        return plan.trial?.let { "Free for ${length(it)}, then $price. Renews until you cancel in Google Play." } ?: "$price. Renews until you cancel in Google Play."
+    }
+
+    /** "a year", "a month", or "every 3 months", from an ISO 8601 period. */
+    fun every(period: String): String {
+        val (count, unit) = parse(period) ?: return ""
+        return if (count == 1) "a $unit" else "every $count ${unit}s"
+    }
+
+    /** "1 month", "2 weeks", from an ISO 8601 period. */
+    fun length(period: String): String {
+        val (count, unit) = parse(period) ?: return period
+        return if (count == 1) "1 $unit" else "$count ${unit}s"
+    }
+
+    private fun parse(period: String): Pair<Int, String>? {
+        val match = Regex("P(\\d+)([YMWD])").matchEntire(period) ?: return null
+        val unit = when (match.groupValues[2]) {
+            "Y" -> "year"
+            "M" -> "month"
+            "W" -> "week"
+            else -> "day"
+        }
+        return match.groupValues[1].toInt() to unit
+    }
+
+    fun tooOld(apps: List<String>): String {
+        val which = if (apps.isEmpty()) "One of your computers" else "The computer with ${ConnectionCopy.listed(apps)}"
+        return "$which needs the latest Ovenlight for Pilot Light. Install it there."
+    }
+
+    /** A computer whose purchase the relay turned down: it ended, or the store couldn't confirm it. */
+    fun refused(apps: List<String>): String {
+        val which = if (apps.isEmpty()) "One of your computers" else "The computer with ${ConnectionCopy.listed(apps)}"
+        return "$which has a Pilot Light subscription that ended or couldn’t be confirmed."
+    }
+
+    fun cardWaited(guest: String, app: String) =
+        "$guest tapped your invite to $app while your computer was asleep. With Pilot Light, they’d have opened a copy right away."
+
+    fun cardRefused(app: String, count: Int) = if (count == 1) {
+        "$app tried to send 1 notification this week. With Pilot Light, it would have arrived."
+    } else {
+        "$app tried to send $count notifications this week. With Pilot Light, they’d have arrived."
+    }
+
+    fun cardMissed(app: String, count: Int) =
+        "${if (count == 1) "Someone opened $app once" else "People opened $app $count times"} this week while your computer was asleep, " +
+            "with no fresh copy to show. With Pilot Light, they’d have seen it as you left it."
+
+    /** A factual line of what the app missed over the week. */
+    fun counts(counts: PilotLightStatus.AppCounts): String {
+        fun times(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
+        val parts = mutableListOf<String>()
+        if (counts.refused > 0) parts += times(counts.refused, "notification not sent", "notifications not sent")
+        for (wait in counts.waits) parts += "${wait.name} waited ${waited(wait.seconds)} to join"
+        if (counts.missing > 0) parts += times(counts.missing, "opening with no copy", "openings with no copy")
+        if (counts.old > 0) parts += times(counts.old, "opening with an old copy", "openings with an old copy")
+        if (counts.copiesOff > 0) parts += times(counts.copiesOff, "opening by a guest without a copy", "openings by guests without a copy")
+        if (counts.tooLarge) parts += "too large to keep a copy of"
+        if (parts.isEmpty()) return "Nothing missed this week."
+        return parts.joinToString(", ").replaceFirstChar { it.uppercase() } + "."
+    }
+
+    /** How long a guest waited, in its largest whole unit, as iOS formats one unit. */
+    private fun waited(seconds: Int): String {
+        if (seconds < 60) return "less than a minute"
+        val duration = seconds.seconds
+        fun named(n: Long, unit: String) = if (n == 1L) "1 $unit" else "$n ${unit}s"
+        return when {
+            duration.inWholeDays > 0 -> named(duration.inWholeDays, "day")
+            duration.inWholeHours > 0 -> named(duration.inWholeHours, "hour")
+            else -> named(duration.inWholeMinutes, "minute")
+        }
+    }
+
+    /** For an app that doesn't notify yet, the line the owner gives their agent. */
+    fun agentLine(app: String) = "Add Ovenlight notifications to $app for the moments someone should hear about, like a chore assigned to them."
+}

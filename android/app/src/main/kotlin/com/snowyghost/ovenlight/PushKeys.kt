@@ -32,6 +32,9 @@ interface Sealing {
     /** A notification as the relay carried it (standard base64), opened with an app's push key: its JSON. Throws for one sealed to another key. */
     fun openPush(privateKey: ByteArray, sealed: String): ByteArray
 
+    /** [plain] sealed to [publicKey] as a connector seals a notification, in standard base64. */
+    fun sealPush(publicKey: ByteArray, plain: ByteArray): String
+
     /** A manifest object, or a wake's record, opened with the app's push key: its JSON. Throws for one sealed to another key. */
     fun openManifest(privateKey: ByteArray, sealed: ByteArray): ByteArray
 
@@ -56,6 +59,8 @@ interface Sealing {
         override fun slotName(publicKey: ByteArray): String = Core.slotName(publicKey)
 
         override fun openPush(privateKey: ByteArray, sealed: String): ByteArray = Core.openPush(privateKey, sealed)
+
+        override fun sealPush(publicKey: ByteArray, plain: ByteArray): String = Core.sealPush(publicKey, plain)
 
         override fun openManifest(privateKey: ByteArray, sealed: ByteArray): ByteArray = Core.openManifest(privateKey, sealed)
 
@@ -175,7 +180,9 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
 
     private fun write(saved: Map<String, Saved>) = CopyStore.write(file, json.encodeToString(saved).toByteArray())
 
-    private companion object {
-        val json = Json { ignoreUnknownKeys = true }
+    companion object {
+        /** This phone's own key, which only the test notification Pilot Light sends after a purchase is sealed to: never an app's host. */
+        const val SELF_HOST = "self"
+        private val json = Json { ignoreUnknownKeys = true }
     }
 }

@@ -31,6 +31,13 @@ func OpenPush(privateKey []byte, sealed string) (_ []byte, err error) {
 	return seal.OpenPush(privateKey, sealed)
 }
 
+// SealPush seals plain to a push key's public half as a connector seals a notification,
+// in standard base64: the test notification the phone sends itself after a purchase.
+func SealPush(publicKey, plain []byte) (_ string, err error) {
+	defer bindable(&err)
+	return seal.SealPush(publicKey, plain)
+}
+
 // SlotName is the name of the phone's manifest for an app on the relay (m/<name>), from
 // its push key's public half.
 func SlotName(publicKey []byte) string { return seal.SlotName(publicKey) }

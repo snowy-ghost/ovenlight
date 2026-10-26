@@ -138,6 +138,10 @@ data class SettingsState(
     val privacyPolicy: () -> Unit = {},
     /** The licenses for Acknowledgements, or null when the build lacks them. */
     val notices: suspend () -> String? = { null },
+    /** Pilot Light covers the owner, which its row says. */
+    val pilotLightOn: Boolean = false,
+    /** The Pilot Light page, which Back returns from. */
+    val pilotLight: @Composable (onBack: () -> Unit) -> Unit = {},
 )
 
 /** Settings (SettingsView in LauncherView.swift, and SharedSettings.swift). */
@@ -153,6 +157,9 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, onClos
     val nodeState by nodes.owner.state.collectAsState()
     val status by nodes.owner.status.collectAsState()
     val noScreenLock by model.lock.noPasscode.collectAsState()
+    val pilotLightPurchase by model.pilotLight.purchase.collectAsState()
+    val pilotLightComputers by model.pilotLight.computerStates.collectAsState()
+    val pilotLightOn = PilotLightStore.active(pilotLightPurchase, pilotLightComputers)
     // The store isn't observable, and only this screen changes it.
     var lockAfter by remember { mutableIntStateOf(model.lock.lockAfterSeconds) }
     val version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
@@ -196,12 +203,14 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, onClos
         contactUs = { MailDraft.contactUs(context, nodes).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
         notices = { withContext(Dispatchers.IO) { Acknowledgements.notices { context.assets.open(it) } } },
+        pilotLightOn = pilotLightOn,
+        pilotLight = { onBack -> PilotLightPage(model, onBack) },
     )
     SettingsScreen(state, onClose, pages)
 }
 
-/** The pages of Settings: the list, and Acknowledgements over it. */
-enum class SettingsPage { List, Acknowledgements }
+/** The pages of Settings: the list, and Acknowledgements or Pilot Light over it. */
+enum class SettingsPage { List, Acknowledgements, PilotLight }
 
 /** Settings, and Acknowledgements over it, which Back returns from. */
 @Composable
@@ -211,11 +220,12 @@ fun SettingsScreen(state: SettingsState, onClose: () -> Unit, pages: SnapshotSta
     val back = { if (pages.size > 1) pages.removeAt(pages.lastIndex) }
     PageStack(pages) { page ->
         when (page) {
-            SettingsPage.List -> SettingsList(state, scroll, onClose, onAcknowledgements = {
+            SettingsPage.List -> SettingsList(state, scroll, onClose, open = { next ->
                 // A quick second tap doesn't push it twice.
-                if (pages.last() != SettingsPage.Acknowledgements) pages += SettingsPage.Acknowledgements
+                if (pages.last() == SettingsPage.List) pages += next
             })
             SettingsPage.Acknowledgements -> AcknowledgementsScreen(state.notices, onBack = back)
+            SettingsPage.PilotLight -> state.pilotLight(back)
         }
     }
 }
@@ -231,7 +241,7 @@ private val lockDelays = listOf(
 )
 
 @Composable
-private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () -> Unit, onAcknowledgements: () -> Unit) {
+private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () -> Unit, open: (SettingsPage) -> Unit) {
     var choosingDelay by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf<SharedOwner?>(null) }
@@ -295,14 +305,14 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                     row { shape -> SettingsRow(shape, stringResource(R.string.use_my_own_computers), color = primary, onClick = state.useMyOwnComputers) }
                 }
             } else {
-                OwnerGroups(owner, state, confirm = { confirming = it })
+                OwnerGroups(owner, state, confirm = { confirming = it }, onPilotLight = { open(SettingsPage.PilotLight) })
             }
             SettingsGroup(header = stringResource(R.string.settings_support)) {
                 row { shape ->
                     SettingsRow(shape, stringResource(R.string.contact_us), icon = R.drawable.ic_mail, onClick = { noEmailApp = state.contactUs() })
                 }
                 row { shape -> SettingsRow(shape, stringResource(R.string.settings_privacy_policy), icon = R.drawable.ic_privacy_tip, onClick = state.privacyPolicy) }
-                row { shape -> SettingsRow(shape, stringResource(R.string.settings_acknowledgements), icon = R.drawable.ic_description, onClick = onAcknowledgements) }
+                row { shape -> SettingsRow(shape, stringResource(R.string.settings_acknowledgements), icon = R.drawable.ic_description, onClick = { open(SettingsPage.Acknowledgements) }) }
             }
             SettingsGroup {
                 row { shape -> SettingsRow(shape, stringResource(R.string.settings_version), supporting = state.version) }
@@ -357,7 +367,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
  * A guest never sees either.
  */
 @Composable
-private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (Int) -> Unit) {
+private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (Int) -> Unit, onPilotLight: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     // Every row has an icon, so their text lines up.
     @Composable
@@ -393,6 +403,14 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
             row { shape ->
                 SettingsRow(shape, stringResource(stop), color = primary, leading = { icon(R.drawable.ic_logout) }, onClick = { if (owner.hasFoundApps) confirm(stop) else state.stopUsingMyOwnComputers() })
             }
+        }
+    }
+    SettingsGroup {
+        row { shape ->
+            SettingsRow(
+                shape, stringResource(R.string.settings_pilot_light), icon = R.drawable.ic_local_fire_department,
+                supporting = if (state.pilotLightOn) stringResource(R.string.settings_pilot_light_on) else null, onClick = onPilotLight,
+            )
         }
     }
     SettingsGroup(header = stringResource(R.string.settings_advanced)) {

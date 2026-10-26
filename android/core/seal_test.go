@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/snowy-ghost/ovenlight/connector/seal"
 )
 
 // The connector writes these vectors and the iPhone opens them too, so all three are held
@@ -153,11 +151,15 @@ func TestANewPushKeyOpensWhatIsSealedToIt(t *testing.T) {
 			t.Errorf("PublicKey took a %d-byte key", len(bad))
 		}
 	}
-	msg, err := seal.SealPush(pub, []byte(`{"kind":"app"}`))
+	// The phone's own SealPush, for its test notification, is the connector's.
+	msg, err := SealPush(pub, []byte(`{"kind":"app"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, err := OpenPush(priv, msg); err != nil || string(got) != `{"kind":"app"}` {
 		t.Errorf("OpenPush = %s, %v", got, err)
+	}
+	if _, err := SealPush(pub[:31], []byte("{}")); err == nil {
+		t.Error("SealPush took a 31-byte key")
 	}
 }

@@ -632,6 +632,22 @@ class AdminClient(val host: String, private val session: Send) {
         }
     }
 
+    /**
+     * `GET /v1/pilot-light`, or with [proof] `PUT`, which hands the computer a purchase: its
+     * Pilot Light as it answers. A connector from before Pilot Light answers 404 `not_found`.
+     */
+    suspend fun pilotLight(proof: String? = null): PilotLightAnswer {
+        val request = AdminAPI.request(host, if (proof == null) "GET" else "PUT", "/v1/pilot-light", proof?.let { mapOf("proof" to it) })
+            ?: return PilotLightAnswer.Failed
+        val response = session(request) ?: return PilotLightAnswer.Failed
+        return when {
+            response.status == 200 -> runCatching { PilotLightAnswer.Status(PilotLightStatus.decode(response.body)) }.getOrDefault(PilotLightAnswer.Failed)
+            response.status == 402 -> PilotLightAnswer.Refused
+            response.status == 404 && ConnectorError(response.header(ConnectorError.header), response.body) == ConnectorError.NotFound -> PilotLightAnswer.TooOld
+            else -> PilotLightAnswer.Failed
+        }
+    }
+
     suspend fun apps(): List<AdminApp> = send("GET", "/v1/apps") { AdminAPI.decodeEach(AdminApp.decoder, it).elements }
     suspend fun guests(): AdminGuestList = send("GET", "/v1/guests") { AdminAPI.decode(AdminGuestList.decoder, it) }
     suspend fun feedback(limit: Int = 100): List<AdminFeedback> = send("GET", "/v1/feedback?limit=$limit") { AdminAPI.decodeEach(AdminFeedback.decoder, it).elements }
@@ -703,7 +719,9 @@ class OwnerSharing(
     val isAvailable: Boolean get() = nodes.ownerIsConnected
 
     /** A client for [machine]'s admin API, through the owner's node. */
-    fun client(machine: Machine): AdminClient? = nodes.owner.makeSession(timeoutMillis = 30_000)?.let { AdminClient(machine.adminHost, it) }
+    fun client(machine: Machine): AdminClient? = client(machine.adminHost)
+
+    fun client(adminHost: String): AdminClient? = nodes.owner.makeSession(timeoutMillis = 30_000)?.let { AdminClient(adminHost, it) }
 
     /** The connector's view of one of the owner's apps, by host. */
     fun info(app: WebApp): Pair<Machine, AdminApp>? {
