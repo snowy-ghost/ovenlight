@@ -284,19 +284,20 @@ func (p *pilot) standing() (active, refused bool) {
 }
 
 // askRenewalEvery is how often askRenewal asks the relay about a purchase that's past
-// its until or refused: the relay asks the store at most hourly too.
+// its until: the relay asks the store at most hourly too.
 const askRenewalEvery = time.Hour
 
 // askRenewal asks the relay about the stored purchase once the until it last answered has
-// passed, or the relay refused it, so a computer with no watch and no mailbox round still
-// hears of a renewal (a later until, or a newer proof) or a lapse (402). Any other answer
+// passed, so a computer with no watch and no mailbox round still hears of a renewal (a
+// later until, or a newer proof) or a lapse (402). A refused one isn't asked about: a
+// renewal reaches the computer from the owner's phones, which hand one on. Any other answer
 // about it moves heard on, so it asks only after askRenewalEvery without one: an answer
 // that takes the purchase with its until still past, as while the relay counts it on
 // grace, is asked about again hourly.
 func (p *pilot) askRenewal() {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now()
-	due := proof != "" && (p.unpaid == proof || p.st.Until != nil && !now.Before(*p.st.Until)) && now.Sub(p.heard) >= askRenewalEvery
+	due := proof != "" && p.unpaid != proof && p.st.Until != nil && !now.Before(*p.st.Until) && now.Sub(p.heard) >= askRenewalEvery
 	if due {
 		p.heard = now
 	}

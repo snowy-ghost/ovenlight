@@ -1586,5 +1586,11 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 		t.Fatalf("not asked at startup: %d", asks())
 	}
 	covered("refused", false)
+	// A refused purchase isn't asked about again: a renewal comes from the phones.
 	relay.setRefuse(nil)
+	clock.add(3 * time.Hour)
+	again.askRenewal()
+	if asks() != 4 {
+		t.Fatalf("a refused purchase was asked about again: %d", asks())
+	}
 }
