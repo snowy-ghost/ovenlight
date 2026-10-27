@@ -1250,16 +1250,20 @@ final class NodeManager: ObservableObject {
     /// open or opening as the wait ends: its page brings its own as it loads and comes back on
     /// screen, and a fetch then would take its turn and miss what it loads. A guest's copy
     /// built for anyone but the person its computer's whoami gave in the look goes first, as
-    /// after a move (`KeepWarmSession.dropCopy`).
+    /// after a move (`KeepWarmSession.dropCopy`), and copies built for that person come in
+    /// again (`CopyStore.admit`).
     func refreshCopies() {
-        for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
+        for app in appsForCopies() where KeepWarm.isAvailable(for: app) {
             let host = Discovery.normalizedHost(app.host)
             guard let node = node(for: app), node.state == .ready, node.answers?[host] == true else { continue }
+            let person = node.personIDs[host]
+            if let person { CopyStore.shared.admit(person, in: app.dataStoreID) }
+            guard CopyStore.shared.stamp(for: app.dataStoreID) != nil else { continue }
             let makeSession: @MainActor () -> URLSession? = { [weak self] in
                 self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession()
             }
-            if let person = node.personIDs[host], KeepWarmSession.dropCopy(of: app, unlessFor: person, close: { GuestManager.shared.closePages(of: [app]) },
-                                                                           makeSession: makeSession) { continue }
+            if let person, KeepWarmSession.dropCopy(of: app, unlessFor: person, close: { GuestManager.shared.closePages(of: [app]) },
+                                                    makeSession: makeSession) { continue }
             KeepWarmSession.refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
         }
     }

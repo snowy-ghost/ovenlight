@@ -1815,7 +1815,8 @@ final class KeepWarmSessionTests: XCTestCase {
     /// A move while the app on the computer is down: the look whose whoami gives this phone
     /// another person's ID deletes the copy built for the person before, though its fetch of
     /// the new person's then fails, as one does at the 503 such a computer answers. Annie's
-    /// openings then find no copy of Sam's to show.
+    /// openings then find no copy of Sam's to show, and none of Sam's comes in until a look
+    /// takes the phone for Sam again.
     func testAMovedPhoneDropsTheOldPersonsCopyWhenTheAppIsDown() async throws {
         let (app, _, look) = try samsPhone()
         look("guest:p-annie")
@@ -1824,6 +1825,9 @@ final class KeepWarmSessionTests: XCTestCase {
         let fetch = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID], "the look asked for no copy of Annie's")
         await fetch.value
         XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the failed fetch brought a copy back")
+        XCTAssertThrowsError(try saveCopy(recipeBox, in: .shared, id: app.dataStoreID), "Sam's copy came back")
+        look("guest:p-sam")
+        XCTAssertNoThrow(try saveCopy(recipeBox, in: .shared, id: app.dataStoreID), "moved back, Sam's copy stayed out")
     }
 
     /// Sam's copy of an app shared with him in a page the pool keeps, as while the app on his

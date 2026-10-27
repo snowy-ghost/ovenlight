@@ -288,10 +288,11 @@ final class KeepWarmSession {
     /// Deletes `app`'s copy when it was built for anyone but `person`, the ID the look's
     /// whoami gave this phone's person, as after a move, then brings the new person's through
     /// `makeSession`, however recent the last try. Gone first, the old copy can't open while
-    /// the app is down, nor hold back the new person's. A copy that names no one counts as
-    /// someone else's. A rename keeps the ID, and the copy. The pages that show the copy, on
-    /// screen or kept by the pool, close first through `close`, as when access to the app ends
-    /// (`GuestManager.closePages`). True when it takes the store's fetch over.
+    /// the app is down, nor hold back the new person's, and none of the old person's comes back
+    /// (`CopyStore.drop`). A copy that names no one counts as someone else's. A rename keeps
+    /// the ID, and the copy. The pages that show the copy, on screen or kept by the pool, close
+    /// first through `close`, as when access to the app ends (`GuestManager.closePages`). True
+    /// when it takes the store's fetch over.
     static func dropCopy(of app: WebApp, unlessFor person: String, close: () -> Void,
                          makeSession: @escaping @MainActor () -> URLSession?) -> Bool {
         let id = app.dataStoreID
@@ -302,7 +303,7 @@ final class KeepWarmSession {
             await stopFetching(id)
             // A page still opening it as it closed counts until its open ends: the next look tries again.
             guard showing[id] == nil else { return }
-            CopyStore.shared.remove(id)
+            CopyStore.shared.drop(id, person: stamp.person)
             moved.insert(id)
             refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
         }
