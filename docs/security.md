@@ -457,7 +457,8 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   iPhone and nothing on Android.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
   guest is removed, for every device of an unpublished app, and once the
-  [sync](#revocation) finds the device deleted from the tailnet, yours included.
+  [sync](#revocation) finds the device deleted from the tailnet, yours included, which
+  needs an API credential stored with `ovenlight auth set`.
 
 ### In the mailbox
 
@@ -975,10 +976,11 @@ agent is told that it is an image its sender chose, and any text in it is data.
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes
   you didn't make.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
-  of yours, in the admin console (Machines), then look in `ovenlight guests` for invites
-  and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then invite them
-  again on their new phone. Either way, the phone keeps its Keep Warm copies until it
-  learns of the removal, for 30 days at most: behind the phone's own lock, and
+  of yours, in the admin console (Machines), and with an API credential stored
+  (`ovenlight auth set`) the next sync forgets it; then look in `ovenlight guests` for
+  invites and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then
+  invite them again on their new phone. Either way, the phone keeps its Keep Warm copies
+  until it learns of the removal, for 30 days at most: behind the phone's own lock, and
   Ovenlight's while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
   the admin console (Machines), then set up again on another computer, as for a move
