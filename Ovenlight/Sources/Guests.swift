@@ -406,7 +406,7 @@ final class GuestManager: ObservableObject {
         if nodes.ownerEnabled, nodes.status?.account != nil, invite.isNetwork(nodes.status?.tailnet?.magicDNSSuffix) {
             return .refused(.ownApp)
         }
-        if registry?.isShared(invite.host, outside: store.membership(for: invite)?.id) == true { return .refused(.wrongNetwork) }
+        if registry?.isShared(invite.host, outside: membership(for: invite)?.id) == true { return .refused(.wrongNetwork) }
         if let app = registry?.apps.first(where: { app in
             guard let id = app.membershipID, let membership = store[id] else { return false }
             return membership.matches(invite) && Discovery.normalizedHost(app.host) == invite.host
@@ -423,7 +423,19 @@ final class GuestManager: ObservableObject {
         return store.memberships.filter { !orphans.contains($0.id) }
     }
 
-    func knownName(for invite: InviteLink) -> String? { Claim.knownName(for: invite, in: store.memberships) }
+    func knownName(for invite: InviteLink) -> String? { Claim.knownName(for: invite, in: store.memberships.filter { !isLeaving($0) }) }
+
+    /// The membership an invite to its network joins through, unless that one is leaving.
+    private func membership(for invite: InviteLink) -> Membership? {
+        store.memberships.first { $0.matches(invite) && !isLeaving($0) }
+    }
+
+    /// A membership kept only to send a removal it owes (see `collectOrphans`): a new invite
+    /// to its network makes a new one, and it finishes the removal from its own node.
+    private func isLeaving(_ membership: Membership) -> Bool {
+        membership.pendingClaims.isEmpty && !(registry?.apps ?? []).contains { $0.membershipID == membership.id }
+            && PushRegistration.shared.owes(through: membership.id)
+    }
 
     func membershipID(for inviteID: String) -> String? {
         store.memberships.first { $0.pendingClaims.contains { $0.invite.invite == inviteID } }?.id
@@ -443,7 +455,7 @@ final class GuestManager: ObservableObject {
             break
         }
         // An existing membership keeps its names until this invite's claim succeeds.
-        var membership = store.membership(for: invite) ?? Membership(invite: invite)
+        var membership = self.membership(for: invite) ?? Membership(invite: invite)
         if !membership.pendingClaims.contains(where: { $0.invite.invite == invite.invite }) {
             membership.pendingClaims.append(PendingClaim(invite: invite, accepted: .now, name: name))
         }
