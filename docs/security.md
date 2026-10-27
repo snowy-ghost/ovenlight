@@ -428,7 +428,9 @@ somewhere that isn't the owner's, so it is sealed like a message.
   object, and there is no listing.
 - **What the relay sees:** sizes, times, how many objects each connector keeps, which
   answers are equal within one connector, and the IP address of each phone that fetches,
-  which can tie one guest's phone to several owners, as its push token already can.
+  which can tie one guest's phone to several owners, as its push token already can. A
+  phone fetches only for apps whose computer has Pilot Light, as its connector last
+  answered the phone's registration.
 - **What the relay can do:** withhold or delete objects, and wake phones. It can't read,
   forge or roll back a copy: each list carries a sequence number the phone checks, and a
   404 never wipes anything. Only a sealed record wipes a copy.

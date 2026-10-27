@@ -223,12 +223,62 @@ final class PushRegistrationTests: XCTestCase {
     func testPostingReadsTheConnectorsAnswer() async throws {
         let body = PushRegistration.body(key: "k", token: "ab12", alerts: true, sleep: true)
         let notFound = try JSONSerialization.data(withJSONObject: ["error": "404 page not found", "code": "not_found"])
-        for (answer, want) in [((200, Data("{}".utf8)), PushRegistration.Outcome.registered),
+        for (answer, want) in [((200, Data("{}".utf8)), PushRegistration.Outcome.registered(notifies: false)),
+                               ((200, Data(#"{"notifies":true,"push":false}"#.utf8)), .registered(notifies: true)),
                                ((404, notFound), .unsupported), ((404, Data()), .refused(404)), ((400, Data()), .refused(400))] {
             StubProtocol.answers = ["/__ovenlight/push": (answer.0, ["Content-Type": "application/json"], answer.1)]
             let outcome = await PushRegistration.post(body, to: "chores.example.ts.net", session: StubProtocol.session())
             XCTAssertEqual(outcome, want, "answered \(answer.0)")
         }
+    }
+
+    /// The relay's mailbox is asked for an app only while its connector's last answer to a
+    /// registration said its computer has Pilot Light, remembered across launches: else the
+    /// relay would see, for every app, when its computer is down. Removing the app forgets it.
+    func testTheMailboxIsAskedOnlyForAComputerWithPilotLight() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://pilot.tailabc123.ts.net/")!, discovered: true)
+        let shared = PushRegistration.shared
+        let body = try XCTUnwrap(shared.due(app)?.body)
+        defer {
+            shared.answered(.unsupported, for: app.host, body: body, misses: nil)
+            shared.cameToFront()
+        }
+        XCTAssertNil(MailboxRefresh.target(for: app), "its computer not heard from")
+        for (outcome, asked) in [(.registered(notifies: true), true), (nil, true), (.refused(500), true), (.registered(notifies: false), false),
+                                 (.registered(notifies: true), true), (.unsupported, false)] as [(PushRegistration.Outcome?, Bool)] {
+            shared.answered(outcome, for: app.host, body: body, misses: nil)
+            XCTAssertEqual(MailboxRefresh.target(for: app) != nil, asked, String(describing: outcome))
+        }
+
+        let registration = PushRegistration(defaults: defaults)
+        for host in [app.host.uppercased(), "gone.tailabc123.ts.net"] {
+            registration.answered(.registered(notifies: true), for: host, body: body, misses: nil)
+        }
+        XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [app.host, "gone.tailabc123.ts.net"], "across launches")
+        registration.sweep(keeping: [app], memberships: [])
+        XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [app.host], "an app gone at launch")
+        registration.forget(app)
+        XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [], "the app removed")
+    }
+
+    /// A registration goes again each time Ovenlight comes to the front, so its answer follows
+    /// a purchase or a lapse on the computer. The connector rewrites none that hasn't changed.
+    func testARegistrationGoesAgainAtEachReturnToTheFront() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let registration = PushRegistration(defaults: defaults)
+        let body = try XCTUnwrap(registration.due(app)?.body)
+        registration.answered(.registered(notifies: false), for: app.host, body: body, misses: nil)
+        XCTAssertNil(registration.due(app), "taken")
+        registration.cameToFront()
+        XCTAssertEqual(registration.due(app)?.body, body)
     }
 
     func testEachAppGetsAKeyOfItsOwn() throws {

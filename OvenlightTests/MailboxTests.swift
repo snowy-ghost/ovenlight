@@ -254,6 +254,8 @@ final class MailboxFetchTests: XCTestCase {
         await guests.cancel(invite.invite)
         XCTAssertFalse(guests.isClaiming(app))
         let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        // Its computer has Pilot Light, as its connector answered.
+        PushRegistration.shared.answered(.registered(notifies: true), for: host, body: Data(), misses: nil)
         func record(_ kind: String, seq: Int, made: String = "2026-10-23T18:31:00Z",
                     to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
             let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": kind, "host": host, "seq": seq,
