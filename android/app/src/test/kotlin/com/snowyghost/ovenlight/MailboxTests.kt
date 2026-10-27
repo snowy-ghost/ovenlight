@@ -552,88 +552,104 @@ class MailboxTests {
     }
 
     /**
-     * After a move, a copy built for the phone's new person replaces the one here though made
-     * before it, direct or from the mailbox: the connector may hand on the copy another of that
-     * person's phones brought first. The same person's older copy is still refused.
+     * After a move, a copy from the computer for the phone's new person replaces the one here
+     * though made before it: the connector may hand on the copy another of that person's phones
+     * brought first. So does the same person's older one, the computer's current build.
      */
     @Test
     fun testACopyForAnotherPersonReplacesANewerOne() = runTest {
-        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie")
-        assertThrows(IllegalArgumentException::class.java) { commitDirect(made = "2026-10-24T07:00:00Z", into = storeID, person = "guest:p-annie") }
-        commitDirect(made = "2026-10-24T07:00:00Z", into = storeID)
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie"))
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T07:00:00Z", into = storeID, person = "guest:p-annie"))
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T06:00:00Z", into = storeID))
         assertEquals(MailboxVectors.person, store.stamp(storeID, now)?.person)
-
-        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie")
-        // As a wake before Ovenlight has come to the front, whose store has read no stamps.
-        store = CopyStore(store.root, seal)
-        mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
-        assertEquals("the mailbox's, made the day before", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
-        assertEquals(MailboxVectors.person, store.stamp(storeID, now)?.person)
+        assertEquals(MailboxVectors.person, store.person(storeID))
     }
 
     /**
-     * After a move drops the copy built for the person before ([CopyStore.drop]), none of theirs
-     * made before the look that dropped it comes in, though the relay still holds the one this
-     * phone took and, with the copy gone, neither its ETag nor its seq stops it: not from the
-     * mailbox, after a relaunch too, nor from the computer. A look that takes the phone for them
-     * again lets theirs in.
+     * After a look takes this phone for someone else and drops the copy built for the person
+     * before, none of theirs comes in, though the relay still holds the one this phone took and,
+     * with the copy gone, neither its ETag nor its seq stops it: not from the mailbox, after a
+     * relaunch too, nor any commit. A look that takes the phone for them again lets theirs in.
      */
     @Test
     fun testADroppedPersonsCopiesStayOut() = runTest {
         assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
-        store.drop(storeID, MailboxVectors.person, now)
+        look("guest:p-annie")
         mailbox.refresh(target, unlocked = true, now)
         assertFalse("the mailbox brought the copy back", store.exists(storeID))
-        store = CopyStore(store.root, seal)
-        mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
+        relaunch()
         mailbox.refresh(target, unlocked = true, now)
         assertFalse("the mailbox brought the copy back after a relaunch", store.exists(storeID))
-        assertThrows("the computer brought it back", IllegalArgumentException::class.java) { commitDirect(made = "2026-10-24T07:00:00Z", into = storeID) }
-        store.admit(MailboxVectors.person, storeID)
+        store.writeBody(MailboxVectors.bodyPlain.toByteArray(), MailboxVectors.bodySHA256, storeID)
+        assertThrows("a commit brought it back", IllegalArgumentException::class.java) { store.commit(MailboxVectors.plain("copy"), now, storeID) }
+        look(MailboxVectors.person)
         assertEquals("taken for them again, the phone kept theirs out", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
     }
 
     /**
      * A move by mistake and back while the computer can't be reached: the look that took this
-     * phone for Annie dropped Sam's copy and brought hers. Until the connector's next round
-     * replaces it, the relay can still serve a copy of Sam's made before that look, as one this
-     * phone never took, which stays out though Annie's copy is here. Sam's next copy, which the
-     * connector made after the move back, replaces hers.
+     * phone for Annie dropped Sam's copy and brought hers. The relay can then serve Sam's copy
+     * made before that look, until the connector's next round replaces it, or his next one, made
+     * after the move back. Nothing tells them apart without the computer's clock, so neither
+     * comes in, and Annie's goes too, lest it show to Sam. His comes in once a look takes the
+     * phone for him again.
      */
     @Test
-    fun testADroppedPersonsCopyMadeAfterTheLookComesIn() = runTest {
+    fun testADroppedPersonsCopyComesInAtTheNextLook() = runTest {
         assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
-        store.drop(storeID, MailboxVectors.person, AdminAPI.parseDate("2026-10-23T19:00:00Z"))
+        look("guest:p-annie")
         commitDirect(made = "2026-10-23T19:00:00Z", into = storeID, person = "guest:p-annie")
-        relayStub.answers["/v1/box/m/${target.slot}"] =
-            FetchResponse(200, sealing.seal(remade("copy", "2026-10-23T18:45:00Z", seq = 1761244200001), key), mapOf("ETag" to "\"2\""))
-        assertEquals(Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
-        assertEquals("Sam's copy made before the look replaced Annie's", "guest:p-annie", store.stamp(storeID, now)?.person)
-        relayStub.answers["/v1/box/m/${target.slot}"] =
-            FetchResponse(200, sealing.seal(remade("copy", "2026-10-23T19:30:00Z", seq = 1761244200002), key), mapOf("ETag" to "\"3\""))
-        assertEquals("Sam's copy made after the move back stayed out", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        serveCopy(made = "2026-10-23T18:45:00Z", seq = 1761244200001, etag = "\"2\"")
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
+        assertFalse("Sam's copy from before the move came in, or Annie's stayed", store.exists(storeID))
+        commitDirect(made = "2026-10-23T19:10:00Z", into = storeID, person = "guest:p-annie")
+        serveCopy(made = "2026-10-23T19:30:00Z", seq = 1761244200002, etag = "\"3\"")
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
+        assertFalse("Sam's copy from after the move back came in, or Annie's stayed", store.exists(storeID))
+        look(MailboxVectors.person)
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
         assertEquals(MailboxVectors.person, store.stamp(storeID, now)?.person)
     }
 
     /**
+     * A look whose whoami takes this phone for [person], in front, so after the stamps' read, up
+     * to where it drops a copy built for anyone else (KeepWarmSession.dropCopy).
+     */
+    private fun look(person: String) {
+        store.warm(now)
+        store.see(person, storeID)
+        if (store.stamp(storeID, now)?.let { it.person != person } == true) store.remove(storeID)
+    }
+
+    /** Ovenlight starting again: the store and the mailbox read what's on disk. */
+    private fun relaunch() {
+        store = CopyStore(store.root, seal)
+        mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
+    }
+
+    /** Serves the vectors' copy as its computer would make it at [made], under [seq], sealed to this phone's key. */
+    private fun serveCopy(made: String, seq: Long, etag: String) {
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(remade("copy", made, seq), key), mapOf("ETag" to etag))
+    }
+
+    /**
      * Android only: the phone locks as the mailbox's copy comes, after the check that it was
-     * unlocked, so the copy here, made later, can't be opened to say whose it is. The mailbox's
-     * copy waits for a later try, with nothing taken down, and once the phone is unlocked the
-     * copy here counts again, for its tile and the next look.
+     * unlocked, so the copy here, made later, can't be opened. Whose copies come in is the
+     * record's ([CopyStore.person]), which isn't sealed: the mailbox's older copy for the same
+     * person stays out with nothing opened, and once the phone is unlocked the copy here counts
+     * again, for its tile and the next look.
      */
     @Test
     fun testACopyHereNotReadableYetLeavesTheMailboxCopyForLater() = runTest {
-        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-sam")
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
         // As a wake before Ovenlight has come to the front, whose store has read no stamps.
-        store = CopyStore(store.root, seal)
-        mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
+        relaunch()
         seal.refusing = true
-        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
-        assertNull("the mailbox's copy was taken down as seen", MailboxLedger(File(root, "mailbox.json")).read()?.get(target.slot))
+        assertEquals(Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
         seal.refusing = false
         store.warm(now)
-        assertEquals("the copy here counted as none", "guest:p-sam", store.stamp(storeID, now)?.person)
-        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("the copy here counted as none", MailboxVectors.person, store.stamp(storeID, now)?.person)
+        assertEquals(AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
     }
 
     /** A revocation made before the copy here, as a relay could replay to a guest invited again whose copies since came direct, is refused by fetch and by wake. */
@@ -858,11 +874,12 @@ class MailboxTests {
         assertNull(misses.counts(host))
     }
 
-    /** A copy brought from the computer, made at [made], at [at], built for [person]. */
-    private fun commitDirect(made: String, into: UUID, at: Instant = now, person: String = MailboxVectors.person) {
+    /** A copy brought from the computer (CopyFetcher), made at [made], which came at [at], built for [person]. */
+    private suspend fun commitDirect(made: String, into: UUID, at: Instant = now, person: String = MailboxVectors.person): CopyFetcher.Outcome {
         val body = MailboxVectors.bodyPlain
-        store.writeBody(body.toByteArray(), MailboxVectors.bodySHA256, into)
-        store.commit(manifest(listOf(Answer("/", body = body)), made = made, person = person), at, into)
+        relayStub.answers["/__ovenlight/copy"] = FetchResponse(200, manifest(listOf(Answer("/", body = body)), made = made, person = person))
+        relayStub.answers["/__ovenlight/copy/${MailboxVectors.bodySHA256}"] = FetchResponse(200, body.toByteArray())
+        return CopyFetcher.refresh(host, "/", into, relayStub.send, store, at)
     }
 
     /** The vectors' [kind] manifest as its computer would make it at [made], with [seq] if given. */

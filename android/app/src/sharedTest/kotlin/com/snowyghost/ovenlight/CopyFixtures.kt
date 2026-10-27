@@ -33,10 +33,10 @@ fun manifest(answers: List<Answer>, made: String = "2026-10-11T14:02:07Z", perso
         .toString().toByteArray()
 }
 
-/** Saves a copy of [answers] in [store], built for [person], as the fetcher would. */
-fun saveCopy(answers: List<Answer>, store: CopyStore, id: UUID = UUID.randomUUID(), fetched: Instant = Instant.now(), person: String = "guest:p-sam"): UUID {
+/** Saves a copy of [answers] in [store], as the fetcher would. */
+fun saveCopy(answers: List<Answer>, store: CopyStore, id: UUID = UUID.randomUUID(), fetched: Instant = Instant.now()): UUID {
     for (answer in answers) store.writeBody(answer.body.toByteArray(), sha(answer.body), id)
-    store.commit(manifest(answers, person = person), fetched, id)
+    store.commit(manifest(answers), fetched, id)
     return id
 }
 

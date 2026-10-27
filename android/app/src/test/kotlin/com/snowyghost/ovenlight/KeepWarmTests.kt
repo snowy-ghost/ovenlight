@@ -66,10 +66,10 @@ private val CopyReply.text: String get() = body.decodeToString()
 class KeepWarmTests {
     private val roots = mutableListOf<File>()
 
-    /** A temporary copy store, deleted after the test. */
+    /** A temporary copy store, deleted after the test with whom its computers take the phone for, kept beside it. */
     private fun temporaryStore(seal: CopySeal = KeySeal.random()): CopyStore {
-        val root = Files.createTempDirectory("copies").toFile().also(roots::add)
-        return CopyStore(root, seal)
+        val folder = Files.createTempDirectory("copies").toFile().also(roots::add)
+        return CopyStore(File(folder, "copies"), seal)
     }
 
     @After
@@ -141,9 +141,10 @@ class KeepWarmTests {
     }
 
     /**
-     * A commit never puts a copy made earlier in place of the one here, which may have come from
-     * the computer or the mailbox: after a computer's clock ran ahead and was set right, the
-     * copy made while it was ahead stays until a later one comes.
+     * A commit from the mailbox never puts a copy made earlier in place of the one here, which may
+     * have come from the computer or the mailbox: after a computer's clock ran ahead and was set
+     * right, the copy made while it was ahead stays until a later one comes. One from the
+     * computer, its current build, always does.
      */
     @Test
     fun testACopyOlderThanTheOneHereIsntCommitted() {
@@ -151,11 +152,15 @@ class KeepWarmTests {
         val id = UUID.randomUUID()
         for (answer in recipeBox) store.writeBody(answer.body.toByteArray(), sha(answer.body), id)
         store.commit(manifest(recipeBox, made = "2026-10-11T15:00:00Z"), Instant.now(), id)
-        assertThrows("made earlier", IllegalArgumentException::class.java) { store.commit(manifest(recipeBox, made = "2026-10-11T14:00:00Z"), Instant.now(), id) }
+        assertThrows("made earlier", IllegalArgumentException::class.java) {
+            store.commit(manifest(recipeBox, made = "2026-10-11T14:00:00Z"), Instant.now(), id, direct = false)
+        }
         assertEquals(AdminAPI.parseDate("2026-10-11T15:00:00Z"), store.copy(id)?.manifest?.made)
-        store.commit(manifest(recipeBox, made = "2026-10-11T15:00:00Z"), Instant.now(), id)
-        store.commit(manifest(recipeBox, made = "2026-10-11T16:00:00Z"), Instant.now(), id)
+        store.commit(manifest(recipeBox, made = "2026-10-11T15:00:00Z"), Instant.now(), id, direct = false)
+        store.commit(manifest(recipeBox, made = "2026-10-11T16:00:00Z"), Instant.now(), id, direct = false)
         assertEquals("a later one", AdminAPI.parseDate("2026-10-11T16:00:00Z"), store.copy(id)?.manifest?.made)
+        store.commit(manifest(recipeBox, made = "2026-10-11T14:00:00Z"), Instant.now(), id)
+        assertEquals("the computer's own", AdminAPI.parseDate("2026-10-11T14:00:00Z"), store.copy(id)?.manifest?.made)
     }
 
     @Test
@@ -1082,52 +1087,6 @@ class KeepWarmTests {
         val session = KeepWarmSession.create(phone.app, node, this)
         assertNotNull("Sam's copy didn't open for him", session?.open(phone.app.name))
         session?.close()
-    }
-
-    /**
-     * A move while Ovenlight is away: the look before took the phone for Sam, and the mailbox
-     * brought Annie's copy in place of his meanwhile. Back in front, before any look, as while her
-     * computer can't be reached, her copy opens: a look from before Ovenlight came back says
-     * nothing of a move while it was away.
-     */
-    @Test
-    fun testAMoveWhileAwayLeavesTheNewPersonsCopyToOpen() = runTest {
-        val phone = samsPhone()
-        // The looks bring no copy.
-        phone.nodes.appsForCopies = { emptyList() }
-        val node = phone.nodes.node(phone.app)
-        phone.nodes.rediscover()
-        KeepWarmSession.setAway(true)
-        try {
-            saveCopy(recipeBox, shared, phone.app.dataStoreID, person = "guest:p-annie")
-        } finally {
-            KeepWarmSession.setAway(false)
-        }
-        val session = KeepWarmSession.create(phone.app, node, this)
-        assertNotNull("Annie's copy didn't open", session?.open(phone.app.name))
-        session?.close()
-    }
-
-    /**
-     * Android only: the same, back within the minute Ovenlight's nodes stay up after it leaves. The
-     * read of the copies' stamps that follows the return finds Annie's copy and keeps it, though
-     * the node is still ready from the look that took the phone for Sam.
-     */
-    @Test
-    fun testAMoveWhileAwaySurvivesTheReturnsStampRead() = runTest {
-        val phone = samsPhone()
-        val id = phone.app.dataStoreID
-        phone.nodes.rediscover()
-        KeepWarmSession.setAway(true)
-        try {
-            saveCopy(recipeBox, shared, id, person = "guest:p-annie")
-        } finally {
-            KeepWarmSession.setAway(false)
-        }
-        phone.nodes.didBecomeActive()
-        assertFalse("the return asked for a copy", phone.asked())
-        KeepWarmSession.fetches[id]?.join()
-        assertEquals("Annie's copy went", "guest:p-annie", CopyStore.shared.stamp(id)?.person)
     }
 
     /**

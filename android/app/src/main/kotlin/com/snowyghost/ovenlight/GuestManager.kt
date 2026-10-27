@@ -84,6 +84,12 @@ class GuestManager(
         node.onAppNames = { names -> registry.renameShared(id, names) }
         // Moving the phone to another person renames it there.
         node.onGuestName = { name -> if (store[id]?.let { it.guestName != name } == true) store.update(id) { it.copy(guestName = name) } }
+        // As a look answers: whom each app's computer takes this phone for (CopyStore.person).
+        node.onPersonIDs = { persons ->
+            for (app in registry.apps) {
+                if (app.membershipID == id) persons[Discovery.normalizedHost(app.host)]?.let { CopyStore.shared.see(it, app.dataStoreID) }
+            }
+        }
         // The connector can't say "not invited" through a path that's gone: the owner stopped
         // sharing an app with a guest who keeps another (see GuestProbe.absentHosts).
         node.onPeersGone = { hosts ->
