@@ -662,6 +662,33 @@ class PushTests {
         val unwritable = PushKeys(File(temp.newFile("taken"), "keys.json"), KeySeal.random(), sealing)
         assertNull(unwritable.key(app.host, owner = true, create = true))
     }
+
+    /**
+     * Android only: a key whose file can't be written as its app is removed, with storage full
+     * say, stays for the next launch's sweep, and the removal goes on instead of ending Ovenlight.
+     */
+    @Test
+    fun testAKeyThatCantBeDeletedWaitsForTheSweep() = runTest {
+        val folder = temp.newFolder("full")
+        val keys = PushKeys(File(folder, "keys.json"), KeySeal.random(), sealing)
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        keys.key(chores.host, owner = true, create = true)!!
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val push = PushRegistration(keys, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress())
+        folder.setWritable(false)
+        try {
+            push.forget(chores, apps = emptyList())
+            push.sweep(keeping = emptyList(), memberships = emptyList())
+        } finally {
+            folder.setWritable(true)
+        }
+        assertEquals("kept", listOf(chores.host), keys.all().map { it.host })
+        push.sweep(keeping = emptyList(), memberships = emptyList())
+        assertEquals("the next sweep deletes it", emptyList<String>(), keys.all().map { it.host })
+    }
 }
 
 /** Android only: the push keys' Keystore key, through a stand-in for Keystore. */

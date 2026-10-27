@@ -111,12 +111,15 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     /** The public half, as connectors take it: its raw 32 bytes in standard base64. */
     fun publicKey(key: ByteArray): String = Base64.getEncoder().encodeToString(sealing.publicKey(key))
 
-    /** An app removed from Ovenlight: what its connector still seals no longer opens. */
+    /**
+     * An app removed from Ovenlight: what its connector still seals no longer opens. While the
+     * file can't be written, the key stays for the next launch's sweep (see PushRegistration).
+     */
     @Synchronized
     fun delete(host: String) {
         val saved = read() ?: return
         val name = Discovery.normalizedHost(host)
-        if (name in saved) write(saved - name)
+        if (name in saved) runCatching { write(saved - name) }
     }
 
     private fun opened(host: String, saved: Saved): ByteArray? = runCatching { seal.open(Base64.getDecoder().decode(saved.key), host) }.getOrNull()
