@@ -3267,6 +3267,47 @@ func TestMailboxScenarios(t *testing.T) {
 			s.live(mailboxRefresh)
 		}})
 	}
+	for _, refused := range []*push.Error{{Status: http.StatusForbidden, Code: push.CodeOverQuota}, errCut} {
+		// A copy waiting out what the relay didn't take of it, its manifest past the quota or
+		// its data getting no answer, keeps the bodies that went up on the relay under their
+		// names, so its next try doesn't send them again.
+		cases = append(cases, scenario{"38 a copy waiting out a refusal keeps its bodies, " + cmp.Or(refused.Code, "no answer"), func(t *testing.T, s *scene) {
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.send("coach", ownerID, http.MethodGet, "/data.json", "")
+			s.round(0)
+			s.clock.add(2 * time.Hour)
+			// The start page goes up first, then the data.
+			slot, first := "/v1/box/"+slotOf(t, owner.device), ""
+			s.refuseFor(func(path string) *push.Error {
+				switch {
+				case refused != errCut && path == slot:
+					return refused
+				case refused == errCut && strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/"):
+					if first = cmp.Or(first, path); path != first {
+						return errCut
+					}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.apps["coach"].visits.Add(1)
+			s.live(mailboxAfterWrite)
+			sum := sha256.Sum256([]byte(s.greeting("coach", "Alex")))
+			start := push.BoxBody + "/" + s.d.pilot.box.ledger.Read().Bodies[hex.EncodeToString(sum[:])].Name
+			if s.relay.object(start) == nil || s.current(owner) {
+				t.Fatalf("after the write's round: the start page held %v, the copy current %v", s.relay.object(start) != nil, s.current(owner))
+			}
+			// A registration every 2 minutes brings rounds of its own.
+			for i := range 90 {
+				s.d.pilot.registered()
+				if s.tick(2 * time.Minute); s.relay.object(start) == nil {
+					t.Fatalf("%v on, the relay holds the start page no longer", time.Duration(i+1)*2*time.Minute)
+				}
+			}
+			s.refuseFor(nil)
+			s.live(time.Hour)
+		}})
+	}
 	// Written to every minute, an app whose copy waits out an over_quota is built no more
 	// often than one whose copies go.
 	cases = append(cases, scenario{"38 a copy waiting out a refusal, its app written every minute", func(t *testing.T, s *scene) {

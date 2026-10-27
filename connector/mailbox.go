@@ -1180,9 +1180,10 @@ func starterKey(inv Invite, host string) string {
 }
 
 // names is the round's full list of objects: every target and kept slot, the bodies
-// their new manifests name, and the bodies their last ones did, until a new one lands. A
-// starter last built as someone else isn't listed, so the relay deletes it now, whatever
-// becomes of its new build (see moved).
+// their new manifests name, and the bodies their last ones did, until a new one lands, as
+// do those of a kept slot's build the relay didn't take (see refusedBodies). A starter
+// last built as someone else isn't listed, so the relay deletes it now, whatever becomes
+// of its new build (see moved).
 func (r *boxRound) names() []string {
 	var names []string
 	seen := map[string]bool{}
@@ -1216,7 +1217,23 @@ func (r *boxRound) names() []string {
 			}
 		}
 	}
+	for _, h := range r.refusedBodies() {
+		body(h)
+	}
 	return names
+}
+
+// refusedBodies are the bodies of the kept slots' builds the relay didn't take, as one
+// waiting out a refusal isn't built again before it can go (see waitsOut): they stay under
+// their names, so its next try doesn't send them again under new ones.
+func (r *boxRound) refusedBodies() (out []string) {
+	box := r.d.pilot.box
+	box.mu.Lock()
+	defer box.mu.Unlock()
+	for _, key := range slices.Sorted(maps.Keys(r.kept)) {
+		out = append(out, box.refused[key].bodies...)
+	}
+	return out
 }
 
 // sentSlot is a target the relay took, with its slot as now sent.
@@ -1404,17 +1421,17 @@ targets:
 			// A manifest's 409 is the relay holding a higher seq, which only a clock set back
 			// gives: the clock overtakes it in time.
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
-			p.box.refuse(t.key, t.sum(), r.now, err)
+			p.box.refuse(t.key, t.sum(), r.now, err, t)
 		case isOverQuota(err) && !full:
 			log.Printf("[%s] Pilot Light: the mailbox has no room for a copy: %v", t.app, err)
 			full = true
-			p.box.refuse(t.key, t.sum(), r.now, err)
+			p.box.refuse(t.key, t.sum(), r.now, err, t)
 		case isOverQuota(err) && !ended:
 			r.failed("uploading a copy", err)
 			ended = true
 		case isBusy(err):
 			log.Printf("[%s] Pilot Light: uploading a copy: %v", t.app, err) // as a body's
-			p.box.refuse(t.key, t.sum(), r.now, err)
+			p.box.refuse(t.key, t.sum(), r.now, err, t)
 		case outOfTime(ctx, err):
 			late = err
 			break targets
@@ -1465,21 +1482,25 @@ func isStale(err error) bool {
 }
 
 // refusal is what the relay last didn't take of an object: what it held, when, how long
-// it waits whatever it holds, and whether the relay refused it for what it held.
+// it waits whatever it holds, whether the relay refused it for what it held, and, a
+// manifest's or starter's, the bodies it named, which stay under their names while it
+// waits (see names).
 type refusal struct {
 	sum     string
 	at      time.Time
 	wait    time.Duration
 	lasting bool
+	bodies  []string
 }
 
 // refuse notes that the relay didn't take the object, holding sum, for err, so it doesn't
-// go again, or cost a write, before waiting says. Refused for what it holds, it waits the
+// go again, or cost a write, before waiting says, and nor do the manifests and starters
+// it holds back, as noAnswer's copies don't. Refused for what it holds, it waits the
 // pace, and unchanged mailboxRefresh. With no room for it, it waits an hour, as a full box
 // does, and with its name busy mailboxRetry: each of those brings a round for its end. A
 // body with no answer waits as noAnswer says. What the relay didn't take is kept
 // mailboxRefresh, or until it lands.
-func (b *mailboxState) refuse(key, sum string, now time.Time, err error) {
+func (b *mailboxState) refuse(key, sum string, now time.Time, err error, held ...*boxTarget) {
 	b.mu.Lock()
 	maps.DeleteFunc(b.refused, func(_ string, f refusal) bool { return now.Sub(f.at) >= mailboxRefresh })
 	f := refusal{sum: sum, at: now}
@@ -1492,9 +1513,19 @@ func (b *mailboxState) refuse(key, sum string, now time.Time, err error) {
 		f.wait, f.lasting = mailboxPace, true
 	}
 	b.refused[key] = f
+	b.holdLocked(f, held)
 	b.mu.Unlock()
 	if !f.lasting {
 		b.dueBy(now.Add(f.wait))
+	}
+}
+
+// holdLocked has each manifest or starter wait out f by its slot, the bodies it names kept
+// under their names meanwhile (see names). b.mu is held.
+func (b *mailboxState) holdLocked(f refusal, held []*boxTarget) {
+	for _, t := range held {
+		f.sum, f.bodies = t.sum(), t.bodies()
+		b.refused[t.key] = f
 	}
 }
 
@@ -1513,9 +1544,7 @@ func (b *mailboxState) noAnswer(now time.Time, name, hash string, naming []*boxT
 	}
 	wait = min(wait, mailboxRetryMax)
 	b.refused[name] = refusal{sum: hash, at: now, wait: wait}
-	for _, t := range naming {
-		b.refused[t.key] = refusal{sum: t.sum(), at: now, wait: wait}
-	}
+	b.holdLocked(b.refused[name], naming)
 	b.mu.Unlock()
 	b.dueBy(now.Add(wait))
 }
@@ -1571,9 +1600,9 @@ func (r *boxRound) putBody(ctx context.Context, proof, conn, hash string, chunk 
 }
 
 // settle records what landed and forgets the slots the mailbox no longer holds, and the
-// bodies that neither they nor this round's targets name: a body stays under its name
-// until its manifest lands, however many rounds that takes, unless another connector took
-// the name (see taken). A slot with a revocation handed over meanwhile stays, for the
+// bodies that neither they, this round's targets nor the kept slots' refused builds name: a
+// body stays under its name until its manifest lands, however many rounds that takes,
+// unless another connector took the name (see taken). A slot with a revocation handed over meanwhile stays, for the
 // next round to seal it.
 func (r *boxRound) settle(sent []sentSlot) {
 	keep := map[string]bool{}
@@ -1584,6 +1613,7 @@ func (r *boxRound) settle(sent []sentSlot) {
 		keep[s.target.key] = true
 	}
 	maps.Copy(keep, r.kept)
+	refused := r.refusedBodies()
 	err := r.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
 		pending := map[string]bool{}
 		for _, rev := range f.Pending {
@@ -1599,6 +1629,9 @@ func (r *boxRound) settle(sent []sentSlot) {
 		}
 		maps.DeleteFunc(f.Slots, func(key string, _ mailbox.Slot) bool { return !keep[key] && !pending[key] })
 		named := map[string]bool{}
+		for _, h := range refused {
+			named[h] = true
+		}
 		for _, t := range r.targets {
 			for _, h := range t.bodies() {
 				named[h] = true
