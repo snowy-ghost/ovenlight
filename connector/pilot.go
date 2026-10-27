@@ -149,7 +149,7 @@ func openPilot(stateDir string) (*pilot, error) {
 	if _, err := p.signer(); err != nil {
 		return nil, fmt.Errorf("%s holds a damaged signing key (%v); move it aside and restart, then open Ovenlight on your phone so it sends your Pilot Light purchase again", p.path, err)
 	}
-	p.relay.Answered, p.relay.Hold = p.answered, p.hold
+	p.relay.Answered, p.relay.Hold, p.relay.Done = p.answered, p.hold, p.paid
 	if p.box, err = openMailbox(stateDir); err != nil {
 		return nil, err
 	}
@@ -255,10 +255,11 @@ func (p *pilot) current() (proof string, held bool) {
 	return p.st.Proof, p.heldLocked(p.st.Proof)
 }
 
-// hold is the one rule every request to the relay goes through (push.Relay.Hold): under
-// a purchase the relay refused (402) the connector asks nothing, and answers the relay's
-// 402 itself, until a phone hands a proof on (see setProof). A computer whose owner let
-// Pilot Light go costs the relay and the store nothing.
+// hold is the one rule every request to the relay goes through (push.Relay.Hold, with
+// paid as push.Relay.Done): under a purchase the relay refused (402) the connector asks
+// nothing, and answers the relay's 402 itself, until a phone hands a proof on (see
+// setProof). A computer whose owner let Pilot Light go costs the relay and the store
+// nothing.
 func (p *pilot) hold(proof string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -331,7 +332,6 @@ func (p *pilot) askRenewal() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_, err := p.relay.Send(ctx, proof, p.connectorID(), nil)
-	p.paid(proof, err)
 	if err != nil {
 		log.Printf("Pilot Light: asking the relay whether the purchase renewed: %v", err)
 	}
@@ -676,7 +676,6 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		return notified{}, nil
 	}
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
-	p.paid(proof, err)
 	sent := p.settle(slug, sentTo, results)
 	if err != nil {
 		err = relayRefusal(err)
@@ -927,7 +926,6 @@ func lineKey(proof string, phones []keyed) string {
 // and records the outcome, line naming the check-in. It reports whether the relay took it.
 func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, line string, now time.Time) bool {
 	watching, held, err := p.relay.Heartbeat(ctx, proof, p.connectorID(), p.every, down)
-	p.paid(proof, err)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastBeat = now

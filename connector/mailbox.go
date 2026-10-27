@@ -330,7 +330,6 @@ func (d *daemon) mailboxRound() {
 	}
 	conn := p.connectorID()
 	missing, err := p.relay.Index(ctx, proof, conn, r.names())
-	p.paid(proof, err)
 	if err != nil {
 		r.failed("sending the mailbox's index", err)
 		return
@@ -878,7 +877,6 @@ targets:
 				continue
 			}
 			err := r.putBody(ctx, proof, conn, h, chunk)
-			p.paid(proof, err)
 			switch {
 			case err == nil:
 				uploaded[h] = true
@@ -920,7 +918,6 @@ targets:
 		}
 		kind, name, _ := strings.Cut(t.key, "/")
 		err = p.relay.Put(ctx, proof, conn, kind, name, object, seq, t.expires)
-		p.paid(proof, err)
 		switch {
 		case err == nil:
 			if t.phone != "" {
@@ -1122,7 +1119,6 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 		return
 	}
 	results, err := p.relay.Wake(ctx, proof, conn, devices)
-	p.paid(proof, err)
 	var gone []string
 	done := map[string]string{} // owed wakes that went or never will, by slot, with their record
 	for i, res := range results {
