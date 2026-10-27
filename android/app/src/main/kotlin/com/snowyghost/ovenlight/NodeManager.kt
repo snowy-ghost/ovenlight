@@ -939,16 +939,20 @@ class NodeManager(
      * have a copy: the first comes from opening one. None if the app is the [openApp] as the
      * wait ends: its page's own fetch follows its load, and so holds what this visit asked for. A
      * guest's copy built for anyone but the person its computer's whoami gave in the look goes
-     * first, as after a move ([KeepWarmSession.dropCopy]).
+     * first, as after a move ([KeepWarmSession.dropCopy]), and copies built for that person come
+     * in again ([CopyStore.admit]).
      */
     fun refreshCopies() {
         for (app in appsForCopies()) {
-            if (!KeepWarm.isAvailable(app) || CopyStore.shared.stamp(app.dataStoreID) == null) continue
+            if (!KeepWarm.isAvailable(app)) continue
             val node = node(app) ?: continue
             val host = Discovery.normalizedHost(app.host)
             if (node.state.value != NodeState.Ready || node.answers.value?.get(host) != true) continue
+            val person = node.personIDs[host]
+            if (person != null) CopyStore.shared.admit(person, app.dataStoreID)
+            if (CopyStore.shared.stamp(app.dataStoreID) == null) continue
             val makeSession: () -> Send? = { if (openApp()?.dataStoreID == app.dataStoreID) null else node.copySession() }
-            if (node.personIDs[host]?.let { KeepWarmSession.dropCopy(app, it, { closePages(listOf(app)) }, makeSession, scope) } == true) continue
+            if (person != null && KeepWarmSession.dropCopy(app, person, { closePages(listOf(app)) }, makeSession, scope)) continue
             KeepWarmSession.refreshIfDue(app, makeSession, scope, afterLook = true)
         }
     }

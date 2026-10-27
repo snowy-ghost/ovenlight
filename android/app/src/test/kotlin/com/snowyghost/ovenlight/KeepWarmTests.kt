@@ -998,7 +998,7 @@ class KeepWarmTests {
      * A move while the app on the computer is down: the look whose whoami gives this phone another
      * person's ID deletes the copy built for the person before, though its fetch of the new
      * person's then gets the 503 such a computer answers. Annie's openings then find no copy of
-     * Sam's to show.
+     * Sam's to show, and none of Sam's comes in until a look takes the phone for Sam again.
      */
     @Test
     fun testAMovedPhoneDropsTheOldPersonsCopyWhenTheAppIsDown() = runTest {
@@ -1011,6 +1011,11 @@ class KeepWarmTests {
         KeepWarmSession.fetches[id]?.join()
         assertNull("the failed fetch left Sam's copy", shared.stamp(id))
         assertFalse(shared.exists(id))
+        assertThrows("Sam's copy came back", IllegalArgumentException::class.java) { saveCopy(recipeBox, shared, id) }
+        phone.person = "guest:p-sam"
+        phone.nodes.rediscover()
+        saveCopy(recipeBox, shared, id)
+        assertEquals("moved back, Sam's copy stayed out", "guest:p-sam", shared.stamp(id)?.person)
     }
 
     /** What the computer answers a copy fetch while the app on it is down. */
