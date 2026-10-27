@@ -656,6 +656,31 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(own.hosts, ["b.ts.net"])
     }
 
+    /// A purchase this iPhone hands a computer that turns its Pilot Light on registers every
+    /// app again, as a return to the front does: each connector's answer then says `notifies`,
+    /// which the mailbox and background refresh go by. One that turns none on registers none.
+    @MainActor
+    func testAPurchaseOnThisPhoneRegistersEveryAppAgain() throws {
+        func status(active: Bool) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": active, "refused": false, "apps": []])))
+        }
+        let store = PilotLightStore.shared, registration = PushRegistration.shared
+        PushKeys.deleteAll()
+        store.ownerForgotten()
+        defer {
+            store.ownerForgotten()
+            PushKeys.deleteAll()
+            registration.cameToFront()
+        }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!, discovered: true)
+        let body = try XCTUnwrap(registration.due(app)?.body)
+        registration.answered(.registered(notifies: false), for: app.host, body: body, misses: nil)
+        store.took(["a.ts.net": try status(active: false), "b.ts.net": .tooOld], proof: "apple:jws")
+        XCTAssertNil(registration.due(app), "no computer turned on")
+        store.took(["a.ts.net": try status(active: true)], proof: "apple:jws")
+        XCTAssertEqual(registration.due(app)?.body, body, "registered again")
+    }
+
     /// An owner covered is never offered Pilot Light again, wherever they bought it: their
     /// own App Store purchase gets Apple's management sheet, and one a computer holds from
     /// another store shows Pilot Light on, with no offer and no sheet.
