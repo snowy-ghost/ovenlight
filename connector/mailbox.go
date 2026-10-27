@@ -220,6 +220,17 @@ func (b *mailboxState) paceEnd(app string, sent time.Time) {
 	}
 }
 
+// slotPaceEnd is paceEnd for the slot as last sent. After an off record the round comes
+// whatever came since: its person keeps copies again, as after a move whose new copy
+// didn't land in the move's round, and nothing else would send theirs.
+func (b *mailboxState) slotPaceEnd(slot mailbox.Slot) {
+	if slot.Kind == mailbox.KindOff {
+		b.dueBy(slot.Sent.Add(mailboxPace))
+		return
+	}
+	b.paceEnd(slot.App, slot.Sent)
+}
+
 // dueBy brings the next round forward to at, if it's sooner.
 func (b *mailboxState) dueBy(at time.Time) {
 	b.mu.Lock()
@@ -866,7 +877,7 @@ func (r *boxRound) paced(keys ...string) bool {
 	}
 	for _, key := range keys {
 		r.kept[key] = true
-		r.d.pilot.box.paceEnd(r.rec.Slots[key].App, r.rec.Slots[key].Sent)
+		r.d.pilot.box.slotPaceEnd(r.rec.Slots[key])
 	}
 	return true
 }
@@ -1247,7 +1258,7 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 			due = append(due, t)
 			early[t.key] = true
 		case changed:
-			p.box.paceEnd(slot.App, slot.Sent)
+			p.box.slotPaceEnd(slot)
 		case !t.revocation():
 			p.box.landed[t.key] = r.now // the relay holds it as built
 		}

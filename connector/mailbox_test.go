@@ -2046,6 +2046,77 @@ func TestMailboxScenarios(t *testing.T) {
 		phone.name = "Annie"
 		s.send("coach", samDev, http.MethodGet, "/", "")
 	}})
+	for _, c := range []struct {
+		name  string
+		fresh bool // moved to someone new, so the slot is all the person has
+		write bool // a write first, so Annie's copy has a body the relay lacks
+		fail  func(s *scene, slot string)
+	}{
+		{"her copy busy", false, false, func(s *scene, slot string) {
+			busy := false
+			s.refuseFor(func(path string) *push.Error {
+				if path != slot || busy {
+					return nil
+				}
+				busy = true
+				return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+			})
+		}},
+		{"her new body getting no answer", true, true, func(s *scene, _ string) {
+			cut := false
+			s.refuseFor(func(path string) *push.Error {
+				if !strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") || cut {
+					return nil
+				}
+				cut = true
+				return errCut
+			})
+		}},
+		{"the app down for 2 minutes", true, false, func(s *scene, _ string) { s.apps["coach"].down.Store(true) }},
+	} {
+		// Moved to Annie, the phone's slot gets the off record while her copy doesn't land.
+		// The rounds after find the slot within the pace of the off, and Annie's copy goes
+		// at the pace's end, though nothing was written or poked since the off went.
+		cases = append(cases, scenario{"20 a moved phone's copy after its off record, " + c.name, func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			to := guestRef{To: "Annie"}
+			if !c.fresh {
+				to = guestRef{Person: s.guest("coach", "Annie", leeDev)}
+				s.phone("coach", leeDev, "Annie", "d4", true)
+			}
+			eugene := s.guest("coach", "Eugene", samDev)
+			s.d.sh.mu.Lock()
+			s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+			s.d.sh.mu.Unlock()
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			s.round(0)
+			s.clock.add(2 * time.Hour)
+			if c.write {
+				s.write("coach")
+			}
+			c.fail(s, "/v1/box/"+slotOf(t, phone.device))
+			if _, err := s.d.moveDevice("nSam", to); err != nil {
+				t.Fatal(err)
+			}
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+			// The loop's round comes a moment after the move's poke.
+			if !s.tick(time.Second) {
+				t.Fatal("the move brought no round")
+			}
+			if man := s.manifest(phone); man.Kind != mailbox.KindOff {
+				t.Fatalf("after the move's round, the phone's slot is %s, %s", man.Kind, man.Whoami)
+			}
+			s.live(2 * time.Minute)
+			s.refuseFor(nil)
+			s.apps["coach"].down.Store(false)
+			s.live(mailboxPace)
+			if man := s.manifest(phone); man.Kind != mailbox.KindCopy || !s.current(phone) {
+				t.Errorf("a pace after the off record, the phone's slot is %s, %s", man.Kind, man.Whoami)
+			}
+		}})
+	}
 	cases = append(cases, scenario{"20 a starter for the only phone a person had, renamed while its app's node is down", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
 		s.phone("coach", ownerID, "Alex", "a1", true)
