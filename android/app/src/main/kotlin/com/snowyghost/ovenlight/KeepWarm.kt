@@ -266,6 +266,13 @@ class KeepWarmSession(
         private var away = false
 
         /**
+         * How many times Ovenlight has come back from away (see [setAway]): a look's person IDs
+         * count only until the next (MembershipNode.personIDs).
+         */
+        var returns = 0
+            private set
+
+        /**
          * How many sessions show or open each store's copy, which no new copy may replace under
          * them. A view the pool drops and the one that replaces it can both count.
          */
@@ -433,9 +440,11 @@ class KeepWarmSession(
          * Ovenlight left (true) or came back (false). Leaving ends every fetch that hasn't asked
          * yet, and none starts until Ovenlight is back: a wait counts only time in front, and a
          * fetch that hasn't asked never counted as a try. The return's look and the page back on
-         * screen start their own. One that has asked runs on.
+         * screen start their own. One that has asked runs on. Coming back ends what the looks
+         * before said of whom this phone is for ([returns]).
          */
         fun setAway(away: Boolean) {
+            if (this.away && !away) returns++
             this.away = away
             if (!away) return
             val stopped = waits.keys.toSet()

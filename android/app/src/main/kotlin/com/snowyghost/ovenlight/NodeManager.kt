@@ -298,14 +298,19 @@ class MembershipNode(
 
     /**
      * For a guest: the ID of the person each app host that admitted it in the last look takes
-     * this phone for (see [NodeManager.refreshCopies]).
+     * this phone for (see [NodeManager.refreshCopies]). Only a look since Ovenlight last came to
+     * the front counts (KeepWarmSession.setAway): one from before says nothing of a move while it
+     * was away, nor of the copy the mailbox brought meanwhile.
      */
-    var personIDs: Map<String, String> = emptyMap()
-        private set
+    val personIDs: Map<String, String> get() = look.takeIf { it.returns == KeepWarmSession.returns }?.personIDs.orEmpty()
 
     /** When each of those hosts answered, by its computer's clock (see [CopyStore.drop]). */
-    var lookedAt: Map<String, Instant> = emptyMap()
-        private set
+    val lookedAt: Map<String, Instant> get() = look.takeIf { it.returns == KeepWarmSession.returns }?.lookedAt.orEmpty()
+
+    /** The last look's [personIDs] and [lookedAt], and the [KeepWarmSession.returns] it began after. */
+    private var look = Look()
+
+    private class Look(val personIDs: Map<String, String> = emptyMap(), val lookedAt: Map<String, Instant> = emptyMap(), val returns: Int = 0)
 
     /** For a guest: the backend has needed a login for a few polls in a row. */
     var onLoginLost: () -> Unit = {}
@@ -567,12 +572,12 @@ class MembershipNode(
         val outcome = if (isOwner) {
             Discovery.probe(hosts, fetch(), firstAnswer)
         } else {
+            val returns = KeepWarmSession.returns
             GuestProbe.probe(hosts, fetch(), firstAnswer).also {
                 if (it.notInvited.isNotEmpty()) onNotInvited(it.notInvited)
                 if (it.appNames.isNotEmpty()) onAppNames(it.appNames)
                 it.user?.let(onGuestName)
-                personIDs = it.userIDs
-                lookedAt = it.answeredAt
+                look = Look(it.userIDs, it.answeredAt, returns)
             }.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.

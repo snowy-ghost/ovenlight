@@ -1085,6 +1085,52 @@ class KeepWarmTests {
     }
 
     /**
+     * A move while Ovenlight is away: the look before took the phone for Sam, and the mailbox
+     * brought Annie's copy in place of his meanwhile. Back in front, before any look, as while her
+     * computer can't be reached, her copy opens: a look from before Ovenlight came back says
+     * nothing of a move while it was away.
+     */
+    @Test
+    fun testAMoveWhileAwayLeavesTheNewPersonsCopyToOpen() = runTest {
+        val phone = samsPhone()
+        // The looks bring no copy.
+        phone.nodes.appsForCopies = { emptyList() }
+        val node = phone.nodes.node(phone.app)
+        phone.nodes.rediscover()
+        KeepWarmSession.setAway(true)
+        try {
+            saveCopy(recipeBox, shared, phone.app.dataStoreID, person = "guest:p-annie")
+        } finally {
+            KeepWarmSession.setAway(false)
+        }
+        val session = KeepWarmSession.create(phone.app, node, this)
+        assertNotNull("Annie's copy didn't open", session?.open(phone.app.name))
+        session?.close()
+    }
+
+    /**
+     * Android only: the same, back within the minute Ovenlight's nodes stay up after it leaves. The
+     * read of the copies' stamps that follows the return finds Annie's copy and keeps it, though
+     * the node is still ready from the look that took the phone for Sam.
+     */
+    @Test
+    fun testAMoveWhileAwaySurvivesTheReturnsStampRead() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        phone.nodes.rediscover()
+        KeepWarmSession.setAway(true)
+        try {
+            saveCopy(recipeBox, shared, id, person = "guest:p-annie")
+        } finally {
+            KeepWarmSession.setAway(false)
+        }
+        phone.nodes.didBecomeActive()
+        assertFalse("the return asked for a copy", phone.asked())
+        KeepWarmSession.fetches[id]?.join()
+        assertEquals("Annie's copy went", "guest:p-annie", CopyStore.shared.stamp(id)?.person)
+    }
+
+    /**
      * Android only: a launch's look that answers before the copies' stamps are read skips the
      * store, as one with no copy. Once the read finds Sam's copy, it goes as the look that took
      * the phone for Annie asked, without waiting for the next return to the front.
