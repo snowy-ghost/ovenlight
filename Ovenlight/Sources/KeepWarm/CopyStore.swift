@@ -14,8 +14,22 @@ struct CopyManifest: Decodable, Equatable {
         var size: Int
     }
 
+    /// A copy's whoami, read only for the person's ID (`userId`): nil for none, or one that
+    /// isn't a string.
+    struct Person: Decodable, Equatable {
+        var id: String?
+
+        init(from decoder: Decoder) throws {
+            id = try? decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .userId)
+        }
+
+        private enum CodingKeys: String, CodingKey { case userId }
+    }
+
     var version: Int
     var made: Date
+    /// The ID of the person the connector built the copy for.
+    var person: String?
     var entries: [Entry]
 
     /// The format this build reads. A newer one is ignored, and the copy on hand kept.
@@ -24,12 +38,13 @@ struct CopyManifest: Decodable, Equatable {
     static let maxBody = 8 << 20
     static let maxTotal = 64 << 20
 
-    enum CodingKeys: String, CodingKey { case version, made, entries }
+    enum CodingKeys: String, CodingKey { case version, made, whoami, entries }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decode(Int.self, forKey: .version)
         made = try c.decode(Date.self, forKey: .made)
+        person = try c.decodeIfPresent(Person.self, forKey: .whoami)?.id
         entries = try c.decode(EachDecoded<Entry>.self, forKey: .entries).elements
     }
 
@@ -90,10 +105,11 @@ struct CopyStore: Sendable {
     /// even if their iPhone never hears of it.
     static let maxAge: TimeInterval = 30 * 24 * 60 * 60
 
-    /// When a copy was made, and when this iPhone brought it.
+    /// When a copy was made, when this iPhone brought it, and whom it was built for.
     struct Stamp: Equatable, Sendable {
         let made: Date
         let fetched: Date
+        let person: String?
     }
 
     private enum Known: Sendable {
@@ -148,12 +164,13 @@ struct CopyStore: Sendable {
         return Copy(manifest: manifest, whoami: whoami, directory: directory(for: storeID))
     }
 
-    /// What `warm` reads of `copy.json`, which `commit` checked whole: only the dates, none of
-    /// its entries.
+    /// What `warm` reads of `copy.json`, which `commit` checked whole: the dates and the
+    /// person, none of its entries.
     private struct StampFile: Decodable {
         struct Manifest: Decodable {
             let version: Int
             let made: Date
+            let whoami: CopyManifest.Person?
         }
         let fetched: Date
         let manifest: Manifest
@@ -237,7 +254,7 @@ struct CopyStore: Sendable {
             expire(storeID, now: now)
             return Known.none
         }
-        return .copy(Stamp(made: file.manifest.made, fetched: file.fetched))
+        return .copy(Stamp(made: file.manifest.made, fetched: file.fetched, person: file.manifest.whoami?.id))
     }
 
     func hasBody(_ hash: String, in storeID: UUID) -> Bool {
@@ -253,12 +270,12 @@ struct CopyStore: Sendable {
     }
 
     /// Makes `manifest` the store's copy, fetched at `fetched`: its bodies must all be
-    /// here, and it mustn't be older than the copy it replaces (`made(of:)`), which may have
-    /// come from the computer or the mailbox. Bodies it doesn't name then go.
+    /// here, and the store mustn't hold a newer one of the same person's (`holdsNewer`).
+    /// Bodies it doesn't name then go.
     func commit(manifest raw: Data, fetched: Date, for storeID: UUID) throws {
         guard let manifest = CopyManifest.decode(raw),
               manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }),
-              copy(for: storeID, now: fetched).map({ (made(of: storeID) ?? $0.manifest.made) <= manifest.made }) ?? true
+              !holdsNewer(than: manifest, in: storeID, now: fetched)
         else { throw CocoaError(.fileWriteUnknown) }
         let stamp = ISO8601DateFormatter().string(from: fetched)
         let file = Data(#"{"fetched":"\#(stamp)","manifest":"#.utf8) + raw + Data("}".utf8)
@@ -267,13 +284,21 @@ struct CopyStore: Sendable {
         // After the copy, so a write cut short leaves it older, never newer, than the copy.
         try? Data(String(min(manifest.made, fetched).timeIntervalSince1970).utf8)
             .write(to: madeFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched)) }
+        stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person)) }
         let named = Set(manifest.entries.map(\.body))
         let folder = directory(for: storeID)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             where name != "copy.json" && name != "made" && !named.contains(name) {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
+    }
+
+    /// Whether the store holds a copy `copy` mustn't replace: the same person's, made after
+    /// it (`made(of:)`), from the computer or the mailbox. Another person's never holds it
+    /// back: after a move, the connector may hand on the new person's copy made before it.
+    func holdsNewer(than copy: CopyManifest, in storeID: UUID, now: Date = .now) -> Bool {
+        guard let here = self.copy(for: storeID, now: now), here.manifest.person == copy.person else { return false }
+        return (made(of: storeID) ?? here.manifest.made) > copy.made
     }
 
     func remove(_ storeID: UUID) {

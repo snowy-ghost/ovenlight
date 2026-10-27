@@ -64,6 +64,12 @@ struct MailboxVectors: Decodable {
     func sealed(_ kind: String) throws -> Data {
         try XCTUnwrap(Data(base64Encoded: XCTUnwrap(manifests.first { $0.kind == kind }).sealed))
     }
+
+    /// The ID of the person the copy was built for.
+    func person() throws -> String {
+        let plain = try JSONSerialization.jsonObject(with: Data(XCTUnwrap(manifests.first { $0.kind == "copy" }).plain.utf8))
+        return try XCTUnwrap(((plain as? [String: Any])?["whoami"] as? [String: Any])?["userId"] as? String)
+    }
 }
 
 private let host = "chores.tailabc123.ts.net"
@@ -448,13 +454,7 @@ final class MailboxFetchTests: XCTestCase {
 
     /// The copy kept is whichever of the direct and mailbox copies was made later.
     func testAnOlderCopyDoesntReplaceANewerOne() async throws {
-        let body = Data(vectors.body.plain.utf8)
-        try store.writeBody(body, hash: vectors.body.sha256, in: storeID)
-        let newer = try JSONSerialization.data(withJSONObject: [
-            "version": 1, "made": "2026-10-24T08:00:00Z",
-            "entries": [["path": "/", "status": 200, "headers": [:], "body": vectors.body.sha256, "size": body.count]],
-        ])
-        try store.commit(manifest: newer, fetched: now, for: storeID)
+        try commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .unchanged)
         XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"))
@@ -572,12 +572,29 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNotNil(store.copy(for: claimed.dataStoreID, now: now))
     }
 
-    /// A copy brought from the computer, made at `made`, which came at `fetched` (`now` unless given).
-    private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil) throws {
+    /// After a move, a copy built for the phone's new person replaces the one here though
+    /// made before it, direct or from the mailbox: the connector may hand on the copy another
+    /// of that person's phones brought first. The same person's older copy is still refused.
+    func testACopyForAnotherPersonReplacesANewerOne() async throws {
+        try commitDirect(made: "2026-10-24T08:00:00Z", into: storeID, person: "guest:p-annie")
+        XCTAssertThrowsError(try commitDirect(made: "2026-10-24T07:00:00Z", into: storeID, person: "guest:p-annie"))
+        try commitDirect(made: "2026-10-24T07:00:00Z", into: storeID)
+        XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, try vectors.person())
+
+        try setUpWithError()
+        try commitDirect(made: "2026-10-24T08:00:00Z", into: storeID, person: "guest:p-annie")
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated, "the mailbox's, made the day before")
+        XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, try vectors.person())
+    }
+
+    /// A copy brought from the computer, made at `made`, which came at `fetched` (`now` unless
+    /// given), built for `person` (the mailbox copy's unless given).
+    private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil, person: String? = nil) throws {
         let body = Data(vectors.body.plain.utf8)
         try store.writeBody(body, hash: vectors.body.sha256, in: storeID)
         let manifest = try JSONSerialization.data(withJSONObject: [
-            "version": 1, "made": made,
+            "version": 1, "made": made, "whoami": ["userId": try person ?? vectors.person()],
             "entries": [["path": "/", "status": 200, "headers": [:], "body": vectors.body.sha256, "size": body.count]],
         ])
         try store.commit(manifest: manifest, fetched: fetched ?? now, for: storeID)
