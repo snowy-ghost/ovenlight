@@ -94,7 +94,7 @@ type Relay struct {
 	// Hold, when set, answers a request under proof in the relay's place: an error it
 	// returns, the request returns without sending anything.
 	Hold func(proof string) error
-	// Done, when set, takes how each request under proof ended, Hold's answer included.
+	// Done, when set, takes how each request under proof that Hold let go ended.
 	Done func(proof string, err error)
 }
 
@@ -175,13 +175,13 @@ func requestTimeout(size int) time.Duration {
 // do sends one request carrying proof, reads up to max of the answer, hands Answered what
 // it says of the proof, and Done how it ended.
 func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any, max int64) (err error) {
-	if r.Done != nil {
-		defer func() { r.Done(proof, err) }()
-	}
 	if r.Hold != nil {
 		if err := r.Hold(proof); err != nil {
 			return err
 		}
+	}
+	if r.Done != nil {
+		defer func() { r.Done(proof, err) }()
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout(len(data)))
 	defer cancel()

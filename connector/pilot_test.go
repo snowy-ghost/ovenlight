@@ -1860,6 +1860,39 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 	}
 }
 
+// A request held under the refused purchase, as a phone hands it on again, leaves the
+// relay asked about it, and records no refusal the relay didn't make.
+func TestHeldRequestAsThePurchaseIsHandedOn(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof("play:held")
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	d.notify(t.Context(), "coach", nil, true, "On hold", "", "")
+	relay.setRefuse(nil)
+	refused := d.pilotView().LastRefusalAt
+	if refused == nil || !d.pilotView().Refused {
+		t.Fatalf("not refused: %+v", d.pilotView())
+	}
+	asks := emptySends(relay)
+	hold := d.pilot.relay.Hold
+	d.pilot.relay.Hold = func(proof string) error {
+		err := hold(proof)
+		if err != nil {
+			d.pilot.setProof("play:held")
+		}
+		return err
+	}
+	clock.add(time.Minute)
+	if _, err := d.pilot.relay.Send(t.Context(), "play:held", d.pilot.connectorID(), nil); err == nil {
+		t.Fatal("a request under the refused purchase went")
+	}
+	d.pilot.askRenewal()
+	if v := d.pilotView(); emptySends(relay) != asks+1 || !v.LastRefusalAt.Equal(*refused) {
+		t.Errorf("after a request held as the purchase was handed on: %d asks, the last refusal at %v, not %v", emptySends(relay)-asks, v.LastRefusalAt, refused)
+	}
+}
+
 // A proof the relay hasn't yet said an until for is asked about at once, then hourly
 // until an answer gives one.
 func TestProofWithNoUntilAsked(t *testing.T) {
