@@ -600,6 +600,12 @@ func (s *scene) refuseFor(f func(path string) *push.Error) {
 	s.relay.mu.Unlock()
 }
 
+func (s *scene) refusePut(f func(name string, object []byte) *push.Error) {
+	s.relay.mu.Lock()
+	s.relay.refusePut = f
+	s.relay.mu.Unlock()
+}
+
 // converged runs rounds a pace apart, with nothing failing, and checks that every phone
 // and starter got what it should: nobody starves, every write lands, every revocation
 // goes.
@@ -4427,8 +4433,7 @@ func TestMailboxFreshRecipient(t *testing.T) {
 }
 
 // A PUT whose answer was lost leaves its seq unnoted in the ledger, but never used again:
-// after a clock set back, the next revocation to that slot still goes, with no save failed
-// and no restart.
+// after a clock set back, the next revocation to that slot goes at the first try.
 func TestMailboxLostSeqThenClockBack(t *testing.T) {
 	for _, lost := range []string{"a refresh", "an off"} {
 		t.Run(lost, func(t *testing.T) {
@@ -4460,12 +4465,136 @@ func TestMailboxLostSeqThenClockBack(t *testing.T) {
 				t.Fatalf("%s didn't go", lost)
 			}
 			s.clock.add(-10 * time.Minute)
+			puts = s.putsTo(slotOf(t, tablet.device))
 			s.remove(gone)
 			s.live(5 * time.Minute)
 			if got := s.manifest(tablet).Kind; got != mailbox.KindRemoved {
 				t.Errorf("5 minutes after the removal, the clock 10 minutes back: the slot holds %q", got)
 			}
+			if got := s.putsTo(slotOf(t, tablet.device)) - puts; got != 1 {
+				t.Errorf("the removal took %d PUTs", got)
+			}
 		})
+	}
+}
+
+// A removal or move still lands when the slot's copies stopped landing a month before (the
+// box full of new bodies), since the phone's direct copies stayed fresh meanwhile.
+func TestMailboxRevocationAfterAMonthOfRefusedCopies(t *testing.T) {
+	for _, change := range []string{"removal", "move"} {
+		t.Run(change, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			kim := s.guest("coach", "Kim", kimDev)
+			s.round(0)
+			s.relay.mu.Lock()
+			s.relay.room = 1
+			s.relay.mu.Unlock()
+			for range 31 {
+				s.write("coach")
+				s.round(24 * time.Hour)
+			}
+			want := mailbox.KindRemoved
+			if change == "removal" {
+				s.remove(sam)
+			} else if _, err := s.d.moveDevice(samDev.DeviceID, guestRef{Person: kim}); err != nil {
+				t.Fatal(err)
+			} else {
+				want = mailbox.KindOff
+			}
+			s.live(time.Hour)
+			if s.relay.object(slotOf(t, tablet.device)) == nil {
+				t.Fatal("the slot is gone from the relay")
+			}
+			if got := s.manifest(tablet).Kind; got != want {
+				t.Errorf("the tablet's slot: %s", got)
+			}
+		})
+	}
+}
+
+// A revocation the relay never takes leaves the ledger, and the relay, a month after the
+// slot came to owe it.
+func TestMailboxUnlandedRevocationGoes(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	slot := slotOf(t, tablet.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusBadRequest, Code: "bad_request"}
+		}
+		return nil
+	})
+	s.remove(sam)
+	s.round(time.Second)
+	s.round(mailbox.RevocationKept - 2*time.Minute)
+	if s.relay.object(slot) == nil {
+		t.Fatal("the slot went early")
+	}
+	s.round(2 * time.Minute)
+	s.round(0)
+	if s.relay.object(slot) != nil {
+		t.Error("the slot stayed past a month")
+	}
+}
+
+// A revocation the relay keeps answering busy holds back no copy: only its first try goes
+// before the builds.
+func TestMailboxBusyRevocation(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	slot := slotOf(t, tablet.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	s.clock.add(mailboxPace)
+	s.remove(sam)
+	s.live(time.Minute)
+	s.write("coach")
+	s.live(mailboxAfterWrite + 2*mailboxRetry)
+	if !s.current(owner) {
+		t.Error("the owner's copy waits on the busy revocation")
+	}
+	s.refusePut(nil)
+	s.live(mailboxRetry)
+	if got := s.manifest(tablet).Kind; got != mailbox.KindRemoved {
+		t.Errorf("Sam's slot once the relay takes it: %s", got)
+	}
+}
+
+// Stale manifests move the seqs a day ahead once a round, however many there are, so a
+// relay that keeps answering stale can't run them toward the relay's 16 digits.
+func TestMailboxStaleJumpsOnceARound(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	s.phone("coach", samDev, "Sam", "b2", true)
+	kim := s.guest("coach", "Kim", kimDev)
+	s.phone("coach", kimDev, "Kim", "c3", true)
+	s.round(0)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if strings.HasPrefix(name, push.BoxManifest+"/") {
+			return &push.Error{Status: http.StatusConflict, Code: push.CodeStale}
+		}
+		return nil
+	})
+	s.remove(sam)
+	s.remove(kim)
+	s.round(time.Second)
+	s.refusePut(nil)
+	if ahead := time.Duration(s.d.pilot.box.seq-s.clock.now().UnixMilli()) * time.Millisecond; ahead > 25*time.Hour {
+		t.Errorf("after one round, seqs run %v ahead of the clock", ahead)
 	}
 }
 

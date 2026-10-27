@@ -250,7 +250,8 @@ func (b *mailboxState) tooLargeApps() map[string]bool {
 // computer that slept catches up within seconds of waking.
 func (d *daemon) mailboxLoop() {
 	// The first round waits for the first guest sync, which forgets an owner's phone that
-	// left the tailnet: push.json may have kept it, saved before and never since.
+	// left the tailnet, unless it fails: push.json may have kept it, saved before and never
+	// since.
 	select {
 	case <-d.synced:
 	case <-d.stopping():
@@ -368,6 +369,7 @@ type boxRound struct {
 	// drop are the slots the relay should hold nothing in: they leave the index, and the
 	// ledger once the relay answered it. unname are those that keep their recipient.
 	drop, unname map[string]bool
+	owing        map[string]bool // the slots that owe their phone a revocation (see revoke)
 	// fresh are the recipients of live slots whose registration changed since, to save.
 	fresh    map[string]*mailbox.Recipient
 	tooLarge map[string]bool
@@ -378,6 +380,7 @@ type boxRound struct {
 	// waits until its app changes (see wait).
 	outcome map[string]int
 	undone  bool // whether the round left something undone (see mailboxRetry)
+	jumped  bool // whether a stale manifest moved the seqs ahead this round (see send)
 }
 
 // How a job fared, each outranking those before it (see fare), so a slot that failed goes
@@ -401,8 +404,8 @@ func (d *daemon) mailboxRound() bool {
 		return false
 	}
 	defer r.finish()
-	if len(r.targets) > 0 || len(r.drop) > 0 || len(r.unname) > 0 {
-		r.jobs = nil // revocations and deletions wait on no build: the builds go next round
+	if slices.ContainsFunc(r.targets, func(t *boxTarget) bool { _, tried := box.waits[t.key]; return !tried }) || len(r.drop) > 0 || len(r.unname) > 0 {
+		r.jobs = nil // a revocation's first try, and deletions, wait on no build: the builds go next round
 	}
 	live, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -455,7 +458,7 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 		return nil
 	}
 	r := &boxRound{d: d, cfg: cfg, now: now, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
-		drop: map[string]bool{}, unname: map[string]bool{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
+		drop: map[string]bool{}, unname: map[string]bool{}, owing: map[string]bool{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if !r.due() {
 		return nil
@@ -658,8 +661,9 @@ func (r *boxRound) consider(j *job) {
 }
 
 // revoke has the slot hold the revocation of kind: sent unless the relay holds it, and
-// dropped mailbox.RevocationKept after the slot last landed. A slot whose recipient isn't
-// known is dropped: there's nothing to seal for.
+// dropped mailbox.RevocationKept after the slot came to owe it, landed or not, since the
+// phone keeps no copy that long once it lost access. A slot whose recipient isn't known is
+// dropped: there's nothing to seal for.
 func (r *boxRound) revoke(key string, slot mailbox.Slot, kind string) {
 	var pushKey []byte
 	var err error
@@ -671,9 +675,10 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind string) {
 		return
 	}
 	t := revocation(key, slot.App, slot.Host, kind, pushKey, slot.For)
+	r.owing[key] = true
 	switch {
-	case r.now.Sub(slot.Sent) >= mailbox.RevocationKept:
-		r.drop[key] = true // landed or not: the phone keeps no copy that long
+	case !slot.Owed.IsZero() && r.now.Sub(slot.Owed) >= mailbox.RevocationKept:
+		r.drop[key] = true
 	case slot.Kind == kind && slot.Sum == t.sum():
 	case !r.d.pilot.box.waiting(key, slot.App, r.now):
 		r.targets = append(r.targets, t)
@@ -682,8 +687,8 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind string) {
 
 // due is whether the round has anything to do: a revocation to send, a slot to drop, a
 // recipient to save, a job to build, names to take off the relay, a wake owed that the
-// hour allows, or the backstop. After a round that left something undone, only a poke brings one before
-// mailboxRetry.
+// hour allows, or the backstop. After a round that left something undone, only a poke
+// brings one before mailboxRetry.
 func (r *boxRound) due() bool {
 	box := r.d.pilot.box
 	box.mu.Lock()
@@ -978,9 +983,7 @@ func (r *boxRound) writeAhead() {
 		for _, t := range ahead {
 			slot := f.Slots[t.key]
 			slot.App, slot.Host, slot.Kind, slot.As, slot.Sum = t.app, t.man.Host, t.man.Kind, t.as, ""
-			if t.to != nil {
-				slot.For = t.to
-			}
+			slot.For = t.to
 			slot.Seq = box.nextSeq(slot.Seq, r.now)
 			t.seq = slot.Seq
 			if slot.Sent.IsZero() {
@@ -1010,13 +1013,6 @@ func (r *boxRound) writeAhead() {
 }
 
 func slotKey(reg keyed) string { return push.BoxManifest + "/" + seal.SlotName(reg.key) }
-
-func wakeFor(reg push.Registration) *push.Address {
-	if !reg.Wakes {
-		return nil
-	}
-	return reg.To
-}
 
 func wakeOf(to *mailbox.Recipient) *push.Address {
 	if to == nil || !to.Wakes {
@@ -1159,15 +1155,18 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			err = r.put(ctx, conn, t)
 			if isStale(err) && strings.HasPrefix(t.key, push.BoxManifest+"/") {
 				// The relay holds a seq never noted, sent before a restart that lost it, then the
-				// clock was set back: it goes again a day ahead, more at each refusal.
+				// clock was set back: it goes again a day ahead, a day more each round refused.
 				log.Printf("[%s] Pilot Light: the mailbox holds a later seq than the connector noted: %v", t.app, err)
-				p.box.seq = max(p.box.seq, r.now.UnixMilli()) + (24 * time.Hour).Milliseconds()
+				if !r.jumped {
+					p.box.seq, r.jumped = max(p.box.seq, r.now.UnixMilli())+(24*time.Hour).Milliseconds(), true
+				}
 				t.seq = p.box.nextSeq(t.seq, r.now)
 				err = r.put(ctx, conn, t)
 			}
 		}
 		if err == nil {
 			r.fare(t.job, jobDone)
+			delete(p.box.waits, t.key) // a revocation's next goes first (see mailboxRound)
 			continue
 		}
 		var e *push.Error
@@ -1195,6 +1194,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		case t.revocation():
 			log.Printf("[%s] Pilot Light: sending a revocation: %v", t.app, err)
 			r.undone = true
+			p.box.waits[t.key] = wait{stamp: r.stamp(), wait: mailboxRetry}
 		case !taken && objectRefused(err):
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
 			r.fare(t.job, jobLasting)
@@ -1238,10 +1238,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 		return err
 	}
 	t.landed = true
-	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: slot.For, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Seq: seq, Sent: r.now, Bodies: t.bodies()}
-	if t.to != nil {
-		now.For = t.to
-	}
+	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed}
 	if w := wakeOf(t.to); t.revocation() && w != nil && (slot.Sum != t.sum() || slot.Wake != nil) {
 		now.Wake = &push.Device{To: *w, Record: base64.StdEncoding.EncodeToString(object)}
 	}
@@ -1316,6 +1313,15 @@ func (r *boxRound) settle(lost map[string]bool) {
 		for _, t := range r.targets {
 			if t.landed {
 				f.Slots[t.key] = r.rec.Slots[t.key]
+			}
+		}
+		for key, slot := range f.Slots {
+			if owes := r.owing[key]; owes == slot.Owed.IsZero() {
+				slot.Owed = time.Time{}
+				if owes {
+					slot.Owed = r.now
+				}
+				f.Slots[key] = slot
 			}
 		}
 		named := map[string]bool{}

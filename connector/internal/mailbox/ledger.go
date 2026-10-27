@@ -65,6 +65,8 @@ type Slot struct {
 	// Wake is a revocation's wake not yet delivered, carrying the record as sent: tried
 	// again while the relay paces it or fails for a moment.
 	Wake *push.Device `json:"wake,omitempty"`
+	// Owed is when the slot came to owe its phone a revocation, zero while it owes none.
+	Owed time.Time `json:"owed,omitzero"`
 }
 
 // Recipient is the phone a manifest slot is for, recorded before its first copy goes, so
