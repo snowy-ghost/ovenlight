@@ -5,7 +5,7 @@
 # connector runs from this run's folder with its own HOME, config and state, logs in only to
 # the local Headscale, and stops by its recorded pid.
 #
-#   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | shortcuts | conditions | perf | keepwarm | pilotlight] [avd]
+#   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | groups | shortcuts | conditions | perf | keepwarm | pilotlight] [avd]
 #
 # gates runs Phase 1's checks G2 to G5 through the debug lab. signin goes through the
 # launcher's Connect card and the sign-in page in Chrome's Custom Tab, approves the phone
@@ -47,6 +47,13 @@
 # phone of their own (guest.go), checked on the connector. On Android 10 it confirms an invite
 # on the screen lock's own screen, and leaves that screen for Home. A second owner on a second
 # Headscale invites the phone, which joins from the link.
+# groups has the owner's phone offer Invite a group in Recipes' composer and make a link for
+# up to 10 phones after the screen lock. Then Ovenlight comes back as a phone that has never
+# joined anyone and opens a group link from the terminal (v=2, no to, no sign): the owner's own
+# name is refused as taken and the phone asks again, a free name joins, and the ready screen
+# says who joined. ovenlight guests lists the person and the link's joined count, and whoami in
+# Recipes says the name typed. guests --move to someone new renames them, and Recipes then
+# sees the new name under the same user ID while the phone keeps the app.
 # shortcuts pins Recipes to the home screen from its menu through the launcher's own dialog,
 # and with the lock at Immediately opens it from there through the lock, warm and after Android
 # ends Ovenlight's process. A rename reaches the shortcut, Remove app disables it so a tap opens
@@ -177,7 +184,7 @@ until_ok() {
 }
 
 [[ -x $HS ]] || fail "no headscale at $HS"
-[[ $SCENARIO =~ ^(gates|signin|screens|app|chrome|downloads|upload|return|guests|sharing|shortcuts|conditions|perf|keepwarm|pilotlight)$ ]] || fail "unknown scenario $SCENARIO"
+[[ $SCENARIO =~ ^(gates|signin|screens|app|chrome|downloads|upload|return|guests|sharing|groups|shortcuts|conditions|perf|keepwarm|pilotlight)$ ]] || fail "unknown scenario $SCENARIO"
 [[ -z ${OVENLIGHT_E2E_CONDITION:-} || $OVENLIGHT_E2E_CONDITION =~ ^(dark|font|threebutton|landscape)$ ]] || fail "unknown condition $OVENLIGHT_E2E_CONDITION"
 
 say "the test CA in $CA, made once, and a *.$BASE certificate for this run"
@@ -1934,6 +1941,149 @@ if [[ $SCENARIO == sharing ]]; then
   cr guests --json | python3 -c 'import json, sys; sys.exit(0 if any(g["name"] == "Dimitri" and not g.get("removedAt") for g in json.load(sys.stdin)["guests"]) else 1)' ||
     fail "Riley's connector has no guest Dimitri"
   note "the phone joined Riley's Garden from its link, and Riley's connector has it as a guest"
+  say "PASSED"
+  exit 0
+fi
+
+if [[ $SCENARIO == groups ]]; then
+  say "groups: Owen owns the connector, and Recipes runs as a shareable app node"
+  shareable_recipes Owen
+  guests_json() { c guests --config $D/config.json --state $D/st --json; }
+  # The system's prompt for the screen lock again, titled $1, answered with fingerprint 1.
+  confirm_with_finger() {
+    KEEP_LOCK=1 await_text 15 "$1" || fail "no prompt for the screen lock titled \"$1\": $(screen_text | tr '\n' '|')"
+    a emu finger touch 1 >/dev/null
+  }
+  # Puts the keyboard away, if it's up, so what it covers can be tapped.
+  hide_keyboard() {
+    if a shell dumpsys input_method | LC_ALL=C grep -E 'mInputShown=true|isInputViewShown=true' >/dev/null; then a shell input keyevent KEYCODE_BACK; sleep 1; fi
+  }
+  # Recipes says who it is to the connector, as whoami answers every two seconds: its user, user ID and role.
+  cat > $D/recipes/index.html <<'HTML'
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recipe Box</title><h1>Recipe Box</h1><p id="who">whoami waiting</p>
+<script>
+const who = () => fetch("/__ovenlight/whoami").then(r => r.json()).then(j => { document.getElementById("who").textContent = "whoami " + [j.user, j.userId, j.role].join(" "); },
+  () => { document.getElementById("who").textContent = "whoami failed"; });
+who(); setInterval(who, 2000);
+</script>
+HTML
+  whoami() { screen_text | grep -m1 '^whoami ' || true; }
+  # The active guest record for device $1 (or the first named $1), as "name person deviceId".
+  guest_record() { guests_json | python3 -c '
+import json, sys
+g = next(g for g in json.load(sys.stdin)["guests"] if not g.get("removedAt") and sys.argv[1] in (g["deviceId"], g["name"]))
+print(g["name"], g["person"], g["deviceId"])' "$1"; }
+
+  say "groups: the owner's phone offers Invite a group, and makes a link for the family chat"
+  owner_launcher
+  for i in 1 2 3 4 5 6; do
+    hold Recipes || fail "no Recipes tile"
+    await_text 5 "Share…" && break
+    a shell input keyevent KEYCODE_BACK; sleep 3
+  done
+  tap_text "Share…" || fail "Recipes' menu has no Share: $(screen_text | tr '\n' '|')"
+  # Offered only once GET /v1/guests lists "group" under can.
+  await_text 15 "Share Recipes" "Invite a group" || { shot groups-failed; fail "the composer offers no Invite a group: $(screen_text | tr '\n' '|')"; }
+  shot groups-composer
+  tap_text "Invite a group"
+  await_text 10 "Group name" || fail "Invite a group opened no form: $(screen_text | tr '\n' '|')"
+  # The field takes focus by itself; input text writes a space as %s.
+  a shell input text "Family%schat"; sleep 1
+  tap_text Create || fail "no Create: $(screen_text | tr '\n' '|')"
+  confirm_with_finger "Share Recipes with Family chat"
+  await_text 20 "Invite for Family chat" "Copy link" || { shot groups-failed; fail "no group invite on the phone: $(screen_text | tr '\n' '|')"; }
+  await_matching 5 '^For up to 10 phones\.' || fail "the group invite doesn't say it's for up to 10 phones: $(screen_text | tr '\n' '|')"
+  shot groups-owner-link
+  guests_json | python3 -c 'import json, sys; sys.exit(0 if any(i["to"] == "Family chat" and i.get("group") and i["state"] == "sent" for i in json.load(sys.stdin)["groupInvites"]) else 1)' ||
+    fail "the connector lists no Family chat group invite: $(guests_json)"
+  note "the composer offers Invite a group; it made a link for up to 10 phones after the screen lock, and the connector lists it"
+  # Copied, it closes without asking whether to close unsent.
+  tap_text "Copy link"
+  await_text 5 Copied || fail "Copy link didn't say Copied"
+  tap_text Close
+  await_text 10 Recipes Pantry || fail "Close didn't close the group invite"
+
+  say "groups: Ovenlight again, as a phone that has never joined anyone"
+  # An invite to the owner's own network is refused as theirs, so the guest is a fresh install.
+  a uninstall $PKG >/dev/null
+  a install $APK >/dev/null
+
+  say "groups: a Book club link from the terminal"
+  script -q /dev/null env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight share recipes --group "Book club" \
+    --config $D/config.json --state $D/st < /dev/null > $D/share-group.txt 2>&1 || fail "share --group: $(tail -5 $D/share-group.txt)"
+  link=$(LC_ALL=C grep -o -E 'https://ovenlight\.app/join#[^[:space:][:cntrl:]]+' $D/share-group.txt | head -1)
+  [[ -n $link ]] || fail "share --group printed no link: $(cat $D/share-group.txt)"
+  grep 'up to 10 phones' $D/share-group.txt >/dev/null || fail "share --group doesn't say up to 10 phones: $(cat $D/share-group.txt)"
+  # v=2 with group=1 and no to; no sign while Pilot Light isn't on.
+  python3 -c '
+import sys, urllib.parse
+q = urllib.parse.parse_qs(sys.argv[1].split("#", 1)[1])
+assert q["v"] == ["2"] and q["group"] == ["1"] and "to" not in q and "sign" not in q, sorted(q)' "$link" || fail "the group link isn't v=2 with group=1 and no to or sign"
+  note "a v=2 link with group=1, no to and no sign"
+
+  say "groups: the guest opens it, and the owner's own name is taken"
+  a shell "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -p $PKG -d '$link'" >/dev/null
+  await_text 20 "Join Owen’s Recipes?" "Your name" || { shot groups-failed; fail "the group link didn't ask to join with a name: $(screen_text | tr '\n' '|')"; }
+  await_matching 5 '^Owen shared Recipes with a group\.' || fail "the join screen doesn't say it's a group link: $(screen_text | tr '\n' '|')"
+  shot groups-question
+  tap_class android.widget.EditText
+  a shell input text Owen; sleep 1
+  hide_keyboard
+  tap_text Join || fail "no Join: $(screen_text | tr '\n' '|')"
+  start=$SECONDS
+  await_text 120 "Choose another name" "Someone already joined as Owen. Try another name, like adding a last initial." ||
+    { shot groups-failed; fail "the owner's name wasn't refused: $(screen_text | tr '\n' '|')"; }
+  note "Owen was refused as taken $((SECONDS - start)) s after Join"
+  shot groups-name-taken
+  ! guests_json | python3 -c 'import json, sys; sys.exit(0 if any(g["name"] == "Owen" for g in json.load(sys.stdin)["guests"]) else 1)' || fail "the connector made a guest named Owen"
+
+  say "groups: a free name joins"
+  tap_class android.widget.EditText
+  a shell input keyevent KEYCODE_MOVE_END
+  for i in 1 2 3 4 5 6; do a shell input keyevent KEYCODE_DEL; done
+  a shell input text Ann; sleep 1
+  hide_keyboard
+  tap_text Join || fail "no Join after the name was taken: $(screen_text | tr '\n' '|')"
+  start=$SECONDS
+  await_text 120 "Recipes is ready" "Open Recipes" || { shot groups-failed; fail "Ann never joined: $(screen_text | tr '\n' '|')"; }
+  await_matching 5 'You joined as Ann\.$' || { shot groups-failed; fail "the ready screen doesn't say who joined: $(screen_text | tr '\n' '|')"; }
+  note "joined as Ann in $((SECONDS - start)) s, and the ready screen says You joined as Ann."
+  shot groups-joined
+
+  say "groups: the connector lists Ann and the link's joined count"
+  read name person device <<<"$(guest_record Ann)" || fail "the connector has no guest Ann: $(guests_json)"
+  c guests --config $D/config.json --state $D/st > $D/guests.txt 2>&1 || fail "guests: $(cat $D/guests.txt)"
+  grep -E "^Ann +$person +recipes .*$device" $D/guests.txt >/dev/null || fail "ovenlight guests doesn't list Ann: $(cat $D/guests.txt)"
+  grep -E " Book club +recipes +1 of 10 +sent " $D/guests.txt >/dev/null || fail "ovenlight guests doesn't count Ann on the Book club link: $(cat $D/guests.txt)"
+  note "ovenlight guests lists Ann ($person, device $device), and the Book club link at 1 of 10"
+
+  say "groups: Recipes knows the guest by the name typed"
+  tap_text "Open Recipes"
+  close_tip
+  await_text 40 "Recipe Box" || { shot groups-failed; fail "Recipes never loaded for Ann: $(screen_text | tr '\n' '|')"; }
+  saw() { [[ $(whoami) == "whoami $1 guest:$person guest" ]]; }
+  until_ok 20 saw Ann || fail "Recipes shows $(whoami), not Ann as guest:$person"
+  note "Recipes shows $(whoami)"
+
+  say "groups: guests --move puts the phone under someone new, Annie"
+  script -q /dev/null env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight guests --move $device --to Annie \
+    --config $D/config.json --state $D/st < /dev/null > $D/move.txt 2>&1 || fail "guests --move: $(cat $D/move.txt)"
+  grep -E "from Ann to Annie: Recipes" $D/move.txt >/dev/null || fail "guests --move said: $(cat $D/move.txt)"
+  read name2 person2 device2 <<<"$(guest_record $device)"
+  [[ $name2 == Annie && $person2 == $person ]] || fail "after the move the device is $name2 ($person2), not Annie ($person)"
+  # Ann's only phone: a rename, which keeps the person and so the app's user ID.
+  note "$(tr -d '\r' < $D/move.txt | sed 's/^\^D//')"
+  until_ok 60 saw Annie || fail "after the move Recipes shows $(whoami), not Annie as guest:$person"
+  note "the open page's next request is Annie's, with the same user ID: $(whoami)"
+  shot groups-moved
+  # Ovenlight ends at Home, and Recipes opens again from the launcher.
+  end_in_background
+  a shell am start -n $PKG/.MainActivity >/dev/null 2>&1
+  await_text 30 "Recipes, from Owen" || fail "Recipes isn't on the launcher after the move: $(screen_text | tr '\n' '|')"
+  tap_text "Recipes, from Owen"
+  until_ok 40 saw Annie || { shot groups-failed; fail "Recipes didn't open as Annie again: $(screen_text | tr '\n' '|')"; }
+  note "the moved phone keeps Recipes, which opens again as Annie"
   say "PASSED"
   exit 0
 fi
