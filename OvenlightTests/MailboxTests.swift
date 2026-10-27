@@ -689,10 +689,16 @@ final class MailboxFetchTests: XCTestCase {
                 if move >= 2 {
                     if dropping {
                         try await dropRuns(for: app)
-                        XCTAssertNotNil(KeepWarmSession.fetches[id], "\(context): the person changed, and no fetch was due")
+                        for _ in 0..<100 where !StubProtocol.seen.contains(where: { $0.url?.path == "/__ovenlight/copy" }) {
+                            try await Task.sleep(for: .milliseconds(10))
+                        }
+                        XCTAssert(StubProtocol.seen.contains { $0.url?.path == "/__ovenlight/copy" },
+                                  "\(context): the person changed, and no fetch asked for theirs")
                         dropping = false
                     }
                     while KeepWarmSession.fetches[id] != nil { await KeepWarmSession.stopFetching(id) }
+                    // No fetch under way, so the next ask is a drop's.
+                    StubProtocol.seen = []
                 }
                 switch move {
                 case 0:
