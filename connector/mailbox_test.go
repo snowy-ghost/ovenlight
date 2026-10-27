@@ -2700,6 +2700,46 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			phone.name = "Kim"
 		}},
+		{"20 a starter's invite canceled or moved while its bodies upload", func(t *testing.T, s *scene) {
+			// The round checks right before a starter goes that its invite is still open to
+			// the person it was built as, so one canceled, or given a fresh person by a
+			// move, while the bodies upload never lands as it was built.
+			getAs(s.d.nodes["coach"], ownerID, "/")
+			dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nPhoneEugene", DeviceName: "eugene-phone"}
+			eugene := s.guest("coach", "Eugene", dev)
+			for _, c := range []struct {
+				name   string
+				ref    guestRef
+				change func(id string) error
+			}{
+				{"Kim", guestRef{To: "Kim"}, func(id string) error { _, err := s.d.cancelInvite(id); return err }},
+				{"Eugene", guestRef{Person: eugene}, func(string) error { _, err := s.d.moveDevice(dev.DeviceID, guestRef{To: "Annie"}); return err }},
+			} {
+				st := s.inviteFor("coach", c.ref, c.name)
+				var changed sync.Once
+				s.relay.mu.Lock()
+				s.relay.putHook = func(name string, _ []byte) {
+					if strings.HasPrefix(name, push.BoxBody+"/") {
+						changed.Do(func() {
+							if err := c.change(st.invite.ID); err != nil {
+								t.Error(err)
+							}
+						})
+					}
+				}
+				s.relay.mu.Unlock()
+				s.round(0)
+				s.relay.mu.Lock()
+				s.relay.putHook = nil
+				s.relay.mu.Unlock()
+				if n := s.putsTo(st.object); n != 0 {
+					t.Errorf("%s's starter went %d times after its invite changed", c.name, n)
+				}
+				st.gone = true
+				s.d.cancelInvite(st.invite.ID)
+				s.round(time.Minute)
+			}
+		}},
 		{"20 a group invite has no starter", func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
