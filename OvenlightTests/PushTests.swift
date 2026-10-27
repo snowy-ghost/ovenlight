@@ -123,11 +123,13 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(tap.path, "/today")
         XCTAssertEqual(shown.interruptionLevel, .active)
         XCTAssertNotNil(shown.sound)
+        XCTAssertEqual(PushRegistration.presentation(of: shown), [.banner, .list, .sound], "while Ovenlight is open")
 
         let again = PushRendering.content(for: delivered, keys: keys, seen: seen, now: now.addingTimeInterval(5))
         XCTAssertEqual(again.title, "Bins tonight")
         XCTAssertEqual(again.interruptionLevel, .passive, "the same message again comes quietly")
         XCTAssertNil(again.sound)
+        XCTAssertEqual(PushRegistration.presentation(of: again), [.list], "with no banner while Ovenlight is open")
 
         // Without the key, or with a message it can't open, Apple's generic text stays, and
         // comes quietly: anyone holding the token could send it.
@@ -137,6 +139,7 @@ final class PushMessageTests: XCTestCase {
             XCTAssertEqual(kept.body, "New notification")
             XCTAssertEqual(kept.interruptionLevel, .passive)
             XCTAssertNil(kept.sound)
+            XCTAssertEqual(PushRegistration.presentation(of: kept), [.list])
             XCTAssertTrue(kept.userInfo.isEmpty)
         }
     }

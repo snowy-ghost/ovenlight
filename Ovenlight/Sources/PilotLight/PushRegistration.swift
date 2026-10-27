@@ -397,7 +397,13 @@ struct CopyMisses {
 }
 
 extension PushRegistration: UNUserNotificationCenterDelegate {
-    /// Shown while Ovenlight is open, as on the Lock Screen.
+    /// Shown while Ovenlight is open, as on the Lock Screen: one the extension made quiet (a
+    /// message shown before, one too old to be news, or one it couldn't open) goes only to
+    /// Notification Center, with no banner or sound.
+    nonisolated static func presentation(of content: UNNotificationContent) -> UNNotificationPresentationOptions {
+        content.interruptionLevel == .passive ? [.list] : [.banner, .list, .sound]
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions {
         #if DEBUG
@@ -417,7 +423,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
             }
         }
         #endif
-        return [.banner, .list, .sound]
+        return Self.presentation(of: notification.request.content)
     }
 
     /// A tap on an app's notification opens the app at its page, once Ovenlight is unlocked.
