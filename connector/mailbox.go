@@ -46,7 +46,8 @@ const (
 	// so a phone doesn't count a current copy as old.
 	mailboxRefresh = 12 * time.Hour
 	// mailboxRetry is the wait before trying again what a round couldn't do: reach the
-	// relay, or, within the hour after a write, build or upload an app's copies.
+	// relay, doubled at each round in a row it doesn't answer, up to the backstop, or,
+	// within the hour after a write, build or upload an app's copies.
 	mailboxRetry = 5 * time.Minute
 	// maxBoxApp is the most of one app's bodies the mailbox holds: an app past it is
 	// left out, and status says so.
@@ -71,9 +72,10 @@ type mailboxState struct {
 	tried  map[string]time.Time // the loop's own: when a round last built each job, by its key
 
 	mu       sync.Mutex
-	due      time.Time // the next round, at the latest, on the wall clock
-	hold     time.Time // no round before this: the relay asked for a pause or refused the connector
-	seen     time.Time // the wall clock as last read for due and hold (see setBack)
+	due      time.Time     // the next round, at the latest, on the wall clock
+	hold     time.Time     // no round before this: the relay asked for a pause or refused the connector
+	seen     time.Time     // the wall clock as last read for due and hold (see setBack)
+	silent   time.Duration // the wait after the last round, while rounds in a row got no answer (see failed)
 	tooLarge map[string]bool
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
@@ -347,6 +349,9 @@ func (d *daemon) mailboxRound() {
 		r.failed("sending the mailbox's index", err)
 		return
 	}
+	box.mu.Lock()
+	box.silent = 0 // the relay answered
+	box.mu.Unlock()
 	sent := r.send(ctx, proof, conn, set(missing))
 	r.settle(sent)
 	// Its own time, so a round cut off still wakes the phones whose copies landed: the
@@ -1202,14 +1207,16 @@ func (r *boxRound) retryWake(to push.Address) time.Time {
 
 // failed backs the loop off after the relay refused this computer or couldn't be
 // reached: a 402 for an hour (and none goes while the purchase stays refused, see
-// pilot.hold), a rate limit for its Retry-After, another
-// refusal for an hour, and anything else for mailboxRetry.
+// pilot.hold), a rate limit for its Retry-After, another refusal for an hour, and no
+// answer (or a 5xx) for mailboxRetry, twice as long at each such round in a row, up to the
+// backstop, since each round builds every copy before it asks the relay anything.
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box
 	var e *push.Error
-	wait, hold := mailboxRetry, false
+	wait, hold, silent := mailboxRetry, false, false
 	switch {
 	case !errors.As(err, &e) || e.Status >= 500:
+		silent = true
 	case e.Code == push.CodeNotSubscribed:
 		what, wait = "the relay doesn't take this computer's purchase for the mailbox", time.Hour
 	case e.Status == http.StatusTooManyRequests:
@@ -1219,6 +1226,12 @@ func (r *boxRound) failed(what string, err error) {
 	}
 	log.Printf("Pilot Light: %s: %v", what, err)
 	box.mu.Lock()
+	if silent {
+		wait = min(max(2*box.silent, mailboxRetry), mailboxBackstop)
+		box.silent = wait
+	} else {
+		box.silent = 0
+	}
 	if hold {
 		box.hold = r.now.Add(wait)
 	}

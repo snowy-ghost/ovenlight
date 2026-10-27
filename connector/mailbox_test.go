@@ -1895,6 +1895,38 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Fatal("the new key got no copy once the pace ended")
 			}
 		}},
+		{"22 the relay out of reach", func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.round(mailboxPace)
+			a := s.apps["coach"]
+			builds := func() int { a.mu.Lock(); defer a.mu.Unlock(); return len(a.copied) }
+			s.refuseFor(func(string) *push.Error { return errCut })
+			// Each round the relay doesn't answer waits twice as long as the last: 5, 10,
+			// 20, 40 and 80 minutes, so 6 rounds in 3 hours, not 37, each building both
+			// copies at most.
+			from := builds()
+			if rounds := s.live(3 * time.Hour); rounds != 6 || builds()-from > 6*2 {
+				t.Errorf("3 hours out of reach: %d rounds, %d copies built", rounds, builds()-from)
+			}
+			// A write brings its round as ever, and once the relay answers, the waits start over.
+			s.refuseFor(nil)
+			s.write("coach")
+			s.live(mailboxAfterWrite)
+			if !s.current(owner) {
+				t.Fatal("the write didn't land once the relay answered")
+			}
+			s.refuseFor(func(string) *push.Error { return &push.Error{Status: http.StatusBadGateway} })
+			s.write("coach")
+			s.live(mailboxAfterWrite)
+			if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
+				t.Errorf("the next round after the relay answered and then didn't: in %v", due.Sub(s.clock.now()))
+			}
+			s.refuseFor(nil)
+		}},
 	}...)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
