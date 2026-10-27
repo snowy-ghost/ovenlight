@@ -450,7 +450,11 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   and only that device's key for that app opens it. A phone shows a message only as the
   app whose key opened it, and a sleep alert only from one of the owner's own apps, so
   someone who shares one app with you can't send a message that passes for another. No
-  public key reaches the relay, so it can't make a message of its own either.
+  public key reaches the relay, so it can't seal a message of its own, and only a sealed
+  message chooses what a tap opens. On an iPhone, though, the relay can still send an
+  alert in words of its own under Ovenlight's name: one sent without `mutable-content`
+  skips Ovenlight's notification extension, so iOS shows its text as sent. Android drops
+  any message it can't open.
 - **What the relay, Apple and Google see:** device tokens, sizes and times. To Apple, a
   generic alert ("Ovenlight", "New notification") that the iPhone replaces once it opens
   the message. To Google, only the sealed message as data, which the Android phone opens
@@ -506,10 +510,17 @@ somewhere that isn't the owner's, so it is sealed like a message.
 - **What the relay can do:** withhold or delete objects, and wake phones. It can't read,
   forge or roll back a copy: each list carries a sequence number the phone checks, and a
   404 never wipes anything. Only a sealed record wipes a copy.
+  The relay paces wakes per phone token, two an hour across every computer, as Apple
+  asks. Someone who knows a phone's token (an owner of another computer it joined) can
+  spend that pace, and other computers' copies and removals then reach the phone when it
+  next opens or when the hour resets. Nothing is exposed.
 - **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for each
   of that person's devices, and turning copies off seals an `off` record. Each is kept for
   30 days, and the wake that tells a phone of it carries the record itself, so the phone
-  can act on it with no network. A phone takes a `removed` by its sequence number alone,
+  can act on it with no network. A wake that carries a record differs from one that
+  announces a copy, so the relay can tell that a computer revoked something on that
+  phone, and Apple or Google that the phone had something revoked, though not what or
+  for which app. A phone takes a `removed` by its sequence number alone,
   so a computer clock set back can't keep it out. A removed guest keeps what their phone
   already had, at most 30 days, and can't open answers made later. A relay that withholds
   the record can keep a removed guest's copy for those 30 days.
