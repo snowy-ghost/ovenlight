@@ -458,12 +458,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * Whether the store holds a copy a mailbox copy mustn't replace: the same person's, made after
-     * it ([made]), from the computer or the mailbox. One whose person isn't known yet, as while
-     * the phone is locked, is the person's this phone is at its computer, as every copy here is
-     * ([person]).
+     * it, or after it came if that's sooner, as [made] keeps it, from the computer or the mailbox.
+     * From its stamp: one not read yet holds nothing back.
      */
     fun holdsNewer(copy: CopyManifest, storeID: UUID): Boolean =
-        made(storeID)?.isAfter(copy.made) == true && (stamps[storeID] as? Known.Copy)?.stamp?.person.let { it == null || it == copy.person }
+        (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { it.person == copy.person }?.let { minOf(it.made, it.fetched).isAfter(copy.made) } == true
 
     fun remove(storeID: UUID) = locked(storeID) {
         directory(storeID).deleteRecursively()

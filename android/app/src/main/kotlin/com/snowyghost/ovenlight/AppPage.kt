@@ -26,7 +26,6 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -749,7 +748,7 @@ class AppPage(
         try {
             val keepWarm = keepWarm ?: return false
             if (!missCounted) {
-                withContext(Dispatchers.IO) { keepWarm.miss() }?.let {
+                keepWarm.miss()?.let {
                     missCounted = true
                     pool.misses.note(it, app.host)
                 }
