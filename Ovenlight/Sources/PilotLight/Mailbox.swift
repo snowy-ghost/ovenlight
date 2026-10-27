@@ -88,7 +88,8 @@ enum MailboxSeal {
 }
 
 /// What a mailbox manifest adds to a copy's (`CopyManifest`): its kind, the app's host, the
-/// sequence number that stops rollback, a starter's expiry, and where each body is sealed.
+/// sequence number that stops rollback, a starter's expiry and invite, and where each body
+/// is sealed.
 struct MailboxManifest: Decodable {
     struct Entry: Decodable {
         var body: String
@@ -103,9 +104,11 @@ struct MailboxManifest: Decodable {
     var seq: Int64
     var made: Date
     var expires: Date?
+    /// A starter's: the ID of the invite it was made for.
+    var invite: String?
     var entries: [Entry]
 
-    private enum CodingKeys: String, CodingKey { case version, kind, host, seq, made, expires, entries }
+    private enum CodingKeys: String, CodingKey { case version, kind, host, seq, made, expires, invite, entries }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -115,6 +118,7 @@ struct MailboxManifest: Decodable {
         seq = try c.decode(Int64.self, forKey: .seq)
         made = try c.decode(Date.self, forKey: .made)
         expires = try c.decodeIfPresent(Date.self, forKey: .expires)
+        invite = try c.decodeIfPresent(String.self, forKey: .invite)
         entries = try c.decode(EachDecoded<Entry>.self, forKey: .entries).elements
     }
 
@@ -431,8 +435,7 @@ struct Mailbox: Sendable {
                                                                      within: objectWithin),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let plain = try? MailboxSeal.openStarter(object, starter: starter, signedBy: signingKey),
-              let manifest = MailboxManifest.decode(plain), manifest.kind == "starter",
-              PushKeys.normalized(manifest.host) == PushKeys.normalized(invite.host),
+              let manifest = MailboxManifest.decode(plain), Self.isStarter(manifest, of: invite),
               let expires = manifest.expires, expires > now,
               let copy = CopyManifest.decode(plain), copy.entry(for: KeepWarm.target(of: invite.appURL)) != nil,
               now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return nil }
@@ -446,6 +449,14 @@ struct Mailbox: Sendable {
             return nil
         }
         return Starter(storeID: storeID, expires: expires)
+    }
+
+    /// Whether a signed manifest is this invite's starter. The signing key signs every invite's
+    /// for every host, and anyone holding two links to one app could seal one's starter again
+    /// under the other's key: only the invite it names tells them apart (docs/protocol.md).
+    static func isStarter(_ manifest: MailboxManifest, of invite: InviteLink) -> Bool {
+        manifest.kind == "starter" && PushKeys.normalized(manifest.host) == PushKeys.normalized(invite.host)
+            && manifest.invite == invite.invite
     }
 }
 
