@@ -252,14 +252,14 @@ final class MembershipTests: XCTestCase {
         XCTAssertTrue(again.isShared && again.hasConnector)
     }
 
-    func testSharedAppsAreAddedOnceAndNeverMergedWithOwnApps() async {
+    func testSharedAppsAreAddedOnceAndNeverMergedWithOwnApps() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
-        let first = registry.addShared(name: "Echo Board", host: "Echo-Board.taildef456.ts.net.", slug: "echo-board",
-                                       membershipID: "m1", sharedBy: "Riley")
-        let again = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                       membershipID: "m1", sharedBy: "Riley")
+        let first = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "Echo-Board.taildef456.ts.net.", slug: "echo-board",
+                                                     membershipID: "m1", sharedBy: "Riley"))
+        let again = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                                     membershipID: "m1", sharedBy: "Riley"))
         XCTAssertEqual(first.id, again.id)
         XCTAssertEqual(first.startURL.absoluteString, "https://echo-board.taildef456.ts.net/")
         let found = DiscoveredApp(host: "echo-board.taildef456.ts.net", manifest: OvenlightManifest(name: "Mine", version: 1))
@@ -270,24 +270,25 @@ final class MembershipTests: XCTestCase {
         await registry.remove(first.id)
         await registry.mergeDiscovered([])
         XCTAssertEqual(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                          membershipID: "m1", sharedBy: "Riley").name, "Echo Board",
+                                          membershipID: "m1", sharedBy: "Riley")?.name, "Echo Board",
                        "removing a shared app doesn't dismiss its host")
     }
 
     /// A shared app takes the name its connector's whoami gives it now, unless the guest
-    /// renamed it; another owner's app on the same host doesn't.
+    /// renamed it; another owner's app doesn't.
     func testASharedAppTakesItsNewName() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
-        let echo = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1", sharedBy: "Riley")
-        let notes = registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley")
-        let other = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m2", sharedBy: "Kim")
+        let echo = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1", sharedBy: "Riley"))
+        let notes = try XCTUnwrap(registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley"))
+        let other = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.tail0000.ts.net", slug: "echo-board", membershipID: "m2", sharedBy: "Kim"))
         registry.rename(notes.id, to: "My Notes")
         let whoami = try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("connector/testdata/wire/whoami-guest.json"))
         XCTAssertEqual(GuestProbe.appName(from: whoami), "Interview Coach")
-        registry.takeSharedNames(["echo-board.taildef456.ts.net": "Echo Board 2", "notes.taildef456.ts.net": "Notes 2"], in: "m1")
+        registry.takeSharedNames(["echo-board.taildef456.ts.net": "Echo Board 2", "notes.taildef456.ts.net": "Notes 2",
+                                  "echo-board.tail0000.ts.net": "Echo Board 3"], in: "m1")
         func name(_ app: WebApp) -> String? { registry.apps.first { $0.id == app.id }?.name }
         XCTAssertEqual(name(echo), "Echo Board 2")
         XCTAssertEqual(name(notes), "My Notes", "the guest's own name stays")
@@ -306,19 +307,17 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.map(\.sharedBy), ["Riley Q", "Kim", "Riley Q"])
     }
 
-    /// The app a starter copy added keeps its storage when the claim lands, and takes the
-    /// claim's names in place of the link's.
-    func testAClaimGivesTheStarterAppItsNames() {
+    /// The app a starter copy added takes the claim's names in place of the link's when the
+    /// claim lands.
+    func testAClaimGivesTheStarterAppItsNames() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
-        let store = UUID()
-        let starter = registry.addShared(name: "Linked", host: "echo-board.taildef456.ts.net", slug: "linked", membershipID: "m1",
-                                         sharedBy: "Riley", dataStoreID: store, starterExpires: .now + 3600, starterInvite: "i0")
-        let claimed = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                         membershipID: "m1", sharedBy: "Riley Q")
+        let starter = try XCTUnwrap(registry.addShared(name: "Linked", host: "echo-board.taildef456.ts.net", slug: "linked", membershipID: "m1",
+                                                       sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: "i0"))
+        let claimed = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                                       membershipID: "m1", sharedBy: "Riley Q"))
         XCTAssertEqual(claimed.id, starter.id)
-        XCTAssertEqual(claimed.dataStoreID, store)
         XCTAssertEqual([claimed.name, claimed.slug, claimed.sharedBy], ["Echo Board", "echo-board", "Riley Q"])
     }
     /// A starter app is saved without `startURL`, which 1.0's WebApp decoder requires
@@ -356,13 +355,32 @@ final class MembershipTests: XCTestCase {
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1",
                            sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: "i0")
-        let claimed = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                         membershipID: "m1", sharedBy: "Riley")
+        let claimed = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                                       membershipID: "m1", sharedBy: "Riley"))
         XCTAssertFalse(claimed.isStarter)
         XCTAssertNil(claimed.starterInvite, "no longer the starter of the invite that opened it")
         let reloaded = AppRegistry(directory: dir, session: { _ in nil }).apps
         XCTAssertEqual(reloaded.map(\.isStarter), [false])
         XCTAssertEqual(reloaded.map(\.starterInvite), [nil])
+    }
+
+    /// One host belongs to one membership, since push keys, slots and mailbox copies go by
+    /// host: another membership's link naming it adds nothing, claimed or as a starter.
+    func testAHostAnotherMembershipHoldsIsNotAdded() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1", sharedBy: "Riley")
+        XCTAssertNil(registry.addShared(name: "Echo Board", host: "Echo-Board.taildef456.ts.net.", slug: "echo-board",
+                                        membershipID: "m2", sharedBy: "Kim"))
+        XCTAssertNil(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m2",
+                                        sharedBy: "Kim", dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: "i0"))
+        XCTAssertEqual(registry.apps.map(\.membershipID), ["m1"])
+        XCTAssertEqual(registry.apps.map(\.sharedBy), ["Riley"], "nor renames the owner")
+        XCTAssertTrue(registry.isShared("echo-board.taildef456.ts.net", outside: "m2"))
+        XCTAssertTrue(registry.isShared("echo-board.taildef456.ts.net", outside: nil))
+        XCTAssertFalse(registry.isShared("echo-board.taildef456.ts.net", outside: "m1"))
+        XCTAssertNotNil(registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m2", sharedBy: "Kim"))
     }
 }
 
@@ -596,6 +614,27 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// A link naming the address of another owner's app on this iPhone is refused before
+    /// joining: one host belongs to one membership.
+    @MainActor
+    func testAnInviteForAnotherOwnersAddressIsRefused() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        let held = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: UUID().uuidString,
+                                                    sharedBy: "Kim"))
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+        XCTAssertEqual(guests.preflight(invite), .refused(.wrongNetwork))
+        await guests.accept(invite)
+        XCTAssertEqual(guests.phases[invite.invite], .failed(.wrongNetwork))
+        XCTAssertNil(guests.membershipID(for: invite.invite), "no membership waits on it")
+        XCTAssertEqual(JoinError.wrongNetwork.message(owner: "Riley", app: "Echo Board"),
+                       "It didn’t lead to Riley’s Echo Board, so Ovenlight added nothing. Ask Riley for a new one.")
+        await guests.cancel(invite.invite)
+        await registry.remove(held.id)
+        XCTAssertEqual(guests.preflight(invite), .ready)
+    }
+
     /// A join that fails for good with its screen closed loses its launcher row with the
     /// invite, so a notice says why; with its screen open, the screen says it.
     func testAJoinThatFailsWithItsScreenClosedSaysWhy() {
@@ -641,7 +680,7 @@ final class GuestCleanupTests: XCTestCase {
         let joined = invite(echo)
         await guests.accept(joined)
         let membershipID = try XCTUnwrap(guests.membershipID(for: joined.invite))
-        let app = registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID, sharedBy: "Riley")
+        let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID, sharedBy: "Riley"))
         // The app is here, so the join ends as joined even offline.
         await guests.accept(joined)
         XCTAssertEqual(guests.phases[joined.invite], .joined(app.id))

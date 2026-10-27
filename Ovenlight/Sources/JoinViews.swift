@@ -259,9 +259,9 @@ private struct JoinInviteView: View {
                 title(ConnectionCopy.joining(owner: invite.owner, app: invite.name))
                 detail(ConnectionCopy.joiningDetail)
                 ProgressView().padding(.top, 6)
-            case (nil, .ownApp):
-                title(JoinError.ownApp.title(owner: invite.owner, app: invite.name))
-                detail(JoinError.ownApp.message(owner: invite.owner, app: invite.name))
+            case (nil, .refused(let error)):
+                title(error.title(owner: invite.owner, app: invite.name))
+                detail(error.message(owner: invite.owner, app: invite.name))
             case (nil, .ready):
                 title(ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name))
                 // The address reads as code to a friend; VoiceOver still offers it.
@@ -321,7 +321,7 @@ private struct JoinInviteView: View {
                     primary("Try Again") { Task { await guests.retry(invite.invite) } }
                 }
                 Button(role: .destructive) { Task { await guests.cancel(invite.invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
-            case (.failed, _), (nil, .ownApp):
+            case (.failed, _), (nil, .refused):
                 primary("Done", action: close)
             case (.joining, _), (.claiming, _):
                 if let starter = guests.starterApp(for: invite.invite) {

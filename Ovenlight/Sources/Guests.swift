@@ -19,7 +19,8 @@ enum JoinError: Error, Equatable {
     case canceled
     /// The invite is for one of this iPhone's own apps.
     case ownApp
-    /// The key registered the node in a network other than the one the invite names.
+    /// The key registered the node in a network other than the one the invite names, or the
+    /// app's address is another membership's.
     case wrongNetwork
     /// A group invite's places are all taken.
     case groupFull
@@ -79,7 +80,7 @@ enum JoinError: Error, Equatable {
         case .network: "Check that you’re online. \(owner)’s computer may also be asleep or offline. Try again in a moment."
         case .canceled: "Nothing was added to Ovenlight."
         case .ownApp: "This invite is for one of your own apps. Open it from your apps instead."
-        case .wrongNetwork: "It didn’t lead to \(owner)’s \(app), so Ovenlight disconnected and added nothing. Ask \(owner) for a new one."
+        case .wrongNetwork: "It didn’t lead to \(owner)’s \(app), so Ovenlight added nothing. Ask \(owner) for a new one."
         case .groupFull: "Ask \(owner) for an invite of your own."
         }
     }
@@ -368,14 +369,16 @@ final class GuestManager: ObservableObject {
     enum Preflight: Equatable {
         case ready
         case alreadyAdded(WebApp)
-        case ownApp
+        /// Not joined: one of this iPhone's own apps, or an address another owner's app has.
+        case refused(JoinError)
     }
 
     /// What accepting this invite would do, for the confirmation sheet.
     func preflight(_ invite: InviteLink) -> Preflight {
         if nodes.ownerEnabled, nodes.status?.account != nil, invite.isNetwork(nodes.status?.tailnet?.magicDNSSuffix) {
-            return .ownApp
+            return .refused(.ownApp)
         }
+        if registry?.isShared(invite.host, outside: store.membership(for: invite)?.id) == true { return .refused(.wrongNetwork) }
         if let app = registry?.apps.first(where: { app in
             guard let id = app.membershipID, let membership = store[id] else { return false }
             return membership.matches(invite) && Discovery.normalizedHost(app.host) == invite.host
@@ -396,8 +399,8 @@ final class GuestManager: ObservableObject {
     /// the one typed for a group invite, kept with the claim until it lands.
     func accept(_ invite: InviteLink, name: String? = nil) async {
         switch preflight(invite) {
-        case .ownApp:
-            phases[invite.invite] = .failed(.ownApp)
+        case .refused(let error):
+            phases[invite.invite] = .failed(error)
             return
         case .alreadyAdded, .ready:
             // Claimed again even for an app already here: after the owner removed it, a
@@ -585,15 +588,17 @@ final class GuestManager: ObservableObject {
         switch outcome {
         case .claimed(let response):
             let (owner, appName, slug) = response.names(for: invite)
-            // A starter app for the host, whichever invite opened it, is the one returned, its storage kept.
-            let app = registry?.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner)
+            // A starter app for the host, whichever invite opened it, is the one returned.
+            guard let app = registry?.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner) else {
+                return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
+            }
             store.update(membershipID) {
                 $0.pendingClaims.removeAll { $0.invite.invite == inviteID }
                 $0.ownerName = owner
                 if let name = InviteLink.label(response.name) ?? (invite.to.isEmpty ? nil : invite.to) { $0.guestName = name }
             }
             log.notice("claimed \(invite.host, privacy: .public)")
-            if let app { phases[inviteID] = .joined(app.id) }
+            phases[inviteID] = .joined(app.id)
             await node.rediscover()
         case .failed(let error):
             await fail(inviteID, in: membershipID, error, node: node)
@@ -625,9 +630,11 @@ final class GuestManager: ObservableObject {
         // The membership's owner name stays until a claim gives one, and the claim's names
         // replace the link's on this app.
         let invite = claim.invite
-        registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
-                            sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID,
-                            starterExpires: starter.expires, starterInvite: inviteID)
+        if registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
+                               sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID,
+                               starterExpires: starter.expires, starterInvite: inviteID) == nil {
+            CopyStore.shared.remove(starter.storeID)
+        }
     }
 
     private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {
