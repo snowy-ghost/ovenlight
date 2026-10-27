@@ -130,7 +130,7 @@ class Mailbox(
         /** No copy is kept for this person any more: the copy is gone. */
         Off,
 
-        /** Older than one this phone took. */
+        /** Older than one this phone took, or another person's (see CopyStore.person). */
         Refused,
         Failed,
     }
@@ -244,22 +244,25 @@ class Mailbox(
                 // A copy this old would be deleted here, so the relay can't serve it again in
                 // place of a newer one: a live app's connector sends a newly made one every 12 hours.
                 if (java.time.Duration.between(copy.made, now).toMillis() >= CopyStore.maxAge.inWholeMilliseconds) return Outcome.Refused
+                // Built for someone other than the person the computer last took this phone for, as
+                // one made before a move, or after a move back: nothing tells them apart, so neither
+                // stays, nor the copy here (CopyStore.person). The ledger stays as it was, so the
+                // object comes in once a look takes the phone for its person.
+                if (store.person(target.storeID)?.let { it != copy.person } == true) {
+                    store.remove(target.storeID)
+                    removeStaged(target.storeID)
+                    return Outcome.Refused
+                }
                 if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
-                // The later of this copy and the same person's here, direct or not, stays, and none
-                // comes for a person a move took the copy from. One that can't tell whose the copy
-                // here is, as when the phone locked since it was checked, waits for the next try.
-                when (store.holdsBack(copy, target.storeID)) {
-                    true -> {
-                        ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
-                        return Outcome.Unchanged
-                    }
-                    null -> return Outcome.Failed
-                    false -> {}
+                // The later of this copy and the same person's here, direct or not, stays.
+                if (store.holdsNewer(copy, target.storeID)) {
+                    ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
+                    return Outcome.Unchanged
                 }
                 // Aged from when its computer made it, not when it came: a copy the relay withheld
                 // or replays lasts no longer than one fetched from the computer that day would.
                 if (!bring(copy, manifest.sealedBodies, target.storeID, fetch) || !currentCoroutineContext().isActive ||
-                    runCatching { store.commit(plain, minOf(now, copy.made), target.storeID) }.isFailure
+                    runCatching { store.commit(plain, minOf(now, copy.made), target.storeID, direct = false) }.isFailure
                 ) {
                     return Outcome.Failed
                 }

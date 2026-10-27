@@ -216,7 +216,7 @@ struct Mailbox: Sendable {
         case removed
         /// No copy is kept for this person any more: the copy is gone.
         case off
-        /// Older than one this iPhone took.
+        /// Older than one this iPhone took, or another person's (see `CopyStore.person(of:)`).
         case refused
         case failed
     }
@@ -336,19 +336,27 @@ struct Mailbox: Sendable {
             // A copy this old would be deleted here, so the relay can't serve it again in
             // place of a newer one: a live app's connector sends a newly made one every 12 hours.
             guard now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return .refused }
+            // Built for someone other than the person the computer last took this iPhone for, as
+            // one made before a move, or after a move back: nothing tells them apart, so neither
+            // stays, nor the copy here (`CopyStore.person(of:)`). The ledger stays as it was, so
+            // the object comes in once a look takes the iPhone for its person.
+            if let person = store.person(of: target.storeID), person != copy.person {
+                store.remove(target.storeID)
+                removeStaged(target.storeID)
+                return .refused
+            }
             if !unlocked {
                 return await stage(sealed, etag: etag, copy: copy, sealedBodies: manifest.sealedBodies, for: target) ? .staged : .failed
             }
-            // The later of this copy and the same person's here, direct or not, stays, and none
-            // comes for a person a move took the copy from.
-            if store.holdsBack(copy, in: target.storeID, now: now) {
+            // The later of this copy and the same person's here, direct or not, stays.
+            if store.holdsNewer(than: copy, in: target.storeID, now: now) {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged
             }
             // Aged from when the computer made it, not from when it came: a relay serving a
             // copy at 29 days, while it withholds a revocation, gives one more day, not 30.
             guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch), !Task.isCancelled,
-                  (try? store.commit(manifest: plain, fetched: min(now, copy.made), for: target.storeID)) != nil else { return .failed }
+                  (try? store.commit(manifest: plain, fetched: min(now, copy.made), for: target.storeID, direct: false)) != nil else { return .failed }
             ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
             removeStaged(target.storeID)
             return .updated

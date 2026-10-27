@@ -35,6 +35,11 @@ type daemon struct {
 	opMu  sync.Mutex // serializes reloads and node conversions
 	tagMu sync.Mutex // serializes guest device tag changes; see retag
 
+	// claimWork is what claims go on with after they answer: deleting the spent key and
+	// retagging the device. Shutdown leaves what it cuts off to the next guest sync; tests
+	// wait for it before their state folder goes.
+	claimWork sync.WaitGroup
+
 	// stop is closed when shutdown begins, so a conversion waiting on a login gives up.
 	stopOnce sync.Once
 	stop     chan struct{}

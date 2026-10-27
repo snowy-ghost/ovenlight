@@ -241,9 +241,6 @@ final class MembershipNode: ObservableObject {
     /// Whether each host answered its last probe; nil until the first one. Hosts whose
     /// machine is offline aren't probed, so they are missing here.
     @Published private(set) var answers: [String: Bool]?
-    /// For a guest: the ID of the person each app host that admitted it in the last look takes
-    /// this phone for (see `NodeManager.refreshCopies`).
-    private(set) var personIDs: [String: String] = [:]
     /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
     /// no saved login, since tsnet ignores the key once its state holds one.
     private(set) var registeredWith: String?
@@ -256,6 +253,9 @@ final class MembershipNode: ObservableObject {
     var onAppNames: ([String: String]) -> Void = { _ in }
     /// For a guest: the name the app hosts that answered call this phone's person now.
     var onGuestName: (String) -> Void = { _ in }
+    /// For a guest: as each look's answers come in, an app host that admitted it and the ID of
+    /// the person it takes this phone for now, which a move changes (see `CopyStore.person(of:)`).
+    var onPersonID: (_ host: String, _ id: String) -> Void = { _, _ in }
     /// For a guest: the backend has needed a login for a few polls in a row.
     var onLoginLost: () -> Void = {}
     /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`).
@@ -603,11 +603,12 @@ final class MembershipNode: ObservableObject {
         if isOwner {
             outcome = await Discovery.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer)
         } else {
-            let guest = await GuestProbe.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer)
+            let guest = await GuestProbe.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer) { [weak self] in
+                self?.onPersonID($0, $1)
+            }
             if !guest.notInvited.isEmpty { onNotInvited(guest.notInvited) }
             if !guest.appNames.isEmpty { onAppNames(guest.appNames) }
             if let user = guest.user { onGuestName(user) }
-            personIDs = guest.userIDs
             outcome = guest.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -691,12 +692,11 @@ final class MembershipNode: ObservableObject {
 
     #if DEBUG
     /// For tests: as if the node were up, checking apps through `session`, with `answers`
-    /// and `personIDs` from its last look. Its other sessions go nowhere.
-    func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil, persons: [String: String] = [:]) {
+    /// from its last look. Its other sessions go nowhere.
+    func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil) {
         cachedSession = session
         proxy = Self.closedProxy
         self.answers = answers
-        personIDs = persons
         state = .ready
     }
     #endif
@@ -833,12 +833,12 @@ enum GuestProbe {
         var appNames: [String: String] = [:]
         /// What a host that admitted the guest calls its person now.
         var user: String?
-        /// The ID of the person each host that admitted the guest takes it for now.
-        var userIDs: [String: String] = [:]
     }
 
-    /// `firstAnswer` as in `Discovery.probe`.
-    static func probe(hosts: [String], session: URLSession?, firstAnswer: @MainActor () -> Void) async -> Outcome {
+    /// `firstAnswer` as in `Discovery.probe`. `person` hears, as each answer comes in, a host that
+    /// admitted the guest and the ID of the person it takes the guest for now.
+    static func probe(hosts: [String], session: URLSession?, firstAnswer: @MainActor () -> Void,
+                      person: @MainActor (_ host: String, _ id: String) -> Void = { _, _ in }) async -> Outcome {
         guard let session, !hosts.isEmpty else { return Outcome() }
         return await withTaskGroup(of: (String, Reach, String?, String?, String?).self) { group in
             for host in hosts {
@@ -856,7 +856,7 @@ enum GuestProbe {
                 if reach == .notInvited { outcome.notInvited.insert(host) }
                 if let appName { outcome.appNames[host] = appName }
                 if let user { outcome.user = user }
-                if let userID { outcome.userIDs[host] = userID }
+                if let userID { await person(host, userID) }
             }
             return outcome
         }
@@ -1248,22 +1248,17 @@ final class NodeManager: ObservableObject {
     /// app was. Each node's look runs as it starts and whenever Ovenlight comes to the
     /// front. Only apps that have a copy: the first comes from opening one. None for the app
     /// open or opening as the wait ends: its page brings its own as it loads and comes back on
-    /// screen, and a fetch then would take its turn and miss what it loads. A guest's copy
-    /// built for anyone but the person its computer's whoami gave in the look goes first, as
-    /// after a move (`KeepWarmSession.dropCopy`), and copies built for that person come in
-    /// again (`CopyStore.admit`).
+    /// screen, and a fetch then would take its turn and miss what it loads. A copy built for
+    /// anyone but the person its computer takes this iPhone for goes first, as after a move
+    /// (`KeepWarmSession.dropCopy`).
     func refreshCopies() {
-        for app in appsForCopies() where KeepWarm.isAvailable(for: app) {
-            let host = Discovery.normalizedHost(app.host)
-            guard let node = node(for: app), node.state == .ready, node.answers?[host] == true else { continue }
-            let person = node.personIDs[host]
-            if let person { CopyStore.shared.admit(person, in: app.dataStoreID) }
-            guard CopyStore.shared.stamp(for: app.dataStoreID) != nil else { continue }
+        for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
+            guard let node = node(for: app), node.state == .ready,
+                  node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
             let makeSession: @MainActor () -> URLSession? = { [weak self] in
                 self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession()
             }
-            if let person, KeepWarmSession.dropCopy(of: app, unlessFor: person, close: { GuestManager.shared.closePages(of: [app]) },
-                                                    makeSession: makeSession) { continue }
+            if KeepWarmSession.dropCopy(of: app, close: { GuestManager.shared.closePages(of: [app]) }, makeSession: makeSession) { continue }
             KeepWarmSession.refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
         }
     }

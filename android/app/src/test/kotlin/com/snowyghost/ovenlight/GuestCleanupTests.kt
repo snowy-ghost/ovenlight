@@ -242,8 +242,9 @@ class GuestCleanupTests {
             "blank.tailabc123.ts.net" to FetchResponse(200, """{"role":"guest","user":"Sam","userId":""}""".toByteArray()),
             "gone.tailabc123.ts.net" to FetchResponse(403, """{"role":"guest","userId":"guest:p-sam","code":"not_invited"}""".toByteArray()),
         )
-        val outcome = GuestProbe.probe(answers.keys.toList(), { answers[it.host] })
-        assertEquals(mapOf("coach.tailabc123.ts.net" to "guest:7c2e91a4d0", "recipes.tailabc123.ts.net" to "guest:p-sam"), outcome.userIDs)
+        val ids = mutableMapOf<String, String>()
+        GuestProbe.probe(answers.keys.toList(), { answers[it.host] }) { host, id -> ids[host] = id }
+        assertEquals(mapOf("coach.tailabc123.ts.net" to "guest:7c2e91a4d0", "recipes.tailabc123.ts.net" to "guest:p-sam"), ids)
     }
 
     @Test
