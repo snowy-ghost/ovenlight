@@ -44,14 +44,23 @@ struct AdminInvite: Decodable, Equatable, Identifiable {
     static let sent = "sent"
 
     var id: String
+    /// Whom it's for, or a group invite's label ("Family chat").
     var to: String
-    /// Who the invite admits; see `AdminGuest.person`.
+    /// Who the invite admits; see `AdminGuest.person`. Empty for a group invite, which
+    /// belongs to no one: each who joins becomes their own person.
     var person: String
     var app: String
     var state: String
     var expires: Date
     /// Made with `ovenlight share --review` for Apple's App Review.
     var review: Bool?
+    /// One link for several phones (`places`), of which `joined` have joined.
+    var group = false
+    var joined = 0
+    var places = 0
+    /// Why the connector canceled a group link itself, which lists until the link would
+    /// have expired.
+    var canceledWhy: String?
 
     /// When it expires, as people say it: "in 7 days", "tomorrow". Days rather than weeks,
     /// or a new invite would expire "next week". Counted in `calendar`'s days from `now`, so
@@ -73,9 +82,13 @@ extension AdminInvite {
         to = (try? c.decodeIfPresent(String.self, forKey: .to)) ?? ""
         person = (try? c.decodeIfPresent(String.self, forKey: .person)) ?? ""
         review = try? c.decodeIfPresent(Bool.self, forKey: .review)
+        group = (try? c.decodeIfPresent(Bool.self, forKey: .group)) ?? false
+        joined = (try? c.decodeIfPresent(Int.self, forKey: .joined)) ?? 0
+        places = (try? c.decodeIfPresent(Int.self, forKey: .places)) ?? 0
+        canceledWhy = (try? c.decodeIfPresent(String.self, forKey: .canceledWhy)).map(AdminAPI.shown)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, to, person, app, state, expires, review }
+    private enum CodingKeys: String, CodingKey { case id, to, person, app, state, expires, review, group, joined, places, canceledWhy }
 }
 
 struct AdminGuest: Decodable, Equatable, Identifiable {
@@ -89,6 +102,8 @@ struct AdminGuest: Decodable, Equatable, Identifiable {
     /// The day this device last used the app, if it has since the list's `openedSince`: the
     /// start of the day the connector names, on this iPhone's calendar.
     var lastOpened: Date?
+    /// The invite the device joined with.
+    var inviteId: String?
 
     var id: String { "\(deviceId)/\(app)" }
     var isActive: Bool { removedAt == nil }
@@ -104,9 +119,10 @@ extension AdminGuest {
         name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
         removedAt = try? c.decodeIfPresent(Date.self, forKey: .removedAt)
         lastOpened = (try? c.decodeIfPresent(String.self, forKey: .lastOpened)).flatMap { AdminAPI.parseDay($0) }
+        inviteId = try? c.decodeIfPresent(String.self, forKey: .inviteId)
     }
 
-    private enum CodingKeys: String, CodingKey { case deviceId, person, name, app, claimedAt, removedAt, lastOpened }
+    private enum CodingKeys: String, CodingKey { case deviceId, person, name, app, claimedAt, removedAt, lastOpened, inviteId }
 }
 
 /// One person's active devices, for listing and removing guests together.
@@ -240,27 +256,46 @@ struct AdminTaggedDevices: Decodable, Equatable {
 struct AdminGuestList: Decodable, Equatable {
     var guests: [AdminGuest]
     var invites: [AdminInvite]
+    /// Group links, apart from people's invites: open ones, and those the connector canceled.
+    var groupInvites: [AdminInvite]
     /// When the connector began noting when guests open apps; nil from one that doesn't.
     var openedSince: Date?
     /// As of the connector's last sync with the tailnet.
     var taggedDevices: AdminTaggedDevices?
+    /// What the connector can do that older ones can't: "group" invites, and "move" a device
+    /// to another person. An older connector lists nothing, and is offered neither.
+    var can: Set<String>
 
-    init(guests: [AdminGuest] = [], invites: [AdminInvite] = [], openedSince: Date? = nil, taggedDevices: AdminTaggedDevices? = nil) {
+    init(guests: [AdminGuest] = [], invites: [AdminInvite] = [], groupInvites: [AdminInvite] = [], openedSince: Date? = nil,
+         taggedDevices: AdminTaggedDevices? = nil, can: Set<String> = []) {
         self.guests = guests
         self.invites = invites
+        self.groupInvites = groupInvites
         self.openedSince = openedSince
         self.taggedDevices = taggedDevices
+        self.can = can
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         guests = (try? c.decodeIfPresent(EachDecoded<AdminGuest>.self, forKey: .guests))?.elements ?? []
         invites = (try? c.decodeIfPresent(EachDecoded<AdminInvite>.self, forKey: .invites))?.elements ?? []
+        groupInvites = (try? c.decodeIfPresent(EachDecoded<AdminInvite>.self, forKey: .groupInvites))?.elements ?? []
         openedSince = try? c.decodeIfPresent(Date.self, forKey: .openedSince)
         taggedDevices = try? c.decodeIfPresent(AdminTaggedDevices.self, forKey: .taggedDevices)
+        can = Set((try? c.decodeIfPresent([String].self, forKey: .can)) ?? [])
     }
 
-    private enum CodingKeys: String, CodingKey { case guests, invites, openedSince, taggedDevices }
+    private enum CodingKeys: String, CodingKey { case guests, invites, groupInvites, openedSince, taggedDevices, can }
+
+    var offersGroupInvites: Bool { can.contains("group") }
+    var offersMove: Bool { can.contains("move") }
+
+    /// The open group links these guests joined through, which removing them leaves open.
+    func openGroups(of guests: [AdminGuest]) -> [AdminRevokeResult.Group] {
+        let used = Set(guests.compactMap(\.inviteId))
+        return groupInvites.filter { $0.state == AdminInvite.sent && used.contains($0.id) }.map { .init(id: $0.id, label: $0.to) }
+    }
 
     func hasOpenInvites(_ person: String, review: Bool = false) -> Bool {
         invites.contains { $0.person == person && $0.state == AdminInvite.sent && (!review || $0.review == true) }
@@ -282,17 +317,58 @@ struct AdminShareResult: Decodable, Equatable {
     }
 }
 
+/// Where a guest device goes: someone new, by the name the owner types, or someone already
+/// shared with, by their person ID.
+enum AdminMoveTarget: Equatable {
+    case new(String)
+    case person(String)
+
+    var body: [String: String] {
+        switch self {
+        case .new(let name): ["to": name]
+        case .person(let id): ["person": id]
+        }
+    }
+}
+
+/// A device moved, with its guest records under their new person.
+struct AdminMoveResult: Decodable, Equatable {
+    var from: String
+    var to: String
+    var person: String
+    var guests: [AdminGuest]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        person = try c.decode(String.self, forKey: .person)
+        from = (try? c.decodeIfPresent(String.self, forKey: .from)) ?? ""
+        to = (try? c.decodeIfPresent(String.self, forKey: .to)) ?? ""
+        guests = (try? c.decodeIfPresent(EachDecoded<AdminGuest>.self, forKey: .guests))?.elements ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case from, to, person, guests }
+}
+
 struct AdminRevokeResult: Decodable, Equatable {
+    /// A group link, by its invite ID and label.
+    struct Group: Decodable, Equatable, Hashable {
+        var id: String
+        var label: String
+    }
+
     var removed: [AdminGuest]
     var errors: [String]?
+    /// The group links still open that removed devices joined through.
+    var openGroups: [Group]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         removed = (try? c.decodeIfPresent(EachDecoded<AdminGuest>.self, forKey: .removed))?.elements ?? []
         errors = (try? c.decodeIfPresent([String].self, forKey: .errors))?.map(AdminAPI.shown)
+        openGroups = (try? c.decodeIfPresent(EachDecoded<Group>.self, forKey: .openGroups))?.elements ?? []
     }
 
-    private enum CodingKeys: String, CodingKey { case removed, errors }
+    private enum CodingKeys: String, CodingKey { case removed, errors, openGroups }
 }
 
 struct AdminFeedback: Decodable, Equatable, Identifiable {
@@ -422,6 +498,7 @@ enum ConnectorError: String {
     case ownerOnly = "owner_only"
     case notFound = "not_found"
     case badRequest = "bad_request"
+    case nameTaken = "name_taken"
     case rateLimited = "rate_limited"
     case tooLarge = "too_large"
     case unavailable
@@ -521,6 +598,10 @@ struct AdminClient {
     func createInvite(person: String, app slug: String) async throws -> AdminShareResult {
         try await send("POST", "/v1/invites", body: ["person": person, "app": slug], as: AdminShareResult.self)
     }
+    /// One link for a group chat: each who joins types their name and becomes their own person.
+    func createGroupInvite(_ label: String, app slug: String) async throws -> AdminShareResult {
+        try await send("POST", "/v1/invites", body: ["group": label, "app": slug], as: AdminShareResult.self)
+    }
     func cancelInvite(_ id: String) async throws -> AdminInvite {
         try await send("DELETE", AdminAPI.path("/v1/invites/", id), as: AdminInvite.self)
     }
@@ -532,6 +613,10 @@ struct AdminClient {
     /// Removes a person from every app: all their devices, and their unused invites.
     func removePerson(_ id: String) async throws -> AdminRevokeResult {
         try await send("DELETE", AdminAPI.path("/v1/guests/", id) + "?by=person", as: AdminRevokeResult.self)
+    }
+    /// Puts a device, with every app it has, under another person.
+    func moveDevice(_ id: String, to target: AdminMoveTarget) async throws -> AdminMoveResult {
+        try await send("POST", AdminAPI.path("/v1/guests/", id) + "/move", body: target.body, as: AdminMoveResult.self)
     }
     /// Removes one device from every app.
     func removeDevice(_ id: String) async throws -> AdminRevokeResult {

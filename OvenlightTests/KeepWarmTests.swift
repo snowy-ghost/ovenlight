@@ -1842,6 +1842,8 @@ final class KeepWarmSessionTests: XCTestCase {
         let (webView, coordinator) = pool.webView(for: app)
         inWindow(webView)
         try await simulateLive("/home", "<p>Home</p>", in: webView)
+        // A load counts once its page's cover is read, a script's answer after it finishes.
+        for _ in 0..<50 where !pool.hasOpened(id) { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertTrue(pool.hasOpened(id), "the live page")
         try await showDownAppsCopy(coordinator, in: webView)
         XCTAssertFalse(pool.hasOpened(id), "the copy")
