@@ -377,3 +377,23 @@ final class PilotLightProductsTests: XCTestCase {
         }
     }
 }
+
+/// The privacy manifest says what App Store Connect's App Privacy answers say: the device ID
+/// and diagnostics TailscaleKit sends Tailscale, and the purchase Pilot Light's relay checks,
+/// each linked to the person, for App Functionality, and none for tracking.
+final class PrivacyManifestTests: XCTestCase {
+    func testThePrivacyManifestDeclaresWhatLeavesThePhone() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Ovenlight/Resources/PrivacyInfo.xcprivacy")
+        let manifest = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any])
+        XCTAssertEqual(manifest["NSPrivacyTracking"] as? Bool, false)
+        let collected = try XCTUnwrap(manifest["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        XCTAssertEqual(Set(collected.compactMap { $0["NSPrivacyCollectedDataType"] as? String }),
+                       ["NSPrivacyCollectedDataTypeDeviceID", "NSPrivacyCollectedDataTypeOtherDiagnosticData", "NSPrivacyCollectedDataTypePurchaseHistory"])
+        for type in collected {
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypeLinked"] as? Bool, true)
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypeTracking"] as? Bool, false)
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypePurposes"] as? [String], ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
+        }
+    }
+}
