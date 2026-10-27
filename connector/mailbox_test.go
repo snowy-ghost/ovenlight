@@ -3090,6 +3090,35 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("40 minutes of writes after the app refused Sam's start page: %+v", got)
 		}
 	}})
+	// With the box full, what uploads no body still goes: a new device's first copy, whose
+	// bodies the relay holds, isn't held back hour after hour by the copies whose bodies
+	// don't fit.
+	cases = append(cases, scenario{"39 a full box, and a copy that uploads no body", func(t *testing.T, s *scene) {
+		s.addApp("yankee")
+		s.addApp("zulu")
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("yankee", ownerID, "Alex", "f6", true)
+		s.phone("zulu", ownerID, "Alex", "c3", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		s.refuseFor(func(path string) *push.Error {
+			if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+			}
+			return nil
+		})
+		// Yankee's start page counts two writes, so it isn't coach's.
+		s.write("coach")
+		s.write("yankee")
+		s.write("yankee")
+		ipad := s.phone("zulu", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+		s.live(6 * time.Hour)
+		if s.relay.object(slotOf(t, ipad.device)) == nil {
+			t.Errorf("6 hours with every body past the quota: the iPad's first copy of zulu sent %d times", s.putsTo(slotOf(t, ipad.device)))
+		}
+		s.refuseFor(nil)
+		s.live(time.Hour)
+	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")
