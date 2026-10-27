@@ -30,6 +30,8 @@ enum CopyFetcher {
             return .removed
         }
         guard http.statusCode == 200, let manifest = CopyManifest.decode(data), manifest.entry(for: start) != nil else { return .failed }
+        // The computer takes this iPhone for the copy's person now: a copy here of anyone else's goes.
+        if let person = manifest.person, store.see(person, for: storeID) { store.remove(storeID) }
         // Each body once, read up to the size its manifest gives it.
         let sizes = Dictionary(manifest.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
         let complete = await fetchBodies(sizes.filter { !store.hasBody($0.key, in: storeID) }) { hash, size in

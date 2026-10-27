@@ -84,8 +84,9 @@ struct CopyManifest: Decodable, Equatable {
 /// The copies on this iPhone, one per app's data store: a copy is part of what the app
 /// keeps here, so it lives and dies with the store. Each is a folder in Application
 /// Support named after the store, holding `copy.json` (the manifest as fetched, and when),
-/// `made` (when the copy was made), after a move `dropped` (`drop`), and its bodies by
-/// hash. Copies stay out of backups and are readable only while the iPhone is unlocked.
+/// `made` (when the copy was made) and its bodies by hash. Copies stay out of backups and are
+/// readable only while the iPhone is unlocked. Beside them, `people` keeps whom each store's
+/// computer takes this iPhone for (`person(of:)`).
 struct CopyStore: Sendable {
     let root: URL
     /// What `warm` and `readStamp` read, by store, and what commits and removals since have
@@ -141,9 +142,8 @@ struct CopyStore: Sendable {
         directory(for: storeID).appendingPathComponent("made")
     }
 
-    private func droppedFile(_ storeID: UUID) -> URL {
-        directory(for: storeID).appendingPathComponent("dropped")
-    }
+    /// Outside every store's folder, so no removal of a copy takes it.
+    private var people: URL { root.deletingLastPathComponent().appendingPathComponent("people", isDirectory: true) }
 
     /// When the store's copy was made, or when it came if that's sooner, kept beside it and
     /// readable while the iPhone is locked, after its first unlock, where the copy isn't: a
@@ -153,13 +153,14 @@ struct CopyStore: Sendable {
         (try? String(contentsOf: madeFile(storeID), encoding: .utf8)).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
     }
 
-    /// The store's copy, unless there's none or it's too old, which is then deleted.
+    /// The store's copy, unless there's none, it's too old, which is then deleted, or it was
+    /// built for someone other than the person this iPhone is at its computer (`person(of:)`).
     func copy(for storeID: UUID, now: Date = .now) -> Copy? {
         guard let data = try? Data(contentsOf: copyFile(storeID)),
               let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let fetchedText = file["fetched"] as? String, let fetched = AdminAPI.parseDate(fetchedText),
               let raw = file["manifest"], let manifestData = try? JSONSerialization.data(withJSONObject: raw),
-              let manifest = CopyManifest.decode(manifestData) else { return nil }
+              let manifest = CopyManifest.decode(manifestData), person(of: storeID).map({ $0 == manifest.person }) ?? true else { return nil }
         guard now.timeIntervalSince(fetched) < Self.maxAge else {
             expire(storeID, now: now)
             return nil
@@ -273,12 +274,16 @@ struct CopyStore: Sendable {
         try data.write(to: directory(for: storeID).appendingPathComponent(hash), options: [.atomic, .completeFileProtection])
     }
 
-    /// Makes `manifest` the store's copy, fetched at `fetched`: its bodies must all be
-    /// here, and the store mustn't hold it back (`holdsBack`). Bodies it doesn't name then go.
-    func commit(manifest raw: Data, fetched: Date, for storeID: UUID) throws {
+    /// Makes `manifest` the store's copy, fetched at `fetched`: its bodies must all be here, and
+    /// it must be built for the person this iPhone is at its computer (`person(of:)`), once one
+    /// is known: the first copy names them. One from the computer (`direct`) is its current
+    /// build, and replaces the one here; one from the mailbox mustn't be older than it
+    /// (`holdsNewer`). Bodies it doesn't name then go.
+    func commit(manifest raw: Data, fetched: Date, for storeID: UUID, direct: Bool = true) throws {
+        let person = self.person(of: storeID)
         guard let manifest = CopyManifest.decode(raw),
               manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }),
-              !holdsBack(manifest, in: storeID, now: fetched)
+              person.map({ $0 == manifest.person }) ?? true, direct || !holdsNewer(than: manifest, in: storeID, now: fetched)
         else { throw CocoaError(.fileWriteUnknown) }
         let stamp = ISO8601DateFormatter().string(from: fetched)
         let file = Data(#"{"fetched":"\#(stamp)","manifest":"#.utf8) + raw + Data("}".utf8)
@@ -288,22 +293,18 @@ struct CopyStore: Sendable {
         try? Data(String(min(manifest.made, fetched).timeIntervalSince1970).utf8)
             .write(to: madeFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person)) }
+        if person == nil, let id = manifest.person { see(id, for: storeID) }
         let named = Set(manifest.entries.map(\.body))
         let folder = directory(for: storeID)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            where name != "copy.json" && name != "made" && name != "dropped" && !named.contains(name) {
+            where name != "copy.json" && name != "made" && !named.contains(name) {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
     }
 
-    /// Whether the store holds `copy` back: one built for the person whose copy a move dropped,
-    /// made no later than the look that dropped it (`drop`), or the same person's made before
-    /// the copy here (`made(of:)`), from the computer or the mailbox. Another person's never
-    /// holds it back: after a move, the connector may hand on the new person's copy made before it.
-    func holdsBack(_ copy: CopyManifest, in storeID: UUID, now: Date = .now) -> Bool {
-        if let note = dropped(storeID), note.person == copy.person ?? "", note.lookedAt.map({ copy.made <= $0 }) ?? true {
-            return true
-        }
+    /// Whether the store holds a copy a mailbox copy mustn't replace: the same person's, made
+    /// after it (`made(of:)`), from the computer or the mailbox.
+    func holdsNewer(than copy: CopyManifest, in storeID: UUID, now: Date = .now) -> Bool {
         guard let here = self.copy(for: storeID, now: now), here.manifest.person == copy.person else { return false }
         return (made(of: storeID) ?? here.manifest.made) > copy.made
     }
@@ -313,44 +314,42 @@ struct CopyStore: Sendable {
         stamps.withLock { $0[storeID] = Known.none }
     }
 
-    /// Deletes the store's copy, which a look found built for `person` (nil for no one) when
-    /// it takes this iPhone for someone else, as after a move (`KeepWarmSession.dropCopy`).
-    /// Until a look takes the iPhone for them again (`admit`), no copy built for them comes in,
-    /// from the computer or the mailbox, that was made no later than `lookedAt`, when that
-    /// look's whoami answered by its computer's clock, nor any when it didn't say. Until the
-    /// connector replaces it, the relay can serve one made before the move, as the one this
-    /// iPhone took, and with the copy gone neither its ETag nor its `seq` stops it. One made
-    /// after the look was built since, as after a move back, since the move deleted the ones
-    /// before. A copy's `made` is on the same clock, so the iPhone's doesn't count. The note is
-    /// kept beside the copies, readable as `made` is, until the store goes or ages out.
-    func drop(_ storeID: UUID, person: String?, lookedAt: Date?) {
-        remove(storeID)
-        try? prepare(storeID)
-        let note = (lookedAt.map { String($0.timeIntervalSince1970) } ?? "") + "\n" + (person ?? "")
-        try? Data(note.utf8).write(to: droppedFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    /// The ID of the person the store's computer last took this iPhone for, or nil before any
+    /// said: the last answer from the computer itself, its whoami at a look or a copy fetched
+    /// from it (`see`), or the first copy that came. A mailbox copy never changes it, since
+    /// without the computer's clock nothing tells one made before a move from one made after a
+    /// move back. Only that person's copies come in or open. Kept outside the copies, readable
+    /// as `made` is, so a removal of the copy keeps it, until the store goes.
+    func person(of storeID: UUID) -> String? {
+        try? String(contentsOf: people.appendingPathComponent(storeID.uuidString), encoding: .utf8)
     }
 
-    /// A look took this iPhone for `person`: copies built for them come in again (see `drop`).
-    func admit(_ person: String, in storeID: UUID) {
-        if dropped(storeID)?.person == person { try? FileManager.default.removeItem(at: droppedFile(storeID)) }
+    /// The store's computer takes this iPhone for `person` now, as its whoami or a copy fetched
+    /// from it says (see `person(of:)`). True when it took it for someone else before, as after
+    /// a move: the copy here is theirs.
+    @discardableResult
+    func see(_ person: String, for storeID: UUID) -> Bool {
+        let before = self.person(of: storeID)
+        guard before != person else { return false }
+        var folder = people
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        folder.excludeFromBackup()
+        try? Data(person.utf8).write(to: folder.appendingPathComponent(storeID.uuidString),
+                                     options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return before != nil
     }
 
-    /// The person `drop` keeps copies out for, empty for no one, and the look's time it keeps
-    /// out those made no later than, nil for all of them.
-    private func dropped(_ storeID: UUID) -> (person: String, lookedAt: Date?)? {
-        guard let note = try? String(contentsOf: droppedFile(storeID), encoding: .utf8) else { return nil }
-        let (time, person) = note.firstIndex(of: "\n").map { (note[..<$0], note[note.index(after: $0)...]) } ?? ("", note[...])
-        return (String(person), Double(time).map(Date.init(timeIntervalSince1970:)))
-    }
-
-    /// Deletes the copies of stores no app uses any more, but for stores made since launch.
+    /// Deletes the copies of stores no app uses any more, and whom their computers took this
+    /// iPhone for, but for stores made since launch.
     func sweep(keeping storeIDs: Set<UUID>) {
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
-            let id = UUID(uuidString: name)
-            // Asked after the listing: a store noted then made since is in it.
-            if let id, storeIDs.contains(id) || madeSinceLaunch.withLock({ $0.contains(id) }) { continue }
-            try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
-            if let id { stamps.withLock { $0[id] = Known.none } }
+        for folder in [root, people] {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                let id = UUID(uuidString: name)
+                // Asked after the listing: a store noted then made since is in it.
+                if let id, storeIDs.contains(id) || madeSinceLaunch.withLock({ $0.contains(id) }) { continue }
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+                if let id { stamps.withLock { $0[id] = Known.none } }
+            }
         }
     }
 
