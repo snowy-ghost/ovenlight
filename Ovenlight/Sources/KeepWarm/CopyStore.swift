@@ -296,12 +296,14 @@ struct CopyStore: Sendable {
         }
     }
 
-    /// Whether the store holds `copy` back: one built for the person whose copy a move dropped
-    /// (`drop`), or the same person's made before the copy here (`made(of:)`), from the
-    /// computer or the mailbox. Another person's never holds it back: after a move, the
-    /// connector may hand on the new person's copy made before it.
+    /// Whether the store holds `copy` back: one built for the person whose copy a move dropped,
+    /// made no later than the look that dropped it (`drop`), or the same person's made before
+    /// the copy here (`made(of:)`), from the computer or the mailbox. Another person's never
+    /// holds it back: after a move, the connector may hand on the new person's copy made before it.
     func holdsBack(_ copy: CopyManifest, in storeID: UUID, now: Date = .now) -> Bool {
-        if dropped(storeID) == (copy.person ?? "") { return true }
+        if let note = dropped(storeID), note.person == copy.person ?? "", note.lookedAt.map({ copy.made <= $0 }) ?? true {
+            return true
+        }
         guard let here = self.copy(for: storeID, now: now), here.manifest.person == copy.person else { return false }
         return (made(of: storeID) ?? here.manifest.made) > copy.made
     }
@@ -312,26 +314,33 @@ struct CopyStore: Sendable {
     }
 
     /// Deletes the store's copy, which a look found built for `person` (nil for no one) when
-    /// it takes this iPhone for someone else, as after a move (`KeepWarmSession.dropCopy`), and
-    /// keeps every copy built for them out, from the computer or the mailbox, until a look
-    /// takes the iPhone for them again (`admit`). The relay can serve the one this iPhone took
-    /// until the connector replaces it, and with the copy gone neither its ETag nor its `seq`
-    /// stops it. The note is kept beside the copies, readable as `made` is, until the store
-    /// goes or ages out.
-    func drop(_ storeID: UUID, person: String?) {
+    /// it takes this iPhone for someone else, as after a move (`KeepWarmSession.dropCopy`).
+    /// Until a look takes the iPhone for them again (`admit`), no copy built for them comes in,
+    /// from the computer or the mailbox, that was made no later than `lookedAt`, when that
+    /// look's whoami answered by its computer's clock, nor any when it didn't say. Until the
+    /// connector replaces it, the relay can serve one made before the move, as the one this
+    /// iPhone took, and with the copy gone neither its ETag nor its `seq` stops it. One made
+    /// after the look was built since, as after a move back, since the move deleted the ones
+    /// before. A copy's `made` is on the same clock, so the iPhone's doesn't count. The note is
+    /// kept beside the copies, readable as `made` is, until the store goes or ages out.
+    func drop(_ storeID: UUID, person: String?, lookedAt: Date?) {
         remove(storeID)
         try? prepare(storeID)
-        try? Data((person ?? "").utf8).write(to: droppedFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        let note = (lookedAt.map { String($0.timeIntervalSince1970) } ?? "") + "\n" + (person ?? "")
+        try? Data(note.utf8).write(to: droppedFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     /// A look took this iPhone for `person`: copies built for them come in again (see `drop`).
     func admit(_ person: String, in storeID: UUID) {
-        if dropped(storeID) == person { try? FileManager.default.removeItem(at: droppedFile(storeID)) }
+        if dropped(storeID)?.person == person { try? FileManager.default.removeItem(at: droppedFile(storeID)) }
     }
 
-    /// The person `drop` keeps copies out for, empty for no one.
-    private func dropped(_ storeID: UUID) -> String? {
-        try? String(contentsOf: droppedFile(storeID), encoding: .utf8)
+    /// The person `drop` keeps copies out for, empty for no one, and the look's time it keeps
+    /// out those made no later than, nil for all of them.
+    private func dropped(_ storeID: UUID) -> (person: String, lookedAt: Date?)? {
+        guard let note = try? String(contentsOf: droppedFile(storeID), encoding: .utf8) else { return nil }
+        let (time, person) = note.firstIndex(of: "\n").map { (note[..<$0], note[note.index(after: $0)...]) } ?? ("", note[...])
+        return (String(person), Double(time).map(Date.init(timeIntervalSince1970:)))
     }
 
     /// Deletes the copies of stores no app uses any more, but for stores made since launch.

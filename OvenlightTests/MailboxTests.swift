@@ -589,13 +589,14 @@ final class MailboxFetchTests: XCTestCase {
     }
 
     /// After a move drops the copy built for the person before (`CopyStore.drop`), none of
-    /// theirs comes in, though the relay still holds the one this iPhone took and, with the copy
-    /// gone, neither its ETag nor its seq stops it: not from the mailbox, after a relaunch too,
-    /// nor from the computer. A look that takes the iPhone for them again lets theirs in.
+    /// theirs made before the look that dropped it comes in, though the relay still holds the
+    /// one this iPhone took and, with the copy gone, neither its ETag nor its seq stops it: not
+    /// from the mailbox, after a relaunch too, nor from the computer. A look that takes the
+    /// iPhone for them again lets theirs in.
     func testADroppedPersonsCopiesStayOut() async throws {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
-        store.drop(storeID, person: try vectors.person())
+        store.drop(storeID, person: try vectors.person(), lookedAt: now)
         _ = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertFalse(store.exists(storeID), "the mailbox brought the copy back")
         let root = store.root.deletingLastPathComponent()
@@ -608,6 +609,38 @@ final class MailboxFetchTests: XCTestCase {
         store.admit(try vectors.person(), in: storeID)
         let back = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(back, .updated, "taken for them again, the iPhone kept theirs out")
+    }
+
+    /// A move by mistake and back while the computer can't be reached: the look that took this
+    /// iPhone for Annie dropped Sam's copy and brought hers. Until the connector's next round
+    /// replaces it, the relay can still serve a copy of Sam's made before that look, as one this
+    /// iPhone never took, which stays out though Annie's copy is here. Sam's next copy, which the
+    /// connector made after the move back, replaces hers.
+    func testADroppedPersonsCopyMadeAfterTheLookComesIn() async throws {
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        store.drop(storeID, person: try vectors.person(), lookedAt: try XCTUnwrap(AdminAPI.parseDate("2026-10-23T19:00:00Z")))
+        try commitDirect(made: "2026-10-23T19:00:00Z", into: storeID, person: "guest:p-annie")
+        try serveCopy(made: "2026-10-23T18:45:00Z", seq: 1761244200001, etag: "\"2\"")
+        let before = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(before, .unchanged)
+        XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, "guest:p-annie", "Sam's copy made before the look replaced Annie's")
+        try serveCopy(made: "2026-10-23T19:30:00Z", seq: 1761244200002, etag: "\"3\"")
+        let after = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(after, .updated, "Sam's copy made after the move back stayed out")
+        XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, try vectors.person())
+    }
+
+    /// Serves the vectors' copy as its computer would make it at `made`, under `seq`, sealed
+    /// to this iPhone's key.
+    private func serveCopy(made: String, seq: Int, etag: String) throws {
+        let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
+        var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(copy.plain.utf8)) as? [String: Any])
+        plain["made"] = made
+        plain["seq"] = seq
+        var sender = try HPKE.Sender(recipientKey: try vectors.key().publicKey, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
+        let sealed = sender.encapsulatedKey + (try sender.seal(try JSONSerialization.data(withJSONObject: plain)))
+        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": etag], sealed)
     }
 
     /// A copy brought from the computer, made at `made`, which came at `fetched` (`now` unless
