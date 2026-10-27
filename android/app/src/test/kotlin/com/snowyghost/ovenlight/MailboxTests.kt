@@ -534,6 +534,35 @@ class MailboxTests {
     }
 
     /**
+     * A copy made while its computer's clock ran ahead counts as made when it came, as no copy is
+     * made later: once the clock is set right, a copy made since replaces it, direct or from the
+     * mailbox, and one made before it came still doesn't.
+     */
+    @Test
+    fun testACopyFromAheadOfThePhonesClockHoldsBackNoLaterCopy() = runTest {
+        commitDirect(made = "2026-10-25T08:00:00Z", into = storeID)
+        assertEquals("the mailbox's, made before it came", Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
+        val later = now.plusSeconds(2 * 3600)
+        relayStub.answers["/v1/box/m/${target.slot}"] =
+            FetchResponse(200, sealing.seal(remade("copy", "2026-10-24T09:00:00Z", seq = 1761244200001), key), mapOf("ETag" to "\"2\""))
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, later))
+        assertEquals(AdminAPI.parseDate("2026-10-24T09:00:00Z"), store.copy(storeID, later)?.manifest?.made)
+        commitDirect(made = "2026-10-24T09:30:00Z", into = storeID, at = later)
+        assertEquals(AdminAPI.parseDate("2026-10-24T09:30:00Z"), store.copy(storeID, later)?.manifest?.made)
+    }
+
+    /** A revocation made after a copy from ahead of the phone's clock came is taken, and one made before it came still isn't. */
+    @Test
+    fun testARevocationAfterACopyFromAheadOfThePhonesClockApplies() = runTest {
+        commitDirect(made = "2026-10-25T08:00:00Z", into = storeID)
+        val later = now.plusSeconds(3600)
+        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, later))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+        assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(remade("removed", "2026-10-24T08:30:00Z"), key), target, later))
+        assertNull(store.copy(storeID, later))
+    }
+
+    /**
      * Android only: a revocation needs no Keystore key, as a locked phone's copies refuse it from
      * Android 15: the copy's `made`, the ledger and what was staged are plain files, and wiping
      * only deletes.
@@ -716,10 +745,16 @@ class MailboxTests {
         assertNull(misses.counts(host))
     }
 
-    /** A copy brought from the computer, made at [made]. */
-    private fun commitDirect(made: String, into: UUID) {
+    /** A copy brought from the computer, made at [made], at [at]. */
+    private fun commitDirect(made: String, into: UUID, at: Instant = now) {
         val body = MailboxVectors.bodyPlain
         store.writeBody(body.toByteArray(), MailboxVectors.bodySHA256, into)
-        store.commit(manifest(listOf(Answer("/", body = body)), made = made), now, into)
+        store.commit(manifest(listOf(Answer("/", body = body)), made = made), at, into)
+    }
+
+    /** The vectors' [kind] manifest as its computer would make it at [made], with [seq] if given. */
+    private fun remade(kind: String, made: String, seq: Long? = null): ByteArray {
+        val plain = Json.parseToJsonElement(MailboxVectors.plain(kind).decodeToString()).jsonObject
+        return JsonObject(plain + ("made" to JsonPrimitive(made)) + (seq?.let { mapOf("seq" to JsonPrimitive(it)) } ?: emptyMap())).toString().toByteArray()
     }
 }

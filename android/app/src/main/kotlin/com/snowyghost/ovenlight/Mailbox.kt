@@ -246,8 +246,7 @@ class Mailbox(
                 if (java.time.Duration.between(copy.made, now).toMillis() >= CopyStore.maxAge.inWholeMilliseconds) return Outcome.Refused
                 if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
                 // The later of this copy and the one here, direct or not, stays.
-                val here = store.copy(target.storeID, now)
-                if (here != null && here.manifest.made.isAfter(copy.made)) {
+                if (store.made(target.storeID)?.isAfter(copy.made) == true) {
                     ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
                     return Outcome.Unchanged
                 }
