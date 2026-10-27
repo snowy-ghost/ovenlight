@@ -72,6 +72,7 @@ type appNode struct {
 	mu        sync.Mutex
 	app       App
 	cfgOwner  string // the owner login from the config; wins over the node's own user
+	ownerSeen string // the owner's login as the network map spells it (see ownerLogin)
 	backend   string // tailscale backend state: NoState, NeedsLogin, Starting, Running...
 	authURL   string
 	dnsName   string
@@ -386,7 +387,7 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 	if login := cmp.Or(n.cfgOwner, n.owner); login != "" {
 		for _, u := range st.User {
 			if sameUser(u.LoginName, login) {
-				ownerShown = cmp.Or(u.DisplayName, u.LoginName)
+				ownerShown, n.ownerSeen = cmp.Or(u.DisplayName, u.LoginName), u.LoginName
 			}
 		}
 	}
@@ -587,14 +588,20 @@ func (n *appNode) DNSName() string {
 }
 
 // ownerLogin is who counts as the owner: the configured owner, or else the user who
-// owns an untagged node. A tagged node without a configured owner has none.
+// owns an untagged node. A tagged node without a configured owner has none. The
+// configured owner, which setup may have taken typed in another case, is spelled as the
+// network map spells their login once it holds their profile, as every request and
+// registration of theirs is, so the owner's copies and starters are kept under one ID.
 func (n *appNode) ownerLogin() string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.cfgOwner != "" {
-		return n.cfgOwner
+	switch {
+	case n.cfgOwner == "":
+		return n.owner
+	case sameUser(n.ownerSeen, n.cfgOwner):
+		return n.ownerSeen
 	}
-	return n.owner
+	return n.cfgOwner
 }
 
 // isTagged reports whether the node is logged in with the tag. A node that lost its
