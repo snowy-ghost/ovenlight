@@ -2934,6 +2934,44 @@ func TestMailboxScenarios(t *testing.T) {
 		s.refuseFor(nil)
 		s.live(time.Hour)
 	}})
+	// An app whose copies would take the index past the most objects the relay holds is
+	// left out, as one past maxBoxApp is, and the rest go: the relay would refuse the
+	// index, which holds back every upload and removal.
+	cases = append(cases, scenario{"37 an index past the most objects the relay holds", func(t *testing.T, s *scene) {
+		s.addApp("zeta")
+		s.keepWarm("coach", keepWarmEveryone)
+		s.keepWarm("zeta", keepWarmEveryone)
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("zeta", ownerID, "Alex", "f6", true)
+		lee := s.guest("coach", "Lee", leeDev)
+		phone := s.phone("coach", leeDev, "Lee", "d4", true)
+		s.round(0)
+		indexes := s.relay.calls("/v1/box/index")
+		was := maxBoxObjects
+		t.Cleanup(func() { maxBoxObjects = was })
+		maxBoxObjects = len(indexes[len(indexes)-1].Body["names"].([]any)) + 1
+		from := len(indexes)
+		// A pace on, coach's write takes one more object, and zeta's writes and the owner's
+		// iPad two. Zeta's start page counts two writes, so it isn't coach's.
+		s.clock.add(mailboxPace)
+		s.write("coach")
+		s.remove(lee)
+		phone.want = mailbox.KindRemoved
+		s.write("zeta")
+		s.write("zeta")
+		ipad := s.phone("zeta", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+		s.live(2 * mailboxAfterWrite)
+		for _, c := range s.relay.calls("/v1/box/index")[from:] {
+			if n := len(c.Body["names"].([]any)); n > maxBoxObjects {
+				t.Errorf("an index named %d objects, past the %d the relay holds", n, maxBoxObjects)
+			}
+		}
+		if !s.current(owner) || s.manifest(phone).Kind != mailbox.KindRemoved || s.relay.object(slotOf(t, ipad.device)) != nil || !s.d.pilot.box.tooLargeApps()["zeta"] {
+			t.Errorf("coach's write current %v, Lee's slot %s, the iPad's first copy of zeta sent %v, zeta left out %v",
+				s.current(owner), s.manifest(phone).Kind, s.relay.object(slotOf(t, ipad.device)) != nil, s.d.pilot.box.tooLargeApps()["zeta"])
+		}
+		maxBoxObjects = was
+	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")

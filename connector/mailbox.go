@@ -72,6 +72,11 @@ var (
 	buildWait    = time.Minute
 )
 
+// maxBoxObjects is the most objects the relay holds for a connector, and so the most one
+// index names: the apps whose copies would take a round past it are left out, as one past
+// maxBoxApp is.
+var maxBoxObjects = 155_000
+
 // maxStarterDepth is how many builds a starter takes at most in a round, each asking for
 // what the last one's answers named: the start page, its script, the data the script
 // loads, and one to see nothing more is named. Once the paths settle, a round takes one.
@@ -387,9 +392,6 @@ func (d *daemon) mailboxRound() {
 	if ctx.Err() != nil {
 		return
 	}
-	box.mu.Lock()
-	box.tooLarge = r.tooLarge
-	box.mu.Unlock()
 	// The slots of apps no longer published go, but for their revocations, and but for
 	// those of registrations sweepPush is yet to hand over as revocations. Those of apps
 	// the round didn't decide stay as they were, but for any built as someone else since.
@@ -403,8 +405,12 @@ func (d *daemon) mailboxRound() {
 	for _, reg := range sealable(slices.DeleteFunc(p.reg.All(), d.reachesApp(cfg))) {
 		r.kept[slotKey(reg)] = true
 	}
+	names := r.fit()
+	box.mu.Lock()
+	box.tooLarge = r.tooLarge
+	box.mu.Unlock()
 	conn := p.connectorID()
-	missing, err := p.relay.Index(ctx, proof, conn, r.names())
+	missing, err := p.relay.Index(ctx, proof, conn, names)
 	if err != nil {
 		r.failed("sending the mailbox's index", err)
 		return
@@ -693,19 +699,72 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		}
 	}
 	if r.bodiesSize(app, objs) > maxBoxApp {
-		r.tooLarge[app] = true
-		for _, t := range objs {
-			switch {
-			case t.off != nil:
-				r.add(t.off)
-			case !r.moved(t.as, t.key):
-				r.kept[t.key] = true
-			}
-		}
+		r.leaveOut(app, objs)
 		return
 	}
 	for _, t := range objs {
 		r.add(t)
+	}
+}
+
+// leaveOut keeps an app's slots as they were sent, in place of these copies and starters
+// the mailbox can't hold, and status says so, but for any last built as someone else
+// (see moved): a copy goes as its off record, and a starter goes.
+func (r *boxRound) leaveOut(app string, objs []*boxTarget) {
+	r.tooLarge[app] = true
+	for _, t := range objs {
+		switch {
+		case t.off != nil:
+			r.add(t.off)
+		case !r.moved(t.as, t.key):
+			r.kept[t.key] = true
+		}
+	}
+}
+
+// fit is the round's names, within maxBoxObjects: while they'd pass it, the app whose
+// copies and starters name the most the relay doesn't hold yet is left out. Revocations
+// stay, and so does what the relay holds, which is within it.
+func (r *boxRound) fit() []string {
+	held := map[string]bool{}
+	for key, slot := range r.rec.Slots {
+		held[key] = true
+		for _, h := range slot.Bodies {
+			held[push.BoxBody+"/"+r.rec.Bodies[h].Name] = true
+		}
+	}
+	for {
+		names := r.names()
+		if len(names) <= maxBoxObjects {
+			return names
+		}
+		more := map[string]int{}
+		for _, t := range r.targets {
+			if t.revocation() {
+				continue
+			}
+			if !held[t.key] {
+				more[t.app]++
+			}
+			for _, h := range t.bodies() {
+				if !held[push.BoxBody+"/"+r.rec.Bodies[h].Name] {
+					more[t.app]++
+				}
+			}
+		}
+		if len(more) == 0 {
+			return names
+		}
+		app := slices.MaxFunc(slices.Sorted(maps.Keys(more)), func(x, y string) int { return more[x] - more[y] })
+		var objs []*boxTarget
+		r.targets = slices.DeleteFunc(r.targets, func(t *boxTarget) bool {
+			if t.app == app && !t.revocation() {
+				objs = append(objs, t)
+				return true
+			}
+			return false
+		})
+		r.leaveOut(app, objs)
 	}
 }
 
