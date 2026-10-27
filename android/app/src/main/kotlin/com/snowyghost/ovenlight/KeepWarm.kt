@@ -256,6 +256,9 @@ class KeepWarmSession(
         /** The fetches that haven't asked yet, each true when a look started it (see [refreshIfDue]). */
         private val waits = mutableMapOf<Job, Boolean>()
 
+        /** The stores whose copy is the person's before a move, each due at its next call (see [personChanged]). */
+        private val moved = mutableSetOf<UUID>()
+
         /** Whether Ovenlight is away by AppLifecycle's leaving rules: no fetch waits then (see [setAway]). */
         private var away = false
 
@@ -300,13 +303,16 @@ class KeepWarmSession(
          * never replaces a page's own, so a page that loads itself again every few seconds still
          * gets its fetch 10 seconds after its first load. A look's try never stands for a page's:
          * one that found no copy, as for a guest who hasn't opened the app since Keep Warm covered
-         * guests, would otherwise keep the copy this load makes from the phone for ten minutes.
+         * guests, would otherwise keep the copy this load makes from the phone for ten minutes. A
+         * store whose person changed is due however recent both are ([personChanged]).
          */
         fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now(), afterLook: Boolean = false) {
             val id = app.dataStoreID
             if (away || showing[id] != null || going.containsKey(id)) return
-            if (asked[id]?.let { recent(it.at, now) && (afterLook || !it.byLook) } == true) return
-            if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
+            if (id !in moved) {
+                if (asked[id]?.let { recent(it.at, now) && (afterLook || !it.byLook) } == true) return
+                if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
+            }
             fetches[id]?.let { under ->
                 if (afterLook || waits[under] != true) return
                 // It hasn't asked, so it hasn't counted as a try.
@@ -321,6 +327,7 @@ class KeepWarmSession(
                     // A session through the node as it is once the wait is over, and the try counts from here.
                     val send = makeSession() ?: return@launch
                     waits -= job
+                    moved -= id
                     asked[id] = Ask(Instant.now(), afterLook)
                     val outcome = withContext(Dispatchers.IO) { CopyFetcher.refresh(host, start, id, send, CopyStore.shared) }
                     OvenlightLog.i("$host: copy ${outcome.name.lowercase().replace("updated", "fetched")}")
@@ -332,6 +339,17 @@ class KeepWarmSession(
             fetches[id] = job
             waits[job] = afterLook
             job.start()
+        }
+
+        /**
+         * This phone's person on the computer changed, as after a move, so the copies of [storeIDs]
+         * are the person's before: each is due at its next call, which the look that brought the new
+         * name makes as its answers come. Each copy stays until then, since moving a person's only
+         * phone to someone new only renames them, and their copy holds. The fetch brings the new
+         * person's copy, or deletes this one for a person with none.
+         */
+        fun personChanged(storeIDs: List<UUID>) {
+            moved += storeIDs
         }
 
         /**
