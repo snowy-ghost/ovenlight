@@ -243,6 +243,31 @@ class MailboxTests {
         }
     }
 
+    /**
+     * A `removed` taken but not acted on, as when Ovenlight was killed after saving the ledger and
+     * before ending access, answers `removed` again at the next fetch, so access ends then
+     * ([MailboxRefresh.handle], for an app still shared here), and the ask isn't one its ETag
+     * would have the relay answer 304. An `off` taken stays taken.
+     */
+    @Test
+    fun testARemovedTakenBeforeAKillEndsAccessAtTheNextFetch() = runTest {
+        serve("removed", etag = "\"2\"")
+        assertEquals(Mailbox.Outcome.Removed, mailbox.refresh(target, unlocked = true, now))
+        relayStub.seen.clear()
+        assertEquals("the next fetch left the app shared", Mailbox.Outcome.Removed, mailbox.refresh(target, unlocked = true, now))
+        assertNull("the relay would answer a conditional ask 304", relayStub.seen.last().header("If-None-Match"))
+        assertEquals(
+            "a wake's record left the app shared", Mailbox.Outcome.Removed,
+            mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, now),
+        )
+
+        tearDown()
+        setUp()
+        serve("off", etag = "\"2\"")
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
+    }
+
     /** An older manifest is refused, even once the copy it would replace is gone: the highest `seq` is kept outside the copy folder. */
     @Test
     fun testRollbackIsRefusedEvenAfterAWipe() = runTest {
@@ -769,6 +794,7 @@ class MailboxTests {
         val opened = mailbox.openStarter(claim(invite), now)!!
         assertEquals(Instant.parse("2026-10-30T19:30:00Z"), opened.expires)
         assertEquals(listOf("/"), store.copy(opened.storeID, now)?.manifest?.entries?.map { it.path })
+        assertNull("the starter's invite doesn't name the person: the first whoami does", store.person(opened.storeID))
         assertFalse("due at once, so the first live load brings the guest's own", KeepWarmSession.recent(store.stamp(opened.storeID, now)!!.fetched, now))
         assertNull("past its expiry", mailbox.openStarter(claim(invite), opened.expires.plusSeconds(1)))
         assertNull("a link without a signing key", mailbox.openStarter(claim(invite.copy(sign = null)), now))

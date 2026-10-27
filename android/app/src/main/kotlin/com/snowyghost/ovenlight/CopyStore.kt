@@ -363,6 +363,19 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { young(it.fetched, now) }
 
     /**
+     * The same as [stamp], read from disk first when it isn't known yet, so a copy [warm] hasn't
+     * read never passes for none, as for an app opened before the launch's warm is done. Off the
+     * main thread.
+     */
+    fun readStamp(storeID: UUID, now: Instant = Instant.now()): Stamp? {
+        if (stamps[storeID] == null) {
+            // A commit or removal meanwhile knows better.
+            (read(storeID, now) as? Known.Copy)?.let { if (stamps.putIfAbsent(storeID, it) == null) mutableStamped.update { count -> count + 1 } }
+        }
+        return stamp(storeID, now)
+    }
+
+    /**
      * Reads the stamp of each store not read yet from disk, off the main thread, as Ovenlight
      * comes to the front, and deletes what is too old: a copy fetched more than [maxAge] ago, and
      * a store whose every file is older than that, such as the bodies of a fetch cut off before
@@ -428,10 +441,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here, and it
      * must be built for the person this phone is at its computer ([person]), once one is known:
      * the first copy names them. One from the computer ([direct]) is its current build, and
-     * replaces the one here; one from the mailbox mustn't be older than it ([holdsNewer]).
-     * Bodies it doesn't name then go.
+     * replaces the one here; one from the mailbox mustn't be older than it ([holdsNewer]). With none
+     * yet, it names them unless [names] is false, as for a starter: its claim may settle to the
+     * person this phone already is, which the first whoami says. Bodies it doesn't name then go.
      */
-    fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID, direct: Boolean = true) {
+    fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID, direct: Boolean = true, names: Boolean = true) {
         val decoded = CopyManifest.decode(manifest)
         val file = """{"fetched":"${CopyManifest.formatDate(fetched)}","manifest":""".toByteArray() + manifest + "}".toByteArray()
         val sealedFile = sealed(file, storeID, COPY_FILE)
@@ -448,7 +462,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             runCatching { write(File(directory(storeID), MADE_FILE), minOf(decoded.made, fetched).toString().toByteArray()) }
             know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS), decoded.person)))
             // Never over a whoami written meanwhile.
-            if (person == null) decoded.person?.let { id ->
+            if (names && person == null) decoded.person?.let { id ->
                 people.mkdirs()
                 runCatching { Files.write(personFile(storeID).toPath(), id.toByteArray(), StandardOpenOption.CREATE_NEW) }
             }
@@ -476,9 +490,10 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * that: without the computer's clock nothing tells a mailbox copy made before a move from one
      * made after a move back, and a direct one could have been made before a move its whoami since
      * told of. Only that person's copies come in or open. Kept outside the copies, unsealed as
-     * `made` is, so a removal of the copy keeps it, until the store goes.
+     * `made` is, so a removal of the copy keeps it, until the store goes. An empty file, the first
+     * copy's create-only write cut short, is none.
      */
-    fun person(storeID: UUID): String? = runCatching { personFile(storeID).readText() }.getOrNull()
+    fun person(storeID: UUID): String? = runCatching { personFile(storeID).readText() }.getOrNull()?.ifEmpty { null }
 
     /**
      * The store's computer takes this phone for [person] now, as its whoami says (see [person]).
@@ -489,6 +504,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         if (before == person) return false
         runCatching { write(personFile(storeID), person.toByteArray()) }
         return before != null
+    }
+
+    /** Deletes whom the store's computer took this phone for, as its app goes (see [person]). */
+    fun removePerson(storeID: UUID) {
+        personFile(storeID).delete()
     }
 
     private fun personFile(storeID: UUID) = File(people, storeID.toString().uppercase())

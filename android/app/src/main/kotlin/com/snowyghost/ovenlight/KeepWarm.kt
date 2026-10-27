@@ -220,9 +220,12 @@ class KeepWarmSession(
     /** Whether this phone has a copy of the app to show. */
     val hasCopy: Boolean get() = CopyStore.shared.stamp(app.dataStoreID) != null
 
-    /** What the owner hears of an opening where the copy would step in (see [CopyMisses]): none to show, or one older than a day. */
-    fun miss(now: Instant = Instant.now()): CopyMisses.Kind? {
-        val stamp = CopyStore.shared.stamp(app.dataStoreID, now) ?: return CopyMisses.Kind.None
+    /**
+     * What the owner hears of an opening where the copy would step in (see [CopyMisses]): none to show, or one older than a day.
+     * A copy [CopyStore.warm] hasn't read yet is read now, off the main thread, so it never counts as none.
+     */
+    suspend fun miss(now: Instant = Instant.now()): CopyMisses.Kind? {
+        val stamp = withContext(Dispatchers.IO) { CopyStore.shared.readStamp(app.dataStoreID, now) } ?: return CopyMisses.Kind.None
         return CopyMisses.Kind.Old.takeIf { java.time.Duration.between(stamp.made, now).toMillis() > CopyMisses.oldAfter.inWholeMilliseconds }
     }
 
