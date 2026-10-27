@@ -82,6 +82,7 @@ class AdminAPITests {
                     val result = AdminAPI.decode(AdminMoveResult.decoder, data)
                     assertEquals(count(data, "guests"), result.guests.size)
                     assertTrue(result.guests.all { it.person == result.person })
+                    assertEquals(count(data, "errors"), result.errors?.size ?: 0)
                 }
                 name == "invite-canceled" -> AdminAPI.decode(AdminInvite.decoder, data)
                 name == "invite-created" -> {
@@ -188,6 +189,12 @@ class AdminAPITests {
         val moved = AdminAPI.decode(AdminMoveResult.decoder, json.toByteArray())
         assertEquals(listOf("Eugene", "Annie", "p2"), listOf(moved.from, moved.to, moved.person))
         assertEquals("a record it can't read costs only itself", listOf("Annie"), moved.guests.map { it.name })
+        assertNull(moved.errors)
+        val saving = """{"person":"p2","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}"""
+        assertEquals(
+            "shown as a removal's are", listOf("moved, but saving that failed; run ovenlight doctor"),
+            AdminAPI.decode(AdminMoveResult.decoder, saving.toByteArray()).errors,
+        )
     }
 
     @Test

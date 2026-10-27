@@ -403,29 +403,27 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
     var chosen by remember { mutableStateOf<GuestPerson?>(null) }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val trimmed = name.text.toString().trimmingWhitespaceAndNewlines()
+    // Moved, with what didn't go as it should shown in error.
+    var done by remember { mutableStateOf(false) }
+    val typed = InviteLink.guestName(name.text.toString())
     // Typing a name is choosing someone new.
     LaunchedEffect(name) { snapshotFlow { name.text.isNotEmpty() }.collect { if (it) chosen = null } }
     val choices = remember(machine) { GuestPerson.invitable(machine.guests).filter { it.id != person.id } }
-    val target = chosen?.let { AdminMoveTarget.Person(it.id) }
-        ?: trimmed.takeIf { it.isNotEmpty() && it.graphemeCount() <= 64 }?.let { AdminMoveTarget.New(it) }
+    val target = chosen?.let { AdminMoveTarget.Person(it.id) } ?: typed?.let { AdminMoveTarget.New(it) }
     val device = SharingCopy.device(person.name, moving.joined)
     fun move() {
         val to = target ?: return
-        if (working) return
+        if (working || done) return
         error = null
         // From the first tap, so a second one during the screen lock can't move it twice.
         working = true
         scope.launch {
-            if (state.confirm(SharingCopy.moveReason(device, chosen?.name ?: trimmed))) {
-                val problem = state.send(machine) { client ->
-                    client.moveDevice(moving.deviceID, to)
-                    null
-                }
-                if (problem == null) {
-                    state.refresh()
-                    onDismiss()
-                }
+            if (state.confirm(SharingCopy.moveReason(device, chosen?.name ?: typed.orEmpty()))) {
+                var moved = false
+                val problem = state.send(machine) { client -> client.moveDevice(moving.deviceID, to).also { moved = true }.errors }
+                if (moved) state.refresh()
+                // Moved, but the connector says what didn't go as it should, as a removal does.
+                if (problem == null) onDismiss() else done = moved
                 error = problem
             }
             working = false
@@ -442,6 +440,8 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
             actions = {
                 if (working) {
                     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp) }
+                } else if (done) {
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.join_done)) }
                 } else {
                     TextButton(onClick = ::move, enabled = target != null) { Text(SharingCopy.move) }
                 }

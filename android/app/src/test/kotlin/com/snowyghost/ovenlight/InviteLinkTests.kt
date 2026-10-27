@@ -223,13 +223,21 @@ class InviteLinkTests {
         assertFalse("version 1 is never a group", parse(connectorLink.replace("&v=1", "&group=1&v=1")).isGroup)
     }
 
+    /** A typed name passes only as the connector takes it, so Join, Create and Move stay off for one it would refuse after the screen lock. */
     @Test
-    fun testATypedNameIsCleanedAndCountedAsTheConnectorCounts() {
-        assertEquals("Annie", InviteLink.guestName("  An\u0007nie \n"))
+    fun testATypedNameIsOneTheConnectorTakes() {
+        assertEquals("Annie B", InviteLink.guestName("  Annie B \n"))
         assertNull(InviteLink.guestName(" \n "))
+        assertNull("a control character", InviteLink.guestName("An\u0007nie"))
+        assertNull("read by apps as an encoded name", InviteLink.guestName("Annie =?utf-8?b?Qm9i?="))
+        for (bidi in listOf(0x202A, 0x202E, 0x2066, 0x2069)) {
+            assertNull(bidi.toString(16), InviteLink.guestName("Ann" + String(Character.toChars(bidi)) + "ie"))
+        }
         val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
-        val name = InviteLink.guestName(family.repeat(20))!!
-        assertEquals("at most 64 code points, never part of a character", 60, name.codePointCount(0, name.length))
+        val name = InviteLink.guestName(family.repeat(12) + "Kim")!!
+        assertEquals("emoji joiners stay, and count as the connector counts", 63, name.codePointCount(0, name.length))
+        val four = family + "\u200D\uD83D\uDC66"
+        assertNull("27 characters, but 69 code points", InviteLink.guestName(four.repeat(7) + "a".repeat(20)))
     }
 
     @Test
