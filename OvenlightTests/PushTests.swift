@@ -263,6 +263,13 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [app.host], "an app gone at launch")
         registration.forget(app)
         XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [], "the app removed")
+
+        // A launch prewarmed before the first unlock reads no defaults: the memory is read when
+        // it counts, and an answer goes into what's saved.
+        defaults.set(["saved.tailabc123.ts.net"], forKey: PushRegistration.notifiesKey)
+        XCTAssertTrue(registration.hasPilotLight("saved.tailabc123.ts.net"))
+        registration.answered(.registered(notifies: true), for: app.host, body: body, misses: nil)
+        XCTAssertEqual(Set(defaults.stringArray(forKey: PushRegistration.notifiesKey) ?? []), ["saved.tailabc123.ts.net", app.host])
     }
 
     /// A registration goes again each time Ovenlight comes to the front, so its answer follows
@@ -279,6 +286,10 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(registration.due(app), "taken")
         registration.cameToFront()
         XCTAssertEqual(registration.due(app)?.body, body)
+        // The apps muted, as saved: a launch prewarmed before the first unlock couldn't read them.
+        defaults.set([app.host], forKey: PushRegistration.offKey)
+        registration.cameToFront()
+        XCTAssertFalse(registration.isOn(app))
     }
 
     func testEachAppGetsAKeyOfItsOwn() throws {

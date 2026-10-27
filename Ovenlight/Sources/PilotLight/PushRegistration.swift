@@ -21,8 +21,9 @@ final class PushRegistration: NSObject, ObservableObject {
     @Published private(set) var off: Set<String>
     /// The hosts whose connector last answered a registration with `notifies`: their computer
     /// has Pilot Light, which alone leaves copies in the mailbox, so only theirs is asked for
-    /// (`MailboxRefresh`). Kept across launches, and read again at each registration.
-    private(set) var notifies: Set<String>
+    /// (`MailboxRefresh`). Kept across launches, and read each time, since a launch prewarmed
+    /// before the first unlock reads no defaults.
+    var notifies: Set<String> { Set(defaults.stringArray(forKey: Self.notifiesKey) ?? []) }
     /// Notifications turned off for Ovenlight in iOS Settings: every app registers as off,
     /// so connectors send nothing that would only be dropped.
     private var denied = false
@@ -56,7 +57,6 @@ final class PushRegistration: NSObject, ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         off = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
-        notifies = Set(defaults.stringArray(forKey: Self.notifiesKey) ?? [])
         super.init()
     }
 
@@ -135,8 +135,13 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Whether the app's computer has Pilot Light, as its connector last answered.
     func hasPilotLight(_ host: String) -> Bool { notifies.contains(PushKeys.normalized(host)) }
 
-    /// Ovenlight came to the front: each registration goes again at the next look.
-    func cameToFront() { sent = [:] }
+    /// Ovenlight came to the front: each registration goes again at the next look, with the
+    /// apps muted as saved, which a launch prewarmed before the first unlock couldn't read.
+    func cameToFront() {
+        sent = [:]
+        let saved = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
+        if saved != off { off = saved }
+    }
 
     /// The app's menu: turns its notifications on or off for this iPhone, and tells its
     /// connector now if it can, else the next time it answers.
@@ -257,10 +262,9 @@ final class PushRegistration: NSObject, ObservableObject {
         }
     }
 
+    /// `hosts` is what's saved, as just read, with a change.
     private func remember(notifies hosts: Set<String>) {
-        guard hosts != notifies else { return }
-        notifies = hosts
-        defaults.set(hosts.sorted(), forKey: Self.notifiesKey)
+        if hosts != notifies { defaults.set(hosts.sorted(), forKey: Self.notifiesKey) }
     }
 
     /// The registration the app's connector is owed, and the copies missed since the last
