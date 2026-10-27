@@ -163,7 +163,7 @@ func TestMailboxRound(t *testing.T) {
 	if relay.puts() != puts {
 		t.Fatal("a change went up within 15 minutes of the last")
 	}
-	if due := d.pilot.box.nextRound(); !due.Before(clock.now().Add(mailboxPace)) {
+	if due := d.pilot.box.nextRound(clock.now()); !due.Before(clock.now().Add(mailboxPace)) {
 		t.Errorf("the next round is due %v, after the pace", due)
 	}
 	clock.add(mailboxPace)
@@ -186,10 +186,15 @@ func TestMailboxRound(t *testing.T) {
 		t.Errorf("refresh: %+v", refreshed)
 	}
 
-	// A lost ledger starts over above the relay's seq, which follows the clock.
+	// A ledger lost, as the connector starts again, starts over above the relay's seq,
+	// which follows the clock.
 	d.pilot.box.ledger.Edit(func(r *mailbox.Record) {
 		*r = mailbox.Record{Bodies: map[string]mailbox.Chunk{}, Slots: map[string]mailbox.Slot{}}
 	})
+	var err error
+	if d.pilot.box, err = openMailbox(d.stateDir); err != nil {
+		t.Fatal(err)
+	}
 	clock.add(time.Minute)
 	d.mailboxRound()
 	if after := openSlot(t, relay, phone); bodyOf(t, relay, after.Entries[0]) != `<h1>Hello, Alexandra</h1><script src="/app.js"></script>` {
@@ -254,6 +259,59 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 	d.pilot.relay.Answered(d.pilot.st.Proof, renewed, time.Time{})
 	if d.pilot.st.Proof != renewed {
 		t.Error("the renewal wasn't kept")
+	}
+}
+
+// The view says what the relay last said, the one record of a computer whose requests it
+// refuses while active stays true: when it last took a check-in, its last refusal, and
+// the mailbox's hold.
+func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	view := func() map[string]any {
+		t.Helper()
+		whoIsAs(n, ownerID)
+		var v map[string]any
+		if rec := adminCall(n, "GET", "/v1/pilot-light", ""); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &v) != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return v
+	}
+	at := func(v map[string]any, field string) time.Time {
+		t.Helper()
+		s, _ := v[field].(string)
+		got, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			t.Fatalf("%s: %q", field, v[field])
+		}
+		return got
+	}
+	took := clock.now()
+	d.heartbeat()
+	if v := view(); !at(v, "checkedIn").Equal(took) || v["lastRefusal"] != nil || v["mailboxHeldUntil"] != nil {
+		t.Fatalf("after a check-in: %v", v)
+	}
+
+	// Past the purchase's 10 connectors, the relay refuses everything, the mailbox holds
+	// for an hour, and the view stays active.
+	clock.add(heartbeatEvery)
+	refused := clock.now()
+	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	d.heartbeat()
+	d.mailboxRound()
+	v := view()
+	if v["active"] != true || !at(v, "checkedIn").Equal(took) || v["lastRefusal"] != push.CodeTooManyConnectors || !at(v, "lastRefusalAt").Equal(refused) ||
+		!at(v, "mailboxHeldUntil").Equal(refused.Add(time.Hour)) || v["mailboxHeldFor"] != push.CodeTooManyConnectors {
+		t.Fatalf("refused: %v", v)
+	}
+
+	// A refusal without a code, as from Cloudflare, says its status; the hold ends.
+	clock.add(time.Hour)
+	relay.setRefuse(&push.Error{Status: http.StatusBadGateway})
+	d.mailboxRound()
+	if v := view(); v["lastRefusal"] != "502" || v["mailboxHeldUntil"] != nil {
+		t.Fatalf("a 502: %v", v)
 	}
 }
 
@@ -571,7 +629,7 @@ func (s *scene) tick(step time.Duration) bool {
 	select {
 	case <-s.d.pilot.box.poke:
 	default:
-		if s.clock.now().Before(s.d.pilot.box.nextRound()) {
+		if s.clock.now().Before(s.d.pilot.box.nextRound(s.clock.now())) {
 			return false
 		}
 	}
@@ -726,7 +784,7 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			s.d.sh.mu.Unlock()
 			s.round(time.Minute)
-			s.d.sweepPush()
+			s.d.sweepPush(nil)
 			s.round(time.Minute)
 			lee.want = mailbox.KindRemoved
 			if got := s.manifest(lee); got.Kind != mailbox.KindRemoved {
@@ -817,7 +875,7 @@ func TestMailboxScenarios(t *testing.T) {
 			s.d.cfg.Apps = nil
 			delete(s.d.nodes, "coach")
 			s.d.mu.Unlock()
-			s.d.sweepPush()
+			s.d.sweepPush(nil)
 			s.round(time.Minute)
 			for _, p := range []*phone{owner, tablet} {
 				if got := s.manifest(p); got.Kind != mailbox.KindRemoved {
@@ -931,7 +989,7 @@ func TestMailboxScenarios(t *testing.T) {
 					t.Fatalf("indexes within the hold: %d", got)
 				}
 				s.round(time.Second)
-			} else if due := s.d.pilot.box.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
+			} else if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
 				t.Fatalf("the next round is due in %v", due.Sub(s.clock.now()))
 			} else {
 				s.round(mailboxRetry)
@@ -1022,7 +1080,7 @@ func TestMailboxScenarios(t *testing.T) {
 					t.Fatal("a body cut off held back a copy without it")
 				}
 			}
-			if due := s.d.pilot.box.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
+			if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
 				t.Errorf("the next round is due in %v", due.Sub(s.clock.now()))
 			}
 			s.refuseFor(nil)
@@ -1306,7 +1364,7 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 				fail(true)
 				s.round(time.Minute)
-				if due := s.d.pilot.box.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
+				if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
 					t.Fatalf("%s: due in %v", fault, due.Sub(s.clock.now()))
 				}
 				fail(false)
@@ -1314,13 +1372,13 @@ func TestMailboxScenarios(t *testing.T) {
 				if !s.current(owner) {
 					t.Fatalf("%s: the retry didn't send the write", fault)
 				}
-				if due := s.d.pilot.box.nextRound(); !due.Equal(s.clock.now().Add(mailboxBackstop)) {
+				if due := s.d.pilot.box.nextRound(s.clock.now()); !due.Equal(s.clock.now().Add(mailboxBackstop)) {
 					t.Errorf("%s: once the write went, due in %v", fault, due.Sub(s.clock.now()))
 				}
 				// An hour on, a failure is left to the backstop.
 				fail(true)
 				s.round(time.Hour)
-				if due := s.d.pilot.box.nextRound(); !due.Equal(s.clock.now().Add(mailboxBackstop)) {
+				if due := s.d.pilot.box.nextRound(s.clock.now()); !due.Equal(s.clock.now().Add(mailboxBackstop)) {
 					t.Errorf("%s: an hour after the write, due in %v", fault, due.Sub(s.clock.now()))
 				}
 				fail(false)
@@ -1410,7 +1468,7 @@ func TestMailboxScenarios(t *testing.T) {
 				s.write("coach")
 				s.round(mailboxPace)
 				if !s.current(owner) || !s.current(kim) || !s.starterCurrent(lee) {
-					if due := s.d.pilot.box.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
+					if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
 						t.Fatalf("those after Sam wait %v", due.Sub(s.clock.now()))
 					}
 					retries++
@@ -1908,7 +1966,139 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("starters: %v", got)
 			}
 		}},
+		{"21 a phone that keeps changing its key", func(t *testing.T, s *scene) {
+			// A guest's phone that registers a new key at a new address every minute costs
+			// the relay a copy a pace and two wakes an hour, as one keeping its key does.
+			// One that removes the app and adds it again gets its copy once the pace ends.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			first := s.phone("coach", samDev, "Sam", "b2", true)
+			first.want = ""
+			s.round(0)
+			from := s.requests()
+			var dv device
+			for i := range 60 {
+				dv = newDevice(t, fmt.Sprintf("%04x", 0xe000+i))
+				if rec := s.send("coach", samDev, http.MethodPost, pushPath, dv.body(true)); rec.Code != 200 {
+					t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+				}
+				s.tick(time.Minute)
+			}
+			wakes := 0
+			s.relay.mu.Lock()
+			for _, c := range s.relay.requests[from:] {
+				if c.Path == "/v1/wake" {
+					wakes += len(c.Body["devices"].([]any))
+				}
+			}
+			s.relay.mu.Unlock()
+			if puts := len(s.manifestPuts(from)); puts != 4 || wakes != 2 {
+				t.Fatalf("an hour of new keys: %d copies, %d wakes", puts, wakes)
+			}
+			s.send("coach", samDev, http.MethodPost, pushPath, fmt.Sprintf(`{"key": %q, "remove": true}`, dv.key))
+			again := s.phone("coach", samDev, "Sam", "b2", true)
+			s.live(mailboxPace - time.Minute)
+			if s.relay.object(slotOf(t, again.device)) != nil {
+				t.Fatal("the new key's copy went within the pace")
+			}
+			s.tick(time.Minute)
+			if !s.current(again) {
+				t.Fatal("the new key got no copy once the pace ended")
+			}
+		}},
+		{"21 a phone that keeps changing its key in three apps", func(t *testing.T, s *scene) {
+			// Each app's copy goes once a pace, but the device is woken twice an hour in all,
+			// whatever keys, addresses and apps it uses.
+			s.addApp("zeta")
+			s.addApp("eta")
+			s.round(0)
+			from := s.requests()
+			ipad := Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}
+			for i := range 60 {
+				for j, slug := range []string{"coach", "zeta", "eta"} {
+					dv := newDevice(t, fmt.Sprintf("%04x", 0xe000+3*i+j))
+					if rec := s.send(slug, ipad, http.MethodPost, pushPath, dv.body(true)); rec.Code != 200 {
+						t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+					}
+					s.send(slug, ipad, http.MethodGet, "/", "")
+				}
+				s.tick(time.Minute)
+			}
+			wakes := 0
+			s.relay.mu.Lock()
+			for _, c := range s.relay.requests[from:] {
+				if c.Path == "/v1/wake" {
+					wakes += len(c.Body["devices"].([]any))
+				}
+			}
+			s.relay.mu.Unlock()
+			if puts := len(s.manifestPuts(from)); puts != 3*4 || wakes != 2 {
+				t.Errorf("an hour of new keys in three apps: %d copies, %d wakes", puts, wakes)
+			}
+		}},
+		{"22 the relay out of reach", func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.round(mailboxPace)
+			a := s.apps["coach"]
+			builds := func() int { a.mu.Lock(); defer a.mu.Unlock(); return len(a.copied) }
+			s.refuseFor(func(string) *push.Error { return errCut })
+			// Each round the relay doesn't answer waits twice as long as the last: 5, 10,
+			// 20, 40 and 80 minutes, so 6 rounds in 3 hours, not 37, each building both
+			// copies at most.
+			from := builds()
+			if rounds := s.live(3 * time.Hour); rounds != 6 || builds()-from > 6*2 {
+				t.Errorf("3 hours out of reach: %d rounds, %d copies built", rounds, builds()-from)
+			}
+			// A write brings its round as ever, and once the relay answers, the waits start over.
+			s.refuseFor(nil)
+			s.write("coach")
+			s.live(mailboxAfterWrite)
+			if !s.current(owner) {
+				t.Fatal("the write didn't land once the relay answered")
+			}
+			s.refuseFor(func(string) *push.Error { return &push.Error{Status: http.StatusBadGateway} })
+			s.write("coach")
+			s.live(mailboxAfterWrite)
+			if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
+				t.Errorf("the next round after the relay answered and then didn't: in %v", due.Sub(s.clock.now()))
+			}
+			s.refuseFor(nil)
+		}},
 	}...)
+	for _, kind := range []string{push.BoxBody, push.BoxManifest} {
+		// The relay answers 503 for a name mid-write or mid-delete, which can last up to an
+		// hour after it restarts.
+		cases = append(cases, scenario{"23 a busy name, " + kind, func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			busy := ""
+			s.refuseFor(func(path string) *push.Error {
+				if !strings.HasPrefix(path, "/v1/box/"+kind+"/") || busy != "" && path != busy {
+					return nil
+				}
+				busy = path
+				return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", RetryAfter: time.Minute}
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			if s.current(owner) == s.current(tablet) {
+				t.Fatalf("after a round with the first name busy: Alex's copy current %v, Sam's %v", s.current(owner), s.current(tablet))
+			}
+			s.refuseFor(nil)
+			s.live(mailboxRetry)
+			if !s.current(owner) || !s.current(tablet) {
+				t.Errorf("once the name was no longer busy: Alex's copy current %v, Sam's %v", s.current(owner), s.current(tablet))
+			}
+		}})
+	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")
@@ -1917,6 +2107,36 @@ func TestMailboxScenarios(t *testing.T) {
 				s.converged()
 			}
 		})
+	}
+}
+
+// A wall clock set back holds the mailbox back no longer: a pause the relay asked for,
+// and the backstop, move back as far.
+func TestMailboxClockSetBack(t *testing.T) {
+	s := newScene(t, "")
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	s.refuseFor(func(path string) *push.Error {
+		if path == "/v1/box/index" {
+			return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	s.refuseFor(nil)
+	from := indexes()
+	s.clock.add(-time.Hour)
+	s.live(2 * time.Minute)
+	if got := indexes() - from; got != 1 {
+		t.Errorf("rounds in the 2 minutes after the clock went back an hour, a minute's pause pending: %d", got)
+	}
+	from = indexes()
+	s.clock.add(-24 * time.Hour)
+	s.live(mailboxBackstop)
+	if got := indexes() - from; got != 1 {
+		t.Errorf("rounds in the backstop after the clock went back a day: %d", got)
 	}
 }
 
@@ -1985,6 +2205,11 @@ func TestPilotCounts(t *testing.T) {
 	clock.add(countsShown * 24 * time.Hour)
 	if got := again.view([]string{"coach"}); got[0].Missing != 0 || len(got[0].Waits) != 0 {
 		t.Errorf("a week on: %+v", got)
+	}
+	// Nor kept: each device's misses go with them.
+	again.flush()
+	if back := openCounts(d.stateDir, clock.now); len(back.days) != 0 {
+		t.Errorf("kept a week on: %+v", back.days)
 	}
 }
 

@@ -46,7 +46,8 @@ const (
 	// so a phone doesn't count a current copy as old.
 	mailboxRefresh = 12 * time.Hour
 	// mailboxRetry is the wait before trying again what a round couldn't do: reach the
-	// relay, or, within the hour after a write, build or upload an app's copies.
+	// relay, doubled at each round in a row it doesn't answer, up to the backstop, or,
+	// within the hour after a write, build or upload an app's copies.
 	mailboxRetry = 5 * time.Minute
 	// maxBoxApp is the most of one app's bodies the mailbox holds: an app past it is
 	// left out, and status says so.
@@ -76,14 +77,18 @@ type mailboxState struct {
 	tried  map[string]time.Time // the loop's own: when a round last built each job, by its key
 
 	mu       sync.Mutex
-	due      time.Time // the next round, at the latest, on the wall clock
-	hold     time.Time // no round before this: the relay asked for a pause or refused the connector
+	due      time.Time     // the next round, at the latest, on the wall clock
+	hold     time.Time     // no round before this: the relay asked for a pause or refused the connector
+	holdCode string        // the relay's code for the hold (see refusalCode)
+	seen     time.Time     // the wall clock as last read for due and hold (see setBack)
+	silent   time.Duration // the wait after the last round, while rounds in a row got no answer (see failed)
 	tooLarge map[string]bool
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
 	poked    time.Time              // the last poke
 	resend   map[string]bool        // slots the next round sends whatever their pace (see resend)
-	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID
+	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID, and a copy's by device too ("device:" ID)
+	copied   map[string]time.Time   // the copies sent within the pace, by app and device (see rekeyed)
 }
 
 func openMailbox(stateDir string) (*mailboxState, error) {
@@ -92,7 +97,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 		return nil, err
 	}
 	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{},
-		resend: map[string]bool{}}, nil
+		resend: map[string]bool{}, copied: map[string]time.Time{}}, nil
 }
 
 // pokeMailbox asks for a round now: something a copy depends on changed.
@@ -125,6 +130,20 @@ func (p *pilot) resend(device string) {
 	p.pokeMailbox()
 }
 
+// registered asks for a round mailboxAfterWrite from now, unless one is due sooner, after
+// a phone's registration changed: a burst of them, as from a phone that keeps changing its
+// own, shares one round.
+func (p *pilot) registered() {
+	if p == nil || p.box == nil {
+		return
+	}
+	now := p.now()
+	p.box.mu.Lock()
+	p.box.poked = now
+	p.box.mu.Unlock()
+	p.box.dueBy(now.Round(0).Add(mailboxAfterWrite))
+}
+
 // pokeMailboxSoon asks for a round mailboxAfterWrite from now, after a write through the
 // app, unless one is due sooner: a burst's writes share the round mailboxAfterWrite after
 // its first, which brings another once the app has been quiet as long (see early).
@@ -139,10 +158,21 @@ func (p *pilot) pokeMailboxSoon(slug string) {
 	p.box.dueBy(now.Round(0).Add(mailboxAfterWrite))
 }
 
-func (b *mailboxState) nextRound() time.Time {
+// nextRound is when the next round is due at the latest, read at now.
+func (b *mailboxState) nextRound(now time.Time) time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.setBack(now)
 	return b.due
+}
+
+// setBack moves due and hold back as far as the wall clock went back since it was last
+// read, so neither waits out the jump as well. b.mu is held.
+func (b *mailboxState) setBack(now time.Time) {
+	if back := b.seen.Sub(now); back > 0 {
+		b.due, b.hold = b.due.Add(-back), b.hold.Add(-back)
+	}
+	b.seen = now
 }
 
 // paceEnd brings a round when the slot's pace ends, if its copy may have changed since
@@ -164,6 +194,17 @@ func (b *mailboxState) dueBy(at time.Time) {
 	if at.Before(b.due) {
 		b.due = at
 	}
+}
+
+// held is until when no round goes, as the relay asked or refused this computer, and the
+// relay's code for it, or nothing while none is held.
+func (b *mailboxState) held(now time.Time) (until time.Time, code string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if now.Before(b.hold) {
+		return b.hold, b.holdCode
+	}
+	return time.Time{}, ""
 }
 
 // tooLargeApps is the apps the last round left out.
@@ -189,7 +230,7 @@ func (d *daemon) mailboxLoop() {
 			return
 		case <-p.box.poke:
 		case <-tick.C:
-			if p.now().Round(0).Before(p.box.nextRound()) {
+			if now := p.now().Round(0); now.Before(p.box.nextRound(now)) {
 				continue
 			}
 		}
@@ -207,6 +248,7 @@ type boxTarget struct {
 	expires time.Time           // a starter's
 	device  *mailbox.Revocation // a revocation's, kept in the ledger since the registration is gone
 	wake    *push.Address       // the phone to wake once a change lands, nil for none
+	phone   string              // a copy's device, by its tailnet ID
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -260,6 +302,7 @@ func (d *daemon) mailboxRound() {
 	now := p.now().Round(0)
 	proof, refused := p.current()
 	box.mu.Lock()
+	box.setBack(now)
 	held := now.Before(box.hold) || refused // the round the failure set stays due
 	if !held {
 		box.due = now.Add(mailboxBackstop)
@@ -319,11 +362,13 @@ func (d *daemon) mailboxRound() {
 	}
 	conn := p.connectorID()
 	missing, err := p.relay.Index(ctx, proof, conn, r.names())
-	p.paid(proof, err)
 	if err != nil {
 		r.failed("sending the mailbox's index", err)
 		return
 	}
+	box.mu.Lock()
+	box.silent = 0 // the relay answered
+	box.mu.Unlock()
 	sent := r.send(ctx, proof, conn, set(missing))
 	r.settle(sent)
 	// Its own time, so a round cut off still wakes the phones whose copies landed: the
@@ -399,7 +444,9 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 				role = RoleOwner
 			}
 			if app.keepsCopiesFor(role) {
-				people[reg.UserID] = append(people[reg.UserID], reg)
+				if !r.rekeyed(reg) {
+					people[reg.UserID] = append(people[reg.UserID], reg)
+				}
 				continue
 			}
 			// Keep Warm keeps no copy for them now: a phone that had one hears so.
@@ -585,7 +632,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 				pushKey := reg.key
 				objs = append(objs, &boxTarget{key: key, app: app,
 					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: j.man.Made, Whoami: j.man.Whoami, Entries: r.entries(j.man, j.n.copies, j.userID)},
-					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration)})
+					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration), phone: reg.Device})
 			}
 		}
 	}
@@ -638,6 +685,33 @@ func (r *boxRound) paced(keys ...string) bool {
 		r.d.pilot.box.paceEnd(r.rec.Slots[key])
 	}
 	return true
+}
+
+// rekeyed is whether the device was sent a copy of the app under another key within the
+// pace, so the first copy for its new key waits for the pace's end: a phone that changes
+// its key, as one does when the app is removed and added again, costs the relay no more
+// writes and wakes than one that keeps it.
+func (r *boxRound) rekeyed(reg keyed) bool {
+	if _, ok := r.rec.Slots[slotKey(reg)]; ok {
+		return false
+	}
+	box := r.d.pilot.box
+	box.mu.Lock()
+	at, ok := box.copied[reg.App+" "+reg.Device]
+	box.mu.Unlock()
+	if !ok || r.now.Sub(at) >= mailboxPace {
+		return false
+	}
+	box.dueBy(at.Add(mailboxPace))
+	return true
+}
+
+// copiedTo notes a copy sent to the target's device, for rekeyed.
+func (b *mailboxState) copiedTo(t *boxTarget, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	maps.DeleteFunc(b.copied, func(_ string, at time.Time) bool { return now.Sub(at) >= mailboxPace })
+	b.copied[t.app+" "+t.phone] = now
 }
 
 // early is whether a person's copy sent within the pace may go again before the pace
@@ -929,7 +1003,6 @@ targets:
 				continue
 			}
 			err := r.putBody(ctx, proof, conn, h, chunk)
-			p.paid(proof, err)
 			switch {
 			case err == nil:
 				uploaded[h] = true
@@ -941,8 +1014,9 @@ targets:
 			case errors.Is(err, os.ErrNotExist), isStale(err):
 				r.retry(t.app) // gone from disk since the build, or a lost race
 				continue targets
-			case !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
-				// This body didn't go, too slow for the uplink or cut off: the rest may.
+			case passing(err) && ctx.Err() == nil:
+				// This body didn't go, too slow for the uplink, cut off, or its name busy
+				// on the relay (a 503): the rest may.
 				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
 				cut[h] = true
 				r.retry(t.app)
@@ -971,9 +1045,11 @@ targets:
 		}
 		kind, name, _ := strings.Cut(t.key, "/")
 		err = p.relay.Put(ctx, proof, conn, kind, name, object, seq, t.expires)
-		p.paid(proof, err)
 		switch {
 		case err == nil:
+			if t.phone != "" {
+				p.box.copiedTo(t, r.now)
+			}
 			until := slot.Until
 			if t.device == nil && t.man.Kind == mailbox.KindOff && until.IsZero() {
 				until = r.now.Add(mailbox.RevocationKept)
@@ -994,6 +1070,9 @@ targets:
 			// gives: the clock overtakes it in time.
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
 			p.box.refuse(t, r.now)
+		case passing(err) && ctx.Err() == nil:
+			log.Printf("[%s] Pilot Light: uploading a copy: %v", t.app, err) // as a body's
+			r.retry(t.app)
 		default:
 			r.failed("uploading a copy", err)
 			return sent
@@ -1008,6 +1087,13 @@ targets:
 func objectRefused(err error) bool {
 	var e *push.Error
 	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Code == push.CodeTooLarge || e.Code == push.CodeNotYours)
+}
+
+// passing is a request the relay didn't answer, or answered with a 5xx, as for a name
+// busy mid-write: a failure of the moment, of the network or the relay.
+func passing(err error) bool {
+	var e *push.Error
+	return !errors.As(err, &e) || e.Status >= 500
 }
 
 func isStale(err error) bool {
@@ -1118,8 +1204,10 @@ func (r *boxRound) settle(sent []sentSlot) {
 // owed a revocation's wake, which carries the record so a phone with no network can act
 // on it. A phone is asked at most once a round, revocations first, since any wake has it
 // look at its whole mailbox, and twice an hour, past which the relay would hold the wake
-// back while counting it against the day's. A copy's wake the relay doesn't send is lost,
-// and holds back no upload: the phone looks at its next opening. A revocation's is owed
+// back while counting it against the day's. A copy's wakes go twice an hour to its
+// tailnet device too, whatever keys, addresses or apps it registers, so one that keeps
+// changing them can't spend the purchase's wakes. A copy's wake the relay doesn't send is
+// lost, and holds back no upload: the phone looks at its next opening. A revocation's is owed
 // until the relay sends it, finds the address gone or fails for good: while it paces the
 // wake or fails for a moment, the wake goes again at a later round, once the hour allows.
 func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot) {
@@ -1127,16 +1215,23 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 	var devices []push.Device
 	var owed []string   // the slot each device's wake is owed for, "" for a copy's
 	var later time.Time // the next round an owed wake held back here can go in
-	ask := func(to push.Address, record, slot string) {
+	ask := func(to push.Address, record, slot, phone string) {
 		id, at := to.ID(), time.Time{}
+		if phone != "" {
+			phone = "device:" + phone
+		}
 		switch {
 		case slices.ContainsFunc(devices, func(d push.Device) bool { return d.To.ID() == id }):
 			at = r.now.Add(mailboxRetry)
 		case len(box.asked[id]) >= 2:
 			at = box.asked[id][0].Add(time.Hour)
+		case phone != "" && len(box.asked[phone]) >= 2:
 		default:
 			devices, owed = append(devices, push.Device{To: to, Record: record}), append(owed, slot)
 			box.asked[id] = append(box.asked[id], r.now)
+			if phone != "" {
+				box.asked[phone] = append(box.asked[phone], r.now)
+			}
 			return
 		}
 		if slot != "" && (later.IsZero() || at.Before(later)) {
@@ -1154,12 +1249,12 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 	}
 	for _, key := range slices.Sorted(maps.Keys(rec.Slots)) {
 		if w := rec.Slots[key].Wake; w != nil {
-			ask(w.To, w.Record, key)
+			ask(w.To, w.Record, key, "")
 		}
 	}
 	for _, s := range sent {
 		if w := s.target.wake; s.changed && w != nil && !s.target.revocation() {
-			ask(*w, "", "")
+			ask(*w, "", "", s.target.phone)
 		}
 	}
 	box.mu.Unlock()
@@ -1170,7 +1265,6 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 		return
 	}
 	results, err := p.relay.Wake(ctx, proof, conn, devices)
-	p.paid(proof, err)
 	var gone []string
 	done := map[string]string{} // owed wakes that went or never will, by slot, with their record
 	for i, res := range results {
@@ -1241,14 +1335,16 @@ func (r *boxRound) retryWake(to push.Address) time.Time {
 
 // failed backs the loop off after the relay refused this computer or couldn't be
 // reached: a 402 for an hour (and none goes while the purchase stays refused, see
-// pilot.hold), a rate limit for its Retry-After, another
-// refusal for an hour, and anything else for mailboxRetry.
+// pilot.hold), a rate limit for its Retry-After, another refusal for an hour, and no
+// answer (or a 5xx) for mailboxRetry, twice as long at each such round in a row, up to the
+// backstop, since each round builds every copy before it asks the relay anything.
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box
 	var e *push.Error
-	wait, hold := mailboxRetry, false
+	wait, hold, silent := mailboxRetry, false, false
 	switch {
 	case !errors.As(err, &e) || e.Status >= 500:
+		silent = true
 	case e.Code == push.CodeNotSubscribed:
 		what, wait = "the relay doesn't take this computer's purchase for the mailbox", time.Hour
 	case e.Status == http.StatusTooManyRequests:
@@ -1258,8 +1354,14 @@ func (r *boxRound) failed(what string, err error) {
 	}
 	log.Printf("Pilot Light: %s: %v", what, err)
 	box.mu.Lock()
+	if silent {
+		wait = min(max(2*box.silent, mailboxRetry), mailboxBackstop)
+		box.silent = wait
+	} else {
+		box.silent = 0
+	}
 	if hold {
-		box.hold = r.now.Add(wait)
+		box.hold, box.holdCode = r.now.Add(wait), refusalCode(e)
 	}
 	box.mu.Unlock()
 	box.dueBy(r.now.Add(wait))

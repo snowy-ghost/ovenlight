@@ -155,9 +155,10 @@ func (r *Registry) Delete(app, device string) error {
 }
 
 // Remove forgets a phone's registration for an app it removed: the device's, and the
-// same person's with the same key (from another tailnet device).
-func (r *Registry) Remove(app, device, key, userID string) error {
-	return r.Keep(func(reg Registration) bool {
+// same person's with the same key (from another tailnet device). It reports whether there
+// was one.
+func (r *Registry) Remove(app, device, key, userID string) (bool, error) {
+	return r.keep(func(reg Registration) bool {
 		return reg.App != app || reg.Device != device && (reg.Key != key || reg.UserID != userID)
 	})
 }
@@ -170,13 +171,19 @@ func (r *Registry) DropAddresses(ids []string) error {
 
 // Keep forgets the registrations keep turns down.
 func (r *Registry) Keep(keep func(Registration) bool) error {
+	_, err := r.keep(keep)
+	return err
+}
+
+// keep is Keep, and reports whether it forgot any.
+func (r *Registry) keep(keep func(Registration) bool) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	regs := slices.DeleteFunc(slices.Clone(r.regs), func(reg Registration) bool { return !keep(reg) })
 	if len(regs) == len(r.regs) {
-		return nil
+		return false, nil
 	}
-	return r.save(regs)
+	return true, r.save(regs)
 }
 
 // Rename gives each registration the user ID userID returns for it.

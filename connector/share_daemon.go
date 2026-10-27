@@ -17,6 +17,7 @@ import (
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 )
 
@@ -684,7 +685,7 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 		log.Printf("[%s] removed guest %s (%s)", g.App, g.Name, g.DeviceID)
 	}
 	d.sweepCopies()
-	d.sweepPush()
+	d.sweepPush(nil)
 	d.pilot.pokeMailbox()
 	api, err := d.api()
 	if err != nil {
@@ -747,7 +748,7 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 	}
 	if m.rekeyed() {
 		d.sweepCopies()
-		d.sweepPush()
+		d.sweepPush(nil)
 		d.pilot.resend(deviceID)
 	}
 	if api, err := d.api(); err == nil {
@@ -1054,7 +1055,19 @@ func (d *daemon) syncOnce() string {
 		log.Printf("guest sync: canceled group invite %s", e)
 	}
 	d.dropRemovedGuests()
-	d.sweepPush()
+	// A device the list doesn't hold no longer reaches the apps whose node it holds, as an
+	// owner's lost phone deleted in the admin console: its registrations go, but for one
+	// made since the list came.
+	listed := func(id string) bool {
+		return id != "" && slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return dev.NodeID == id })
+	}
+	held := map[string]bool{}
+	for _, st := range nodes {
+		held[st.Slug] = listed(st.DeviceID)
+	}
+	d.sweepPush(func(reg push.Registration) bool {
+		return !held[reg.App] || listed(reg.Device) || reg.Updated.After(fetched)
+	})
 	_, _, errs := d.retag(ctx, api, res.Devices)
 	for _, e := range errs {
 		log.Printf("guest sync: %s", e)

@@ -11,13 +11,18 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
+	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
 	"github.com/snowy-ghost/ovenlight/connector/seal"
 )
 
@@ -557,6 +562,59 @@ func TestTurningOffReachesTheRegistrationByKey(t *testing.T) {
 	regs := d.pilot.reg.All()
 	if len(regs) != 1 || regs[0].Alerts || regs[0].Device != "nMBP" {
 		t.Fatalf("registrations = %+v", regs)
+	}
+}
+
+// A removal that forgets nothing, which any guest can send in a loop, brings no mailbox
+// round and no check-in, and the registrations that change something share the round a
+// minute after the first.
+func TestRegistrationPokes(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	n, p := d.nodes["coach"], d.pilot
+	sam := samDevAfterClaim(t, d)
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	d.mailboxRound()
+	backstop := clock.now().Add(mailboxBackstop)
+	poked := func() (beat, box bool) {
+		select {
+		case <-p.poke:
+			beat = true
+		default:
+		}
+		select {
+		case <-p.box.poke:
+			box = true
+		default:
+		}
+		return p.dirty.Swap(false) || beat, box
+	}
+	poked()
+	remove := func(who Identity, dv device) {
+		t.Helper()
+		if rec := register(n, who, fmt.Sprintf(`{"key": %q, "remove": true}`, dv.key)); rec.Code != 200 {
+			t.Fatalf("removal: %d %s", rec.Code, rec.Body)
+		}
+	}
+	for range 50 {
+		remove(sam, newDevice(t, "b2"))
+	}
+	if beat, box := poked(); beat || box || !p.box.nextRound(clock.now()).Equal(backstop) {
+		t.Fatalf("no-op removals: check-in %v, round %v, next round %v", beat, box, p.box.nextRound(clock.now()))
+	}
+
+	tablet := newDevice(t, "b2")
+	register(n, sam, tablet.body(true))
+	first := clock.now()
+	clock.add(30 * time.Second)
+	register(n, sam, tablet.body(false))
+	clock.add(10 * time.Second)
+	remove(sam, tablet)
+	if beat, box := poked(); beat || box || !p.box.nextRound(clock.now()).Equal(first.Add(mailboxAfterWrite)) || len(p.reg.All()) != 1 {
+		t.Fatalf("a guest's changes: check-in %v, round %v, next round %v, %d registrations", beat, box, p.box.nextRound(clock.now()), len(p.reg.All()))
+	}
+	remove(ownerID, newDevice(t, "a1"))
+	if beat, _ := poked(); !beat || len(p.reg.All()) != 0 {
+		t.Fatalf("the owner's removal: check-in %v, %d registrations", beat, len(p.reg.All()))
 	}
 }
 
@@ -1112,9 +1170,69 @@ func TestSweepPush(t *testing.T) {
 		t.Fatalf("after removing Sam: %+v", regs)
 	}
 	d.cfg.Apps = nil
-	d.sweepPush()
+	d.sweepPush(nil)
 	if regs := d.pilot.reg.All(); len(regs) != 0 {
 		t.Fatalf("after unpublishing: %+v", regs)
+	}
+}
+
+// A phone deleted from the tailnet, as the owner deletes a lost one, no longer reaches
+// the apps: the guest sync revokes its copies and forgets it. The tailnet's list speaks
+// only for the apps whose node it holds, and not for a registration made since it came.
+func TestSweepPushDeletedDevice(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	register(n, samDevAfterClaim(t, d), newDevice(t, "b2").body(true))
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318}) // its node signed in to another tailnet
+	notes := d.nodes["notes"]
+	notes.setOwner(d.cfg.Owner)
+	whoIsAs(notes, ownerID)
+	notes.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "https://notes.tail1.ts.net"+pushPath, strings.NewReader(phone.body(true))))
+	d.pilot.setProof("play:mine")
+	f := tsapitest.New()
+	t.Cleanup(f.Close)
+	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach", Tags: []string{policy.AppTag("coach")}}, {ID: "s", NodeID: "nSam", Tags: []string{guestTag}, Authorized: true}}
+	clock.add(time.Since(clock.now()) + time.Hour)
+	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPixel"}, newDevice(t, "c3").body(true))
+
+	d.syncOnce()
+	var left []string
+	for _, reg := range d.pilot.reg.All() {
+		left = append(left, reg.App+" "+reg.Device)
+	}
+	slices.Sort(left)
+	if want := []string{"coach nPixel", "coach nSam", "notes nMBP"}; !slices.Equal(left, want) {
+		t.Fatalf("registrations after the sync: %v, want %v", left, want)
+	}
+	if pending := d.pilot.box.ledger.Read().Pending; len(pending) != 1 || pending[0].Key != phone.key || pending[0].App != "coach" || pending[0].Kind != mailbox.KindRemoved {
+		t.Errorf("revocations: %+v", pending)
+	}
+}
+
+// An owner's phone the sweep forgets leaves the sleep alert the relay holds, which names
+// the computer and its apps, at the next check-in the relay takes, not the next one due.
+func TestSweepPushLeavesTheSleepAlert(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPixel"}, newDevice(t, "b2").body(true))
+	d.pilot.setProof("play:mine")
+	d.heartbeat()
+	d.sweepPush(func(reg push.Registration) bool { return reg.Device != "nPixel" })
+	clock.add(time.Minute)
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	if len(beats) != 2 {
+		t.Fatalf("check-ins: %d, not 2", len(beats))
+	}
+	if down := beats[1].Body["down"].([]any); len(down) != 1 || tokenOf(down[0]) != phone.token {
+		t.Errorf("the sleep alert after the sweep went to %v", down)
 	}
 }
 
@@ -1233,6 +1351,73 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	d.heartbeat()
 	if len(relay.calls("/v1/heartbeat")) != n0+4 || d.pilot.st.Watched == "" {
 		t.Fatal("handing it on didn't check in")
+	}
+}
+
+// After a sleep long enough for its alert, the computer's short wakes in its sleep (a
+// Mac's Power Nap) arm no other: the next check-in waits until it has been awake
+// wakeQuiet. A wake before the alert went checks in at once, so none follows it.
+func TestSleepAlertDarkWakes(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	beats := func() int { return len(relay.calls("/v1/heartbeat")) }
+	// awake runs the heartbeat loop for span, a tick each 30 seconds.
+	awake := func(span time.Duration) {
+		for end := clock.now().Add(span); clock.now().Before(end); {
+			clock.add(30 * time.Second)
+			d.pilot.noteAwake()
+			d.heartbeat()
+		}
+	}
+	awake(time.Minute)
+	if beats() != 1 {
+		t.Fatalf("check-ins on starting: %d", beats())
+	}
+	clock.add(8 * time.Minute)
+	awake(30 * time.Second)
+	if beats() != 2 {
+		t.Fatalf("check-ins on waking from a sleep shorter than the relay waits: %d", beats()-1)
+	}
+	for range 8 {
+		clock.add(time.Hour)
+		awake(2 * time.Minute)
+	}
+	if beats() != 2 {
+		t.Errorf("check-ins in the night's short wakes: %d", beats()-2)
+	}
+	clock.add(time.Hour)
+	awake(wakeQuiet)
+	if beats() != 2 {
+		t.Errorf("check-ins within %v of waking: %d", wakeQuiet, beats()-2)
+	}
+	awake(time.Minute)
+	if beats() != 3 || d.pilot.st.Watched != d.pilot.st.Proof {
+		t.Errorf("check-ins once awake %v: %d, watched %v", wakeQuiet, beats()-2, d.pilot.st.Watched != "")
+	}
+}
+
+// A wall clock set back, as when one that ran an hour fast is corrected, holds back
+// neither the check-ins nor the asks about a renewal for the size of the jump.
+func TestSleepAlertClockSetBack(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(time.Hour)))
+	clock.add(2 * time.Hour) // past the purchase's until, so it's asked about hourly
+	d.heartbeat()
+	d.pilot.askRenewal()
+	beats, asks := len(relay.calls("/v1/heartbeat")), len(relay.calls("/v1/send"))
+	clock.add(-time.Hour)
+	for range 10 {
+		clock.add(time.Minute)
+		d.heartbeat()
+		d.pilot.askRenewal()
+	}
+	if got := len(relay.calls("/v1/heartbeat")) - beats; got != 2 {
+		t.Errorf("check-ins in the 10 minutes after the clock went back an hour: %d, not 2", got)
+	}
+	if got := len(relay.calls("/v1/send")) - asks; got != 1 {
+		t.Errorf("asks about the renewal in those 10 minutes: %d, not 1", got)
 	}
 }
 
@@ -1656,8 +1841,9 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 		t.Fatal("a refused purchase was asked about unprompted")
 	}
 
-	// The owner fixes payment, and the phone hands the same token on.
-	relay.setRefuse(nil)
+	// The owner fixes payment, and the phone hands the same token on. While the relay
+	// can't answer, or asks for a pause, it's asked again each minute.
+	relay.setRefuse(&push.Error{Status: http.StatusServiceUnavailable})
 	if rec := adminCall(n, "PUT", "/v1/pilot-light", `{"proof": "play:held"}`); rec.Code != 200 {
 		t.Fatalf("PUT: %d %s", rec.Code, rec.Body)
 	}
@@ -1665,11 +1851,17 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 		t.Fatalf("on before the relay agreed: %+v", v)
 	}
 	d.pilot.askRenewal()
-	if v := d.pilotView(); emptySends(relay) != 1 || !v.Active || v.Refused || !v.Expires.Equal(day(30)) {
-		t.Fatalf("after the ask: %+v, %d asks", v, emptySends(relay))
+	relay.setRefuse(&push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited})
+	clock.add(time.Minute)
+	d.pilot.askRenewal()
+	relay.setRefuse(nil)
+	clock.add(time.Minute)
+	d.pilot.askRenewal()
+	if v := d.pilotView(); emptySends(relay) != 3 || !v.Active || v.Refused || !v.Expires.Equal(day(30)) {
+		t.Fatalf("after the asks: %+v, %d asks", v, emptySends(relay))
 	}
 	d.pilot.askRenewal()
-	if emptySends(relay) != 1 {
+	if emptySends(relay) != 3 {
 		t.Fatal("asked again")
 	}
 }

@@ -43,6 +43,11 @@ const (
 	// heartbeatEvery is how often the connector checks in with the relay while the
 	// sleep alert is on. The relay sends the alert after two missed check-ins.
 	heartbeatEvery = 5 * time.Minute
+	// wakeQuiet is how long the computer is awake after a sleep before a check-in arms
+	// the sleep alert again, once the relay's watch from before it has sent its alert. A
+	// Mac's short wakes in its sleep (Power Nap, maintenance) end sooner, so after one
+	// sleep's alert they bring no other.
+	wakeQuiet = 10 * time.Minute
 )
 
 const codeNotSubscribed = "not_subscribed"
@@ -89,6 +94,10 @@ type pilot struct {
 	tokens    map[string]string // notify token -> slug, for the apps the connector runs, new each run
 	notifyURL string
 	lastBeat  time.Time // the last check-in tried, on the wall clock
+	took      time.Time // the last check-in the relay took that watches
+	// ran is when the heartbeat loop last ran, and awake since when the computer has been
+	// awake, as ran shows it: zero while it has been since the connector started.
+	ran, awake time.Time
 	// refused is a purchase the relay turned down (403 or 402, say): asked again only
 	// hourly, or once it changes or the owner's devices do.
 	refused string
@@ -109,8 +118,12 @@ type pilot struct {
 	// watchedElsewhere is whether the relay answered the last check-in 403 not_yours:
 	// another purchase is watching this computer, so it takes none under this one.
 	watchedElsewhere bool
-	box              *mailboxState // the mailbox loop's (mailbox.go)
-	counts           *pilotCounts  // what the owner's card shows (pilot_counts.go)
+	// lastRefusal is the relay's last refusal of any request, by its code (see
+	// refusalCode), and lastRefusalAt when: the view's.
+	lastRefusal   string
+	lastRefusalAt time.Time
+	box           *mailboxState // the mailbox loop's (mailbox.go)
+	counts        *pilotCounts  // what the owner's card shows (pilot_counts.go)
 	// loopDone closes once the heartbeat loop has sent its last check-in or stop.
 	loopDone chan struct{}
 }
@@ -149,7 +162,7 @@ func openPilot(stateDir string) (*pilot, error) {
 	if _, err := p.signer(); err != nil {
 		return nil, fmt.Errorf("%s holds a damaged signing key (%v); move it aside and restart, then open Ovenlight on your phone so it sends your Pilot Light purchase again", p.path, err)
 	}
-	p.relay.Answered, p.relay.Hold = p.answered, p.hold
+	p.relay.Answered, p.relay.Hold, p.relay.Done = p.answered, p.hold, p.paid
 	if p.box, err = openMailbox(stateDir); err != nil {
 		return nil, err
 	}
@@ -212,6 +225,17 @@ type pilotView struct {
 	// SleepWatchedElsewhere is set while another purchase is watching this computer for
 	// the sleep alert, so the relay takes no check-in under this one (asked again hourly).
 	SleepWatchedElsewhere bool `json:"sleepWatchedElsewhere,omitempty"`
+	// CheckedIn is when the relay last took a check-in that watches this computer for the
+	// sleep alert, since the connector started.
+	CheckedIn *time.Time `json:"checkedIn,omitempty"`
+	// LastRefusal is the relay's last refusal of a request from this computer, since the
+	// connector started, by its code (see refusalCode), and LastRefusalAt when.
+	LastRefusal   string     `json:"lastRefusal,omitempty"`
+	LastRefusalAt *time.Time `json:"lastRefusalAt,omitempty"`
+	// MailboxHeldUntil is while the mailbox sends nothing, as the relay asked for a pause
+	// or refused this computer, and MailboxHeldFor the relay's code.
+	MailboxHeldUntil *time.Time `json:"mailboxHeldUntil,omitempty"`
+	MailboxHeldFor   string     `json:"mailboxHeldFor,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
 }
@@ -223,8 +247,17 @@ func (p *pilot) view() pilotView {
 	if v.Alerts {
 		v.SleepPhoneLimit = p.sleepHeld // an alert that's off reaches no phone, held back or not
 		v.SleepWatchedElsewhere = p.watchedElsewhere
+		if took := p.took; !took.IsZero() {
+			v.CheckedIn = &took
+		}
+	}
+	if at := p.lastRefusalAt; !at.IsZero() {
+		v.LastRefusal, v.LastRefusalAt = p.lastRefusal, &at
 	}
 	p.mu.Unlock()
+	if until, code := p.box.held(p.now()); !until.IsZero() {
+		v.MailboxHeldUntil, v.MailboxHeldFor = &until, code
+	}
 	seen := map[string]bool{}
 	for _, reg := range p.reg.All() {
 		seen[reg.Device] = true
@@ -255,10 +288,11 @@ func (p *pilot) current() (proof string, held bool) {
 	return p.st.Proof, p.heldLocked(p.st.Proof)
 }
 
-// hold is the one rule every request to the relay goes through (push.Relay.Hold): under
-// a purchase the relay refused (402) the connector asks nothing, and answers the relay's
-// 402 itself, until a phone hands a proof on (see setProof). A computer whose owner let
-// Pilot Light go costs the relay and the store nothing.
+// hold is the one rule every request to the relay goes through (push.Relay.Hold, with
+// paid as push.Relay.Done): under a purchase the relay refused (402) the connector asks
+// nothing, and answers the relay's 402 itself, until a phone hands a proof on (see
+// setProof). A computer whose owner let Pilot Light go costs the relay and the store
+// nothing.
 func (p *pilot) hold(proof string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -272,12 +306,16 @@ func (p *pilot) heldLocked(proof string) bool { return proof != "" && p.unpaid =
 
 // paid notes how the relay answered a request under proof: a 402 not_subscribed is kept,
 // and anything it took clears one, letting the heartbeat and the mailbox go again. Any
-// answer about the stored purchase is the one a phone handing it on asked for (ask).
+// answer about the stored purchase is the one a phone handing it on asked for (ask), but
+// for the relay's failure or its rate limit, after which askRenewal asks again.
 func (p *pilot) paid(proof string, err error) {
 	var e *push.Error
-	answered := err == nil || errors.As(err, &e)
+	answered := err == nil || errors.As(err, &e) && e.Status < 500 && e.Status != http.StatusTooManyRequests
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if e != nil && !p.heldLocked(proof) { // hold's answer is none of the relay's
+		p.lastRefusal, p.lastRefusalAt = refusalCode(e), p.now().Round(0)
+	}
 	if answered && proof == p.st.Proof {
 		p.ask = false
 	}
@@ -289,6 +327,15 @@ func (p *pilot) paid(proof string, err error) {
 		p.pokeHeartbeat()
 		p.pokeMailbox()
 	}
+}
+
+// refusalCode names the relay's refusal: its code, or its HTTP status for an answer with
+// none, as from Cloudflare in front of it.
+func refusalCode(e *push.Error) string {
+	if e.Code != "" {
+		return e.Code
+	}
+	return strconv.Itoa(e.Status)
 }
 
 // standing is whether the stored purchase counts, as every reader of it sees it: active,
@@ -316,6 +363,9 @@ func (p *pilot) askRenewal() {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now()
 	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
+	if p.heard.After(now) {
+		p.heard = time.Time{} // the wall clock was set back: an ask is due
+	}
 	since := now.Sub(p.heard)
 	// A proof handed on is asked about at once, and while the relay can't be reached,
 	// each minute.
@@ -330,7 +380,6 @@ func (p *pilot) askRenewal() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_, err := p.relay.Send(ctx, proof, p.connectorID(), nil)
-	p.paid(proof, err)
 	if err != nil {
 		log.Printf("Pilot Light: asking the relay whether the purchase renewed: %v", err)
 	}
@@ -478,13 +527,18 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	// The app was removed from Ovenlight on this phone, which deleted its key: nothing
 	// sealed for that key, the sleep alert included, would open.
 	if body.Remove {
-		if err := p.reg.Remove(slug, c.DeviceID, body.Key, c.userID()); err != nil {
+		removed, err := p.reg.Remove(slug, c.DeviceID, body.Key, c.userID())
+		if err != nil {
 			n.logf("notifications: forgetting a device: %v", err)
 			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
 			return
 		}
-		p.pokeHeartbeat()
-		p.pokeMailbox()
+		if removed {
+			if c.Role == RoleOwner {
+				p.pokeHeartbeat()
+			}
+			p.registered()
+		}
 		writeJSON(w, http.StatusOK, struct{}{})
 		return
 	}
@@ -511,7 +565,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		if reg.Owner {
 			p.pokeHeartbeat()
 		}
-		p.pokeMailbox()
+		p.registered()
 	}
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)
@@ -670,7 +724,6 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		return notified{}, nil
 	}
 	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
-	p.paid(proof, err)
 	sent := p.settle(slug, sentTo, results)
 	if err != nil {
 		err = relayRefusal(err)
@@ -782,8 +835,10 @@ func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
 }
 
 // sweepPush forgets the registrations of apps no longer published and of devices that
-// no longer reach their app. With no config file read, it forgets none.
-func (d *daemon) sweepPush() {
+// no longer reach their app: with inTailnet, the guest sync's from the tailnet's device
+// list, also of devices it says the tailnet no longer holds. With no config file read, it
+// forgets none.
+func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	if d.pilot == nil {
 		return
 	}
@@ -803,21 +858,29 @@ func (d *daemon) sweepPush() {
 	}); err != nil {
 		log.Printf("notifications: renaming the registrations of moved devices: %v", err)
 	}
-	keep := d.reachesApp(cfg)
+	reaches := d.reachesApp(cfg)
+	keep := func(reg push.Registration) bool { return reaches(reg) && (inTailnet == nil || inTailnet(reg)) }
 	// The mailbox learns of each first, so a round that finds the registration gone also
 	// finds its revocation.
-	d.pilot.revokeCopies(slices.DeleteFunc(d.pilot.reg.All(), keep))
+	gone := slices.DeleteFunc(d.pilot.reg.All(), keep)
+	d.pilot.revokeCopies(gone)
 	err := d.pilot.reg.Keep(keep)
 	if err != nil {
 		log.Printf("notifications: forgetting devices that no longer reach their apps: %v", err)
+	}
+	// The relay's armed sleep alert, sealed for the owner's phones, leaves a phone gone at
+	// the next check-in it takes.
+	if slices.ContainsFunc(gone, func(reg push.Registration) bool { return reg.Owner && reg.Sleep && reg.To != nil }) {
+		d.pilot.pokeHeartbeat()
 	}
 }
 
 // heartbeatLoop keeps the relay watching for the sleep alert while Pilot Light covers
 // it, the alert is on and an owner's device takes it. It checks every 30 seconds on the
-// wall clock, so after the computer wakes it checks in within half a minute. As the
-// connector stops, the loop sends the stop itself, after any check-in under way, so none
-// can land after it and arm the alarm again.
+// wall clock, so after the computer wakes it checks in within half a minute, or once
+// awake wakeQuiet if the watch sent its alert meanwhile. As the connector stops, the loop
+// sends the stop itself, after any check-in under way, so none can land after it and arm
+// the alarm again.
 func (d *daemon) heartbeatLoop() {
 	p := d.pilot
 	p.mu.Lock()
@@ -827,6 +890,7 @@ func (d *daemon) heartbeatLoop() {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for {
+		p.noteAwake()
 		d.heartbeat()
 		p.askRenewal() // after the check-in, whose answer may have said it renewed
 		select {
@@ -839,19 +903,40 @@ func (d *daemon) heartbeatLoop() {
 	}
 }
 
+// noteAwake notes that the heartbeat loop runs now. A run more than 3 minutes after the
+// last, or before it, means the computer slept (or its clock moved) in between, and has
+// been awake only since. Go's timers stop while the computer sleeps, so only the wall
+// clock shows a sleep.
+func (p *pilot) noteAwake() {
+	now := p.now().Round(0)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if gap := now.Sub(p.ran); !p.ran.IsZero() && (gap > 3*time.Minute || gap < 0) {
+		p.awake = now
+	}
+	p.ran = now
+}
+
 func (d *daemon) heartbeat() {
 	p := d.pilot
 	proof, held := p.current()
 	usable := proof != "" && !held
 	p.mu.Lock()
 	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
+	took, awake := p.took, p.awake
 	p.mu.Unlock()
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
+	if last.After(now) {
+		last = time.Time{} // the wall clock was set back: a check-in is due
+	}
 	since := now.Sub(last)
 	owners := sealable(d.ownerDevices())
 	want := usable && !alertsOff && len(owners) > 0
 	line := lineKey(proof, owners)
 	dirty := p.dirty.Load()
+	// armed is whether the relay's watch has yet to send its alert, which it does two
+	// check-ins and a minute after the last it took.
+	armed := watched != "" && now.Sub(took) < 2*p.every+time.Minute
 	switch {
 	case !want && watched == "":
 		// Nothing to check in, so no answer will say the line holds any phone back.
@@ -861,6 +946,8 @@ func (d *daemon) heartbeat() {
 		return
 	case since < time.Minute:
 		return // the relay takes one check-in a minute
+	case want && !armed && now.Sub(awake) < wakeQuiet:
+		return // a short wake in a sleep whose alert went arms no other
 	case want && proof == refused && !dirty && since < time.Hour:
 		return // asked again hourly: a place can free up, as when another connector stops
 	case want && line == full && !dirty && since < time.Hour:
@@ -918,7 +1005,6 @@ func lineKey(proof string, phones []keyed) string {
 // and records the outcome, line naming the check-in. It reports whether the relay took it.
 func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, line string, now time.Time) bool {
 	watching, held, err := p.relay.Heartbeat(ctx, proof, p.connectorID(), p.every, down)
-	p.paid(proof, err)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastBeat = now
@@ -935,7 +1021,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		}
 		st.Watched = ""
 		if watching {
-			st.Watched = proof
+			st.Watched, p.took = proof, now
 		}
 	case refusedForGood(err):
 		var e *push.Error
@@ -1025,15 +1111,8 @@ func (d *daemon) awaitHeartbeatStop() {
 
 // ownerDevices is the owner's phones that take the sleep alert, from any app here.
 func (d *daemon) ownerDevices() []push.Registration {
-	cfg := d.config()
-	owners := map[string]string{}
-	for _, n := range d.snapshot() {
-		owners[n.App().Slug] = n.ownerLogin()
-	}
-	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool {
-		app, ok := cfg.Find(reg.App)
-		return !ok || !d.stillReaches(reg, app, owners[reg.App])
-	})
+	reaches := d.reachesApp(d.config())
+	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) })
 }
 
 // publishedNames is the names of up to max published apps, for the sleep alert, and how

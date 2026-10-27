@@ -16,9 +16,8 @@ import (
 // notifications refused for want of a purchase, those the relay held back past its 10
 // phones, the claims that waited for this computer,
 // and the times a person's phone had no copy, or an old one, while it couldn't reach it.
-// They stay on this computer in <state>/pilot-counts.json, for countsKept.
+// They stay on this computer in <state>/pilot-counts.json, for as long as they're shown.
 const (
-	countsKept  = 30 * 24 * time.Hour
 	countsShown = 7 // days, today included
 	countsSave  = time.Minute
 	// maxWait is the longest claim wait counted: an invite lasts a week, plus its grace.
@@ -150,7 +149,7 @@ func (c *pilotCounts) missed(slug, device string, none, old int, kept bool) {
 	})
 }
 
-// flush saves the counts, the ones older than countsKept left out.
+// flush saves the counts, the ones no longer shown left out.
 func (c *pilotCounts) flush() {
 	if c == nil {
 		return
@@ -161,7 +160,7 @@ func (c *pilotCounts) flush() {
 		c.save.Stop()
 		c.save = nil
 	}
-	oldest := c.now().Add(-countsKept).Format(time.DateOnly)
+	oldest := c.now().AddDate(0, 0, 1-countsShown).Format(time.DateOnly)
 	for slug, days := range c.days {
 		maps.DeleteFunc(days, func(day string, _ *dayCounts) bool { return day < oldest })
 		if len(days) == 0 {

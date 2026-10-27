@@ -2,7 +2,7 @@ package push
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -28,18 +28,20 @@ type Device struct {
 // Put stores one object in the mailbox: kind is BoxBody, BoxManifest (with its seq) or
 // BoxStarter (with its expiry).
 func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, data []byte, seq int64, expires time.Time) error {
-	header := http.Header{
-		"Content-Type":        {"application/octet-stream"},
-		"Authorization":       {"Bearer " + proof},
-		"Ovenlight-Connector": {connector},
-	}
+	header := boxHeader("application/octet-stream", proof, connector)
 	switch kind {
 	case BoxManifest:
 		header.Set("Ovenlight-Seq", strconv.FormatInt(seq, 10))
 	case BoxStarter:
 		header.Set("Ovenlight-Expires", strconv.FormatInt(expires.UnixMilli(), 10))
 	}
-	return r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, proof, data, header, nil)
+	return r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, proof, data, header, nil, maxAnswer)
+}
+
+// boxHeader carries the proof and the connector's ID for a PUT or an index, whose body
+// the relay reads only once they pass.
+func boxHeader(contentType, proof, connector string) http.Header {
+	return http.Header{"Content-Type": {contentType}, "Authorization": {"Bearer " + proof}, "Ovenlight-Connector": {connector}}
 }
 
 // Index sends the connector's full list of objects, as kind/name. The relay deletes this
@@ -51,7 +53,11 @@ func (r *Relay) Index(ctx context.Context, proof, connector string, names []stri
 	var reply struct {
 		Missing []string `json:"missing"`
 	}
-	err := r.post(ctx, "/v1/box/index", proof, map[string]any{"connector": connector, "names": names}, &reply)
+	data, err := json.Marshal(map[string]any{"names": names})
+	if err != nil {
+		return nil, err
+	}
+	err = r.do(ctx, http.MethodPost, "/v1/box/index", proof, data, boxHeader("application/json", proof, connector), &reply, maxIndexAnswer)
 	return reply.Missing, err
 }
 
@@ -59,20 +65,8 @@ func (r *Relay) Index(ctx context.Context, proof, connector string, names []stri
 // checks its mailbox, and returns what became of each, in order: StatusSent, StatusGone,
 // StatusFailed or StatusPaced. It stops at the first batch the relay refuses.
 func (r *Relay) Wake(ctx context.Context, proof, connector string, devices []Device) ([]Result, error) {
-	var results []Result
-	for start := 0; start < len(devices); start += MaxBatch {
-		batch := devices[start:min(start+MaxBatch, len(devices))]
-		var reply struct {
-			Results []Result `json:"results"`
-		}
-		err := r.post(ctx, "/v1/wake", proof, map[string]any{"connector": connector, "devices": batch}, &reply)
-		if err != nil {
-			return results, err
-		}
-		if len(reply.Results) != len(batch) {
-			return results, fmt.Errorf("the relay answered %d results for %d devices", len(reply.Results), len(batch))
-		}
-		results = append(results, reply.Results...)
+	if len(devices) == 0 {
+		return nil, nil
 	}
-	return results, nil
+	return batched(ctx, r, "/v1/wake", proof, connector, "devices", devices)
 }
