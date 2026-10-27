@@ -335,7 +335,7 @@ class PilotLightStore(
      * 6), so a resubscribe made in the Play Store, with a new token, is found and acknowledged.
      */
     private var boughtHere: Boolean
-        get() = preferences.getBoolean(BOUGHT_HERE_KEY) || holdsOne
+        get() = preferences.getBoolean(BOUGHT_HERE_KEY)
         set(value) = preferences.putBoolean(BOUGHT_HERE_KEY, value)
 
     /** This phone ever bought Pilot Light on Play: Manage subscription shows, for one on hold that Play no longer returns too. */
@@ -353,9 +353,6 @@ class PilotLightStore(
     private var acknowledged: String?
         get() = preferences.getString(ACKNOWLEDGED_KEY)
         set(value) = if (value == null) preferences.remove(ACKNOWLEDGED_KEY) else preferences.putString(ACKNOWLEDGED_KEY, value)
-
-    /** Play hasn't heard the saved purchase was taken: a failed acknowledgment is asked again, since Play refunds after 3 days without. */
-    private val owesAcknowledgment: Boolean get() = token != null && acknowledged != token
 
     /** This phone's own purchase as connectors and the relay take it. */
     val ownProof: String? get() = token?.let { "play:$it" }
