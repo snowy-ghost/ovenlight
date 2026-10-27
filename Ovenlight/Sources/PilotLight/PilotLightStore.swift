@@ -748,7 +748,7 @@ struct PilotLightPitch: View {
                 .font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 12) {
-                Label("Even while your computer sleeps, your apps and invites open as you left them.", systemImage: "moon.zzz")
+                Label("Even while your computer sleeps, your apps open as you left them, and so do invites you send to someone.", systemImage: "moon.zzz")
                 Label("Hear when your computer can’t be reached.", systemImage: "bell.badge")
                 Label("Your apps can notify you and the people you share them with.", systemImage: "app.badge")
                 Label("Sealed on your computer, so nobody in between can read them.", systemImage: "lock")
