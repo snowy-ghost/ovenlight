@@ -498,7 +498,13 @@ func (s *scene) guest(slug, name string, dev Identity) string {
 // invite opens an invite to the app for name, whose starter copy it follows.
 func (s *scene) invite(slug, name string) *starter {
 	s.t.Helper()
-	res, err := s.d.createInvite(guestRef{To: name}, slug, "terminal", false)
+	return s.inviteFor(slug, name, guestRef{To: name})
+}
+
+// inviteFor is invite for whoever ref says, called name.
+func (s *scene) inviteFor(slug, name string, ref guestRef) *starter {
+	s.t.Helper()
+	res, err := s.d.createInvite(ref, slug, "terminal", false)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -1773,6 +1779,93 @@ func TestMailboxScenarios(t *testing.T) {
 			a.nonce.Store(false)
 		}},
 	}...)
+	for _, down := range []bool{true, false} {
+		// Annie's phone is the only one Eugene's ID ever had, so the starter of the owner's
+		// invite for another of Eugene's devices holds Annie's data. Once the phone is moved
+		// to Annie, the invite is for a fresh person, and within the pace the next round
+		// sends the starter built as them, or with the app down, takes the old one away.
+		cases = append(cases, scenario{fmt.Sprintf("20 a starter for the only phone a person had, renamed, the app down %v", down), func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			eugene := s.guest("coach", "Eugene", samDev)
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			st := s.inviteFor("coach", "Eugene", guestRef{Person: eugene})
+			s.round(0)
+			userID := func() string {
+				var who struct {
+					UserID string `json:"userId"`
+				}
+				if man := s.starterOf(st); man != nil {
+					json.Unmarshal(man.Whoami, &who)
+				}
+				return who.UserID
+			}
+			if got := userID(); got != "guest:"+eugene {
+				t.Fatalf("before the move, the starter is %q's", got)
+			}
+			if _, err := s.d.moveDevice("nSam", guestRef{To: "Annie"}); err != nil {
+				t.Fatal(err)
+			}
+			a := s.apps["coach"]
+			a.down.Store(down)
+			s.round(time.Minute)
+			s.d.sh.mu.Lock()
+			fresh := s.d.sh.st.invite(st.invite.ID).Person
+			s.d.sh.mu.Unlock()
+			if want := map[bool]string{true: "", false: "guest:" + fresh}[down]; userID() != want || fresh == eugene {
+				t.Errorf("a minute after the move, the starter is %q's, not %q's", userID(), want)
+			}
+			a.down.Store(false)
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+		}})
+	}
+	for _, large := range []bool{false, true} {
+		// Moved to Annie, who has a phone of her own, the phone's slot holds Eugene's copy no
+		// longer, even while the app can't build Annie's, or is past maxBoxApp.
+		cases = append(cases, scenario{fmt.Sprintf("20 a phone moved to someone else, the app down or past the most the mailbox holds %v", large), func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			annie := s.guest("coach", "Annie", leeDev)
+			s.phone("coach", leeDev, "Annie", "d4", true)
+			eugene := s.guest("coach", "Eugene", samDev)
+			s.d.sh.mu.Lock()
+			s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+			s.d.sh.mu.Unlock()
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			s.round(0)
+			a := s.apps["coach"]
+			// The owner's copy, kept within its pace, counts as all the mailbox holds of the app.
+			size := func(n int64) (was int64) {
+				s.d.pilot.box.ledger.Edit(func(r *mailbox.Record) {
+					h := r.Slots[slotOf(t, owner.device)].Bodies[0]
+					c := r.Bodies[h]
+					was, c.Size = c.Size, n
+					r.Bodies[h] = c
+				})
+				return was
+			}
+			var was int64
+			if large {
+				was = size(maxBoxApp)
+			} else {
+				a.down.Store(true)
+			}
+			if _, err := s.d.moveDevice("nSam", guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			s.round(time.Minute)
+			if man := s.manifest(phone); man.Kind != mailbox.KindOff || large != s.d.pilot.box.tooLargeApps()["coach"] {
+				t.Errorf("a minute after the move, the phone's slot is %s, %s", man.Kind, man.Whoami)
+			}
+			if large {
+				size(was)
+			}
+			a.down.Store(false)
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+		}})
+	}
 	cases = append(cases, []scenario{
 		{"19 an edit, then the lid closes", func(t *testing.T, s *scene) {
 			// An edit within the pace goes once the app has been quiet mailboxAfterWrite, so

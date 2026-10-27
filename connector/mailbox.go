@@ -301,6 +301,7 @@ type boxTarget struct {
 	device  *mailbox.Revocation // a revocation's, kept in the ledger since the registration is gone
 	wake    *push.Address       // the phone to wake once a change lands, nil for none
 	phone   string              // a copy's device, by its tailnet ID
+	as      string              // who a copy or starter is built as (see job)
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -457,6 +458,7 @@ type job struct {
 	host   string
 	key    string // in tried
 	userID string // the person, or the invite's pseudo-person
+	as     string // who it's built as, by user ID: the person, or the person invited
 	regs   []keyed
 	inv    *Invite
 	man    *copies.Manifest
@@ -513,15 +515,17 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 			for _, reg := range people[userID] {
 				keys = append(keys, slotKey(reg))
 			}
-			if !r.paced(keys...) && !r.unchanged(app.Slug, keys...) {
-				jobs = append(jobs, &job{n: n, host: host, key: app.Slug + " " + userID, userID: userID, regs: people[userID]})
+			if r.moved(userID, keys...) || !r.paced(keys...) && !r.unchanged(app.Slug, keys...) {
+				jobs = append(jobs, &job{n: n, host: host, key: app.Slug + " " + userID, userID: userID, as: userID, regs: people[userID]})
 			}
 		}
 		if app.Shareable && app.KeepWarm != keepWarmOff {
 			d.sh.mu.Lock()
 			for _, inv := range d.sh.st.Invites {
-				if key := starterKey(inv, host); inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && key != "" && !r.paced(key) && !r.unchanged(app.Slug, key) {
-					jobs = append(jobs, &job{n: n, host: host, key: key, userID: starterMember(inv.ID), inv: &inv})
+				as := Guest{Person: inv.Person}.UserID()
+				if key := starterKey(inv, host); inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && key != "" &&
+					(r.moved(as, key) || !r.paced(key) && !r.unchanged(app.Slug, key)) {
+					jobs = append(jobs, &job{n: n, host: host, key: key, userID: starterMember(inv.ID), as: as, inv: &inv})
 				}
 			}
 			d.sh.mu.Unlock()
@@ -660,16 +664,19 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 // decide turns an app's builds into what the mailbox should hold. A person the app
 // refuses their start page gets the off record on each device, as a direct copy's 404
 // wipes it, and a starter it refuses goes. Every other failure, and every job the round
-// didn't get to, keeps what was last sent, and brings a retry (see retry).
+// didn't get to, keeps what was last sent, and brings a retry (see retry), and so does an
+// app past maxBoxApp, but for a copy or starter last built as someone else (see moved),
+// which goes as a refused one does.
 func (r *boxRound) decide(app string, jobs []*job) {
 	var objs []*boxTarget
+	offs := map[string]*boxTarget{} // for the moved slots, should the app be past maxBoxApp
 	for _, j := range jobs {
 		failed := j.man == nil && !errors.Is(j.err, copies.ErrNoCopy)
 		if failed {
 			r.retry(app)
 		}
 		if j.inv != nil {
-			if failed {
+			if failed && !r.moved(j.as, j.key) {
 				r.kept[j.key] = true
 			} else if t := r.starter(j); t != nil {
 				objs = append(objs, t)
@@ -679,7 +686,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		for _, reg := range j.regs {
 			key := slotKey(reg)
 			switch {
-			case errors.Is(j.err, copies.ErrNoCopy):
+			case errors.Is(j.err, copies.ErrNoCopy), failed && r.moved(j.as, key):
 				r.off(key, app, j.host, reg)
 			case failed:
 				r.kept[key] = true
@@ -687,14 +694,22 @@ func (r *boxRound) decide(app string, jobs []*job) {
 				pushKey := reg.key
 				objs = append(objs, &boxTarget{key: key, app: app,
 					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: j.man.Made, Whoami: j.man.Whoami, Entries: r.entries(j.man, j.n.copies, j.userID)},
-					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration), phone: reg.Device})
+					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration), phone: reg.Device, as: j.as})
+				if r.moved(j.as, key) {
+					offs[key] = r.revocation(key, app, j.host, mailbox.KindOff, reg.key, wakeFor(reg.Registration))
+				}
 			}
 		}
 	}
 	if r.bodiesSize(app, objs) > maxBoxApp {
 		r.tooLarge[app] = true
 		for _, t := range objs {
-			r.kept[t.key] = true
+			switch {
+			case offs[t.key] != nil:
+				r.add(offs[t.key])
+			case !r.moved(t.as, t.key):
+				r.kept[t.key] = true
+			}
 		}
 		return
 	}
@@ -724,6 +739,17 @@ func (r *boxRound) off(key, app, host string, reg keyed) {
 	if slot, ok := r.rec.Slots[key]; ok && slot.Device == nil && (slot.Kind == mailbox.KindCopy || slot.Kind == mailbox.KindOff && r.now.Before(slot.Until)) {
 		r.add(r.revocation(key, app, host, mailbox.KindOff, reg.key, wakeFor(reg.Registration)))
 	}
+}
+
+// moved is whether any of the slots holds a copy or starter last built as someone other
+// than as, as after a phone moved to another person or an invite went to a fresh one: it
+// isn't kept as it is, by the pace, a failed build or the app's size, since it may hold
+// another person's data.
+func (r *boxRound) moved(as string, keys ...string) bool {
+	return slices.ContainsFunc(keys, func(key string) bool {
+		slot, ok := r.rec.Slots[key]
+		return ok && (slot.Kind == mailbox.KindCopy || slot.Kind == mailbox.KindStarter) && slot.As != as
+	})
 }
 
 // paced is whether every one of the slots was sent a copy within the pace, and none may
@@ -899,7 +925,7 @@ func (r *boxRound) starter(j *job) *boxTarget {
 		return nil
 	}
 	expires := j.inv.Expires.Add(claimGrace).UTC()
-	return &boxTarget{key: j.key, app: j.n.App().Slug, expires: expires,
+	return &boxTarget{key: j.key, app: j.n.App().Slug, expires: expires, as: j.as,
 		man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: j.host, Made: j.man.Made, Expires: &expires, Invite: j.inv.ID, Whoami: j.man.Whoami,
 			Entries: r.entries(&same, j.n.copies, j.userID)},
 		seal: func(plain []byte) ([]byte, error) { return seal.SealStarter(key, signer, plain) }}
@@ -1046,7 +1072,8 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 		delete(p.box.landed, t.key)
 		slot, had := r.rec.Slots[t.key]
 		changed := !had || t.sum() != slot.Sum
-		lost := missing[t.key] || !changed && slices.ContainsFunc(t.bodies(), func(h string) bool { return missing[push.BoxBody+"/"+r.rec.Bodies[h].Name] })
+		// One last built as someone else is as good as lost (see moved).
+		lost := missing[t.key] || t.as != "" && r.moved(t.as, t.key) || !changed && slices.ContainsFunc(t.bodies(), func(h string) bool { return missing[push.BoxBody+"/"+r.rec.Bodies[h].Name] })
 		switch {
 		case p.box.waiting(t, t.key, t.sum(), r.now):
 		case t.revocation() && (lost || changed):
@@ -1159,7 +1186,7 @@ targets:
 				owed = &push.Device{To: *t.wake, Record: base64.StdEncoding.EncodeToString(object)}
 			}
 			sent = append(sent, sentSlot{t, mailbox.Slot{App: t.app, Host: t.man.Host, Kind: t.man.Kind, Seq: seq, Sum: t.sum(), Sent: r.now,
-				Bodies: t.bodies(), Device: t.device, Until: until, Early: early[t.key], Wake: owed}, changed})
+				Bodies: t.bodies(), Device: t.device, Until: until, Early: early[t.key], Wake: owed, As: t.as}, changed})
 		case isStale(err) && kind == push.BoxStarter:
 			r.retry(t.app) // a lost race
 		case isStale(err), objectRefused(err):
