@@ -44,9 +44,11 @@ class PushRegistration(
      * another phone, say); a connector doesn't rewrite one that hasn't changed.
      */
     private val sent = ConcurrentHashMap<String, String>()
+
+    /** Registrations and removals on their way, by [slot]: through one node to one host, one at a time. */
     private val sending = mutableSetOf<String>()
 
-    /** Hosts whose registration on its way says something out of date: each is sent again once it's done. */
+    /** Registrations on their way, by [slot], that say something out of date: each is sent again once it's done. */
     private val stale = mutableSetOf<String>()
     private val misses = CopyMisses(preferences)
 
@@ -150,10 +152,13 @@ class PushRegistration(
     /** [session]: a session through the app's node, null while it can't make one. */
     internal fun registerIfDue(app: WebApp, session: () -> Send?) {
         val host = Discovery.normalizedHost(app.host)
+        val slot = slot(host, app.membershipID)
         // One sent stands until something it says changes (see registerAgain) or Ovenlight comes to the front, unless copies were missed since.
-        if ((sent.containsKey(host) && misses.counts(host) == null) || host in sending || host in pending) return
+        // A removal owed through the same node goes first, as the connector takes it to forget
+        // whatever that device registered for the app.
+        if ((sent.containsKey(host) && misses.counts(host) == null) || slot in sending || slot in pending) return
         val send = session() ?: return
-        sending += host
+        sending += slot
         scope.launch {
             try {
                 // The key is read, or made, off the main thread: Keystore and a file.
@@ -171,10 +176,10 @@ class PushRegistration(
                     null -> {}
                 }
             } finally {
-                sending -= host
+                sending -= slot
             }
             // What it said changed on its way: the registration as it is now goes after it.
-            if (stale.remove(host)) {
+            if (stale.remove(slot)) {
                 sent.remove(host)
                 registerIfDue(app, session)
             }
@@ -216,7 +221,7 @@ class PushRegistration(
         val host = Discovery.normalizedHost(app.host)
         off = if (on) off - host else off + host
         sent.remove(host)
-        if (host in sending) stale += host
+        outOfDate(host)
         nodes.node(app)?.let { registerIfDue(app, it) }
     }
 
@@ -230,7 +235,7 @@ class PushRegistration(
         val host = Discovery.normalizedHost(host)
         if (fcmAddress != null && push != (host in wanted)) {
             sent.remove(host)
-            if (host in sending) stale += host
+            outOfDate(host)
         }
         wanted = if (push) wanted + host else wanted - host
         notifying = if (notifies) notifying + host else notifying - host
@@ -361,7 +366,12 @@ class PushRegistration(
         val host = Discovery.normalizedHost(app.host)
         withContext(Dispatchers.IO) { keys.delete(host) }
         sent.remove(host)
-        if (host in sending) stale += host
+        outOfDate(host)
+    }
+
+    /** What's on its way to [host] says something out of date: it goes again once it's done. */
+    private fun outOfDate(host: String) {
+        stale += sending.filter { hostOf(it) == host }
     }
 
     /**
@@ -397,12 +407,11 @@ class PushRegistration(
         if (host in notifying) notifying = notifying - host
         notices.removeChannel(PushChannels.app(host))
         channels = null
-        // The removal names the key, so it's made before the key goes.
-        if (telling && key != null) {
-            pending = pending + (host to Pending(removal(keys.publicKey(key)), through, now().toEpochMilli()))
-        }
+        // The removal names the key, so it's made before the key goes. A device the owner removed is owed none.
+        val owed = if (telling && through !in devicesRemoved) key?.let { removal(keys.publicKey(it)) } else null
+        if (owed != null) pending = pending + (slot(host, through) to Pending(owed, through, now().toEpochMilli()))
         withContext(Dispatchers.IO) { keys.delete(host) }
-        if (telling && key != null) retryPending()
+        if (owed != null) retryPending()
         if (host in wanted) {
             wanted = wanted - host
             followWanted()
@@ -412,27 +421,28 @@ class PushRegistration(
     /**
      * Sends each removal still owed, through the node that reaches its computer. One is done once
      * the connector answers, but for its own failure (5xx), and given up on after 30 days, or once
-     * its membership has gone, as when the owner removed this phone and their connector forgot it
-     * with it. A membership left keeps its node until then (GuestManager.collectOrphans).
+     * its membership has gone. A membership left keeps its node until then
+     * (GuestManager.collectOrphans), but one whose device the owner removed owes nothing
+     * ([deviceRemoved]).
      */
     fun retryPending() {
-        for ((host, owed) in pending) {
-            if (host in sending) continue
+        for ((slot, owed) in pending) {
+            if (slot in sending) continue
             val node = if (owed.membershipID == null) nodes.owner else nodes.guestNode(owed.membershipID)
             if (node == null || now().toEpochMilli() - owed.since >= PENDING_FOR.inWholeMilliseconds) {
-                settle(host)
+                settle(slot)
                 continue
             }
             if (node.state.value != NodeState.Ready) continue
             val session = node.makeSession(TIMEOUT) ?: continue
-            sending += host
+            sending += slot
             scope.launch {
                 val outcome = try {
-                    post(owed.body, host, session)
+                    post(owed.body, hostOf(slot), session)
                 } finally {
-                    sending -= host
+                    sending -= slot
                 }
-                if (outcome != null && (outcome !is Outcome.Refused || outcome.status < 500)) settle(host)
+                if (outcome != null && (outcome !is Outcome.Refused || outcome.status < 500)) settle(slot)
             }
         }
     }
@@ -440,12 +450,27 @@ class PushRegistration(
     /** Guest memberships an app's removal is being made through (see [forget]). */
     private var forgetting = listOf<String>()
 
+    /** Guest memberships whose device the owner removed (see [deviceRemoved]). */
+    private val devicesRemoved = mutableSetOf<String>()
+
     /** Whether a removal is still owed through a guest membership's node, which keeps it. */
     fun owes(membershipID: String): Boolean = membershipID in forgetting || pending.values.any { it.membershipID == membershipID }
 
-    private fun settle(host: String) {
-        val through = pending[host]?.membershipID
-        pending = pending - host
+    /**
+     * The owner removed this phone's device from a guest membership, and their connector forgot
+     * this phone with it. Every removal owed through it is dropped unsent, the ones its apps'
+     * removals queue from now on too, so the membership logs out at once: its node could never
+     * send them.
+     */
+    fun deviceRemoved(membershipID: String) {
+        devicesRemoved += membershipID
+        val owed = pending
+        if (owed.values.any { it.membershipID == membershipID }) pending = owed.filterValues { it.membershipID != membershipID }
+    }
+
+    private fun settle(slot: String) {
+        val through = pending[slot]?.membershipID
+        pending = pending - slot
         if (through != null) onRemovalSettled()
     }
 
@@ -465,8 +490,10 @@ class PushRegistration(
     @Serializable
     private class Reply(val push: Boolean = false, val notifies: Boolean = false)
 
+    /** The removals owed, by [slot]. One saved by its host alone is put under its slot as it's read. */
     private var pending: Map<String, Pending>
         get() = preferences.getString(PENDING_KEY)?.let { runCatching { json.decodeFromString<Map<String, Pending>>(it) }.getOrNull() }.orEmpty()
+            .mapKeys { (key, owed) -> slot(hostOf(key), owed.membershipID) }
         set(value) = preferences.putString(PENDING_KEY, json.encodeToString(value))
 
     companion object {
@@ -486,6 +513,15 @@ class PushRegistration(
 
         private const val TIMEOUT = 20_000L
         private val json = Json { ignoreUnknownKeys = true }
+
+        /**
+         * A host and the node that reaches it: the host alone for the owner's node, and with the
+         * guest membership after a space for its node. A removal owed through one node holds
+         * back no registration through another.
+         */
+        private fun slot(host: String, membershipID: String?) = if (membershipID == null) host else "$host $membershipID"
+
+        private fun hostOf(slot: String) = slot.substringBefore(' ')
 
         /** Posts a registration. Null when the connector couldn't be reached. */
         suspend fun post(body: String, host: String, send: Send): Outcome? {

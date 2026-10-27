@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Request
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,6 +41,7 @@ private val echoInvite = InviteLink.parse(
     allowLocalHTTP = false,
 )
 private const val claimURL = "https://echo-board.taildef456.ts.net/__ovenlight/claim"
+private const val echoPushURL = "https://echo-board.taildef456.ts.net/__ovenlight/push"
 private const val echoPeer = """"k2":{"HostName":"echo-board","DNSName":"echo-board.taildef456.ts.net.","OS":"linux","Online":true,"UserID":1}"""
 private val guestRunning = status("Running", peers = echoPeer, suffix = "taildef456.ts.net")
 private val guideInvite = echoInvite.copy(
@@ -70,6 +72,8 @@ private class FakeStarters : Starters {
 private fun answer(status: Int, json: String, code: String? = null) =
     FetchResponse(status, json.toByteArray(), if (code == null) emptyMap() else mapOf(ConnectorError.header to code))
 
+private fun bodyOf(request: Request) = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+
 // Android only: iOS doesn't unit test its managers, and the plan asks for the join and claim flow.
 @OptIn(ExperimentalCoroutinesApi::class)
 class GuestManagerTests {
@@ -82,6 +86,7 @@ class GuestManagerTests {
     private fun TestScope.setup(
         clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow,
         renewPushKey: suspend (WebApp) -> Unit = {}, forgetPush: suspend (WebApp) -> Unit = {}, owesRemoval: (String) -> Boolean = { false },
+        deviceRemoved: (String) -> Unit = {},
     ): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
@@ -93,9 +98,30 @@ class GuestManagerTests {
         val router = Router()
         val guests = GuestManager(
             nodes, registry, router, backgroundScope, { testScheduler.currentTime }, {}, isOnline = online, wallClock = wallClock, renewPushKey = renewPushKey,
-            owesRemoval = owesRemoval,
+            owesRemoval = owesRemoval, deviceRemoved = deviceRemoved,
         )
         return Setup(clients, nodes, registry, router, guests)
+    }
+
+    /**
+     * A setup with Pilot Light's registrations, wired to the guests as the app model wires them.
+     * [forgotten] runs once each removed app's registration is forgotten, which reads the keys
+     * on a thread of their own.
+     */
+    private fun TestScope.withPush(keys: PushKeys, now: () -> Instant = Instant::now, forgotten: suspend (WebApp) -> Unit = {}): Pair<Setup, PushRegistration> {
+        lateinit var push: PushRegistration
+        lateinit var s: Setup
+        s = setup(
+            forgetPush = {
+                push.forget(it, s.registry.apps)
+                forgotten(it)
+            },
+            owesRemoval = { push.owes(it) }, deviceRemoved = { push.deviceRemoved(it) },
+        )
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), now = now)
+        push.onRemovalSettled = { backgroundScope.launch { s.guests.collectOrphans() } }
+        backgroundScope.launch { s.registry.appsFlow.drop(1).collect { launch { s.guests.collectOrphans() } } }
+        return s to push
     }
 
     @Test
@@ -500,21 +526,15 @@ class GuestManagerTests {
     fun testALeaveStillTellsTheConnector() = runTest {
         var clock = Instant.parse("2026-10-27T08:00:00Z")
         val keys = PushKeys(File(folder, "push-keys.json"), KeySeal.random(), FakeSealing())
-        lateinit var push: PushRegistration
-        lateinit var s: Setup
-        s = setup(forgetPush = { push.forget(it, s.registry.apps) }, owesRemoval = { push.owes(it) })
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), now = { clock })
-        // As the app model wires them.
-        push.onRemovalSettled = { backgroundScope.launch { s.guests.collectOrphans() } }
-        backgroundScope.launch { s.registry.appsFlow.drop(1).collect { launch { s.guests.collectOrphans() } } }
+        val (s, push) = withPush(keys, now = { clock })
         s.clients.anyStatus = guestRunning
         var asleep = true
         val removals = mutableListOf<JsonObject>()
         s.clients.respond = { request ->
             when (request.url.toString()) {
                 claimURL -> answer(200, "{}")
-                "https://echo-board.taildef456.ts.net/__ovenlight/push" -> {
-                    removals += Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+                echoPushURL -> {
+                    removals += bodyOf(request)
                     if (asleep) null else answer(200, "{}")
                 }
                 else -> null
@@ -554,6 +574,127 @@ class GuestManagerTests {
         runCurrent()
         assertNull("given up on after 30 days", s.nodes.guestNode(emptied))
         assertTrue(s.clients.nodes.last().loggedOut)
+    }
+
+    /**
+     * The owner removed this phone's device, and their connector forgot the phone with it, so
+     * the membership owes it nothing: each removal owed through it, one for an app removed while
+     * its computer slept and the one its last app's removal makes, is dropped unsent, and the
+     * node logs out at once rather than wait 30 days on a device that's gone.
+     */
+    @Test
+    fun testADeviceTheOwnerRemovedOwesNothing() = runTest {
+        val keys = PushKeys(File(folder, "push-keys.json"), KeySeal.random(), FakeSealing())
+        val forgotten = Channel<WebApp>(Channel.UNLIMITED)
+        val (s, push) = withPush(keys, forgotten = { forgotten.send(it) })
+        val notesInvite = echoInvite.copy(app = "notes", invite = "8b2d4e6f1a", host = "notes.taildef456.ts.net", name = "Notes", key = "tskey-auth-" + "kGuest2-NotReal")
+        val notesPeer = """"k3":{"HostName":"notes","DNSName":"notes.taildef456.ts.net.","OS":"linux","Online":true,"UserID":1}"""
+        s.clients.anyStatus = status("Running", peers = "$echoPeer,$notesPeer", suffix = "taildef456.ts.net")
+        val posted = Channel<JsonObject>(Channel.UNLIMITED)
+        s.clients.respond = { request ->
+            when (request.url.toString()) {
+                claimURL, "https://notes.taildef456.ts.net/__ovenlight/claim" -> answer(200, "{}")
+                echoPushURL, "https://notes.taildef456.ts.net/__ovenlight/push" -> {
+                    posted.trySend(bodyOf(request))
+                    // Notes' computer is asleep.
+                    if (request.url.host == notesInvite.host) null else answer(200, """{"notifies":true}""")
+                }
+                else -> null
+            }
+        }
+        s.guests.accept(echoInvite)
+        s.guests.accept(notesInvite)
+        val membership = s.nodes.memberships.memberships.single().id
+        val echo = s.registry.apps.single { it.host == echoInvite.host }
+        val notes = s.registry.apps.single { it.host == notesInvite.host }
+        push.registerIfDue(echo, s.nodes.guestNode(membership)!!)
+        assertNull(posted.receive()["remove"])
+        runCurrent()
+        assertTrue("Pilot Light registered", push.hasPilotLight(echo.host))
+        keys.key(notes.host, owner = false, create = true)
+        s.registry.remove(notes.id)
+        forgotten.receive()
+        assertEquals(JsonPrimitive(true), posted.receive()["remove"])
+        runCurrent()
+        assertTrue(push.owes(membership))
+
+        s.clients.anyStatus = status("NeedsLogin", suffix = "")
+        advanceTimeBy(30_000)
+        assertEquals(echo.id, forgotten.receive().id)
+        runCurrent()
+        assertTrue("the owner removed this device", s.registry.apps.isEmpty())
+        assertFalse("its removals are dropped", push.owes(membership))
+        assertTrue("unsent", posted.isEmpty)
+        assertNull("its node logs out at once", s.nodes.guestNode(membership))
+        assertTrue(s.clients.nodes.single().loggedOut)
+        assertEquals(emptyList<Membership>(), s.nodes.memberships.all)
+    }
+
+    /**
+     * A removal owed through one membership's node holds back no registration through another's,
+     * nor does either's removal take the other's place: Riley removed this phone's device, which
+     * hasn't noticed, so what it sends goes nowhere, and invited the phone again. Through the
+     * same node, a removal still goes first.
+     */
+    @Test
+    fun testARemovalThroughAnotherMembershipHoldsNoRegistration() = runTest {
+        val keys = PushKeys(File(folder, "push-keys.json"), KeySeal.random(), FakeSealing())
+        val (s, push) = withPush(keys)
+        s.clients.anyStatus = guestRunning
+        var deleted: String? = null
+        var asleep = false
+        val posted = Channel<Pair<String, JsonObject>>(Channel.UNLIMITED)
+        s.clients.respond = { request ->
+            when (request.url.toString()) {
+                claimURL -> answer(200, "{}")
+                echoPushURL -> {
+                    val through = s.clients.fetched.last().first
+                    posted.trySend(through to bodyOf(request))
+                    if (asleep || through == "node-$deleted") null else answer(200, "{}")
+                }
+                else -> null
+            }
+        }
+
+        /** Whether the app's registration goes, through its membership's node. */
+        fun registers(app: WebApp): Boolean {
+            var asked = false
+            push.registerIfDue(app) { s.nodes.guestNode(app.membershipID!!)!!.makeSession(20_000).also { asked = true } }
+            return asked
+        }
+        s.guests.accept(echoInvite)
+        val app = s.registry.apps.single()
+        val old = app.membershipID!!
+        keys.key(app.host, owner = false, create = true)
+        deleted = old
+        s.registry.remove(app.id)
+        assertEquals("node-$old" to JsonPrimitive(true), posted.receive().let { (through, body) -> through to body["remove"] })
+        runCurrent()
+        assertTrue(push.owes(old))
+
+        s.guests.accept(echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal"))
+        val again = s.registry.apps.single()
+        val new = again.membershipID!!
+        assertNotEquals(old, new)
+        // The old removal goes again, and is on its way as the new app's registration is due.
+        push.retryPending()
+        assertTrue("it registers", registers(again))
+        val sent = listOf(posted.receive(), posted.receive()).toMap()
+        assertEquals(JsonPrimitive(true), sent.getValue("node-$old")["remove"])
+        assertNull(sent.getValue("node-$new")["remove"])
+        runCurrent()
+
+        // The new app removed in turn, with the computer asleep: both removals are owed.
+        asleep = true
+        s.registry.remove(again.id)
+        val removals = listOf(posted.receive(), posted.receive()).toMap()
+        assertEquals(setOf("node-$old", "node-$new"), removals.keys)
+        assertTrue(removals.values.all { it["remove"] == JsonPrimitive(true) })
+        runCurrent()
+        assertTrue(push.owes(new))
+        assertTrue("not in the old one's place", push.owes(old))
+        val back = s.registry.addShared("Echo Board", echoInvite.host, "echo-board", new, "Riley")!!
+        assertFalse("through the same node, its removal goes first", registers(back))
     }
 
     /**
