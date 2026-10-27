@@ -109,13 +109,13 @@ class PilotLightTests {
     private var wall = Instant.ofEpochSecond(1_800_000_000)
     private var managesOpened = 0
 
-    private fun TestScope.store(computers: FakeComputers, preferences: KeyValueStore = this@PilotLightTests.preferences) = PilotLightStore(
+    private fun TestScope.store(computers: FakeComputers, preferences: KeyValueStore = this@PilotLightTests.preferences, keys: PushKeys? = null) = PilotLightStore(
         preferences, computers,
         makeBilling = { updated ->
             billingsMade++
             FakeBilling(preferences, { owned }, updated).also { billing = it }
         },
-        scope = this, sendTest = { tests += it; testsGo }, notificationsAllowed = { allowed }, turnedOn = { registeredAgain++ }, openManage = { managesOpened++ }, now = { clock }, clock = { wall },
+        scope = this, sendTest = { tests += it; testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = { registeredAgain++ }, openManage = { managesOpened++ }, now = { clock }, clock = { wall },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -861,6 +861,28 @@ class PilotLightTests {
         assertEquals(1, posted.size)
         val sent = Json.parseToJsonElement(posted[0]).jsonObject
         assertEquals("test", PushRendering.open((sent["sealed"] as JsonPrimitive).content, keys.all(), sealing)?.kind)
+    }
+
+    /**
+     * The test's key goes once Ovenlight comes to the front with no Pilot Light purchase on this
+     * phone, as Play last said, and every app's key stays.
+     */
+    @Test
+    fun testTheTestsKeyGoesWithoutAPurchase() = runTest {
+        val keys = PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing)
+        for ((host, owner) in listOf(PushKeys.SELF_HOST to false, "chores.example.ts.net" to true)) {
+            assertNotNull(keys.key(host, owner, create = true))
+        }
+        preferences.putString(PilotLightStore.TOKEN_KEY, "t1")
+        preferences.putString(PilotLightStore.ACKNOWLEDGED_KEY, "t1")
+        preferences.putBoolean(PilotLightStore.BOUGHT_KEY, true)
+        val store = store(FakeComputers(), keys = keys)
+        store.cameToFront()
+        assertEquals("while it holds one", listOf("chores.example.ts.net", PushKeys.SELF_HOST), keys.all().map { it.host }.sorted())
+        // It lapsed, and a restore found none.
+        store.restore()
+        store.cameToFront()
+        assertEquals(listOf("chores.example.ts.net"), keys.all().map { it.host })
     }
 
     /** Every released connector before Pilot Light answers its route with a 404 `not_found`. */

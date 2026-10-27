@@ -818,6 +818,7 @@ class PushMessageTests {
         assertEquals("It may be asleep or offline. A, B, C, and 2 more aren’t live until it’s back.", alert(listOf("A", "B", "C", "D", "E")).body)
         assertEquals("It may be asleep or offline. A and 1 more aren’t live until it’s back.", alert(listOf("A"), more = 1).body)
         assertEquals("It may be asleep or offline. Your apps on it aren’t live until it’s back.", alert(emptyList()).body)
+        assertEquals("a count past 999", "It may be asleep or offline. A and 999 more aren’t live until it’s back.", alert(listOf("A"), more = Int.MAX_VALUE).body)
 
         val old = message("""{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}""")
         assertTrue("an alert the relay sends again later interrupts nobody", PushPresentation.of(old, sealedAt.plusSeconds(31 * 60), seenBefore = false)!!.quiet)

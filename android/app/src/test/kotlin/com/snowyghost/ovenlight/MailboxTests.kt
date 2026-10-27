@@ -444,6 +444,20 @@ class MailboxTests {
         assertNull(relayStub.seen.last().header("If-None-Match"))
     }
 
+    /** A revocation, by wake or fetched, takes what was staged for the copy too: it would otherwise wait as ciphertext for good. */
+    @Test
+    fun testARevocationTakesWhatWasStaged() = runTest {
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, now))
+        assertFalse("by wake", mailbox.hasStaged(storeID))
+        tearDown()
+        setUp()
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        serve("off", etag = "\"2\"")
+        assertEquals(Mailbox.Outcome.Off, mailbox.refresh(target, unlocked = false, now))
+        assertFalse("fetched", mailbox.hasStaged(storeID))
+    }
+
     /** What was staged for a store no app uses goes with the sweep of copies. */
     @Test
     fun testStagedCopiesOfStoresGoneAreSwept() = runTest {

@@ -150,7 +150,11 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     private fun write(saved: Map<String, Saved>) = CopyStore.write(file, json.encodeToString(saved).toByteArray())
 
     companion object {
-        /** This phone's own key, which only the test notification Pilot Light sends after a purchase is sealed to: never an app's host. */
+        /**
+         * This phone's own key, which only the test notification Pilot Light sends after a purchase
+         * is sealed to: never an app's host. The sweep of apps' keys passes it by, and it goes once
+         * this phone holds no purchase (PilotLightStore.cameToFront).
+         */
         const val SELF_HOST = "self"
         private val json = Json { ignoreUnknownKeys = true }
     }
