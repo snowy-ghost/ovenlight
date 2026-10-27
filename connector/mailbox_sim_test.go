@@ -51,6 +51,7 @@ type sim struct {
 	did     []string          // each step, for a failure's report
 	failing map[string][]byte // state files that can't be saved, each with what it held as last saved
 	mode    string            // the relay's failure: "", "down", "cut", "lose" or "full"
+	back    time.Duration     // how far the clock was set back in all: real time is the clock's plus this
 	lost    map[string]bool   // devices deleted from the tailnet, which each guest sync finds
 	phones  []*simPhone
 	made    int                    // devices made, for fresh names
@@ -103,7 +104,9 @@ func (m *sim) step() {
 			m.clock.add(time.Duration(1+m.rng.IntN(8)) * time.Hour)
 		} else {
 			m.note("clock set back")
-			m.clock.add(-time.Duration(1+m.rng.IntN(10)) * time.Minute)
+			back := time.Duration(1+m.rng.IntN(10)) * time.Minute
+			m.back += back
+			m.clock.add(-back)
 		}
 		m.live(time.Minute)
 	default:
@@ -282,7 +285,7 @@ func (m *sim) restart() {
 	}
 	m.d.sweepPush(nil) // as the daemon's load does
 	p.pokeMailbox()
-	m.sync()
+	m.sync() // the mailbox's first round waits for it
 }
 
 // live runs the loop for d, a minute at a time, with the guest sync every 3 minutes, and
@@ -315,7 +318,7 @@ func (m *sim) put(name string, object []byte) {
 	for _, p := range m.phones {
 		if name == slotOf(m.t, p.device) {
 			if man, ok := m.openAs(p, object); ok && man.Kind == mailbox.KindCopy {
-				m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now())
+				m.copies[p.dev.DeviceID] = append(m.copies[p.dev.DeviceID], m.clock.now().Add(m.back))
 			}
 		}
 	}
@@ -338,7 +341,7 @@ func (m *sim) scan() {
 		case "/v1/wake":
 			for _, dv := range c.Body["devices"].([]any) {
 				token := tokenOf(dv)
-				m.wakes[token] = append(m.wakes[token], m.clock.now())
+				m.wakes[token] = append(m.wakes[token], m.clock.now().Add(m.back))
 				if record, _ := dv.(map[string]any)["record"].(string); record == "" {
 					pushed = append(pushed, dv)
 				}

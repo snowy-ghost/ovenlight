@@ -112,9 +112,23 @@ func restrict(path string) error { return ownerOnly(path, windows.NO_INHERITANCE
 
 // rename, remove and readFile retry for a moment, since Windows refuses to replace or
 // delete a file another process has open, as a reader or a virus scanner may for an
-// instant, and to open a file while another process replaces it.
+// instant, and to open a file while another process replaces it. A rename is written
+// through to disk before it returns, so a power loss can't undo it.
 func rename(from, to string) error {
-	return retry(func() error { return os.Rename(from, to) })
+	from16, err := windows.UTF16PtrFromString(from)
+	if err != nil {
+		return err
+	}
+	to16, err := windows.UTF16PtrFromString(to)
+	if err != nil {
+		return err
+	}
+	return retry(func() error {
+		if err := windows.MoveFileEx(from16, to16, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: err}
+		}
+		return nil
+	})
 }
 
 func remove(path string) error {
