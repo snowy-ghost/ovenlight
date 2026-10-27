@@ -276,8 +276,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     private fun copyFile(storeID: UUID) = File(directory(storeID), COPY_FILE)
 
     /**
-     * When the store's copy was made, kept beside it unsealed and so readable while the phone is
-     * locked, where the copy isn't: a revocation made before the copy here is stale (see Mailbox).
+     * When the store's copy was made, or came if that's earlier, kept beside it unsealed and so
+     * readable while the phone is locked, where the copy isn't: a copy or revocation made before
+     * the copy here is stale (see [commit] and Mailbox).
      */
     fun made(storeID: UUID): Instant? = runCatching { Instant.parse(File(directory(storeID), MADE_FILE).readText()) }.getOrNull()
 
@@ -416,8 +417,10 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             require(made(storeID)?.isAfter(decoded.made) != true) { "older than the copy here" }
             making(storeID)
             write(copyFile(storeID), sealedFile)
-            // After the copy, so a write cut short leaves it older, never newer, than the copy.
-            runCatching { write(File(directory(storeID), MADE_FILE), decoded.made.toString().toByteArray()) }
+            // After the copy, so a write cut short leaves it older, never newer, than the copy. No
+            // later than it came: one made while its computer's clock ran ahead would otherwise
+            // hold back every later copy and revocation until real time caught up.
+            runCatching { write(File(directory(storeID), MADE_FILE), minOf(decoded.made, fetched).toString().toByteArray()) }
             know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS))))
             val named = decoded.entries.map { it.body }.toSet() + COPY_FILE + MADE_FILE
             directory(storeID).listFiles()?.filter { it.name !in named }?.forEach { it.delete() }

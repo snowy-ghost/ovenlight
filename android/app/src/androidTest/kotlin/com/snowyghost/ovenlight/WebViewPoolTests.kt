@@ -487,6 +487,33 @@ class WebViewPoolTests {
     }
 
     /**
+     * A notification's page opened over a live page counts as the person's own tap, as on
+     * iPhone: once its computer has gone, the load that fails shows the copy, or Can't Reach
+     * with no copy. Off screen, the page looks for nothing by itself (testALiveCheckEndsOffScreen),
+     * so only the failed load can bring either.
+     */
+    @Test
+    fun testANotificationOverALivePageWhoseComputerWentShowsTheCopyOrCantReach() {
+        for (withCopy in listOf(true, false)) {
+            val app = recipes()
+            if (!withCopy) CopyStore.shared.remove(app.dataStoreID)
+            val reachable = AtomicBoolean(true)
+            // Once it can't be reached, the live app's loads go on to the proxy, whose node never
+            // comes up: it answers 503 after its 8 seconds.
+            val page = open(app, reachable = reachable::get) { if (copyMade.value == null && reachable.get()) live() else null }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            reachable.set(false)
+            onMain { page.open("${app.startURL}plans") }
+            if (withCopy) {
+                waitFor("the copy", 20_000) { onMain { page.copyMade.value != null } }
+            } else {
+                waitFor("Can't Reach", 20_000) { onMain { page.cantReachAlert.value } }
+            }
+            onMain { pool.discard(app.id) }
+        }
+    }
+
+    /**
      * A live page whose computer goes gives way to its copy as it comes back on screen, unless
      * the person has touched it since: it stays live, and the next return checks again.
      */

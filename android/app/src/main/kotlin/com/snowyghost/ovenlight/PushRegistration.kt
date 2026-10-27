@@ -20,12 +20,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 /**
  * Pilot Light's registrations: this phone registers each app's push key ([PushKeys]) with the
  * app's connector, through the app's node, which makes the connector seal copies for it in the
- * mailbox, and with a push address once one is wanted. A registration goes without an address
- * until a connector's reply says it has something to send (`push`): then Firebase starts, and
- * every app registers again with its address. Once no reply says so, Firebase's registration
- * and installation ID go, whether or not its start gave an address, tried again until Google
- * confirms, and every app registers again without one. Main thread only, like the nodes;
- * [scope] runs on it.
+ * mailbox. A registration carries a push address only to a connector whose last reply said it
+ * has something to send (`push`): the address is one per install, so owners comparing theirs
+ * could otherwise tie this phone's apps together. The first such reply starts Firebase, and each
+ * reply that changes it registers its app again at once. Once no reply says so, Firebase's
+ * registration and installation ID go, whether or not its start gave an address, tried again
+ * until Google confirms. Main thread only, like the nodes; [scope] runs on it.
  */
 class PushRegistration(
     private val keys: PushKeys,
@@ -179,14 +179,15 @@ class PushRegistration(
     }
 
     /**
-     * The registration the app's connector is owed, with the app's key, made on first use, and
-     * the copies missed since the last one, which ride along and are counted once. Due once each
-     * launch and return to the front, and again whenever it changes. Null while none is due.
+     * The registration the app's connector is owed, with the app's key, made on first use, the
+     * address if its connector last said `push`, and the copies missed since the last one, which
+     * ride along and are counted once. Due once each launch and return to the front, and again
+     * whenever it changes. Null while none is due.
      */
     fun due(app: WebApp): Pair<String, CopyMisses.Counts?>? {
         val host = Discovery.normalizedHost(app.host)
         val key = keys.key(host, owner = !app.isShared, create = true) ?: return null
-        val body = body(keys.publicKey(key), fcmAddress, alerts = alerts(app), sleep = sleep())
+        val body = body(keys.publicKey(key), fcmAddress?.takeIf { host in wanted }, alerts = alerts(app), sleep = sleep())
         val missed = misses.counts(host)
         return (body to missed).takeIf { sent[host] != body || missed != null }
     }
@@ -219,10 +220,15 @@ class PushRegistration(
     /**
      * A connector's reply: whether it has something to send this phone (`push`), and whether the
      * app can send it notifications (`notifies`). Firebase starts at the first that has
-     * something to send, and its registration goes once none has.
+     * something to send, and its registration goes once none has. A change of `push` registers
+     * the app again at once, with the address or without it.
      */
     internal fun replied(host: String, push: Boolean, notifies: Boolean = false) {
         val host = Discovery.normalizedHost(host)
+        if (fcmAddress != null && push != (host in wanted)) {
+            sent.remove(host)
+            if (host in sending) stale += host
+        }
         wanted = if (push) wanted + host else wanted - host
         notifying = if (notifies) notifying + host else notifying - host
         followWanted()
@@ -231,7 +237,7 @@ class PushRegistration(
 
     /**
      * Firebase gave a new address, or the one a start stopped waiting for while a connector
-     * still wants one: every app registers again with it.
+     * still wants one: every app registers again, each whose connector said `push` with it.
      */
     fun addressChanged(new: String) {
         if (fcmAddress == new) return
@@ -333,6 +339,18 @@ class PushRegistration(
         if (apps.any { Discovery.normalizedHost(it.host) == host }) return
         val key = withContext(Dispatchers.IO) { keys.all().firstOrNull { it.host == host }?.key }
         forget(host, key, telling = app.hasConnector, through = app.membershipID)
+    }
+
+    /**
+     * A claim landed for [app], already here: its key goes, and its next registration, due at
+     * once, makes and sends a new one, which takes the old one's place at its connector. What
+     * was sealed to the old key opens nowhere, and its slot in the mailbox is never asked again.
+     */
+    suspend fun renew(app: WebApp) {
+        val host = Discovery.normalizedHost(app.host)
+        withContext(Dispatchers.IO) { keys.delete(host) }
+        sent.remove(host)
+        if (host in sending) stale += host
     }
 
     /**

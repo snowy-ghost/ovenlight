@@ -205,7 +205,7 @@ class AppPage(
     /** An app-down page was shown, so history is cleared once the real page loads. */
     private var clearHistoryOnLoad = false
 
-    /** The page's latest main-frame navigation came from a gesture, not the page itself. */
+    /** The page's latest main-frame navigation came from a gesture or a notification's tap, not the page itself. */
     private var tapped = false
     private val navigations = PageNavigations()
     private var gateJob: Job? = null
@@ -581,7 +581,10 @@ class AppPage(
     fun open(url: String) {
         firstPage = url
         if (!loaded.value) return
-        if (copyMade.value == null) return loadStart()
+        if (copyMade.value == null) {
+            tapped = true
+            return loadStart()
+        }
         val keepWarm = keepWarm ?: return
         // Moving on is measured from the tap, not from where the copy first opened.
         if (keepWarm.holds(url)) {

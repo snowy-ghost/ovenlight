@@ -63,6 +63,7 @@ testTheCopysPageComesAfterTheLivePageStepsBackAsItOpens  # iPhone only, as above
 testTheCopysPageComesAfterAStepBackAsItLoads           # iPhone only, as above, and WebView refuses no step
 testReloadLoadsACopysPageThatStepsBackAtEveryLoad      # iPhone only, as above
 testTheCopysPageComesAfterThePagesProcessEndsAsItOpens   # iPhone only: Android starts over in a new view when the renderer goes (onRenderProcessGone)
+testPushKeysAreStoredUnderAHashOfTheHost       # iPhone only: the Keychain outlives Ovenlight; Android's push keys are a file in noBackupFilesDir, deleted with the app
 EOF
 }
 

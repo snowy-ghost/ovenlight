@@ -545,6 +545,64 @@ class PushTests {
     }
 
     /**
+     * The push address, one per install, goes only to a computer whose last answer said it has
+     * Pilot Light and something to send this phone (`push`): two owners comparing registrations
+     * would otherwise find the same one. An answer that turns that on registers again with it at
+     * once, so the first notification isn't lost, and one that turns it off at once without it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testOnlyAComputerWithPilotLightGetsThePushAddress() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress())
+        val app = WebApp("Recipes", URI("https://recipes.example.ts.net/"), discovered = true)
+        val posted = Channel<JsonObject>(Channel.UNLIMITED)
+        val answers = Channel<FetchResponse>(Channel.UNLIMITED)
+        val send: Send = { request ->
+            posted.send(json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()))
+            answers.receive()
+        }
+        val session = { send }
+        fun answer(push: Boolean, notifies: Boolean) = FetchResponse(200, """{"push":$push,"notifies":$notifies}""".toByteArray())
+        fun JsonObject.address() = this["to"]?.jsonObject?.get("fcm")?.jsonObject?.get("fid")
+        // Another computer's answer started Firebase.
+        push.replied("pantry.example.ts.net", push = true, notifies = true)
+        runCurrent()
+        assertEquals(FakeAddress.fid(1), push.fcmAddress)
+
+        push.registerIfDue(app, session)
+        assertNull("no answer yet", posted.receive()["to"])
+        answers.send(answer(push = false, notifies = false))
+        runCurrent()
+        push.cameToFront()
+        push.registerIfDue(app, session)
+        assertNull("no Pilot Light", posted.receive()["to"])
+        answers.send(answer(push = false, notifies = true))
+        runCurrent()
+        push.cameToFront()
+        push.registerIfDue(app, session)
+        assertNull("Android: Pilot Light, and nothing to send", posted.receive()["to"])
+        answers.send(answer(push = true, notifies = true))
+        assertEquals("at once", JsonPrimitive(FakeAddress.fid(1)), posted.receive().address())
+        answers.send(answer(push = true, notifies = true))
+        runCurrent()
+        assertTrue("sent once it stands", posted.isEmpty)
+
+        push.cameToFront()
+        push.registerIfDue(app, session)
+        assertEquals(JsonPrimitive(FakeAddress.fid(1)), posted.receive().address())
+        answers.send(answer(push = false, notifies = false))
+        assertNull("its Pilot Light ended: at once without it", posted.receive()["to"])
+        answers.send(answer(push = false, notifies = false))
+        runCurrent()
+        assertTrue(posted.isEmpty)
+        assertEquals("Firebase stays for the other", FakeAddress.fid(1), push.fcmAddress)
+    }
+
+    /**
      * Each return to the front registers every app again at its computer's next answer, so what
      * changed there since (Pilot Light bought on another phone) reaches this phone's
      * registration in the same process, not at its next launch.
@@ -609,6 +667,23 @@ class PushTests {
         assertEquals(setOf(PushChannels.app(chores.host), PushChannels.COMPUTERS, PushChannels.PILOT_LIGHT), notices.made.keys)
         push.registerAll(listOf(bookmark))
         assertEquals("the last owner's app takes the sleep alert's and Pilot Light's", emptyMap<String, String>(), notices.made)
+    }
+
+    /**
+     * Removing an app deletes its channel, which takes the notifications it showed with it, and
+     * leaves other apps': at once, or at the launch's sweep for an app a removal cut short.
+     */
+    @Test
+    fun testForgettingAnAppClearsItsDeliveredNotifications() = runTest {
+        val push = registration()
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        push.registerAll(listOf(chores, guide))
+        keys.key(guide.host, owner = false, create = true)
+        push.forget(chores, apps = listOf(guide))
+        assertEquals(setOf(PushChannels.app(guide.host), PushChannels.COMPUTERS, PushChannels.PILOT_LIGHT), notices.made.keys)
+        push.sweep(keeping = emptyList(), memberships = emptyList())
+        assertEquals("the sweep's", setOf(PushChannels.COMPUTERS, PushChannels.PILOT_LIGHT), notices.made.keys)
     }
 
     /**

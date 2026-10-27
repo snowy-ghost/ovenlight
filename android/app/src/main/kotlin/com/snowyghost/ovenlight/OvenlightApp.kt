@@ -165,8 +165,9 @@ class AppModel(context: Context) {
         webData = WebProfiles(context, discard = pool::discard, mailbox = box, forgetPush = { push.forget(it, registry.apps) }),
         iconPNG = { withContext(Dispatchers.Default) { IconDecoder.png(it) } }, scope = scope,
     )
-    val guests = GuestManager(nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value })
-        .also { pool.guests = it }
+    val guests = GuestManager(
+        nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value }, renewPushKey = push::renew,
+    ).also { pool.guests = it }
 
     /** The mailbox's fetches, which phase 2's wakes call too (see [MailboxRefresh]). */
     val mailbox = MailboxRefresh(
@@ -222,29 +223,33 @@ class AppModel(context: Context) {
     /** Missing icons being fetched, each app's once its node is connected; the next return starts over. */
     private var iconRefresh: Job? = null
 
-    /** The last link that came while Send feedback held work it would lose (see [handleLink]). */
-    private var heldLink: URI? = null
+    /** The last link or tapped notification that came while Send feedback held work it would lose (see [handleLink]). */
+    private var held: (() -> Unit)? = null
 
     /**
      * A link from outside, which opens a screen or another app and so closes the open one: while
      * its Send feedback has a send under way or a note (see [FeedbackDraft.holdsLinks]), the link
      * waits until that closes, however it closes, as on iOS. A link that goes straight through
-     * drops one still waiting, so the newest link always wins.
+     * drops one still waiting, so the newest link always wins. A tapped notification waits the
+     * same way ([openNotification]).
      */
-    fun handleLink(url: URI) {
+    fun handleLink(url: URI) = afterFeedback { router.handle(url, registry.apps) }
+
+    /** Runs [open] now, or once the open app's Send feedback lets it (see [handleLink]). */
+    private fun afterFeedback(open: () -> Unit) {
         val feedback = router.openApp.value?.let { pool.feedback(it.id) }
         if (feedback?.value?.holdsLinks != true) {
-            heldLink = null
-            return router.handle(url, registry.apps)
+            held = null
+            return open()
         }
-        if (heldLink == null) {
+        if (held == null) {
             scope.launch {
                 feedback.first { it == null }
-                heldLink?.let { router.handle(it, registry.apps) }
-                heldLink = null
+                held?.invoke()
+                held = null
             }
         }
-        heldLink = url
+        held = open
     }
 
     /** A Firebase message, on the main thread (OvenlightMessagingService). */
@@ -289,11 +294,11 @@ class AppModel(context: Context) {
         scope.launch { pilotLight.restore() }
     }
 
-    /** A tapped notification: the app its sealed message names, at its page, once a key opens it. */
+    /** A tapped notification: the app its sealed message names, at its page, once a key opens it, and as a link waits for Send feedback. */
     fun openNotification(sealed: String) {
         scope.launch {
             val (host, path) = withContext(Dispatchers.IO) { PushRendering.target(sealed, pushKeys.all(), Sealing.GoCore) } ?: return@launch
-            router.openNotification(host, path, registry.apps)
+            afterFeedback { router.openNotification(host, path, registry.apps) }
         }
     }
 

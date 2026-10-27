@@ -246,8 +246,7 @@ class Mailbox(
                 if (java.time.Duration.between(copy.made, now).toMillis() >= CopyStore.maxAge.inWholeMilliseconds) return Outcome.Refused
                 if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
                 // The later of this copy and the one here, direct or not, stays.
-                val here = store.copy(target.storeID, now)
-                if (here != null && here.manifest.made.isAfter(copy.made)) {
+                if (store.made(target.storeID)?.isAfter(copy.made) == true) {
                     ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
                     return Outcome.Unchanged
                 }
@@ -405,10 +404,11 @@ object PilotLightRelay {
 
     /**
      * A session straight to the relay, never through the core's proxy or one the phone has set,
-     * with no cache, which follows a redirect only to the relay itself over HTTPS. A request ends
-     * after 15 seconds with nothing arriving, and after [bodyWithin] in all for a body object or
-     * [objectWithin] for any other (tests set their own), so a relay that sends a byte now and then
-     * can't hold a fetch, and the store it's for, for long.
+     * with no cache, which follows a redirect only to the relay itself over HTTPS and names itself
+     * only as Ovenlight, never OkHttp or its version. A request ends after 15 seconds with nothing
+     * arriving, and after [bodyWithin] in all for a body object or [objectWithin] for any other
+     * (tests set their own), so a relay that sends a byte now and then can't hold a fetch, and the
+     * store it's for, for long.
      */
     fun session(relay: String, bodyWithin: Duration = this.bodyWithin, objectWithin: Duration = this.objectWithin): Send {
         val home = relay.toHttpUrl()
@@ -417,7 +417,7 @@ object PilotLightRelay {
             .addNetworkInterceptor { chain ->
                 val url = chain.request().url
                 if (url != chain.call().request().url && !follows(url, home)) throw IOException("a redirect off the relay")
-                chain.proceed(chain.request())
+                chain.proceed(chain.request().newBuilder().header("User-Agent", "Ovenlight").build())
             }
             .build()
         val bodies = client.newBuilder().callTimeout(bodyWithin.toJavaDuration()).build()

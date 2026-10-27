@@ -5,6 +5,7 @@ import java.net.URI
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -12,8 +13,11 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,7 +76,10 @@ class GuestManagerTests {
 
     private class Setup(val clients: FakeClients, val nodes: NodeManager, val registry: AppRegistry, val router: Router, val guests: GuestManager)
 
-    private fun TestScope.setup(clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow): Setup {
+    private fun TestScope.setup(
+        clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow,
+        renewPushKey: suspend (WebApp) -> Unit = {},
+    ): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
         val nodes = NodeManager(
@@ -81,7 +88,9 @@ class GuestManagerTests {
         )
         val registry = offlineRegistry(ovenlight)
         val router = Router()
-        val guests = GuestManager(nodes, registry, router, backgroundScope, { testScheduler.currentTime }, {}, isOnline = online, wallClock = wallClock)
+        val guests = GuestManager(
+            nodes, registry, router, backgroundScope, { testScheduler.currentTime }, {}, isOnline = online, wallClock = wallClock, renewPushKey = renewPushKey,
+        )
         return Setup(clients, nodes, registry, router, guests)
     }
 
@@ -437,6 +446,44 @@ class GuestManagerTests {
         s.guests.resumePending()
         advanceTimeBy(5_000)
         assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[echoInvite.invite])
+    }
+
+    /**
+     * A claim of an app already here, from any link, as when its owner invites someone again
+     * after removing them, makes it a fresh push key, which its next registration sends: a
+     * `removed` sealed to the old key before the claim, as a deferred wake or the relay can still
+     * bring, opens nowhere, and the old key's slot is never asked again. A first claim keeps the
+     * key its app makes.
+     */
+    @Test
+    fun testAClaimOfAnAppAlreadyHereMakesAFreshPushKey() = runTest {
+        val keys = PushKeys(File(folder, "push-keys.json"), KeySeal.random(), FakeSealing())
+        lateinit var push: PushRegistration
+        val renewed = mutableListOf<String>()
+        val s = setup(renewPushKey = { app -> renewed += app.host; push.renew(app) })
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress())
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
+        val posted = Channel<String>(Channel.UNLIMITED)
+        val send: Send = { request ->
+            posted.send(Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject.getValue("key").jsonPrimitive.content)
+            answer(200, "{}")
+        }
+        s.guests.accept(echoInvite)
+        val app = s.registry.apps.single()
+        push.registerIfDue(app) { send }
+        val first = posted.receive()
+        runCurrent()
+        assertEquals("a first claim", emptyList<String>(), renewed)
+
+        s.guests.accept(echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal"))
+        assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value["4b8d2e6f1a"])
+        assertEquals(listOf(app.host), renewed)
+        assertNull("the old key went", keys.key(app.host, owner = false, create = false))
+        push.registerIfDue(app) { send }
+        val fresh = posted.receive()
+        assertNotEquals(first, fresh)
+        assertEquals(fresh, keys.key(app.host, owner = false, create = false)?.let(keys::publicKey))
     }
 
     /**

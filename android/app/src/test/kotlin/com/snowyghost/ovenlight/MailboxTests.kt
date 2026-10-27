@@ -90,12 +90,13 @@ private class StubRelay {
 /**
  * A relay on this computer's loopback, over plain HTTP: [answers] by path, and for a path in
  * [dribbled], headers that promise more than comes, then one byte every 200 ms, so no read waits
- * long enough to time out.
+ * long enough to time out. [heads] are the requests' header lines, as they came.
  */
 private class DribblingRelay : AutoCloseable {
     private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
     private val sockets = CopyOnWriteArrayList<Socket>()
     val answers = ConcurrentHashMap<String, ByteArray>()
+    val heads = CopyOnWriteArrayList<List<String>>()
 
     @Volatile
     var dribbled: Set<String> = emptySet()
@@ -114,7 +115,7 @@ private class DribblingRelay : AutoCloseable {
     private fun answer(socket: Socket) = socket.use {
         val input = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
         val path = input.readLine().split(" ")[1]
-        while (input.readLine().isNotEmpty()) continue
+        heads += generateSequence { input.readLine().takeIf { it.isNotEmpty() } }.toList()
         val out = socket.getOutputStream()
         if (path in dribbled) {
             out.write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n".toByteArray())
@@ -352,7 +353,8 @@ class MailboxTests {
     /**
      * The mailbox is asked for an app's copy, at a look, on a wake or as the app gives up on its
      * computer, only while that computer's last answer to a registration said it has Pilot Light
-     * (`notifies`), remembered across launches and forgotten with the app. A computer without
+     * (`notifies`), remembered across launches and through an answer that never came or failed,
+     * and forgotten with the app, or at launch for one gone. A computer without
      * it keeps nothing there, and each ask would tell the relay this phone's address and when
      * its computer is down.
      */
@@ -378,10 +380,17 @@ class MailboxTests {
         push.replied(host, push = false, notifies = true)
         assertNotNull(refresh(push).fetch(app))
         assertNotNull("and at the next launch", refresh(registration()).fetch(app))
-        assertEquals(List(2) { "/v1/box/m/${sealing.slotName(sealing.publicKey(keys.key(host, owner = true, create = false)!!))}" }, relayStub.seen.map { it.url.encodedPath })
+        // No answer, or the connector's own failure, says nothing of its Pilot Light.
+        for (answer in listOf(null, FetchResponse(500))) {
+            val answered = CompletableDeferred<Unit>()
+            PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress()).registerIfDue(app) { { answer.also { answered.complete(Unit) } } }
+            answered.await()
+            assertNotNull(answer?.status?.toString() ?: "no answer", refresh(push).fetch(app))
+        }
+        assertEquals(List(4) { "/v1/box/m/${sealing.slotName(sealing.publicKey(keys.key(host, owner = true, create = false)!!))}" }, relayStub.seen.map { it.url.encodedPath })
         push.replied(host, push = false, notifies = false)
         assertNull("its Pilot Light ended", refresh(push).fetch(app))
-        assertEquals(2, relayStub.seen.size)
+        assertEquals(4, relayStub.seen.size)
 
         // A connector from before Pilot Light answers its route with a 404 `not_found`.
         push.replied(host, push = false, notifies = true)
@@ -390,9 +399,13 @@ class MailboxTests {
         PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress()).registerIfDue(app) { { notFound.also { answered.complete(Unit) } } }
         answered.await()
         assertNull("a computer without Pilot Light at all", refresh(push).fetch(app))
-        assertEquals(2, relayStub.seen.size)
+        assertEquals(4, relayStub.seen.size)
 
-        push.replied(host, push = false, notifies = true)
+        push.replied(host.uppercase(), push = false, notifies = true)
+        push.replied("gone.tailabc123.ts.net", push = false, notifies = true)
+        push.sweep(keeping = listOf(app), memberships = emptyList())
+        assertTrue(registration().hasPilotLight(host))
+        assertFalse("an app gone at launch", registration().hasPilotLight("gone.tailabc123.ts.net"))
         push.forget(app, apps = emptyList())
         assertFalse("forgotten with the app", registration().hasPilotLight(host))
     }
@@ -435,6 +448,18 @@ class MailboxTests {
         assertTrue("a body gets its own, longer ceiling", start.elapsedNow() >= 2.seconds)
         assertTrue(start.elapsedNow() < 5.seconds)
         assertNull(store.copy(storeID, now))
+    }
+
+    /** Every request to the relay names only Ovenlight, not the library that sends it or its version. */
+    @Test
+    fun testTheRelaySessionSendsAFixedUserAgent() = runBlocking {
+        val relay = DribblingRelay().also { dribbling = it }
+        relay.answers["/v1/box/m/${target.slot}"] = sealing.seal(MailboxVectors.plain("copy"), key)
+        relay.answers["/v1/box/c/${MailboxVectors.CHUNK}"] = MailboxVectors.bodySealed
+        val mailbox = Mailbox(relay.url, PilotLightRelay.session(relay.url), store, MailboxLedger(File(root, "agent.json")), File(root, "agent"), sealing)
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("a manifest and a body", 2, relay.heads.size)
+        for (head in relay.heads) assertEquals(listOf("User-Agent: Ovenlight"), head.filter { it.startsWith("User-Agent:", ignoreCase = true) })
     }
 
     @Test
@@ -531,6 +556,35 @@ class MailboxTests {
         assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
         assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, now))
         assertEquals(MailboxVectors.bodyPlain, bodyText())
+    }
+
+    /**
+     * A copy made while its computer's clock ran ahead counts as made when it came, as no copy is
+     * made later: once the clock is set right, a copy made since replaces it, direct or from the
+     * mailbox, and one made before it came still doesn't.
+     */
+    @Test
+    fun testACopyFromAheadOfThePhonesClockHoldsBackNoLaterCopy() = runTest {
+        commitDirect(made = "2026-10-25T08:00:00Z", into = storeID)
+        assertEquals("the mailbox's, made before it came", Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
+        val later = now.plusSeconds(2 * 3600)
+        relayStub.answers["/v1/box/m/${target.slot}"] =
+            FetchResponse(200, sealing.seal(remade("copy", "2026-10-24T09:00:00Z", seq = 1761244200001), key), mapOf("ETag" to "\"2\""))
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, later))
+        assertEquals(AdminAPI.parseDate("2026-10-24T09:00:00Z"), store.copy(storeID, later)?.manifest?.made)
+        commitDirect(made = "2026-10-24T09:30:00Z", into = storeID, at = later)
+        assertEquals(AdminAPI.parseDate("2026-10-24T09:30:00Z"), store.copy(storeID, later)?.manifest?.made)
+    }
+
+    /** A revocation made after a copy from ahead of the phone's clock came is taken, and one made before it came still isn't. */
+    @Test
+    fun testARevocationAfterACopyFromAheadOfThePhonesClockApplies() = runTest {
+        commitDirect(made = "2026-10-25T08:00:00Z", into = storeID)
+        val later = now.plusSeconds(3600)
+        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, later))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+        assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(remade("removed", "2026-10-24T08:30:00Z"), key), target, later))
+        assertNull(store.copy(storeID, later))
     }
 
     /**
@@ -716,10 +770,16 @@ class MailboxTests {
         assertNull(misses.counts(host))
     }
 
-    /** A copy brought from the computer, made at [made]. */
-    private fun commitDirect(made: String, into: UUID) {
+    /** A copy brought from the computer, made at [made], at [at]. */
+    private fun commitDirect(made: String, into: UUID, at: Instant = now) {
         val body = MailboxVectors.bodyPlain
         store.writeBody(body.toByteArray(), MailboxVectors.bodySHA256, into)
-        store.commit(manifest(listOf(Answer("/", body = body)), made = made), now, into)
+        store.commit(manifest(listOf(Answer("/", body = body)), made = made), at, into)
+    }
+
+    /** The vectors' [kind] manifest as its computer would make it at [made], with [seq] if given. */
+    private fun remade(kind: String, made: String, seq: Long? = null): ByteArray {
+        val plain = Json.parseToJsonElement(MailboxVectors.plain(kind).decodeToString()).jsonObject
+        return JsonObject(plain + ("made" to JsonPrimitive(made)) + (seq?.let { mapOf("seq" to JsonPrimitive(it)) } ?: emptyMap())).toString().toByteArray()
     }
 }

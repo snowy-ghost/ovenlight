@@ -12,6 +12,7 @@ import android.view.Window
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inspector.WindowInspector
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -21,15 +22,21 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import java.net.URI
+import java.time.Instant
+import java.util.Base64
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -262,6 +269,34 @@ class OpenPageTests {
     private fun viewGap(): Int = onMain {
         val at = IntArray(2).also(page.view::getLocationOnScreen)
         page.view.rootView.height - (at[1] + page.view.height)
+    }
+
+    /**
+     * A tapped notification for another app waits while the open app's Send feedback holds a
+     * note, as a link does, and opens once the sheet closes: opening it at once would close the
+     * app, and the note with it.
+     */
+    @Test
+    fun testANotificationWaitsForUnsentFeedback() {
+        val other = onMain { model.registry.add(URI("https://feedback-check.example.invalid/")) }
+        try {
+            // The app's key, made as its first registration makes it, seals what its connector would send.
+            val key = Json.parseToJsonElement(model.push.due(other)!!.first).jsonObject.getValue("key").jsonPrimitive.content
+            val message = """{"v":1,"kind":"app","id":"feedback-check","at":${Instant.now().epochSecond},"host":"${other.host}","title":"Bins tonight","path":"/"}"""
+            val sealed = Sealing.GoCore.sealPush(Base64.getDecoder().decode(key), message.toByteArray())
+            val draft = onMain { FeedbackDraft(screenshot = null, pageURL = null).apply { note.setTextAndPlaceCursorAtEnd("The list stops scrolling.") } }
+            onMain {
+                page.feedback.value = draft
+                model.openNotification(sealed)
+            }
+            Thread.sleep(2_000)
+            assertEquals("the app with the note stays open", app.id, onMain { model.router.openApp.value?.id })
+            assertSame(draft, onMain { page.feedback.value })
+            onMain { page.feedback.value = null }
+            waitFor("the notification's app") { onMain { model.router.openApp.value?.id } == other.id }
+        } finally {
+            runBlocking(Dispatchers.Main) { model.registry.remove(other.id) }
+        }
     }
 
     /** An open page's text follows the phone's font size, as in Chrome. */
