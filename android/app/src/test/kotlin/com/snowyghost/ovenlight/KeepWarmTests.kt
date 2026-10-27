@@ -1090,6 +1090,28 @@ class KeepWarmTests {
     }
 
     /**
+     * A page still opening Sam's copy as the move's drop runs, which the pages closing didn't
+     * reach, holds the drop off until its open ends: the next look, finding Sam's copy for Annie,
+     * drops it then and asks for hers.
+     */
+    @Test
+    fun testAPageStillOpeningPutsTheDropOffToTheNextLook() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        val page = KeepWarmSession(phone.app, { null }, this)
+        assertNotNull(page.open(phone.app.name))
+        phone.copy = appDown
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertFalse("the drop asked under the page", phone.asked())
+        assertTrue("the drop took Sam's copy from under the page", shared.exists(id))
+        page.close()
+        phone.nodes.rediscover()
+        assertTrue("the next look asked for no copy of Annie's", phone.asked())
+        assertFalse("the next look left Sam's copy", shared.exists(id))
+    }
+
+    /**
      * A look that takes this phone for someone other than the person its copy was built for, as
      * after a move, before anything drops the copy, as when a launch's look answers before the
      * copy's stamp is read: opening the app shows no copy of the person's before. One built for
