@@ -146,8 +146,8 @@ struct CopyStore: Sendable {
     private var people: URL { root.deletingLastPathComponent().appendingPathComponent("people", isDirectory: true) }
 
     /// When the store's copy was made, or when it came if that's sooner, kept beside it and
-    /// readable while the iPhone is locked, after its first unlock, where the copy isn't: a
-    /// revocation or a copy made before it is stale. A copy can't have been made after it
+    /// readable while the iPhone is locked, after its first unlock, where the copy isn't: an
+    /// `off` or a mailbox copy made before it is stale. A copy can't have been made after it
     /// came, so one from a computer whose clock ran ahead holds back nothing made since.
     func made(of storeID: UUID) -> Date? {
         (try? String(contentsOf: madeFile(storeID), encoding: .utf8)).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))

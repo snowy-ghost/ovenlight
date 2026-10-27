@@ -315,9 +315,9 @@ struct Mailbox: Sendable {
         switch manifest.kind {
         case "removed", "off":
             if manifest.seq == last, record?.store == nil { return .unchanged }
-            // As between copies, the later `made` stands: a direct copy never moves the
-            // `seq` floor, so a genuine old revocation could otherwise end a later invite.
-            if let made = store.made(of: target.storeID), made > manifest.made { return .refused }
+            // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
+            // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
+            if manifest.kind == "off", let made = store.made(of: target.storeID), made > manifest.made { return .refused }
             store.remove(target.storeID)
             removeStaged(target.storeID)
             ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)

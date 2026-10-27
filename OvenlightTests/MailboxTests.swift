@@ -305,7 +305,7 @@ final class MailboxFetchTests: XCTestCase {
 
     /// A wake's record opens with the key of the app it's for: `removed` ends a guest's
     /// access, as a fetched one does, `off` takes only the copy, and one sealed to a key this
-    /// iPhone doesn't hold or made before the copy here does nothing.
+    /// iPhone doesn't hold, or an `off` made before the copy here, does nothing.
     @MainActor
     func testAWakesRecordFindsItsApp() async throws {
         let guests = GuestManager.shared
@@ -331,10 +331,9 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(off, .off)
         XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "off takes only the copy")
         try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
-        let stale = await MailboxRefresh.revoke(try sealedRecord("removed", host: host, seq: 2, made: "2026-10-23T18:35:00Z", to: key.publicKey),
+        let stale = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 2, made: "2026-10-23T18:35:00Z", to: key.publicKey),
                                                 mailbox: mailbox)
         XCTAssertEqual(stale, .refused)
-        XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "access kept")
         XCTAssertNotNil(store.copy(for: app.dataStoreID, now: now))
         let removed = await MailboxRefresh.revoke(try sealedRecord("removed", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey),
                                                   mailbox: mailbox)
@@ -484,16 +483,32 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: storeID, now: now))
     }
 
-    /// A revocation made before the copy here, as a relay could replay to a guest invited
-    /// again whose copies since came direct, is refused by fetch and by wake.
+    /// An `off` made before the copy here, as a move's before the new person's copy came
+    /// direct at the look, is refused by fetch and by wake.
     func testARevocationOlderThanTheCopyHereIsRefused() async throws {
+        try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
+        try serve("off")
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .refused)
+        let woken = await mailbox.revoke(try vectors.sealed("off"), for: target, now: now)
+        XCTAssertEqual(woken, .refused)
+        XCTAssertEqual(bodyText(), vectors.body.plain)
+    }
+
+    /// A `removed` made before the copy here, as by a computer whose clock was set back since,
+    /// still ends access, by fetch and by wake: its `seq` alone orders it.
+    func testARemovedMadeBeforeTheCopyHereStillEndsAccess() async throws {
         try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
         try serve("removed")
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(fetched, .refused)
+        XCTAssertEqual(fetched, .removed)
+        XCTAssertNil(store.copy(for: storeID, now: now))
+
+        try setUpWithError()
+        try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
         let woken = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
-        XCTAssertEqual(woken, .refused)
-        XCTAssertEqual(bodyText(), vectors.body.plain)
+        XCTAssertEqual(woken, .removed)
+        XCTAssertNil(store.copy(for: storeID, now: now))
     }
 
     /// A copy made while its computer's clock ran ahead counts as made when it came: a mailbox
@@ -513,7 +528,7 @@ final class MailboxFetchTests: XCTestCase {
     }
 
     /// A revocation made after a copy from ahead of the phone's clock came applies, by fetch
-    /// and by wake, and one made before it came is still refused.
+    /// and by wake, and an `off` made before it came is still refused.
     func testARevocationAfterACopyFromAheadOfThePhonesClockApplies() async throws {
         let came = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:00:00Z"))
         try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
@@ -529,7 +544,7 @@ final class MailboxFetchTests: XCTestCase {
 
         try setUpWithError()
         try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came + 3600)
-        let stale = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
+        let stale = await mailbox.revoke(try vectors.sealed("off"), for: target, now: now)
         XCTAssertEqual(stale, .refused, "made before the copy came")
         XCTAssertEqual(bodyText(), vectors.body.plain)
     }
