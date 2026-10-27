@@ -12,7 +12,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -365,15 +364,11 @@ class Mailbox(
         return get("v1/box/c/$chunk", size + OVERHEAD)?.takeIf { it.status == 200 }?.body
     }
 
-    private suspend fun get(path: String, cap: Long, etag: String? = null): FetchResponse? = try {
+    private suspend fun get(path: String, cap: Long, etag: String? = null): FetchResponse? = fetchOrNull {
         send(
             Request.Builder().url(relay + path).tag(CopyFetcher.Cap::class.java, CopyFetcher.Cap(cap))
                 .apply { if (etag != null) header("If-None-Match", etag) }.build(),
         )
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
     }
 
     companion object {

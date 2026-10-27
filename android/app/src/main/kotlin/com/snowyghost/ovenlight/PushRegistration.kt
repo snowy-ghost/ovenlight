@@ -2,7 +2,6 @@ package com.snowyghost.ovenlight
 
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CoroutineScope
@@ -433,12 +432,8 @@ class PushRegistration(
 
         /** Posts a registration. Null when the connector couldn't be reached. */
         suspend fun post(body: String, host: String, send: Send): Outcome? {
-            val answer = try {
+            val answer = fetchOrNull {
                 send(Request.Builder().url("https://$host/__ovenlight/push").post(body.toRequestBody("application/json".toMediaType())).build())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
             } ?: return null
             return when {
                 answer.status == 200 -> runCatching { json.decodeFromString<Reply>(answer.body.decodeToString()) }.getOrNull()

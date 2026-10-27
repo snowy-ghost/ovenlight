@@ -3,7 +3,6 @@ package com.snowyghost.ovenlight
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -74,11 +73,6 @@ object CopyFetcher {
         return runCatching { store.writeBody(answer.body, hash, storeID) }.isSuccess
     }
 
-    private suspend fun get(send: Send, url: String, cap: Long): FetchResponse? = try {
-        send(Request.Builder().url(url).tag(Cap::class.java, Cap(cap)).build())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
-    }
+    private suspend fun get(send: Send, url: String, cap: Long): FetchResponse? =
+        fetchOrNull { send(Request.Builder().url(url).tag(Cap::class.java, Cap(cap)).build()) }
 }
