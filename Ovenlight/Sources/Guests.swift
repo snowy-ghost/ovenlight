@@ -333,10 +333,10 @@ final class GuestManager: ObservableObject {
             guard let self, store[id]?.guestName != name else { return }
             store.update(id) { $0.guestName = name }
         }
-        // As a look answers: whom each app's computer takes this phone for (`CopyStore.person(of:)`).
-        node.onPersonIDs = { [weak self] persons in
-            for app in self?.registry?.apps ?? [] where app.membershipID == id {
-                if let person = persons[Discovery.normalizedHost(app.host)] { CopyStore.shared.see(person, for: app.dataStoreID) }
+        // As a look's answers come in: whom each app's computer takes this phone for (`CopyStore.person(of:)`).
+        node.onPersonID = { [weak self] host, person in
+            for app in self?.registry?.apps ?? [] where app.membershipID == id && Discovery.normalizedHost(app.host) == host {
+                CopyStore.shared.see(person, for: app.dataStoreID)
             }
         }
         // The connector can't say "not invited" through a path that's gone: the owner

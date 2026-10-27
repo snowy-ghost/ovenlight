@@ -253,9 +253,9 @@ final class MembershipNode: ObservableObject {
     var onAppNames: ([String: String]) -> Void = { _ in }
     /// For a guest: the name the app hosts that answered call this phone's person now.
     var onGuestName: (String) -> Void = { _ in }
-    /// For a guest: the ID of the person each app host that admitted it takes this phone for now,
-    /// by host, which a move changes (see `CopyStore.person(of:)`).
-    var onPersonIDs: ([String: String]) -> Void = { _ in }
+    /// For a guest: as each look's answers come in, an app host that admitted it and the ID of
+    /// the person it takes this phone for now, which a move changes (see `CopyStore.person(of:)`).
+    var onPersonID: (_ host: String, _ id: String) -> Void = { _, _ in }
     /// For a guest: the backend has needed a login for a few polls in a row.
     var onLoginLost: () -> Void = {}
     /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`).
@@ -603,11 +603,12 @@ final class MembershipNode: ObservableObject {
         if isOwner {
             outcome = await Discovery.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer)
         } else {
-            let guest = await GuestProbe.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer)
+            let guest = await GuestProbe.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer) { [weak self] in
+                self?.onPersonID($0, $1)
+            }
             if !guest.notInvited.isEmpty { onNotInvited(guest.notInvited) }
             if !guest.appNames.isEmpty { onAppNames(guest.appNames) }
             if let user = guest.user { onGuestName(user) }
-            if !guest.userIDs.isEmpty { onPersonIDs(guest.userIDs) }
             outcome = guest.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -832,12 +833,12 @@ enum GuestProbe {
         var appNames: [String: String] = [:]
         /// What a host that admitted the guest calls its person now.
         var user: String?
-        /// The ID of the person each host that admitted the guest takes it for now.
-        var userIDs: [String: String] = [:]
     }
 
-    /// `firstAnswer` as in `Discovery.probe`.
-    static func probe(hosts: [String], session: URLSession?, firstAnswer: @MainActor () -> Void) async -> Outcome {
+    /// `firstAnswer` as in `Discovery.probe`. `person` hears, as each answer comes in, a host that
+    /// admitted the guest and the ID of the person it takes the guest for now.
+    static func probe(hosts: [String], session: URLSession?, firstAnswer: @MainActor () -> Void,
+                      person: @MainActor (_ host: String, _ id: String) -> Void = { _, _ in }) async -> Outcome {
         guard let session, !hosts.isEmpty else { return Outcome() }
         return await withTaskGroup(of: (String, Reach, String?, String?, String?).self) { group in
             for host in hosts {
@@ -855,7 +856,7 @@ enum GuestProbe {
                 if reach == .notInvited { outcome.notInvited.insert(host) }
                 if let appName { outcome.appNames[host] = appName }
                 if let user { outcome.user = user }
-                if let userID { outcome.userIDs[host] = userID }
+                if let userID { await person(host, userID) }
             }
             return outcome
         }

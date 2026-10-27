@@ -1759,7 +1759,7 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// Sam's phone, with the copy of an app shared with him fetched a minute ago. `look(id)`
     /// is a look that finds the app's computer, whose whoami gives this phone's person as `id`
-    /// (`MembershipNode.onPersonIDs`), up to where its answers bring the copies
+    /// (`MembershipNode.onPersonID`), up to where its answers bring the copies
     /// (`NodeManager.refreshCopies`).
     private func samsPhone() throws -> (app: WebApp, node: MembershipNode, look: (String) -> Void) {
         let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
@@ -1784,7 +1784,7 @@ final class KeepWarmSessionTests: XCTestCase {
         return (app, node, { id in
             // A fetch through the node goes nowhere, and counts.
             node.pretend(readyWith: StubProtocol.session(), answering: [host: true])
-            node.onPersonIDs([host: id])
+            node.onPersonID(host, id)
             nodes.refreshCopies()
         })
     }

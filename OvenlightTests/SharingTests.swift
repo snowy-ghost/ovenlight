@@ -619,8 +619,9 @@ final class GuestCleanupTests: XCTestCase {
         config.protocolClasses = [WhoamiProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let outcome = await GuestProbe.probe(hosts: Array(WhoamiProtocol.answers.keys), session: session) {}
-        XCTAssertEqual(outcome.userIDs, ["coach.tailabc123.ts.net": "guest:7c2e91a4d0", "recipes.tailabc123.ts.net": "guest:p-sam"])
+        var ids: [String: String] = [:]
+        _ = await GuestProbe.probe(hosts: Array(WhoamiProtocol.answers.keys), session: session, firstAnswer: {}) { ids[$0] = $1 }
+        XCTAssertEqual(ids, ["coach.tailabc123.ts.net": "guest:7c2e91a4d0", "recipes.tailabc123.ts.net": "guest:p-sam"])
     }
 
     func testAClaimSaysWhoThePhoneJoinedAs() {
