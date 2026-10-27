@@ -36,7 +36,10 @@ enum class JoinError {
     /** The invite is for one of this phone's own apps. */
     OwnApp,
 
-    /** The key registered the node in a network other than the one the invite names. */
+    /**
+     * The key registered the node in a network other than the one the invite names, or the app's
+     * address is another membership's.
+     */
     WrongNetwork,
 
     /** A group invite's places are all taken. */
@@ -68,7 +71,7 @@ enum class JoinError {
         Network -> "Check that you’re online. $owner’s computer may also be asleep or offline. Try again in a moment."
         Canceled -> "Nothing was added to Ovenlight."
         OwnApp -> "This invite is for one of your own apps. Open it from your apps instead."
-        WrongNetwork -> "It didn’t lead to $owner’s $app, so Ovenlight disconnected and added nothing. Ask $owner for a new one."
+        WrongNetwork -> "It didn’t lead to $owner’s $app, so Ovenlight added nothing. Ask $owner for a new one."
         GroupFull -> "Ask $owner for an invite of your own."
     }
 
@@ -275,15 +278,19 @@ data class Notice(val title: String, val message: String, val invite: InviteLink
 sealed class Preflight {
     data object Ready : Preflight()
     data class AlreadyAdded(val app: WebApp) : Preflight()
-    data object OwnApp : Preflight()
+
+    /** Not joined: one of this phone's own apps, or an address another owner's app has. */
+    data class Refused(val error: JoinError) : Preflight()
 
     companion object {
         /**
          * [ownerSuffix]: the owner's own tailnet, only while owner mode is on and an account is
-         * signed in. [membership] looks a membership up by ID.
+         * signed in. [memberOf]: the membership the invite belongs to, if there is one yet.
+         * [membership] looks a membership up by ID.
          */
-        fun of(invite: InviteLink, ownerSuffix: String?, apps: List<WebApp>, membership: (String) -> Membership?): Preflight {
-            if (ownerSuffix != null && invite.isNetwork(ownerSuffix)) return OwnApp
+        fun of(invite: InviteLink, ownerSuffix: String?, apps: List<WebApp>, memberOf: String?, membership: (String) -> Membership?): Preflight {
+            if (ownerSuffix != null && invite.isNetwork(ownerSuffix)) return Refused(JoinError.OwnApp)
+            if (AppRegistry.isShared(apps, invite.host, outside = memberOf)) return Refused(JoinError.WrongNetwork)
             val app = apps.firstOrNull { app ->
                 val m = app.membershipID?.let(membership) ?: return@firstOrNull false
                 m.matches(invite) && Discovery.normalizedHost(app.host) == invite.host

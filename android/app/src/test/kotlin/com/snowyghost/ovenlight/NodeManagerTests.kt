@@ -80,7 +80,7 @@ class NodeManagerTests {
         backgroundScope.launch { nodes.owner.discovered.collect { registry.mergeDiscovered(it) } }
         nodes.onOwnerForgotten = registry::removeDiscovered
         val handAdded = registry.add(URI("https://notes.tailabc123.ts.net/"))
-        val shared = registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley")
+        val shared = registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley")!!
         clients.pages["https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"] =
             FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
         clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)

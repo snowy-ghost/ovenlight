@@ -4,6 +4,8 @@ import java.io.File
 import java.net.URI
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
@@ -80,10 +82,10 @@ class MembershipTests {
         val registry = offlineRegistry(dir)
         val first = registry.addShared(
             name = "Echo Board", host = "Echo-Board.taildef456.ts.net.", slug = "echo-board", membershipID = "m1", sharedBy = "Riley",
-        )
+        )!!
         val again = registry.addShared(
             name = "Echo Board", host = "echo-board.taildef456.ts.net", slug = "echo-board", membershipID = "m1", sharedBy = "Riley",
-        )
+        )!!
         assertEquals(first.id, again.id)
         assertEquals("https://echo-board.taildef456.ts.net/", first.startURL.toString())
         val found = DiscoveredApp("echo-board.taildef456.ts.net", OvenlightManifest(name = "Mine", version = 1))
@@ -98,7 +100,7 @@ class MembershipTests {
             "Echo Board",
             registry.addShared(
                 name = "Echo Board", host = "echo-board.taildef456.ts.net", slug = "echo-board", membershipID = "m1", sharedBy = "Riley",
-            ).name,
+            )?.name,
         )
     }
 
@@ -128,18 +130,16 @@ class MembershipTests {
         assertFalse("unreadable", NodeManager.hasNoLogin(dir))
     }
 
-    /** The app a starter copy added keeps its storage when the claim lands, and takes the claim's names in place of the link's. */
+    /** The app a starter copy added takes the claim's names in place of the link's when the claim lands. */
     @Test
     fun testAClaimGivesTheStarterAppItsNames() {
         val registry = offlineRegistry(dir)
-        val store = UUID.randomUUID()
         val starter = registry.addShared(
-            "Linked", "echo-board.taildef456.ts.net", "linked", "m1", "Riley", dataStoreID = store,
+            "Linked", "echo-board.taildef456.ts.net", "linked", "m1", "Riley", dataStoreID = UUID.randomUUID(),
             starterExpires = Instant.now().plusSeconds(3600), starterInvite = "i0",
-        )
-        val claimed = registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley Q")
+        )!!
+        val claimed = registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley Q")!!
         assertEquals(starter.id, claimed.id)
-        assertEquals(store, claimed.dataStoreID)
         assertEquals(listOf("Echo Board", "echo-board", "Riley Q"), listOf(claimed.name, claimed.slug, claimed.sharedBy))
     }
 
@@ -154,7 +154,7 @@ class MembershipTests {
         val starter = registry.addShared(
             "Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley", dataStoreID = UUID.randomUUID(),
             starterExpires = Instant.parse("2026-05-09T06:13:20Z"), starterInvite = "i0",
-        )
+        )!!
         registry.addShared("Notes", "notes.taildef456.ts.net", "notes", "m1", "Riley")
         val saved = ovenlightJSON.parseToJsonElement(File(dir, "apps.json").readText()).jsonArray.map { it.jsonObject }
         assertNull(saved[0]["startURL"])
@@ -179,11 +179,71 @@ class MembershipTests {
             "Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley", dataStoreID = UUID.randomUUID(),
             starterExpires = Instant.now().plusSeconds(3600), starterInvite = "i0",
         )
-        val claimed = registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley")
+        val claimed = registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley")!!
         assertFalse(claimed.isStarter)
         assertNull("no longer the starter of the invite that opened it", claimed.starterInvite)
         val reloaded = offlineRegistry(dir).apps
         assertEquals(listOf(false), reloaded.map { it.isStarter })
         assertEquals(listOf<String?>(null), reloaded.map { it.starterInvite })
+    }
+
+    /**
+     * The claim starts the starter's app in a fresh data store and drops the starter's, copy and
+     * all: whoever relayed the link could have signed what the starter left there.
+     */
+    @Test
+    fun testAClaimStartsTheAppInAFreshDataStore() {
+        val discarded = mutableListOf<UUID>()
+        val cleared = mutableListOf<UUID>()
+        val deleted = mutableListOf<UUID>()
+        fun registry() = AppRegistry(
+            directory = dir, session = { null }, iconPNG = { null }, scope = CoroutineScope(Dispatchers.Unconfined),
+            webData = object : AppRegistry.WebData {
+                override fun discard(app: UUID) { discarded += app }
+                override suspend fun clear(store: UUID) { cleared += store }
+                override suspend fun delete(store: UUID) { deleted += store }
+                override suspend fun stores() = emptyList<UUID>()
+            },
+        )
+        val registry = registry()
+        val store = UUID.randomUUID()
+        val starter = registry.addShared(
+            "Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley", dataStoreID = store,
+            starterExpires = Instant.now().plusSeconds(3600), starterInvite = "i0",
+        )!!
+        val claimed = registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley")!!
+        assertEquals(starter.id, claimed.id)
+        assertNotEquals(store, claimed.dataStoreID)
+        assertEquals(listOf(claimed.dataStoreID), registry().apps.map { it.dataStoreID })
+        assertEquals("its page closed first", listOf(starter.id), discarded)
+        assertEquals("the starter's store went, its copy with it", listOf(store), cleared)
+        assertEquals(listOf(store), deleted)
+        assertEquals(
+            "a claim again keeps the app's store",
+            claimed.dataStoreID, registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley")?.dataStoreID,
+        )
+    }
+
+    /**
+     * One host belongs to one membership, since push keys, slots and mailbox copies go by host:
+     * another membership's link naming it adds nothing, claimed or as a starter.
+     */
+    @Test
+    fun testAHostAnotherMembershipHoldsIsNotAdded() {
+        val registry = offlineRegistry(dir)
+        registry.addShared("Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley")
+        assertNull(registry.addShared("Echo Board", "Echo-Board.taildef456.ts.net.", "echo-board", "m2", "Kim"))
+        assertNull(
+            registry.addShared(
+                "Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m2", "Kim", dataStoreID = UUID.randomUUID(),
+                starterExpires = Instant.now().plusSeconds(3600), starterInvite = "i0",
+            ),
+        )
+        assertEquals(listOf<String?>("m1"), registry.apps.map { it.membershipID })
+        assertEquals("nor renames the owner", listOf<String?>("Riley"), registry.apps.map { it.sharedBy })
+        assertTrue(AppRegistry.isShared(registry.apps, "echo-board.taildef456.ts.net", outside = "m2"))
+        assertTrue(AppRegistry.isShared(registry.apps, "echo-board.taildef456.ts.net", outside = null))
+        assertFalse(AppRegistry.isShared(registry.apps, "echo-board.taildef456.ts.net", outside = "m1"))
+        assertNotNull(registry.addShared("Notes", "notes.taildef456.ts.net", "notes", "m2", "Kim"))
     }
 }
