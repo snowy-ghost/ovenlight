@@ -2886,7 +2886,7 @@ func TestMailboxScenarios(t *testing.T) {
 		bodies = s.relay.putsOf(push.BoxBody)
 		for i := range 180 {
 			if i%10 == 0 {
-				s.d.pilot.registered()
+				s.d.pilot.registered("coach")
 			}
 			s.tick(time.Minute)
 		}
@@ -2925,6 +2925,41 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 		if s.live(2 * mailboxAfterWrite); !s.current(owner) {
 			t.Error("coach's last write didn't land")
+		}
+	}})
+	// A phone that keeps changing its registration, as one toggling its alerts, brings an
+	// index a minute at most, builds another app's unchanged copy no more often than a
+	// write storm does, and has nothing sent.
+	cases = append(cases, scenario{"29 a phone that keeps changing its registration", func(t *testing.T, s *scene) {
+		zeta := s.addApp("zeta")
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("zeta", ownerID, "Alex", "f6", true)
+		s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		builds := func() (n int) {
+			zeta.mu.Lock()
+			defer zeta.mu.Unlock()
+			for _, asked := range zeta.asked {
+				if strings.HasSuffix(asked, " /") {
+					n++
+				}
+			}
+			return n
+		}
+		indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+		wakes := func() int { return len(s.relay.calls("/v1/wake")) }
+		from, indexed, puts, woken := builds(), indexes(), s.relay.puts(), wakes()
+		for i := range 60 {
+			if rec := s.send("coach", samDev, http.MethodPost, pushPath, tablet.body(i%2 == 1)); rec.Code != 200 {
+				t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+			}
+			s.tick(time.Minute)
+		}
+		if got := builds() - from; got > 5 || indexes()-indexed > 60 || s.relay.puts() != puts || wakes() != woken {
+			t.Errorf("an hour of a registration changing every minute: %d builds of zeta's unchanged copy, %d indexes, %d PUTs, %d wakes",
+				got, indexes()-indexed, s.relay.puts()-puts, wakes()-woken)
 		}
 	}})
 	// The relay checks its quota object by object: one past it waits as a refused one does
@@ -3269,7 +3304,7 @@ func TestMailboxScenarios(t *testing.T) {
 				s.write("coach")
 				// A poke may change zeta's copy, but needn't.
 				if i%10 == 0 {
-					s.d.pilot.registered()
+					s.d.pilot.pokeMailbox()
 				}
 				s.tick(time.Minute)
 			}
@@ -3312,7 +3347,7 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			// A registration every 2 minutes brings rounds of its own.
 			for i := range 90 {
-				s.d.pilot.registered()
+				s.d.pilot.registered("coach")
 				if s.tick(2 * time.Minute); s.relay.object(start) == nil {
 					t.Fatalf("%v on, the relay holds the start page no longer", time.Duration(i+1)*2*time.Minute)
 				}

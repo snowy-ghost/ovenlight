@@ -536,7 +536,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 			if c.Role == RoleOwner {
 				p.pokeHeartbeat()
 			}
-			p.registered()
+			p.registered(slug)
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
 		return
@@ -564,7 +564,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		if reg.Owner {
 			p.pokeHeartbeat()
 		}
-		p.registered()
+		p.registered(slug)
 	}
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)

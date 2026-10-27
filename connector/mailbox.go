@@ -102,6 +102,7 @@ type mailboxState struct {
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
 	poked    time.Time              // the last poke
+	joined   map[string]time.Time   // each app's last registration change (see registered)
 	pokes    int                    // pokeMailbox's calls (see failed)
 	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID, and a copy's by device too ("device:" ID)
 	copied   map[string]time.Time   // the copies sent within the pace, by app and device (see rekeyed)
@@ -113,7 +114,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 		return nil, err
 	}
 	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{},
-		landed: map[string]time.Time{}, copied: map[string]time.Time{}}, nil
+		landed: map[string]time.Time{}, copied: map[string]time.Time{}, joined: map[string]time.Time{}}, nil
 }
 
 // pokeMailbox asks for a round now: something a copy depends on changed. What pokes comes
@@ -141,15 +142,18 @@ func (p *pilot) pokeMailbox() {
 }
 
 // registered asks for a round mailboxAfterWrite from now, unless one is due sooner, after
-// a phone's registration changed: a burst of them, as from a phone that keeps changing its
-// own, shares one round.
-func (p *pilot) registered() {
+// a phone's registration for the app changed: a burst of them, as from a phone that keeps
+// changing its own, shares one round. It's no poke: a registration changes who gets the
+// app's copies, not what they hold, so it builds no unchanged copy again (see unchanged),
+// and a phone that keeps changing its own costs the relay an index a minute at most. It
+// brings retries for the hour after (see retry), as a poke does.
+func (p *pilot) registered(slug string) {
 	if p == nil || p.box == nil {
 		return
 	}
 	now := p.now()
 	p.box.mu.Lock()
-	p.box.poked = now
+	p.box.joined[slug] = now
 	p.box.mu.Unlock()
 	p.box.dueBy(now.Round(0).Add(mailboxAfterWrite))
 }
@@ -191,6 +195,9 @@ func (b *mailboxState) setBack(now time.Time) {
 		b.poked = asOf(b.poked)
 		for key, at := range b.wrote {
 			b.wrote[key] = asOf(at)
+		}
+		for key, at := range b.joined {
+			b.joined[key] = asOf(at)
 		}
 		for key, at := range b.copied {
 			b.copied[key] = asOf(at)
@@ -799,9 +806,9 @@ func slotKey(reg keyed) string { return push.BoxManifest + "/" + seal.SlotName(r
 func (r *boxRound) retry(slug string) {
 	box := r.d.pilot.box
 	box.mu.Lock()
-	wrote, poked := box.wrote[slug], box.poked
+	wrote, poked, joined := box.wrote[slug], box.poked, box.joined[slug]
 	box.mu.Unlock()
-	if r.now.Sub(wrote) < time.Hour || r.now.Sub(poked) < time.Hour {
+	if r.now.Sub(wrote) < time.Hour || r.now.Sub(poked) < time.Hour || r.now.Sub(joined) < time.Hour {
 		box.dueBy(r.now.Add(mailboxRetry))
 	}
 }
