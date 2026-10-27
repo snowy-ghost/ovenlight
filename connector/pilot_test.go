@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
@@ -51,6 +50,9 @@ type fakeRelay struct {
 	refusePut func(name string, object []byte) *push.Error
 	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
 	room int
+	// lose, when set, stores each box PUT and then cuts the connection, as when the
+	// answer is lost on its way back.
+	lose bool
 	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
 	// to it through the other environment comes back gone, as APNs answers BadDeviceToken.
 	issued map[string]bool
@@ -174,6 +176,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 					f.seqs[name] = seq
 				}
 				f.box[name] = raw
+				if f.lose {
+					panic(http.ErrAbortHandler)
+				}
 				w.Write([]byte(`{"used": 0, "quota": 1073741824}`))
 				return
 			}
@@ -593,13 +598,14 @@ func TestTurningOffReachesTheRegistrationByKey(t *testing.T) {
 }
 
 // A removal that forgets nothing, which any guest can send in a loop, brings no mailbox
-// round and no check-in, and the registrations that change something share the round a
-// minute after the first.
+// round and no check-in, and nor does a guest's registration and its removal before a
+// round: the mailbox finds what changed at its next tick.
 func TestRegistrationPokes(t *testing.T) {
 	d, _, clock := pilotDaemon(t)
 	n, p := d.nodes["coach"], d.pilot
 	sam := samDevAfterClaim(t, d)
 	register(n, ownerID, newDevice(t, "a1").body(true))
+	p.setProof("play:mine")
 	d.mailboxRound()
 	backstop := clock.now().Add(mailboxBackstop)
 	poked := func() (beat, box bool) {
@@ -625,19 +631,18 @@ func TestRegistrationPokes(t *testing.T) {
 	for range 50 {
 		remove(sam, newDevice(t, "b2"))
 	}
-	if beat, box := poked(); beat || box || !p.box.nextRound(clock.now()).Equal(backstop) {
-		t.Fatalf("no-op removals: check-in %v, round %v, next round %v", beat, box, p.box.nextRound(clock.now()))
+	if beat, box := poked(); beat || box || !d.nextRound(clock.now()).Equal(backstop) {
+		t.Fatalf("no-op removals: check-in %v, round %v, next round %v", beat, box, d.nextRound(clock.now()))
 	}
 
 	tablet := newDevice(t, "b2")
 	register(n, sam, tablet.body(true))
-	first := clock.now()
 	clock.add(30 * time.Second)
 	register(n, sam, tablet.body(false))
 	clock.add(10 * time.Second)
 	remove(sam, tablet)
-	if beat, box := poked(); beat || box || !p.box.nextRound(clock.now()).Equal(first.Add(mailboxAfterWrite)) || len(p.reg.All()) != 1 {
-		t.Fatalf("a guest's changes: check-in %v, round %v, next round %v, %d registrations", beat, box, p.box.nextRound(clock.now()), len(p.reg.All()))
+	if beat, box := poked(); beat || box || !d.nextRound(clock.now()).Equal(backstop) || len(p.reg.All()) != 1 {
+		t.Fatalf("a guest's changes: check-in %v, round %v, next round %v, %d registrations", beat, box, d.nextRound(clock.now()), len(p.reg.All()))
 	}
 	remove(ownerID, newDevice(t, "a1"))
 	if beat, _ := poked(); !beat || len(p.reg.All()) != 0 {
@@ -1235,9 +1240,6 @@ func TestSweepPushDeletedDevice(t *testing.T) {
 	slices.Sort(left)
 	if want := []string{"coach nPixel", "coach nSam", "notes nMBP"}; !slices.Equal(left, want) {
 		t.Fatalf("registrations after the sync: %v, want %v", left, want)
-	}
-	if pending := d.pilot.box.ledger.Read().Pending; len(pending) != 1 || pending[0].Key != phone.key || pending[0].App != "coach" || pending[0].Kind != mailbox.KindRemoved {
-		t.Errorf("revocations: %+v", pending)
 	}
 }
 

@@ -57,6 +57,9 @@ type daemon struct {
 
 	upd   *updater // nil unless the connector updates itself (see selfUpdating)
 	trial *trial   // the last update's trial, while this binary is on it
+
+	synced chan struct{} // closed once the first guest sync ends (see mailboxLoop)
+
 	// exits takes why the connector exits through its normal shutdown for the service to
 	// start the binary in bin, after a swap or a rollback.
 	exits     chan string
@@ -134,7 +137,7 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 		return err
 	}
 	d := &daemon{configPath: configPath, stateDir: stateDir, dev: dev, sh: sh, nodes: map[string]*appNode{},
-		procs: newSupervisors(appLogDir(stateDir)), trial: serviceTrial, exits: make(chan string, 1), pilot: pl}
+		procs: newSupervisors(appLogDir(stateDir)), trial: serviceTrial, exits: make(chan string, 1), synced: make(chan struct{}), pilot: pl}
 	if err := d.serveNotify(); err != nil {
 		log.Printf("notifications: apps the connector runs can't notify, since the local server can't start: %v", err)
 	}

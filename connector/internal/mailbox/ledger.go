@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log"
 	"maps"
 	"reflect"
-	"slices"
 	"sync"
 	"time"
 
@@ -14,8 +14,10 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
-// Ledger is the mailbox's record, <state>/mailbox.json: each body's object and key, each
-// slot's manifest as last sent, and the revocations handed over to be sealed.
+// Ledger is the mailbox's record, <state>/mailbox.json: what the relay may hold, slot by
+// slot, whose phone each manifest slot is for, and each body's object and key. It's
+// written ahead of every PUT that names a new body or a new recipient (see Commit), so it
+// never names less than the relay may hold.
 type Ledger struct {
 	mu      sync.Mutex
 	path    string
@@ -28,10 +30,9 @@ type Record struct {
 	// Bodies are the objects sent for bodies, by SHA-256: one per body, whoever's copies
 	// hold it.
 	Bodies map[string]Chunk `json:"bodies"`
-	// Slots are the manifests and starters sent, by object ("m/<name>" or "s/<name>").
+	// Slots are the manifests and starters the relay may hold, by object ("m/<name>" or
+	// "s/<name>").
 	Slots map[string]Slot `json:"slots"`
-	// Pending are revocations handed over and not yet sealed.
-	Pending []Revocation `json:"pending,omitempty"`
 }
 
 // Chunk is a body's object name and key, in standard base64, and its size.
@@ -41,42 +42,43 @@ type Chunk struct {
 	Size int64  `json:"size"`
 }
 
-// Slot is one manifest or starter as last sent.
+// Slot is one manifest or starter the relay may hold.
 type Slot struct {
 	App  string `json:"app"`
 	Host string `json:"host"`
+	// For is the phone a manifest slot is for, nil for a starter.
+	For *Recipient `json:"for,omitempty"`
+	// Kind is what the relay may hold there, and As whose it is, by user ID: who a copy or
+	// starter was built as, empty for a revocation. A slot whose copy went unnamed has no
+	// Kind and keeps As: the phone may still hold that person's copy.
 	Kind string `json:"kind"`
-	Seq  int64  `json:"seq"`
-	// Sum is the SHA-256 of what it said, seq and made aside, so an unchanged copy isn't
-	// sent again.
-	Sum  string    `json:"sum,omitempty"`
-	Sent time.Time `json:"sent,omitzero"` // when it was last sent, zero before it ever was
-	// Early is a copy last sent within the pace after a write, which waits for the pace's
-	// end before it goes again.
-	Early bool `json:"early,omitempty"`
-	// Bodies are the bodies it names, kept listed until a manifest that drops them lands.
+	As   string `json:"as,omitempty"`
+	// Sum is the SHA-256 of what the relay was last confirmed to hold, seq and made aside,
+	// so an unchanged copy isn't sent again. It's empty while a PUT is in doubt.
+	Sum string `json:"sum,omitempty"`
+	Seq int64  `json:"seq"`
+	// Sent is when the relay last confirmed it, or when its first copy was written ahead.
+	Sent time.Time `json:"sent,omitzero"`
+	// Bodies are every body a manifest the relay may hold there names: the confirmed one's
+	// and those written ahead since, until a manifest lands.
 	Bodies []string `json:"bodies,omitempty"`
-	// As is who a copy or starter was built as, by user ID, so one built as someone else
-	// since, as after a move, is neither kept nor paced.
-	As string `json:"as,omitempty"`
-	// Device is who a revocation is sealed for, kept until Until, since its registration
-	// is gone.
-	Device *Revocation `json:"device,omitempty"`
-	Until  time.Time   `json:"until,omitzero"`
 	// Wake is a revocation's wake not yet delivered, carrying the record as sent: tried
 	// again while the relay paces it or fails for a moment.
 	Wake *push.Device `json:"wake,omitempty"`
+	// Owed is when the slot came to owe its phone a revocation, or when its last one landed,
+	// zero while it owes none.
+	Owed time.Time `json:"owed,omitzero"`
 }
 
-// Revocation is a device whose access to an app's copy ended: what the removed or off
-// record is sealed for.
-type Revocation struct {
-	App    string        `json:"app"`
-	Kind   string        `json:"kind"`
-	Key    string        `json:"key"` // the phone's push key for the app, standard base64
+// Recipient is the phone a manifest slot is for, recorded before its first copy goes, so
+// its revocation can be sealed and woken once its access ends, with or without its
+// registration.
+type Recipient struct {
+	Device string        `json:"device"` // its tailnet device, by node ID
+	Key    string        `json:"key"`    // its push key for the app, standard base64
+	Owner  bool          `json:"owner,omitempty"`
 	To     *push.Address `json:"to,omitempty"`
-	Wakes  bool          `json:"wakes,omitempty"`  // whether it takes wakes at To
-	UserID string        `json:"userId,omitempty"` // whose access ended, as the app saw them
+	Wakes  bool          `json:"wakes,omitempty"` // whether it takes wakes at To
 }
 
 // RevocationKept is how long a revocation stays in the mailbox: as long as a phone keeps a
@@ -84,7 +86,8 @@ type Revocation struct {
 const RevocationKept = 30 * 24 * time.Hour
 
 // OpenLedger reads the ledger at path. A missing file is an empty ledger, and so is a
-// damaged one: the next round sends everything again, under new sequence numbers.
+// damaged one, which it logs: the next round sends everything again, under new sequence
+// numbers, and the revocations it held are lost.
 func OpenLedger(path string) (*Ledger, error) {
 	l := &Ledger{path: path}
 	data, err := jsonfile.ReadFile(path)
@@ -92,8 +95,11 @@ func OpenLedger(path string) (*Ledger, error) {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return nil, err
-	case json.Unmarshal(data, &l.f) != nil:
-		l.f = Record{}
+	default:
+		if err := json.Unmarshal(data, &l.f); err != nil {
+			log.Printf("Pilot Light: the mailbox's ledger %s is damaged, so the mailbox starts over: %v", path, err)
+			l.f = Record{}
+		}
 	}
 	if l.f.Bodies == nil {
 		l.f.Bodies = map[string]Chunk{}
@@ -112,14 +118,14 @@ func (l *Ledger) Read() Record {
 }
 
 func (f Record) clone() Record {
-	f.Bodies, f.Slots, f.Pending = maps.Clone(f.Bodies), maps.Clone(f.Slots), slices.Clone(f.Pending)
+	f.Bodies, f.Slots = maps.Clone(f.Bodies), maps.Clone(f.Slots)
 	return f
 }
 
-// Edit changes the ledger and saves it, unless nothing changed, as at most rounds. A
-// change that can't be saved is kept all the same, so the ledger holds what the relay was
-// told, and the next edit saves it, changed or not, so the file catches up at the first
-// edit once saving works.
+// Edit changes the ledger with what the relay was found to hold, and saves it, unless
+// nothing changed, as at most rounds. A change that can't be saved is kept all the same,
+// so the ledger holds what the relay was told, and the next save, Edit's or Commit's,
+// saves it: what's on disk is never less than the relay may hold either way.
 func (l *Ledger) Edit(change func(*Record)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -133,12 +139,18 @@ func (l *Ledger) Edit(change func(*Record)) error {
 	return err
 }
 
-// Revoke hands revocations over to be sealed.
-func (l *Ledger) Revoke(revs ...Revocation) error {
-	if len(revs) == 0 {
-		return nil
+// Commit writes ahead what a PUT is about to make the relay hold: the ledger takes the
+// change only once it's saved, so a PUT goes only if Commit worked.
+func (l *Ledger) Commit(change func(*Record)) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	f := l.f.clone()
+	change(&f)
+	if err := jsonfile.Save(l.path, f); err != nil {
+		return err
 	}
-	return l.Edit(func(f *Record) { f.Pending = append(f.Pending, revs...) })
+	l.f, l.unsaved = f, false
+	return nil
 }
 
 // NextSeq is the sequence number after last: never lower than the time in Unix

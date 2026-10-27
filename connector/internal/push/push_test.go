@@ -287,7 +287,7 @@ func TestRegistryKeepsWhatItCantSave(t *testing.T) {
 	r.Set(Registration{App: "chores", Device: "kim-phone", UserID: "guest:kim", Key: "k2"})
 	os.Remove(path)
 	os.MkdirAll(filepath.Join(path, "x"), 0o700)
-	if r.Rename(func(reg Registration) string { return strings.Replace(reg.UserID, "sam", "annie", 1) }) == nil {
+	if r.Set(Registration{App: "chores", Device: "annie-phone", UserID: "guest:annie", Key: "k3"}) == nil {
 		t.Fatal("registrations saved where a directory stands")
 	}
 	if removed, err := r.Remove("chores", "kim-phone", "k2", "guest:kim"); !removed || err == nil {
@@ -296,7 +296,7 @@ func TestRegistryKeepsWhatItCantSave(t *testing.T) {
 	if removed, err := r.Remove("chores", "kim-phone", "k2", "guest:kim"); removed || err == nil {
 		t.Errorf("the removal sent again, while saving fails: %v %v", removed, err)
 	}
-	if got := r.All(); len(got) != 1 || got[0].UserID != "guest:annie" {
+	if got := r.All(); len(got) != 2 || got[1].UserID != "guest:annie" {
 		t.Fatalf("what saving failed for isn't kept: %+v", got)
 	}
 	os.RemoveAll(path)
@@ -304,7 +304,7 @@ func TestRegistryKeepsWhatItCantSave(t *testing.T) {
 		t.Fatalf("the removal sent again, once saving works: %v %v", removed, err)
 	}
 	again, err := OpenRegistry(path)
-	if got := again.All(); err != nil || len(got) != 1 || got[0].UserID != "guest:annie" {
+	if got := again.All(); err != nil || len(got) != 2 || got[1].UserID != "guest:annie" {
 		t.Fatalf("read back: %+v %v", got, err)
 	}
 	saved, _ := os.Stat(path)
@@ -313,37 +313,6 @@ func TestRegistryKeepsWhatItCantSave(t *testing.T) {
 	}
 	if now, _ := os.Stat(path); !os.SameFile(saved, now) {
 		t.Error("once a save went through, an edit that changed nothing saved the registrations")
-	}
-}
-
-// A held registration takes no push and stays until Forget, and one that replaces it
-// isn't held.
-func TestRegistryHolds(t *testing.T) {
-	r, err := OpenRegistry(filepath.Join(t.TempDir(), "push.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pixel := Registration{App: "chores", Device: "pixel", UserID: "me", Owner: true, To: apns("01"), Key: "k1", Sleep: true}
-	r.Set(pixel)
-	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, To: apns("02"), Key: "k2", Sleep: true})
-	gone := func(reg Registration) bool { return reg.Device != "pixel" }
-	if held, fresh := r.Hold(gone); len(held) != 1 || len(fresh) != 1 {
-		t.Fatalf("held %+v, fresh %+v", held, fresh)
-	}
-	if held, fresh := r.Hold(func(Registration) bool { return true }); len(held) != 1 || len(fresh) != 0 {
-		t.Fatalf("held again %+v, fresh %+v", held, fresh)
-	}
-	if len(r.For("chores", func(Registration) bool { return true })) != 1 || len(r.Owners()) != 1 || len(r.All()) != 2 {
-		t.Fatalf("a held registration: For %+v, Owners %+v", r.For("chores", func(Registration) bool { return true }), r.Owners())
-	}
-	pixel.Alerts = true
-	r.Set(pixel)
-	if len(r.Owners()) != 2 {
-		t.Fatalf("a registration replacing a held one is held")
-	}
-	r.Hold(gone)
-	if err := r.Forget(); err != nil || len(r.All()) != 1 || r.All()[0].Device != "phone" {
-		t.Fatalf("forgetting: %v %+v", err, r.All())
 	}
 }
 

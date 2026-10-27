@@ -5,6 +5,7 @@ package jsonfile
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 // MkdirPrivate makes dir and any missing parents, enterable only by the owner.
@@ -25,7 +26,19 @@ func CheckPrivate(path string) error {
 // restrict leaves the file as os.CreateTemp made it, mode 0600.
 func restrict(string) error { return nil }
 
-func rename(from, to string) error { return os.Rename(from, to) }
+// rename renames from over to, then syncs the directory so a power loss can't undo the
+// rename. That sync is best effort, since some file systems refuse it: the file is saved
+// either way.
+func rename(from, to string) error {
+	if err := os.Rename(from, to); err != nil {
+		return err
+	}
+	if dir, err := os.Open(filepath.Dir(to)); err == nil {
+		dir.Sync()
+		dir.Close()
+	}
+	return nil
+}
 
 func remove(path string) error { return os.Remove(path) }
 

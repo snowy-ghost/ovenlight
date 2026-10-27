@@ -1021,9 +1021,16 @@ func (d *daemon) health() map[string][]peerInfo {
 
 func (d *daemon) syncLoop() {
 	time.Sleep(15 * time.Second) // let the nodes come up first
+	d.syncOnce()
+	close(d.synced)
 	for {
+		// Go's timers stop while the computer sleeps, and the wall clock doesn't, so the
+		// first sync after a wake comes within seconds: until then a phone deleted from the
+		// tailnet meanwhile still gets pushes.
+		for start := time.Now(); time.Since(start) < reconcileEvery && time.Now().Round(0).Sub(start.Round(0)) < reconcileEvery; {
+			time.Sleep(15 * time.Second)
+		}
 		d.syncOnce()
-		time.Sleep(reconcileEvery)
 	}
 }
 
