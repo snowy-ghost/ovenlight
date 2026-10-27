@@ -660,6 +660,26 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNil(UserDefaults.standard.object(forKey: "pilotLightOn"))
     }
 
+    /// A launch prewarmed before the first unlock reads no defaults, so the computers
+    /// remembered are read again at the next refresh, and what's kept goes into what's saved,
+    /// never over it: else an owner covered elsewhere would be offered a second subscription.
+    @MainActor
+    func testRememberedComputersOutlastALaunchBeforeTheFirstUnlock() async throws {
+        let store = PilotLightStore.shared
+        store.ownerForgotten()
+        defer { store.ownerForgotten() }
+        let until = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded()) + 30 * 86_400
+        // What the disk holds, which the launch read as nothing.
+        UserDefaults.standard.set(["a.ts.net": until.timeIntervalSince1970], forKey: "pilotLightOn")
+        store.remember()
+        XCTAssertEqual(store.remembered, ["a.ts.net": until], "kept, not written over")
+        store.ownerForgotten()
+        UserDefaults.standard.set(["a.ts.net": until.timeIntervalSince1970], forKey: "pilotLightOn")
+        await store.refresh()
+        XCTAssertEqual(store.remembered, ["a.ts.net": until], "read again")
+        if store.transaction == nil { XCTAssertEqual(store.coverage, .elsewhere) }
+    }
+
     /// A subscription in Apple's billing grace period is past its expiry but still this
     /// iPhone's: the relay takes it, and Apple's management sheet is where to fix the payment.
     @MainActor

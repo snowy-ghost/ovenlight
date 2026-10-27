@@ -46,6 +46,7 @@ testOpensWhatTheConnectorSealed                # Android seals with the Go core,
 testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a purchase no expiry or offer to time a reminder by
 testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only: Play Console holds the plans, which the phone reads from Play (testThePlansComeFromPlaysOffers)
 testThePrivacyManifestDeclaresWhatLeavesThePhone  # iPhone only: Apple's privacy manifest. Play's Data safety answers live in Play Console
+testRememberedComputersOutlastALaunchBeforeTheFirstUnlock  # iPhone only: iOS prewarms Ovenlight before the first unlock, when UserDefaults reads nothing; Android starts no app that isn't direct-boot aware
 testAnotherAppsViewReachesTheHostLiveWhileItsCopyShows  # iPhone only: no front proxy. Android routes per view by interception (shouldInterceptRequest)
 testOpeningFindsACopyNotReadYet                 # iPhone only: Android's openCopy reads the copy itself, and asks no stamp first
 testARefusedWriteOverTheLimitGetsItsAnswer      # iPhone only: WebView never hands a copy a request's body, which the copy server reads and drops

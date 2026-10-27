@@ -33,7 +33,8 @@ final class PilotLightStore: ObservableObject {
     /// Each computer whose Pilot Light was on when it last answered, by admin host, with the
     /// expiry the relay gave it, or the time it answered when the relay gave none. Kept across
     /// launches, never with its purchase: one that doesn't answer still covers the owner, until
-    /// that time and the relay's grace pass.
+    /// that time and the relay's grace pass. Read again at each refresh while empty, since a
+    /// launch prewarmed before the first unlock reads no defaults.
     @Published private(set) var remembered: [String: Date] = PilotLightStore.saved() {
         didSet { coverageChanged() }
     }
@@ -100,11 +101,12 @@ final class PilotLightStore: ObservableObject {
         return kept
     }
 
-    private func remember() {
-        let kept = Self.remembering(remembered, computers: computers, owners: NodeManager.shared.ownersHosts, now: .now)
-        guard kept != remembered else { return }
-        remembered = kept
-        UserDefaults.standard.set(kept.mapValues(\.timeIntervalSince1970), forKey: Self.rememberedKey)
+    /// Into what's saved, as just read, so a launch that read nothing doesn't write over it.
+    func remember() {
+        let saved = Self.saved()
+        let kept = Self.remembering(saved, computers: computers, owners: NodeManager.shared.ownersHosts, now: .now)
+        if kept != remembered { remembered = kept }
+        if kept != saved { UserDefaults.standard.set(kept.mapValues(\.timeIntervalSince1970), forKey: Self.rememberedKey) }
     }
 
     /// Stop Using My Own Computers and Sign Out: none of the owner's computers is remembered.
@@ -171,6 +173,7 @@ final class PilotLightStore: ObservableObject {
 
     /// Reads the purchase that covers now, and sends it on.
     func refresh() async {
+        if remembered.isEmpty { remembered = Self.saved() }
         var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID),
