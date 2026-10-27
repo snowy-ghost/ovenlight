@@ -1672,7 +1672,7 @@ func (r *boxRound) settle(sent []sentSlot) {
 	}
 	maps.Copy(keep, r.kept)
 	refused := r.refusedBodies()
-	err := r.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+	r.d.pilot.box.edit(r.now, func(f *mailbox.Record) {
 		pending := map[string]bool{}
 		for _, rev := range f.Pending {
 			if raw, err := push.ParseKey(rev.Key); err == nil {
@@ -1713,9 +1713,6 @@ func (r *boxRound) settle(sent []sentSlot) {
 		}
 		f.Bodies = bodies
 	})
-	if err != nil {
-		log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
-	}
 }
 
 // wake asks the relay to wake the phones whose copy changed, so they fetch it, and those
@@ -1825,7 +1822,7 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 		}
 	}
 	if len(done) > 0 {
-		err := box.ledger.Edit(func(f *mailbox.Record) {
+		box.edit(r.now, func(f *mailbox.Record) {
 			for key, record := range done {
 				if slot, ok := f.Slots[key]; ok && slot.Wake != nil && slot.Wake.Record == record {
 					slot.Wake = nil
@@ -1833,9 +1830,6 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 				}
 			}
 		})
-		if err != nil {
-			log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
-		}
 	}
 }
 

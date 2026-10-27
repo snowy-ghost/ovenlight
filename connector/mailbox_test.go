@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -4016,6 +4017,58 @@ func TestMailboxScenarios(t *testing.T) {
 			if s.tick(time.Minute); !whole() {
 				t.Fatalf("%d minutes after a restart from the ledger as last saved, a body of Alex's copy is gone from the relay", i+1)
 			}
+		}
+	}})
+	// A round whose settle can't save the ledger, or whose wake can't, tries the save again
+	// within mailboxRetry, though the next round is hours away, so once saving works the
+	// file holds what the relay was told: a restart then doesn't delete a body of Alex's
+	// copy sent early, or wake Sam's phone again with his removed record.
+	cases = append(cases, scenario{"42 a settle or a wake that can't be saved", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		sam := s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		s.live(2 * time.Hour)
+		s.write("coach")
+		s.live(2 * mailboxAfterWrite) // a send at the pace, saved
+		saves := s.unsavable("mailbox.json")
+		s.write("coach")
+		if s.live(2 * mailboxAfterWrite); !s.current(owner) {
+			t.Fatal("the write's copy didn't go")
+		}
+		saves()
+		s.live(mailboxRetry)
+		box, err := openMailbox(s.d.stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.d.pilot.box = box
+		s.d.pilot.pokeMailbox()
+		s.tick(0)
+		for _, e := range s.manifest(owner).Entries {
+			if s.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
+				t.Errorf("after a restart once saving worked, the relay deleted the body of %s, which Alex's copy names", e.Path)
+			}
+		}
+		s.live(2 * time.Hour)
+		var once sync.Once
+		broke := make(chan func(), 1)
+		s.refuseFor(func(path string) *push.Error {
+			if path == "/v1/wake" {
+				once.Do(func() { broke <- s.unsavable("mailbox.json") })
+			}
+			return nil
+		})
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		s.live(2 * time.Minute)
+		s.refuseFor(nil)
+		(<-broke)()
+		s.live(mailboxRetry)
+		l, err := mailbox.OpenLedger(filepath.Join(s.d.stateDir, "mailbox.json"))
+		if slot := l.Read().Slots[slotOf(t, tablet.device)]; err != nil || slot.Kind != mailbox.KindRemoved || slot.Wake != nil {
+			t.Errorf("once saving works, the file doesn't say Sam's wake went: %+v %v", slot, err)
 		}
 	}})
 	for _, name := range []string{"Sam", "Samuel"} {
