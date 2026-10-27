@@ -2239,6 +2239,30 @@ func TestMailboxClockSetBack(t *testing.T) {
 	}
 }
 
+// Nor does it hold back a copy or a wake: a copy the ledger says went after now paces
+// nothing, so an edit goes a minute on, and the wakes asked before the jump count for an
+// hour from it at most.
+func TestMailboxClockSetBackEdit(t *testing.T) {
+	s := newScene(t, "")
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	s.write("coach")
+	s.round(mailboxPace) // the phone's second wake this hour
+	s.clock.add(-time.Hour)
+	s.write("coach")
+	s.live(2 * time.Minute)
+	if !s.current(owner) {
+		t.Fatal("an edit 2 minutes after the clock went back an hour didn't land")
+	}
+	s.clock.add(time.Hour)
+	from := s.requests()
+	s.write("coach")
+	s.live(2 * time.Minute)
+	if got := s.wakesOf(owner, from); len(got) != 1 {
+		t.Errorf("an edit an hour after the clock went back: wakes %q", got)
+	}
+}
+
 func linkField(t *testing.T, link, field string) string {
 	t.Helper()
 	_, frag, _ := strings.Cut(link, "#")

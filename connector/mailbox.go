@@ -81,7 +81,7 @@ type mailboxState struct {
 	due      time.Time     // the next round, at the latest, on the wall clock
 	hold     time.Time     // no round before this: the relay asked for a pause or refused the connector
 	holdCode string        // the relay's code for the hold (see refusalCode)
-	seen     time.Time     // the wall clock as last read for due and hold (see setBack)
+	seen     time.Time     // the wall clock as last read (see setBack)
 	silent   time.Duration // the wait after the last round, while rounds in a row got no answer (see failed)
 	quiet    time.Time     // no round before this, the end of that wait, whatever pokes it
 	tooLarge map[string]bool
@@ -169,10 +169,33 @@ func (b *mailboxState) nextRound(now time.Time) time.Time {
 }
 
 // setBack moves due, hold and quiet back as far as the wall clock went back since it was
-// last read, so none waits out the jump as well. b.mu is held.
+// last read, so none waits out the jump as well, and takes each time it noted after now
+// as now, so nothing paced by them waits it out either. b.mu is held.
 func (b *mailboxState) setBack(now time.Time) {
 	if back := b.seen.Sub(now); back > 0 {
 		b.due, b.hold, b.quiet = b.due.Add(-back), b.hold.Add(-back), b.quiet.Add(-back)
+		asOf := func(at time.Time) time.Time {
+			if at.After(now) {
+				return now
+			}
+			return at
+		}
+		b.poked = asOf(b.poked)
+		for key, at := range b.wrote {
+			b.wrote[key] = asOf(at)
+		}
+		for key, at := range b.copied {
+			b.copied[key] = asOf(at)
+		}
+		for key, f := range b.refused {
+			f.at = asOf(f.at)
+			b.refused[key] = f
+		}
+		for _, asked := range b.asked {
+			for i, at := range asked {
+				asked[i] = asOf(at)
+			}
+		}
 	}
 	b.seen = now
 }
@@ -333,8 +356,9 @@ func (d *daemon) mailboxRound() {
 	box.mu.Unlock()
 	if err := box.ledger.Edit(func(r *mailbox.Record) {
 		settlePending(r, now)
-		for key := range resend {
-			if slot, ok := r.Slots[key]; ok && slot.Device == nil {
+		for key, slot := range r.Slots {
+			// A send after now is one before the wall clock was set back: it paces nothing.
+			if resend[key] && slot.Device == nil || slot.Sent.After(now) {
 				slot.Sent, slot.Early = time.Time{}, false
 				r.Slots[key] = slot
 			}
