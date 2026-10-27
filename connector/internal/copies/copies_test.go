@@ -630,6 +630,34 @@ func TestTheLimitHoldsOnDisk(t *testing.T) {
 	}
 }
 
+// Kept headers count toward the copy's limit as its bodies do: a huge header on every
+// answer can't make a copy, and so a manifest, past it.
+func TestKeptHeadersCountTowardTheLimit(t *testing.T) {
+	s, _ := storeIn(t)
+	csp := "default-src 'self' " + strings.Repeat("x", 1<<20)
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", csp)
+		w.Write([]byte("small"))
+	})
+	for i := range 64 {
+		opens(t, s, "sam", "/asset"+strconv.Itoa(i), "")
+	}
+	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var size int64
+	for _, e := range man.Entries {
+		size += e.Size
+		for name, value := range e.Headers {
+			size += int64(len(name) + len(value))
+		}
+	}
+	if size > maxCopy || entry(man, "/") == nil {
+		t.Errorf("%d entries, %d bytes with their headers, limit %d", len(man.Entries), size, maxCopy)
+	}
+}
+
 // A poll with a changing query keeps only its latest few, not pushing the rest out, nor
 // the path without a query, which isn't one of them.
 func TestQueriesOfOnePathAreCapped(t *testing.T) {

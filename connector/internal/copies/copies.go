@@ -520,8 +520,8 @@ func wanted(rs []Request, now time.Time) []Request {
 	return rs
 }
 
-// budget is how many bytes of bodies a build may still keep, so bodies past maxCopy are
-// never written.
+// budget is how many bytes of bodies and kept headers a build may still keep, so bodies
+// past maxCopy are never written, nor a manifest that large.
 type budget struct {
 	mu   sync.Mutex
 	left int64
@@ -589,7 +589,7 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	now := s.Now()
 	keepLast := func(i int) *Entry {
 		e, ok := last[requests[i].Path]
-		if !ok || now.Sub(requests[i].Answered) > requestTTL || !b.take(e.Size) {
+		if !ok || now.Sub(requests[i].Answered) > requestTTL || !b.take(e.weight()) {
 			return nil
 		}
 		return &e
@@ -686,15 +686,22 @@ func (s *Store) fetchOne(ctx context.Context, m *member, r Request, host string,
 		return result{outcome: failed}
 	case len(body) > maxBody:
 		return result{outcome: gone}
-	case !b.take(int64(len(body))):
-		return result{outcome: failed}
 	}
 	sum := sha256.Sum256(body)
-	hash := hex.EncodeToString(sum[:])
-	if s.writeBody(m, hash, body) != nil {
+	e := &Entry{Path: r.Path, Status: resp.StatusCode, Headers: headers, Body: hex.EncodeToString(sum[:]), Size: int64(len(body))}
+	if !b.take(e.weight()) || s.writeBody(m, e.Body, body) != nil {
 		return result{outcome: failed}
 	}
-	return result{outcome: kept, entry: &Entry{Path: r.Path, Status: resp.StatusCode, Headers: headers, Body: hash, Size: int64(len(body))}}
+	return result{outcome: kept, entry: e}
+}
+
+// weight is what an entry takes of its copy's budget: its body and its kept headers.
+func (e *Entry) weight() int64 {
+	n := e.Size
+	for name, value := range e.Headers {
+		n += int64(len(name) + len(value))
+	}
+	return n
 }
 
 // copiedHeaders are the response headers a copy keeps: what the body is, and the security
