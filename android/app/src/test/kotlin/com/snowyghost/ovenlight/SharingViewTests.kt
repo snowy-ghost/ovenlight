@@ -506,6 +506,22 @@ class SharingViewTests {
         composeRule.onNodeWithText("Who uses Kim’s device?").assertDoesNotExist()
     }
 
+    /** Android only: a move whose answer says what didn't go as it should shows the first problem and stays open, with Done in place of Move. */
+    @Test
+    fun testAMoveThatSaysWhatWentWrongStaysOpen() {
+        show(state(flow = MutableStateFlow(listOf(groupMachine))), SharingPage.Person(machine.id, "p2"))
+        answer = { FetchResponse(200, """{"from":"Kim","to":"Sam","person":"p1","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}""".toByteArray()) }
+        text(SharingCopy.thisIsSomeoneElse).performClick()
+        inDialog("Sam").performClick()
+        inDialog("Move").performClick()
+        composeRule.waitForIdle()
+        inDialog("moved, but saving that failed; run ovenlight doctor").assertIsDisplayed()
+        composeRule.onNodeWithText("Move").assertDoesNotExist()
+        inDialog("Done").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Who uses Kim’s device?").assertDoesNotExist()
+    }
+
     /** The screen opens where its place says, as after the lock took it apart. */
     @Test
     fun testTheScreenComesBackToItsPage() {

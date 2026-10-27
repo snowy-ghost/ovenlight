@@ -224,15 +224,19 @@ data class InviteLink(
         }
 
         /**
-         * The name someone types to join with a group invite, as the connector takes it: a label
-         * of at most 64 code points, which is what the connector counts, never cut inside a
-         * character.
+         * A name typed for the connector, for a person, a group link or a group invite's guest, as
+         * the connector takes it: trimmed, and at most 64 code points, which is what it counts.
+         * Null for one it refuses: with a control character, a bidi control that can make it read
+         * as another, or "=?", which apps would read as an encoded name.
          */
         fun guestName(text: String): String? {
-            var name = label(text) ?: return null
-            while (name.codePointCount(0, name.length) > maxLabel) name = name.graphemePrefix(name.graphemeCount() - 1)
-            return label(name)
+            val name = text.trimmingWhitespaceAndNewlines()
+            if (name.isEmpty() || name.codePointCount(0, name.length) > maxLabel || "=?" in name) return null
+            return name.takeIf { name.codePoints().noneMatch(::isRefusedInName) }
         }
+
+        private fun isRefusedInName(c: Int): Boolean =
+            Character.getType(c) == Character.CONTROL.toInt() || c in 0x202A..0x202E || c in 0x2066..0x2069
 
         /**
          * Control and invisible format characters, bidi overrides among them, which can make a

@@ -878,7 +878,7 @@ func TestClaimGroupInvite(t *testing.T) {
 		}
 	}
 	inv, annie, fresh, err := claim(&st, dev(0), t0, " Annie\u200d ")
-	if err != nil || !fresh || annie.Name != "Annie\u200d" || annie.Person == "" || inv.Person != "" || inv.To != "Family chat" || inv.Joined != 1 || inv.State != inviteSent {
+	if err != nil || !fresh || annie.Name != "Annie\u200d" || annie.Person == "" || inv.Person != "" || inv.To != "Family chat" || st.counted(*inv).Joined != 1 || inv.State != inviteSent {
 		t.Fatalf("Annie: %+v %+v %v %v", inv, annie, fresh, err)
 	}
 	// Again from her phone, under another name: nothing changes.
@@ -929,7 +929,7 @@ func TestClaimGroupInvite(t *testing.T) {
 			t.Fatalf("after device %d the invite is %+v", i, st.Groups[0])
 		}
 	}
-	if inv := st.Groups[0]; inv.Joined != groupInviteDevices || inv.ClaimedBy != dev(last).DeviceID || len(st.spentKeys()) != 1 {
+	if inv := st.counted(st.Groups[0]); inv.Joined != groupInviteDevices || inv.ClaimedBy != dev(last).DeviceID || len(st.spentKeys()) != 1 {
 		t.Errorf("the full invite: %+v", inv)
 	}
 	if _, _, _, err := claim(&st, dev(last+1), t0, "Late"); !errors.Is(err, errInviteUsed) {
@@ -1152,8 +1152,15 @@ func TestMoveSoleDevice(t *testing.T) {
 	if got := st.people()["p-eugene"]; got != "Annie" || st.Guests[2].Name != "Annie" {
 		t.Errorf("p-eugene is %q, and the record from echo %+v", got, st.Guests[2])
 	}
-	if !reflect.DeepEqual(st.Feedback, moveScene(false).Feedback) {
-		t.Errorf("the rename changed feedback: %+v", st.Feedback)
+	// Eugene's notes read his new name and stay his; Kim's are untouched.
+	want := moveScene(false).Feedback
+	for i := range want {
+		if want[i].UserID == "guest:p-eugene" {
+			want[i].From = "Annie"
+		}
+	}
+	if !reflect.DeepEqual(st.Feedback, want) {
+		t.Errorf("feedback after the rename: %+v", st.Feedback)
 	}
 	if got := st.guestTags("nAnnie"); !reflect.DeepEqual(got, []string{guestTag, notes}) {
 		t.Errorf("tags after the rename = %v", got)
@@ -1274,7 +1281,7 @@ func TestGroupNamesThatReadAlike(t *testing.T) {
 	}
 	// What's kept is the name as typed.
 	inv, g, _, err := st.claimInvite(hashKey("key-group"), "coach", shareableApps, dev, t0, "Zoë  Two", "Alex")
-	if err != nil || g.Name != "Zoë  Two" || inv.Joined != 1 {
+	if err != nil || g.Name != "Zoë  Two" || st.counted(*inv).Joined != 1 {
 		t.Errorf("Zoë Two: %+v %v", g, err)
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -315,11 +316,16 @@ func (n *appNode) refreshStatus() bool {
 
 // applyStatus records the node's status, as refreshStatus reads it. A node's first name
 // brings a mailbox round, since a round before it left the app's copies as they were.
+// The owner's name as apps are shown it, when the network map has their profile, is
+// noted from the start, before any request of theirs.
 func (n *appNode) applyStatus(st *ipnstate.Status) bool {
-	named := false
+	named, ownerShown := false, ""
 	defer func() {
 		if named && n.host != nil {
 			n.host.pilot.pokeMailbox()
+		}
+		if ownerShown != "" && n.host != nil {
+			n.host.noteOwnerName(ownerShown)
 		}
 	}()
 	n.mu.Lock()
@@ -376,6 +382,13 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 			n.logf("owner is %s", owner)
 		}
 		n.owner, n.ownerName = owner, ownerName
+	}
+	if login := cmp.Or(n.cfgOwner, n.owner); login != "" {
+		for _, u := range st.User {
+			if sameUser(u.LoginName, login) {
+				ownerShown = cmp.Or(u.DisplayName, u.LoginName)
+			}
+		}
 	}
 	if st.BackendState == "NeedsLogin" && st.AuthURL != "" && st.AuthURL != n.loggedURL {
 		n.loggedURL = st.AuthURL

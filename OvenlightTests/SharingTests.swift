@@ -169,12 +169,22 @@ final class InviteLinkTests: XCTestCase {
                        "version 1 is never a group")
     }
 
-    func testATypedNameIsCleanedAndCountedAsTheConnectorCounts() {
-        XCTAssertEqual(InviteLink.guestName("  An\u{7}nie \n"), "Annie")
+    /// A typed name passes only as the connector takes it, so Join, Create and Move stay
+    /// off for one it would refuse after Face ID.
+    func testATypedNameIsOneTheConnectorTakes() {
+        XCTAssertEqual(InviteLink.guestName("  Annie B \n"), "Annie B")
         XCTAssertNil(InviteLink.guestName(" \n "))
+        XCTAssertNil(InviteLink.guestName("An\u{7}nie"), "a control character")
+        XCTAssertNil(InviteLink.guestName("Annie =?utf-8?b?Qm9i?="), "read by apps as an encoded name")
+        for bidi in [0x202A, 0x202E, 0x2066, 0x2069] {
+            XCTAssertNil(InviteLink.guestName("Ann\(Character(Unicode.Scalar(bidi)!))ie"), String(bidi, radix: 16))
+        }
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
-        let name = InviteLink.guestName(String(repeating: family, count: 20))
-        XCTAssertEqual(name?.unicodeScalars.count, 60, "at most 64 scalars, never part of a character")
+        XCTAssertEqual(InviteLink.guestName(String(repeating: family, count: 12) + "Kim")?.unicodeScalars.count, 63,
+                       "emoji joiners stay, and count as the connector counts")
+        let four = family + "\u{200D}\u{1F466}"
+        XCTAssertNil(InviteLink.guestName(String(repeating: four, count: 7) + String(repeating: "a", count: 20)),
+                     "27 characters, but 69 scalars")
     }
 
     func testParseErrorsHaveNeutralMessages() {
@@ -1114,10 +1124,16 @@ final class AdminAPITests: XCTestCase {
                 let link = try InviteLink.parse(XCTUnwrap(URL(string: XCTUnwrap(result.link))), allowLocalHTTP: false)
                 XCTAssertTrue(link.isGroup)
                 XCTAssertEqual(link.invite, result.invite.id)
-            case "guest-moved":
+            case "guest-moved", "guest-moved-with-errors":
                 let result = try AdminAPI.decoder.decode(AdminMoveResult.self, from: data)
                 XCTAssertEqual(result.guests.count, try count(data, "guests"))
                 XCTAssertTrue(result.guests.allSatisfy { $0.person == result.person })
+                if name == "guest-moved" {
+                    XCTAssertNil(result.errors)
+                } else {
+                    XCTAssertEqual(result.errors?.count, 1)
+                    XCTAssertEqual(result.errors?.first?.hasPrefix("moved, but tagging device nSamPad"), true)
+                }
             case "invite-canceled":
                 _ = try AdminAPI.decoder.decode(AdminInvite.self, from: data)
             case "invite-created":
@@ -1221,6 +1237,10 @@ final class AdminAPITests: XCTestCase {
         let moved = try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(json.utf8))
         XCTAssertEqual([moved.from, moved.to, moved.person], ["Eugene", "Annie", "p2"])
         XCTAssertEqual(moved.guests.map(\.name), ["Annie"], "a record it can't read costs only itself")
+        XCTAssertNil(moved.errors)
+        let saving = #"{"person":"p2","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}"#
+        XCTAssertEqual(try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(saving.utf8)).errors,
+                       ["moved, but saving that failed; run ovenlight doctor"], "shown as a removal's are")
     }
 
     func testAMoveNamesSomeoneNewOrAPersonByID() throws {

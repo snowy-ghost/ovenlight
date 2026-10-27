@@ -432,13 +432,15 @@ struct MoveDeviceSheet: View {
     @State private var name = ""
     @State private var working = false
     @State private var error: String?
+    /// Moved, with what didn't go as it should shown in `error`.
+    @State private var done = false
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var choices: [GuestPerson] { GuestPerson.invitable(in: machine.guests).filter { $0.id != person.id } }
 
     private var target: AdminMoveTarget? {
         if let chosen { return .person(chosen.id) }
-        return trimmed.isEmpty || trimmed.count > 64 ? nil : .new(trimmed)
+        return InviteLink.guestName(name).map { .new($0) }
     }
 
     var body: some View {
@@ -486,13 +488,13 @@ struct MoveDeviceSheet: View {
             .announcing(error)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(done ? "Done" : "Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if working {
                         ProgressView()
                     } else {
                         Button(SharingCopy.move) { Task { await move() } }
-                            .disabled(target == nil)
+                            .disabled(target == nil || done)
                     }
                 }
             }
@@ -501,7 +503,7 @@ struct MoveDeviceSheet: View {
     }
 
     private func move() async {
-        guard let target, !working else { return }
+        guard let target, !working, !done else { return }
         error = nil
         // From the first tap, so a second one during Face ID can't move it twice.
         working = true
@@ -513,9 +515,15 @@ struct MoveDeviceSheet: View {
         }
         defer { client.session.finishTasksAndInvalidate() }
         do {
-            _ = try await client.moveDevice(deviceID, to: target)
+            let result = try await client.moveDevice(deviceID, to: target)
             await moved()
-            dismiss()
+            // Moved, but the connector says what didn't go as it should, as a removal does.
+            if let problem = result.errors?.first {
+                error = problem
+                done = true
+            } else {
+                dismiss()
+            }
         } catch {
             self.error = AdminError.message(for: error)
         }

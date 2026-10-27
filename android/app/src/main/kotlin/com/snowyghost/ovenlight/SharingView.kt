@@ -805,11 +805,11 @@ class InviteComposer(
     /** Someone already shared with or invited who has the typed name. */
     val namesake: GuestPerson? get() = GuestPerson.everyone(machine.guests).firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
 
-    /** A new person's name, as Create takes it. */
-    val canCreate: Boolean get() = trimmed.isNotEmpty() && trimmed.graphemeCount() <= 64 && namesake == null
+    /** A new person's name, as Create takes it: one the connector takes ([InviteLink.guestName]). */
+    val canCreate: Boolean get() = InviteLink.guestName(trimmed) != null && namesake == null
 
     val groupLabel: String get() = groupName.text.toString().trimmingWhitespaceAndNewlines()
-    val canCreateGroup: Boolean get() = groupLabel.isNotEmpty() && groupLabel.graphemeCount() <= 64
+    val canCreateGroup: Boolean get() = InviteLink.guestName(groupLabel) != null
 
     /**
      * Invites someone new by name, or, given [chosen], someone already shared with, or while
@@ -818,7 +818,7 @@ class InviteComposer(
     suspend fun create(chosen: GuestPerson?, sharing: SharingState, reason: (who: String) -> String) {
         val group = grouping && chosen == null
         val who = if (group) groupLabel else chosen?.name ?: trimmed
-        if (who.isEmpty() || (group && !canCreateGroup) || (!group && chosen == null && namesake != null) || working) return
+        if ((chosen == null && InviteLink.guestName(who) == null) || (!group && chosen == null && namesake != null) || working) return
         // Without the phone's own connection no computer could answer, so it says so before the screen lock.
         if (!sharing.isAvailable && AppLoadGate.neverConnected(sharing.ownerState)) {
             error = ConnectionCopy.notConnected
