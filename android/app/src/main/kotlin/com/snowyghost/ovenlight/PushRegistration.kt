@@ -38,9 +38,10 @@ class PushRegistration(
     private val log: (String) -> Unit = {},
 ) {
     /**
-     * What each connector took this launch. Each launch sends every registration once more, so
-     * a connector that lost them, or was updated to take them, gets them; a connector doesn't
-     * rewrite one that hasn't changed.
+     * What each connector took since Ovenlight last came to the front. Each launch and return
+     * sends every registration once more, so a connector that lost them, or was updated to take
+     * them, gets them, and its answer says what changed there since (Pilot Light bought on
+     * another phone, say); a connector doesn't rewrite one that hasn't changed.
      */
     private val sent = ConcurrentHashMap<String, String>()
     private val sending = mutableSetOf<String>()
@@ -102,6 +103,9 @@ class PushRegistration(
         }
     }
 
+    /** Ovenlight came to the front: every app registers again at its computer's next answer (see [sent]). */
+    fun cameToFront() = sent.clear()
+
     /**
      * Android's notification settings changed, or this phone's address did: every app registers
      * again, as at a launch, so `alerts`, `sleep` and the address follow.
@@ -118,7 +122,7 @@ class PushRegistration(
     /** [session]: a session through the app's node, null while it can't make one. */
     internal fun registerIfDue(app: WebApp, session: () -> Send?) {
         val host = Discovery.normalizedHost(app.host)
-        // One sent stands until something it says changes (see registerAgain), unless copies were missed since.
+        // One sent stands until something it says changes (see registerAgain) or Ovenlight comes to the front, unless copies were missed since.
         if ((sent.containsKey(host) && misses.counts(host) == null) || host in sending || host in pending) return
         val send = session() ?: return
         sending += host
@@ -150,7 +154,7 @@ class PushRegistration(
     /**
      * The registration the app's connector is owed, with the app's key, made on first use, and
      * the copies missed since the last one, which ride along and are counted once. Due once each
-     * launch and again whenever it changes. Null while none is due.
+     * launch and return to the front, and again whenever it changes. Null while none is due.
      */
     fun due(app: WebApp): Pair<String, CopyMisses.Counts?>? {
         val host = Discovery.normalizedHost(app.host)

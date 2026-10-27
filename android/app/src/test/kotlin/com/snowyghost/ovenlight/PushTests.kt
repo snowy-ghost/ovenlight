@@ -465,6 +465,47 @@ class PushTests {
     }
 
     /**
+     * Each return to the front registers every app again at its computer's next answer, so what
+     * changed there since (Pilot Light bought on another phone) reaches this phone's
+     * registration in the same process, not at its next launch.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARegistrationGoesAgainAtEachReturnToTheFront() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress())
+        val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        val posted = Channel<JsonObject>(Channel.UNLIMITED)
+        val answers = Channel<FetchResponse>(Channel.UNLIMITED)
+        val session = {
+            val send: Send = { request ->
+                posted.send(json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()))
+                answers.receive()
+            }
+            send
+        }
+
+        push.registerIfDue(guide, session)
+        val first = posted.receive()
+        answers.send(FetchResponse(200, """{"push":false,"notifies":false}""".toByteArray()))
+        runCurrent()
+        push.registerIfDue(guide, session)
+        runCurrent()
+        assertTrue("sent once it stands", posted.isEmpty)
+        // Its owner buys Pilot Light on another phone while Ovenlight is away.
+        push.cameToFront()
+        push.registerIfDue(guide, session)
+        assertEquals("the same registration again", first, posted.receive())
+        answers.send(FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray()))
+        runCurrent()
+        assertTrue(push.hasPilotLight(guide.host))
+        assertEquals("Firebase starts", FakeAddress.fid(1), push.fcmAddress)
+    }
+
+    /**
      * Android only: each app with a connector has a notification channel named after it, and an
      * owner's phone one for the sleep alert and one for Pilot Light's test; each goes with its app.
      */

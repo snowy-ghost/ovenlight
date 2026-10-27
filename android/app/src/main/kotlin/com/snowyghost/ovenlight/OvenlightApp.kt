@@ -421,6 +421,8 @@ class AppModel(context: Context) {
         registry.reloadIfFailed()
         nodes.memberships.reloadIfFailed()
         TailnetCore.reportNetwork()
+        // Before the looks that follow, whose answers register each app again.
+        push.cameToFront()
         nodes.didBecomeActive()
         scope.launch { guests.resumePending() }
         // Only while Play hasn't heard a purchase was taken does this start Play's billing (rule 6).
