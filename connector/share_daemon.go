@@ -515,8 +515,10 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		was = *p
 	}
 	// Each name_taken answer tells the caller a name is taken here, so a device gets
-	// maxNameTaken of them on a group invite, and is then refused it.
-	asked := [2]string{was.ID, caller.DeviceID}
+	// maxNameTaken of them on a group invite, and is then refused it. Whoever holds the
+	// link can bring up new devices, so the link gives maxNameTaken per place in all, and
+	// past that answers a taken name not_invited.
+	asked, link := [2]string{was.ID, caller.DeviceID}, [2]string{was.ID, ""}
 	var inv *Invite
 	var g *Guest
 	var fresh bool
@@ -531,6 +533,9 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 				d.sh.nameTaken = map[[2]string]int{}
 			}
 			d.sh.nameTaken[asked]++
+			if d.sh.nameTaken[link]++; d.sh.nameTaken[link] > maxNameTaken*groupInviteDevices {
+				err = errNotInvited
+			}
 		}
 		if err == nil && fresh {
 			if err = d.sh.saveLocked(); err != nil {
@@ -800,7 +805,7 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 			starters = append(starters, starterKey(inv, n.DNSName()))
 		}
 	}
-	d.pilot.resendSlots(starters...)
+	d.pilot.resendSlots(starters...) // and pokes the mailbox, so a rename's round comes now too
 	if m.rekeyed() {
 		d.sweepCopies()
 		d.sweepPush(nil)

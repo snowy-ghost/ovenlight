@@ -248,9 +248,10 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
     fun person(machines: List<OwnerSharing.Machine>) =
         machines.firstOrNull { it.id == page.machineID }?.let { machine -> GuestPerson.all(machine.guests.guests).firstOrNull { it.id == page.personID } }
     val machine = machines.firstOrNull { it.id == page.machineID }
-    val person = person(machines)
-    var removing by remember { mutableStateOf<Removal?>(null) }
     var moving by remember { mutableStateOf<Moving?>(null) }
+    // While the move sheet is up, the person as it was when it opened: a move can take them off the list.
+    val person = person(machines) ?: moving?.person
+    var removing by remember { mutableStateOf<Removal?>(null) }
     var openLinks by remember { mutableStateOf(emptyList<OpenLinks>()) }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -325,7 +326,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                                     RowMenu(joined) { close ->
                                         if (moves) {
                                             AppMenuItem(close, SharingCopy.thisIsSomeoneElse, R.drawable.ic_edit) {
-                                                moving = Moving(guests[0].deviceId, guests.minOf { it.claimedAt })
+                                                moving = Moving(machine, person, guests[0].deviceId, guests.minOf { it.claimedAt })
                                             }
                                         }
                                         AppMenuItem(close, stringResource(R.string.sharing_remove), R.drawable.ic_delete, destructive = true) { removing = Removal.Device(guests[0].deviceId) }
@@ -339,7 +340,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
             SettingsGroup {
                 val only = devices.singleOrNull()?.first()?.deviceId
                 if (moves && only != null && !working) {
-                    row { shape -> SettingsRow(shape, SharingCopy.thisIsSomeoneElse, color = MaterialTheme.colorScheme.primary, onClick = { moving = Moving(only) }) }
+                    row { shape -> SettingsRow(shape, SharingCopy.thisIsSomeoneElse, color = MaterialTheme.colorScheme.primary, onClick = { moving = Moving(machine, person, only) }) }
                 }
                 row { shape ->
                     if (working) {
@@ -380,8 +381,8 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
         },
     )
     val move = moving
-    if (move != null && machine != null && person != null) {
-        MoveDeviceSheet(state, machine, person, move, scope) {
+    if (move != null) {
+        MoveDeviceSheet(state, move.machine, move.person, move, scope) {
             moving = null
             // A person whose only device moved is gone from the list: back to it.
             if (person(state.machines.value) == null && error == null) back()
@@ -389,8 +390,11 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
     }
 }
 
-/** A device "This is someone else" moves, and when it joined when they have several. */
-private data class Moving(val deviceID: String, val joined: Instant? = null)
+/**
+ * A device "This is someone else" moves, with the machine and person as they were when the sheet
+ * opened (the move can take the person off the list), and when it joined when they have several.
+ */
+private data class Moving(val machine: OwnerSharing.Machine, val person: GuestPerson, val deviceID: String, val joined: Instant? = null)
 
 /**
  * "This is someone else": a guest device, with every app it has, goes to someone the owner
