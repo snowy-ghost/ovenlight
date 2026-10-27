@@ -118,8 +118,8 @@ func (f Record) clone() Record {
 
 // Edit changes the ledger and saves it, unless nothing changed, as at most rounds. A
 // change that can't be saved is kept all the same, so the ledger holds what the relay was
-// told, and the next edit saves it with whatever that one changes: a round that couldn't
-// record what it sent fails at its first edit, before it sends anything again.
+// told, and the next edit saves it, changed or not, so the file catches up at the first
+// edit once saving works.
 func (l *Ledger) Edit(change func(*Record)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

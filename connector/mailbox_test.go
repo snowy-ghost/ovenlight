@@ -652,6 +652,7 @@ func (s *scene) live(d time.Duration) (rounds int) {
 // poked, as the loop does. It reports whether one ran.
 func (s *scene) tick(step time.Duration) bool {
 	s.clock.add(step)
+	s.d.pilot.box.saveAgain(s.clock.now())
 	select {
 	case <-s.d.pilot.box.poke:
 	default:
@@ -3674,9 +3675,9 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("an hour after the ledger saved again and the connector started again, Sam's slot holds no removed record (%d registrations)", len(s.d.pilot.reg.All()))
 		}
 	}})
-	// A move whose round stops at the ledger, which the round before couldn't save, goes
-	// within mailboxRetry of saving working again: Eugene's copy doesn't wait for the
-	// backstop to leave the phone Annie now holds.
+	// A move after a round couldn't save the ledger goes by mailboxRetry after saving works
+	// at the latest: Eugene's copy doesn't wait for the backstop to leave the phone Annie
+	// now holds.
 	cases = append(cases, scenario{"40 a move after the ledger failed to save", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
 		eugene := s.guest("coach", "Eugene", samDev)
@@ -3931,6 +3932,91 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("once saving works, the next sweep keeps the lost phone's registration")
 		}
 		lost.want = mailbox.KindRemoved
+	}})
+	// While the ledger can't be saved, rounds go on from what it holds, which is what the
+	// relay was told, as they would with a healthy disk: through two hours of writes a
+	// minute apart, every body Alex's copy names stays on the relay, a removal and a move
+	// go within minutes, and the quiet hour after sends nothing, though each sweep hands
+	// Sam's revocation over again. A restart from the file as last saved, two hours old,
+	// heals in its first round.
+	cases = append(cases, scenario{"42 two hours while the ledger can't be saved", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		sam := s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		annie := s.guest("coach", "Annie", leeDev)
+		s.phone("coach", leeDev, "Annie", "d4", true)
+		eugene := s.guest("coach", "Eugene", kimDev)
+		s.d.sh.mu.Lock()
+		s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+		s.d.sh.mu.Unlock()
+		moved := s.phone("coach", kimDev, "Eugene", "e5", true)
+		s.round(0)
+		s.live(2 * time.Hour)
+		saves := s.unsavable("mailbox.json")
+		whole := func() bool {
+			for _, e := range s.manifest(owner).Entries {
+				if s.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
+					return false
+				}
+			}
+			return true
+		}
+		for i := range 120 {
+			s.write("coach")
+			if s.tick(time.Minute); !whole() {
+				t.Fatalf("%d minutes into the failure, a body of Alex's copy is gone from the relay", i+1)
+			}
+			if i%3 == 0 {
+				s.d.sweepPush(nil) // the guest sync's
+			}
+			switch i {
+			case 10:
+				s.remove(sam)
+				tablet.want = mailbox.KindRemoved
+			case 12:
+				if s.manifest(tablet).Kind != mailbox.KindRemoved {
+					t.Errorf("2 minutes after Sam's removal, his slot is %s", s.manifest(tablet).Kind)
+				}
+			case 20:
+				if _, err := s.d.moveDevice("nKim", guestRef{Person: annie}); err != nil {
+					t.Fatal(err)
+				}
+				moved.name = "Annie"
+			case 22:
+				if man := s.manifest(moved); man.Kind == mailbox.KindCopy && strings.Contains(s.start(moved), "Eugene") {
+					t.Errorf("2 minutes after the move, the phone moved to Annie holds Eugene's copy")
+				}
+			}
+		}
+		s.live(mailboxPace)
+		a := s.apps["coach"]
+		built := func() int {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return len(a.copied)
+		}
+		indexes, builds := len(s.relay.calls("/v1/box/index")), built()
+		for range 20 {
+			s.d.sweepPush(nil)
+			s.live(3 * time.Minute)
+		}
+		if n, b := len(s.relay.calls("/v1/box/index"))-indexes, built()-builds; n > 0 || b > 0 {
+			t.Errorf("a quiet hour while the ledger can't be saved brought %d indexes and %d requests for copies", n, b)
+		}
+		saves()
+		box, err := openMailbox(s.d.stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.d.pilot.box = box
+		s.d.sweepPush(nil)
+		s.d.pilot.pokeMailbox()
+		for i := range 30 {
+			if s.tick(time.Minute); !whole() {
+				t.Fatalf("%d minutes after a restart from the ledger as last saved, a body of Alex's copy is gone from the relay", i+1)
+			}
+		}
 	}})
 	for _, name := range []string{"Sam", "Samuel"} {
 		// With app.js's name another connector's, every copy naming it goes within minutes,
