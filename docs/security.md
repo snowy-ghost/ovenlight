@@ -343,8 +343,8 @@ kept as carefully as the app's own:
   anyway. It hands a person only bodies their own copy names. Guests get copies only once
   the owner turns them on, in a terminal.
 - **What stays out.** Answers marked `Cache-Control: no-store`, every path whose query has
-  a parameter that may hold a secret, and every redirect to one are never kept. No cookie
-  is sent or kept.
+  a parameter that may hold a secret, and every redirect to one or to a `#` fragment are
+  never kept. No cookie is sent or kept.
 - **On the computer**, copies are in the state directory, as private as the rest of it
   ([On the computer](#on-the-computer)), and marked to stay out of backups: Time Machine
   leaves them out, and so do the Linux tools that honor a `CACHEDIR.TAG`. Windows has no

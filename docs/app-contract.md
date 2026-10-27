@@ -236,8 +236,10 @@ What a copy keeps:
   then it keeps its last answer, and so does every path the app refuses meanwhile.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
-  whose query has a parameter that may hold a secret (`code`, `state`, `token`, `key` and
-  the like), or that redirect to one.
+  whose query has a parameter that may hold a secret (any whose name holds `key`, `code`,
+  `auth`, `sess`, `pass`, `signature`, `cred`, `token` or `secret`, so `invite_code` and
+  `author` alike, and `state`, `sig`, `pin` and the like), or that redirect to one, or to
+  a URL with a `#` fragment, which can carry a token too.
 - **Headers:** only `Content-Type`, `Content-Language`, `Location` and the security
   headers (`Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`, `Permissions-Policy` and the `Cross-Origin-*` three). No cookie is
