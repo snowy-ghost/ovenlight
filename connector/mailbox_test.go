@@ -1087,7 +1087,8 @@ func TestMailboxScenarios(t *testing.T) {
 					t.Fatal("a body cut off held back a copy without it")
 				}
 			}
-			if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
+			// Three rounds in a row not answered in full: the waits went 5, 10 and 20 minutes.
+			if due := s.d.pilot.box.nextRound(s.clock.now()); !due.Equal(s.clock.now().Add(4 * mailboxRetry)) {
 				t.Errorf("the next round is due in %v", due.Sub(s.clock.now()))
 			}
 			s.refuseFor(nil)
@@ -2225,6 +2226,35 @@ func TestMailboxScenarios(t *testing.T) {
 		if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
 			t.Errorf("a removal once the relay answers again: %+v", got)
 		}
+	}})
+	// A body that gets no answer goes again within mailboxRetry, however long ago the app
+	// was last written to, and while it gets none the waits double.
+	cases = append(cases, scenario{"28 a body with no answer on a quiet app", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		var tries []time.Time
+		s.refuseFor(func(path string) *push.Error {
+			if !strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+				return nil
+			}
+			if tries = append(tries, s.clock.now()); len(tries) > 2 {
+				return nil
+			}
+			return errCut
+		})
+		s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.live(time.Hour)
+		s.relay.mu.Lock()
+		at := slices.Clone(tries)
+		s.relay.mu.Unlock()
+		if s.relay.object(slotOf(t, tablet.device)) == nil || !s.current(tablet) || len(at) != 3 ||
+			at[1].Sub(at[0]) != mailboxRetry || at[2].Sub(at[1]) != 2*mailboxRetry {
+			t.Errorf("Sam's first copy, its body tried at %v", at)
+		}
+		s.refuseFor(nil)
 	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

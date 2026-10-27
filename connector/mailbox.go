@@ -46,9 +46,9 @@ const (
 	// so a phone doesn't count a current copy as old.
 	mailboxRefresh = 12 * time.Hour
 	// mailboxRetry is the wait before trying again what a round couldn't do: reach the
-	// relay, doubled at each round in a row it doesn't answer, up to mailboxRetryMax,
-	// upload an object whose name the relay held busy, or, within the hour after a write,
-	// build or upload an app's copies.
+	// relay, doubled at each round in a row it doesn't answer in full, up to
+	// mailboxRetryMax, upload an object whose name the relay held busy, or, within the
+	// hour after a write, build or upload an app's copies.
 	mailboxRetry = 5 * time.Minute
 	// mailboxRetryMax is the longest wait after rounds the relay didn't answer, so what
 	// waits it out, as a new phone's first copy, goes soon after a long outage ends.
@@ -85,7 +85,7 @@ type mailboxState struct {
 	hold     time.Time     // no round before this: the relay asked for a pause or refused the connector
 	holdCode string        // the relay's code for the hold (see refusalCode)
 	seen     time.Time     // the wall clock as last read (see setBack)
-	silent   time.Duration // the wait after the last round, while rounds in a row got no answer (see failed)
+	silent   time.Duration // the wait after the last round, while rounds in a row got no full answer (see unanswered)
 	quiet    time.Time     // no round before this, the end of that wait, but for a poke (see pokeMailbox)
 	tooLarge map[string]bool
 	refused  map[string]refusal     // by object
@@ -1017,6 +1017,7 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 	}
 	refused := map[string]bool{} // bodies, by hash
 	cut := map[string]bool{}     // bodies that didn't go this round, by hash
+	unanswered := false          // whether a body got no answer
 targets:
 	for _, t := range append(revocations, due...) {
 		// Its bodies first, so no manifest lands naming one the relay lacks.
@@ -1052,10 +1053,10 @@ targets:
 				p.box.dueBy(r.now.Add(mailboxRetry))
 				continue targets
 			case !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
-				// This body didn't go, too slow for the uplink or cut off: the rest may.
+				// This body got no answer, too slow for the uplink or cut off: the rest may
+				// go, and it does once the wait after a round not answered in full ends.
 				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
-				cut[h] = true
-				r.retry(t.app)
+				cut[h], unanswered = true, true
 				continue targets
 			default:
 				r.failed("uploading a copy's body", err)
@@ -1113,6 +1114,10 @@ targets:
 			r.failed("uploading a copy", err)
 			return sent
 		}
+	}
+	if unanswered {
+		p.box.unanswered(r.now)
+		return sent
 	}
 	p.box.mu.Lock()
 	p.box.silent = 0 // the relay answered the round
@@ -1375,9 +1380,7 @@ func (r *boxRound) retryWake(to push.Address) time.Time {
 // failed backs the loop off after the relay refused this computer or couldn't be
 // reached: a 402 for an hour (and none goes while the purchase stays refused, see
 // pilot.hold), a rate limit for its Retry-After, another refusal for an hour, and no
-// answer (or a 5xx) for mailboxRetry, twice as long at each such round in a row, up to
-// mailboxRetryMax, since each round builds every copy before it asks the relay anything:
-// no write or registration brings a round before that wait ends, only a poke.
+// answer (or a 5xx) as a round the relay didn't answer in full (see unanswered).
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box
 	var e *push.Error
@@ -1393,18 +1396,30 @@ func (r *boxRound) failed(what string, err error) {
 		wait, hold = time.Hour, true
 	}
 	log.Printf("Pilot Light: %s: %v", what, err)
-	box.mu.Lock()
 	if silent {
-		wait = min(max(2*box.silent, mailboxRetry), mailboxRetryMax)
-		box.silent, box.quiet = wait, r.now.Add(wait)
-	} else {
-		box.silent = 0
+		box.unanswered(r.now)
+		return
 	}
+	box.mu.Lock()
+	box.silent = 0
 	if hold {
 		box.hold, box.holdCode = r.now.Add(wait), refusalCode(e)
 	}
 	box.mu.Unlock()
 	box.dueBy(r.now.Add(wait))
+}
+
+// unanswered backs the loop off after a round the relay didn't answer in full: no round
+// for mailboxRetry, twice as long at each such round in a row, up to mailboxRetryMax,
+// since each round builds every copy before it asks the relay anything. No write or
+// registration brings a round before that wait ends, only a poke.
+func (b *mailboxState) unanswered(now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.silent = min(max(2*b.silent, mailboxRetry), mailboxRetryMax)
+	if b.quiet = now.Add(b.silent); b.quiet.Before(b.due) {
+		b.due = b.quiet
+	}
 }
 
 func set(names []string) map[string]bool {
