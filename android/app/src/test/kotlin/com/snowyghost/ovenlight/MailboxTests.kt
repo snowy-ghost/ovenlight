@@ -21,6 +21,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.concurrent.thread
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
@@ -612,6 +613,109 @@ class MailboxTests {
     }
 
     /**
+     * A move the mailbox finds first, as while Ovenlight is away: the look before took the phone
+     * for Sam, and the mailbox brings Annie's copy. Neither stays, across a relaunch too, until a
+     * look takes the phone for her: then hers comes in.
+     */
+    @Test
+    fun testAMoveTheMailboxFindsFirstWaitsForALook() = runTest {
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        serveCopy(made = "2026-10-23T19:00:00Z", seq = 1761244200001, etag = "\"2\"", person = "guest:p-annie")
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
+        assertFalse("Sam's copy stayed", store.exists(storeID))
+        relaunch()
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
+        assertNull("Annie's copy came in before a look took the phone for her", store.copy(storeID, now))
+        look("guest:p-annie")
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("guest:p-annie", store.copy(storeID, now)?.manifest?.person)
+    }
+
+    /**
+     * The computer's 404 `not_found` deletes the copy, and whom the computer takes this phone for
+     * stays: the relay's copy of the person before still doesn't come in.
+     */
+    @Test
+    fun testANotFoundKeepsWhomTheComputerTookThePhoneFor() = runTest {
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        look("guest:p-annie")
+        commitDirect(made = "2026-10-23T19:00:00Z", into = storeID, person = "guest:p-annie")
+        relayStub.answers["/__ovenlight/copy"] = FetchResponse(404, """{"code":"not_found","error":"no copy"}""".toByteArray())
+        assertEquals(CopyFetcher.Outcome.Removed, CopyFetcher.refresh(host, "/", storeID, relayStub.send, store, now))
+        assertEquals("guest:p-annie", store.person(storeID))
+        assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
+        assertFalse("Sam's copy came back after the 404", store.exists(storeID))
+    }
+
+    /**
+     * Any order of what this phone hears of whom it is (looks, copies from the computer and its
+     * 404s, mailbox copies and `off`s, relaunches) through moves and moves back keeps the person's
+     * promises after every step: only the person the computer last named, or with none yet the
+     * first copy's, has a copy here ([CopyStore.person]), which a relaunch or a removal keeps; a
+     * mailbox copy for them is never refused, and one for anyone else not yet taken leaves no copy
+     * here.
+     */
+    @Test
+    fun testAnyOrderOfWhatThePhoneHearsKeepsItsPerson() = runTest {
+        val people = listOf(MailboxVectors.person, "guest:p-annie")
+        for (seed in 1L..3L) {
+            tearDown()
+            setUp()
+            val random = Random(seed)
+            var who = people[0]
+            var expected: String? = null
+            var clock = AdminAPI.parseDate("2026-10-23T18:30:00Z")!!
+            // The relay's object for this phone: the vectors' copy, Sam's, until a round.
+            var slotPerson: String? = people[0]
+            var slotSeq = 1761244200000
+            var taken = 0L
+            for (step in 0 until 150) {
+                clock = clock.plusSeconds(60)
+                val context = "seed $seed, step $step"
+                when (random.nextInt(7)) {
+                    0 -> who = people[1 - people.indexOf(who)]
+                    1 -> {
+                        // The connector's round: the off record or the person's copy, under a higher seq.
+                        slotPerson = if (random.nextBoolean()) null else who
+                        slotSeq++
+                        val person = slotPerson
+                        if (person != null) serveCopy(clock.toString(), slotSeq, "\"$slotSeq\"", person) else serveOff(clock.toString(), slotSeq)
+                    }
+                    2 -> {
+                        look(who)
+                        expected = who
+                    }
+                    3 -> {
+                        assertEquals(context, CopyFetcher.Outcome.Updated, commitDirect(clock.toString(), storeID, clock, who))
+                        expected = who
+                    }
+                    4 -> {
+                        relayStub.answers["/__ovenlight/copy"] = FetchResponse(404, """{"code":"not_found"}""".toByteArray())
+                        CopyFetcher.refresh(host, "/", storeID, relayStub.send, store, clock)
+                        assertFalse(context, store.exists(storeID))
+                    }
+                    5 -> {
+                        val record = expected
+                        val outcome = mailbox.refresh(target, unlocked = true, clock)
+                        if (outcome in setOf(Mailbox.Outcome.Updated, Mailbox.Outcome.Off, Mailbox.Outcome.Unchanged)) taken = slotSeq
+                        if (outcome == Mailbox.Outcome.Updated && record == null) expected = slotPerson
+                        if (slotPerson != null && (record == null || slotPerson == record)) {
+                            assertFalse("$context: a copy for the phone's person was refused", outcome == Mailbox.Outcome.Refused)
+                        } else if (slotPerson != null && slotSeq > taken) {
+                            assertEquals(context, Mailbox.Outcome.Refused, outcome)
+                            assertFalse("$context: a copy stayed though the mailbox brought another person's", store.exists(storeID))
+                        }
+                    }
+                    else -> relaunch()
+                }
+                assertEquals("$context: the phone's person", expected, store.person(storeID))
+                store.stamp(storeID, clock)?.let { assertEquals("$context: a copy here for someone else", expected, it.person) }
+                store.copy(storeID, clock)?.let { assertEquals("$context: a copy opens for someone else", expected, it.manifest.person) }
+            }
+        }
+    }
+
+    /**
      * A look whose whoami takes this phone for [person], in front, so after the stamps' read, up
      * to where it drops a copy built for anyone else (KeepWarmSession.dropCopy).
      */
@@ -627,9 +731,14 @@ class MailboxTests {
         mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
     }
 
-    /** Serves the vectors' copy as its computer would make it at [made], under [seq], sealed to this phone's key. */
-    private fun serveCopy(made: String, seq: Long, etag: String) {
-        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(remade("copy", made, seq), key), mapOf("ETag" to etag))
+    /** Serves the vectors' copy as its computer would make it at [made], under [seq], sealed to this phone's key, built for [person]. */
+    private fun serveCopy(made: String, seq: Long, etag: String, person: String = MailboxVectors.person) {
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(remade("copy", made, seq, person), key), mapOf("ETag" to etag))
+    }
+
+    /** Serves an `off` record made at [made], under [seq], sealed to this phone's key. */
+    private fun serveOff(made: String, seq: Long) {
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(remade("off", made, seq), key), mapOf("ETag" to "\"$seq\""))
     }
 
     /**
@@ -882,9 +991,10 @@ class MailboxTests {
         return CopyFetcher.refresh(host, "/", into, relayStub.send, store, at)
     }
 
-    /** The vectors' [kind] manifest as its computer would make it at [made], with [seq] if given. */
-    private fun remade(kind: String, made: String, seq: Long? = null): ByteArray {
+    /** The vectors' [kind] manifest as its computer would make it at [made], with [seq] if given, and a copy built for [person] if given. */
+    private fun remade(kind: String, made: String, seq: Long? = null, person: String? = null): ByteArray {
         val plain = Json.parseToJsonElement(MailboxVectors.plain(kind).decodeToString()).jsonObject
-        return JsonObject(plain + ("made" to JsonPrimitive(made)) + (seq?.let { mapOf("seq" to JsonPrimitive(it)) } ?: emptyMap())).toString().toByteArray()
+        val whoami = person?.let { mapOf("whoami" to JsonObject(plain.getValue("whoami").jsonObject + ("userId" to JsonPrimitive(it)))) } ?: emptyMap()
+        return JsonObject(plain + ("made" to JsonPrimitive(made)) + (seq?.let { mapOf("seq" to JsonPrimitive(it)) } ?: emptyMap()) + whoami).toString().toByteArray()
     }
 }

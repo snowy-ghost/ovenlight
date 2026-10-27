@@ -243,6 +243,7 @@ class KeepWarmTests {
         store.sweep(setOf(kept))
         assertNotNull(store.copy(kept))
         assertNull(store.copy(gone))
+        assertNull("whom its computer took the phone for outlived the store", store.person(gone))
         store.remove(kept)
         assertNull(store.copy(kept))
     }
@@ -921,9 +922,9 @@ class KeepWarmTests {
         /** The copy in the app's page, if a test opens one, which closes as its page goes (AppPage.destroy). */
         @Volatile var page: KeepWarmSession? = null
 
-        /** The name and ID its computer's whoami gives this phone's person. */
+        /** The name and ID its computer's whoami gives this phone's person, with no ID for null. */
         @Volatile var user = "Sam"
-        @Volatile var person = "guest:p-sam"
+        @Volatile var person: String? = "guest:p-sam"
 
         /** Its computer's answers to copy fetches, by path, each ask for the manifest also sent to [asks]. */
         @Volatile var copy: Map<String, FetchResponse> = emptyMap()
@@ -950,7 +951,7 @@ class KeepWarmTests {
         clients.respond = { request ->
             when (val path = request.url.encodedPath) {
                 "/__ovenlight/claim" -> FetchResponse(200, """{"name":"Sam"}""".toByteArray())
-                "/__ovenlight/whoami" -> FetchResponse(200, """{"role":"guest","user":"${phone.user}","userId":"${phone.person}"}""".toByteArray())
+                "/__ovenlight/whoami" -> FetchResponse(200, """{"role":"guest","user":"${phone.user}"${phone.person?.let { ""","userId":"$it"""" }.orEmpty()}}""".toByteArray())
                 "/__ovenlight/copy" -> phone.copy[path].also { phone.asks.trySend(Unit) }
                 else -> phone.copy[path]
             }
@@ -1087,6 +1088,53 @@ class KeepWarmTests {
         val session = KeepWarmSession.create(phone.app, node, this)
         assertNotNull("Sam's copy didn't open for him", session?.open(phone.app.name))
         session?.close()
+    }
+
+    /**
+     * A move the live page's own fetch finds first, after a look that took the phone for Sam: the
+     * copy the computer gives is Annie's, and it stays and opens, through every pass that brings
+     * the copies without a look since, as the read of the stamps after a return from a picker.
+     */
+    @Test
+    fun testACopyTheComputerGaveOutlastsAnEarlierLook() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        val node = phone.nodes.node(phone.app)
+        phone.nodes.rediscover()
+        assertFalse("the look fetched a copy a minute old", phone.asked())
+        phone.copy = mapOf("/__ovenlight/copy" to FetchResponse(200, manifest(recipeBox, made = "2026-10-11T14:00:00Z", person = "guest:p-annie"))) +
+            recipeBox.associate { "/__ovenlight/copy/" + sha(it.body) to FetchResponse(200, it.body.toByteArray()) }
+        phone.person = "guest:p-annie"
+        val fetched = CopyFetcher.refresh(phone.app.host, phone.app.copyStartTarget, id, node!!.copySession()!!, CopyStore.shared)
+        assertEquals("the page's fetch brought no copy of Annie's", CopyFetcher.Outcome.Updated, fetched)
+        phone.nodes.didBecomeActive()
+        KeepWarmSession.fetches[id]?.join()
+        assertEquals("a pass after the look before dropped Annie's copy", "guest:p-annie", CopyStore.shared.stamp(id)?.person)
+        val session = KeepWarmSession.create(phone.app, node, this)
+        assertNotNull("Annie's copy didn't open", session?.open(phone.app.name))
+        session?.close()
+    }
+
+    /**
+     * A look's own whoami answers, through the node: one with Annie's ID takes the phone for her
+     * and drops Sam's copy. A look whose answers name no one, as one cut short or from a 1.0.x
+     * connector, changes nothing, though it ends after hers, so Sam's copy still stays out.
+     */
+    @Test
+    fun testALooksWhoamiDecidesWhoseCopyStays() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        phone.copy = appDown
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertEquals("guest:p-annie", CopyStore.shared.person(id))
+        assertTrue("the look asked for no copy of Annie's", phone.asked())
+        KeepWarmSession.fetches[id]?.join()
+        assertFalse("Annie's look left Sam's copy", CopyStore.shared.exists(id))
+        phone.person = null
+        phone.nodes.rediscover()
+        assertEquals("a look that named no one changed the person", "guest:p-annie", CopyStore.shared.person(id))
+        assertThrows("Sam's copy came in", IllegalArgumentException::class.java) { saveCopy(recipeBox, shared, id) }
     }
 
     /**
