@@ -1293,7 +1293,9 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 		}
 	}
 	// What uploads the fewest bytes goes first: with the box full, a smaller body may still
-	// fit where a larger one didn't, and what uploads none surely does.
+	// fit where a larger one didn't, and what uploads none surely does. Among equals, what
+	// overwrites an object the relay holds goes before a new one, which takes room of its
+	// own where an overwrite that doesn't grow takes none.
 	uploads := func(t *boxTarget) (bytes int64) {
 		for _, h := range t.bodies() {
 			if c := r.rec.Bodies[h]; missing[push.BoxBody+"/"+c.Name] {
@@ -1302,7 +1304,15 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 		}
 		return bytes
 	}
-	slices.SortStableFunc(due, func(x, y *boxTarget) int { return cmp.Compare(uploads(x), uploads(y)) })
+	fresh := func(t *boxTarget) int {
+		if _, had := r.rec.Slots[t.key]; had && !missing[t.key] {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(due, func(x, y *boxTarget) int {
+		return cmp.Or(cmp.Compare(uploads(x), uploads(y)), cmp.Compare(fresh(x), fresh(y)))
+	})
 	for _, t := range r.targets {
 		if t.off != nil && !p.box.waiting(t.off, t.key, t.off.sum(), r.now) {
 			revocations = append(revocations, t.off)

@@ -3476,6 +3476,33 @@ func TestMailboxScenarios(t *testing.T) {
 		s.relay.mu.Unlock()
 		s.live(time.Hour)
 	}})
+	// With the box full for new objects, a copy's refresh, which overwrites one the relay
+	// holds, still goes, though two new devices' first copies, which upload no body either,
+	// come before it.
+	cases = append(cases, scenario{"39 a full box, and a refresh behind first copies", func(t *testing.T, s *scene) {
+		s.addApp("zulu")
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		zulu := s.phone("zulu", ownerID, "Alex", "c3", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		// refuseFor runs with the relay's lock held.
+		s.refuseFor(func(path string) *push.Error {
+			name, ok := strings.CutPrefix(path, "/v1/box/")
+			if _, held := s.relay.box[name]; ok && name != "index" && !held {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+			}
+			return nil
+		})
+		s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+		s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nMac"}, "Alex", "f0", true)
+		slot := slotOf(t, zulu.device)
+		puts := s.putsTo(slot)
+		if s.live(12 * time.Hour); s.putsTo(slot) == puts {
+			t.Error("12 hours with the box full for new objects: zulu's copy wasn't refreshed")
+		}
+		s.refuseFor(nil)
+		s.live(time.Hour)
+	}})
 	// A new phone's first copy and a new invite's starter whose builds fail for over an hour
 	// go within mailboxRetryMax of the app answering again, though nobody writes to it.
 	cases = append(cases, scenario{"33 builds that fail for over an hour as a phone and an invite are added", func(t *testing.T, s *scene) {
