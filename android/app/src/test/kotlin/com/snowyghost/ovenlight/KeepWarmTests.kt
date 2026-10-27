@@ -194,7 +194,7 @@ class KeepWarmTests {
         assertNull(store.stamp(id))
         val fetched = Instant.ofEpochSecond(1_791_727_400)
         saveCopy(recipeBox, store, id, fetched)
-        assertEquals(CopyStore.Stamp(Instant.ofEpochSecond(1_791_727_327), fetched), store.stamp(id, fetched))
+        assertEquals(CopyStore.Stamp(Instant.ofEpochSecond(1_791_727_327), fetched, "guest:p-sam"), store.stamp(id, fetched))
         val launched = CopyStore(store.root, seal)
         val drawn = launched.stamped.value
         assertNull("nothing read before warm", launched.stamp(id, fetched))
@@ -222,7 +222,7 @@ class KeepWarmTests {
         File(folder, "copy.json").writeBytes(seal.seal(file.toByteArray(), "${folder.name}/copy.json"))
         val fetched = AdminAPI.parseDate("2026-10-11T14:05:00Z")!!
         store.warm(fetched)
-        assertEquals(CopyStore.Stamp(AdminAPI.parseDate("2026-10-11T14:02:07.5Z")!!, fetched), store.stamp(id, fetched))
+        assertEquals(CopyStore.Stamp(AdminAPI.parseDate("2026-10-11T14:02:07.5Z")!!, fetched, null), store.stamp(id, fetched))
         assertNull("too old to show", CopyStore(store.root, seal).apply { warm(fetched + CopyStore.maxAge.toJavaDuration()) }.stamp(id))
         assertFalse("and deleted", folder.exists())
     }
@@ -907,15 +907,25 @@ class KeepWarmTests {
         assertEquals("the page's own fetch was dropped", 1, pageSessions)
     }
 
-    /**
-     * A move without Pilot Light: the look whose whoami names this phone's person anew brings the
-     * new person's copy at once, though the copy here came a minute ago. A look that names the
-     * same person leaves a copy that recent alone, and so does the look after the move's fetch has
-     * asked.
-     */
+    /** Sam's phone, as [samsPhone] makes it. */
+    private class SamsPhone(val nodes: NodeManager) {
+        lateinit var app: WebApp
+
+        /** The name and ID its computer's whoami gives this phone's person. */
+        @Volatile var user = "Sam"
+        @Volatile var person = "guest:p-sam"
+
+        /** Its computer's answers to copy fetches, by path, each ask for the manifest also sent to [asks]. */
+        @Volatile var copy: Map<String, FetchResponse> = emptyMap()
+        val asks = Channel<Unit>(Channel.UNLIMITED)
+
+        /** Whether a copy fetch asks within a second, as each look's work goes on meanwhile. */
+        suspend fun asked(): Boolean = withContext(Dispatchers.Default) { withTimeoutOrNull(1_000) { asks.receive() } } != null
+    }
+
+    /** Sam's phone, joined to an app shared with him, whose copy came a minute ago. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test
-    fun testAMovedPhoneFetchesItsNewPersonsCopyAtOnce() = runTest {
+    private suspend fun TestScope.samsPhone(): SamsPhone {
         val clients = FakeClients()
         val folder = Files.createTempDirectory("nodes").toFile().also(roots::add)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
@@ -925,40 +935,78 @@ class KeepWarmTests {
         )
         val registry = offlineRegistry(ovenlight)
         val guests = GuestManager(nodes, registry, Router(), backgroundScope, { testScheduler.currentTime }, {})
-        var user = "Kim"
+        val phone = SamsPhone(nodes)
         clients.anyStatus = status("Running", peers = """"k1":{"HostName":"recipes","DNSName":"$appHost.","OS":"linux","Online":true,"UserID":1}""")
         clients.respond = { request ->
-            when (request.url.encodedPath) {
-                "/__ovenlight/claim" -> FetchResponse(200, """{"name":"Kim"}""".toByteArray())
-                "/__ovenlight/whoami" -> FetchResponse(200, """{"role":"guest","user":"$user"}""".toByteArray())
-                else -> null
+            when (val path = request.url.encodedPath) {
+                "/__ovenlight/claim" -> FetchResponse(200, """{"name":"Sam"}""".toByteArray())
+                "/__ovenlight/whoami" -> FetchResponse(200, """{"role":"guest","user":"${phone.user}","userId":"${phone.person}"}""".toByteArray())
+                "/__ovenlight/copy" -> phone.copy[path].also { phone.asks.trySend(Unit) }
+                else -> phone.copy[path]
             }
         }
         guests.accept(
             InviteLink.parse(
                 URI(
                     "ovenlight://join?app=recipes&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=$appHost&invite=9d8c7b6a5f" +
-                        "&key=" + "tskey-auth-" + "kGuest1-NotReal" + "&name=Recipe+Box&owner=Riley&to=Kim&v=1",
+                        "&key=" + "tskey-auth-" + "kGuest1-NotReal" + "&name=Recipe+Box&owner=Riley&to=Sam&v=1",
                 ),
                 allowLocalHTTP = false,
             ),
         )
         advanceTimeBy(5_000)
-        val app = registry.apps.single()
+        phone.app = registry.apps.single()
         nodes.pollingPaused = true
-        saveCopy(recipeBox, shared, app.dataStoreID, fetched = Instant.now().minusSeconds(60))
+        saveCopy(recipeBox, shared, phone.app.dataStoreID, fetched = Instant.now().minusSeconds(60))
         nodes.appsForCopies = { registry.apps }
-        nodes.rediscover()
-        assertNull("a look that named the same person fetched a copy a minute old", KeepWarmSession.fetches[app.dataStoreID])
-        user = "Annie"
-        nodes.rediscover()
-        assertNotNull("the look that named Annie left her Kim's copy", KeepWarmSession.fetches[app.dataStoreID])
-        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
-        // It asks off the test's thread.
-        KeepWarmSession.fetches[app.dataStoreID]?.join()
-        assertEquals(1, clients.copySessions)
-        nodes.rediscover()
-        assertNull("the move's fetch asked, and the next look fetched again", KeepWarmSession.fetches[app.dataStoreID])
+        return phone
+    }
+
+    /**
+     * A move: the look whose whoami gives this phone another person's ID brings the new person's
+     * copy at once, though the copy here came a minute ago, and though hers was made before it,
+     * as when another of her phones fetched first. A rename keeps the person's ID and the copy,
+     * and the look after her copy came leaves it alone.
+     */
+    @Test
+    fun testAMovedPhoneFetchesItsNewPersonsCopyAtOnce() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        phone.user = "Sam Lee"
+        phone.nodes.rediscover()
+        assertFalse("a rename's look fetched a copy a minute old", phone.asked())
+        assertNotNull("a rename's look took Sam's copy", shared.stamp(id))
+        phone.copy = mapOf("/__ovenlight/copy" to FetchResponse(200, manifest(recipeBox, made = "2026-10-11T14:00:00Z", person = "guest:p-annie"))) +
+            recipeBox.associate { "/__ovenlight/copy/" + sha(it.body) to FetchResponse(200, it.body.toByteArray()) }
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertTrue("the look that found Annie fetched nothing", phone.asked())
+        // It fetches off the test's thread.
+        KeepWarmSession.fetches[id]?.join()
+        assertEquals("Annie's copy, made before Sam's, was refused", "guest:p-annie", shared.stamp(id)?.person)
+        phone.nodes.rediscover()
+        assertFalse("the look after her copy came fetched again", phone.asked())
+    }
+
+    /**
+     * A move while the app on the computer is down: the look whose whoami gives this phone another
+     * person's ID deletes the copy built for the person before, though its fetch of the new
+     * person's then gets the 503 such a computer answers. Annie's openings then find no copy of
+     * Sam's to show.
+     */
+    @Test
+    fun testAMovedPhoneDropsTheOldPersonsCopyWhenTheAppIsDown() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        phone.copy = mapOf(
+            "/__ovenlight/copy" to FetchResponse(503, """{"error":"The app didn't answer.","code":"unavailable"}""".toByteArray(), mapOf("Ovenlight-Error" to "unavailable")),
+        )
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertTrue("the look asked for no copy of Annie's", phone.asked())
+        KeepWarmSession.fetches[id]?.join()
+        assertNull("the failed fetch left Sam's copy", shared.stamp(id))
+        assertFalse(shared.exists(id))
     }
 
     /**

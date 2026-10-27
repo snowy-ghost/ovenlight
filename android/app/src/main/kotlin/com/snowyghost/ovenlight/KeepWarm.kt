@@ -256,7 +256,7 @@ class KeepWarmSession(
         /** The fetches that haven't asked yet, each true when a look started it (see [refreshIfDue]). */
         private val waits = mutableMapOf<Job, Boolean>()
 
-        /** The stores whose copy is the person's before a move, each due at its next call (see [personChanged]). */
+        /** The stores whose copy went with a move, each due at its next call (see [dropCopy]). */
         private val moved = mutableSetOf<UUID>()
 
         /** Whether Ovenlight is away by AppLifecycle's leaving rules: no fetch waits then (see [setAway]). */
@@ -304,7 +304,7 @@ class KeepWarmSession(
          * gets its fetch 10 seconds after its first load. A look's try never stands for a page's:
          * one that found no copy, as for a guest who hasn't opened the app since Keep Warm covered
          * guests, would otherwise keep the copy this load makes from the phone for ten minutes. A
-         * store whose person changed is due however recent both are ([personChanged]).
+         * store whose copy went with a move is due however recent both are ([dropCopy]).
          */
         fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now(), afterLook: Boolean = false) {
             val id = app.dataStoreID
@@ -342,14 +342,30 @@ class KeepWarmSession(
         }
 
         /**
-         * This phone's person on the computer changed, as after a move, so the copies of [storeIDs]
-         * are the person's before: each is due at its next call, which the look that brought the new
-         * name makes as its answers come. Each copy stays until then, since moving a person's only
-         * phone to someone new only renames them, and their copy holds. The fetch brings the new
-         * person's copy, or deletes this one for a person with none.
+         * Deletes [app]'s copy when it was built for anyone but [person], the ID the look's whoami
+         * gave this phone's person, as after a move, then brings the new person's through
+         * [makeSession], however recent the last try. Gone first, the old copy can't open while the
+         * app is down, nor hold back the new person's. A copy that names no one counts as someone
+         * else's. A rename keeps the ID, and the copy. True when it takes the store's fetch over.
+         * Never under a page that shows the copy: the next look tries again.
          */
-        fun personChanged(storeIDs: List<UUID>) {
-            moved += storeIDs
+        fun dropCopy(app: WebApp, person: String, makeSession: () -> Send?, scope: CoroutineScope): Boolean {
+            val id = app.dataStoreID
+            val stamp = CopyStore.shared.stamp(id) ?: return false
+            if (stamp.person == person || showing[id] != null) return false
+            scope.launch {
+                var dropped = false
+                // A fetch under way could bring the old copy back.
+                removing(id) {
+                    if (showing[id] != null) return@removing
+                    withContext(Dispatchers.IO) { CopyStore.shared.remove(id) }
+                    dropped = true
+                }
+                if (!dropped) return@launch
+                moved += id
+                refreshIfDue(app, makeSession, scope, afterLook = true)
+            }
+            return true
         }
 
         /**

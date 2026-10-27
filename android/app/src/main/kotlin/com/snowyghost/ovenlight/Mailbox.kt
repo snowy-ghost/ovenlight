@@ -245,8 +245,8 @@ class Mailbox(
                 // place of a newer one: a live app's connector sends a newly made one every 12 hours.
                 if (java.time.Duration.between(copy.made, now).toMillis() >= CopyStore.maxAge.inWholeMilliseconds) return Outcome.Refused
                 if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
-                // The later of this copy and the one here, direct or not, stays.
-                if (store.made(target.storeID)?.isAfter(copy.made) == true) {
+                // The later of this copy and the same person's here, direct or not, stays.
+                if (store.holdsNewer(copy, target.storeID)) {
                     ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
                     return Outcome.Unchanged
                 }

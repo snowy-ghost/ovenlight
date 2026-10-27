@@ -295,6 +295,13 @@ class MembershipNode(
     /** For a guest: the name the app hosts that answered call this phone's person now. */
     var onGuestName: (String) -> Unit = {}
 
+    /**
+     * For a guest: the ID of the person each app host that admitted it in the last look takes
+     * this phone for (see [NodeManager.refreshCopies]).
+     */
+    var personIDs: Map<String, String> = emptyMap()
+        private set
+
     /** For a guest: the backend has needed a login for a few polls in a row. */
     var onLoginLost: () -> Unit = {}
 
@@ -559,6 +566,7 @@ class MembershipNode(
                 if (it.notInvited.isNotEmpty()) onNotInvited(it.notInvited)
                 if (it.appNames.isNotEmpty()) onAppNames(it.appNames)
                 it.user?.let(onGuestName)
+                personIDs = it.userIDs
             }.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -920,14 +928,19 @@ class NodeManager(
      * Each node's look runs as it starts and whenever Ovenlight comes to the front, and each
      * fetch waits as a page's does, so the pages loading go first. Only apps that
      * have a copy: the first comes from opening one. None if the app is the [openApp] as the
-     * wait ends: its page's own fetch follows its load, and so holds what this visit asked for.
+     * wait ends: its page's own fetch follows its load, and so holds what this visit asked for. A
+     * guest's copy built for anyone but the person its computer's whoami gave in the look goes
+     * first, as after a move ([KeepWarmSession.dropCopy]).
      */
     fun refreshCopies() {
         for (app in appsForCopies()) {
             if (!KeepWarm.isAvailable(app) || CopyStore.shared.stamp(app.dataStoreID) == null) continue
             val node = node(app) ?: continue
-            if (node.state.value != NodeState.Ready || node.answers.value?.get(Discovery.normalizedHost(app.host)) != true) continue
-            KeepWarmSession.refreshIfDue(app, { if (openApp()?.dataStoreID == app.dataStoreID) null else node.copySession() }, scope, afterLook = true)
+            val host = Discovery.normalizedHost(app.host)
+            if (node.state.value != NodeState.Ready || node.answers.value?.get(host) != true) continue
+            val makeSession: () -> Send? = { if (openApp()?.dataStoreID == app.dataStoreID) null else node.copySession() }
+            if (node.personIDs[host]?.let { KeepWarmSession.dropCopy(app, it, makeSession, scope) } == true) continue
+            KeepWarmSession.refreshIfDue(app, makeSession, scope, afterLook = true)
         }
     }
 
@@ -991,6 +1004,8 @@ object GuestProbe {
         val appNames: Map<String, String> = emptyMap(),
         /** What a host that admitted the guest calls its person now. */
         val user: String? = null,
+        /** The ID of the person each host that admitted the guest takes it for now. */
+        val userIDs: Map<String, String> = emptyMap(),
     )
 
     /** [firstAnswer] as in [Discovery.probeEach]. */
@@ -1003,7 +1018,7 @@ object GuestProbe {
         val names = admitted.mapNotNull { (host, body) -> appName(body)?.let { host to it } }.toMap()
         return Outcome(
             Discovery.Outcome(reachable = answered.containsValue(true), answered = answered), reaches.filterValues { it == Reach.NotInvited }.keys, names,
-            admitted.firstNotNullOfOrNull { user(it.second) },
+            admitted.firstNotNullOfOrNull { user(it.second) }, admitted.mapNotNull { (host, body) -> userID(body)?.let { host to it } }.toMap(),
         )
     }
 
@@ -1043,6 +1058,14 @@ object GuestProbe {
     fun user(body: ByteArray): String? = try {
         val answer = ovenlightJSON.parseToJsonElement(strictUTF8(body)).jsonObject
         if (answer.string("role") == "guest") InviteLink.label(answer.string("user")) else null
+    } catch (_: Exception) {
+        null
+    }
+
+    /** A guest's whoami `userId`, the person's ID, which a rename keeps and a move changes. */
+    fun userID(body: ByteArray): String? = try {
+        val answer = ovenlightJSON.parseToJsonElement(strictUTF8(body)).jsonObject
+        if (answer.string("role") == "guest") answer.string("userId")?.takeIf { it.isNotEmpty() } else null
     } catch (_: Exception) {
         null
     }
