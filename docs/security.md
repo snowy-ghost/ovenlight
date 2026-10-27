@@ -321,7 +321,9 @@ turned the credential down (401). `status --json` has the reason as `sharing.syn
 and `sharing.stateError` when the guest records can't be read.
 
 A guest who leaves in Ovenlight stays in your guest list until you remove them
-([development.md](development.md#guests)).
+([development.md](development.md#guests)). Their phone's device can stay logged in to your
+tailnet, holding no apps, data or keys, until your connector takes the phone's word that it
+left, 30 days at most.
 
 ## The proxy
 
