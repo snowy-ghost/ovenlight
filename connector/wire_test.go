@@ -59,9 +59,10 @@ func encoded(v any) *httptest.ResponseRecorder {
 }
 
 // wireFixture is a daemon whose records hold, as stored (key hashes and all), a guest
-// with two devices (one opened the app, one not yet), a removed guest, an open and a
-// review invite, an unclaimed device, feedback with and without a screenshot, and the
-// tailnet's tagged devices.
+// with two devices (one opened the app, one not yet), a removed guest, an open, a review
+// and a group invite, a group invite the connector canceled itself, a guest who joined
+// with the open group's, an unclaimed device, feedback
+// with and without a screenshot, and the tailnet's tagged devices.
 func wireFixture(t *testing.T) *daemon {
 	d, _ := wireDaemon(t)
 	day := 24 * time.Hour
@@ -79,14 +80,23 @@ func wireFixture(t *testing.T) *daemon {
 	review.RequestedBy, review.Review = "terminal", true
 	lee := invite("f6a7b8c9d0", "Lee", "5d6e7f8091", wireT0.Add(-2*day), inviteTTL)
 	lee.State, lee.ClaimedBy, lee.ClaimedAt, lee.KeyID = inviteClaimed, "nLeePhone", &claimed, ""
+	group := invite("a7b8c9d0e1", "Family chat", "", wireT0.Add(3*day), groupInviteTTL)
+	group.Group, group.Reusable, group.Joined = true, true, 1
+	leaked := invite("b8c9d0e1f2", "Book club", "", wireT0.Add(2*day), groupInviteTTL)
+	leaked.Group, leaked.Reusable, leaked.State, leaked.KeyID = true, true, inviteCanceled, ""
+	leaked.CanceledWhy = "11 guest devices for coach joined your tailnet after the link was made and never claimed it, more than the 10 places it had left: the link may have reached people outside the group"
+	d.sh.now = func() time.Time { return wireT0.Add(3 * day) }
 	d.sh.st = sharingState{
 		Invites: []Invite{samPhone, kim, review, lee},
+		Groups:  []Invite{group, leaked},
 		Guests: []Guest{
 			{DeviceID: "nSamPhone", Person: "7c2e91a4d0", Name: "Sam", App: "coach", DeviceName: "sam-iphone", InviteID: samPhone.ID, ClaimedAt: claimed,
 				LastOpened: "2026-09-29"},
 			{DeviceID: "nSamPad", Person: "7c2e91a4d0", Name: "Sam", App: "coach", DeviceName: "sam-ipad", InviteID: "b2c3d4e5f6", ClaimedAt: wireT0},
 			{DeviceID: "nLeePhone", Person: "5d6e7f8091", Name: "Lee", App: "coach", DeviceName: "lee-iphone", InviteID: lee.ID, ClaimedAt: claimed,
 				RemovedAt: &removed, RemovedWhy: "removed by the owner", DeviceGone: true},
+			{DeviceID: "nAnniePhone", Person: "8e9f0a1b2c", Name: "Annie", App: "coach", DeviceName: "annie-pixel", InviteID: group.ID,
+				ClaimedAt: wireT0.Add(3*day + time.Hour)},
 		},
 		Feedback: []Feedback{
 			{ID: "e1f2a3b4c5", At: wireT0, App: "coach", From: "Alex", Role: "owner", UserID: "alex@example.com", Device: "alex-iphone",
@@ -133,6 +143,13 @@ func TestWireFiles(t *testing.T) {
 	share := shareResult{Invite: kim, Link: link.String(), AppLink: link.AppLink(), AppName: "Interview Coach", Owner: "Alex"}
 	share.Message = inviteMessage(&share)
 	got["invite-created"] = encoded(share.view())
+	group := d.sh.st.Groups[0]
+	group.Joined = 0
+	link = InviteLink{Control: defaultControl, Key: "tskey-auth-kExample2CNTRL-ExampleSecretNotReal", Owner: "Alex", App: "coach",
+		Invite: group.ID, Host: "coach.tail1.ts.net", Name: "Interview Coach", Group: true}
+	share = shareResult{Invite: group, Link: link.String(), AppLink: link.AppLink(), AppName: "Interview Coach", Owner: "Alex"}
+	share.Message = inviteMessage(&share)
+	got["invite-created-group"] = encoded(share.view())
 	at := wireT0.Add(4 * 24 * time.Hour)
 	removed := slices.Clone(d.sh.st.Guests[:2])
 	for i := range removed {
@@ -141,7 +158,7 @@ func TestWireFiles(t *testing.T) {
 	canceled := Invite{ID: "b3c4d5e6f7", To: "Sam", Person: "7c2e91a4d0", App: "coach", State: inviteCanceled, RequestedBy: "ovenlight",
 		Created: wireT0.Add(3 * 24 * time.Hour), Expires: wireT0.Add(3*24*time.Hour + inviteTTL)}
 	got["guest-removed"] = encoded(revokeResult{Removed: removed, Deleted: []string{"nSamPhone"}, Retagged: []string{"nSamPad"},
-		Canceled: []Invite{canceled}}.view())
+		Canceled: []Invite{canceled}, OpenGroups: []Invite{group}}.view())
 	got["guest-removed-with-errors"] = encoded(revokeResult{Removed: removed[:1], Errors: []string{
 		"blocked here, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"}}.view())
 
@@ -161,6 +178,9 @@ func TestWireFiles(t *testing.T) {
 			{Slug: "coach", Refused: 2, PhoneLimit: 5, Waits: []claimWait{{Name: "Sam", Seconds: 5400, At: wireT0.UTC().Truncate(time.Second)}}, Missing: 1, Old: 3},
 			{Slug: "chores", Waits: []claimWait{}, CopiesOff: 4},
 		}}, "play:example-purchase-token"})
+
+	// Last, as it changes the records: Sam's iPad is Annie's.
+	got["guest-moved"] = adminCall(n, "POST", "/v1/guests/nSamPad/move", `{"to": "annie", "existing": true}`)
 
 	for name, rec := range wireErrors(t) {
 		got[name] = rec
@@ -245,18 +265,22 @@ func siteManifestAnswer(t *testing.T, n *appNode) *httptest.ResponseRecorder {
 
 // claimAnswers claims Sam's invite, then has the refusals answered: the invite used on
 // another device, the invite of someone who has had a device on Sam's phone, a device
-// without the tag.
+// without the tag, a group invite claimed under Sam's name.
 func claimAnswers(t *testing.T) map[string]*httptest.ResponseRecorder {
 	d, f := wireDaemon(t)
 	d.sh.st.Invites = []Invite{sentInvite("i1", "Sam", "coach", "key-sam"), sentInvite("i2", "Kim", "coach", "key-kim")}
 	d.sh.st.Guests = []Guest{{DeviceID: "nKimOld", Person: "p-kim", Name: "Kim", App: "coach", RemovedAt: &t0}} // so Kim's invite stays Kim's
-	for i := range d.sh.st.Invites {
-		d.sh.st.Invites[i].Expires = time.Now().Add(time.Hour)
+	group := sentInvite("g1", "Family chat", "coach", "key-group")
+	group.Person, group.Group, group.Reusable = "", true, true
+	d.sh.st.Groups = []Invite{group}
+	for _, inv := range []*Invite{&d.sh.st.Invites[0], &d.sh.st.Invites[1], &d.sh.st.Groups[0]} {
+		inv.Expires = time.Now().Add(time.Hour)
 	}
 	f.Keys = []tsapitest.FakeKey{{Key: tsapi.Key{ID: "ki1"}}} // Sam's key, which the claim deletes
-	post := func(who Identity, key string) *httptest.ResponseRecorder {
+	post := func(who Identity, key string, name ...string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]string{"key": key, "name": strings.Join(name, "")})
 		rec := httptest.NewRecorder()
-		d.handleClaim(rec, httptest.NewRequest(http.MethodPost, claimPath, strings.NewReader(`{"key": "`+key+`"}`)), who, d.cfg.Apps[0])
+		d.handleClaim(rec, httptest.NewRequest(http.MethodPost, claimPath, bytes.NewReader(body)), who, d.cfg.Apps[0])
 		return rec
 	}
 	out := map[string]*httptest.ResponseRecorder{"claim": post(samDev, "key-sam")}
@@ -265,6 +289,7 @@ func claimAnswers(t *testing.T) map[string]*httptest.ResponseRecorder {
 		"error-" + codeUsedElsewhere: post(kimDev, "key-sam"),
 		"error-" + codeOtherPerson:   post(samDev, "key-kim"),
 		"error-" + codeNotInvited:    post(Identity{Tagged: true, DeviceID: "nX"}, "key-kim"),
+		"error-" + codeNameTaken:     post(Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nY"}, "key-group", "sam"),
 	} {
 		out[name] = rec
 	}
@@ -402,10 +427,11 @@ func TestWireDropsStorageFields(t *testing.T) {
 	invite := func(at string) []string { return []string{at + "keyId", at + "keyHash", at + "devices"} }
 	device := func(at string) []string { return []string{at + "user", at + "addresses"} }
 	for name, fields := range map[string][]string{
-		"guests":          slices.Concat(invite("invites[]."), device("unclaimed[].")),
-		"invite-created":  invite("invite."), // its own devices are the person's, by name
-		"invite-canceled": invite(""),
-		"guest-removed":   invite("canceledInvites[]."),
+		"guests":               slices.Concat(invite("invites[]."), invite("groupInvites[]."), device("unclaimed[].")),
+		"invite-created":       invite("invite."), // its own devices are the person's, by name
+		"invite-created-group": invite("invite."),
+		"invite-canceled":      invite(""),
+		"guest-removed":        invite("canceledInvites[]."),
 	} {
 		data, err := os.ReadFile(filepath.Join("testdata", "wire", name+".json"))
 		if err != nil {

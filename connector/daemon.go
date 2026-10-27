@@ -450,11 +450,13 @@ func (d *daemon) node(slug string) *appNode {
 type controlRequest struct {
 	Cmd      string `json:"cmd"` // see handleControl
 	Slug     string `json:"slug,omitempty"`
-	guestRef        // share: who the invite is for; revoke: Person, for --person
+	guestRef        // share: who the invite is for; revoke: Person, for --person; guests-move: whom ID moves to
 	ID       string `json:"id,omitempty"`
 	App      string `json:"app,omitempty"`
-	// Review asks share for a review invite (terminal only).
-	Review bool `json:"review,omitempty"`
+	// Review asks share for a review invite (terminal only), and Group for a group invite
+	// with this label.
+	Review bool   `json:"review,omitempty"`
+	Group  string `json:"group,omitempty"`
 	// Notify is the notify command's message (cmd_pilot.go).
 	Notify *notifyRequest `json:"notify,omitempty"`
 	// Alerts turns this computer's sleep alert on or off, for pilot-light; nil only reads.
@@ -477,6 +479,7 @@ type controlReply struct {
 	Invite  *Invite               `json:"invite,omitempty"`
 	Guests  *guestList            `json:"guests,omitempty"`
 	Revoke  *revokeResult         `json:"revoke,omitempty"`
+	Moved   *moveResult           `json:"moved,omitempty"`
 	Health  map[string][]peerInfo `json:"health,omitempty"`
 	Message string                `json:"message,omitempty"`
 	// SyncError is why the last guest sync with the tailnet failed, "" once one works.
@@ -568,7 +571,7 @@ func (d *daemon) handleControl(conn net.Conn) {
 		}
 	case "notify", "pilot-light":
 		reply = d.handlePilotControl(req, reply)
-	case "share", "share-cancel", "guests", "revoke", "make-shareable", "health", "sync":
+	case "share", "share-cancel", "guests", "guests-move", "revoke", "make-shareable", "health", "sync":
 		reply = d.handleSharingControl(req, reply)
 	case "certs":
 		// At once, so that a few slow ones still answer within doctor's wait. Slug, when

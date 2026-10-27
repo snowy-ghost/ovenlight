@@ -1,4 +1,8 @@
 {
+  "can": [
+    "group",
+    "move"
+  ],
   "guests": [
     {
       "deviceId": "nSamPhone",
@@ -30,6 +34,15 @@
       "removedAt": "2026-09-30T12:04:05.123456789-07:00",
       "removedWhy": "removed by the owner",
       "deviceGone": true
+    },
+    {
+      "deviceId": "nAnniePhone",
+      "person": "8e9f0a1b2c",
+      "name": "Annie",
+      "app": "coach",
+      "deviceName": "annie-pixel",
+      "inviteId": "a7b8c9d0e1",
+      "claimedAt": "2026-10-01T13:04:05.123456789-07:00"
     }
   ],
   "invites": [
@@ -53,6 +66,35 @@
       "created": "2026-10-01T12:04:05.123456789-07:00",
       "expires": "2026-12-30T12:04:05.123456789-07:00",
       "review": true
+    }
+  ],
+  "groupInvites": [
+    {
+      "id": "a7b8c9d0e1",
+      "to": "Family chat",
+      "person": "",
+      "app": "coach",
+      "state": "sent",
+      "requestedBy": "ovenlight",
+      "created": "2026-10-01T12:04:05.123456789-07:00",
+      "expires": "2026-10-04T12:04:05.123456789-07:00",
+      "group": true,
+      "joined": 1,
+      "places": 10
+    },
+    {
+      "id": "b8c9d0e1f2",
+      "to": "Book club",
+      "person": "",
+      "app": "coach",
+      "state": "canceled",
+      "requestedBy": "ovenlight",
+      "created": "2026-09-30T12:04:05.123456789-07:00",
+      "expires": "2026-10-03T12:04:05.123456789-07:00",
+      "group": true,
+      "joined": 0,
+      "places": 10,
+      "canceledWhy": "11 guest devices for coach joined your tailnet after the link was made and never claimed it, more than the 10 places it had left: the link may have reached people outside the group"
     }
   ],
   "unclaimed": [

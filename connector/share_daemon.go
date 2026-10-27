@@ -143,7 +143,13 @@ func (d *daemon) handleSharingControl(req controlRequest, reply controlReply) co
 	fail := func(err error) controlReply { return controlReply{Error: err.Error()} }
 	switch req.Cmd {
 	case "share":
-		res, err := d.createInvite(req.guestRef, req.Slug, "terminal", req.Review)
+		var res shareResult
+		var err error
+		if req.Group != "" {
+			res, err = d.createGroupInvite(req.Group, req.Slug, "terminal")
+		} else {
+			res, err = d.createInvite(req.guestRef, req.Slug, "terminal", req.Review)
+		}
 		if err != nil {
 			return fail(forTerminal(err))
 		}
@@ -163,6 +169,12 @@ func (d *daemon) handleSharingControl(req controlRequest, reply controlReply) co
 			return fail(err)
 		}
 		reply.Revoke = &res
+	case "guests-move":
+		res, err := d.moveDevice(req.ID, req.guestRef)
+		if err != nil {
+			return fail(forTerminal(err))
+		}
+		reply.Moved = &res
 	case "make-shareable":
 		msg, err := d.makeShareable(req.Slug)
 		if err != nil {
@@ -206,6 +218,10 @@ func validGuestName(name string) (string, error) {
 	for _, r := range name {
 		if unicode.IsControl(r) {
 			return "", errors.New("the name has control characters")
+		}
+		// Bidi controls can make a name read as another; zero-width joiners stay, for emoji.
+		if r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069' {
+			return "", errors.New("the name has characters that change the direction of text")
 		}
 	}
 	return name, nil
@@ -292,6 +308,20 @@ func (d *daemon) createInvite(ref guestRef, slug, by string, review bool) (share
 	return d.mintInvite(Invite{ID: newID(), To: to, Person: person, App: slug, RequestedBy: by, Created: time.Now(), Review: review})
 }
 
+// createGroupInvite mints an invite for a group chat, labeled as the owner calls the
+// group: a reusable key for up to groupInviteDevices devices, valid for groupInviteTTL,
+// each joining as its own person (see claimInvite).
+func (d *daemon) createGroupInvite(label, slug, by string) (shareResult, error) {
+	if strings.TrimSpace(label) == "" {
+		return shareResult{}, errors.New(`name the group, as you'd call it: --group "Family chat"`)
+	}
+	label, err := validGuestName(label)
+	if err != nil {
+		return shareResult{}, err
+	}
+	return d.mintInvite(Invite{ID: newID(), To: label, App: slug, RequestedBy: by, Created: time.Now(), Group: true})
+}
+
 // mintInvite creates the invite's guest key and records the invite. The key is
 // preauthorized whatever the tailnet's device approval setting; docs/security.md
 // (Invites) says why.
@@ -307,10 +337,13 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	ctx, cancel := apiContext()
 	defer cancel()
 	ttl, desc := inviteTTL, "ovenlight invite "+inv.ID
-	if inv.Review {
+	switch {
+	case inv.Review:
 		ttl, desc = reviewInviteTTL, "ovenlight review invite "+inv.ID
+	case inv.Group:
+		ttl, desc = groupInviteTTL, "ovenlight group invite "+inv.ID
 	}
-	key, err := api.CreateAuthKey(ctx, tsapi.KeyRequest{Tags: []string{policy.GuestTag(app.Slug)}, Reusable: inv.Review, Preauthorized: true,
+	key, err := api.CreateAuthKey(ctx, tsapi.KeyRequest{Tags: []string{policy.GuestTag(app.Slug)}, Reusable: inv.Review || inv.Group, Preauthorized: true,
 		Expiry: ttl, Description: desc})
 	if err != nil {
 		return shareResult{}, fmt.Errorf("couldn't create the invite key: %w", withAuthHint(err))
@@ -323,14 +356,20 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	d.sh.mu.Lock()
 	// Ovenlight reuses a device the person already has in this tailnet (for another of your
 	// apps) instead of joining again, so that device needs this app's tag to reach the
-	// app and claim. It is recorded first: if tagging fails, the sync adds the tag.
-	inv.Devices = d.sh.st.otherDevicesOf(inv.Person, inv.App)
-	if d.sh.st.nameTaken(inv) {
-		d.sh.mu.Unlock()
-		api.DeleteKey(ctx, key.ID)
-		return shareResult{}, errNameTaken{name: inv.To}
+	// app and claim. It is recorded first: if tagging fails, the sync adds the tag. A group
+	// invite is no one's, so it tags no device ahead of its claim: a phone already here
+	// claims it through an app it holds. It goes in a list of its own (see Invite.Group).
+	if inv.Group {
+		d.sh.st.Groups = append(d.sh.st.Groups, inv)
+	} else {
+		inv.Devices = d.sh.st.otherDevicesOf(inv.Person, inv.App)
+		if d.sh.st.nameTaken(inv) {
+			d.sh.mu.Unlock()
+			api.DeleteKey(ctx, key.ID)
+			return shareResult{}, errNameTaken{name: inv.To}
+		}
+		d.sh.st.Invites = append(d.sh.st.Invites, inv)
 	}
-	d.sh.st.Invites = append(d.sh.st.Invites, inv)
 	err = d.sh.saveLocked()
 	names := map[string]string{}
 	for _, g := range d.sh.st.Guests {
@@ -341,8 +380,8 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		api.DeleteKey(ctx, key.ID)
 		return shareResult{}, err
 	}
-	log.Printf("invite %s for %q to %s: key %s, expires %s, review %v (requested by %s)", inv.ID, inv.To, inv.App, key.ID,
-		inv.Expires.Format(time.RFC3339), inv.Review, inv.RequestedBy)
+	log.Printf("invite %s for %q to %s: key %s, expires %s, review %v, group %v (requested by %s)", inv.ID, inv.To, inv.App, key.ID,
+		inv.Expires.Format(time.RFC3339), inv.Review, inv.Group, inv.RequestedBy)
 	res := shareResult{Invite: inv, AppName: app.Name, Owner: cfg.OwnerLabel}
 	if len(inv.Devices) > 0 {
 		_, retagged, errs := d.retag(ctx, api, inv.Devices)
@@ -352,12 +391,14 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		res.TagErrors = errs
 	}
 	link := InviteLink{Control: d.controlURL(), Key: key.Key, Owner: cfg.OwnerLabel, App: app.Slug, Invite: inv.ID,
-		Host: n.DNSName(), Name: app.Name, To: inv.To}
+		Host: n.DNSName(), Name: app.Name, To: inv.To, Group: inv.Group}
 	if d.pilot != nil {
 		if signer, err := d.pilot.signer(); err == nil {
 			link.Sign = mailbox.SigningKeyText(signer.Public().(ed25519.PublicKey))
 		}
-		d.pilot.pokeMailbox() // its starter copy
+		if !inv.Group {
+			d.pilot.pokeMailbox() // its starter copy; a group invite has none
+		}
 	}
 	res.Link, res.AppLink = link.String(), link.AppLink()
 	res.Message = inviteMessage(&res)
@@ -443,6 +484,8 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		// Waited is how long, in seconds, the guest's phone has waited to claim, since it
 		// accepted the invite.
 		Waited int64 `json:"waited"`
+		// Name is who joins on a group invite, as typed on the phone.
+		Name string `json:"name"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil || body.Key == "" {
 		writeError(w, http.StatusBadRequest, codeBadRequest, `send {"key": "<the invite's auth key>"}`)
@@ -461,7 +504,7 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 	if p := d.sh.st.inviteByKey(keyHash); p != nil {
 		was = *p
 	}
-	inv, g, fresh, err := d.sh.st.claimInvite(keyHash, app.Slug, apps, caller, time.Now())
+	inv, g, fresh, err := d.sh.st.claimInvite(keyHash, app.Slug, apps, caller, time.Now(), body.Name, cfg.OwnerLabel)
 	var invCopy Invite
 	var guestCopy Guest
 	var retagNeeded bool
@@ -481,6 +524,10 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 			code = codeUsedElsewhere
 		case errors.Is(err, errOtherPerson):
 			code = codeOtherPerson
+		case errors.Is(err, errNeedName):
+			status, code = http.StatusBadRequest, codeBadRequest
+		case errors.As(err, new(errJoinNameTaken)):
+			status, code = http.StatusConflict, codeNameTaken
 		case !errors.Is(err, errNotInvited):
 			// Saving failed; the error names the owner's files, so the guest gets none of it.
 			status, code, msg = http.StatusInternalServerError, codeInternal, "the connector couldn't record the claim; try again in a moment"
@@ -489,7 +536,7 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		return
 	}
 	if fresh {
-		if invCopy.Person != was.Person {
+		if invCopy.Person != was.Person && !invCopy.Group {
 			log.Printf("[%s] invite %s for %q claimed by %s (%s) through %s: now %s's", invCopy.App, invCopy.ID, was.To, caller.DeviceName,
 				caller.DeviceID, app.Slug, guestCopy.Name)
 		} else {
@@ -501,8 +548,8 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 			d.pilot.pokeMailbox()
 		}
 		// The key is spent if this device joined with it. If it joined with another
-		// one, deleting this key keeps it from adding a second device. A review
-		// invite's reusable key stays until its last device claims.
+		// one, deleting this key keeps it from adding a second device. A review or
+		// group invite's reusable key stays until its last device claims.
 		go func() {
 			api, err := d.api()
 			if err != nil {
@@ -526,24 +573,31 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 // ---------- guests ----------
 
 type guestList struct {
-	Guests      []Guest        `json:"guests"`
-	Invites     []Invite       `json:"invites"`   // waiting for the guest
-	Unclaimed   []tsapi.Device `json:"unclaimed"` // guest devices that never claimed an invite; the owner removes them
-	OpenedSince time.Time      `json:"openedSince,omitzero"`
-	Tagged      *taggedDevices `json:"taggedDevices,omitempty"`
-	LastSync    time.Time      `json:"lastSync,omitzero"`
-	SyncError   string         `json:"syncError,omitempty"`
+	Guests       []Guest        `json:"guests"`
+	Invites      []Invite       `json:"invites"`      // waiting for the guest
+	GroupInvites []Invite       `json:"groupInvites"` // open, or canceled by the sync until they'd have expired
+	Unclaimed    []tsapi.Device `json:"unclaimed"`    // guest devices that never claimed an invite; the owner removes them
+	OpenedSince  time.Time      `json:"openedSince,omitzero"`
+	Tagged       *taggedDevices `json:"taggedDevices,omitempty"`
+	LastSync     time.Time      `json:"lastSync,omitzero"`
+	SyncError    string         `json:"syncError,omitempty"`
 }
 
 func (d *daemon) guestList() guestList {
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
-	return buildGuestList(d.sh.st, d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr)
+	return buildGuestList(d.sh.st, d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr, d.sh.clock())
 }
 
-func buildGuestList(st sharingState, unclaimed []tsapi.Device, tagged *taggedDevices, lastSync time.Time, syncErr string) guestList {
-	out := guestList{Guests: []Guest{}, Invites: []Invite{}, Unclaimed: slices.Clone(unclaimed), OpenedSince: st.OpenedSince,
+func buildGuestList(st sharingState, unclaimed []tsapi.Device, tagged *taggedDevices, lastSync time.Time, syncErr string, now time.Time) guestList {
+	out := guestList{Guests: []Guest{}, Invites: []Invite{}, GroupInvites: []Invite{}, Unclaimed: slices.Clone(unclaimed), OpenedSince: st.OpenedSince,
 		Tagged: tagged, LastSync: lastSync, SyncError: syncErr}
+	for _, inv := range st.Groups {
+		// One the sync canceled stays listed with why, until it would have expired.
+		if inv.open() || inv.CanceledWhy != "" && now.Before(inv.Expires.Add(claimGrace)) {
+			out.GroupInvites = append(out.GroupInvites, inv)
+		}
+	}
 	if out.Unclaimed == nil {
 		out.Unclaimed = []tsapi.Device{}
 	}
@@ -557,11 +611,14 @@ func buildGuestList(st sharingState, unclaimed []tsapi.Device, tagged *taggedDev
 }
 
 type revokeResult struct {
-	Removed  []Guest  `json:"removed"`
-	Deleted  []string `json:"deletedDevices"`
-	Retagged []string `json:"retaggedDevices,omitempty"` // kept for another app, minus this app's tag
-	Canceled []Invite `json:"canceledInvites,omitempty"` // the person's open invites when removed by person, or the invite named by its ID; keyId stays while the key couldn't be deleted
-	Errors   []string `json:"errors,omitempty"`
+	Removed []Guest `json:"removed"`
+	// OpenGroups are the group invites still open that removed devices joined through:
+	// whoever was removed may join again with the link until it's canceled.
+	OpenGroups []Invite `json:"openGroups,omitempty"`
+	Deleted    []string `json:"deletedDevices"`
+	Retagged   []string `json:"retaggedDevices,omitempty"` // kept for another app, minus this app's tag
+	Canceled   []Invite `json:"canceledInvites,omitempty"` // the person's open invites when removed by person, or the invite named by its ID; keyId stays while the key couldn't be deleted
+	Errors     []string `json:"errors,omitempty"`
 }
 
 // revoke removes guests as matchGuests finds them, and a person's open invites, or the
@@ -606,7 +663,11 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	}
 	d.sh.st.removeGuests(idx, "removed by the owner", time.Now())
 	for _, i := range idx {
-		res.Removed = append(res.Removed, d.sh.st.Guests[i])
+		g := d.sh.st.Guests[i]
+		res.Removed = append(res.Removed, g)
+		if inv := d.sh.st.invite(g.InviteID); inv != nil && inv.Group && inv.open() && !slices.ContainsFunc(res.OpenGroups, func(o Invite) bool { return o.ID == inv.ID }) {
+			res.OpenGroups = append(res.OpenGroups, *inv)
+		}
 	}
 	res.Canceled = canceled
 	saveErr := d.sh.saveLocked()
@@ -639,6 +700,61 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	res.Deleted, res.Retagged, errs = d.retag(ctx, api, devices)
 	for _, e := range errs {
 		res.Errors = append(res.Errors, "blocked here, but "+e)
+	}
+	return res, nil
+}
+
+// moveResult is a guest device moved to another person: the names it had and has, the
+// new person's ID, and its records as they are now.
+type moveResult struct {
+	From   string  `json:"from"`
+	To     string  `json:"to"`
+	Person string  `json:"person"`
+	Guests []Guest `json:"guests"`
+}
+
+// moveDevice puts a guest device under another person (see sharingState.moveDevice), then
+// retags it for that person's open invites. Its open connections end, so each comes back
+// under the new name. When it takes another person ID, the old person's Keep Warm copy of
+// each of its apps goes, holding what the device opened, to be rebuilt at their next
+// open; its phone's registrations follow (sweepPush), and the mailbox replaces what it
+// held as the old person.
+func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
+	d.sh.mu.Lock()
+	m, err := d.sh.st.moveDevice(deviceID, ref)
+	if err != nil {
+		d.sh.mu.Unlock()
+		return moveResult{}, err
+	}
+	saveErr := d.sh.saveLocked()
+	d.sh.mu.Unlock()
+	if saveErr != nil {
+		log.Printf("moving guest device %s: saving: %v; a restart before the next successful save would undo it", deviceID, saveErr)
+	}
+	g := m.Guests[0]
+	res := moveResult{From: m.FromName, To: g.Name, Person: g.Person, Guests: m.Guests}
+	log.Printf("moved guest device %s (%s) from %s to %s", g.DeviceName, deviceID, res.From, res.To)
+	old := Guest{Person: m.FromPerson}.UserID()
+	for _, g := range m.Guests {
+		if n := d.node(g.App); n != nil {
+			n.dropGuest(deviceID)
+			if m.rekeyed() {
+				n.copies.Keep(func(userID string) bool { return userID != old })
+			}
+		}
+	}
+	if m.rekeyed() {
+		d.sweepCopies()
+		d.sweepPush()
+		d.pilot.resend(deviceID)
+	}
+	if api, err := d.api(); err == nil {
+		ctx, cancel := apiContext()
+		defer cancel()
+		_, _, errs := d.retag(ctx, api, []string{deviceID})
+		for _, e := range errs {
+			log.Printf("moving guest device %s: %s", deviceID, e)
+		}
 	}
 	return res, nil
 }
@@ -931,6 +1047,9 @@ func (d *daemon) syncOnce() string {
 	}
 	for _, e := range res.Expired {
 		log.Printf("guest sync: invite %s expired unused", e)
+	}
+	for _, e := range res.Leaked {
+		log.Printf("guest sync: canceled group invite %s", e)
 	}
 	d.dropRemovedGuests()
 	d.sweepPush()

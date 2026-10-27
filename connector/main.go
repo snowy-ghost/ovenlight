@@ -55,8 +55,11 @@ Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which
   ovenlight share <slug> --to "<Name>" --existing  another app or device for someone you share with
   ovenlight share <slug> --person <ID>            the same, by person ID (see guests)
   ovenlight share <slug> --to "<Name>" --review   invite for an app store's review (90 days, 10 devices)
-  ovenlight share --cancel <id>                   withdraw an unused invite
+  ovenlight share <slug> --group "<Label>"        one link for a group chat (3 days, 10 phones, each types their name)
+  ovenlight share --cancel <id>                   withdraw an unused invite, or stop more joins on a group's
   ovenlight guests [--all] [--sync] [--json]
+  ovenlight guests --move <device ID> (--to "<Name>" [--existing] | --person <ID>)
+                                                  a guest device is someone else's: move it, with its apps
   ovenlight revoke <name | device ID | invite ID> [--app <slug>]
   ovenlight revoke --person <ID> [--app <slug>]   every device and open invite of that person
   ovenlight feedback [--app <slug>] [-n <count>] [--json]
@@ -551,9 +554,10 @@ func restartLoginFix(p *paths) string {
 	return restartFix(p) + ". Then ovenlight status shows the link"
 }
 
-// checkRetired refuses to publish a slug the config doesn't list while sharing.json still
-// has guests or open invites for it: the connector retires those when it loads a config
-// without the slug (see retireUnpublished), and with the slug back it never would.
+// checkRetired refuses to publish a slug the config doesn't list while the sharing state
+// still has guests or open invites (group ones included) for it: the connector retires
+// those when it loads a config without the slug (see retireUnpublished), and with the
+// slug back it never would.
 // Without a config file nothing was unpublished, and the connector retires nothing.
 func checkRetired(p *paths, slug string) error {
 	if _, err := os.Stat(p.config); errors.Is(err, os.ErrNotExist) {
@@ -564,7 +568,7 @@ func checkRetired(p *paths, slug string) error {
 		return err
 	}
 	if slices.ContainsFunc(st.Guests, func(g Guest) bool { return g.Active() && g.App == slug }) ||
-		slices.ContainsFunc(st.Invites, func(inv Invite) bool { return inv.open() && inv.App == slug }) {
+		slices.ContainsFunc(slices.Concat(st.Invites, st.Groups), func(inv Invite) bool { return inv.open() && inv.App == slug }) {
 		return fmt.Errorf("the connector hasn't removed %s's earlier guests yet. Start it (or wait for it) and run this again", slug)
 	}
 	return nil

@@ -2,7 +2,8 @@
 
 // End-to-end test of sharing against a local Headscale: a shareable app node, an
 // invite, a guest device that joins with the key and claims it, the admin port closed
-// to guests, feedback, revoke and sync with the device list. Headscale has no
+// to guests, feedback, revoke, sync with the device list, and a group invite whose
+// guest is then moved to another person. Headscale has no
 // Tailscale-compatible API, so the daemon's --dev-headscale adapter stands in for keys
 // and devices; the Tailscale API paths are covered by the unit tests against the fake API.
 //
@@ -745,6 +746,72 @@ func TestSharingEndToEnd(t *testing.T) {
 	if code, _, err := kim.do("GET", appURL+"/", "", nil); err == nil && code == 200 {
 		t.Fatal("a guest whose device was deleted still gets in")
 	}
+
+	// 7b. A group invite from the owner's phone, listed apart from personal invites: Lee's
+	// phone joins with it under the name typed there, another phone can't take his name,
+	// and moving his only phone to someone new renames him, keeping his user ID.
+	out = owner.must(t, "POST", adminURL+"/v1/invites", `{"group":"Family chat","app":"echo"}`, map[string]string{"X-Ovenlight-Request": "1"}, 200)
+	var group struct {
+		Link   string
+		Invite struct{ ID string }
+	}
+	json.Unmarshal([]byte(out), &group)
+	if !strings.Contains(group.Link, "group=1") || !strings.Contains(group.Link, "v=2") || group.Invite.ID == "" {
+		t.Fatalf("group invite: %s", out)
+	}
+	groupKey := keyFromLink(t, group.Link)
+	var lists struct {
+		Invites      []struct{ ID string }
+		GroupInvites []struct{ ID string } `json:"groupInvites"`
+	}
+	json.Unmarshal([]byte(owner.must(t, "GET", adminURL+"/v1/guests", "", nil, 200)), &lists)
+	if len(lists.GroupInvites) != 1 || lists.GroupInvites[0].ID != group.Invite.ID {
+		t.Fatalf("GET /v1/guests lists the group invites as %+v", lists)
+	}
+	for _, inv := range lists.Invites {
+		if inv.ID == group.Invite.ID {
+			t.Fatalf("the group invite is among the personal ones: %+v", lists)
+		}
+	}
+	lee, err := r.join("lee-iphone", groupKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := lee.must(t, "POST", appURL+"/__ovenlight/claim", fmt.Sprintf(`{"key":%q}`, groupKey), nil, 400); !strings.Contains(out, `"code":"bad_request"`) {
+		t.Fatalf("group claim without a name: %s", out)
+	}
+	if out := lee.must(t, "POST", appURL+"/__ovenlight/claim", fmt.Sprintf(`{"key":%q,"name":"Lee"}`, groupKey), nil, 200); !strings.Contains(out, `"name":"Lee"`) {
+		t.Fatalf("group claim: %s", out)
+	}
+	leeID := headersOf(t, lee.must(t, "GET", appURL+"/page", "", nil, 200)).Get("Ovenlight-User-Id")
+	other, err := r.join("other-iphone", groupKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := other.must(t, "POST", appURL+"/__ovenlight/claim", fmt.Sprintf(`{"key":%q,"name":"LEE"}`, groupKey), nil, 409); !strings.Contains(out, `"code":"name_taken"`) {
+		t.Fatalf("a group claim under Lee's name: %s", out)
+	}
+	var list struct {
+		Guests []struct {
+			DeviceID string `json:"deviceId"`
+			Name     string `json:"name"`
+		} `json:"guests"`
+	}
+	json.Unmarshal([]byte(r.svOK("guests", "--json")), &list)
+	leeDevice := ""
+	for _, g := range list.Guests {
+		if g.Name == "Lee" {
+			leeDevice = g.DeviceID
+		}
+	}
+	out, err = r.sv(true, "", "guests", "--move", leeDevice, "--to", "Lee Park")
+	if err != nil || !strings.Contains(out, "from Lee to Lee Park: Echo") {
+		t.Fatalf("guests --move: %v\n%s", err, out)
+	}
+	if h := headersOf(t, lee.must(t, "GET", appURL+"/page", "", nil, 200)); h.Get("Ovenlight-User-Id") != leeID || h.Get("Ovenlight-User") != "Lee Park" {
+		t.Fatalf("after the move the app sees %s as %q, before %s", h.Get("Ovenlight-User-Id"), h.Get("Ovenlight-User"), leeID)
+	}
+	t.Log("group invite: listed apart, joined under a typed name, a taken name refused, the only phone renamed")
 
 	// 8. Doctor sees a tagged node and the admin API.
 	out, _ = r.sv(false, "", "doctor", "--json")
