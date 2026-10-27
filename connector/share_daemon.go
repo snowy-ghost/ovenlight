@@ -587,7 +587,7 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		// The key is spent if this device joined with it. If it joined with another
 		// one, deleting this key keeps it from adding a second device. A review or
 		// group invite's reusable key stays until its last device claims.
-		d.claimWork.Go(func() {
+		d.background.Go(func() {
 			api, err := d.api()
 			if err != nil {
 				return
