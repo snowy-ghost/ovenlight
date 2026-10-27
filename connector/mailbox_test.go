@@ -3211,16 +3211,28 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 		maxBoxObjects = was
 	}})
-	for _, refused := range []*push.Error{
-		{Status: http.StatusForbidden, Code: push.CodeOverQuota},
-		{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge},
-		errCut,
+	overQuota, tooLarge := &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}, &push.Error{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge}
+	for _, c := range []struct {
+		refused *push.Error
+		body    bool // its start page's body refused, not its manifest
+		most    int  // the most builds of its copy in the hour
+	}{
+		{overQuota, false, 6},
+		{tooLarge, false, 6},
+		{overQuota, true, 6},
+		{tooLarge, true, 6},
+		{&push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}, true, 13},
+		{errCut, true, 6},
 	} {
-		// A copy that waits out what the relay didn't take of it, its manifest past the
-		// quota or too large, or its body getting no answer, isn't built at every round
-		// another app's writes bring, nor at every write through its own: no build could
-		// go before its wait ends.
-		cases = append(cases, scenario{"38 a copy waiting out a refusal, " + cmp.Or(refused.Code, "no answer"), func(t *testing.T, s *scene) {
+		name := cmp.Or(c.refused.Code, "no answer")
+		if c.body && c.refused != errCut {
+			name += " for its start page"
+		}
+		// A copy that waits out what the relay didn't take of it, its manifest or its start
+		// page past the quota or too large, or its start page busy or getting no answer,
+		// isn't built at every round another app's writes bring, nor at every write through
+		// its own: no build could go before its wait ends.
+		cases = append(cases, scenario{"38 a copy waiting out a refusal, " + name, func(t *testing.T, s *scene) {
 			s.addApp("zeta")
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			z := s.phone("zeta", ownerID, "Alex", "f6", true)
@@ -3229,11 +3241,11 @@ func TestMailboxScenarios(t *testing.T) {
 			slot, cut := "/v1/box/"+slotOf(t, z.device), ""
 			s.refuseFor(func(path string) *push.Error {
 				switch {
-				case refused != errCut && path == slot:
-					return refused
-				case refused == errCut && strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") && (cut == "" || cut == path):
+				case !c.body && path == slot:
+					return c.refused
+				case c.body && strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") && (cut == "" || cut == path):
 					cut = path
-					return errCut
+					return c.refused
 				}
 				return nil
 			})
@@ -3261,7 +3273,7 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 				s.tick(time.Minute)
 			}
-			if got := builds("zeta") - from; got > 6 {
+			if got := builds("zeta") - from; got > c.most {
 				t.Errorf("an hour of writes through coach and pokes: %d builds of zeta's copy", got)
 			}
 			s.refuseFor(nil)

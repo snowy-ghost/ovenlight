@@ -1319,6 +1319,7 @@ targets:
 				continue
 			}
 			if p.box.waiting(t, name, h, r.now) {
+				p.box.holdBack(name, t)
 				continue targets
 			}
 			err := r.putBody(ctx, proof, conn, h, chunk)
@@ -1327,18 +1328,20 @@ targets:
 				uploaded[h] = true
 			case objectRefused(err):
 				log.Printf("[%s] Pilot Light: the mailbox refused a body of a copy: %v", t.app, err)
-				p.box.refuse(name, h, r.now, err)
 				// Another connector took its name, as someone who learned it from their own
 				// copy can once the relay purged a lapsed mailbox: it goes under a new one.
 				if e := new(push.Error); errors.As(err, &e) && e.Code == push.CodeNotYours {
+					p.box.refuse(name, h, r.now, err)
 					r.taken = append(r.taken, h)
 					r.retry(t.app)
+				} else {
+					p.box.refuse(name, h, r.now, err, t)
 				}
 				continue targets
 			case isOverQuota(err) && !full:
 				log.Printf("[%s] Pilot Light: the mailbox has no room for a body of a copy: %v", t.app, err)
 				full = true
-				p.box.refuse(name, h, r.now, err)
+				p.box.refuse(name, h, r.now, err, t)
 				continue targets
 			case isOverQuota(err) && !ended:
 				r.failed("uploading a copy's body", err)
@@ -1351,7 +1354,7 @@ targets:
 				// Its name is busy on the relay, mid-write or mid-delete: the rest may go, and
 				// this one does once its own wait ends.
 				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
-				p.box.refuse(name, h, r.now, err)
+				p.box.refuse(name, h, r.now, err, t)
 				continue targets
 			case !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
 				// It got no answer, too slow for the uplink or cut off: the rest may go, and
@@ -1494,12 +1497,13 @@ type refusal struct {
 }
 
 // refuse notes that the relay didn't take the object, holding sum, for err, so it doesn't
-// go again, or cost a write, before waiting says, and nor do the manifests and starters
-// it holds back, as noAnswer's copies don't. Refused for what it holds, it waits the
-// pace, and unchanged mailboxRefresh. With no room for it, it waits an hour, as a full box
-// does, and with its name busy mailboxRetry: each of those brings a round for its end. A
-// body with no answer waits as noAnswer says. What the relay didn't take is kept
-// mailboxRefresh, or until it lands.
+// go again, or cost a write, before waiting says, and nor does what it holds back, the
+// manifest or starter it is or that names the body, which waits by its slot as noAnswer's
+// copies do, so it isn't built for nothing (see waitsOut). Refused for what it holds, it
+// waits the pace, and unchanged mailboxRefresh. With no room for it, it waits an hour, as
+// a full box does, and with its name busy mailboxRetry: each of those brings a round for
+// its end. A body with no answer waits as noAnswer says. What the relay didn't take is
+// kept mailboxRefresh, or until it lands.
 func (b *mailboxState) refuse(key, sum string, now time.Time, err error, held ...*boxTarget) {
 	b.mu.Lock()
 	maps.DeleteFunc(b.refused, func(_ string, f refusal) bool { return now.Sub(f.at) >= mailboxRefresh })
@@ -1518,6 +1522,14 @@ func (b *mailboxState) refuse(key, sum string, now time.Time, err error, held ..
 	if !f.lasting {
 		b.dueBy(now.Add(f.wait))
 	}
+}
+
+// holdBack has the manifest or starter wait out what the relay last didn't take of the body
+// it names, as refuse has it.
+func (b *mailboxState) holdBack(name string, t *boxTarget) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.holdLocked(b.refused[name], []*boxTarget{t})
 }
 
 // holdLocked has each manifest or starter wait out f by its slot, the bodies it names kept
