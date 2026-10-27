@@ -2355,6 +2355,101 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Error("the write didn't land under the new proof")
 		}
 	}})
+	// A removal goes at once whatever the relay refused of the copy in its slot, refused
+	// for good or past the quota: neither was of the removed record.
+	for _, refused := range []*push.Error{
+		{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge},
+		{Status: http.StatusForbidden, Code: push.CodeOverQuota},
+	} {
+		cases = append(cases, scenario{"32 a removal after its copy was refused, " + refused.Code, func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.clock.add(2 * time.Hour)
+			slot, tries := "/v1/box/"+slotOf(t, tablet.device), 0
+			s.refuseFor(func(path string) *push.Error {
+				if path != slot {
+					return nil
+				}
+				if tries++; tries > 1 {
+					return nil
+				}
+				return refused
+			})
+			s.write("coach")
+			s.live(5 * time.Minute)
+			s.remove(sam)
+			tablet.want = mailbox.KindRemoved
+			s.tick(0)
+			s.relay.mu.Lock()
+			sent := tries
+			s.relay.mu.Unlock()
+			if got := s.manifest(tablet); sent != 2 || got.Kind != mailbox.KindRemoved {
+				t.Errorf("the removal's round, after Sam's copy was refused: %d sent, %+v", sent, got)
+			}
+			s.refuseFor(nil)
+		}})
+	}
+	// A body that gets no answer waits on its own: another app's writes go within a minute.
+	cases = append(cases, scenario{"34 writes through another app while a body gets no answer", func(t *testing.T, s *scene) {
+		s.addApp("zeta")
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		zeta := s.phone("zeta", ownerID, "Alex", "f6", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		cut := ""
+		s.refuseFor(func(path string) *push.Error {
+			if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") && (cut == "" || cut == path) {
+				cut = path
+				return errCut
+			}
+			return nil
+		})
+		// Coach's start page counts four writes, so zeta's, counting one to three, isn't the
+		// body cut.
+		for range 4 {
+			s.write("coach")
+		}
+		s.live(mailboxAfterWrite)
+		for i := range 3 {
+			s.write("zeta")
+			s.live(mailboxAfterWrite)
+			if !s.current(zeta) {
+				t.Fatalf("zeta's write %d didn't land a minute on, coach's body getting no answer", i+1)
+			}
+			s.live(mailboxPace)
+		}
+		s.refuseFor(nil)
+	}})
+	// One copy past the quota waits an hour, as when the box is full, whatever it holds.
+	cases = append(cases, scenario{"35 a new phone's first copy past the quota", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		full := true
+		s.refuseFor(func(path string) *push.Error {
+			if full && strings.HasPrefix(path, "/v1/box/"+push.BoxManifest+"/") {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+			}
+			return nil
+		})
+		s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.live(mailboxAfterWrite)
+		// The owner frees room.
+		s.relay.mu.Lock()
+		full = false
+		s.relay.mu.Unlock()
+		s.d.pilot.pokeMailbox()
+		s.live(time.Hour)
+		if s.relay.object(slotOf(t, tablet.device)) == nil {
+			t.Error("Sam's first copy didn't go within the hour after the relay had no room for it")
+		}
+		s.refuseFor(nil)
+	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")
