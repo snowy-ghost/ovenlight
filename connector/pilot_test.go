@@ -40,11 +40,15 @@ type fakeRelay struct {
 	// box is the mailbox's objects, by kind/name, with each manifest's seq.
 	box  map[string][]byte
 	seqs map[string]int64
-	// putHook, when set, runs as a box PUT arrives, before the relay answers it.
-	putHook func(name string)
+	// putHook, when set, runs as a box PUT arrives, with the object it carries, before the
+	// relay answers it.
+	putHook func(name string, object []byte)
 	// refuseFor, when set, refuses each request it answers an error for, by path, and
 	// cuts the connection for errCut.
 	refuseFor func(path string) *push.Error
+	// refusePut, when set, refuses each box PUT it answers an error for, by name and the
+	// object it carries.
+	refusePut func(name string, object []byte) *push.Error
 	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
 	room int
 	// until is when each proof's purchase counts, which every answer under it adds, and
@@ -72,10 +76,10 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		f.mu.Lock()
 		hook := f.putHook
 		f.mu.Unlock()
-		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && hook != nil && r.Method == http.MethodPut {
-			hook(name)
-		}
 		raw, _ := io.ReadAll(r.Body)
+		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && hook != nil && r.Method == http.MethodPut {
+			hook(name, raw)
+		}
 		var body map[string]any
 		json.Unmarshal(raw, &body)
 		f.mu.Lock()
@@ -84,6 +88,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		e := f.refuse
 		if f.refuseFor != nil && e == nil {
 			e = f.refuseFor(r.URL.Path)
+		}
+		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && f.refusePut != nil && e == nil && r.Method == http.MethodPut {
+			e = f.refusePut(name, raw)
 		}
 		if e == errCut {
 			panic(http.ErrAbortHandler)

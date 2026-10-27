@@ -302,7 +302,7 @@ type boxTarget struct {
 	wake    *push.Address       // the phone to wake once a change lands, nil for none
 	phone   string              // a copy's device, by its tailnet ID
 	as      string              // who a copy or starter is built as (see job)
-	off     *boxTarget          // the off record a copy last built as someone else falls back to (see moved)
+	off     *boxTarget          // the off record that goes ahead of a copy last built as someone else (see moved)
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -1232,11 +1232,10 @@ type sentSlot struct {
 // it with it, and so does one the round's first over_quota refuses, since the relay
 // checks its quota object by object and a smaller one may still fit: a second means the
 // box is full, and ends the round but for revocations. A copy last built as someone else
-// goes before any upload with its off record right behind it, should it not land, or, if
-// it uploads a body or waits, has its off go with the revocations and follows in its turn
-// (see moved): whatever cuts the round short, the old person's copy goes, an overwrite
-// that shrinks takes no room, and what the relay refused of the copy holds back no
-// revocation. It returns what landed.
+// has its off record go with the revocations, and follows in its turn under the next seq
+// (see moved): whatever cuts the round short, even the copy's own PUT, the old person's
+// copy goes, an overwrite that shrinks takes no room, and what the relay refused of the
+// copy holds back no revocation. It returns what landed.
 func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[string]bool) (sent []sentSlot) {
 	p := r.d.pilot
 	uploaded := map[string]bool{}
@@ -1279,27 +1278,19 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 		return bytes
 	}
 	slices.SortStableFunc(due, func(x, y *boxTarget) int { return cmp.Compare(uploads(x), uploads(y)) })
-	var moved []*boxTarget // the copies built as someone else, each with its off behind it
 	for _, t := range r.targets {
-		if t.off == nil || p.box.waiting(t.off, t.key, t.off.sum(), r.now) {
-			continue
-		}
-		if i := slices.Index(due, t); i >= 0 && uploads(t) == 0 {
-			due = slices.Delete(due, i, i+1)
-			moved = append(moved, t, t.off)
-		} else {
+		if t.off != nil && !p.box.waiting(t.off, t.key, t.off.sum(), r.now) {
 			revocations = append(revocations, t.off)
 		}
 	}
-	queue := slices.Concat(revocations, moved, due)
-	// The seq each object landed under: a copy after its off record takes the next one, and
-	// an off record after its copy goes no more.
+	queue := append(revocations, due...)
+	// The seq each object landed under: a copy after its off record takes the next one.
 	went := map[string]int64{}
 	full, ended := false, false // whether the round had an over_quota, and a second
 	var late error              // the request the round's own deadline cut, the relay answering till then
 targets:
 	for _, t := range queue {
-		if t.revocation() && went[t.key] != 0 || ended && !t.revocation() {
+		if ended && !t.revocation() {
 			continue
 		}
 		// Its bodies first, so no manifest lands naming one the relay lacks.

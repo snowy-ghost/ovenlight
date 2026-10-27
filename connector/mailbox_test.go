@@ -94,6 +94,13 @@ func openSlot(t *testing.T, relay *fakeRelay, dv device) mailbox.Manifest {
 	return man
 }
 
+// isCopy is whether a manifest PUT for the device carries a copy, not a revocation.
+func isCopy(dv device, object []byte) bool {
+	var man mailbox.Manifest
+	plain, err := seal.OpenManifest(dv.priv, object)
+	return err == nil && json.Unmarshal(plain, &man) == nil && man.Kind == mailbox.KindCopy
+}
+
 // bodyOf opens one entry's body as the relay holds it.
 func bodyOf(t *testing.T, relay *fakeRelay, e mailbox.Entry) string {
 	t.Helper()
@@ -768,7 +775,7 @@ func TestMailboxScenarios(t *testing.T) {
 			removed := make(chan struct{})
 			slot := slotOf(t, tablet.device)
 			s.relay.mu.Lock()
-			s.relay.putHook = func(name string) {
+			s.relay.putHook = func(name string, _ []byte) {
 				if name == slot {
 					s.relay.mu.Lock()
 					s.relay.putHook = nil
@@ -1237,7 +1244,7 @@ func TestMailboxScenarios(t *testing.T) {
 			// The round's second manifest outlasts it.
 			manifests, stalled := 0, ""
 			s.relay.mu.Lock()
-			s.relay.putHook = func(name string) {
+			s.relay.putHook = func(name string, _ []byte) {
 				if strings.HasPrefix(name, push.BoxManifest+"/") {
 					s.relay.mu.Lock()
 					if manifests++; manifests == 2 {
@@ -2078,19 +2085,21 @@ func TestMailboxScenarios(t *testing.T) {
 		name  string
 		fresh bool // moved to someone new, so the slot is all the person has
 		write bool // a write first, so Annie's copy has a body the relay lacks
-		fail  func(s *scene, slot string)
+		fail  func(s *scene, dv device)
 	}{
-		{"her copy busy", false, false, func(s *scene, slot string) {
-			busy := false
-			s.refuseFor(func(path string) *push.Error {
-				if path != slot || busy {
+		{"her copy busy", false, false, func(s *scene, dv device) {
+			slot, busy := slotOf(s.t, dv), false
+			s.relay.mu.Lock()
+			s.relay.refusePut = func(name string, object []byte) *push.Error {
+				if name != slot || busy || !isCopy(dv, object) {
 					return nil
 				}
 				busy = true
 				return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
-			})
+			}
+			s.relay.mu.Unlock()
 		}},
-		{"her new body getting no answer", true, true, func(s *scene, _ string) {
+		{"her new body getting no answer", true, true, func(s *scene, _ device) {
 			s.refuseFor(func(path string) *push.Error {
 				if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
 					return errCut
@@ -2098,7 +2107,7 @@ func TestMailboxScenarios(t *testing.T) {
 				return nil
 			})
 		}},
-		{"the app down for 2 minutes", true, false, func(s *scene, _ string) { s.apps["coach"].down.Store(true) }},
+		{"the app down for 2 minutes", true, false, func(s *scene, _ device) { s.apps["coach"].down.Store(true) }},
 	} {
 		// Moved to Annie, the phone's slot gets the off record while her copy doesn't land.
 		// The rounds after find the slot within the pace of the off, and Annie's copy goes
@@ -2121,7 +2130,7 @@ func TestMailboxScenarios(t *testing.T) {
 			if c.write {
 				s.write("coach")
 			}
-			c.fail(s, "/v1/box/"+slotOf(t, phone.device))
+			c.fail(s, phone.device)
 			if _, err := s.d.moveDevice("nSam", to); err != nil {
 				t.Fatal(err)
 			}
@@ -2166,7 +2175,7 @@ func TestMailboxScenarios(t *testing.T) {
 			phone := s.phone("coach", samDev, "Eugene", "e5", true)
 			s.round(0)
 			s.clock.add(2 * time.Hour)
-			slot := "/v1/box/" + slotOf(t, phone.device)
+			slot := slotOf(t, phone.device)
 			if uploads {
 				s.write("coach")
 			} else {
@@ -2175,13 +2184,15 @@ func TestMailboxScenarios(t *testing.T) {
 				s.write("zulu")
 				s.write("zulu")
 				refused := false
-				s.refuseFor(func(path string) *push.Error {
-					if path != slot || refused {
+				s.relay.mu.Lock()
+				s.relay.refusePut = func(name string, object []byte) *push.Error {
+					if name != slot || refused || !isCopy(phone.device, object) {
 						return nil
 					}
 					refused = true
 					return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
-				})
+				}
+				s.relay.mu.Unlock()
 			}
 			was, wasPlan := roundTimeout, planTimeout
 			roundTimeout, planTimeout = 2*time.Second, time.Second
@@ -2189,7 +2200,7 @@ func TestMailboxScenarios(t *testing.T) {
 			// The round's first body outlasts it.
 			release, stalled := make(chan struct{}), false
 			s.relay.mu.Lock()
-			s.relay.putHook = func(name string) {
+			s.relay.putHook = func(name string, _ []byte) {
 				s.relay.mu.Lock()
 				stall := !stalled && strings.HasPrefix(name, push.BoxBody+"/")
 				stalled = stalled || stall
@@ -2214,6 +2225,61 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("after the move's round, cut off, the phone's slot is %s, %s", man.Kind, man.Whoami)
 			}
 			s.refuseFor(nil)
+			s.live(time.Hour)
+		}})
+	}
+	for _, cut := range []string{"the round's deadline", "a 502"} {
+		// Moved to Annie, who has a phone of her own, the phone's new copy uploads no body.
+		// Whatever cuts the round short at its PUT, its off record went before it, so Eugene's
+		// copy leaves the relay in the move's round.
+		cases = append(cases, scenario{"20 a moved phone's copy that uploads no body, cut short by " + cut, func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			annie := s.guest("coach", "Annie", leeDev)
+			s.phone("coach", leeDev, "Annie", "d4", true)
+			eugene := s.guest("coach", "Eugene", samDev)
+			s.d.sh.mu.Lock()
+			s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+			s.d.sh.mu.Unlock()
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			s.round(0)
+			s.clock.add(2 * time.Hour)
+			was, wasPlan := roundTimeout, planTimeout
+			roundTimeout, planTimeout = 2*time.Second, time.Second
+			t.Cleanup(func() { roundTimeout, planTimeout = was, wasPlan })
+			// The PUT of a copy to the phone's slot outlasts the round, or the relay fails it.
+			slot, release, failed := slotOf(t, phone.device), make(chan struct{}), false
+			s.relay.mu.Lock()
+			if cut == "a 502" {
+				s.relay.refusePut = func(name string, object []byte) *push.Error {
+					if name != slot || failed || !isCopy(phone.device, object) {
+						return nil
+					}
+					failed = true
+					return &push.Error{Status: http.StatusBadGateway}
+				}
+			} else {
+				s.relay.putHook = func(name string, object []byte) {
+					if name == slot && isCopy(phone.device, object) {
+						<-release
+					}
+				}
+			}
+			s.relay.mu.Unlock()
+			if _, err := s.d.moveDevice("nSam", guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+			s.tick(time.Second)
+			if man := s.manifest(phone); man.Kind != mailbox.KindOff {
+				t.Errorf("after the move's round, cut short, the phone's slot is %s, %s", man.Kind, man.Whoami)
+			}
+			close(release)
+			s.relay.mu.Lock()
+			s.relay.putHook = nil
+			s.relay.mu.Unlock()
+			roundTimeout, planTimeout = was, wasPlan
 			s.live(time.Hour)
 		}})
 	}
@@ -3084,7 +3150,7 @@ func TestMailboxScenarios(t *testing.T) {
 		})
 		// The owner frees room: Sam's removal, then Lee's as its round uploads the first body.
 		s.relay.mu.Lock()
-		s.relay.putHook = func(name string) {
+		s.relay.putHook = func(name string, _ []byte) {
 			if strings.HasPrefix(name, push.BoxBody+"/") {
 				s.relay.mu.Lock()
 				s.relay.putHook = nil
