@@ -336,10 +336,8 @@ struct Mailbox: Sendable {
             // A copy this old would be deleted here, so the relay can't serve it again in
             // place of a newer one: a live app's connector sends a newly made one every 12 hours.
             guard now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return .refused }
-            // Built for someone other than the person the computer last took this iPhone for, as
-            // one made before a move, or after a move back: nothing tells them apart, so neither
-            // stays, nor the copy here (`CopyStore.person(of:)`). The ledger stays as it was, so
-            // the object comes in once a look takes the iPhone for its person.
+            // Only the copies of the person the computer last took this iPhone for come in, and
+            // another's takes the copy here with it (`CopyStore.person(of:)`). The ledger stays.
             if let person = store.person(of: target.storeID), person != copy.person {
                 store.remove(target.storeID)
                 removeStaged(target.storeID)

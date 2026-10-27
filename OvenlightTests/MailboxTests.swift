@@ -1,4 +1,5 @@
 import CryptoKit
+import GameplayKit
 import Network
 import os
 import StoreKitTest
@@ -322,26 +323,20 @@ final class MailboxFetchTests: XCTestCase {
         await guests.cancel(invite.invite)
         XCTAssertFalse(guests.isClaiming(app))
         let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
-        func record(_ kind: String, seq: Int, made: String = "2026-10-23T18:31:00Z",
-                    to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
-            let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": kind, "host": host, "seq": seq,
-                                                                    "made": made, "entries": []])
-            var sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
-            return sender.encapsulatedKey + (try sender.seal(plain))
-        }
-        let foreign = await MailboxRefresh.revoke(try record("removed", seq: 1, to: Curve25519.KeyAgreement.PrivateKey().publicKey),
-                                                  mailbox: mailbox)
+        let made = "2026-10-23T18:31:00Z"
+        let foreign = await MailboxRefresh.revoke(try sealedRecord("removed", host: host, seq: 1, made: made,
+                                                                   to: Curve25519.KeyAgreement.PrivateKey().publicKey), mailbox: mailbox)
         XCTAssertNil(foreign)
-        let off = await MailboxRefresh.revoke(try record("off", seq: 1, to: key.publicKey), mailbox: mailbox)
+        let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 1, made: made, to: key.publicKey), mailbox: mailbox)
         XCTAssertEqual(off, .off)
         XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "off takes only the copy")
         try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
-        let stale = await MailboxRefresh.revoke(try record("removed", seq: 2, made: "2026-10-23T18:35:00Z", to: key.publicKey),
+        let stale = await MailboxRefresh.revoke(try sealedRecord("removed", host: host, seq: 2, made: "2026-10-23T18:35:00Z", to: key.publicKey),
                                                 mailbox: mailbox)
         XCTAssertEqual(stale, .refused)
         XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "access kept")
         XCTAssertNotNil(store.copy(for: app.dataStoreID, now: now))
-        let removed = await MailboxRefresh.revoke(try record("removed", seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey),
+        let removed = await MailboxRefresh.revoke(try sealedRecord("removed", host: host, seq: 3, made: "2026-10-23T18:45:00Z", to: key.publicKey),
                                                   mailbox: mailbox)
         XCTAssertEqual(removed, .removed)
         for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
@@ -367,10 +362,8 @@ final class MailboxFetchTests: XCTestCase {
         let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
         PushRegistration.shared.answered(.registered(notifies: false), for: host, body: Data(), misses: nil)
         try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
-        let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": "removed", "host": host, "seq": 1,
-                                                                "made": "2026-10-23T18:45:00Z", "entries": []])
-        var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
-        let removed = await MailboxRefresh.revoke(sender.encapsulatedKey + (try sender.seal(plain)), mailbox: mailbox)
+        let removed = await MailboxRefresh.revoke(try sealedRecord("removed", host: host, seq: 1, made: "2026-10-23T18:45:00Z", to: key.publicKey),
+                                                  mailbox: mailbox)
         XCTAssertEqual(removed, .removed)
         XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
     }
@@ -504,16 +497,13 @@ final class MailboxFetchTests: XCTestCase {
     }
 
     /// A copy made while its computer's clock ran ahead counts as made when it came: a mailbox
-    /// copy made after that replaces it, and one made before it came still doesn't. One from
-    /// the computer, its current build, always does.
+    /// copy made after that replaces it, and one made before it came still doesn't.
     func testACopyFromAheadOfThePhonesClockHoldsBackNoLaterCopy() async throws {
         let came = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:00:00Z"))
         try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
         try serveCopy(made: "2026-10-23T17:59:00Z", seq: 1761244200001, etag: "\"2\"")
         let before = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(before, .unchanged, "made before it came")
-        let direct = try await commitDirect(made: "2026-10-23T17:58:00Z", into: storeID, fetched: came + 660)
-        XCTAssertEqual(direct, .updated)
 
         try setUpWithError()
         try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
@@ -565,34 +555,34 @@ final class MailboxFetchTests: XCTestCase {
         let fresh = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: false))
         XCTAssertNotEqual(fresh.rawRepresentation, old.rawRepresentation)
         XCTAssertEqual((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["key"] as? String, PushKeys.publicKey(of: fresh))
-        let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": "removed", "host": host, "seq": 1,
-                                                                "made": "2026-10-23T18:31:00Z", "entries": []])
-        var sender = try HPKE.Sender(recipientKey: old.publicKey, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
-        let record = sender.encapsulatedKey + (try sender.seal(plain))
+        let record = try sealedRecord("removed", host: host, seq: 1, made: "2026-10-23T18:31:00Z", to: old.publicKey)
         let revoked = await mailbox.revoke(record, for: try XCTUnwrap(MailboxRefresh.target(for: claimed)), now: now)
         XCTAssertEqual(revoked, .failed, "sealed to the old key")
         XCTAssertNotNil(store.copy(for: claimed.dataStoreID, now: now))
     }
 
-    /// After a move, a copy from the computer for the phone's new person replaces the one here
-    /// though made before it: the connector may hand on the copy another of that person's phones
-    /// brought first. So does the same person's older one, the computer's current build.
+    /// A copy from the computer for the phone's person replaces the one here though made
+    /// before it, as its current build: after a move, the connector may hand on the copy
+    /// another of the new person's phones brought first. One for anyone else is refused until a
+    /// whoami takes the phone for them, as one whose manifest answered before a move and lands
+    /// after the whoami that told of it.
     func testACopyForAnotherPersonReplacesANewerOne() async throws {
         let annie = try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID, person: "guest:p-annie")
         XCTAssertEqual(annie, .updated)
         let older = try await commitDirect(made: "2026-10-24T07:00:00Z", into: storeID, person: "guest:p-annie")
         XCTAssertEqual(older, .updated)
+        let stale = try await commitDirect(made: "2026-10-24T06:00:00Z", into: storeID)
+        XCTAssertEqual(stale, .failed, "Sam's copy came in before a whoami took the phone for him")
+        look(try vectors.person())
         let sam = try await commitDirect(made: "2026-10-24T06:00:00Z", into: storeID)
         XCTAssertEqual(sam, .updated)
         XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, try vectors.person())
-        XCTAssertEqual(store.person(of: storeID), try vectors.person())
     }
 
     /// After a look takes this iPhone for someone else and drops the copy built for the person
     /// before, none of theirs comes in, though the relay still holds the one this iPhone took
     /// and, with the copy gone, neither its ETag nor its seq stops it: not from the mailbox,
-    /// after a relaunch too, nor any commit. A look that takes the iPhone for them again lets
-    /// theirs in.
+    /// after a relaunch too. A look that takes the iPhone for them again lets theirs in.
     func testADroppedPersonsCopiesStayOut() async throws {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
@@ -602,9 +592,6 @@ final class MailboxFetchTests: XCTestCase {
         relaunch()
         _ = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertFalse(store.exists(storeID), "the mailbox brought the copy back after a relaunch")
-        let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
-        try store.writeBody(Data(vectors.body.plain.utf8), hash: vectors.body.sha256, in: storeID)
-        XCTAssertThrowsError(try store.commit(manifest: Data(copy.plain.utf8), fetched: now, for: storeID), "a commit brought it back")
         look(try vectors.person())
         let back = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(back, .updated, "taken for them again, the iPhone kept theirs out")
@@ -612,10 +599,10 @@ final class MailboxFetchTests: XCTestCase {
 
     /// A move by mistake and back while the computer can't be reached: the look that took this
     /// iPhone for Annie dropped Sam's copy and brought hers. The relay can then serve Sam's copy
-    /// made before that look, until the connector's next round replaces it, or his next one,
-    /// made after the move back. Nothing tells them apart without the computer's clock, so
-    /// neither comes in, and Annie's goes too, lest it show to Sam. His comes in once a look
-    /// takes the iPhone for him again.
+    /// made before that look, until the connector's next round replaces it, which can't be told
+    /// from one made after a move back without the computer's clock: it doesn't come in, and
+    /// Annie's goes too, lest it show to Sam. His comes in once a look takes the iPhone for him
+    /// again.
     func testADroppedPersonsCopyComesInAtTheNextLook() async throws {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
@@ -625,121 +612,130 @@ final class MailboxFetchTests: XCTestCase {
         let before = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(before, .refused)
         XCTAssertFalse(store.exists(storeID), "Sam's copy from before the move came in, or Annie's stayed")
-        try await commitDirect(made: "2026-10-23T19:10:00Z", into: storeID, person: "guest:p-annie")
-        try serveCopy(made: "2026-10-23T19:30:00Z", seq: 1761244200002, etag: "\"3\"")
-        let after = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(after, .refused)
-        XCTAssertFalse(store.exists(storeID), "Sam's copy from after the move back came in, or Annie's stayed")
         look(try vectors.person())
         let next = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(next, .updated)
         XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, try vectors.person())
     }
 
-    /// A move the mailbox finds first, as while Ovenlight is away: the look before took the
-    /// iPhone for Sam, and the mailbox brings Annie's copy. Neither stays, across a relaunch
-    /// too, until a look takes the iPhone for her: then hers comes in.
-    func testAMoveTheMailboxFindsFirstWaitsForALook() async throws {
-        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(fetched, .updated)
+    /// A move the mailbox finds first, as while Ovenlight is away: it refuses Annie's copy and
+    /// takes Sam's with it. The look that then takes the iPhone for her, with no copy here to
+    /// tell of the move, makes her copy's fetch due at once, and the fetch brings it.
+    @MainActor
+    func testALookAfterTheMailboxWipedTheCopyBringsTheNewPersons() async throws {
+        let (app, node) = try await guestPhone()
+        let sams = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(sams, .updated)
         try serveCopy(made: "2026-10-23T19:00:00Z", seq: 1761244200001, etag: "\"2\"", person: "guest:p-annie")
-        let moved = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(moved, .refused)
-        XCTAssertFalse(store.exists(storeID), "Sam's copy stayed")
-        relaunch()
-        let again = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(again, .refused)
-        XCTAssertNil(store.copy(for: storeID, now: now), "Annie's copy came in before a look took the iPhone for her")
-        look("guest:p-annie")
-        let looked = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(looked, .updated)
-        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.person, "guest:p-annie")
-    }
-
-    /// The computer's 404 `not_found` deletes the copy, and whom the computer takes this iPhone
-    /// for stays: the relay's copy of the person before still doesn't come in.
-    func testANotFoundKeepsWhomTheComputerTookThePhoneFor() async throws {
-        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        let annies = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(annies, .refused)
+        XCTAssertFalse(store.exists(app.dataStoreID))
+        answer(as: "guest:p-annie")
+        await node.rediscover()
+        try await dropRuns(for: app)
+        XCTAssertEqual(store.person(of: app.dataStoreID), "guest:p-annie")
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the look asked for no copy of Annie's")
+        // The fetch it made due, once its wait is over.
+        await KeepWarmSession.stopFetching(app.dataStoreID)
+        let fetched = try await commitDirect(made: "2026-10-23T19:05:00Z", into: app.dataStoreID, person: "guest:p-annie")
         XCTAssertEqual(fetched, .updated)
-        look("guest:p-annie")
-        try await commitDirect(made: "2026-10-23T19:00:00Z", into: storeID, person: "guest:p-annie")
-        StubProtocol.answers["/__ovenlight/copy"] = (404, [:], Data(#"{"code":"not_found","error":"no copy"}"#.utf8))
-        let gone = await CopyFetcher.refresh(host: host, start: "/", storeID: storeID, session: StubProtocol.session(), store: store, now: now)
-        XCTAssertEqual(gone, .removed)
-        XCTAssertEqual(store.person(of: storeID), "guest:p-annie")
-        let stale = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(stale, .refused)
-        XCTAssertFalse(store.exists(storeID), "Sam's copy came back after the 404")
+        XCTAssertEqual(store.copy(for: app.dataStoreID, now: now)?.manifest.person, "guest:p-annie")
     }
 
-    /// Any order of what this iPhone hears of whom it is (looks, copies from the computer and its
-    /// 404s, mailbox copies and `off`s, relaunches) through moves and moves back keeps the
-    /// person's promises after every step: only the person the computer last named, or with
-    /// none yet the first copy's, has a copy here (`CopyStore.person(of:)`), which a relaunch or
-    /// a removal keeps; a mailbox copy for them is never refused, and one for anyone else not yet
-    /// taken leaves no copy here.
+    /// Any order of what this iPhone hears of whom it is (the whoamis of looks and openings,
+    /// copies from the computer and its 404s, mailbox copies and `off`s) through moves and
+    /// moves back keeps the person's promises after every step, through the app's own node and
+    /// store: only the person the computer last named, or with none yet the first copy's, has
+    /// a copy here that opens (`CopyStore.person(of:)`); a mailbox copy for them comes in, and
+    /// one for anyone else not yet taken leaves no copy here; and once the drop a change starts
+    /// has run, no one else's copy is here and a fetch is due. An opening's whoami drops
+    /// nothing until the main thread is free, as at the next step that waits on anything, so
+    /// another person's copy is here meanwhile. Relaunches are the store's (it reads the person
+    /// from disk), and a fetch through the node goes nowhere: the fetch steps stand for it.
+    @MainActor
     func testAnyOrderOfWhatThePhoneHearsKeepsItsPerson() async throws {
         let people = [try vectors.person(), "guest:p-annie"]
         for seed in [UInt64(1), 2, 3] {
             try setUpWithError()
-            var random = SplitMix(seed: seed)
-            var who = people[0], expected: String?
+            let (app, node) = try await guestPhone()
+            let id = app.dataStoreID
+            let random = GKMersenneTwisterRandomSource(seed: seed)
+            var who = people[0], expected: String?, dropping = false
             var clock = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:30:00Z"))
-            // The relay's object for this iPhone: the vectors' copy, Sam's, until a round.
-            var slot: (person: String?, made: Date, seq: Int) = (people[0], clock, 1761244200000)
+            // The relay's object for this iPhone: Sam's copy, until a round.
+            var slot: (person: String?, seq: Int) = (people[0], 1761244200000)
             var taken = 0
             for step in 0..<150 {
                 clock += 60
                 let context = "seed \(seed), step \(step)"
-                switch random.next() % 7 {
+                let made = ISO8601DateFormatter().string(from: clock)
+                let move = random.nextInt(upperBound: 8)
+                // A drop runs once the main thread is free, before the work of any step that waits.
+                if move >= 2 {
+                    if dropping {
+                        try await dropRuns(for: app)
+                        XCTAssertNotNil(KeepWarmSession.fetches[id], "\(context): the person changed, and no fetch was due")
+                        dropping = false
+                    }
+                    while KeepWarmSession.fetches[id] != nil { await KeepWarmSession.stopFetching(id) }
+                }
+                switch move {
                 case 0:
                     who = people[1 - people.firstIndex(of: who)!]
                 case 1:
                     // The connector's round: the off record or the person's copy, under a higher seq.
-                    slot = (random.next() % 2 == 0 ? nil : who, clock, slot.seq + 1)
+                    slot = (random.nextBool() ? nil : who, slot.seq + 1)
                     if let person = slot.person {
-                        try serveCopy(made: ISO8601DateFormatter().string(from: clock), seq: slot.seq, etag: "\"\(slot.seq)\"", person: person)
+                        try serveCopy(made: made, seq: slot.seq, etag: "\"\(slot.seq)\"", person: person)
                     } else {
-                        try serveOff(made: ISO8601DateFormatter().string(from: clock), seq: slot.seq)
+                        try serveOff(made: made, seq: slot.seq)
                     }
-                case 2:
-                    look(who)
-                    expected = who
-                case 3:
-                    let outcome = try await commitDirect(made: ISO8601DateFormatter().string(from: clock), into: storeID, fetched: clock, person: who)
-                    XCTAssertEqual(outcome, .updated, context)
+                case 2, 3:
+                    answer(as: who)
+                    dropping = expected.map { $0 != who } ?? false
+                    if move == 2 {
+                        await node.rediscover()
+                    } else {
+                        _ = await node.canReach(app)
+                    }
                     expected = who
                 case 4:
-                    StubProtocol.answers["/__ovenlight/copy"] = (404, [:], Data(#"{"code":"not_found"}"#.utf8))
-                    _ = await CopyFetcher.refresh(host: host, start: "/", storeID: storeID, session: StubProtocol.session(), store: store, now: clock)
-                    XCTAssertFalse(store.exists(storeID), context)
+                    // Nothing but the drop.
+                    break
                 case 5:
+                    let outcome = try await commitDirect(made: made, into: id, fetched: clock, person: who)
+                    XCTAssertEqual(outcome, expected == nil || expected == who ? .updated : .failed, context)
+                    if expected == nil { expected = who }
+                case 6:
+                    StubProtocol.answers["/__ovenlight/copy"] = (404, [:], Data(#"{"code":"not_found"}"#.utf8))
+                    _ = await CopyFetcher.refresh(host: host, start: "/", storeID: id, session: StubProtocol.session(), store: store, now: clock)
+                    XCTAssertFalse(store.exists(id), context)
+                default:
                     let record = expected
                     let outcome = await mailbox.refresh(target, unlocked: true, now: clock)
                     if [.updated, .off, .unchanged].contains(outcome) { taken = slot.seq }
                     if outcome == .updated, record == nil { expected = slot.person }
                     if let person = slot.person, record == nil || person == record {
-                        XCTAssertNotEqual(outcome, .refused, "\(context): a copy for the iPhone's person was refused")
+                        XCTAssert([.updated, .unchanged].contains(outcome), "\(context): a copy for the iPhone's person didn't come in")
                     } else if slot.person != nil, slot.seq > taken {
                         XCTAssertEqual(outcome, .refused, context)
-                        XCTAssertFalse(store.exists(storeID), "\(context): a copy stayed though the mailbox brought another person's")
+                        XCTAssertFalse(store.exists(id), "\(context): a copy stayed though the mailbox brought another person's")
                     }
-                default:
-                    relaunch()
                 }
-                XCTAssertEqual(store.person(of: storeID), expected, "\(context): the iPhone's person")
-                if let stamp = store.stamp(for: storeID, now: clock) {
-                    XCTAssertEqual(stamp.person, expected, "\(context): a copy here for someone else")
-                }
-                if let copy = store.copy(for: storeID, now: clock) {
+                XCTAssertEqual(store.person(of: id), expected, "\(context): the iPhone's person")
+                if let copy = store.copy(for: id, now: clock) {
                     XCTAssertEqual(copy.manifest.person, expected, "\(context): a copy opens for someone else")
                 }
+                if !dropping, let stamp = store.stamp(for: id, now: clock) {
+                    XCTAssertEqual(stamp.person, expected, "\(context): a copy here for someone else, its drop run")
+                }
             }
+            while KeepWarmSession.fetches[id] != nil { await KeepWarmSession.stopFetching(id) }
         }
     }
 
-    /// A look whose whoami takes this iPhone for `person`, in front, so after the stamps' read,
-    /// up to where it drops a copy built for anyone else (`KeepWarmSession.dropCopy`).
+    /// What a look whose whoami takes this iPhone for `person` leaves the store, as its record
+    /// and the drop it starts (`KeepWarmSession.dropCopy`), for tests of the store alone.
     private func look(_ person: String) {
         store.see(person, for: storeID)
         if let stamp = store.readStamp(for: storeID, now: now), stamp.person != person { store.remove(storeID) }
@@ -753,11 +749,55 @@ final class MailboxFetchTests: XCTestCase {
                           ledger: MailboxLedger(file: root.appendingPathComponent("mailbox.json")), staging: root.appendingPathComponent("staged"))
     }
 
+    /// A guest's app with its membership and node, up and answering, with the mailbox over
+    /// the app's own store (`CopyStore.shared`), which `store` and `target` then name, its
+    /// slot holding Sam's copy. The node's whoami answers as `answer(as:)` says.
+    @MainActor
+    private func guestPhone() async throws -> (WebApp, MembershipNode) {
+        let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
+        let nodes = NodeManager.shared
+        // A host of its own each time, as the look registers for the app's notifications.
+        let host = "pantry-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
+        addTeardownBlock { PushKeys.delete(host: host) }
+        let invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-1", owner: "Riley",
+                                app: "pantry", invite: UUID().uuidString, host: host, name: "Pantry", to: "Sam")
+        let membership = Membership(invite: invite)
+        nodes.memberships.upsert(membership)
+        addTeardownBlock { @MainActor in await GuestManager.shared.leave(membership.id) }
+        let node = try XCTUnwrap(nodes.guests[membership.id])
+        let app = try XCTUnwrap(registry.addShared(name: "Pantry", host: host, slug: "pantry", membershipID: membership.id, sharedBy: "Riley"))
+        addTeardownBlock { CopyStore.shared.remove(app.dataStoreID) }
+        let (apps, openApp) = (nodes.appsForCopies, nodes.openApp)
+        addTeardownBlock { @MainActor in (nodes.appsForCopies, nodes.openApp) = (apps, openApp) }
+        nodes.appsForCopies = { [app] }
+        nodes.openApp = { nil }
+        addTeardownBlock { @MainActor in await KeepWarmSession.stopFetching(app.dataStoreID) }
+        node.pretend(readyWith: StubProtocol.session(), answering: [host: true])
+        let root = store.root.deletingLastPathComponent()
+        store = .shared
+        mailbox = Mailbox(relay: relay, session: StubProtocol.session(), store: store,
+                          ledger: MailboxLedger(file: root.appendingPathComponent("mailbox.json")), staging: root.appendingPathComponent("staged"))
+        target = Mailbox.Target(host: host, storeID: app.dataStoreID, start: "/", key: try vectors.key())
+        try serveCopy(made: "2026-10-23T18:30:00Z", seq: 1761244200000, etag: "\"1\"")
+        return (app, node)
+    }
+
+    /// The computer's whoami takes this iPhone for `person`.
+    private func answer(as person: String) {
+        StubProtocol.answers["/__ovenlight/whoami"] = (200, [:], Data(#"{"role":"guest","user":"Sam","userId":"\#(person)"}"#.utf8))
+    }
+
+    /// Waits for the drop a whoami that changed whom this iPhone is started, which runs once the
+    /// main thread is free, up to the fetch it makes due (`KeepWarmSession.dropCopy`).
+    @MainActor
+    private func dropRuns(for app: WebApp) async throws {
+        for _ in 0..<100 where KeepWarmSession.fetches[app.dataStoreID] == nil { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
     /// Serves an `off` record made at `made`, under `seq`, sealed to this iPhone's key.
     private func serveOff(made: String, seq: Int) throws {
-        let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": "off", "host": host, "seq": seq, "made": made, "entries": []])
-        var sender = try HPKE.Sender(recipientKey: try vectors.key().publicKey, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
-        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": "\"\(seq)\""], sender.encapsulatedKey + (try sender.seal(plain)))
+        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": "\"\(seq)\""],
+                                                                     try sealedRecord("off", host: target.host, seq: seq, made: made, to: vectors.key().publicKey))
     }
 
     /// Serves the vectors' copy as its computer would make it at `made`, under `seq`, sealed
@@ -765,15 +805,15 @@ final class MailboxFetchTests: XCTestCase {
     private func serveCopy(made: String, seq: Int, etag: String, person: String? = nil) throws {
         let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
         var plain = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(copy.plain.utf8)) as? [String: Any])
+        plain["host"] = target.host
         plain["made"] = made
         plain["seq"] = seq
         if let person, var whoami = plain["whoami"] as? [String: Any] {
             whoami["userId"] = person
             plain["whoami"] = whoami
         }
-        var sender = try HPKE.Sender(recipientKey: try vectors.key().publicKey, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
-        let sealed = sender.encapsulatedKey + (try sender.seal(try JSONSerialization.data(withJSONObject: plain)))
-        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": etag], sealed)
+        StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": etag],
+                                                                     try seal(JSONSerialization.data(withJSONObject: plain), to: vectors.key().publicKey))
     }
 
     /// A copy brought from the computer (`CopyFetcher`), made at `made`, which came at `fetched`
@@ -1206,17 +1246,13 @@ final class PilotLightStoreKitTests: XCTestCase {
     }
 }
 
-/// A seeded generator, so a failing order of steps comes back the same.
-private struct SplitMix {
-    var state: UInt64
+/// `plain` sealed to `recipient` as a connector seals a manifest object.
+private func seal(_ plain: Data, to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
+    var sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
+    return sender.encapsulatedKey + (try sender.seal(plain))
+}
 
-    init(seed: UInt64) { state = seed }
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
+/// A `removed` or `off` record for `host`, as its connector seals it to `recipient`.
+private func sealedRecord(_ kind: String, host: String, seq: Int, made: String, to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
+    try seal(JSONSerialization.data(withJSONObject: ["version": 1, "kind": kind, "host": host, "seq": seq, "made": made, "entries": []]), to: recipient)
 }

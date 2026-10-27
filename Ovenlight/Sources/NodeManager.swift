@@ -253,8 +253,8 @@ final class MembershipNode: ObservableObject {
     var onAppNames: ([String: String]) -> Void = { _ in }
     /// For a guest: the name the app hosts that answered call this phone's person now.
     var onGuestName: (String) -> Void = { _ in }
-    /// For a guest: as each look's answers come in, an app host that admitted it and the ID of
-    /// the person it takes this phone for now, which a move changes (see `CopyStore.person(of:)`).
+    /// For a guest: as each whoami answers, at a look or an opening (`canReach`), an app host that
+    /// admitted it and the ID of the person it takes this phone for now (see `CopyStore.person(of:)`).
     var onPersonID: (_ host: String, _ id: String) -> Void = { _, _ in }
     /// For a guest: the backend has needed a login for a few polls in a row.
     var onLoginLost: () -> Void = {}
@@ -680,7 +680,9 @@ final class MembershipNode: ObservableObject {
             guard let url = URL(string: OvenlightManifest.path, relativeTo: app.startURL)?.absoluteURL else { return .unreachable }
             reach = (try? await session.cappedData(from: url)) != nil ? .reached : .unreachable
         } else {
-            reach = await GuestProbe.whoami(host: host, session: session).reach
+            let answer = await GuestProbe.whoami(host: host, session: session)
+            if let id = answer.userID { onPersonID(host, id) }
+            reach = answer.reach
         }
         // A probe cut short says nothing about the host.
         guard !Task.isCancelled else { return .unreachable }
@@ -838,7 +840,7 @@ enum GuestProbe {
     /// `firstAnswer` as in `Discovery.probe`. `person` hears, as each answer comes in, a host that
     /// admitted the guest and the ID of the person it takes the guest for now.
     static func probe(hosts: [String], session: URLSession?, firstAnswer: @MainActor () -> Void,
-                      person: @MainActor (_ host: String, _ id: String) -> Void = { _, _ in }) async -> Outcome {
+                      person: @MainActor (_ host: String, _ id: String) -> Void) async -> Outcome {
         guard let session, !hosts.isEmpty else { return Outcome() }
         return await withTaskGroup(of: (String, Reach, String?, String?, String?).self) { group in
             for host in hosts {
@@ -1249,18 +1251,26 @@ final class NodeManager: ObservableObject {
     /// front. Only apps that have a copy: the first comes from opening one. None for the app
     /// open or opening as the wait ends: its page brings its own as it loads and comes back on
     /// screen, and a fetch then would take its turn and miss what it loads. A copy built for
-    /// anyone but the person its computer takes this iPhone for goes first, as after a move
-    /// (`KeepWarmSession.dropCopy`).
+    /// anyone but the person its computer takes this iPhone for goes first: one whose drop a
+    /// page still opening it put off (`dropCopy`).
     func refreshCopies() {
-        for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
-            guard let node = node(for: app), node.state == .ready,
+        for app in appsForCopies() where KeepWarm.isAvailable(for: app) {
+            guard let stamp = CopyStore.shared.stamp(for: app.dataStoreID), let node = node(for: app), node.state == .ready,
                   node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
-            let makeSession: @MainActor () -> URLSession? = { [weak self] in
-                self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession()
-            }
-            if KeepWarmSession.dropCopy(of: app, close: { GuestManager.shared.closePages(of: [app]) }, makeSession: makeSession) { continue }
-            KeepWarmSession.refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
+            if let person = CopyStore.shared.person(of: app.dataStoreID), person != stamp.person { dropCopy(of: app); continue }
+            KeepWarmSession.refreshIfDue(app: app, makeSession: copySession(for: app, through: node), afterLook: true)
         }
+    }
+
+    /// `app`'s computer takes this iPhone for someone else now: `KeepWarmSession.dropCopy`.
+    func dropCopy(of app: WebApp) {
+        guard KeepWarm.isAvailable(for: app), let node = node(for: app) else { return }
+        KeepWarmSession.dropCopy(of: app, close: { GuestManager.shared.closePages(of: [app]) }, makeSession: copySession(for: app, through: node))
+    }
+
+    /// A session for `app`'s copy through `node`, none for the app open or opening: its page brings its own.
+    private func copySession(for app: WebApp, through node: MembershipNode) -> @MainActor () -> URLSession? {
+        { [weak self] in self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession() }
     }
 
     /// Registers this iPhone for the notifications of each app whose computer answered the
