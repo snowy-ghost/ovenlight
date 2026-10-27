@@ -712,6 +712,9 @@ class NodeManager(
     /** The owner's node is forgotten: the apps found on the owner's computers go too (the app model sets this). */
     var onOwnerForgotten: suspend () -> Unit = {}
 
+    /** Closes apps' pages, as access ending does (GuestManager.closePages, which sets this). */
+    var closePages: (List<WebApp>) -> Unit = {}
+
     val owner: MembershipNode = node(Membership.ownerID) {
         MembershipNode.Settings(controlURL = ownerControlURL, authKey = debugAuthKey, hostName = hostName)
     }
@@ -945,7 +948,7 @@ class NodeManager(
             val host = Discovery.normalizedHost(app.host)
             if (node.state.value != NodeState.Ready || node.answers.value?.get(host) != true) continue
             val makeSession: () -> Send? = { if (openApp()?.dataStoreID == app.dataStoreID) null else node.copySession() }
-            if (node.personIDs[host]?.let { KeepWarmSession.dropCopy(app, it, makeSession, scope) } == true) continue
+            if (node.personIDs[host]?.let { KeepWarmSession.dropCopy(app, it, { closePages(listOf(app)) }, makeSession, scope) } == true) continue
             KeepWarmSession.refreshIfDue(app, makeSession, scope, afterLook = true)
         }
     }

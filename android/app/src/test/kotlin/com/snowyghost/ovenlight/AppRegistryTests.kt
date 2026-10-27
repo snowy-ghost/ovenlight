@@ -26,12 +26,12 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.GraphicsMode
 
-/** A registry with no network, no web views and no icons, as the iOS tests make one. */
-internal fun offlineRegistry(dir: File, forgetting: suspend (WebApp) -> Unit = {}) = AppRegistry(
+/** A registry with no network, no web views and no icons, as the iOS tests make one, whose closing of an app's web view [discarding] stands in for. */
+internal fun offlineRegistry(dir: File, forgetting: suspend (WebApp) -> Unit = {}, discarding: (UUID) -> Unit = {}) = AppRegistry(
     directory = dir,
     session = { null },
     webData = object : AppRegistry.WebData {
-        override fun discard(app: UUID) {}
+        override fun discard(app: UUID) = discarding(app)
         override suspend fun forget(app: WebApp) = forgetting(app)
         override suspend fun clear(store: UUID) {}
         override suspend fun delete(store: UUID) {}
