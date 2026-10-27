@@ -90,7 +90,7 @@ class FeedbackDraft(val screenshot: Bitmap?, val pageURL: URI?) {
     var sending by mutableStateOf(false)
     var result by mutableStateOf<FeedbackResult?>(null)
 
-    /** A send under way, or a note closing would ask about: a link waits for the sheet to close (see [AppModel.handleLink]). */
+    /** A send under way, or a note closing would ask about: a link or a tapped notification waits for the sheet to close (see [AppModel.handleLink]). */
     val holdsLinks: Boolean get() = sending || (note.text.isNotBlank() && result != FeedbackResult.Sent)
 }
 
