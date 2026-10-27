@@ -283,7 +283,7 @@ struct CopyStore: Sendable {
         let person = self.person(of: storeID)
         guard let manifest = CopyManifest.decode(raw),
               manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }),
-              person.map({ $0 == manifest.person }) ?? true, direct || !holdsNewer(than: manifest, in: storeID, now: fetched)
+              person.map({ $0 == manifest.person }) ?? true, direct || !holdsNewer(than: manifest, in: storeID)
         else { throw CocoaError(.fileWriteUnknown) }
         let stamp = ISO8601DateFormatter().string(from: fetched)
         let file = Data(#"{"fetched":"\#(stamp)","manifest":"#.utf8) + raw + Data("}".utf8)
@@ -304,10 +304,11 @@ struct CopyStore: Sendable {
     }
 
     /// Whether the store holds a copy a mailbox copy mustn't replace: the same person's, made
-    /// after it (`made(of:)`), from the computer or the mailbox.
-    func holdsNewer(than copy: CopyManifest, in storeID: UUID, now: Date = .now) -> Bool {
-        guard let here = self.copy(for: storeID, now: now), here.manifest.person == copy.person else { return false }
-        return (made(of: storeID) ?? here.manifest.made) > copy.made
+    /// after it, or after it came if that's sooner, as `made(of:)` keeps it, from the computer or
+    /// the mailbox. From its stamp: one not read yet holds nothing back.
+    func holdsNewer(than copy: CopyManifest, in storeID: UUID) -> Bool {
+        guard case .copy(let here) = stamps.withLock({ $0[storeID] }), here.person == copy.person else { return false }
+        return min(here.made, here.fetched) > copy.made
     }
 
     func remove(_ storeID: UUID) {

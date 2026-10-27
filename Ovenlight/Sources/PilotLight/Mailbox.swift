@@ -347,7 +347,7 @@ struct Mailbox: Sendable {
                 return await stage(sealed, etag: etag, copy: copy, sealedBodies: manifest.sealedBodies, for: target) ? .staged : .failed
             }
             // The later of this copy and the same person's here, direct or not, stays.
-            if store.holdsNewer(than: copy, in: target.storeID, now: now) {
+            if store.holdsNewer(than: copy, in: target.storeID) {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged
             }
