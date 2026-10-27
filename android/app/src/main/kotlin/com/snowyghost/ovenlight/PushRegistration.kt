@@ -490,10 +490,9 @@ class PushRegistration(
     @Serializable
     private class Reply(val push: Boolean = false, val notifies: Boolean = false)
 
-    /** The removals owed, by [slot]. One saved by its host alone is put under its slot as it's read. */
+    /** The removals owed, by [slot]. */
     private var pending: Map<String, Pending>
         get() = preferences.getString(PENDING_KEY)?.let { runCatching { json.decodeFromString<Map<String, Pending>>(it) }.getOrNull() }.orEmpty()
-            .mapKeys { (key, owed) -> slot(hostOf(key), owed.membershipID) }
         set(value) = preferences.putString(PENDING_KEY, json.encodeToString(value))
 
     companion object {
