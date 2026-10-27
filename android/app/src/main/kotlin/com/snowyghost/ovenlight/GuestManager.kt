@@ -44,6 +44,8 @@ class GuestManager(
     private val renewPushKey: suspend (WebApp) -> Unit = {},
     /** A removal is still owed through a membership's node (PushRegistration.owes). */
     private val owesRemoval: (String) -> Boolean = { false },
+    /** The owner removed a membership's device, so nothing is owed through it (PushRegistration.deviceRemoved). */
+    private val deviceRemoved: (String) -> Unit = {},
 ) {
     private val mutablePhases = MutableStateFlow<Map<String, JoinPhase>>(emptyMap())
 
@@ -97,6 +99,8 @@ class GuestManager(
         node.onLoginLost = {
             if (store[id]?.joined == true) {
                 log("$id: the owner removed this device")
+                // Their connector forgot this phone with the device, so the membership owes it nothing and goes at once.
+                deviceRemoved(id)
                 // Its waiting invites' phases go with them, as in leave.
                 mutablePhases.value -= store[id]?.pendingClaims.orEmpty().map { it.invite.invite }.toSet()
                 store.update(id) { it.copy(pendingClaims = emptyList()) }

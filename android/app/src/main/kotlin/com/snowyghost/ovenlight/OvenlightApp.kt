@@ -167,7 +167,7 @@ class AppModel(context: Context) {
     )
     val guests = GuestManager(
         nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value }, renewPushKey = push::renew,
-        owesRemoval = push::owes,
+        owesRemoval = push::owes, deviceRemoved = push::deviceRemoved,
     ).also { pool.guests = it }
 
     /** The mailbox's fetches, which phase 2's wakes call too (see [MailboxRefresh]). */
