@@ -192,6 +192,7 @@ class AppModel(context: Context) {
         sendTest = { proof ->
             PilotLightTest.sendIfDue(proof, push.fcmAddress, pushKeys, Sealing.GoCore, preferences) { PilotLightTest.post(relay, PilotLightRelay.session(relay), it) }
         },
+        forgetTestKey = { withContext(Dispatchers.IO) { pushKeys.delete(PushKeys.SELF_HOST) } },
         notificationsAllowed = { Build.VERSION.SDK_INT < 33 || RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS) },
         turnedOn = { push.registerAgain() },
         openManage = { PilotLightStore.openManage(context) },

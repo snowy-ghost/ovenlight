@@ -232,6 +232,8 @@ class PilotLightStore(
     private val scope: CoroutineScope,
     /** Sends the test notification for a purchase (see [PilotLightTest]): false while it's owed, with no address yet, say. */
     private val sendTest: suspend (proof: String) -> Boolean = { true },
+    /** Deletes the key only the test is sealed to ([PushKeys.SELF_HOST]), once this phone holds no purchase. */
+    private val forgetTestKey: suspend () -> Unit = {},
     /** Android shows Ovenlight's notifications: on Android 13 and later only once the person allowed them. */
     private val notificationsAllowed: () -> Boolean = { true },
     /**
@@ -487,6 +489,8 @@ class PilotLightStore(
     suspend fun cameToFront() {
         val settled = token != null && acknowledged == token
         if (!settled && (token != null || holdsOne || buying)) restore()
+        // Play last said this phone has no purchase: the key its test is sealed to goes.
+        if (token == null) forgetTestKey()
         // A test the relay couldn't get to this phone goes again, once a return, while the purchase is still this phone's.
         testOwed?.takeIf { it == ownProof }?.let { test(it) }
     }
