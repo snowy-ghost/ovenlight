@@ -102,11 +102,10 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 	if !n.App().keepsCopiesFor(c.Role) {
 		return nil
 	}
-	// A first opening lately brings a round, as for a phone moved to a fresh person, whose
-	// round sent the off record since she had no copy then, or a guest back after a month:
-	// nothing else may bring one before the backstop.
+	// A first opening lately counts as a write: the mailbox stops waiting after it found no
+	// copy for them, as for a phone moved to a fresh person, or a guest back after a month.
 	if fromAppPage(req) && n.copies.Opened(req.Context(), c.userID()) && n.host != nil {
-		n.host.pilot.registered(n.App().Slug)
+		n.host.pilot.pokeMailboxSoon(n.App().Slug)
 	}
 	path := req.URL.RequestURI()
 	if copies.Keepable(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) &&

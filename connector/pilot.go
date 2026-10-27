@@ -530,11 +530,8 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	// saved, so the phone sends it again until then.
 	if body.Remove {
 		removed, err := p.reg.Remove(slug, c.DeviceID, body.Key, c.userID())
-		if removed {
-			if c.Role == RoleOwner {
-				p.pokeHeartbeat()
-			}
-			p.registered(slug)
+		if removed && c.Role == RoleOwner {
+			p.pokeHeartbeat()
 		}
 		if err != nil {
 			n.logf("notifications: forgetting a device: %v", err)
@@ -563,7 +560,6 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		if reg.Owner {
 			p.pokeHeartbeat()
 		}
-		p.registered(slug)
 		if err != nil {
 			n.logf("notifications: registering a device: %v", err)
 			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
@@ -694,7 +690,7 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	}
 	app, owner := n.App(), n.ownerLogin()
 	devices := p.reg.For(slug, func(reg push.Registration) bool {
-		if !reg.Alerts || reg.To == nil || !everyone && !slices.ContainsFunc(to, func(id string) bool { return sameUser(id, reg.UserID) }) {
+		if !reg.Alerts || reg.To == nil || !everyone && !slices.ContainsFunc(to, func(id string) bool { return sameUser(id, d.personOf(reg)) }) {
 			return false
 		}
 		return d.stillReaches(reg, app, owner)
@@ -704,8 +700,8 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	}
 	var people []string
 	for _, reg := range devices {
-		if !slices.Contains(people, reg.UserID) {
-			people = append(people, reg.UserID)
+		if person := d.personOf(reg); !slices.Contains(people, person) {
+			people = append(people, person)
 		}
 	}
 	if ok, wait := p.limit.Allow(slug, people, p.now()); !ok {
@@ -818,11 +814,20 @@ func (d *daemon) stillReaches(reg push.Registration, app App, owner string) bool
 	if reg.Owner {
 		return owner == "" || sameUser(reg.UserID, owner)
 	}
-	if !app.Shareable {
-		return false
+	return app.Shareable && d.sh.guestFor(reg.Device, app.Slug) != nil
+}
+
+// personOf is who a registration's device reaches its app as now, by user ID: the owner's
+// login it registered as, or the guest's person, which a move changes, so it's read from
+// the sharing state rather than kept. "" is no one.
+func (d *daemon) personOf(reg push.Registration) string {
+	if reg.Owner {
+		return reg.UserID
 	}
-	g := d.sh.guestFor(reg.Device, app.Slug)
-	return g != nil && g.UserID() == reg.UserID
+	if g := d.sh.guestFor(reg.Device, reg.App); g != nil {
+		return g.UserID()
+	}
+	return ""
 }
 
 // reachesApp is whether a registration's device still reaches its app, published in cfg.
@@ -840,7 +845,8 @@ func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
 // sweepPush forgets the registrations of apps no longer published and of devices that
 // no longer reach their app: with inTailnet, the guest sync's from the tailnet's device
 // list, also of devices it says the tailnet no longer holds. With no config file read, it
-// forgets none.
+// forgets none. Forgetting is the whole of a removal: pushes stop at once, saved or not,
+// and the mailbox finds the phone gone from what decides access (see reachesAs).
 func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	if d.pilot == nil {
 		return
@@ -851,37 +857,25 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	if !loaded {
 		return
 	}
-	// A guest's phone moved to another person (moveDevice) keeps its registrations, as that
-	// person, so it isn't told it was removed.
-	if err := d.pilot.reg.Rename(func(reg push.Registration) string {
-		if g := d.sh.guestFor(reg.Device, reg.App); !reg.Owner && g != nil {
-			return g.UserID()
-		}
-		return reg.UserID
-	}); err != nil {
-		log.Printf("notifications: renaming the registrations of moved devices: %v", err)
-	}
 	reaches := d.reachesApp(cfg)
-	// A registration found gone takes no push from then on, and the mailbox learns of it
-	// before it's forgotten, so a round that finds the registration gone also finds its
-	// revocation. Until the ledger has saved that, the registrations stay, on disk too, and
-	// so do their slots, for each sweep to hand over again, after a restart too.
-	held, fresh := d.pilot.reg.Hold(func(reg push.Registration) bool { return reaches(reg) && (inTailnet == nil || inTailnet(reg)) })
-	err := d.pilot.revokeCopies(held)
-	if len(fresh) > 0 {
+	var gone []push.Registration
+	err := d.pilot.reg.Keep(func(reg push.Registration) bool {
+		if reaches(reg) && (inTailnet == nil || inTailnet(reg)) {
+			return true
+		}
+		gone = append(gone, reg)
+		return false
+	})
+	if err != nil {
+		log.Printf("notifications: forgetting devices that no longer reach their apps: %v", err)
+	}
+	if len(gone) > 0 {
 		d.pilot.pokeMailbox()
 	}
 	// The relay's armed sleep alert, sealed for the owner's phones, leaves a phone gone at
 	// the next check-in it takes.
-	if slices.ContainsFunc(fresh, func(reg push.Registration) bool { return reg.Owner && reg.Sleep && reg.To != nil }) {
+	if slices.ContainsFunc(gone, func(reg push.Registration) bool { return reg.Owner && reg.Sleep && reg.To != nil }) {
 		d.pilot.pokeHeartbeat()
-	}
-	if err != nil {
-		log.Printf("Pilot Light: recording the mailbox copies to revoke: %v", err)
-		return
-	}
-	if err := d.pilot.reg.Forget(); err != nil {
-		log.Printf("notifications: forgetting devices that no longer reach their apps: %v", err)
 	}
 }
 

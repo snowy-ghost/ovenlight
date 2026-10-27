@@ -30,7 +30,6 @@ type Registration struct {
 	Wakes   bool      `json:"wakes,omitempty"`
 	Sleep   bool      `json:"sleep,omitempty"`
 	Updated time.Time `json:"updated"`
-	held    bool      // kept from every push until it's forgotten (see Registry.Hold), and never saved
 }
 
 // Address is where a phone takes pushes: exactly one transport.
@@ -196,53 +195,13 @@ func (r *Registry) keep(keep func(Registration) bool) (bool, error) {
 	})
 }
 
-// Hold keeps the registrations keep turns down from For and Owners, and so from every
-// push, without forgetting them, in memory or on disk, until Forget does: sweepPush holds
-// those it finds gone until the mailbox's ledger has saved their revocations. It returns
-// every registration it holds, and those it didn't hold before. One that replaces a held
-// registration (see Set) isn't held.
-func (r *Registry) Hold(keep func(Registration) bool) (held, fresh []Registration) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for i, reg := range r.regs {
-		if !reg.held && !keep(reg) {
-			reg.held = true
-			r.regs[i] = reg
-			fresh = append(fresh, reg)
-		}
-		if reg.held {
-			held = append(held, reg)
-		}
-	}
-	return held, fresh
-}
-
-// Forget forgets the registrations Hold holds.
-func (r *Registry) Forget() error {
-	return r.Keep(func(reg Registration) bool { return !reg.held })
-}
-
-// Rename gives each registration the user ID userID returns for it.
-func (r *Registry) Rename(userID func(Registration) string) error {
-	_, err := r.edit(func(regs []Registration) ([]Registration, bool) {
-		changed := false
-		for i := range regs {
-			if id := userID(regs[i]); id != regs[i].UserID {
-				regs[i].UserID, changed = id, true
-			}
-		}
-		return regs, changed
-	})
-	return err
-}
-
-// For is the app's registrations that match, but for those held (see Hold).
+// For is the app's registrations that match.
 func (r *Registry) For(app string, match func(Registration) bool) []Registration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []Registration
 	for _, reg := range r.regs {
-		if reg.App == app && !reg.held && match(reg) {
+		if reg.App == app && match(reg) {
 			out = append(out, reg)
 		}
 	}
@@ -257,14 +216,14 @@ func (r *Registry) All() []Registration {
 }
 
 // Owners is the owner's phones that take the sleep alert, one registration for each
-// address, whichever app it came from: the most recent, but for those held (see Hold).
-// The sleep alert is sealed for that registration's key.
+// address, whichever app it came from: the most recent. The sleep alert is sealed for
+// that registration's key.
 func (r *Registry) Owners() []Registration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []Registration
 	for _, reg := range r.regs {
-		if !reg.Owner || !reg.Sleep || reg.To == nil || reg.held {
+		if !reg.Owner || !reg.Sleep || reg.To == nil {
 			continue
 		}
 		i := slices.IndexFunc(out, func(o Registration) bool { return o.To.ID() == reg.To.ID() })
@@ -281,9 +240,9 @@ func (r *Registry) Owners() []Registration {
 // edit is every change to the registrations: change edits a copy and reports whether it
 // changed it. They're saved if it did, or if the last save failed, and kept whether or not
 // that works, so the connector goes on from them as it would with a healthy disk, and the
-// next edit saves them. Whatever a restart before then loses comes back: the sweeps rename
-// and forget again, a push service answers gone again, and a phone registers again each
-// time Ovenlight comes to the front, and sends its removal again until one is saved.
+// next edit saves them. Whatever a restart before then loses comes back: the sweeps forget
+// again, a push service answers gone again, and a phone registers again each time
+// Ovenlight comes to the front, and sends its removal again until one is saved.
 func (r *Registry) edit(change func([]Registration) ([]Registration, bool)) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

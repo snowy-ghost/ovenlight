@@ -175,7 +175,7 @@ func TestMailboxRound(t *testing.T) {
 	if relay.puts() != puts {
 		t.Fatal("a change went up within 15 minutes of the last")
 	}
-	if due := d.pilot.box.nextRound(clock.now()); !due.Before(clock.now().Add(mailboxPace)) {
+	if due := d.nextRound(clock.now()); !due.Before(clock.now().Add(mailboxPace)) {
 		t.Errorf("the next round is due %v, after the pace", due)
 	}
 	clock.add(mailboxPace)
@@ -213,7 +213,7 @@ func TestMailboxRound(t *testing.T) {
 		t.Errorf("after losing the ledger: %+v", after)
 	}
 
-	// A phone that removes the app has its manifest deleted.
+	// An owner's phone that removes the app holds removed, sealed to the key it deleted.
 	whoIsAs(n, ownerID)
 	rec := register(n, ownerID, `{"remove": true, "key": "`+phone.key+`"}`)
 	if rec.Code != 200 {
@@ -221,8 +221,8 @@ func TestMailboxRound(t *testing.T) {
 	}
 	clock.add(time.Minute)
 	d.mailboxRound()
-	if relay.object(slotOf(t, phone)) != nil || relay.object(slotOf(t, tablet)) == nil {
-		t.Error("the removed phone's manifest stayed, or the tablet's went")
+	if got := openSlot(t, relay, phone); got.Kind != mailbox.KindRemoved || len(got.Entries) != 0 || relay.object(slotOf(t, tablet)) == nil {
+		t.Errorf("the removed phone holds %+v, or the tablet's went", got)
 	}
 }
 
@@ -344,7 +344,6 @@ func TestMailboxAppSize(t *testing.T) {
 			Bodies: map[string]mailbox.Chunk{"a": {Size: 40 << 20}, "b": {Size: 30 << 20}},
 			Slots:  map[string]mailbox.Slot{"m/x": {App: "coach", Bodies: []string{"a"}}, "m/y": {App: "other", Bodies: []string{"b"}}},
 		},
-		kept: map[string]bool{"m/x": true, "m/y": true},
 	}
 	built := &boxTarget{man: mailbox.Manifest{Entries: []mailbox.Entry{{Entry: copies.Entry{Body: "a", Size: 40 << 20}}, {Entry: copies.Entry{Body: "c", Size: 30 << 20}}}}}
 	if got := r.bodiesSize("coach", []*boxTarget{built}); got != 70<<20 {
@@ -653,17 +652,39 @@ func (s *scene) live(d time.Duration) (rounds int) {
 // poked, as the loop does. It reports whether one ran.
 func (s *scene) tick(step time.Duration) bool {
 	s.clock.add(step)
-	s.d.pilot.box.saveAgain(s.clock.now())
 	select {
 	case <-s.d.pilot.box.poke:
 	default:
-		if s.clock.now().Before(s.d.pilot.box.nextRound(s.clock.now())) {
-			return false
-		}
 	}
-	s.d.mailboxRound()
-	return true
+	return s.d.mailboxRound()
 }
+
+// nextRound is when the loop finds a round due next, looked for from now to just past the
+// backstop without running one, or zero for none.
+func (d *daemon) nextRound(now time.Time) time.Time {
+	for at := now; at.Before(now.Add(mailboxBackstop + time.Minute)); at = at.Add(10 * time.Second) {
+		if d.mailboxPlan(at) == nil {
+			continue
+		}
+		// To the nanosecond, as rounds are due on the stamps they wait out.
+		lo := at.Add(-10 * time.Second)
+		if lo.Before(now) {
+			return at
+		}
+		for at.Sub(lo) > 1 {
+			mid := lo.Add(at.Sub(lo) / 2)
+			if d.mailboxPlan(mid) != nil {
+				at = mid
+			} else {
+				lo = mid
+			}
+		}
+		return at
+	}
+	return time.Time{}
+}
+
+func (s *scene) nextRound() time.Time { return s.d.nextRound(s.clock.now()) }
 
 // sends runs the loop on the test clock, a tick of step at a time, and notes when the
 // relay was sent the slot's manifest.
@@ -892,6 +913,7 @@ func TestMailboxScenarios(t *testing.T) {
 					t.Fatalf("%s after the app was unpublished: %+v", p.name, got)
 				}
 			}
+			s.round(0) // once no manifest names the bodies, they go
 			if len(s.relay.objects(push.BoxBody)) != 0 {
 				t.Errorf("bodies stayed: %v", s.relay.objects(push.BoxBody))
 			}
@@ -990,7 +1012,8 @@ func TestMailboxScenarios(t *testing.T) {
 
 			// Sam is invited again and claims on the same phone, whose key for the app
 			// stayed, or which made a new one for it. While the app can't build his copy,
-			// the revocation goes no more: not sent, not woken for, not kept.
+			// the removal turns off, so the phone keeps his access and holds no copy, or
+			// goes with the old key.
 			again("coach")
 			if rekeyed {
 				tablet.want = ""
@@ -1003,16 +1026,15 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			a := s.apps["coach"]
 			a.down.Store(true)
-			from := s.requests()
 			s.round(time.Minute)
-			if puts := s.manifestPuts(from); slices.Contains(puts, slotOf(t, tablet.device)) {
-				t.Errorf("sent to the phone a member again: %v", puts)
-			}
-			if w := s.wakesOf(tablet, from); slices.ContainsFunc(w, func(r string) bool { return r != "" }) {
-				t.Errorf("woken with a record: %v", w)
-			}
-			if slot, ok := s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)]; ok && slot.Device != nil || s.relay.object(slotOf(t, tablet.device)) != nil {
-				t.Errorf("the revocation stayed: %+v", slot)
+			if rekeyed {
+				if s.relay.object(slotOf(t, tablet.device)) != nil {
+					t.Error("the old key's slot stayed")
+				}
+			} else if got := s.manifest(tablet); got.Kind != mailbox.KindOff {
+				t.Errorf("the phone a member again holds %+v", got)
+			} else if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)]; slot.Wake == nil {
+				t.Error("no wake owed for the off") // the hour's two went to the copy and the removal
 			}
 			a.down.Store(false)
 		}})
@@ -1038,7 +1060,7 @@ func TestMailboxScenarios(t *testing.T) {
 		kim := newDevice(t, "b2") // her own key, at Sam's address
 		s.phoneWith("coach", kimDev, "Kim", kim, kim.body(true))
 		s.round(time.Minute)
-		if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)]; slot.Device == nil || slot.Wake == nil || s.relay.object(slotOf(t, tablet.device)) == nil {
+		if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)]; slot.Kind != mailbox.KindRemoved || slot.Wake == nil || s.relay.object(slotOf(t, tablet.device)) == nil {
 			t.Fatalf("after Kim registered at Sam's address, his removal: %+v, on the relay %v", slot, s.relay.object(slotOf(t, tablet.device)) != nil)
 		}
 		s.relay.setResult(tablet.token, push.Result{Status: push.StatusSent})
@@ -1088,10 +1110,14 @@ func TestMailboxScenarios(t *testing.T) {
 					t.Fatalf("indexes within the hold: %d", got)
 				}
 				s.round(time.Second)
-			} else if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
+			} else if due := s.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
 				t.Fatalf("the next round is due in %v", due.Sub(s.clock.now()))
 			} else {
 				s.round(mailboxRetry)
+				if limit.on == "" && limit.err == errCut {
+					// The copy with no answer may have landed: its phone waits out the pace.
+					s.round(mailboxPace - mailboxRetry)
+				}
 			}
 			if !s.current(owner) || !s.current(tablet) {
 				t.Errorf("after the hold: owner %v, Sam %v", s.current(owner), s.current(tablet))
@@ -1179,7 +1205,7 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 			}
 			// Three rounds in a row not answered in full: the waits went 5, 10 and 20 minutes.
-			if due := s.d.pilot.box.nextRound(s.clock.now()); !due.Equal(s.clock.now().Add(4 * mailboxRetry)) {
+			if due := s.nextRound(); !due.Equal(s.clock.now().Add(4 * mailboxRetry)) {
 				t.Errorf("the next round is due in %v", due.Sub(s.clock.now()))
 			}
 			s.refuseFor(nil)
@@ -1496,21 +1522,23 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 				fail(true)
 				s.round(time.Minute)
-				if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
+				fail(false)
+				if due := s.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
 					t.Fatalf("%s: due in %v", fault, due.Sub(s.clock.now()))
 				}
-				fail(false)
 				s.round(mailboxRetry)
 				if !s.current(owner) {
 					t.Fatalf("%s: the retry didn't send the write", fault)
 				}
-				if due := s.d.pilot.box.nextRound(s.clock.now()); !due.Equal(s.clock.now().Add(mailboxBackstop)) {
+				s.round(0) // the old body goes
+				last := s.clock.now()
+				if due := s.nextRound(); !due.Equal(last.Add(mailboxBackstop)) {
 					t.Errorf("%s: once the write went, due in %v", fault, due.Sub(s.clock.now()))
 				}
 				// An hour on, a failure is left to the backstop.
 				fail(true)
 				s.round(time.Hour)
-				if due := s.d.pilot.box.nextRound(s.clock.now()); !due.Equal(s.clock.now().Add(mailboxBackstop)) {
+				if due := s.nextRound(); !due.Equal(last.Add(mailboxBackstop)) {
 					t.Errorf("%s: an hour after the write, due in %v", fault, due.Sub(s.clock.now()))
 				}
 				fail(false)
@@ -1600,7 +1628,7 @@ func TestMailboxScenarios(t *testing.T) {
 				s.write("coach")
 				s.round(mailboxPace)
 				if !s.current(owner) || !s.current(kim) || !s.starterCurrent(lee) {
-					if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
+					if due := s.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
 						t.Fatalf("those after Sam wait %v", due.Sub(s.clock.now()))
 					}
 					retries++
@@ -1815,6 +1843,7 @@ func TestMailboxScenarios(t *testing.T) {
 			a.mu.Lock()
 			a.asked = nil
 			a.mu.Unlock()
+			s.write("coach")
 			s.round(mailboxPace)
 			a.mu.Lock()
 			defer a.mu.Unlock()
@@ -1866,13 +1895,15 @@ func TestMailboxScenarios(t *testing.T) {
 			for range 48 {
 				s.round(30 * time.Minute)
 			}
-			// Each slot goes up again at 12 and 24 hours, and nothing else does.
-			if got := []int{s.relay.putsOf(push.BoxBody) - bodies, s.relay.putsOf(push.BoxManifest) - manifests, s.relay.putsOf(push.BoxStarter) - starters, len(s.relay.calls("/v1/wake")) - wakes}; !slices.Equal(got, []int{0, 3 * 2, 2, 0}) {
+			// Each slot goes up again each time it's 12 hours old, in the backstop's round then,
+			// at 12 and 24 hours, and nothing else does.
+			if got := []int{s.relay.putsOf(push.BoxBody) - bodies, s.relay.putsOf(push.BoxManifest) - manifests, s.relay.putsOf(push.BoxStarter) - starters, len(s.relay.calls("/v1/wake")) - wakes}; !slices.Equal(got, []int{0, 6, 2, 0}) {
 				t.Errorf("a day of rounds sent bodies, manifests, starters and wakes: %v", got)
 			}
 		}},
 		{"18 steady state, content changing at every build", func(t *testing.T, s *scene) {
-			// Slots out of step, each changed at every build, bring no round of their own.
+			// Slots out of step, each changed at every build, bring no round of their own:
+			// the backstop's, and the one after each that takes the old bodies off.
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			s.guest("coach", "Sam", samDev)
@@ -1885,7 +1916,7 @@ func TestMailboxScenarios(t *testing.T) {
 			puts, wakes := s.relay.puts(), len(s.relay.calls("/v1/wake"))
 			rounds := s.live(24 * time.Hour)
 			puts, wakes = s.relay.puts()-puts, len(s.relay.calls("/v1/wake"))-wakes
-			if rounds > 8 || puts > 40 || wakes > 6 {
+			if rounds > 10 || puts > 40 || wakes > 6 {
 				t.Errorf("a day of a page with a nonce: %d rounds, %d PUTs, %d wakes", rounds, puts, wakes)
 			}
 			a.nonce.Store(false)
@@ -1921,6 +1952,7 @@ func TestMailboxScenarios(t *testing.T) {
 			a := s.apps["coach"]
 			a.down.Store(down)
 			s.round(time.Minute)
+			s.round(0) // the rebuild, once the old starter's gone
 			s.d.sh.mu.Lock()
 			fresh := s.d.sh.st.invite(st.invite.ID).Person
 			s.d.sh.mu.Unlock()
@@ -1967,11 +1999,20 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.round(time.Minute)
+			if man := s.manifest(phone); man.Kind != mailbox.KindOff {
+				t.Fatalf("a minute after the move, the phone's slot is %s, %s", man.Kind, man.Whoami)
+			}
+			if large {
+				box := s.d.pilot.box
+				box.paced["coach "+ownerID.DeviceID] = pace{stamp: stamp{s.clock.now(), box.gen}} // the owner's copy stays within its pace
+			}
+			s.round(mailboxPace - time.Minute) // Annie's copy, a pace after Eugene's, can't be built or is too large
 			if man := s.manifest(phone); man.Kind != mailbox.KindOff || large != s.d.pilot.box.tooLargeApps()["coach"] {
-				t.Errorf("a minute after the move, the phone's slot is %s, %s", man.Kind, man.Whoami)
+				t.Errorf("a pace after the move, the phone's slot is %s, %s", man.Kind, man.Whoami)
 			}
 			if large {
 				size(was)
+				s.d.pilot.pokeMailbox() // as what freed the room does
 			}
 			a.down.Store(false)
 			phone.name = "Annie"
@@ -2379,41 +2420,10 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("the storm's last write didn't go once it was quiet: %v", w.at)
 			}
 		}},
-		{"19 an early send, then a restart", func(t *testing.T, s *scene) {
-			// The ledger keeps that a copy went early, so a restart doesn't let it go early
-			// again within the pace.
-			owner := s.phone("coach", ownerID, "Alex", "a1", true)
-			s.round(0)
-			w := s.sends(owner)
-			w.at = []time.Time{s.clock.now()}
-			s.write("coach")
-			for range 12 {
-				w.tick(10 * time.Second)
-			}
-			if len(w.at) != 2 {
-				t.Fatalf("the edit didn't go early: %v", w.at)
-			}
-			box, err := openMailbox(s.d.stateDir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.d.pilot.box = box
-			s.clock.add(time.Minute)
-			s.write("coach")
-			for s.clock.now().Before(w.at[1].Add(mailboxPace + time.Minute)) {
-				w.tick(10 * time.Second)
-			}
-			if len(w.at) != 3 || w.at[2].Sub(w.at[1]) < mailboxPace {
-				t.Errorf("after a restart, sent again early: %v", w.at)
-			}
-			if !s.current(owner) {
-				t.Error("the write after the restart didn't go at the pace's end")
-			}
-		}},
 		{"19 an early send the relay lost", func(t *testing.T, s *scene) {
-			// A copy that went early and that the relay lost goes again, when a new device
-			// has its person built, still marked early, so the next write waits for the
-			// pace's end.
+			// A copy that went early and that the relay lost goes again at the pace's end,
+			// though a new device has its person built sooner: the phone keeps the copy it
+			// has meanwhile.
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)
 			w := s.sends(owner)
@@ -2431,17 +2441,11 @@ func TestMailboxScenarios(t *testing.T) {
 			s.clock.add(time.Minute)
 			s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
 			s.d.pilot.pokeMailbox()
-			w.tick(0)
-			if len(w.at) != 3 {
-				t.Fatalf("the lost copy didn't go again: %v", w.at)
-			}
-			s.clock.add(time.Minute)
-			s.write("coach")
-			for s.clock.now().Before(w.at[2].Add(mailboxPace + time.Minute)) {
+			for s.clock.now().Before(w.at[0].Add(mailboxPace + time.Minute)) {
 				w.tick(10 * time.Second)
 			}
-			if len(w.at) != 4 || w.at[3].Sub(w.at[2]) < mailboxPace {
-				t.Errorf("after the relay lost it, sent again early: %v", w.at)
+			if len(w.at) != 3 || w.at[2].Sub(w.at[0]) < mailboxPace || !s.current(owner) {
+				t.Errorf("the lost copy: %v", w.at)
 			}
 		}},
 		{"19 edits a quiet minute apart", func(t *testing.T, s *scene) {
@@ -2492,7 +2496,7 @@ func TestMailboxScenarios(t *testing.T) {
 			if man := s.manifest(phone); man.Kind == mailbox.KindRemoved || man.Kind == mailbox.KindCopy && s.start(phone) == s.greeting("coach", "Eugene") {
 				t.Errorf("a minute after the move, the phone's slot is %s, %q", man.Kind, s.start(phone))
 			}
-			if regs := s.d.pilot.reg.All(); len(regs) != 1 || regs[0].UserID != "guest:"+res.Person {
+			if regs := s.d.pilot.reg.All(); len(regs) != 1 || s.d.personOf(regs[0]) != "guest:"+res.Person {
 				t.Errorf("registrations after the move: %+v", regs)
 			}
 			for who, want := range map[string]int{"guest:" + eugene: 0, "guest:" + res.Person: 1} {
@@ -2564,6 +2568,12 @@ func TestMailboxScenarios(t *testing.T) {
 				if !s.tick(time.Minute) {
 					t.Fatalf("the move to %+v brought no round", to)
 				}
+				if s.relay.object(more.object) != nil {
+					t.Fatalf("after the move to %+v the old starter stayed", to)
+				}
+				if !s.tick(0) { // the rebuild, once the old one's gone
+					t.Fatalf("the move to %+v brought no second round", to)
+				}
 				if got := userID(); got != "guest:"+fresh || fresh == eugene {
 					t.Errorf("after the move to %+v the starter is %s's, the invite %s's", to, got, fresh)
 				}
@@ -2573,8 +2583,9 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 		}},
 		{"20 a phone moved to someone existing", func(t *testing.T, s *scene) {
-			// One of Eugene's phones goes to Kim, who has opened the app: within the pace it
-			// holds Kim's copy, and Eugene's copy, made from its paths, is gone.
+			// One of Eugene's phones goes to Kim, who has opened the app: at once it holds
+			// Eugene's copy no longer, a pace after that copy it holds Kim's, and Eugene's copy
+			// on the computer, made from its paths, is gone.
 			s.keepWarm("coach", keepWarmEveryone)
 			eugene := s.guest("coach", "Eugene", samDev)
 			s.d.sh.mu.Lock()
@@ -2590,9 +2601,13 @@ func TestMailboxScenarios(t *testing.T) {
 			if rs, _ := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 0 {
 				t.Errorf("Eugene's copy stayed: %v", rs)
 			}
-			s.round(time.Minute)
+			s.round(0)
+			if man := s.manifest(phone); man.Kind != mailbox.KindOff {
+				t.Fatalf("after the move, the phone's slot is %s", man.Kind)
+			}
+			s.round(mailboxPace)
 			if got := s.start(phone); got != s.greeting("coach", "Kim") {
-				t.Errorf("a minute after the move, the phone holds %q", got)
+				t.Errorf("a pace after the move, the phone holds %q", got)
 			}
 			phone.name = "Kim"
 		}},
@@ -2688,15 +2703,12 @@ func TestMailboxScenarios(t *testing.T) {
 			a := s.apps["coach"]
 			builds := func() int { a.mu.Lock(); defer a.mu.Unlock(); return len(a.copied) }
 			s.refuseFor(func(string) *push.Error { return errCut })
-			// Each round the relay doesn't answer waits twice as long as the last, up to
-			// mailboxRetryMax: 5, 10, 20 and then 30 minutes, so 8 rounds in 3 hours, not
-			// 37, each building both copies at most.
+			// With nothing to send, no round tries the relay before the backstop's.
 			from := builds()
-			if rounds := s.live(3 * time.Hour); rounds != 8 || builds()-from > 8*2 {
+			if rounds := s.live(3 * time.Hour); rounds != 0 || builds() != from {
 				t.Errorf("3 hours out of reach: %d rounds, %d copies built", rounds, builds()-from)
 			}
-			// A write waits for the wait's end too, and once the relay answers, the waits
-			// start over.
+			// Once the relay answers, a write goes.
 			s.refuseFor(nil)
 			s.write("coach")
 			s.live(mailboxBackstop)
@@ -2706,7 +2718,7 @@ func TestMailboxScenarios(t *testing.T) {
 			s.refuseFor(func(string) *push.Error { return &push.Error{Status: http.StatusBadGateway} })
 			s.write("coach")
 			s.live(mailboxAfterWrite)
-			if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
+			if due := s.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
 				t.Errorf("the next round after the relay answered and then didn't: in %v", due.Sub(s.clock.now()))
 			}
 			s.refuseFor(nil)
@@ -2768,7 +2780,7 @@ func TestMailboxScenarios(t *testing.T) {
 			for i, wait := range []time.Duration{mailboxRetry, 2 * mailboxRetry} {
 				from := s.requests()
 				s.round(mailboxPace)
-				if puts, due := puts(from), s.d.pilot.box.nextRound(s.clock.now()); puts != 1 || !due.Equal(s.clock.now().Add(wait)) {
+				if puts, due := puts(from), s.nextRound(); puts != 1 || !due.Equal(s.clock.now().Add(wait)) {
 					t.Errorf("round %d with the relay failing: %d PUTs, the next round in %v", i+1, puts, due.Sub(s.clock.now()))
 				}
 			}
@@ -2800,8 +2812,8 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 		s.refuseFor(nil)
 	}})
-	// Writes and registrations while the relay is out of reach bring no round before the
-	// wait ends, so the waits hold however busy the app.
+	// Writes and registrations while the relay is out of reach bring no round before
+	// mailboxRetry from the last, however busy the app.
 	cases = append(cases, scenario{"26 writes while the relay is out of reach", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
 		owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -2812,8 +2824,8 @@ func TestMailboxScenarios(t *testing.T) {
 		builds := func() int { a.mu.Lock(); defer a.mu.Unlock(); return len(a.copied) }
 		indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
 		s.refuseFor(func(string) *push.Error { return errCut })
-		// A write a minute for an hour, and a new phone halfway: rounds at 1, 6, 16 and 36
-		// minutes, each building both copies at most.
+		// A write a minute for an hour, and a new phone halfway: a round every 5 minutes,
+		// each building both copies at most.
 		from, built := indexes(), builds()
 		for i := range 60 {
 			s.write("coach")
@@ -2822,12 +2834,12 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			s.tick(time.Minute)
 		}
-		if got, copies := indexes()-from, builds()-built; got != 4 || copies > 4*2 {
+		if got, copies := indexes()-from, builds()-built; got != 12 || copies > 12*2 {
 			t.Errorf("an hour of writes out of reach: %d rounds, %d copies built", got, copies)
 		}
 		// The write goes once the wait ends.
 		s.refuseFor(nil)
-		s.live(40 * time.Minute)
+		s.live(mailboxRetry)
 		if !s.current(owner) {
 			t.Error("the write didn't land once the relay answered")
 		}
@@ -2843,8 +2855,8 @@ func TestMailboxScenarios(t *testing.T) {
 		s.live(3 * time.Hour)
 		// A poke ends the wait, and a round it brings that gets no answer waits as long again.
 		s.d.pilot.pokeMailbox()
-		if s.tick(0); !s.d.pilot.box.nextRound(s.clock.now()).Equal(s.clock.now().Add(mailboxRetryMax)) {
-			t.Errorf("after a poke's round with no answer, the next round in %v", s.d.pilot.box.nextRound(s.clock.now()).Sub(s.clock.now()))
+		if s.tick(0); !s.nextRound().Equal(s.clock.now().Add(mailboxRetry)) {
+			t.Errorf("after a poke's round with no answer, the next round in %v", s.nextRound().Sub(s.clock.now()))
 		}
 		// Asleep 8 hours, it wakes before the network does.
 		if !s.tick(8 * time.Hour) {
@@ -2937,7 +2949,7 @@ func TestMailboxScenarios(t *testing.T) {
 		bodies = s.relay.putsOf(push.BoxBody)
 		for i := range 180 {
 			if i%10 == 0 {
-				s.d.pilot.registered("coach")
+				s.d.pilot.pokeMailboxSoon("coach")
 			}
 			s.tick(time.Minute)
 		}
@@ -2971,7 +2983,7 @@ func TestMailboxScenarios(t *testing.T) {
 				rounds++
 			}
 		}
-		if got := builds() - from; rounds < 40 || got > 5 {
+		if got := builds() - from; rounds < 4 || got > 5 {
 			t.Errorf("an hour of writes through coach: %d rounds, %d builds of zeta's unchanged copy", rounds, got)
 		}
 		if s.live(2 * mailboxAfterWrite); !s.current(owner) {
@@ -3013,9 +3025,8 @@ func TestMailboxScenarios(t *testing.T) {
 				got, indexes()-indexed, s.relay.puts()-puts, wakes()-woken)
 		}
 	}})
-	// The relay checks its quota object by object: one past it waits as a refused one does
-	// and the rest go, but a second in the round means the box is full, which holds the
-	// mailbox an hour, and then both go again.
+	// The relay checks its quota object by object: one past it fails as its job, waiting 5,
+	// 10 and 20 minutes before its tries, and the rest go. Nothing holds the mailbox.
 	cases = append(cases, scenario{"30 objects past the quota", func(t *testing.T, s *scene) {
 		s.addApp("zeta")
 		coach, zeta := s.phone("coach", ownerID, "Alex", "a1", true), s.phone("zeta", ownerID, "Alex", "f6", true)
@@ -3032,19 +3043,12 @@ func TestMailboxScenarios(t *testing.T) {
 		s.write("coach")
 		s.write("zeta")
 		s.live(time.Hour)
-		if held := s.d.pilot.view().MailboxHeldUntil; s.current(coach) || !s.current(zeta) || s.putsTo(slotOf(t, coach.device)) != 2 || held != nil {
+		if held := s.d.pilot.view().MailboxHeldUntil; s.current(coach) || !s.current(zeta) || s.putsTo(slotOf(t, coach.device)) != 5 || held != nil {
 			t.Fatalf("an hour with coach's copy past the quota: coach's current %v, sent %d times; zeta's current %v; held until %v",
 				s.current(coach), s.putsTo(slotOf(t, coach.device))-1, s.current(zeta), held)
 		}
-		over(slotOf(t, coach.device), slotOf(t, zeta.device))
-		s.write("coach")
-		s.write("zeta")
-		s.live(mailboxAfterWrite)
-		if v := s.d.pilot.view(); v.MailboxHeldUntil == nil || !v.MailboxHeldUntil.Equal(s.clock.now().Add(time.Hour)) || v.MailboxHeldFor != push.CodeOverQuota {
-			t.Errorf("after a second object past the quota, held until %v for %q", v.MailboxHeldUntil, v.MailboxHeldFor)
-		}
 		s.refuseFor(nil)
-		s.live(time.Hour)
+		s.live(mailboxRetryMax)
 		if !s.current(coach) || !s.current(zeta) {
 			t.Errorf("after the hold: coach's current %v, zeta's %v", s.current(coach), s.current(zeta))
 		}
@@ -3099,7 +3103,7 @@ func TestMailboxScenarios(t *testing.T) {
 				return refused
 			})
 			s.write("coach")
-			s.live(5 * time.Minute)
+			s.live(4 * time.Minute) // within the copy's wait
 			s.remove(sam)
 			tablet.want = mailbox.KindRemoved
 			s.tick(0)
@@ -3189,7 +3193,7 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 		s.refuseFor(nil)
 	}})
-	// A removal while a full box holds the mailbox goes at once: it takes no room.
+	// A removal while the copies are past the quota goes at once: it takes no room.
 	cases = append(cases, scenario{"36 a removal while the mailbox is full", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
 		s.phone("coach", ownerID, "Alex", "a1", true)
@@ -3206,11 +3210,7 @@ func TestMailboxScenarios(t *testing.T) {
 			return nil
 		})
 		s.write("coach")
-		s.live(mailboxAfterWrite)
-		if s.d.pilot.view().MailboxHeldUntil == nil {
-			t.Fatal("no hold after both copies were past the quota")
-		}
-		s.live(5 * time.Minute)
+		s.live(mailboxAfterWrite + time.Minute)
 		s.remove(sam)
 		tablet.want = mailbox.KindRemoved
 		if s.tick(0); s.manifest(tablet).Kind != mailbox.KindRemoved {
@@ -3296,6 +3296,7 @@ func TestMailboxScenarios(t *testing.T) {
 				s.current(owner), s.manifest(phone).Kind, s.relay.object(slotOf(t, ipad.device)) != nil, s.d.pilot.box.tooLargeApps()["zeta"])
 		}
 		maxBoxObjects = was
+		s.d.pilot.pokeMailbox() // as what freed the room does
 	}})
 	overQuota, tooLarge := &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}, &push.Error{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge}
 	for _, c := range []struct {
@@ -3398,7 +3399,7 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			// A registration every 2 minutes brings rounds of its own.
 			for i := range 90 {
-				s.d.pilot.registered("coach")
+				s.d.pilot.pokeMailboxSoon("coach")
 				if s.tick(2 * time.Minute); s.relay.object(start) == nil {
 					t.Fatalf("%v on, the relay holds the start page no longer", time.Duration(i+1)*2*time.Minute)
 				}
@@ -3705,11 +3706,10 @@ func TestMailboxScenarios(t *testing.T) {
 		phone.name = "Annie"
 		s.send("coach", samDev, http.MethodGet, "/", "")
 	}})
-	// What a round sent stays in the ledger though its settle can't save it, for the next
-	// edit to save: once saving works, the next round, brought by another app's write,
-	// lists the bodies the write's copy names, and the relay keeps them. A removal made
-	// while saving fails goes within mailboxRetry of saving working, with no sweep to hand
-	// it over again.
+	// A changed copy goes only once the ledger names what it uploads, so while the ledger
+	// can't be saved it waits, and goes after its job's wait once saving works. The next
+	// round, brought by another app's write, lists the bodies it names, and the relay keeps
+	// them. A removal needs nothing written ahead, so it goes while saving fails.
 	cases = append(cases, scenario{"40 a round whose ledger can't be saved", func(t *testing.T, s *scene) {
 		s.addApp("zeta")
 		s.keepWarm("coach", keepWarmEveryone)
@@ -3721,11 +3721,13 @@ func TestMailboxScenarios(t *testing.T) {
 		s.live(2 * time.Hour)
 		saves := s.unsavable("mailbox.json")
 		s.write("coach")
-		if s.live(mailboxAfterWrite); !s.current(owner) {
-			t.Fatal("the write's copy didn't go")
+		if s.live(mailboxAfterWrite); s.current(owner) {
+			t.Fatal("the write's copy went with nothing written ahead")
 		}
-		s.clock.add(time.Minute)
 		saves()
+		if s.live(mailboxRetry); !s.current(owner) {
+			t.Fatal("the write's copy didn't go once the ledger saved")
+		}
 		s.write("zeta")
 		s.live(mailboxAfterWrite)
 		for _, e := range s.manifest(owner).Entries {
@@ -3736,11 +3738,10 @@ func TestMailboxScenarios(t *testing.T) {
 		saves = s.unsavable("mailbox.json")
 		s.remove(sam)
 		tablet.want = mailbox.KindRemoved
-		s.live(10 * time.Minute)
-		saves()
-		if s.live(mailboxRetry); s.manifest(tablet).Kind != mailbox.KindRemoved {
-			t.Errorf("%v after the ledger saved again, Sam's slot: %+v", mailboxRetry, s.manifest(tablet))
+		if s.live(time.Minute); s.manifest(tablet).Kind != mailbox.KindRemoved {
+			t.Errorf("while the ledger can't be saved, Sam's slot: %+v", s.manifest(tablet))
 		}
+		saves()
 	}})
 	// An owner configured in another case than their tailnet login, as a typed --owner can
 	// be, is the owner as the node's network map spells their login: their copies are built
@@ -3883,13 +3884,12 @@ func TestMailboxScenarios(t *testing.T) {
 		if again, err := push.OpenRegistry(filepath.Join(s.d.stateDir, "push.json")); err != nil || len(again.All()) != 1 {
 			t.Errorf("the removal isn't saved: %v", err)
 		}
-		s.phones = append(s.phones, &phone{device: dv, app: "coach", name: "Alex"})
+		s.phones = append(s.phones, &phone{device: dv, app: "coach", name: "Alex", want: mailbox.KindRemoved})
 	}})
 	// A lost phone of Alex's, deleted from the tailnet while the mailbox's ledger can't be
 	// saved, takes no notification, sleep alert or copy from the guest sync that finds it
-	// gone, though its registration stays, on disk too, until its revocation is saved, so a
-	// restart can't lose that. Once saving works, the next sweep forgets it, and its
-	// removed record goes.
+	// gone, which forgets its registration: its slot, saved before its first copy went,
+	// takes removed all the same.
 	cases = append(cases, scenario{"42 a lost phone deleted while the ledger can't be saved", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
 		owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -3925,21 +3925,20 @@ func TestMailboxScenarios(t *testing.T) {
 		if s.putsTo(slot) > puts && s.manifest(lost).Kind != mailbox.KindRemoved {
 			t.Errorf("the lost phone was sent a copy after it was found gone")
 		}
-		if again, err := push.OpenRegistry(filepath.Join(s.d.stateDir, "push.json")); err != nil || len(again.All()) != 2 {
-			t.Errorf("the lost phone's registration went from push.json before its revocation was saved: %v", err)
+		if again, err := push.OpenRegistry(filepath.Join(s.d.stateDir, "push.json")); err != nil || len(again.All()) != 1 {
+			t.Errorf("the lost phone's registration stayed in push.json: %v", err)
+		}
+		if got := s.manifest(lost); got.Kind != mailbox.KindRemoved {
+			t.Errorf("the lost phone's slot, the ledger unsavable: %+v", got)
 		}
 		saves()
-		if s.d.sweepPush(inTailnet); len(s.d.pilot.reg.All()) != 1 {
-			t.Errorf("once saving works, the next sweep keeps the lost phone's registration")
-		}
 		lost.want = mailbox.KindRemoved
 	}})
-	// While the ledger can't be saved, rounds go on from what it holds, which is what the
-	// relay was told, as they would with a healthy disk: through two hours of writes a
-	// minute apart, every body Alex's copy names stays on the relay, a removal and a move
-	// go within minutes, and the quiet hour after sends nothing, though each sweep hands
-	// Sam's revocation over again. A restart from the file as last saved, two hours old,
-	// heals in its first round.
+	// While the ledger can't be saved, rounds go on from what it holds: through two hours
+	// of writes a minute apart, every body Alex's copy names stays on the relay, a removal
+	// and a move go within minutes, though no changed copy does, and the quiet hour after
+	// sends nothing but tries the waiting copies on their jobs' waits. A restart from the
+	// file as last saved, two hours old, heals in its first round.
 	cases = append(cases, scenario{"42 two hours while the ledger can't be saved", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
 		owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -3997,13 +3996,13 @@ func TestMailboxScenarios(t *testing.T) {
 			defer a.mu.Unlock()
 			return len(a.copied)
 		}
-		indexes, builds := len(s.relay.calls("/v1/box/index")), built()
+		indexes, builds, puts := len(s.relay.calls("/v1/box/index")), built(), s.relay.puts()
 		for range 20 {
 			s.d.sweepPush(nil)
 			s.live(3 * time.Minute)
 		}
-		if n, b := len(s.relay.calls("/v1/box/index"))-indexes, built()-builds; n > 0 || b > 0 {
-			t.Errorf("a quiet hour while the ledger can't be saved brought %d indexes and %d requests for copies", n, b)
+		if n, b := len(s.relay.calls("/v1/box/index"))-indexes, built()-builds; n > 2 || b > 2*2 || s.relay.puts() != puts {
+			t.Errorf("a quiet hour while the ledger can't be saved brought %d indexes, %d requests for copies and %d PUTs", n, b, s.relay.puts()-puts)
 		}
 		saves()
 		box, err := openMailbox(s.d.stateDir)
@@ -4019,10 +4018,9 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 		}
 	}})
-	// A round whose settle can't save the ledger, or whose wake can't, tries the save again
-	// within mailboxRetry, though the next round is hours away, so once saving works the
-	// file holds what the relay was told: a restart then doesn't delete a body of Alex's
-	// copy sent early, or wake Sam's phone again with his removed record.
+	// A round whose settle can't save the ledger, or whose wake can't, keeps it in memory
+	// for the next save. A restart before one costs a build or a wake again at most: it
+	// doesn't delete a body of Alex's copy sent early, and Sam's slot still holds removed.
 	cases = append(cases, scenario{"42 a settle or a wake that can't be saved", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
 		owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -4032,13 +4030,23 @@ func TestMailboxScenarios(t *testing.T) {
 		s.live(2 * time.Hour)
 		s.write("coach")
 		s.live(2 * mailboxAfterWrite) // a send at the pace, saved
-		saves := s.unsavable("mailbox.json")
+		var saves func()
+		slot := slotOf(t, owner.device)
+		s.relay.mu.Lock()
+		s.relay.putHook = func(name string, _ []byte) {
+			if name == slot {
+				s.relay.mu.Lock()
+				s.relay.putHook = nil
+				s.relay.mu.Unlock()
+				saves = s.unsavable("mailbox.json") // written ahead, but not settled
+			}
+		}
+		s.relay.mu.Unlock()
 		s.write("coach")
 		if s.live(2 * mailboxAfterWrite); !s.current(owner) {
 			t.Fatal("the write's copy didn't go")
 		}
 		saves()
-		s.live(mailboxRetry)
 		box, err := openMailbox(s.d.stateDir)
 		if err != nil {
 			t.Fatal(err)
@@ -4066,9 +4074,14 @@ func TestMailboxScenarios(t *testing.T) {
 		s.refuseFor(nil)
 		(<-broke)()
 		s.live(mailboxRetry)
-		l, err := mailbox.OpenLedger(filepath.Join(s.d.stateDir, "mailbox.json"))
-		if slot := l.Read().Slots[slotOf(t, tablet.device)]; err != nil || slot.Kind != mailbox.KindRemoved || slot.Wake != nil {
-			t.Errorf("once saving works, the file doesn't say Sam's wake went: %+v %v", slot, err)
+		if box, err = openMailbox(s.d.stateDir); err != nil {
+			t.Fatal(err)
+		}
+		s.d.pilot.box = box
+		s.d.pilot.pokeMailbox()
+		s.tick(0)
+		if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+			t.Errorf("after a restart from the file the wake's save missed, Sam's slot: %+v", got)
 		}
 	}})
 	// A phone moved to Annie, a fresh person, gets the off record at the move's round, since
@@ -4206,9 +4219,11 @@ func TestMailboxClockSetBack(t *testing.T) {
 	s.refuseFor(nil)
 	from := indexes()
 	s.clock.add(-time.Hour)
-	s.live(2 * time.Minute)
-	if got := indexes() - from; got != 1 {
-		t.Errorf("rounds in the 2 minutes after the clock went back an hour, a minute's pause pending: %d", got)
+	s.live(mailboxRetry)
+	// The paused round once its minute is out, not an hour, and the next, which takes the
+	// old body off.
+	if got := indexes() - from; got != 2 {
+		t.Errorf("rounds in the retry wait after the clock went back an hour, a minute's pause pending: %d", got)
 	}
 	from = indexes()
 	s.clock.add(-24 * time.Hour)

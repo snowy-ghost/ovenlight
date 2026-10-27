@@ -205,7 +205,9 @@ func TestLedger(t *testing.T) {
 		r.Bodies["ab"] = Chunk{Name: "n", Key: "k"}
 		r.Slots["m/x"] = Slot{App: "coach", Kind: KindCopy, Seq: 9, Bodies: []string{"ab"}}
 	})
-	if err := l.Revoke(Revocation{App: "coach", Kind: KindRemoved, Key: "key"}); err != nil {
+	if err := l.Commit(func(r *Record) {
+		r.Slots["m/x"] = Slot{App: "coach", Kind: KindCopy, Seq: 10, Bodies: []string{"ab"}, For: &Recipient{Key: "key"}}
+	}); err != nil {
 		t.Fatal(err)
 	}
 	// A copy read is the reader's own.
@@ -216,7 +218,7 @@ func TestLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := again.Read()
-	if len(got.Slots) != 1 || got.Slots["m/x"].Seq != 9 || got.Bodies["ab"].Name != "n" || len(got.Pending) != 1 {
+	if len(got.Slots) != 1 || got.Slots["m/x"].Seq != 10 || got.Bodies["ab"].Name != "n" || got.Slots["m/x"].For.Key != "key" {
 		t.Fatalf("read back: %+v", got)
 	}
 	// An edit that changes nothing saves nothing, and one that changes something does.
@@ -225,7 +227,7 @@ func TestLedger(t *testing.T) {
 	if now, _ := os.Stat(path); !os.SameFile(saved, now) {
 		t.Error("an edit that changed nothing saved the ledger")
 	}
-	l.Edit(func(r *Record) { r.Pending = nil })
+	l.Edit(func(r *Record) { delete(r.Bodies, "ab") })
 	if now, _ := os.Stat(path); os.SameFile(saved, now) {
 		t.Error("an edit that changed the ledger didn't save it")
 	}
@@ -233,8 +235,15 @@ func TestLedger(t *testing.T) {
 	// catches up as soon as saving works.
 	os.Remove(path)
 	os.MkdirAll(filepath.Join(path, "x"), 0o700)
-	if l.Edit(func(r *Record) { r.Pending = []Revocation{{App: "coach"}} }) == nil {
+	if l.Edit(func(r *Record) { r.Slots["m/y"] = Slot{App: "coach"} }) == nil {
 		t.Fatal("a ledger saved where a directory stands")
+	}
+	// A commit that can't be saved isn't taken, but what an edit couldn't save stays.
+	if l.Commit(func(r *Record) { r.Slots["m/z"] = Slot{App: "coach"} }) == nil {
+		t.Fatal("a commit saved where a directory stands")
+	}
+	if got := l.Read().Slots; len(got) != 2 || got["m/y"].App != "coach" {
+		t.Fatalf("after a commit that failed: %+v", got)
 	}
 	if l.Edit(func(*Record) {}) == nil {
 		t.Error("after a save that failed, an edit that changed nothing saved nothing")
