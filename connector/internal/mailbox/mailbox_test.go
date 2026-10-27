@@ -229,8 +229,8 @@ func TestLedger(t *testing.T) {
 	if now, _ := os.Stat(path); os.SameFile(saved, now) {
 		t.Error("an edit that changed the ledger didn't save it")
 	}
-	// After a save that failed, the next edit saves though it changes nothing, so a round
-	// that couldn't record what it sent stops before it sends anything again.
+	// After a save that failed, the next edit saves though it changes nothing, so the file
+	// catches up as soon as saving works.
 	os.Remove(path)
 	os.MkdirAll(filepath.Join(path, "x"), 0o700)
 	if l.Edit(func(r *Record) { r.Pending = []Revocation{{App: "coach"}} }) == nil {

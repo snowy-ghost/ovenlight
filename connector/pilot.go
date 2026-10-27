@@ -524,19 +524,22 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	p, slug := n.host.pilot, n.App().Slug
 	// The app was removed from Ovenlight on this phone, which deleted its key: nothing
-	// sealed for that key, the sleep alert included, would open.
+	// sealed for that key, the sleep alert included, would open. A change the registry
+	// can't save is made all the same (see push.Registry), a registration's too, so what
+	// follows from it goes, though the answer is 500. A removal's stays 500 until it's
+	// saved, so the phone sends it again until then.
 	if body.Remove {
 		removed, err := p.reg.Remove(slug, c.DeviceID, body.Key, c.userID())
-		if err != nil {
-			n.logf("notifications: forgetting a device: %v", err)
-			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
-			return
-		}
 		if removed {
 			if c.Role == RoleOwner {
 				p.pokeHeartbeat()
 			}
 			p.registered(slug)
+		}
+		if err != nil {
+			n.logf("notifications: forgetting a device: %v", err)
+			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
+			return
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
 		return
@@ -556,15 +559,16 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		old.Updated = reg.Updated
 		return reflect.DeepEqual(old, reg) && reg.Updated.Sub(at) < 24*time.Hour
 	}); len(same) == 0 {
-		if err := p.reg.Set(reg); err != nil {
-			n.logf("notifications: registering a device: %v", err)
-			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
-			return
-		}
+		err := p.reg.Set(reg)
 		if reg.Owner {
 			p.pokeHeartbeat()
 		}
 		p.registered(slug)
+		if err != nil {
+			n.logf("notifications: registering a device: %v", err)
+			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
+			return
+		}
 	}
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)
@@ -858,23 +862,26 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 		log.Printf("notifications: renaming the registrations of moved devices: %v", err)
 	}
 	reaches := d.reachesApp(cfg)
-	keep := func(reg push.Registration) bool { return reaches(reg) && (inTailnet == nil || inTailnet(reg)) }
-	// The mailbox learns of each first, so a round that finds the registration gone also
-	// finds its revocation. Until it has, the registrations stay, and so do their slots,
-	// for the next sweep to hand over.
-	gone := slices.DeleteFunc(d.pilot.reg.All(), keep)
-	if err := d.pilot.revokeCopies(gone); err != nil {
-		log.Printf("Pilot Light: recording the mailbox copies to revoke: %v", err)
-		return
-	}
-	err := d.pilot.reg.Keep(keep)
-	if err != nil {
-		log.Printf("notifications: forgetting devices that no longer reach their apps: %v", err)
+	// A registration found gone takes no push from then on, and the mailbox learns of it
+	// before it's forgotten, so a round that finds the registration gone also finds its
+	// revocation. Until the ledger has saved that, the registrations stay, on disk too, and
+	// so do their slots, for each sweep to hand over again, after a restart too.
+	held, fresh := d.pilot.reg.Hold(func(reg push.Registration) bool { return reaches(reg) && (inTailnet == nil || inTailnet(reg)) })
+	err := d.pilot.revokeCopies(held)
+	if len(fresh) > 0 {
+		d.pilot.pokeMailbox()
 	}
 	// The relay's armed sleep alert, sealed for the owner's phones, leaves a phone gone at
 	// the next check-in it takes.
-	if slices.ContainsFunc(gone, func(reg push.Registration) bool { return reg.Owner && reg.Sleep && reg.To != nil }) {
+	if slices.ContainsFunc(fresh, func(reg push.Registration) bool { return reg.Owner && reg.Sleep && reg.To != nil }) {
 		d.pilot.pokeHeartbeat()
+	}
+	if err != nil {
+		log.Printf("Pilot Light: recording the mailbox copies to revoke: %v", err)
+		return
+	}
+	if err := d.pilot.reg.Forget(); err != nil {
+		log.Printf("notifications: forgetting devices that no longer reach their apps: %v", err)
 	}
 }
 

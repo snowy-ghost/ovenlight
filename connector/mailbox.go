@@ -89,6 +89,7 @@ type mailboxState struct {
 	poke   chan struct{}
 	tried  map[string]time.Time // the loop's own: when a round last built each job, by its key
 	landed map[string]time.Time // the loop's own: when a round last found the relay holding a copy or starter as built, by slot (see unchanged)
+	saveAt time.Time            // the loop's own: when the ledger's save that failed goes again (see edit)
 
 	mu       sync.Mutex
 	due      time.Time     // the next round, at the latest, on the wall clock
@@ -293,11 +294,33 @@ func (d *daemon) mailboxLoop() {
 			return
 		case <-p.box.poke:
 		case <-tick.C:
-			if now := p.now().Round(0); now.Before(p.box.nextRound(now)) {
+			now := p.now().Round(0)
+			p.box.saveAgain(now)
+			if now.Before(p.box.nextRound(now)) {
 				continue
 			}
 		}
 		d.mailboxRound()
+	}
+}
+
+// edit changes the ledger. A change that can't be saved is kept all the same (see
+// mailbox.Ledger.Edit), so the loop goes on from it as it would with a healthy disk, and
+// the save goes again every mailboxRetry until it works (see saveAgain), since the next
+// round may be hours away.
+func (b *mailboxState) edit(now time.Time, change func(*mailbox.Record)) {
+	b.saveAt = time.Time{}
+	if err := b.ledger.Edit(change); err != nil {
+		log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
+		b.saveAt = now.Add(mailboxRetry)
+	}
+}
+
+// saveAgain tries the ledger's save that failed again, once its wait is over or the wall
+// clock went back past it (see edit).
+func (b *mailboxState) saveAgain(now time.Time) {
+	if !b.saveAt.IsZero() && (!now.Before(b.saveAt) || b.saveAt.Sub(now) > mailboxRetry) {
+		b.edit(now, func(*mailbox.Record) {})
 	}
 }
 
@@ -399,7 +422,7 @@ func (d *daemon) mailboxRound() {
 	}()
 	ctx, cancel := context.WithTimeout(live, roundTimeout)
 	defer cancel()
-	if err := box.ledger.Edit(func(r *mailbox.Record) {
+	box.edit(now, func(r *mailbox.Record) {
 		settlePending(r, now)
 		for key, slot := range r.Slots {
 			// A send after now is one before the wall clock was set back: it paces nothing.
@@ -408,13 +431,7 @@ func (d *daemon) mailboxRound() {
 				r.Slots[key] = slot
 			}
 		}
-	}); err != nil {
-		// The save goes again in mailboxRetry, since nothing else may bring a round before
-		// the backstop, and no round asks the relay anything until it works.
-		log.Printf("Pilot Light: the mailbox's ledger: %v", err)
-		box.dueBy(now.Add(mailboxRetry))
-		return
-	}
+	})
 	r := &boxRound{d: d, now: now, proof: proof, pokes: pokes, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
 	decided := r.plan(ctx)
 	if ctx.Err() != nil {
@@ -1655,7 +1672,7 @@ func (r *boxRound) settle(sent []sentSlot) {
 	}
 	maps.Copy(keep, r.kept)
 	refused := r.refusedBodies()
-	err := r.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {
+	r.d.pilot.box.edit(r.now, func(f *mailbox.Record) {
 		pending := map[string]bool{}
 		for _, rev := range f.Pending {
 			if raw, err := push.ParseKey(rev.Key); err == nil {
@@ -1696,9 +1713,6 @@ func (r *boxRound) settle(sent []sentSlot) {
 		}
 		f.Bodies = bodies
 	})
-	if err != nil {
-		log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
-	}
 }
 
 // wake asks the relay to wake the phones whose copy changed, so they fetch it, and those
@@ -1808,7 +1822,7 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 		}
 	}
 	if len(done) > 0 {
-		err := box.ledger.Edit(func(f *mailbox.Record) {
+		box.edit(r.now, func(f *mailbox.Record) {
 			for key, record := range done {
 				if slot, ok := f.Slots[key]; ok && slot.Wake != nil && slot.Wake.Record == record {
 					slot.Wake = nil
@@ -1816,9 +1830,6 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 				}
 			}
 		})
-		if err != nil {
-			log.Printf("Pilot Light: saving the mailbox's ledger: %v", err)
-		}
 	}
 }
 
@@ -1928,7 +1939,7 @@ func (d *daemon) memberCaller(n *appNode, userID string) (caller, bool) {
 }
 
 // revokeCopies hands the registrations sweepPush is about to drop to the mailbox, which
-// seals each device's removed record from them.
+// seals each device's removed record from them. It reports whether the ledger saved them.
 func (p *pilot) revokeCopies(regs []push.Registration) error {
 	if p == nil || p.box == nil || len(regs) == 0 {
 		return nil
@@ -1937,7 +1948,5 @@ func (p *pilot) revokeCopies(regs []push.Registration) error {
 	for _, reg := range regs {
 		revs = append(revs, mailbox.Revocation{App: reg.App, Kind: mailbox.KindRemoved, Key: reg.Key, To: reg.To, Wakes: reg.Wakes, UserID: reg.UserID})
 	}
-	err := p.box.ledger.Revoke(revs...)
-	p.pokeMailbox()
-	return err
+	return p.box.ledger.Revoke(revs...)
 }

@@ -30,6 +30,7 @@ type Registration struct {
 	Wakes   bool      `json:"wakes,omitempty"`
 	Sleep   bool      `json:"sleep,omitempty"`
 	Updated time.Time `json:"updated"`
+	held    bool      // kept from every push until it's forgotten (see Registry.Hold), and never saved
 }
 
 // Address is where a phone takes pushes: exactly one transport.
@@ -106,11 +107,13 @@ func (a *Address) ID() string {
 	return ""
 }
 
-// Registry is the connector's registrations, saved in one file after every change.
+// Registry is the connector's registrations, saved in one file after every change (see
+// edit).
 type Registry struct {
-	mu   sync.Mutex
-	path string
-	regs []Registration
+	mu      sync.Mutex
+	path    string
+	regs    []Registration
+	unsaved bool // whether the last save failed
 }
 
 type registryFile struct {
@@ -141,12 +144,13 @@ func OpenRegistry(path string) (*Registry, error) {
 // (Ovenlight's own node, and the Tailscale app's), and would otherwise get everything
 // twice. Two phones have two keys, with or without an address.
 func (r *Registry) Set(reg Registration) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	regs := slices.DeleteFunc(slices.Clone(r.regs), func(old Registration) bool {
-		return old.App == reg.App && (old.Device == reg.Device || old.Key == reg.Key && old.UserID == reg.UserID)
+	_, err := r.edit(func(regs []Registration) ([]Registration, bool) {
+		regs = slices.DeleteFunc(regs, func(old Registration) bool {
+			return old.App == reg.App && (old.Device == reg.Device || old.Key == reg.Key && old.UserID == reg.UserID)
+		})
+		return append(regs, reg), true
 	})
-	return r.save(append(regs, reg))
+	return err
 }
 
 // Remove forgets a phone's registration for an app it removed: the device's, and the
@@ -185,38 +189,60 @@ func (r *Registry) Keep(keep func(Registration) bool) error {
 
 // keep is Keep, and reports whether it forgot any.
 func (r *Registry) keep(keep func(Registration) bool) (bool, error) {
+	return r.edit(func(regs []Registration) ([]Registration, bool) {
+		n := len(regs)
+		regs = slices.DeleteFunc(regs, func(reg Registration) bool { return !keep(reg) })
+		return regs, len(regs) < n
+	})
+}
+
+// Hold keeps the registrations keep turns down from For and Owners, and so from every
+// push, without forgetting them, in memory or on disk, until Forget does: sweepPush holds
+// those it finds gone until the mailbox's ledger has saved their revocations. It returns
+// every registration it holds, and those it didn't hold before. One that replaces a held
+// registration (see Set) isn't held.
+func (r *Registry) Hold(keep func(Registration) bool) (held, fresh []Registration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	regs := slices.DeleteFunc(slices.Clone(r.regs), func(reg Registration) bool { return !keep(reg) })
-	if len(regs) == len(r.regs) {
-		return false, nil
+	for i, reg := range r.regs {
+		if !reg.held && !keep(reg) {
+			reg.held = true
+			r.regs[i] = reg
+			fresh = append(fresh, reg)
+		}
+		if reg.held {
+			held = append(held, reg)
+		}
 	}
-	return true, r.save(regs)
+	return held, fresh
+}
+
+// Forget forgets the registrations Hold holds.
+func (r *Registry) Forget() error {
+	return r.Keep(func(reg Registration) bool { return !reg.held })
 }
 
 // Rename gives each registration the user ID userID returns for it.
 func (r *Registry) Rename(userID func(Registration) string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	regs, changed := slices.Clone(r.regs), false
-	for i := range regs {
-		if id := userID(regs[i]); id != regs[i].UserID {
-			regs[i].UserID, changed = id, true
+	_, err := r.edit(func(regs []Registration) ([]Registration, bool) {
+		changed := false
+		for i := range regs {
+			if id := userID(regs[i]); id != regs[i].UserID {
+				regs[i].UserID, changed = id, true
+			}
 		}
-	}
-	if !changed {
-		return nil
-	}
-	return r.save(regs)
+		return regs, changed
+	})
+	return err
 }
 
-// For is the app's registrations that match.
+// For is the app's registrations that match, but for those held (see Hold).
 func (r *Registry) For(app string, match func(Registration) bool) []Registration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []Registration
 	for _, reg := range r.regs {
-		if reg.App == app && match(reg) {
+		if reg.App == app && !reg.held && match(reg) {
 			out = append(out, reg)
 		}
 	}
@@ -231,14 +257,14 @@ func (r *Registry) All() []Registration {
 }
 
 // Owners is the owner's phones that take the sleep alert, one registration for each
-// address, whichever app it came from: the most recent. The sleep alert is sealed for
-// that registration's key.
+// address, whichever app it came from: the most recent, but for those held (see Hold).
+// The sleep alert is sealed for that registration's key.
 func (r *Registry) Owners() []Registration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []Registration
 	for _, reg := range r.regs {
-		if !reg.Owner || !reg.Sleep || reg.To == nil {
+		if !reg.Owner || !reg.Sleep || reg.To == nil || reg.held {
 			continue
 		}
 		i := slices.IndexFunc(out, func(o Registration) bool { return o.To.ID() == reg.To.ID() })
@@ -252,14 +278,23 @@ func (r *Registry) Owners() []Registration {
 	return out
 }
 
-// save writes regs and, once that works, keeps them. Call with mu held.
-func (r *Registry) save(regs []Registration) error {
+// edit is every change to the registrations: change edits a copy and reports whether it
+// changed it. They're saved if it did, or if the last save failed, and kept whether or not
+// that works, so the connector goes on from them as it would with a healthy disk, and the
+// next edit saves them. Whatever a restart before then loses comes back: the sweeps rename
+// and forget again, a push service answers gone again, and a phone registers again each
+// time Ovenlight comes to the front, and sends its removal again until one is saved.
+func (r *Registry) edit(change func([]Registration) ([]Registration, bool)) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	regs, changed := change(slices.Clone(r.regs))
+	if !changed && !r.unsaved {
+		return false, nil
+	}
 	if regs == nil {
 		regs = []Registration{}
 	}
-	if err := jsonfile.Save(r.path, registryFile{Devices: regs}); err != nil {
-		return err
-	}
-	r.regs = regs
-	return nil
+	err := jsonfile.Save(r.path, registryFile{Devices: regs})
+	r.regs, r.unsaved = regs, err != nil
+	return changed, err
 }

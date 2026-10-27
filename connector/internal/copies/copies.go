@@ -239,22 +239,26 @@ func secretQuery(raw string) bool {
 }
 
 // Opened notes that the member asked the app for something themselves, whether their
-// copy keeps it or not, unless their request has ended meanwhile (see Build). The time
-// moves at most once per seenEvery.
-func (s *Store) Opened(ctx context.Context, userID string) {
+// copy keeps it or not, unless their request has ended meanwhile (see Build), and reports
+// whether they hadn't lately (see openedLately), so had no copy until now. The time moves
+// at most once per seenEvery.
+func (s *Store) Opened(ctx context.Context, userID string) (first bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	m := s.memberLocked(userID)
 	if m == nil {
-		return
+		return false
 	}
-	if now := s.Now(); now.Sub(m.LastOpened) >= seenEvery {
+	now := s.Now()
+	first = !m.openedLately(now)
+	if now.Sub(m.LastOpened) >= seenEvery {
 		m.LastOpened = now
 		s.changedLocked(m)
 	}
+	return first
 }
 
 // Record notes that the member got path (its query included) with the Accept they sent,
