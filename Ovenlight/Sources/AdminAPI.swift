@@ -58,6 +58,9 @@ struct AdminInvite: Decodable, Equatable, Identifiable {
     var group = false
     var joined = 0
     var places = 0
+    /// Why the connector canceled a group link itself, which lists until the link would
+    /// have expired.
+    var canceledWhy: String?
 
     /// When it expires, as people say it: "in 7 days", "tomorrow". Days rather than weeks,
     /// or a new invite would expire "next week". Counted in `calendar`'s days from `now`, so
@@ -82,9 +85,10 @@ extension AdminInvite {
         group = (try? c.decodeIfPresent(Bool.self, forKey: .group)) ?? false
         joined = (try? c.decodeIfPresent(Int.self, forKey: .joined)) ?? 0
         places = (try? c.decodeIfPresent(Int.self, forKey: .places)) ?? 0
+        canceledWhy = (try? c.decodeIfPresent(String.self, forKey: .canceledWhy)).map(AdminAPI.shown)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, to, person, app, state, expires, review, group, joined, places }
+    private enum CodingKeys: String, CodingKey { case id, to, person, app, state, expires, review, group, joined, places, canceledWhy }
 }
 
 struct AdminGuest: Decodable, Equatable, Identifiable {
@@ -98,6 +102,8 @@ struct AdminGuest: Decodable, Equatable, Identifiable {
     /// The day this device last used the app, if it has since the list's `openedSince`: the
     /// start of the day the connector names, on this iPhone's calendar.
     var lastOpened: Date?
+    /// The invite the device joined with.
+    var inviteId: String?
 
     var id: String { "\(deviceId)/\(app)" }
     var isActive: Bool { removedAt == nil }
@@ -113,9 +119,10 @@ extension AdminGuest {
         name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
         removedAt = try? c.decodeIfPresent(Date.self, forKey: .removedAt)
         lastOpened = (try? c.decodeIfPresent(String.self, forKey: .lastOpened)).flatMap { AdminAPI.parseDay($0) }
+        inviteId = try? c.decodeIfPresent(String.self, forKey: .inviteId)
     }
 
-    private enum CodingKeys: String, CodingKey { case deviceId, person, name, app, claimedAt, removedAt, lastOpened }
+    private enum CodingKeys: String, CodingKey { case deviceId, person, name, app, claimedAt, removedAt, lastOpened, inviteId }
 }
 
 /// One person's active devices, for listing and removing guests together.
@@ -142,8 +149,7 @@ struct GuestPerson: Identifiable, Equatable {
     /// when it checks a name.
     static func everyone(in list: AdminGuestList) -> [GuestPerson] {
         var out = all(list.guests)
-        // A group invite is no one's.
-        for invite in list.invites where !invite.person.isEmpty && !out.contains(where: { $0.id == invite.person }) {
+        for invite in list.invites where !out.contains(where: { $0.id == invite.person }) {
             out.append(GuestPerson(id: invite.person, name: invite.to, guests: []))
         }
         return out
@@ -250,6 +256,8 @@ struct AdminTaggedDevices: Decodable, Equatable {
 struct AdminGuestList: Decodable, Equatable {
     var guests: [AdminGuest]
     var invites: [AdminInvite]
+    /// Group links, apart from people's invites: open ones, and those the connector canceled.
+    var groupInvites: [AdminInvite]
     /// When the connector began noting when guests open apps; nil from one that doesn't.
     var openedSince: Date?
     /// As of the connector's last sync with the tailnet.
@@ -258,10 +266,11 @@ struct AdminGuestList: Decodable, Equatable {
     /// to another person. An older connector lists nothing, and is offered neither.
     var can: Set<String>
 
-    init(guests: [AdminGuest] = [], invites: [AdminInvite] = [], openedSince: Date? = nil, taggedDevices: AdminTaggedDevices? = nil,
-         can: Set<String> = []) {
+    init(guests: [AdminGuest] = [], invites: [AdminInvite] = [], groupInvites: [AdminInvite] = [], openedSince: Date? = nil,
+         taggedDevices: AdminTaggedDevices? = nil, can: Set<String> = []) {
         self.guests = guests
         self.invites = invites
+        self.groupInvites = groupInvites
         self.openedSince = openedSince
         self.taggedDevices = taggedDevices
         self.can = can
@@ -271,15 +280,22 @@ struct AdminGuestList: Decodable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         guests = (try? c.decodeIfPresent(EachDecoded<AdminGuest>.self, forKey: .guests))?.elements ?? []
         invites = (try? c.decodeIfPresent(EachDecoded<AdminInvite>.self, forKey: .invites))?.elements ?? []
+        groupInvites = (try? c.decodeIfPresent(EachDecoded<AdminInvite>.self, forKey: .groupInvites))?.elements ?? []
         openedSince = try? c.decodeIfPresent(Date.self, forKey: .openedSince)
         taggedDevices = try? c.decodeIfPresent(AdminTaggedDevices.self, forKey: .taggedDevices)
         can = Set((try? c.decodeIfPresent([String].self, forKey: .can)) ?? [])
     }
 
-    private enum CodingKeys: String, CodingKey { case guests, invites, openedSince, taggedDevices, can }
+    private enum CodingKeys: String, CodingKey { case guests, invites, groupInvites, openedSince, taggedDevices, can }
 
     var offersGroupInvites: Bool { can.contains("group") }
     var offersMove: Bool { can.contains("move") }
+
+    /// The open group links these guests joined through, which removing them leaves open.
+    func openGroups(of guests: [AdminGuest]) -> [AdminRevokeResult.Group] {
+        let used = Set(guests.compactMap(\.inviteId))
+        return groupInvites.filter { $0.state == AdminInvite.sent && used.contains($0.id) }.map { .init(id: $0.id, label: $0.to) }
+    }
 
     func hasOpenInvites(_ person: String, review: Bool = false) -> Bool {
         invites.contains { $0.person == person && $0.state == AdminInvite.sent && (!review || $0.review == true) }
@@ -334,16 +350,25 @@ struct AdminMoveResult: Decodable, Equatable {
 }
 
 struct AdminRevokeResult: Decodable, Equatable {
+    /// A group link, by its invite ID and label.
+    struct Group: Decodable, Equatable, Hashable {
+        var id: String
+        var label: String
+    }
+
     var removed: [AdminGuest]
     var errors: [String]?
+    /// The group links still open that removed devices joined through.
+    var openGroups: [Group]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         removed = (try? c.decodeIfPresent(EachDecoded<AdminGuest>.self, forKey: .removed))?.elements ?? []
         errors = (try? c.decodeIfPresent([String].self, forKey: .errors))?.map(AdminAPI.shown)
+        openGroups = (try? c.decodeIfPresent(EachDecoded<Group>.self, forKey: .openGroups))?.elements ?? []
     }
 
-    private enum CodingKeys: String, CodingKey { case removed, errors }
+    private enum CodingKeys: String, CodingKey { case removed, errors, openGroups }
 }
 
 struct AdminFeedback: Decodable, Equatable, Identifiable {

@@ -75,11 +75,21 @@ enum SharingCopy {
         "Anyone with the link can join without your approval and reaches only \(appName). Share it only in a chat you trust."
     }
 
-    /// An open invite's row: whom it's for, then what it is and when it expires.
+    /// An open invite's row: whom it's for, then what it is and when it expires, or why the
+    /// connector canceled a group link.
     static func inviteTitle(_ invite: AdminInvite) -> String { invite.group ? invite.to : "For \(invite.to)" }
     static func inviteDetail(_ invite: AdminInvite, now: Date = .now) -> String {
+        if let why = invite.canceledWhy { return "Canceled: \(why)." }
         let kind = invite.group ? "Group, \(invite.joined) of \(invite.places) joined" : invite.review == true ? "Review invite" : "Unused"
         return "\(kind), expires \(invite.expiresIn(now: now))"
+    }
+
+    /// Removing someone who joined through a group link that's still open.
+    static func removeAndStop(_ links: Int) -> String { links == 1 ? "Remove and Stop the Link" : "Remove and Stop the Links" }
+    static func stopLinks(_ links: Int) -> String { links == 1 ? "Stop the Link" : "Stop the Links" }
+    static func openLinksTitle(_ links: Int) -> String { links == 1 ? "The Link Is Still Open" : "The Links Are Still Open" }
+    static func openLinks(_ labels: [String]) -> String {
+        "Anyone with the \(labels.count == 1 ? "link" : "links") for \(ListFormatter.localizedString(byJoining: labels)) can still join."
     }
 
     static let thisIsSomeoneElse = "This Is Someone Else…"
@@ -96,6 +106,74 @@ enum SharingCopy {
     static func moveTitle(_ device: String) -> String { "Who Uses \(device)?" }
     static func moveFooter(_ device: String, from person: String) -> String {
         "\(device) moves with all its apps. Apps see the new person from now on. What was done in an app as \(person) stays with \(person)."
+    }
+}
+
+/// Group links a removal left open on one machine, which the owner may stop.
+struct OpenLinks: Equatable {
+    var machine: OwnerSharing.Machine
+    var groups: [AdminRevokeResult.Group]
+
+    /// After a removal: the links to stop now (those offered and any more the answer names,
+    /// when the owner chose to stop them), or else those the answer names that weren't
+    /// offered before it, to offer now.
+    static func after(_ answer: [AdminRevokeResult.Group], offered: [AdminRevokeResult.Group],
+                      stopping: Bool) -> (stop: [AdminRevokeResult.Group], offer: [AdminRevokeResult.Group]) {
+        guard stopping else { return ([], answer.filter { !offered.contains($0) }) }
+        return (offered + answer.filter { !offered.contains($0) }, [])
+    }
+
+    /// Cancels each link; the first failure's words.
+    @MainActor
+    static func stop(_ groups: [AdminRevokeResult.Group], with client: AdminClient) async -> String? {
+        var problem: String?
+        for group in groups {
+            do {
+                _ = try await client.cancelInvite(group.id)
+            } catch {
+                problem = problem ?? AdminError.message(for: error)
+            }
+        }
+        return problem
+    }
+}
+
+extension View {
+    /// After a removal, offers to stop the group links it left open that weren't offered with it.
+    func offeringToStop(_ links: Binding<[OpenLinks]>, failed: @escaping (String) -> Void) -> some View {
+        modifier(OfferToStopLinks(links: links, failed: failed))
+    }
+}
+
+private struct OfferToStopLinks: ViewModifier {
+    @Binding var links: [OpenLinks]
+    let failed: (String) -> Void
+    @EnvironmentObject private var registry: AppRegistry
+
+    func body(content: Content) -> some View {
+        let labels = links.flatMap(\.groups).map(\.label)
+        content.alert(SharingCopy.openLinksTitle(labels.count), isPresented: Binding(get: { !links.isEmpty }, set: { if !$0 { links = [] } })) {
+            Button("Not Now", role: .cancel) {}
+            Button(SharingCopy.stopLinks(labels.count), role: .destructive) {
+                let all = links
+                Task { await stop(all) }
+            }
+        } message: {
+            Text(SharingCopy.openLinks(labels))
+        }
+    }
+
+    private func stop(_ all: [OpenLinks]) async {
+        let sharing = OwnerSharing.shared
+        for links in all {
+            guard let client = sharing.client(for: links.machine) else {
+                failed(AdminError.unreachable.message)
+                continue
+            }
+            if let problem = await OpenLinks.stop(links.groups, with: client) { failed(problem) }
+            client.session.finishTasksAndInvalidate()
+        }
+        await sharing.refresh(apps: registry.apps)
     }
 }
 
@@ -240,10 +318,16 @@ struct SharingAppView: View {
     /// empty it while it shows an invite's link, which is shown only once.
     @State private var composing: Composing?
     @State private var removing: GuestPerson?
+    @State private var openLinks: [OpenLinks] = []
     @State private var error: String?
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
 
     private var machine: OwnerSharing.Machine? { sharing.machines.first { $0.id == machineID } }
+
+    /// The group links still open that `person` joined this app through.
+    private func openGroups(_ person: GuestPerson) -> [AdminRevokeResult.Group] {
+        machine?.guests.openGroups(of: person.guests.filter { $0.app == slug }) ?? []
+    }
     private var app: AdminApp? { machine?.apps.first { $0.slug == slug } }
 
     struct Composing: Identifiable {
@@ -267,7 +351,8 @@ struct SharingAppView: View {
             }
             if let app, let machine {
                 let people = GuestPerson.all(machine.guests.guests.filter { $0.app == slug })
-                let invites = machine.guests.invites.filter { $0.app == slug && $0.state == AdminInvite.sent }
+                let invites = (machine.guests.invites + machine.guests.groupInvites)
+                    .filter { $0.app == slug && ($0.state == AdminInvite.sent || $0.canceledWhy != nil) }
                 let feedback = FeedbackInbox.unseen(machine.feedback.filter { $0.app == slug }, seenUntil: feedbackSeenUntil)
                 Section {
                     if app.shareable {
@@ -330,7 +415,9 @@ struct SharingAppView: View {
                             ForEach(invites) { invite in
                                 GuestPersonRow(name: SharingCopy.inviteTitle(invite), detail: SharingCopy.inviteDetail(invite))
                                     .swipeActions {
-                                        Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
+                                        if invite.state == AdminInvite.sent {
+                                            Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
+                                        }
                                     }
                             }
                         } header: {
@@ -371,9 +458,14 @@ struct SharingAppView: View {
             get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { person in
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { Task { await remove(person) } }
+            let links = openGroups(person).count
+            if links > 0 {
+                Button(SharingCopy.removeAndStop(links), role: .destructive) { Task { await remove(person, stopping: true) } }
+            }
         } message: { person in
             Text(removal(of: person))
         }
+        .offeringToStop($openLinks) { error = $0 }
     }
 
     /// What removing someone does, which with guests' copies on includes the copy their
@@ -385,16 +477,20 @@ struct SharingAppView: View {
         return "\(person.name) can’t open \(name) anymore. Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. \(devices)"
     }
 
-    private func remove(_ person: GuestPerson) async {
+    private func remove(_ person: GuestPerson, stopping: Bool = false) async {
         guard let machine, await OwnerAuth.confirm("Remove \(person.name)") else { return }
         guard let client = sharing.client(for: machine) else {
             error = AdminError.unreachable.message
             return
         }
         defer { client.session.finishTasksAndInvalidate() }
+        let offered = openGroups(person)
         do {
             let result = try await client.removeGuest(person, app: slug)
             error = result.errors?.first
+            let links = OpenLinks.after(result.openGroups, offered: offered, stopping: stopping)
+            if let problem = await OpenLinks.stop(links.stop, with: client) { error = problem }
+            if !links.offer.isEmpty { openLinks = [OpenLinks(machine: machine, groups: links.offer)] }
         } catch {
             self.error = AdminError.message(for: error)
         }

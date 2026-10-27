@@ -968,6 +968,8 @@ final class AdminAPITests: XCTestCase {
                 let list = try AdminAPI.decoder.decode(AdminGuestList.self, from: data)
                 XCTAssertEqual(list.guests.count, try count(data, "guests"))
                 XCTAssertEqual(list.invites.count, try count(data, "invites"))
+                XCTAssertEqual(list.groupInvites.count, try count(data, "groupInvites"))
+                XCTAssertEqual(list.can.count, try count(data, "can"))
                 XCTAssertEqual(list.guests.map { $0.lastOpened != nil }, [true, false, false])
                 XCTAssertNotNil(list.openedSince)
                 XCTAssertEqual(list.taggedDevices, AdminTaggedDevices(apps: 1, guests: 3, tailnet: 5))
@@ -1008,6 +1010,7 @@ final class AdminAPITests: XCTestCase {
             case "guest-removed", "guest-removed-with-errors":
                 let result = try AdminAPI.decoder.decode(AdminRevokeResult.self, from: data)
                 XCTAssertEqual(result.removed.count, try count(data, "removed"))
+                XCTAssertEqual(result.openGroups.count, try count(data, "openGroups"))
             case "feedback":
                 let items = try AdminAPI.decoder.decode(EachDecoded<AdminFeedback>.self, from: data).elements
                 XCTAssertEqual(items.map(\.hasScreenshot), [true, false])
@@ -1061,13 +1064,20 @@ final class AdminAPITests: XCTestCase {
         XCTAssertFalse(older.offersGroupInvites || older.offersMove, "an older connector gets neither")
     }
 
+    /// Group links list apart from people's invites, open ones and those the connector canceled.
     func testDecodesAGroupInvite() throws {
-        let json = #"{"id":"g1","to":"Family chat","person":"","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z","group":true,"joined":3,"places":10}"#
-        let invite = try AdminAPI.decoder.decode(AdminInvite.self, from: Data(json.utf8))
-        XCTAssertEqual([invite.group ? 1 : 0, invite.joined, invite.places], [1, 3, 10])
-        XCTAssertEqual(invite.person, "")
-        let person = try AdminAPI.decoder.decode(AdminInvite.self, from: Data(json.replacingOccurrences(of: #","group":true,"joined":3,"places":10"#, with: "").utf8))
-        XCTAssertFalse(person.group)
+        let group = #"{"id":"g1","to":"Family chat","person":"","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z","group":true,"joined":3,"places":10}"#
+        let canceled = #"{"id":"g2","to":"Book club","person":"","app":"coach","state":"canceled","expires":"2026-10-04T12:00:00Z","group":true,"joined":4,"places":10,"canceledWhy":"the link may have reached people outside the group"}"#
+        let json = #"{"guests":[],"invites":[{"id":"i1","to":"Kim","person":"pKim","app":"coach","state":"sent","expires":"2026-10-08T12:00:00Z"}],"groupInvites":["# + group + "," + canceled + "]}"
+        let list = try AdminAPI.decoder.decode(AdminGuestList.self, from: Data(json.utf8))
+        XCTAssertEqual(list.invites.map(\.to), ["Kim"])
+        XCTAssertFalse(list.invites[0].group)
+        XCTAssertEqual(list.groupInvites.map(\.id), ["g1", "g2"])
+        let open = list.groupInvites[0]
+        XCTAssertEqual([open.group ? 1 : 0, open.joined, open.places], [1, 3, 10])
+        XCTAssertEqual(open.person, "")
+        XCTAssertNil(open.canceledWhy)
+        XCTAssertEqual(list.groupInvites[1].canceledWhy, "the link may have reached people outside the group")
     }
 
     func testDecodesTheMoveAnswer() throws {
@@ -1601,6 +1611,41 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(SharingCopy.inviteDetail(person, now: now), "Unused, expires in 3 days")
     }
 
+    func testACanceledGroupLinkSaysWhy() {
+        var link = AdminInvite(id: "g", to: "Family chat", person: "", app: "coach", state: "canceled", expires: now)
+        link.group = true
+        link.canceledWhy = "the link may have reached people outside the group"
+        XCTAssertEqual(SharingCopy.inviteTitle(link), "Family chat")
+        XCTAssertEqual(SharingCopy.inviteDetail(link, now: now), "Canceled: the link may have reached people outside the group.")
+    }
+
+    /// Removing someone who joined through a group link still open offers to stop it with the
+    /// removal, and afterwards any the connector names that the list didn't.
+    func testRemovingOffersToStopTheGroupLinksLeftOpen() throws {
+        func group(_ id: String, _ label: String, state: String = AdminInvite.sent) -> AdminInvite {
+            var invite = AdminInvite(id: id, to: label, person: "", app: "coach", state: state, expires: now)
+            invite.group = true
+            return invite
+        }
+        var annie = guest("nAnnie", person: "pAnnie", name: "Annie", claimed: daysAgo(1))
+        annie.inviteId = "g1"
+        var bo = guest("nBo", person: "pBo", name: "Bo", claimed: daysAgo(1))
+        bo.inviteId = "g2"
+        let list = AdminGuestList(guests: [annie, bo], groupInvites: [group("g1", "Family chat"), group("g2", "Book club", state: "canceled")])
+        let family = AdminRevokeResult.Group(id: "g1", label: "Family chat")
+        XCTAssertEqual(list.openGroups(of: [annie, bo]), [family], "a canceled link is stopped already")
+
+        let answer = try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(
+            #"{"removed":[],"openGroups":[{"id":"g1","label":"Family chat"},{"id":"g3","label":"Team"}]}"#.utf8))
+        let team = AdminRevokeResult.Group(id: "g3", label: "Team")
+        XCTAssertEqual(answer.openGroups, [family, team])
+        XCTAssertEqual(try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(#"{"removed":[]}"#.utf8)).openGroups, [])
+        XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: true).stop, [family, team])
+        XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: false).offer, [team], "only what wasn't offered")
+        XCTAssertEqual(SharingCopy.removeAndStop(2), "Remove and Stop the Links")
+        XCTAssertEqual(SharingCopy.openLinks(["Team"]), "Anyone with the link for Team can still join.")
+    }
+
     func testPeopleWhoOpenedAppsMostRecentlyComeFirst() {
         let since = daysAgo(30)
         let list = AdminGuestList(guests: [
@@ -1695,15 +1740,6 @@ final class AppMenuPlanTests: XCTestCase {
         let list = AdminGuestList(guests: [guest("Sam")], invites: [invite("Kim", app: "notes"), review])
         XCTAssertEqual(GuestPerson.invitable(in: list).map(\.name), ["Sam", "Kim"])
         XCTAssertEqual(GuestPerson.everyone(in: list).map(\.name), ["Sam", "Kim", "App Review"], "still a name taken")
-    }
-
-    func testAGroupInviteIsNoOnesToChooseOrName() {
-        var group = invite("Family chat")
-        group.person = ""
-        group.group = true
-        let list = AdminGuestList(guests: [guest("Sam")], invites: [group])
-        XCTAssertEqual(GuestPerson.everyone(in: list).map(\.name), ["Sam"])
-        XCTAssertEqual(GuestPerson.invitable(in: list).map(\.name), ["Sam"])
     }
 }
 

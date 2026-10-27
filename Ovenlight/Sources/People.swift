@@ -24,6 +24,7 @@ struct SharingPeopleList: View {
     @State private var editMode = EditMode.inactive
     @State private var selection = Set<Ref>()
     @State private var removing: [Ref] = []
+    @State private var openLinks: [OpenLinks] = []
     @State private var working = false
     @State private var error: String?
 
@@ -135,9 +136,24 @@ struct SharingPeopleList: View {
                 let refs = removing
                 Task { await remove(refs) }
             }
+            let links = Set(sharing.machines.flatMap { openGroups(of: removing, on: $0.id) }).count
+            if links > 0 {
+                Button(SharingCopy.removeAndStop(links), role: .destructive) {
+                    let refs = removing
+                    Task { await remove(refs, stopping: true) }
+                }
+            }
         } message: {
             Text(removalMessage)
         }
+        .offeringToStop($openLinks) { error = $0 }
+    }
+
+    /// The group links still open that these people, on one machine, joined through.
+    private func openGroups(of refs: [Ref], on machineID: String) -> [AdminRevokeResult.Group] {
+        guard let machine = sharing.machines.first(where: { $0.id == machineID }) else { return [] }
+        let people = Set(refs.filter { $0.machineID == machineID }.map(\.person))
+        return machine.guests.openGroups(of: machine.guests.guests.filter { $0.isActive && people.contains($0.person) })
     }
 
     private func name(_ ref: Ref) -> String {
@@ -158,7 +174,7 @@ struct SharingPeopleList: View {
             + (invited ? " Their unused invites are canceled too." : "")
     }
 
-    private func remove(_ refs: [Ref]) async {
+    private func remove(_ refs: [Ref], stopping: Bool = false) async {
         guard !refs.isEmpty, await OwnerAuth.confirm(refs.count == 1 ? "Remove \(name(refs[0]))" : "Remove \(refs.count) people") else { return }
         working = true
         var problems: [String] = []
@@ -172,13 +188,20 @@ struct SharingPeopleList: View {
                 problems.append(AdminError.unreachable.message)
                 continue
             }
+            let offered = openGroups(of: theirs, on: machine.id)
+            var answered: [AdminRevokeResult.Group] = []
             for ref in theirs {
                 do {
-                    problems += try await client.removePerson(ref.person).errors ?? []
+                    let result = try await client.removePerson(ref.person)
+                    problems += result.errors ?? []
+                    answered += result.openGroups.filter { !answered.contains($0) }
                 } catch {
                     problems.append(AdminError.message(for: error))
                 }
             }
+            let links = OpenLinks.after(answered, offered: offered, stopping: stopping)
+            if let problem = await OpenLinks.stop(links.stop, with: client) { problems.append(problem) }
+            if !links.offer.isEmpty { openLinks.append(OpenLinks(machine: machine, groups: links.offer)) }
             client.session.finishTasksAndInvalidate()
         }
         error = problems.first
@@ -202,6 +225,7 @@ struct SharingPersonView: View {
     @ObservedObject private var sharing = OwnerSharing.shared
     @State private var removing: Removal?
     @State private var moving: Moving?
+    @State private var openLinks: [OpenLinks] = []
     @State private var working = false
     @State private var error: String?
 
@@ -311,9 +335,28 @@ struct SharingPersonView: View {
             Button("Remove", role: .destructive) {
                 if let removal = removing { Task { await remove(removal) } }
             }
+            if let removal = removing, !openGroups(removal).isEmpty {
+                Button(SharingCopy.removeAndStop(openGroups(removal).count), role: .destructive) {
+                    Task { await remove(removal, stopping: true) }
+                }
+            }
         } message: {
             Text(removalMessage)
         }
+        .offeringToStop($openLinks) { error = $0 }
+        // Gone from every app, once the links it left are dealt with: back to the list.
+        .onChange(of: openLinks.isEmpty) { _, done in if done, person == nil, error == nil { dismiss() } }
+    }
+
+    /// The group links still open that the guests a removal takes joined through.
+    private func openGroups(_ removal: Removal) -> [AdminRevokeResult.Group] {
+        guard let machine, let person else { return [] }
+        let guests = switch removal {
+        case .app(let app): person.guests.filter { $0.app == app.slug }
+        case .device(let id): person.guests.filter { $0.deviceId == id }
+        case .everything: person.guests
+        }
+        return machine.guests.openGroups(of: guests)
     }
 
     private var name: String { person?.name ?? "" }
@@ -338,7 +381,7 @@ struct SharingPersonView: View {
         }
     }
 
-    private func remove(_ removal: Removal) async {
+    private func remove(_ removal: Removal, stopping: Bool = false) async {
         guard let machine, let person else { return }
         let reason = switch removal {
         case .app(let app): "Remove \(person.name) from \(app.name)"
@@ -352,6 +395,7 @@ struct SharingPersonView: View {
         }
         defer { client.session.finishTasksAndInvalidate() }
         working = true
+        let offered = openGroups(removal)
         do {
             let result = switch removal {
             case .app(let app): try await client.removeGuest(person, app: app.slug)
@@ -359,13 +403,16 @@ struct SharingPersonView: View {
             case .everything: try await client.removePerson(person.id)
             }
             error = result.errors?.first
+            let links = OpenLinks.after(result.openGroups, offered: offered, stopping: stopping)
+            if let problem = await OpenLinks.stop(links.stop, with: client) { error = problem }
+            if !links.offer.isEmpty { openLinks = [OpenLinks(machine: machine, groups: links.offer)] }
         } catch {
             self.error = AdminError.message(for: error)
         }
         await sharing.refresh(apps: registry.apps)
         working = false
         // Gone from every app: back to the list, unless there's a problem to read here.
-        if self.person == nil, error == nil { dismiss() }
+        if self.person == nil, error == nil, openLinks.isEmpty { dismiss() }
     }
 }
 
