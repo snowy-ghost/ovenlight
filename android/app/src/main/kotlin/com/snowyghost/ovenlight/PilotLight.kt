@@ -312,8 +312,8 @@ class PilotLightStore(
         mutableCardDue.value = false
     }
 
-    /** Each computer's admin host, and the proof it took this launch. */
-    private val sent = mutableMapOf<String, String>()
+    /** Each computer's admin host, the proof it took this launch, and when (see [forward]). */
+    private val sent = mutableMapOf<String, Pair<String, Long>>()
     private var lastLook: Long? = null
     private var restoredThisLaunch = false
 
@@ -392,6 +392,8 @@ class PilotLightStore(
     suspend fun restore(): Boolean {
         val purchases = billing().purchases() ?: return false
         take(purchases)
+        // One back from an account hold or a pause keeps its token: a computer that refused it hears of it again now.
+        if (mutablePurchase.value != null) sent.clear()
         forward()
         return true
     }
@@ -536,20 +538,21 @@ class PilotLightStore(
 
     /**
      * Hands each computer without a purchase the relay takes this phone's own, or, with none
-     * here, the one another computer holds, whatever store sold it: once a launch each, so one
-     * the relay turns down isn't sent again and again. A computer whose purchase the relay
-     * takes keeps it (its connector keeps it too), so two phones with a purchase each don't
-     * take turns replacing it.
+     * here, the one another computer holds, whatever store sold it: at most hourly each, so one
+     * the relay turns down isn't sent again and again, while one that counts again under the
+     * same proof (a Play subscription back from account hold) reaches the computer that
+     * refused it. A computer whose purchase the relay takes keeps it (its connector keeps it
+     * too), so two phones with a purchase each don't take turns replacing it.
      */
     internal suspend fun forward() {
         val proof = ownProof ?: handedOn() ?: return
         var turnedOnOne = false
         for ((host, computer) in mutableComputers.value) {
             val status = (computer as? PilotLightComputer.Status)?.status ?: continue
-            if (status.active || sent[host] == proof) continue
+            if (status.active || sent[host]?.let { (handed, at) -> handed == proof && now() - at < HAND_AGAIN_EVERY } == true) continue
             when (val answer = computers.pilotLight(host, proof)) {
                 is PilotLightAnswer.Status -> {
-                    sent[host] = proof
+                    sent[host] = proof to now()
                     setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
                     if (answer.status.active) turnedOnOne = true
                 }
@@ -614,6 +617,7 @@ class PilotLightStore(
 
         private fun isOn(computer: PilotLightComputer) = (computer as? PilotLightComputer.Status)?.status?.active == true
         private const val LOOK_EVERY = 60_000L
+        private const val HAND_AGAIN_EVERY = 3_600_000L
 
         /** What covers the owner: a purchase on this phone's Play account, or one a computer holds that the relay takes, bought through another store. */
         fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>): Coverage = when {
