@@ -800,7 +800,7 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 			starters = append(starters, starterKey(inv, n.DNSName()))
 		}
 	}
-	d.pilot.resendSlots(starters...)
+	d.pilot.resendSlots(starters...) // and pokes the mailbox, so a rename's round comes now too
 	if m.rekeyed() {
 		d.sweepCopies()
 		d.sweepPush(nil)

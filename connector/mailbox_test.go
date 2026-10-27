@@ -2102,7 +2102,8 @@ func TestMailboxScenarios(t *testing.T) {
 			// Eugene's only phone is Annie's. His Add a Device invite's starter is built as
 			// his person ID, so once a move gives the invite a fresh person, the next round
 			// builds it again as them, from nothing, whatever the pace, for a rename and for
-			// a move to someone existing alike.
+			// a move to someone existing alike. The move itself brings that round, so a
+			// computer that sleeps soon after doesn't leave the old starter on the relay.
 			getAs(s.d.nodes["coach"], ownerID, "/")
 			s.guest("coach", "Kim", kimDev)
 			for _, to := range []guestRef{{To: "Annie"}, {To: "Kim", Existing: true}} {
@@ -2118,6 +2119,12 @@ func TestMailboxScenarios(t *testing.T) {
 				if got := userID(); got != "guest:"+eugene {
 					t.Fatalf("before the move to %+v the starter is %s's", to, got)
 				}
+				// Nothing else is pending, so the round that follows is the move's own.
+				for i := 0; i < 3 && s.tick(0); i++ {
+				}
+				if s.tick(0) {
+					t.Fatal("rounds keep coming before the move")
+				}
 				if _, err := s.d.moveDevice(dev.DeviceID, to); err != nil {
 					t.Fatal(err)
 				}
@@ -2128,7 +2135,9 @@ func TestMailboxScenarios(t *testing.T) {
 				s.d.sh.mu.Lock()
 				fresh := s.d.sh.st.invite(more.invite.ID).Person
 				s.d.sh.mu.Unlock()
-				s.round(time.Minute)
+				if !s.tick(time.Minute) {
+					t.Fatalf("the move to %+v brought no round", to)
+				}
 				if got := userID(); got != "guest:"+fresh || fresh == eugene {
 					t.Errorf("after the move to %+v the starter is %s's, the invite %s's", to, got, fresh)
 				}
