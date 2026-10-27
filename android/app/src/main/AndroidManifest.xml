@@ -95,6 +95,11 @@
         <meta-data
             android:name="firebase_messaging_auto_init_enabled"
             android:value="false" />
+        <!-- Play services never draws Firebase's notification messages for Ovenlight, which
+             would show what they say in plaintext (OvenlightMessagingService.handleIntent). -->
+        <meta-data
+            android:name="firebase_messaging_notification_delegation_enabled"
+            android:value="false" />
         <!-- Firebase Messaging's register() and unregister(), whose token comes to onRegistered. -->
         <meta-data
             android:name="firebase_messaging_installation_id_enabled"

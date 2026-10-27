@@ -2,8 +2,8 @@
 # Checks a release bundle against what Play and the plan require: the SDK level, the
 # Go core's three ABIs aligned to 16 KB pages and built without a peerAPI server, the
 # license notices, no advertising ID or media permissions, the camera and microphone not
-# required, WebView metrics and Safe Browsing off, Firebase asleep at launch, and nothing backed
-# up or transferred.
+# required, WebView metrics and Safe Browsing off, Firebase asleep at launch and drawing no
+# notification itself, and nothing backed up or transferred.
 # ship-play runs it as VERIFY_CMD, against the exact file it then uploads.
 #
 #   android/scripts/verify-bundle.sh <app-release.aab>
@@ -84,6 +84,9 @@ done
   fail "FirebaseInitProvider would start Firebase at launch"
 [ "$(attr "/manifest/application/meta-data[@android:name='firebase_messaging_auto_init_enabled']/@android:value")" = false ] ||
   fail "Firebase Messaging would fetch a token by itself"
+# Nor does Play services draw a notification message Ovenlight's code never sees.
+[ "$(attr "/manifest/application/meta-data[@android:name='firebase_messaging_notification_delegation_enabled']/@android:value")" = false ] ||
+  fail "Play services would draw Firebase's notification messages itself"
 [ "$(attr /manifest/application/@android:allowBackup)" = false ] && [ -n "$(attr /manifest/application/@android:dataExtractionRules)" ] ||
   fail "backups or device transfer could carry Ovenlight's data"
 

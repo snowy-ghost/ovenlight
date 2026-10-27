@@ -46,13 +46,14 @@ class RatingTests {
         var today = 20_000L
         fun launch(version: String = "1.1.0") = RatingPrompt(store, version) { today }
         val first = launch()
-        repeat(3) { first.appOpened() }
+        repeat(3) { first.appClosed(place) }
         today += 1
-        first.appOpened()
-        today += 1
-        first.appOpened()
-        assertEquals("three different days", 3, store.getInt(RatingPrompt.DAYS_KEY, 0))
+        first.appClosed(RatingPrompt.Place.OverAnError)
+        assertEquals("a day counts back from an app that opened", 1, store.getInt(RatingPrompt.DAYS_KEY, 0))
         first.appClosed(place)
+        today += 1
+        first.appClosed(RatingPrompt.Place.Welcome)
+        assertEquals("three different days", 3, store.getInt(RatingPrompt.DAYS_KEY, 0))
         assertFalse("never at the first launch", first.shown.value)
 
         val second = launch()

@@ -175,11 +175,16 @@ open class KeySeal(@Volatile private var key: SecretKey) : CopySeal {
  * refusing it after a face or trust-agent unlock. Only [CopyStore] makes the key, once every
  * copy sealed under the one before has gone. A key keeps its limits through an update to 15,
  * so each kind has its own alias: the first launch after the update finds the old key, and
- * every copy goes as an unlocked-only key takes its place.
+ * every copy goes as an unlocked-only key takes its place. Pilot Light's push keys are sealed
+ * under a key of their own with no lock limit (see OvenlightApp).
  */
-class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
+class KeystoreSeal(
+    private val keyguard: KeyguardManager,
+    /** The key's alias, the unlocked-only kind's with `-unlocked` after it. */
+    private val alias: String = "keep-warm-copies",
     /** Whether the key works only while the phone is unlocked (see the class). */
-    private val unlockedOnly = Build.VERSION.SDK_INT >= 35
+    private val unlockedOnly: Boolean = Build.VERSION.SDK_INT >= 35,
+) : CopySeal {
 
     override fun seal(plain: ByteArray, name: String): ByteArray {
         val cipher = Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
@@ -211,10 +216,8 @@ class KeystoreSeal(private val keyguard: KeyguardManager) : CopySeal {
 
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    private companion object {
-        /** Each kind of key under its own name (see the class). */
-        fun alias(unlockedOnly: Boolean) = if (unlockedOnly) "keep-warm-copies-unlocked" else "keep-warm-copies"
-    }
+    /** Each kind of key under its own name (see the class). */
+    private fun alias(unlockedOnly: Boolean) = if (unlockedOnly) "$alias-unlocked" else alias
 }
 
 /**
@@ -399,13 +402,18 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         write(File(directory(storeID), hash), sealed(data, storeID, hash))
     }
 
-    /** Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here. Bodies it doesn't name then go. */
+    /**
+     * Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here, and
+     * it mustn't be older than the copy it replaces, which may have come from the computer or
+     * the mailbox. Bodies it doesn't name then go.
+     */
     fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID) {
         val decoded = CopyManifest.decode(manifest)
         val file = """{"fetched":"${CopyManifest.formatDate(fetched)}","manifest":""".toByteArray() + manifest + "}".toByteArray()
         val sealedFile = sealed(file, storeID, COPY_FILE)
         locked(storeID) {
             require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
+            require(made(storeID)?.isAfter(decoded.made) != true) { "older than the copy here" }
             making(storeID)
             write(copyFile(storeID), sealedFile)
             // After the copy, so a write cut short leaves it older, never newer, than the copy.

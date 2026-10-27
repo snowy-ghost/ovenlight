@@ -351,7 +351,7 @@ func (d *daemon) reload() error {
 	}
 	d.deleteUnpublishedCopies()
 	d.sweepCopies()
-	d.sweepPush()
+	d.sweepPush(nil)
 	d.pilot.pokeMailbox() // an app published or unpublished, or its Keep Warm changed
 	return nil
 }

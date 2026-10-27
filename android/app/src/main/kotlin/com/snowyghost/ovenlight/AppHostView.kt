@@ -143,8 +143,6 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val neverConnected by page.neverConnected.collectAsState()
     val look by page.look.collectAsState()
     val copyMade by page.copyMade.collectAsState()
-    // A live load counts the day for the rating prompt, which may ask once an app that opened closes (see RatingPrompt).
-    LaunchedEffect(loaded, copyMade, error) { if (page.opened) model.rating.appOpened() }
     val exits = remember(page, onClose) { AppExits(onClose, page::opened, model::appClosed) }
     val close = exits::home
 

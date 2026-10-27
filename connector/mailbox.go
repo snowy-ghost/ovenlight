@@ -46,8 +46,14 @@ const (
 	// so a phone doesn't count a current copy as old.
 	mailboxRefresh = 12 * time.Hour
 	// mailboxRetry is the wait before trying again what a round couldn't do: reach the
-	// relay, or, within the hour after a write, build or upload an app's copies.
+	// relay, doubled at each round in a row it doesn't answer in full, up to
+	// mailboxRetryMax, upload an object whose name the relay held busy or that the round
+	// had no time left for, or, within the hour after a write, build or upload an app's
+	// copies.
 	mailboxRetry = 5 * time.Minute
+	// mailboxRetryMax is the longest wait after rounds the relay didn't answer, so what
+	// waits it out, as a new phone's first copy, goes soon after a long outage ends.
+	mailboxRetryMax = 30 * time.Minute
 	// maxBoxApp is the most of one app's bodies the mailbox holds: an app past it is
 	// left out, and status says so.
 	maxBoxApp = 64 << 20
@@ -74,16 +80,23 @@ type mailboxState struct {
 	ledger *mailbox.Ledger
 	poke   chan struct{}
 	tried  map[string]time.Time // the loop's own: when a round last built each job, by its key
+	landed map[string]time.Time // the loop's own: when a round last found the relay holding a copy or starter as built, by slot (see unchanged)
 
 	mu       sync.Mutex
-	due      time.Time // the next round, at the latest, on the wall clock
-	hold     time.Time // no round before this: the relay asked for a pause or refused the connector
+	due      time.Time     // the next round, at the latest, on the wall clock
+	hold     time.Time     // no round before this: the relay asked for a pause or refused the connector
+	holdCode string        // the relay's code for the hold (see refusalCode)
+	holdFor  string        // the proof the relay refused, for a hold from a refusal (see holdsLocked)
+	seen     time.Time     // the wall clock as last read (see setBack)
+	silent   time.Duration // the wait after the last round, while rounds in a row got no full answer (see unanswered)
+	quiet    time.Time     // no round before this, the end of that wait, but for a poke (see pokeMailbox)
 	tooLarge map[string]bool
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
 	poked    time.Time              // the last poke
 	resend   map[string]bool        // slots the next round sends whatever their pace (see resend)
-	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID
+	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID, and a copy's by device too ("device:" ID)
+	copied   map[string]time.Time   // the copies sent within the pace, by app and device (see rekeyed)
 }
 
 func openMailbox(stateDir string) (*mailboxState, error) {
@@ -92,16 +105,20 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 		return nil, err
 	}
 	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{},
-		resend: map[string]bool{}}, nil
+		landed: map[string]time.Time{}, resend: map[string]bool{}, copied: map[string]time.Time{}}, nil
 }
 
-// pokeMailbox asks for a round now: something a copy depends on changed.
+// pokeMailbox asks for a round now: something a copy depends on changed. What pokes comes
+// at a person's pace (an owner's change, a claim, a node's first name, a purchase handed
+// on), so a poke also ends the wait after rounds the relay didn't answer, which writes and
+// registrations wait out: a removal or a new invite's starter goes as soon as the relay
+// answers again. The wait's length stays, so a round it doesn't answer waits longer still.
 func (p *pilot) pokeMailbox() {
 	if p == nil || p.box == nil {
 		return
 	}
 	p.box.mu.Lock()
-	p.box.poked = p.now()
+	p.box.poked, p.box.quiet = p.now(), time.Time{}
 	p.box.mu.Unlock()
 	select {
 	case p.box.poke <- struct{}{}:
@@ -138,6 +155,20 @@ func (p *pilot) resendSlots(keys ...string) {
 	p.pokeMailbox()
 }
 
+// registered asks for a round mailboxAfterWrite from now, unless one is due sooner, after
+// a phone's registration changed: a burst of them, as from a phone that keeps changing its
+// own, shares one round.
+func (p *pilot) registered() {
+	if p == nil || p.box == nil {
+		return
+	}
+	now := p.now()
+	p.box.mu.Lock()
+	p.box.poked = now
+	p.box.mu.Unlock()
+	p.box.dueBy(now.Round(0).Add(mailboxAfterWrite))
+}
+
 // pokeMailboxSoon asks for a round mailboxAfterWrite from now, after a write through the
 // app, unless one is due sooner: a burst's writes share the round mailboxAfterWrite after
 // its first, which brings another once the app has been quiet as long (see early).
@@ -152,10 +183,44 @@ func (p *pilot) pokeMailboxSoon(slug string) {
 	p.box.dueBy(now.Round(0).Add(mailboxAfterWrite))
 }
 
-func (b *mailboxState) nextRound() time.Time {
+// nextRound is when the next round is due at the latest, read at now.
+func (b *mailboxState) nextRound(now time.Time) time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.setBack(now)
 	return b.due
+}
+
+// setBack moves due, hold and quiet back as far as the wall clock went back since it was
+// last read, so none waits out the jump as well, and takes each time it noted after now
+// as now, so nothing paced by them waits it out either. b.mu is held.
+func (b *mailboxState) setBack(now time.Time) {
+	if back := b.seen.Sub(now); back > 0 {
+		b.due, b.hold, b.quiet = b.due.Add(-back), b.hold.Add(-back), b.quiet.Add(-back)
+		asOf := func(at time.Time) time.Time {
+			if at.After(now) {
+				return now
+			}
+			return at
+		}
+		b.poked = asOf(b.poked)
+		for key, at := range b.wrote {
+			b.wrote[key] = asOf(at)
+		}
+		for key, at := range b.copied {
+			b.copied[key] = asOf(at)
+		}
+		for key, f := range b.refused {
+			f.at = asOf(f.at)
+			b.refused[key] = f
+		}
+		for _, asked := range b.asked {
+			for i, at := range asked {
+				asked[i] = asOf(at)
+			}
+		}
+	}
+	b.seen = now
 }
 
 // paceEnd brings a round when the slot's pace ends, if its copy may have changed since
@@ -177,6 +242,24 @@ func (b *mailboxState) dueBy(at time.Time) {
 	if at.Before(b.due) {
 		b.due = at
 	}
+}
+
+// held is until when no round goes under proof, as the relay asked or refused this
+// computer, and the relay's code for it, or nothing while none is held.
+func (b *mailboxState) held(now time.Time, proof string) (until time.Time, code string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.holdsLocked(now, proof) {
+		return b.hold, b.holdCode
+	}
+	return time.Time{}, ""
+}
+
+// holdsLocked is whether the hold keeps a round under proof back. One from a refusal
+// holds back only the proof the relay refused, so under a newer one, as an answer or a
+// phone hands on, a round goes at once. b.mu is held.
+func (b *mailboxState) holdsLocked(now time.Time, proof string) bool {
+	return now.Before(b.hold) && (b.holdFor == "" || b.holdFor == proof)
 }
 
 // tooLargeApps is the apps the last round left out.
@@ -202,7 +285,7 @@ func (d *daemon) mailboxLoop() {
 			return
 		case <-p.box.poke:
 		case <-tick.C:
-			if p.now().Round(0).Before(p.box.nextRound()) {
+			if now := p.now().Round(0); now.Before(p.box.nextRound(now)) {
 				continue
 			}
 		}
@@ -220,6 +303,7 @@ type boxTarget struct {
 	expires time.Time           // a starter's
 	device  *mailbox.Revocation // a revocation's, kept in the ledger since the registration is gone
 	wake    *push.Address       // the phone to wake once a change lands, nil for none
+	phone   string              // a copy's device, by its tailnet ID
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -255,12 +339,13 @@ type bodySource struct {
 type boxRound struct {
 	d       *daemon
 	now     time.Time
+	proof   string
 	rec     mailbox.Record
 	sources map[string]bodySource // by SHA-256
 	targets []*boxTarget
 	// kept are the slots this round leaves as they were sent: of apps whose node isn't
-	// up, of builds that failed, were paced or didn't get their turn, of apps past
-	// maxBoxApp, and of devices sweepPush is yet to revoke.
+	// up, of builds that failed, were paced or unchanged or didn't get their turn, of
+	// apps past maxBoxApp, and of devices sweepPush is yet to revoke.
 	kept     map[string]bool
 	tooLarge map[string]bool
 	// rejoined are the slots of revocations whose phone holds the app's key as a member
@@ -273,7 +358,8 @@ func (d *daemon) mailboxRound() {
 	now := p.now().Round(0)
 	proof, refused := p.current()
 	box.mu.Lock()
-	held := now.Before(box.hold) || refused // the round the failure set stays due
+	box.setBack(now)
+	held := box.holdsLocked(now, proof) || now.Before(box.quiet) || refused // the round the failure set stays due
 	if !held {
 		box.due = now.Add(mailboxBackstop)
 	}
@@ -301,8 +387,9 @@ func (d *daemon) mailboxRound() {
 	box.mu.Unlock()
 	if err := box.ledger.Edit(func(r *mailbox.Record) {
 		settlePending(r, now)
-		for key := range resend {
-			if slot, ok := r.Slots[key]; ok && slot.Device == nil {
+		for key, slot := range r.Slots {
+			// A send after now is one before the wall clock was set back: it paces nothing.
+			if resend[key] && slot.Device == nil || slot.Sent.After(now) {
 				slot.Sent, slot.Early = time.Time{}, false
 				r.Slots[key] = slot
 			}
@@ -311,7 +398,7 @@ func (d *daemon) mailboxRound() {
 		log.Printf("Pilot Light: the mailbox's ledger: %v", err)
 		return
 	}
-	r := &boxRound{d: d, now: now, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
+	r := &boxRound{d: d, now: now, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
 	decided := r.plan(ctx)
 	if ctx.Err() != nil {
 		return
@@ -332,7 +419,6 @@ func (d *daemon) mailboxRound() {
 	}
 	conn := p.connectorID()
 	missing, err := p.relay.Index(ctx, proof, conn, r.names())
-	p.paid(proof, err)
 	if err != nil {
 		r.failed("sending the mailbox's index", err)
 		return
@@ -386,10 +472,12 @@ type job struct {
 // nothing builds no more, and building stops at planTimeout. Whoever that leaves out
 // stays as last sent and goes first next round, so a hung app holds back neither the
 // others nor, for long, their uploads. A person sent a copy within the pace on every
-// device isn't built, since none could be sent another.
+// device isn't built, since none could be sent another, nor is one whose copies are
+// unchanged since a round within the pace.
 func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 	d, box := r.d, r.d.pilot.box
 	decided = map[string]bool{}
+	maps.DeleteFunc(box.landed, func(_ string, at time.Time) bool { return r.now.Sub(at) >= mailboxPace || at.After(r.now) })
 	apps := map[string][]*job{}
 	for _, n := range d.snapshot() {
 		app, host := n.App(), n.DNSName()
@@ -412,7 +500,9 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 				role = RoleOwner
 			}
 			if app.keepsCopiesFor(role) {
-				people[reg.UserID] = append(people[reg.UserID], reg)
+				if !r.rekeyed(reg) {
+					people[reg.UserID] = append(people[reg.UserID], reg)
+				}
 				continue
 			}
 			// Keep Warm keeps no copy for them now: a phone that had one hears so.
@@ -424,14 +514,14 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 			for _, reg := range people[userID] {
 				keys = append(keys, slotKey(reg))
 			}
-			if !r.paced(keys...) {
+			if !r.paced(keys...) && !r.unchanged(app.Slug, keys...) {
 				jobs = append(jobs, &job{n: n, host: host, key: app.Slug + " " + userID, userID: userID, regs: people[userID]})
 			}
 		}
 		if app.Shareable && app.KeepWarm != keepWarmOff {
 			d.sh.mu.Lock()
 			for _, inv := range d.sh.st.Invites {
-				if key := starterKey(inv, host); inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && key != "" && !r.paced(key) {
+				if key := starterKey(inv, host); inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && key != "" && !r.paced(key) && !r.unchanged(app.Slug, key) {
 					jobs = append(jobs, &job{n: n, host: host, key: key, userID: starterMember(inv.ID), inv: &inv})
 				}
 			}
@@ -598,7 +688,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 				pushKey := reg.key
 				objs = append(objs, &boxTarget{key: key, app: app,
 					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: j.man.Made, Whoami: j.man.Whoami, Entries: r.entries(j.man, j.n.copies, j.userID)},
-					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration)})
+					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration), phone: reg.Device})
 			}
 		}
 	}
@@ -651,6 +741,53 @@ func (r *boxRound) paced(keys ...string) bool {
 		r.d.pilot.box.paceEnd(r.rec.Slots[key])
 	}
 	return true
+}
+
+// unchanged is whether a round within the pace found the relay holding each of the
+// slots as it built them, and neither a write through the app nor a poke came since, so a
+// build now would make them again: they're kept as they are, and another app's writes,
+// which bring a round a minute, build them once a pace at most.
+func (r *boxRound) unchanged(app string, keys ...string) bool {
+	box := r.d.pilot.box
+	box.mu.Lock()
+	wrote, poked := box.wrote[app], box.poked
+	box.mu.Unlock()
+	for _, key := range keys {
+		if at, ok := box.landed[key]; !ok || !wrote.Before(at) || !poked.Before(at) {
+			return false
+		}
+	}
+	for _, key := range keys {
+		r.kept[key] = true
+	}
+	return true
+}
+
+// rekeyed is whether the device was sent a copy of the app under another key within the
+// pace, so the first copy for its new key waits for the pace's end: a phone that changes
+// its key, as one does when the app is removed and added again, costs the relay no more
+// writes and wakes than one that keeps it.
+func (r *boxRound) rekeyed(reg keyed) bool {
+	if _, ok := r.rec.Slots[slotKey(reg)]; ok {
+		return false
+	}
+	box := r.d.pilot.box
+	box.mu.Lock()
+	at, ok := box.copied[reg.App+" "+reg.Device]
+	box.mu.Unlock()
+	if !ok || r.now.Sub(at) >= mailboxPace {
+		return false
+	}
+	box.dueBy(at.Add(mailboxPace))
+	return true
+}
+
+// copiedTo notes a copy sent to the target's device, for rekeyed.
+func (b *mailboxState) copiedTo(t *boxTarget, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	maps.DeleteFunc(b.copied, func(_ string, at time.Time) bool { return now.Sub(at) >= mailboxPace })
+	b.copied[t.app+" "+t.phone] = now
 }
 
 // early is whether a person's copy sent within the pace may go again before the pace
@@ -895,14 +1032,17 @@ type sentSlot struct {
 
 // send uploads, revocations first, each manifest and starter that changed, that the
 // relay lacks or that is due for a refresh, each after the bodies it names that the
-// relay lacks. The relay's refusal of one object skips only the objects it is or names.
-// It returns what landed.
+// relay lacks. The relay's refusal of one object skips only the objects it is or names,
+// and so does the round's first over_quota, since the relay checks its quota object by
+// object and a smaller one may still fit: a second means the box is full, and ends the
+// round. It returns what landed.
 func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[string]bool) (sent []sentSlot) {
 	p := r.d.pilot
 	uploaded := map[string]bool{}
 	var revocations, due []*boxTarget
 	early := map[string]bool{}
 	for _, t := range r.targets {
+		delete(p.box.landed, t.key)
 		slot, had := r.rec.Slots[t.key]
 		changed := !had || t.sum() != slot.Sum
 		lost := missing[t.key] || !changed && slices.ContainsFunc(t.bodies(), func(h string) bool { return missing[push.BoxBody+"/"+r.rec.Bodies[h].Name] })
@@ -922,10 +1062,16 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 			early[t.key] = true
 		case changed:
 			p.box.paceEnd(slot)
+		case !t.revocation():
+			p.box.landed[t.key] = r.now // the relay holds it as built
 		}
 	}
 	refused := map[string]bool{} // bodies, by hash
 	cut := map[string]bool{}     // bodies that didn't go this round, by hash
+	unanswered := false          // whether a body got no answer
+	full := ""                   // the object the round's first over_quota refused, a body by hash
+	var over []*boxTarget        // the targets it holds back, refused as the round ends but for a second
+	var late error               // the request the round's own deadline cut, the relay answering till then
 targets:
 	for _, t := range append(revocations, due...) {
 		// Its bodies first, so no manifest lands naming one the relay lacks.
@@ -935,6 +1081,10 @@ targets:
 				p.box.refuse(t, r.now)
 				continue targets
 			}
+			if h == full {
+				over = append(over, t)
+				continue targets
+			}
 			if cut[h] {
 				continue targets
 			}
@@ -942,7 +1092,6 @@ targets:
 				continue
 			}
 			err := r.putBody(ctx, proof, conn, h, chunk)
-			p.paid(proof, err)
 			switch {
 			case err == nil:
 				uploaded[h] = true
@@ -951,15 +1100,29 @@ targets:
 				refused[h] = true
 				p.box.refuse(t, r.now)
 				continue targets
+			case isOverQuota(err) && full == "":
+				log.Printf("[%s] Pilot Light: the mailbox has no room for a body of a copy: %v", t.app, err)
+				full, over = h, append(over, t)
+				continue targets
 			case errors.Is(err, os.ErrNotExist), isStale(err):
 				r.retry(t.app) // gone from disk since the build, or a lost race
 				continue targets
-			case !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
-				// This body didn't go, too slow for the uplink or cut off: the rest may.
+			case isBusy(err):
+				// Its name is busy on the relay, mid-write or mid-delete: the rest may go,
+				// and this one does within mailboxRetry.
 				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
 				cut[h] = true
-				r.retry(t.app)
+				p.box.dueBy(r.now.Add(mailboxRetry))
 				continue targets
+			case !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
+				// This body got no answer, too slow for the uplink or cut off: the rest may
+				// go, and it does once the wait after a round not answered in full ends.
+				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
+				cut[h], unanswered = true, true
+				continue targets
+			case outOfTime(ctx, err):
+				late = err
+				break targets
 			default:
 				r.failed("uploading a copy's body", err)
 				return sent
@@ -984,9 +1147,14 @@ targets:
 		}
 		kind, name, _ := strings.Cut(t.key, "/")
 		err = p.relay.Put(ctx, proof, conn, kind, name, object, seq, t.expires)
-		p.paid(proof, err)
 		switch {
 		case err == nil:
+			if t.phone != "" {
+				p.box.copiedTo(t, r.now)
+			}
+			if !t.revocation() {
+				p.box.landed[t.key] = r.now
+			}
 			until := slot.Until
 			if t.device == nil && t.man.Kind == mailbox.KindOff && until.IsZero() {
 				until = r.now.Add(mailbox.RevocationKept)
@@ -1007,11 +1175,35 @@ targets:
 			// gives: the clock overtakes it in time.
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
 			p.box.refuse(t, r.now)
+		case isOverQuota(err) && full == "":
+			log.Printf("[%s] Pilot Light: the mailbox has no room for a copy: %v", t.app, err)
+			full, over = t.key, append(over, t)
+		case isBusy(err):
+			log.Printf("[%s] Pilot Light: uploading a copy: %v", t.app, err) // as a body's
+			p.box.dueBy(r.now.Add(mailboxRetry))
+		case outOfTime(ctx, err):
+			late = err
+			break targets
 		default:
 			r.failed("uploading a copy", err)
 			return sent
 		}
 	}
+	if late != nil {
+		// What landed stays, and the rest goes within mailboxRetry.
+		log.Printf("Pilot Light: the mailbox's round ran out of time: %v", late)
+		p.box.dueBy(r.now.Add(mailboxRetry))
+	}
+	for _, t := range over {
+		p.box.refuse(t, r.now)
+	}
+	if unanswered {
+		p.box.unanswered(r.now)
+		return sent
+	}
+	p.box.mu.Lock()
+	p.box.silent = 0 // the relay answered the round
+	p.box.mu.Unlock()
 	return sent
 }
 
@@ -1021,6 +1213,23 @@ targets:
 func objectRefused(err error) bool {
 	var e *push.Error
 	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Code == push.CodeTooLarge || e.Code == push.CodeNotYours)
+}
+
+// isBusy is the relay holding the object's name busy, mid-write or mid-delete: a 503
+// for that object alone, where any other 5xx is the relay's own failure.
+func isBusy(err error) bool {
+	var e *push.Error
+	return errors.As(err, &e) && e.Code == push.CodeBusy
+}
+
+// outOfTime is a request the round's own deadline cut short.
+func outOfTime(round context.Context, err error) bool {
+	return !errors.As(err, new(*push.Error)) && errors.Is(round.Err(), context.DeadlineExceeded)
+}
+
+func isOverQuota(err error) bool {
+	var e *push.Error
+	return errors.As(err, &e) && e.Code == push.CodeOverQuota
 }
 
 func isStale(err error) bool {
@@ -1131,8 +1340,10 @@ func (r *boxRound) settle(sent []sentSlot) {
 // owed a revocation's wake, which carries the record so a phone with no network can act
 // on it. A phone is asked at most once a round, revocations first, since any wake has it
 // look at its whole mailbox, and twice an hour, past which the relay would hold the wake
-// back while counting it against the day's. A copy's wake the relay doesn't send is lost,
-// and holds back no upload: the phone looks at its next opening. A revocation's is owed
+// back while counting it against the day's. A copy's wakes go twice an hour to its
+// tailnet device too, whatever keys, addresses or apps it registers, so one that keeps
+// changing them can't spend the purchase's wakes. A copy's wake the relay doesn't send is
+// lost, and holds back no upload: the phone looks at its next opening. A revocation's is owed
 // until the relay sends it, finds the address gone or fails for good: while it paces the
 // wake or fails for a moment, the wake goes again at a later round, once the hour allows.
 func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot) {
@@ -1140,16 +1351,23 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 	var devices []push.Device
 	var owed []string   // the slot each device's wake is owed for, "" for a copy's
 	var later time.Time // the next round an owed wake held back here can go in
-	ask := func(to push.Address, record, slot string) {
+	ask := func(to push.Address, record, slot, phone string) {
 		id, at := to.ID(), time.Time{}
+		if phone != "" {
+			phone = "device:" + phone
+		}
 		switch {
 		case slices.ContainsFunc(devices, func(d push.Device) bool { return d.To.ID() == id }):
 			at = r.now.Add(mailboxRetry)
 		case len(box.asked[id]) >= 2:
 			at = box.asked[id][0].Add(time.Hour)
+		case phone != "" && len(box.asked[phone]) >= 2:
 		default:
 			devices, owed = append(devices, push.Device{To: to, Record: record}), append(owed, slot)
 			box.asked[id] = append(box.asked[id], r.now)
+			if phone != "" {
+				box.asked[phone] = append(box.asked[phone], r.now)
+			}
 			return
 		}
 		if slot != "" && (later.IsZero() || at.Before(later)) {
@@ -1167,12 +1385,12 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 	}
 	for _, key := range slices.Sorted(maps.Keys(rec.Slots)) {
 		if w := rec.Slots[key].Wake; w != nil {
-			ask(w.To, w.Record, key)
+			ask(w.To, w.Record, key, "")
 		}
 	}
 	for _, s := range sent {
 		if w := s.target.wake; s.changed && w != nil && !s.target.revocation() {
-			ask(*w, "", "")
+			ask(*w, "", "", s.target.phone)
 		}
 	}
 	box.mu.Unlock()
@@ -1183,7 +1401,6 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 		return
 	}
 	results, err := p.relay.Wake(ctx, proof, conn, devices)
-	p.paid(proof, err)
 	var gone []string
 	done := map[string]string{} // owed wakes that went or never will, by slot, with their record
 	for i, res := range results {
@@ -1254,28 +1471,47 @@ func (r *boxRound) retryWake(to push.Address) time.Time {
 
 // failed backs the loop off after the relay refused this computer or couldn't be
 // reached: a 402 for an hour (and none goes while the purchase stays refused, see
-// pilot.hold), a rate limit for its Retry-After, another
-// refusal for an hour, and anything else for mailboxRetry.
+// pilot.hold), a rate limit for its Retry-After, another refusal for an hour, and no
+// answer (or a 5xx) as a round the relay didn't answer in full (see unanswered).
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box
 	var e *push.Error
-	wait, hold := mailboxRetry, false
+	wait, hold, silent, under := mailboxRetry, false, false, ""
 	switch {
 	case !errors.As(err, &e) || e.Status >= 500:
+		silent = true
 	case e.Code == push.CodeNotSubscribed:
 		what, wait = "the relay doesn't take this computer's purchase for the mailbox", time.Hour
 	case e.Status == http.StatusTooManyRequests:
 		wait, hold = max(e.RetryAfter, time.Minute), true
 	default:
-		wait, hold = time.Hour, true
+		wait, hold, under = time.Hour, true, r.proof
 	}
 	log.Printf("Pilot Light: %s: %v", what, err)
+	if silent {
+		box.unanswered(r.now)
+		return
+	}
 	box.mu.Lock()
+	box.silent = 0
 	if hold {
-		box.hold = r.now.Add(wait)
+		box.hold, box.holdCode, box.holdFor = r.now.Add(wait), refusalCode(e), under
 	}
 	box.mu.Unlock()
 	box.dueBy(r.now.Add(wait))
+}
+
+// unanswered backs the loop off after a round the relay didn't answer in full: no round
+// for mailboxRetry, twice as long at each such round in a row, up to mailboxRetryMax,
+// since each round builds every copy before it asks the relay anything. No write or
+// registration brings a round before that wait ends, only a poke.
+func (b *mailboxState) unanswered(now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.silent = min(max(2*b.silent, mailboxRetry), mailboxRetryMax)
+	if b.quiet = now.Add(b.silent); b.quiet.Before(b.due) {
+		b.due = b.quiet
+	}
 }
 
 func set(names []string) map[string]bool {

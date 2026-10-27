@@ -551,9 +551,11 @@ ovenlight pilot-light
 
 says whether Pilot Light covers this computer. While it does, the connector checks in
 with Pilot Light's relay every five minutes, and when two check-ins go missing (the
-computer asleep or offline), your phone gets an alert. A connector that stops on purpose,
-as for a restart, says so first, so no alert follows. For a computer that sleeps every
-night, turn it off:
+computer asleep or offline), your phone gets an alert. After that alert the connector
+checks in again once the computer has been awake for 10 minutes, so a Mac's short wakes
+while it sleeps (Power Nap) bring no more. A connector that stops on purpose, as for a
+restart, says so first, so no alert follows. For a computer that sleeps every night, turn
+it off:
 
 ```sh
 ovenlight pilot-light alerts off

@@ -369,6 +369,9 @@ struct RootView: View {
                 KeepWarmSession.setAway(true)
             case .active:
                 lock.willBecomeActive()
+                // The look this return brings registers again, and hears whether Pilot Light
+                // started or lapsed.
+                PushRegistration.shared.cameToFront()
                 Task {
                     await PushRegistration.shared.readAuthorization()
                     if let line = await PushRegistration.shared.guestPrompt(apps: registry.apps) {

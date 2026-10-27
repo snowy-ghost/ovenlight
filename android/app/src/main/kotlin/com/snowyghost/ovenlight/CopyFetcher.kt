@@ -3,7 +3,6 @@ package com.snowyghost.ovenlight
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -50,7 +49,16 @@ object CopyFetcher {
         if (answer.status != 200 || manifest?.entry(start) == null) return Outcome.Failed
         // Each body once, read up to the size its manifest gives it.
         val missing = manifest.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
-            .filterKeys { !store.hasBody(it, storeID) }.entries.iterator()
+            .filterKeys { !store.hasBody(it, storeID) }
+        val complete = eachBody(missing) { hash, size -> fetchBody(hash, size, host, storeID, send, store) }
+        // Cancelled: the store is going, and nothing may bring its copy back.
+        if (!complete || !currentCoroutineContext().isActive) return Outcome.Failed
+        return if (runCatching { store.commit(answer.body, now, storeID) }.isSuccess) Outcome.Updated else Outcome.Failed
+    }
+
+    /** Brings each of [bodies], a body's hash to the size it's read up to, [PARALLEL] at a time: false once one fails, and no more are started. */
+    suspend fun eachBody(bodies: Map<String, Long>, bring: suspend (hash: String, size: Long) -> Boolean): Boolean {
+        val missing = bodies.entries.iterator()
         val next = Mutex()
         val complete = AtomicBoolean(true)
         coroutineScope {
@@ -58,14 +66,12 @@ object CopyFetcher {
                 launch {
                     while (complete.get()) {
                         val (hash, size) = next.withLock { if (missing.hasNext()) missing.next() else null } ?: break
-                        if (!fetchBody(hash, size, host, storeID, send, store)) complete.set(false)
+                        if (!bring(hash, size)) complete.set(false)
                     }
                 }
             }
         }
-        // Cancelled: the store is going, and nothing may bring its copy back.
-        if (!complete.get() || !currentCoroutineContext().isActive) return Outcome.Failed
-        return if (runCatching { store.commit(answer.body, now, storeID) }.isSuccess) Outcome.Updated else Outcome.Failed
+        return complete.get()
     }
 
     private suspend fun fetchBody(hash: String, size: Long, host: String, storeID: UUID, send: Send, store: CopyStore): Boolean {
@@ -74,11 +80,6 @@ object CopyFetcher {
         return runCatching { store.writeBody(answer.body, hash, storeID) }.isSuccess
     }
 
-    private suspend fun get(send: Send, url: String, cap: Long): FetchResponse? = try {
-        send(Request.Builder().url(url).tag(Cap::class.java, Cap(cap)).build())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
-    }
+    private suspend fun get(send: Send, url: String, cap: Long): FetchResponse? =
+        fetchOrNull { send(Request.Builder().url(url).tag(Cap::class.java, Cap(cap)).build()) }
 }

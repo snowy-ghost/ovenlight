@@ -64,8 +64,11 @@ object OvenlightTag {
 typealias Fetch = suspend (URI) -> FetchResponse?
 
 /** [fetch]'s answer, with a failure of that one request as no answer, so it never costs the other hosts theirs. */
-internal suspend fun fetchOrNull(fetch: Fetch, url: URI): FetchResponse? = try {
-    fetch(url)
+internal suspend fun fetchOrNull(fetch: Fetch, url: URI): FetchResponse? = fetchOrNull { fetch(url) }
+
+/** A request's answer, with a failure of that one request, building it included, as no answer. */
+internal suspend fun fetchOrNull(request: suspend () -> FetchResponse?): FetchResponse? = try {
+    request()
 } catch (e: CancellationException) {
     throw e
 } catch (_: Exception) {

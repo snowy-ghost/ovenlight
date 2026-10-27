@@ -209,10 +209,15 @@ func isStream(h http.Header) bool {
 	return mt == "text/event-stream"
 }
 
-// secretNames are query parameters that carry credentials: OAuth's, and the ones apps
-// name after what they hold.
-var secretNames = []string{"code", "state", "key", "apikey", "api_key", "auth", "sig", "signature", "session", "sid",
-	"otp", "nonce", "ticket", "jwt", "pass", "passwd", "pwd"}
+// secretParts are what the name of a query parameter that carries a credential holds,
+// as apps name them after what they hold (invite_code, accessKey, X-Amz-Signature,
+// sessionid, passcode), and secretNames the names too short to look for within others
+// (sig within assignee or design), OAuth's state among them. An ordinary name that holds
+// a part (author, keyword, zipcode) keeps its path out of copies too.
+var (
+	secretParts = []string{"key", "code", "auth", "sess", "pass", "signature", "cred", "token", "secret"}
+	secretNames = []string{"state", "sig", "sid", "otp", "nonce", "ticket", "jwt", "pwd", "pin"}
+)
 
 // secretQuery reports whether a query has a parameter that may be a secret, or can't be
 // read at all.
@@ -226,8 +231,7 @@ func secretQuery(raw string) bool {
 	}
 	for name := range q {
 		name = strings.ToLower(name)
-		if slices.Contains(secretNames, name) || strings.Contains(name, "token") || strings.Contains(name, "secret") ||
-			strings.Contains(name, "password") {
+		if slices.Contains(secretNames, name) || slices.ContainsFunc(secretParts, func(part string) bool { return strings.Contains(name, part) }) {
 			return true
 		}
 	}
@@ -535,8 +539,8 @@ func wanted(rs []Request, now time.Time) []Request {
 	return rs
 }
 
-// budget is how many bytes of bodies a build may still keep, so bodies past maxCopy are
-// never written.
+// budget is how many bytes of bodies and kept headers a build may still keep, so bodies
+// past maxCopy are never written, nor a manifest that large.
 type budget struct {
 	mu   sync.Mutex
 	left int64
@@ -604,7 +608,7 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	now := s.Now()
 	keepLast := func(i int) *Entry {
 		e, ok := last[requests[i].Path]
-		if !ok || now.Sub(requests[i].Answered) > requestTTL || !b.take(e.Size) {
+		if !ok || now.Sub(requests[i].Answered) > requestTTL || !b.take(e.weight()) {
 			return nil
 		}
 		return &e
@@ -701,15 +705,22 @@ func (s *Store) fetchOne(ctx context.Context, m *member, r Request, host string,
 		return result{outcome: failed}
 	case len(body) > maxBody:
 		return result{outcome: gone}
-	case !b.take(int64(len(body))):
-		return result{outcome: failed}
 	}
 	sum := sha256.Sum256(body)
-	hash := hex.EncodeToString(sum[:])
-	if s.writeBody(m, hash, body) != nil {
+	e := &Entry{Path: r.Path, Status: resp.StatusCode, Headers: headers, Body: hex.EncodeToString(sum[:]), Size: int64(len(body))}
+	if !b.take(e.weight()) || s.writeBody(m, e.Body, body) != nil {
 		return result{outcome: failed}
 	}
-	return result{outcome: kept, entry: &Entry{Path: r.Path, Status: resp.StatusCode, Headers: headers, Body: hash, Size: int64(len(body))}}
+	return result{outcome: kept, entry: e}
+}
+
+// weight is what an entry takes of its copy's budget: its body and its kept headers.
+func (e *Entry) weight() int64 {
+	n := e.Size
+	for name, value := range e.Headers {
+		n += int64(len(name) + len(value))
+	}
+	return n
 }
 
 // copiedHeaders are the response headers a copy keeps: what the body is, and the security
@@ -719,7 +730,8 @@ var copiedHeaders = []string{"Content-Type", "Content-Language", "Content-Securi
 	"Cross-Origin-Embedder-Policy", "Cross-Origin-Resource-Policy"}
 
 // keptHeaders picks the headers a copy keeps. A redirect keeps its Location, and is kept
-// only when that stays on the app's own host.
+// only when that stays on the app's own host, with no query that may hold a secret and
+// no fragment, where a token can come too (as OAuth's implicit flow puts it).
 func keptHeaders(resp *http.Response, host string) (map[string]string, bool) {
 	h := map[string]string{}
 	for _, name := range copiedHeaders {
@@ -730,7 +742,7 @@ func keptHeaders(resp *http.Response, host string) (map[string]string, bool) {
 	if isRedirect(resp.StatusCode) {
 		loc := resp.Header.Get("Location")
 		u, err := url.Parse(loc)
-		if !sameOrigin(loc, host) || err != nil || secretQuery(u.RawQuery) {
+		if !sameOrigin(loc, host) || err != nil || secretQuery(u.RawQuery) || strings.Contains(loc, "#") {
 			return nil, false
 		}
 		h["Location"] = loc

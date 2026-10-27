@@ -42,12 +42,13 @@ const (
 )
 
 // Passing reports whether a failed result may go through if tried again: the push
-// service couldn't be reached, failed itself or asked for a pause. The reasons are APNs's
-// and FCM's.
+// service couldn't be reached, failed itself or asked for a pause, or FCM turned down the
+// relay's access token, which the relay signs again for the next send. The reasons are
+// APNs's and FCM's.
 func (res Result) Passing() bool {
 	switch res.Reason {
 	case "Unreachable", "TooManyRequests", "InternalServerError", "ServiceUnavailable", "Shutdown",
-		"UNAVAILABLE", "INTERNAL", "QUOTA_EXCEEDED":
+		"UNAVAILABLE", "INTERNAL", "QUOTA_EXCEEDED", "UNAUTHENTICATED":
 		return true
 	}
 	code, ok := strings.CutPrefix(res.Reason, "HTTP ")
@@ -63,13 +64,14 @@ const (
 	CodeOverQuota         = "over_quota"
 	CodeNotYours          = "not_yours"
 	CodeTooLarge          = "too_large"
+	CodeBusy              = "busy"
 )
 
 // Error is the relay's refusal.
 type Error struct {
 	Status     int
 	Code       string
-	Message    string
+	Message    string // the connector's own, for a refusal Hold answers in the relay's place
 	RetryAfter time.Duration
 }
 
@@ -92,27 +94,36 @@ type Relay struct {
 	// Hold, when set, answers a request under proof in the relay's place: an error it
 	// returns, the request returns without sending anything.
 	Hold func(proof string) error
+	// Done, when set, takes how each request under proof ended, Hold's answer included.
+	Done func(proof string, err error)
 }
 
 // Send hands the relay sealed messages, MaxBatch at a time, and returns what became of
 // each, in order. It stops at the first batch the relay refuses. With none it sends one
 // empty batch, which asks the relay about the purchase alone.
 func (r *Relay) Send(ctx context.Context, proof, connector string, msgs []Outgoing) ([]Result, error) {
+	return batched(ctx, r, "/v1/send", proof, connector, "messages", msgs)
+}
+
+// batched posts items to path as field, MaxBatch at a time, and returns what became of
+// each, in order. It stops at the first batch the relay refuses. With none it sends one
+// empty batch.
+func batched[T any](ctx context.Context, r *Relay, path, proof, connector, field string, items []T) ([]Result, error) {
 	var results []Result
-	for start := 0; start == 0 || start < len(msgs); start += MaxBatch {
-		batch := msgs[start:min(start+MaxBatch, len(msgs))]
+	for start := 0; start == 0 || start < len(items); start += MaxBatch {
+		batch := items[start:min(start+MaxBatch, len(items))]
 		if batch == nil {
-			batch = []Outgoing{} // the relay takes a list, never null
+			batch = []T{} // the relay takes a list, never null
 		}
 		var reply struct {
 			Results []Result `json:"results"`
 		}
-		err := r.post(ctx, "/v1/send", proof, map[string]any{"connector": connector, "messages": batch}, &reply)
+		err := r.post(ctx, path, proof, map[string]any{"connector": connector, field: batch}, &reply)
 		if err != nil {
 			return results, err
 		}
 		if len(reply.Results) != len(batch) {
-			return results, fmt.Errorf("the relay answered %d results for %d messages", len(reply.Results), len(batch))
+			return results, fmt.Errorf("the relay answered %d results for %d %s", len(reply.Results), len(batch), field)
 		}
 		results = append(results, reply.Results...)
 	}
@@ -147,8 +158,13 @@ func (r *Relay) post(ctx context.Context, path, proof string, body map[string]an
 	if err != nil {
 		return err
 	}
-	return r.do(ctx, http.MethodPost, path, proof, data, http.Header{"Content-Type": {"application/json"}}, reply)
+	return r.do(ctx, http.MethodPost, path, proof, data, http.Header{"Content-Type": {"application/json"}}, reply, maxAnswer)
 }
+
+// maxAnswer is the most of an answer from the relay the connector reads, but for the
+// index's, whose missing names are as many as the up to 4 MiB of names it sends:
+// maxIndexAnswer.
+const maxAnswer, maxIndexAnswer = 1 << 20, 8 << 20
 
 // requestTimeout is how long a request to the relay may take: 20 seconds, plus what its
 // body needs at 32 KiB a second, so an 8 MiB body has over four minutes on a slow uplink.
@@ -156,8 +172,12 @@ func requestTimeout(size int) time.Duration {
 	return 20*time.Second + time.Duration(size)*time.Second/(32<<10)
 }
 
-// do sends one request carrying proof, and hands Answered what the answer says of it.
-func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any) error {
+// do sends one request carrying proof, reads up to max of the answer, hands Answered what
+// it says of the proof, and Done how it ended.
+func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any, max int64) (err error) {
+	if r.Done != nil {
+		defer func() { r.Done(proof, err) }()
+	}
 	if r.Hold != nil {
 		if err := r.Hold(proof); err != nil {
 			return err
@@ -180,21 +200,23 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		return err
 	}
 	defer resp.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, max))
 	if err != nil {
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
+		// What the relay says reaches the owner's agent, in status and in what notify
+		// answers, so it's taken only as the connector knows it: a code of lowercase words,
+		// none of the relay's own text, and a Retry-After of a day at most, its longest limit.
 		e := &Error{Status: resp.StatusCode}
 		var fields struct {
-			Error string `json:"error"`
-			Code  string `json:"code"`
+			Code string `json:"code"`
 		}
-		if json.Unmarshal(answer, &fields) == nil {
-			e.Code, e.Message = fields.Code, fields.Error
+		if json.Unmarshal(answer, &fields) == nil && len(fields.Code) <= 40 && strings.Trim(fields.Code, "abcdefghijklmnopqrstuvwxyz_") == "" {
+			e.Code = fields.Code
 		}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
-			e.RetryAfter = time.Duration(s) * time.Second
+			e.RetryAfter = time.Duration(min(s, 24*60*60)) * time.Second
 		}
 		return e
 	}

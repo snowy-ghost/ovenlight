@@ -1,16 +1,9 @@
 package com.snowyghost.ovenlight
 
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import com.snowyghost.ovenlight.core.Core
 import java.io.File
 import java.security.GeneralSecurityException
-import java.security.InvalidKeyException
-import java.security.KeyStore
 import java.util.Base64
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -75,39 +68,6 @@ interface Sealing {
 }
 
 /**
- * The push keys' seal: an AES-256 key in Android Keystore with no lock limit, so a locked phone
- * that has been unlocked since it started can open a wake's revocation, as iPhone's keys are
- * readable after the first unlock. Keystore holds no X25519 key below Android 13, so the push
- * keys are sealed under this one instead.
- */
-class KeystorePushSeal : CopySeal {
-    override fun seal(plain: ByteArray, name: String): ByteArray =
-        CopySeal.sealed(Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }, plain, name)
-
-    override fun open(sealed: ByteArray, name: String): ByteArray =
-        CopySeal.opened({ Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key(), it) } }, sealed, name)
-
-    override val isLocked: Boolean get() = false
-
-    override fun newKey() {
-        // Never setUnlockedDeviceRequired: see the class.
-        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
-    }
-
-    private fun key(): SecretKey =
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as? SecretKey ?: throw InvalidKeyException("no key")
-
-    private companion object {
-        const val ALIAS = "pilot-light-push-keys"
-    }
-}
-
-/**
  * This phone's push keys for Pilot Light: one X25519 key for each app, made by the Go core, so a
  * connector, which gets only its own app's public key, can seal only what opens as that app
  * (PushKeys.swift says why one key for every app won't do). The private halves live in one file
@@ -121,21 +81,27 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     @Serializable
     private class Saved(val owner: Boolean, val key: String)
 
-    /** The app's key, which the app makes and keeps on first use ([create]). [owner]: the owner's own app, whose connector's sleep alert opens with it. */
+    /**
+     * The app's key, which the app makes and keeps on first use ([create]). [owner]: the owner's
+     * own app, whose connector's sleep alert opens with it. Null while one can't be kept, as
+     * while Keystore refuses or the file can't be written: what needs it waits for the next try.
+     */
     @Synchronized
     fun key(host: String, owner: Boolean, create: Boolean): ByteArray? {
         val name = Discovery.normalizedHost(host)
         val saved = read() ?: return null
         saved[name]?.let { found ->
             opened(name, found)?.let { key ->
-                if (found.owner != owner) write(saved + (name to Saved(owner, found.key)))
+                if (found.owner != owner) runCatching { write(saved + (name to Saved(owner, found.key))) }
                 return key
             }
         }
         if (!create) return null
-        val key = sealing.newPushKey()
-        write(saved + (name to Saved(owner, Base64.getEncoder().encodeToString(sealed(key, name)))))
-        return key
+        return runCatching {
+            val key = sealing.newPushKey()
+            write(saved + (name to Saved(owner, Base64.getEncoder().encodeToString(sealed(key, name)))))
+            key
+        }.getOrNull()
     }
 
     /** Every app's key, for a notification or a wake's record to be tried with, and for the keys of apps gone to be found and forgotten (see PushRegistration). */
@@ -145,12 +111,15 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     /** The public half, as connectors take it: its raw 32 bytes in standard base64. */
     fun publicKey(key: ByteArray): String = Base64.getEncoder().encodeToString(sealing.publicKey(key))
 
-    /** An app removed from Ovenlight: what its connector still seals no longer opens. */
+    /**
+     * An app removed from Ovenlight: what its connector still seals no longer opens. While the
+     * file can't be written, the key stays for the next launch's sweep (see PushRegistration).
+     */
     @Synchronized
     fun delete(host: String) {
         val saved = read() ?: return
         val name = Discovery.normalizedHost(host)
-        if (name in saved) write(saved - name)
+        if (name in saved) runCatching { write(saved - name) }
     }
 
     private fun opened(host: String, saved: Saved): ByteArray? = runCatching { seal.open(Base64.getDecoder().decode(saved.key), host) }.getOrNull()
@@ -181,7 +150,11 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     private fun write(saved: Map<String, Saved>) = CopyStore.write(file, json.encodeToString(saved).toByteArray())
 
     companion object {
-        /** This phone's own key, which only the test notification Pilot Light sends after a purchase is sealed to: never an app's host. */
+        /**
+         * This phone's own key, which only the test notification Pilot Light sends after a purchase
+         * is sealed to: never an app's host. The sweep of apps' keys passes it by, and it goes once
+         * this phone holds no purchase (PilotLightStore.cameToFront).
+         */
         const val SELF_HOST = "self"
         private val json = Json { ignoreUnknownKeys = true }
     }

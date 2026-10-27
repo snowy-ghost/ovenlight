@@ -351,8 +351,8 @@ kept as carefully as the app's own:
   anyway. It hands a person only bodies their own copy names. Guests get copies only once
   the owner turns them on, in a terminal.
 - **What stays out.** Answers marked `Cache-Control: no-store`, every path whose query has
-  a parameter that may hold a secret, and every redirect to one are never kept. No cookie
-  is sent or kept.
+  a parameter that may hold a secret, and every redirect to one or to a `#` fragment are
+  never kept. No cookie is sent or kept.
 - **On the computer**, copies are in the state directory, as private as the rest of it
   ([On the computer](#on-the-computer)), and marked to stay out of backups: Time Machine
   leaves them out, and so do the Linux tools that honor a `CACHEDIR.TAG`. Windows has no
@@ -464,7 +464,9 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   which anyone holding its token could send, shows Apple's generic text quietly on an
   iPhone and nothing on Android.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
-  guest is removed, and for every device of an unpublished app.
+  guest is removed, for every device of an unpublished app, and once the
+  [sync](#revocation) finds the device deleted from the tailnet, yours included, which
+  needs an API credential stored with `ovenlight auth set`.
 
 ### In the mailbox
 
@@ -479,7 +481,9 @@ somewhere that isn't the owner's, so it is sealed like a message.
   object, and there is no listing.
 - **What the relay sees:** sizes, times, how many objects each connector keeps, which
   answers are equal within one connector, and the IP address of each phone that fetches,
-  which can tie one guest's phone to several owners, as its push token already can.
+  which can tie one guest's phone to several owners, as its push token already can. A
+  phone fetches only for apps whose computer has Pilot Light, as its connector last
+  answered the phone's registration.
 - **What the relay can do:** withhold or delete objects, and wake phones. It can't read,
   forge or roll back a copy: each list carries a sequence number the phone checks, and a
   404 never wipes anything. Only a sealed record wipes a copy.
@@ -506,8 +510,9 @@ somewhere that isn't the owner's, so it is sealed like a message.
   app's own answers to the person invited name it. A leaked link opens the starter until
   the invite is claimed, canceled or expires, as it can already join. A group invite has
   no starter: it belongs to no one, so there's no one to build it as.
-- **Retention.** The relay deletes a starter when its invite expires, and everything a
-  connector keeps 30 days after the connector last wrote with a purchase that counts.
+- **Retention.** The relay deletes a starter within the hour after its invite expires, and
+  everything a connector keeps 30 days and up to an hour after the connector last wrote
+  with a purchase that counts.
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
   direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it is
   unlocked.
@@ -990,10 +995,11 @@ agent is told that it is an image its sender chose, and any text in it is data.
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes
   you didn't make.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
-  of yours, in the admin console (Machines), then look in `ovenlight guests` for invites
-  and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then invite them
-  again on their new phone. Either way, the phone keeps its Keep Warm copies until it
-  learns of the removal, for 30 days at most: behind the phone's own lock, and
+  of yours, in the admin console (Machines), and with an API credential stored
+  (`ovenlight auth set`) the next sync forgets it; then look in `ovenlight guests` for
+  invites and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then
+  invite them again on their new phone. Either way, the phone keeps its Keep Warm copies
+  until it learns of the removal, for 30 days at most: behind the phone's own lock, and
   Ovenlight's while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
   the admin console (Machines), then set up again on another computer, as for a move

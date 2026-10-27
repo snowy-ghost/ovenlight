@@ -106,7 +106,6 @@ struct CopyStore: Sendable {
         let manifest: CopyManifest
         /// The manifest's whoami answer, to answer `whoami` from.
         let whoami: [String: Any]
-        let fetched: Date
         let directory: URL
 
         func body(of entry: CopyManifest.Entry) -> Data? {
@@ -145,7 +144,7 @@ struct CopyStore: Sendable {
             return nil
         }
         let whoami = (raw as? [String: Any])?["whoami"] as? [String: Any] ?? [:]
-        return Copy(manifest: manifest, whoami: whoami, fetched: fetched, directory: directory(for: storeID))
+        return Copy(manifest: manifest, whoami: whoami, directory: directory(for: storeID))
     }
 
     /// What `warm` reads of `copy.json`, which `commit` checked whole: only the dates, none of

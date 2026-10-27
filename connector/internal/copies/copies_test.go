@@ -52,6 +52,15 @@ func TestKeepable(t *testing.T) {
 		{"a token", "GET", "/api?Access_Token=abc", nil, 200, nil, false},
 		{"a key", "GET", "/share?key=abc", nil, 200, nil, false},
 		{"a password", "GET", "/login?userPassword=abc", nil, 200, nil, false},
+		{"an invite code", "GET", "/join?invite_code=abc", nil, 200, nil, false},
+		{"a signed URL", "GET", "/file?X-Amz-Credential=a&X-Amz-Signature=b", nil, 200, nil, false},
+		{"an access key", "GET", "/file?access_key=abc", nil, 200, nil, false},
+		{"a session ID", "GET", "/app?sessionid=abc", nil, 200, nil, false},
+		{"a passcode", "GET", "/door?passcode=1234", nil, 200, nil, false},
+		{"a PIN", "GET", "/door?PIN=1234", nil, 200, nil, false},
+		{"an authorization", "GET", "/api?authorization=abc", nil, 200, nil, false},
+		{"a value that names a key", "GET", "/list?sort=key", nil, 200, html, true},
+		{"an ordinary name that holds sig", "GET", "/tasks?assignee=sam", nil, 200, html, true},
 		{"a query that can't be read", "GET", "/x?a=%zz", nil, 200, nil, false},
 		{"an ordinary query", "GET", "/search?q=soup&page=2", nil, 200, html, true},
 		{"a path too long to keep", "GET", "/search?q=" + strings.Repeat("a", maxPath), nil, 200, html, false},
@@ -204,6 +213,8 @@ func recipes(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://example.com/", http.StatusFound)
 	case "/login":
 		http.Redirect(w, r, "/session?token=abc", http.StatusFound)
+	case "/signin":
+		http.Redirect(w, r, "/#access_token=abc", http.StatusFound)
 	case "/me":
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte("private"))
@@ -241,7 +252,7 @@ func TestBuildDuringWrites(t *testing.T) {
 func TestBuildReplaysAsTheMember(t *testing.T) {
 	s, _ := storeIn(t)
 	a := newApp(t, recipes)
-	for _, p := range []string{"/app.js", "/old", "/away", "/login", "/me", "/broken", "/deleted"} {
+	for _, p := range []string{"/app.js", "/old", "/away", "/login", "/signin", "/me", "/broken", "/deleted"} {
 		opens(t, s, "sam", p, "")
 	}
 	man, err := s.Build(t.Context(), "sam", host, map[string]string{"role": "guest"}, a.fetchAs("guest:sam"))
@@ -273,7 +284,8 @@ func TestBuildReplaysAsTheMember(t *testing.T) {
 	if body, _ := os.ReadFile(path); string(body) != "<h1>Recipes for guest:sam</h1>" || home.Size != int64(len(body)) {
 		t.Errorf("body = %q", body)
 	}
-	// Paths that are gone, became no-store, or redirect away or to a secret aren't asked
+	// Paths that are gone, became no-store, or redirect away or to a secret (a token in
+	// a fragment, too) aren't asked
 	// again, but one that failed is, and the start page, once answered, is kept like the rest.
 	if got := paths(s, "sam"); got != "/app.js /old /broken /" {
 		t.Errorf("kept = %v", got)
@@ -627,6 +639,34 @@ func TestTheLimitHoldsOnDisk(t *testing.T) {
 	}
 	if named > maxCopy || written != named {
 		t.Errorf("named %d bytes, wrote %d, limit %d", named, written, maxCopy)
+	}
+}
+
+// Kept headers count toward the copy's limit as its bodies do: a huge header on every
+// answer can't make a copy, and so a manifest, past it.
+func TestKeptHeadersCountTowardTheLimit(t *testing.T) {
+	s, _ := storeIn(t)
+	csp := "default-src 'self' " + strings.Repeat("x", 1<<20)
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", csp)
+		w.Write([]byte("small"))
+	})
+	for i := range 64 {
+		opens(t, s, "sam", "/asset"+strconv.Itoa(i), "")
+	}
+	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var size int64
+	for _, e := range man.Entries {
+		size += e.Size
+		for name, value := range e.Headers {
+			size += int64(len(name) + len(value))
+		}
+	}
+	if size > maxCopy || entry(man, "/") == nil {
+		t.Errorf("%d entries, %d bytes with their headers, limit %d", len(man.Entries), size, maxCopy)
 	}
 }
 
