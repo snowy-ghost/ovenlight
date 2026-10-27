@@ -1097,12 +1097,17 @@ targets:
 			case errors.Is(err, os.ErrNotExist), isStale(err):
 				r.retry(t.app) // gone from disk since the build, or a lost race
 				continue targets
-			case isBusy(err), !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
-				// Its name is busy on the relay, mid-write or mid-delete, or it got no answer,
-				// too slow for the uplink or cut off: the rest may go, and this one does once
-				// its own wait ends.
+			case isBusy(err):
+				// Its name is busy on the relay, mid-write or mid-delete: the rest may go, and
+				// this one does once its own wait ends.
 				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
 				p.box.refuse(name, h, r.now, err)
+				continue targets
+			case !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
+				// It got no answer, too slow for the uplink or cut off: the rest may go, and
+				// this one waits, with the copies that name it (see noAnswer).
+				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
+				p.box.noAnswer(r.now, name, h, slices.DeleteFunc(slices.Clone(due), func(o *boxTarget) bool { return !slices.Contains(o.bodies(), h) }))
 				continue targets
 			case outOfTime(ctx, err):
 				late = err
@@ -1133,6 +1138,9 @@ targets:
 		err = p.relay.Put(ctx, proof, conn, kind, name, object, seq, t.expires)
 		switch {
 		case err == nil:
+			p.box.mu.Lock()
+			delete(p.box.refused, t.key) // its waits start over
+			p.box.mu.Unlock()
 			if t.phone != "" {
 				p.box.copiedTo(t, r.now)
 			}
@@ -1227,9 +1235,9 @@ type refusal struct {
 // refuse notes that the relay didn't take the object, holding sum, for err, so it doesn't
 // go again, or cost a write, before waiting says. Refused for what it holds, it waits the
 // pace, and unchanged mailboxRefresh. With no room for it, it waits an hour, as a full box
-// does, with its name busy mailboxRetry, and with no answer mailboxRetry, or twice its
-// last wait if it had one, up to mailboxRetryMax: each of those brings a round for its
-// end. What the relay didn't take is kept mailboxRefresh.
+// does, and with its name busy mailboxRetry: each of those brings a round for its end. A
+// body with no answer waits as noAnswer says. What the relay didn't take is kept
+// mailboxRefresh, or until it lands.
 func (b *mailboxState) refuse(key, sum string, now time.Time, err error) {
 	b.mu.Lock()
 	maps.DeleteFunc(b.refused, func(_ string, f refusal) bool { return now.Sub(f.at) >= mailboxRefresh })
@@ -1239,8 +1247,6 @@ func (b *mailboxState) refuse(key, sum string, now time.Time, err error) {
 		f.wait = time.Hour
 	case isBusy(err):
 		f.wait = mailboxRetry
-	case !errors.As(err, new(*push.Error)):
-		f.wait = min(max(2*b.refused[key].wait, mailboxRetry), mailboxRetryMax)
 	default:
 		f.wait, f.lasting = mailboxPace, true
 	}
@@ -1249,6 +1255,28 @@ func (b *mailboxState) refuse(key, sum string, now time.Time, err error) {
 	if !f.lasting {
 		b.dueBy(now.Add(f.wait))
 	}
+}
+
+// noAnswer notes a body the relay didn't answer, and the copies that name it, which can't
+// go without it: each waits mailboxRetry, or twice the longest last wait of any of them,
+// up to mailboxRetryMax, and that brings a round for its end. The copies wait by their
+// slots, so a start page that changes at every build, as with a nonce, waits longer at
+// each try though its body has a new name each time, on every device it goes to, whatever
+// else brings a round. A removal in one of the slots meanwhile doesn't wait (see waiting).
+func (b *mailboxState) noAnswer(now time.Time, name, hash string, naming []*boxTarget) {
+	b.mu.Lock()
+	maps.DeleteFunc(b.refused, func(_ string, f refusal) bool { return now.Sub(f.at) >= mailboxRefresh })
+	wait := max(2*b.refused[name].wait, mailboxRetry)
+	for _, t := range naming {
+		wait = max(wait, 2*b.refused[t.key].wait)
+	}
+	wait = min(wait, mailboxRetryMax)
+	b.refused[name] = refusal{sum: hash, at: now, wait: wait}
+	for _, t := range naming {
+		b.refused[t.key] = refusal{sum: t.sum(), at: now, wait: wait}
+	}
+	b.mu.Unlock()
+	b.dueBy(now.Add(wait))
 }
 
 // waiting is whether the object, holding sum, still waits after the relay last didn't

@@ -2262,6 +2262,39 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 		s.refuseFor(nil)
 	}})
+	// A start page with a nonce has a new body at every build: while it gets no answer, the
+	// waits double all the same, for each device it goes to, whatever else brings a round.
+	cases = append(cases, scenario{"28 a body with no answer that changes at every build", func(t *testing.T, s *scene) {
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+		s.live(0)
+		a := s.apps["coach"]
+		a.nonce.Store(true)
+		s.refuseFor(func(path string) *push.Error {
+			if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+				return errCut
+			}
+			return nil
+		})
+		s.write("coach")
+		bodies := s.relay.putsOf(push.BoxBody)
+		if rounds, got := s.live(3*time.Hour), s.relay.putsOf(push.BoxBody)-bodies; rounds > 8 || got > 8 {
+			t.Errorf("3 hours of a body with no answer: %d rounds, %d bodies sent", rounds, got)
+		}
+		// A registration every 10 minutes brings rounds of its own.
+		bodies = s.relay.putsOf(push.BoxBody)
+		for i := range 180 {
+			if i%10 == 0 {
+				s.d.pilot.registered()
+			}
+			s.tick(time.Minute)
+		}
+		if got := s.relay.putsOf(push.BoxBody) - bodies; got > 6 {
+			t.Errorf("3 hours more, with other rounds: %d bodies sent", got)
+		}
+		a.nonce.Store(false)
+		s.refuseFor(nil)
+	}})
 	// Writes through one app bring a round a minute, which builds another app's unchanged
 	// copy once a pace at most.
 	cases = append(cases, scenario{"29 a write storm through another app", func(t *testing.T, s *scene) {
