@@ -1258,7 +1258,8 @@ final class NodeManager: ObservableObject {
             let makeSession: @MainActor () -> URLSession? = { [weak self] in
                 self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession()
             }
-            if let person = node.personIDs[host], KeepWarmSession.dropCopy(of: app, unlessFor: person, makeSession: makeSession) { continue }
+            if let person = node.personIDs[host], KeepWarmSession.dropCopy(of: app, unlessFor: person, close: { GuestManager.shared.closePages(of: [app]) },
+                                                                           makeSession: makeSession) { continue }
             KeepWarmSession.refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
         }
     }

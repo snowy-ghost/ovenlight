@@ -798,9 +798,7 @@ final class GuestManager: ObservableObject {
         let apps = apps.filter { app in !isClaiming(app) && registry?.apps.contains { $0.id == app.id } == true }
         guard let first = apps.first else { return nil }
         log.notice("access ended for \(apps.map(\.host).joined(separator: ", "), privacy: .public)")
-        if let open = router?.openApp, apps.contains(where: { $0.id == open.id }) {
-            router?.closeForGood()
-        }
+        closePages(of: apps)
         let notice = GuestNotice.accessEnded(owner: first.sharedBy ?? "Its owner", apps: apps.map(\.name))
         return Task {
             for app in apps { await registry?.remove(app.id) }
@@ -808,6 +806,15 @@ final class GuestManager: ObservableObject {
             // An alert can't present over the app's cover or a sheet.
             router?.afterClear { self.notice = notice }
         }
+    }
+
+    /// Closes the apps' pages, one on screen first: as access to them ends, and as a move
+    /// makes the copy one shows another person's (`KeepWarmSession.dropCopy`).
+    func closePages(of apps: [WebApp]) {
+        if let open = router?.openApp, apps.contains(where: { $0.id == open.id }) {
+            router?.closeForGood()
+        }
+        for app in apps { WebViewPool.shared.discard(app.id) }
     }
 
     /// Leaves someone's network on purpose: removes their apps and data, and logs out once

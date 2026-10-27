@@ -1826,6 +1826,87 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the failed fetch brought a copy back")
     }
 
+    /// Sam's copy of an app shared with him in a page the pool keeps, as while the app on his
+    /// computer is down, which a look that finds the computer leaves. `look(id)` is a look
+    /// whose whoami gives this phone's person as `id`, up to where its answers bring the
+    /// copies (`NodeManager.refreshCopies`).
+    private func samsCopyInAPage() async throws -> (app: WebApp, webView: WKWebView, look: (String) -> Void) {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        let pool = WebViewPool.shared
+        addTeardownBlock { @MainActor in pool.discard(app.id) }
+        let (webView, coordinator) = pool.webView(for: app)
+        inWindow(webView)
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        try await showDownAppsCopy(coordinator, in: webView)
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)),
+                                "/": (502, ["Ovenlight-Error": "unavailable"], Data("Recipe Box isn’t running".utf8))]
+        let nodes = NodeManager.shared
+        let (apps, openApp) = (nodes.appsForCopies, nodes.openApp)
+        addTeardownBlock { @MainActor in (nodes.appsForCopies, nodes.openApp) = (apps, openApp) }
+        nodes.appsForCopies = { [app] }
+        nodes.openApp = { nil }
+        addTeardownBlock { @MainActor in await KeepWarmSession.stopFetching(app.dataStoreID) }
+        let host = Discovery.normalizedHost(app.host)
+        return (app, webView, { id in
+            // A fetch through the node goes nowhere, and counts.
+            node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: id])
+            nodes.refreshCopies()
+        })
+    }
+
+    /// A move while the app on the computer is down, after Annie opened it, so Sam's copy
+    /// showed, and switched away: the look that finds Annie closes the page the pool kept, as
+    /// access ending closes an app's, drops Sam's copy and asks for hers.
+    func testAMovedPhoneDropsTheOldPersonsCopyAPageShows() async throws {
+        let (app, webView, look) = try await samsCopyInAPage()
+        look("guest:p-annie")
+        for _ in 0..<50 where CopyStore.shared.exists(app.dataStoreID) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the page kept Sam's copy")
+        XCTAssertNil(webView.superview, "the pool kept the page")
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the look asked for no copy of Annie's")
+    }
+
+    /// The same with the app on screen as Annie comes back to Ovenlight: the look closes it, as
+    /// access ending does, rather than leave Sam's copy in front of her.
+    func testAMovedPhoneClosesTheOldPersonsCopyOnScreen() async throws {
+        let (app, webView, look) = try await samsCopyInAPage()
+        let guests = GuestManager.shared
+        let (router, launcher) = (Router(), guests.router)
+        guests.router = router
+        addTeardownBlock { @MainActor in guests.router = launcher }
+        router.open(app)
+        NodeManager.shared.openApp = { router.openOrOpening }
+        look("guest:p-annie")
+        XCTAssertNil(router.openApp, "Sam's copy stayed on screen")
+        for _ in 0..<50 where CopyStore.shared.exists(app.dataStoreID) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the page kept Sam's copy")
+        XCTAssertNil(webView.superview, "the pool kept the page")
+    }
+
+    /// A look that takes this phone for someone other than the person its copy was built for,
+    /// as after a move, before anything drops the copy, as when a launch's look answers before
+    /// the copy's stamp is read: opening the app shows no copy of the person's before. One built
+    /// for the person the look gave opens.
+    func testACopyBuiltForAnotherPersonDoesntOpen() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let host = Discovery.normalizedHost(app.host)
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: "guest:p-annie"])
+        let refused = await session.open(appName: app.name)
+        XCTAssertNil(refused, "Sam's copy opened for Annie")
+        node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: "guest:p-sam"])
+        let opened = await session.open(appName: app.name)
+        XCTAssertNotNil(opened, "Sam's copy didn't open for him")
+        session.close()
+    }
+
     /// Ovenlight going to the background ends every fetch still in its wait, and starts none
     /// until it's back: a wait counts only time in front, and one that hasn't asked never
     /// counted as a try, so the return's look and the page back on screen each start their
