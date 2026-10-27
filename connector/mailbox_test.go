@@ -132,7 +132,7 @@ func TestMailboxRound(t *testing.T) {
 		man.Seq < clock.now().UnixMilli() || !strings.Contains(string(man.Whoami), `"role":"owner"`) {
 		t.Fatalf("the phone's manifest: %+v", man)
 	}
-	if got := bodyOf(t, relay, man.Entries[0]); got != "<h1>Hello, Alex</h1>" {
+	if got := bodyOf(t, relay, man.Entries[0]); got != `<h1>Hello, Alex</h1><script src="/app.js"></script>` {
 		t.Errorf("the start page: %q", got)
 	}
 	if other := openSlot(t, relay, tablet); other.Entries[1].Chunk != man.Entries[1].Chunk {
@@ -169,7 +169,7 @@ func TestMailboxRound(t *testing.T) {
 	clock.add(mailboxPace)
 	d.mailboxRound()
 	again := openSlot(t, relay, phone)
-	if again.Seq <= man.Seq || bodyOf(t, relay, again.Entries[0]) != "<h1>Hello, Alexandra</h1>" || len(relay.calls("/v1/wake")) != 2 {
+	if again.Seq <= man.Seq || bodyOf(t, relay, again.Entries[0]) != `<h1>Hello, Alexandra</h1><script src="/app.js"></script>` || len(relay.calls("/v1/wake")) != 2 {
 		t.Fatalf("after the change: seq %d after %d, wakes %d", again.Seq, man.Seq, len(relay.calls("/v1/wake")))
 	}
 	// The old start page's body goes from the relay a round later, once no manifest names it.
@@ -192,7 +192,7 @@ func TestMailboxRound(t *testing.T) {
 	})
 	clock.add(time.Minute)
 	d.mailboxRound()
-	if after := openSlot(t, relay, phone); bodyOf(t, relay, after.Entries[0]) != "<h1>Hello, Alexandra</h1>" {
+	if after := openSlot(t, relay, phone); bodyOf(t, relay, after.Entries[0]) != `<h1>Hello, Alexandra</h1><script src="/app.js"></script>` {
 		t.Errorf("after losing the ledger: %+v", after)
 	}
 
@@ -337,10 +337,12 @@ func (s *scene) quick() {
 }
 
 func (s *scene) keepWarm(slug, keepWarm string) {
-	n := s.d.nodes[slug]
+	n := s.d.node(slug)
 	app := n.App()
 	app.KeepWarm = keepWarm
 	n.setApp(app)
+	s.d.mu.Lock()
+	defer s.d.mu.Unlock()
 	for i := range s.d.cfg.Apps {
 		if s.d.cfg.Apps[i].Slug == slug {
 			s.d.cfg.Apps[i] = app
@@ -354,12 +356,14 @@ func (s *scene) addApp(slug string) *copyApp {
 	a := &copyApp{}
 	srv := httptest.NewServer(a)
 	s.t.Cleanup(srv.Close)
-	n := s.d.nodes[slug]
+	n := s.d.node(slug)
 	app := n.App()
 	app.Port = srv.Listener.Addr().(*net.TCPAddr).Port
 	n.setApp(app)
+	s.d.mu.Lock()
 	s.d.cfg.Apps[len(s.d.cfg.Apps)-1] = app
 	n.setOwner(s.d.cfg.Owner)
+	s.d.mu.Unlock()
 	n.copies.Now = s.clock.now
 	s.t.Cleanup(n.copies.Flush)
 	s.apps[slug] = a
@@ -370,7 +374,7 @@ func (s *scene) addApp(slug string) *copyApp {
 // view sends it, with Fetch Metadata, and to the connector's own paths as Ovenlight does,
 // without.
 func (s *scene) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
-	n := s.d.nodes[slug]
+	n := s.d.node(slug)
 	whoIsAs(n, who)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(method, "https://"+slug+".tail1.ts.net"+path, strings.NewReader(body))
@@ -454,7 +458,7 @@ func (s *scene) round(after time.Duration) {
 
 // greeting is the start page the app answers name with now.
 func (s *scene) greeting(slug, name string) string {
-	page := "<h1>Hello, " + name + "</h1>"
+	page := "<h1>Hello, " + name + `</h1><script src="/app.js"></script>`
 	if n := s.apps[slug].writes.Load(); n > 0 {
 		page += fmt.Sprintf("<p>%d writes</p>", n)
 	}
@@ -489,6 +493,9 @@ func (s *scene) starterOf(st *starter) *mailbox.Manifest {
 	}
 	var man mailbox.Manifest
 	json.Unmarshal(plain, &man)
+	if man.Kind != mailbox.KindStarter || man.Host != st.link.Host || man.Invite != st.invite.ID {
+		s.t.Fatalf("%s's starter is another's: %s", st.name, plain)
+	}
 	return &man
 }
 
@@ -1576,23 +1583,75 @@ func TestMailboxScenarios(t *testing.T) {
 			sam.gone = true // converged checks its start page, which redirects
 			s.d.cancelInvite(sam.invite.ID)
 		}},
+		{"17 starter leaves out the owner's own paths", func(t *testing.T, s *scene) {
+			// A search in a path segment and an upload's capability URL answer everyone
+			// alike, but only the owner's browsing named them: no starter carries them.
+			n := s.d.nodes["coach"]
+			for _, p := range []string{"/", "/app.js", "/api/search/divorce-lawyer", "/uploads/7f3a-ultrasound.png"} {
+				getAs(n, ownerID, p)
+			}
+			sam := s.invite("coach", "Sam")
+			s.round(0)
+			if man := s.starterOf(sam); man == nil || !slices.Equal(entryPaths(*man), []string{"/", "/app.js"}) {
+				t.Fatalf("the starter: %+v", man)
+			}
+			// Nor is the app asked for them as Sam, which would put the owner's search in
+			// Sam's history.
+			a := s.apps["coach"]
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			for _, asked := range a.asked {
+				if strings.HasPrefix(asked, "Sam ") && !slices.Contains([]string{"Sam /", "Sam /app.js", "Sam /data.json"}, asked) {
+					t.Errorf("asked as Sam: %s", asked)
+				}
+			}
+		}},
+		{"17 starter after an older build", func(t *testing.T, s *scene) {
+			// A starter an older connector built asked for every path of the owner's: the
+			// first build here still does, but keeps none the start page doesn't lead to,
+			// and the next asks for none of them.
+			n := s.d.nodes["coach"]
+			for _, p := range []string{"/", "/app.js", "/api/search/divorce-lawyer"} {
+				getAs(n, ownerID, p)
+			}
+			sam := s.invite("coach", "Sam")
+			used, opened := n.copies.Requests(n.ownerLogin())
+			n.copies.SetRequests(starterMember(sam.invite.ID), used, opened)
+			s.round(0)
+			if man := s.starterOf(sam); man == nil || !slices.Equal(entryPaths(*man), []string{"/", "/app.js"}) {
+				t.Fatalf("the starter: %+v", man)
+			}
+			a := s.apps["coach"]
+			a.mu.Lock()
+			a.asked = nil
+			a.mu.Unlock()
+			s.round(mailboxPace)
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if slices.Contains(a.asked, "Sam /api/search/divorce-lawyer") || !slices.Contains(a.asked, "Sam /app.js") {
+				t.Errorf("asked, a pace later: %v", a.asked)
+			}
+		}},
 		{"17 starter shared data", func(t *testing.T, s *scene) {
-			// Data the app answers everyone alike reaches the starter, as in the e2e: the
-			// owner's phone registered, their copy sent at a pace's end, then the invite.
+			// Data the app answers everyone alike, named by the script the start page names,
+			// reaches the starter, as in the e2e: the owner's phone registered, their copy
+			// sent at a pace's end, then the invite.
 			n := s.d.nodes["coach"]
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			whoIsAs(n, ownerID)
-			req := httptest.NewRequest("GET", "https://coach.tail1.ts.net/data.json", nil)
-			req.Header.Set("Accept", "*/*")
-			req.Header.Set("Sec-Fetch-Site", "same-origin")
-			n.ServeHTTP(httptest.NewRecorder(), req)
+			for _, p := range []string{"/app.js", "/data.json"} {
+				req := httptest.NewRequest("GET", "https://coach.tail1.ts.net"+p, nil)
+				req.Header.Set("Accept", "*/*")
+				req.Header.Set("Sec-Fetch-Site", "same-origin")
+				n.ServeHTTP(httptest.NewRecorder(), req)
+			}
 			s.round(0)
 			s.write("coach")
 			s.round(mailboxPace)
 			sam := s.invite("coach", "Sam")
 			s.round(time.Second)
-			if man := s.starterOf(sam); man == nil || !slices.Equal(entryPaths(*man), []string{"/", "/data.json"}) ||
-				bodyOf(t, s.relay, man.Entries[1]) != `{"visits": 0}` {
+			if man := s.starterOf(sam); man == nil || !slices.Equal(entryPaths(*man), []string{"/", "/app.js", "/data.json"}) ||
+				bodyOf(t, s.relay, man.Entries[2]) != `{"visits": 0}` {
 				t.Fatalf("the starter: %+v", man)
 			}
 
@@ -1601,7 +1660,7 @@ func TestMailboxScenarios(t *testing.T) {
 			s.apps["coach"].visits.Add(1)
 			kim := s.invite("coach", "Kim")
 			s.round(time.Second)
-			if man := s.starterOf(kim); man == nil || !slices.Equal(entryPaths(*man), []string{"/"}) {
+			if man := s.starterOf(kim); man == nil || !slices.Equal(entryPaths(*man), []string{"/", "/app.js"}) {
 				t.Fatalf("the starter, with the data changed: %+v", man)
 			}
 		}},
@@ -1936,5 +1995,91 @@ func claimWaited(t *testing.T, d *daemon, who Identity, key string, waited int64
 	d.handleClaim(rec, httptest.NewRequest(http.MethodPost, claimPath, strings.NewReader(string(body))), who, d.cfg.Apps[0])
 	if rec.Code != 200 {
 		t.Fatalf("claim: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A body names a path only whole: not inside a longer one, nor as its prefix.
+func TestNamesPath(t *testing.T) {
+	for body, want := range map[string]bool{
+		`<script src="/app.js"></script>`:  true,
+		`fetch('/app.js?v=2')`:             true,
+		`/app.js`:                          true,
+		`<script src="/static/app.js">`:    false,
+		`<script src="/app.jsx">`:          false,
+		`<a href="/app.js/">`:              false,
+		`see /app.json and then "/app.js"`: true,
+	} {
+		if got := namesPath(body, "/app.js"); got != want {
+			t.Errorf("%s: %v", body, got)
+		}
+	}
+}
+
+// A link carries the signing key only where this computer writes the starter itself:
+// whoever holds a link can write at the name it derives, so a sign with no starter behind
+// it lets them write one.
+func TestInviteSignsOnlyAStarterItWrites(t *testing.T) {
+	s := newScene(t, "")
+	sign := func(name string, group bool) string {
+		t.Helper()
+		var link string
+		if group {
+			res, err := s.d.createGroupInvite(name, "coach", "terminal")
+			if err != nil {
+				t.Fatal(err)
+			}
+			link = res.Link
+		} else {
+			res, err := s.d.createInvite(guestRef{To: name}, "coach", "terminal", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			link = res.Link
+		}
+		return linkField(t, link, "sign")
+	}
+	if sign("Sam", false) == "" {
+		t.Error("no sign with Pilot Light active")
+	}
+	if got := sign("Family chat", true); got != "" {
+		t.Errorf("a group link, which has no starter, carries sign %q", got)
+	}
+	s.keepWarm("coach", keepWarmOff)
+	if got := sign("Kim", false); got != "" {
+		t.Errorf("with Keep Warm off: sign %q", got)
+	}
+	s.keepWarm("coach", keepWarmOwner)
+	s.d.pilot.forgetProof()
+	if got := sign("Lee", false); got != "" {
+		t.Errorf("without Pilot Light: sign %q", got)
+	}
+}
+
+// Someone holding two links to one app can seal one's signed starter again under the
+// other's key, and the signature still checks: the invite the starter names is what tells
+// the phone it isn't this link's.
+func TestStarterNamesItsInvite(t *testing.T) {
+	s := newScene(t, "")
+	getAs(s.d.nodes["coach"], ownerID, "/")
+	sam, kim := s.invite("coach", "Sam"), s.invite("coach", "Kim")
+	s.round(0)
+	signed, err := seal.OpenBody(sam.key, s.relay.object(sam.object))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resealed, err := seal.SealBody(kim.key, signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := seal.OpenStarter(kim.key, kim.signer, resealed)
+	if err != nil {
+		t.Fatalf("the signature alone should still check: %v", err)
+	}
+	var man mailbox.Manifest
+	if err := json.Unmarshal(plain, &man); err != nil || man.Invite != sam.invite.ID || man.Invite == kim.invite.ID {
+		t.Errorf("the starter sealed again for Kim names invite %q (Sam's is %s, Kim's %s): %v", man.Invite, sam.invite.ID, kim.invite.ID, err)
+	}
+	if !s.starterCurrent(kim) {
+		t.Error("Kim's own starter")
 	}
 }
