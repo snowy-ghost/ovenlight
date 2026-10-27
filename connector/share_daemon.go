@@ -798,19 +798,16 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 			copies.Open(copiesDir(d.stateDir, g.App)).Keep(func(userID string) bool { return userID != old })
 		}
 	}
-	var starters []string
 	for _, inv := range m.Rekeyed {
 		copies.Open(copiesDir(d.stateDir, inv.App)).Keep(func(userID string) bool { return userID != starterMember(inv.ID) })
-		if n := d.node(inv.App); n != nil {
-			starters = append(starters, starterKey(inv, n.DNSName()))
-		}
 	}
-	d.pilot.resendSlots(starters...) // and pokes the mailbox, so a rename's round comes now too
 	if m.rekeyed() {
 		d.sweepCopies()
 		d.sweepPush(nil)
-		d.pilot.resend(deviceID)
 	}
+	// The round comes now, for a rename too, so no copy or starter built as the old person
+	// waits for the next write to be replaced (see moved).
+	d.pilot.pokeMailbox()
 	api, err := d.api()
 	if err != nil {
 		res.Errors = append(res.Errors, "moved, but can't change the device in the tailnet: "+err.Error())

@@ -97,7 +97,6 @@ type mailboxState struct {
 	wrote    map[string]time.Time   // each app's last write through it
 	poked    time.Time              // the last poke
 	pokes    int                    // pokeMailbox's calls (see failed)
-	resend   map[string]bool        // slots the next round sends whatever their pace (see resend)
 	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID, and a copy's by device too ("device:" ID)
 	copied   map[string]time.Time   // the copies sent within the pace, by app and device (see rekeyed)
 }
@@ -108,7 +107,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 		return nil, err
 	}
 	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{},
-		landed: map[string]time.Time{}, resend: map[string]bool{}, copied: map[string]time.Time{}}, nil
+		landed: map[string]time.Time{}, copied: map[string]time.Time{}}, nil
 }
 
 // pokeMailbox asks for a round now: something a copy depends on changed. What pokes comes
@@ -133,35 +132,6 @@ func (p *pilot) pokeMailbox() {
 	case p.box.poke <- struct{}{}:
 	default:
 	}
-}
-
-// resend has the next round send the device's copies whatever their pace, for a phone
-// moved to another person (moveDevice): it keeps nothing of the old person's for long.
-func (p *pilot) resend(device string) {
-	if p == nil || p.box == nil {
-		return
-	}
-	var keys []string
-	for _, reg := range sealable(p.reg.All()) {
-		if reg.Device == device {
-			keys = append(keys, slotKey(reg))
-		}
-	}
-	p.resendSlots(keys...)
-}
-
-// resendSlots has the next round send these slots whatever their pace: a device's, or an
-// invite's starter (starterKey).
-func (p *pilot) resendSlots(keys ...string) {
-	if p == nil || p.box == nil {
-		return
-	}
-	p.box.mu.Lock()
-	for _, key := range keys {
-		p.box.resend[key] = true
-	}
-	p.box.mu.Unlock()
-	p.pokeMailbox()
 }
 
 // registered asks for a round mailboxAfterWrite from now, unless one is due sooner, after
@@ -397,15 +367,11 @@ func (d *daemon) mailboxRound() {
 	}()
 	ctx, cancel := context.WithTimeout(live, roundTimeout)
 	defer cancel()
-	box.mu.Lock()
-	resend := box.resend
-	box.resend = map[string]bool{}
-	box.mu.Unlock()
 	if err := box.ledger.Edit(func(r *mailbox.Record) {
 		settlePending(r, now)
 		for key, slot := range r.Slots {
 			// A send after now is one before the wall clock was set back: it paces nothing.
-			if resend[key] && slot.Device == nil || slot.Sent.After(now) {
+			if slot.Sent.After(now) {
 				slot.Sent, slot.Early = time.Time{}, false
 				r.Slots[key] = slot
 			}
