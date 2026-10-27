@@ -314,7 +314,7 @@ func (p *pilot) paid(proof string, err error) {
 	answered := err == nil || errors.As(err, &e) && e.Status < 500 && e.Status != http.StatusTooManyRequests
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if e != nil && !p.heldLocked(proof) { // hold's answer is none of the relay's
+	if e != nil {
 		p.lastRefusal, p.lastRefusalAt = refusalCode(e), p.now().Round(0)
 	}
 	if answered && proof == p.st.Proof {

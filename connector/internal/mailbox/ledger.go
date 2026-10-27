@@ -54,6 +54,9 @@ type Slot struct {
 	Early bool `json:"early,omitempty"`
 	// Bodies are the bodies it names, kept listed until a manifest that drops them lands.
 	Bodies []string `json:"bodies,omitempty"`
+	// As is who a copy or starter was built as, by user ID, so one built as someone else
+	// since, as after a move, is neither kept nor paced.
+	As string `json:"as,omitempty"`
 	// Device is who a revocation is sealed for, kept until Until, since its registration
 	// is gone.
 	Device *Revocation `json:"device,omitempty"`

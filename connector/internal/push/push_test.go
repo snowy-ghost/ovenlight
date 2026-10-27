@@ -314,15 +314,15 @@ func TestRegistryKeepsPeopleApart(t *testing.T) {
 	}
 }
 
+// A failed push may pass as the relay says, whatever the push service's reason.
 func TestResultPassing(t *testing.T) {
-	for reason, want := range map[string]bool{
-		"Unreachable": true, "HTTP 503": true, "HTTP 429": true, "TooManyRequests": true, "ServiceUnavailable": true,
-		"UNAVAILABLE": true, "INTERNAL": true, "QUOTA_EXCEEDED": true, "UNAUTHENTICATED": true,
-		"HTTP 400": false, "PayloadTooLarge": false, "BadTopic": false, "": false, "THIRD_PARTY_AUTH_ERROR": false, "Unconfigured": false,
-	} {
-		if got := (Result{Status: StatusFailed, Reason: reason}).Passing(); got != want {
-			t.Errorf("Passing(%q) = %v", reason, got)
-		}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"results": [{"status": "failed", "reason": "TooManyProviderTokenUpdates", "passing": true}, {"status": "failed", "reason": "BadDeviceToken", "passing": false}]}`))
+	}))
+	defer srv.Close()
+	results, err := (&Relay{Base: srv.URL}).Wake(context.Background(), "apple:jws", "conn", []Device{{To: *apns("01")}, {To: *apns("02")}})
+	if err != nil || len(results) != 2 || !results[0].Passing || results[1].Passing {
+		t.Fatalf("Wake = %+v, %v", results, err)
 	}
 }
 

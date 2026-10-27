@@ -826,60 +826,6 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Fatalf("after Kim was removed: %+v", got)
 			}
 		}},
-		{"1 invited again", func(t *testing.T, s *scene) {
-			s.keepWarm("coach", keepWarmEveryone)
-			s.addApp("zeta")
-			s.phone("coach", ownerID, "Alex", "a1", true)
-			// Sam has zeta too, so the owner can invite his phone to coach again.
-			phone := samDev
-			phone.Tags = []string{guestTag, policy.GuestTag("zeta")}
-			sam := s.guest("coach", "Sam", phone)
-			again := func(slug string) {
-				t.Helper()
-				res, err := s.d.createInvite(guestRef{Person: sam}, slug, "terminal", false)
-				if err != nil {
-					t.Fatal(err)
-				}
-				link, _ := parseInviteLink(res.Link)
-				app, _ := s.d.cfg.Find(slug)
-				if code, out := claimApp(t, s.d, phone, link.Key, app); code != 200 {
-					t.Fatalf("claiming %s: %d %v", slug, code, out)
-				}
-			}
-			again("zeta")
-			tablet := s.phone("coach", phone, "Sam", "b2", true)
-			s.round(0)
-			if _, err := s.d.revoke(sam, "coach", true); err != nil {
-				t.Fatal(err)
-			}
-			s.round(mailboxPace)
-			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
-				t.Fatalf("after the removal: %+v", got)
-			}
-
-			// Sam is invited again and claims on the same phone, whose key for the app
-			// stayed. While the app can't build his copy, the revocation goes no more:
-			// not sent, not woken for, not kept.
-			again("coach")
-			if rec := s.send("coach", phone, http.MethodPost, pushPath, tablet.body(true)); rec.Code != 200 {
-				t.Fatalf("registering again: %d %s", rec.Code, rec.Body)
-			}
-			s.send("coach", phone, http.MethodGet, "/", "")
-			a := s.apps["coach"]
-			a.down.Store(true)
-			from := s.requests()
-			s.round(mailboxPace)
-			if puts := s.manifestPuts(from); slices.Contains(puts, slotOf(t, tablet.device)) {
-				t.Errorf("sent to the phone a member again: %v", puts)
-			}
-			if w := s.wakesOf(tablet, from); slices.ContainsFunc(w, func(r string) bool { return r != "" }) {
-				t.Errorf("woken with a record: %v", w)
-			}
-			if slot, ok := s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)]; ok && slot.Device != nil {
-				t.Errorf("the revocation stayed: %+v", slot)
-			}
-			a.down.Store(false)
-		}},
 		{"1 unpublished", func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -956,6 +902,70 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			s.refuseFor(nil)
 			s.round(time.Hour)
+		}})
+	}
+	for _, rekeyed := range []bool{false, true} {
+		cases = append(cases, scenario{fmt.Sprintf("1 invited again, with a new key %v", rekeyed), func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.addApp("zeta")
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			// Sam has zeta too, so the owner can invite his phone to coach again.
+			phone := samDev
+			phone.Tags = []string{guestTag, policy.GuestTag("zeta")}
+			sam := s.guest("coach", "Sam", phone)
+			again := func(slug string) {
+				t.Helper()
+				res, err := s.d.createInvite(guestRef{Person: sam}, slug, "terminal", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				link, _ := parseInviteLink(res.Link)
+				app, _ := s.d.cfg.Find(slug)
+				if code, out := claimApp(t, s.d, phone, link.Key, app); code != 200 {
+					t.Fatalf("claiming %s: %d %v", slug, code, out)
+				}
+			}
+			again("zeta")
+			tablet := s.phone("coach", phone, "Sam", "b2", true)
+			s.round(0)
+			// The removal's wake fails for a moment, so it's owed.
+			s.relay.setResult(tablet.token, push.Result{Status: push.StatusFailed, Reason: "Unreachable", Passing: true})
+			if _, err := s.d.revoke(sam, "coach", true); err != nil {
+				t.Fatal(err)
+			}
+			s.round(mailboxPace)
+			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved || s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)].Wake == nil {
+				t.Fatalf("after the removal: %+v", got)
+			}
+			s.relay.setResult(tablet.token, push.Result{Status: push.StatusSent})
+
+			// Sam is invited again and claims on the same phone, whose key for the app
+			// stayed, or which made a new one for it. While the app can't build his copy,
+			// the revocation goes no more: not sent, not woken for, not kept.
+			again("coach")
+			if rekeyed {
+				tablet.want = ""
+				s.phone("coach", phone, "Sam", "b2", true)
+			} else {
+				if rec := s.send("coach", phone, http.MethodPost, pushPath, tablet.body(true)); rec.Code != 200 {
+					t.Fatalf("registering again: %d %s", rec.Code, rec.Body)
+				}
+				s.send("coach", phone, http.MethodGet, "/", "")
+			}
+			a := s.apps["coach"]
+			a.down.Store(true)
+			from := s.requests()
+			s.round(time.Minute)
+			if puts := s.manifestPuts(from); slices.Contains(puts, slotOf(t, tablet.device)) {
+				t.Errorf("sent to the phone a member again: %v", puts)
+			}
+			if w := s.wakesOf(tablet, from); slices.ContainsFunc(w, func(r string) bool { return r != "" }) {
+				t.Errorf("woken with a record: %v", w)
+			}
+			if slot, ok := s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)]; ok && slot.Device != nil || s.relay.object(slotOf(t, tablet.device)) != nil {
+				t.Errorf("the revocation stayed: %+v", slot)
+			}
+			a.down.Store(false)
 		}})
 	}
 	for _, limit := range []struct {
@@ -1098,6 +1108,31 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			s.refuseFor(nil)
 		}},
+		{"5 a body's name another connector holds", func(t *testing.T, s *scene) {
+			// As after the relay purged a lapsed mailbox and a guest who learned the name took
+			// it: the body goes under a new name, with a new key, within minutes.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			var tried []string
+			s.refuseFor(func(path string) *push.Error {
+				if !strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+					return nil
+				}
+				if tried = append(tried, path); len(tried) == 1 {
+					return &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.live(mailboxAfterWrite + mailboxRetry)
+			s.relay.mu.Lock()
+			at := slices.Clone(tried)
+			s.relay.mu.Unlock()
+			if len(at) != 2 || at[1] == at[0] || !s.current(owner) {
+				t.Errorf("the body tried as %v, the copy current %v", at, s.current(owner))
+			}
+			s.refuseFor(nil)
+		}},
 		{"6 manifest 409", func(t *testing.T, s *scene) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)
@@ -1224,7 +1259,7 @@ func TestMailboxScenarios(t *testing.T) {
 				s.isRecord(tablet, got[len(got)-1])
 				switch len(at) {
 				case 1:
-					s.relay.setResult(tablet.token, push.Result{Status: push.StatusFailed, Reason: "HTTP 503"})
+					s.relay.setResult(tablet.token, push.Result{Status: push.StatusFailed, Reason: "TooManyProviderTokenUpdates", Passing: true})
 				case 2:
 					s.relay.setResult(tablet.token, push.Result{Status: push.StatusGone})
 				}
@@ -1242,10 +1277,11 @@ func TestMailboxScenarios(t *testing.T) {
 			dv.token = "cR_8x-Q2zF0aB1cD2eF3gH" // an installation ID
 			pixel := s.phoneWith("coach", samDev, "Sam", dv, `{"key": "`+dv.key+`", "to": {"fcm": {"fid": "`+dv.token+`"}}, "alerts": true, "wakes": true}`)
 			s.round(0)
-			// FCM fails each way it says may pass, then takes the wake.
+			// FCM fails each way the relay says may pass, a 429 and a 504 with no FCM code
+			// among them, then takes the wake.
 			from := s.requests()
-			reasons := []string{"UNAVAILABLE", "INTERNAL", "QUOTA_EXCEEDED"}
-			s.relay.setResult(dv.token, push.Result{Status: push.StatusFailed, Reason: reasons[0]})
+			reasons := []string{"UNAVAILABLE", "RESOURCE_EXHAUSTED", "HTTP 504"}
+			s.relay.setResult(dv.token, push.Result{Status: push.StatusFailed, Reason: reasons[0], Passing: true})
 			s.remove(sam)
 			pixel.want = mailbox.KindRemoved
 			seen := 0
@@ -1258,7 +1294,7 @@ func TestMailboxScenarios(t *testing.T) {
 				seen = len(got)
 				s.isRecord(pixel, got[seen-1])
 				if seen < len(reasons) {
-					s.relay.setResult(dv.token, push.Result{Status: push.StatusFailed, Reason: reasons[seen]})
+					s.relay.setResult(dv.token, push.Result{Status: push.StatusFailed, Reason: reasons[seen], Passing: true})
 				} else {
 					s.relay.setResult(dv.token, push.Result{Status: push.StatusSent})
 				}
@@ -1779,6 +1815,93 @@ func TestMailboxScenarios(t *testing.T) {
 			a.nonce.Store(false)
 		}},
 	}...)
+	for _, down := range []bool{true, false} {
+		// Annie's phone is the only one Eugene's ID ever had, so the starter of the owner's
+		// invite for another of Eugene's devices holds Annie's data. Once the phone is moved
+		// to Annie, the invite is for a fresh person, and within the pace the next round
+		// sends the starter built as them, or with the app down, takes the old one away.
+		cases = append(cases, scenario{fmt.Sprintf("20 a starter for the only phone a person had, renamed, the app down %v", down), func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			eugene := s.guest("coach", "Eugene", samDev)
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			st := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene")
+			s.round(0)
+			userID := func() string {
+				var who struct {
+					UserID string `json:"userId"`
+				}
+				if man := s.starterOf(st); man != nil {
+					json.Unmarshal(man.Whoami, &who)
+				}
+				return who.UserID
+			}
+			if got := userID(); got != "guest:"+eugene {
+				t.Fatalf("before the move, the starter is %q's", got)
+			}
+			if _, err := s.d.moveDevice("nSam", guestRef{To: "Annie"}); err != nil {
+				t.Fatal(err)
+			}
+			a := s.apps["coach"]
+			a.down.Store(down)
+			s.round(time.Minute)
+			s.d.sh.mu.Lock()
+			fresh := s.d.sh.st.invite(st.invite.ID).Person
+			s.d.sh.mu.Unlock()
+			if want := map[bool]string{true: "", false: "guest:" + fresh}[down]; userID() != want || fresh == eugene {
+				t.Errorf("a minute after the move, the starter is %q's, not %q's", userID(), want)
+			}
+			a.down.Store(false)
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+		}})
+	}
+	for _, large := range []bool{false, true} {
+		// Moved to Annie, who has a phone of her own, the phone's slot holds Eugene's copy no
+		// longer, even while the app can't build Annie's, or is past maxBoxApp.
+		cases = append(cases, scenario{fmt.Sprintf("20 a phone moved to someone else, the app down or past the most the mailbox holds %v", large), func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			annie := s.guest("coach", "Annie", leeDev)
+			s.phone("coach", leeDev, "Annie", "d4", true)
+			eugene := s.guest("coach", "Eugene", samDev)
+			s.d.sh.mu.Lock()
+			s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+			s.d.sh.mu.Unlock()
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			s.round(0)
+			a := s.apps["coach"]
+			// The owner's copy, kept within its pace, counts as all the mailbox holds of the app.
+			size := func(n int64) (was int64) {
+				s.d.pilot.box.ledger.Edit(func(r *mailbox.Record) {
+					h := r.Slots[slotOf(t, owner.device)].Bodies[0]
+					c := r.Bodies[h]
+					was, c.Size = c.Size, n
+					r.Bodies[h] = c
+				})
+				return was
+			}
+			var was int64
+			if large {
+				was = size(maxBoxApp)
+			} else {
+				a.down.Store(true)
+			}
+			if _, err := s.d.moveDevice("nSam", guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			s.round(time.Minute)
+			if man := s.manifest(phone); man.Kind != mailbox.KindOff || large != s.d.pilot.box.tooLargeApps()["coach"] {
+				t.Errorf("a minute after the move, the phone's slot is %s, %s", man.Kind, man.Whoami)
+			}
+			if large {
+				size(was)
+			}
+			a.down.Store(false)
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+		}})
+	}
 	cases = append(cases, []scenario{
 		{"19 an edit, then the lid closes", func(t *testing.T, s *scene) {
 			// An edit within the pace goes once the app has been quiet mailboxAfterWrite, so
@@ -2331,6 +2454,39 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 		s.refuseFor(nil)
 	}})
+	// A start page with a nonce has a new body at every build: while it gets no answer, the
+	// waits double all the same, for each device it goes to, whatever else brings a round.
+	cases = append(cases, scenario{"28 a body with no answer that changes at every build", func(t *testing.T, s *scene) {
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+		s.live(0)
+		a := s.apps["coach"]
+		a.nonce.Store(true)
+		s.refuseFor(func(path string) *push.Error {
+			if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+				return errCut
+			}
+			return nil
+		})
+		s.write("coach")
+		bodies := s.relay.putsOf(push.BoxBody)
+		if rounds, got := s.live(3*time.Hour), s.relay.putsOf(push.BoxBody)-bodies; rounds > 8 || got > 8 {
+			t.Errorf("3 hours of a body with no answer: %d rounds, %d bodies sent", rounds, got)
+		}
+		// A registration every 10 minutes brings rounds of its own.
+		bodies = s.relay.putsOf(push.BoxBody)
+		for i := range 180 {
+			if i%10 == 0 {
+				s.d.pilot.registered()
+			}
+			s.tick(time.Minute)
+		}
+		if got := s.relay.putsOf(push.BoxBody) - bodies; got > 6 {
+			t.Errorf("3 hours more, with other rounds: %d bodies sent", got)
+		}
+		a.nonce.Store(false)
+		s.refuseFor(nil)
+	}})
 	// Writes through one app bring a round a minute, which builds another app's unchanged
 	// copy once a pace at most.
 	cases = append(cases, scenario{"29 a write storm through another app", func(t *testing.T, s *scene) {
@@ -2564,6 +2720,46 @@ func TestMailboxScenarios(t *testing.T) {
 		tablet.want = mailbox.KindRemoved
 		if s.tick(0); s.manifest(tablet).Kind != mailbox.KindRemoved {
 			t.Errorf("the removal's round, the mailbox full: %+v", s.manifest(tablet))
+		}
+		s.refuseFor(nil)
+		s.live(time.Hour)
+	}})
+	// A removal made during a round that then finds the mailbox full goes at once too.
+	cases = append(cases, scenario{"36 a removal during a round that finds the mailbox full", func(t *testing.T, s *scene) {
+		s.addApp("zeta")
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("zeta", ownerID, "Alex", "f6", true)
+		sam, lee := s.guest("coach", "Sam", samDev), s.guest("coach", "Lee", leeDev)
+		tablet, phone := s.phone("coach", samDev, "Sam", "b2", true), s.phone("coach", leeDev, "Lee", "d4", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		s.refuseFor(func(path string) *push.Error {
+			if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+			}
+			return nil
+		})
+		// The owner frees room: Sam's removal, then Lee's as its round uploads the first body.
+		s.relay.mu.Lock()
+		s.relay.putHook = func(name string) {
+			if strings.HasPrefix(name, push.BoxBody+"/") {
+				s.relay.mu.Lock()
+				s.relay.putHook = nil
+				s.relay.mu.Unlock()
+				s.remove(lee)
+			}
+		}
+		s.relay.mu.Unlock()
+		// Zeta's start page counts two writes, so it isn't coach's body.
+		s.write("coach")
+		s.write("zeta")
+		s.write("zeta")
+		s.remove(sam)
+		tablet.want, phone.want = mailbox.KindRemoved, mailbox.KindRemoved
+		s.tick(0)
+		if s.tick(0); s.manifest(phone).Kind != mailbox.KindRemoved {
+			t.Errorf("the round after, Lee's slot: %+v", s.manifest(phone))
 		}
 		s.refuseFor(nil)
 		s.live(time.Hour)

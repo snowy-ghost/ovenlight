@@ -16,10 +16,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 const (
@@ -54,7 +54,7 @@ func validateFeedback(req feedbackRequest) (string, []byte, error) {
 	if !utf8.ValidString(req.Note) {
 		return "", nil, errors.New("the note isn't valid UTF-8")
 	}
-	note := strings.TrimSpace(stripControl(req.Note, true))
+	note := push.Clean(req.Note, true)
 	if utf8.RuneCountInString(note) > maxNote {
 		return "", nil, tooLarge{fmt.Errorf("the note is longer than %d characters", maxNote)}
 	}
@@ -97,17 +97,6 @@ func validateFeedback(req feedbackRequest) (string, []byte, error) {
 		return "", nil, errors.New("the screenshot isn't a whole PNG")
 	}
 	return note, img, nil
-}
-
-// stripControl removes control characters, which a terminal would act on, keeping
-// newlines and tabs when multiline.
-func stripControl(s string, multiline bool) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && !(multiline && (r == '\n' || r == '\t')) {
-			return -1
-		}
-		return r
-	}, s)
 }
 
 // feedbackLimiter allows each person a few notes per hour, and one upload at a time, so
@@ -215,7 +204,7 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 		return
 	}
 	fb := Feedback{ID: newID(), At: time.Now(), App: app.Slug, From: c.displayName(), Role: string(c.Role), UserID: c.userID(),
-		Device: c.DeviceName, DeviceID: c.DeviceID, PageURL: stripControl(req.PageURL, false), Note: note}
+		Device: c.DeviceName, DeviceID: c.DeviceID, PageURL: push.StripControl(req.PageURL, false), Note: note}
 	if img != nil {
 		dir := feedbackDir(d.stateDir)
 		fb.Screenshot, fb.ScreenshotBytes = fb.ID+".png", len(img)

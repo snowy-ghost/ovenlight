@@ -72,14 +72,14 @@ func (d *daemon) resolvePeople(app App, owner string, refs []string) ([]string, 
 		case strings.HasPrefix(ref, "guest:"):
 			ids = append(ids, ref)
 			continue
-		case owner != "" && (sameUser(ref, owner) || cfg.OwnerLabel != "" && strings.EqualFold(ref, cfg.OwnerLabel)):
+		case owner != "" && (sameUser(ref, owner) || cfg.OwnerLabel != "" && sameName(ref, cfg.OwnerLabel)):
 			ids = append(ids, owner)
 			continue
 		}
 		var people []string
 		d.sh.mu.Lock()
 		for _, g := range d.sh.st.Guests {
-			if g.Active() && g.App == app.Slug && strings.EqualFold(g.Name, ref) && !slices.Contains(people, g.UserID()) {
+			if g.Active() && g.App == app.Slug && sameName(g.Name, ref) && !slices.Contains(people, g.UserID()) {
 				people = append(people, g.UserID())
 			}
 		}

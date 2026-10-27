@@ -876,7 +876,7 @@ func TestNotify(t *testing.T) {
 	if sent, err := d.notify(ctx, "coach", nil, true, "Still", "", ""); err != nil || sent.Devices != 1 {
 		t.Fatalf("with a bad key and an off device: %+v, %v", sent, err)
 	}
-	d.pilot.reg.Delete("coach", "nOld")
+	d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.App != "coach" || reg.Device != "nOld" })
 	register(n, samDev, tablet.body(true))
 
 	// APNs no longer takes the tablet's token: its registration goes.
@@ -1094,7 +1094,7 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 		t.Fatalf("a new phone: %d check-ins, not 3", beats())
 	}
 	// And so does a removed one, with nothing else changed.
-	d.pilot.reg.Delete("coach", "nPixel")
+	d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.App != "coach" || reg.Device != "nPixel" })
 	d.pilot.dirty.Store(false)
 	d.heartbeat()
 	if beats() != 4 {
@@ -1115,7 +1115,7 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 	d.pilot.setAlerts(true)
 	clock.add(time.Minute)
 	d.heartbeat()
-	d.pilot.reg.Delete("coach", ownerID.DeviceID)
+	d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.App != "coach" || reg.Device != ownerID.DeviceID })
 	clock.add(time.Minute)
 	d.heartbeat()
 	if held := d.pilot.view().SleepPhoneLimit; beats() != 5 || held != 0 {
@@ -1620,6 +1620,14 @@ func TestResolvePeople(t *testing.T) {
 	if _, err := d.resolvePeople(app, owner, []string{"Kim"}); err == nil || !strings.Contains(err.Error(), "nobody called") {
 		t.Fatalf("unknown: %v", err)
 	}
+	// A name with a character that doesn't show, as a group joiner may give, is found as
+	// revoke and share find it (see sameName).
+	d.sh.mu.Lock()
+	d.sh.st.Guests = append(d.sh.st.Guests, Guest{DeviceID: "nAnnie", Person: "annie", Name: "Annie\u200d", App: "coach"})
+	d.sh.mu.Unlock()
+	if got, err := d.resolvePeople(app, owner, []string{"Annie", "Al\u200bex"}); err != nil || strings.Join(got, ",") != "guest:annie,"+owner {
+		t.Fatalf("names with a character that doesn't show: %v, %v", got, err)
+	}
 	d.sh.mu.Lock()
 	d.sh.st.Guests = append(d.sh.st.Guests, Guest{DeviceID: "nOther", Person: "other", Name: "Sam", App: "coach"})
 	d.sh.mu.Unlock()
@@ -1857,6 +1865,39 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 	d.pilot.askRenewal()
 	if emptySends(relay) != 3 {
 		t.Fatal("asked again")
+	}
+}
+
+// A request held under the refused purchase, as a phone hands it on again, leaves the
+// relay asked about it, and records no refusal the relay didn't make.
+func TestHeldRequestAsThePurchaseIsHandedOn(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof("play:held")
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	d.notify(t.Context(), "coach", nil, true, "On hold", "", "")
+	relay.setRefuse(nil)
+	refused := d.pilotView().LastRefusalAt
+	if refused == nil || !d.pilotView().Refused {
+		t.Fatalf("not refused: %+v", d.pilotView())
+	}
+	asks := emptySends(relay)
+	hold := d.pilot.relay.Hold
+	d.pilot.relay.Hold = func(proof string) error {
+		err := hold(proof)
+		if err != nil {
+			d.pilot.setProof("play:held")
+		}
+		return err
+	}
+	clock.add(time.Minute)
+	if _, err := d.pilot.relay.Send(t.Context(), "play:held", d.pilot.connectorID(), nil); err == nil {
+		t.Fatal("a request under the refused purchase went")
+	}
+	d.pilot.askRenewal()
+	if v := d.pilotView(); emptySends(relay) != asks+1 || !v.LastRefusalAt.Equal(*refused) {
+		t.Errorf("after a request held as the purchase was handed on: %d asks, the last refusal at %v, not %v", emptySends(relay)-asks, v.LastRefusalAt, refused)
 	}
 }
 

@@ -116,16 +116,19 @@ func Seal(key []byte, msg any) (string, error) {
 	}
 }
 
-// Clean takes control characters out of s (newlines and tabs stay when multiline) and
-// trims its spaces.
-func Clean(s string, multiline bool) string {
-	return strings.TrimSpace(strings.Map(func(r rune) rune {
+// StripControl takes control characters out of s, which a terminal would act on, but for
+// newlines and tabs when multiline.
+func StripControl(s string, multiline bool) string {
+	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && !(multiline && (r == '\n' || r == '\t')) {
 			return -1
 		}
 		return r
-	}, s))
+	}, s)
 }
+
+// Clean is StripControl with s's spaces trimmed.
+func Clean(s string, multiline bool) string { return strings.TrimSpace(StripControl(s, multiline)) }
 
 // Cut shortens s to at most max characters, ending with an ellipsis when it cut.
 func Cut(s string, max int) string {

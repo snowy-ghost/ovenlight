@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 type callerKey struct{}
@@ -302,7 +303,7 @@ const maxLogPath = 200
 // logPath is a request path as the log keeps it: never the query, which can carry OAuth
 // codes and tokens, without control characters, and cut to maxLogPath bytes.
 func logPath(path string) string {
-	path = stripControl(path, false)
+	path = push.StripControl(path, false)
 	if len(path) <= maxLogPath {
 		return path
 	}

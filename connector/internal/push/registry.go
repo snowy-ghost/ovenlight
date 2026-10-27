@@ -149,11 +149,6 @@ func (r *Registry) Set(reg Registration) error {
 	return r.save(append(regs, reg))
 }
 
-// Delete forgets the device's registration for the app.
-func (r *Registry) Delete(app, device string) error {
-	return r.Keep(func(reg Registration) bool { return reg.App != app || reg.Device != device })
-}
-
 // Remove forgets a phone's registration for an app it removed: the device's, and the
 // same person's with the same key (from another tailnet device). It reports whether there
 // was one.

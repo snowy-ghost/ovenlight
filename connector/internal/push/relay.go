@@ -26,10 +26,14 @@ type Outgoing struct {
 
 // Result is what became of one Outgoing: StatusSent, StatusGone (the push service no
 // longer takes the address, so its registrations go), StatusFailed, or for an alert
-// StatusPhoneLimit.
+// StatusPhoneLimit. A failed one has the push service's reason, and Passing, the relay's
+// word on whether it may go through if tried again: the service couldn't be reached or
+// answered 429 or 5xx, or FCM turned down the relay's access token, which the relay
+// signs again for the next send.
 type Result struct {
-	Status string `json:"status"`
-	Reason string `json:"reason,omitempty"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	Passing bool   `json:"passing,omitempty"`
 }
 
 const (
@@ -40,20 +44,6 @@ const (
 	// as many phones as it may in the last 30 days, and this one isn't among them.
 	StatusPhoneLimit = "phone_limit"
 )
-
-// Passing reports whether a failed result may go through if tried again: the push
-// service couldn't be reached, failed itself or asked for a pause, or FCM turned down the
-// relay's access token, which the relay signs again for the next send. The reasons are
-// APNs's and FCM's.
-func (res Result) Passing() bool {
-	switch res.Reason {
-	case "Unreachable", "TooManyRequests", "InternalServerError", "ServiceUnavailable", "Shutdown",
-		"UNAVAILABLE", "INTERNAL", "QUOTA_EXCEEDED", "UNAUTHENTICATED":
-		return true
-	}
-	code, ok := strings.CutPrefix(res.Reason, "HTTP ")
-	return ok && (code == "429" || strings.HasPrefix(code, "5"))
-}
 
 // Relay codes the connector acts on.
 const (
@@ -94,7 +84,7 @@ type Relay struct {
 	// Hold, when set, answers a request under proof in the relay's place: an error it
 	// returns, the request returns without sending anything.
 	Hold func(proof string) error
-	// Done, when set, takes how each request under proof ended, Hold's answer included.
+	// Done, when set, takes how each request under proof that Hold let go ended.
 	Done func(proof string, err error)
 }
 
@@ -175,13 +165,13 @@ func requestTimeout(size int) time.Duration {
 // do sends one request carrying proof, reads up to max of the answer, hands Answered what
 // it says of the proof, and Done how it ended.
 func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any, max int64) (err error) {
-	if r.Done != nil {
-		defer func() { r.Done(proof, err) }()
-	}
 	if r.Hold != nil {
 		if err := r.Hold(proof); err != nil {
 			return err
 		}
+	}
+	if r.Done != nil {
+		defer func() { r.Done(proof, err) }()
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout(len(data)))
 	defer cancel()
