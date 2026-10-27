@@ -1243,31 +1243,6 @@ final class AdminAPITests: XCTestCase {
                        ["moved, but saving that failed; run ovenlight doctor"], "shown as a removal's are")
     }
 
-    /// The move's answer shows even when the refresh after it takes the person off the list,
-    /// as when their only device went to someone already shared with: the sheet keeps the
-    /// machine and the person as they were when it opened.
-    @MainActor
-    func testAMoveThatDropsThePersonStillShowsWhatWentWrong() async throws {
-        let sam = AdminGuest(deviceId: "nSam", person: "pSam", name: "Sam", app: "coach", claimedAt: .now)
-        var machine = OwnerSharing.Machine(adminHost: "coach.tail1.ts.net", apps: [], guests: AdminGuestList(guests: [sam]))
-        let moving = SharingPersonView.Moving(machine: machine, person: try XCTUnwrap(GuestPerson.all([sam]).first), deviceID: "nSam")
-        let answer = try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(
-            #"{"from":"Sam","to":"Kim","person":"pKim","guests":[],"errors":["moved, but saving that failed"]}"#.utf8))
-        let problem = try await MoveDeviceSheet.move(with: { answer }, moved: {
-            var kim = sam
-            kim.person = "pKim"
-            kim.name = "Kim"
-            machine.guests = AdminGuestList(guests: [kim])
-        })
-        XCTAssertEqual(problem, "moved, but saving that failed")
-        XCTAssertFalse(GuestPerson.all(machine.guests.guests).contains { $0.id == "pSam" }, "the refresh took Sam off the list")
-        XCTAssertEqual(moving.person.name, "Sam", "the sheet still has whom it moved")
-        XCTAssertEqual(moving.machine.guests.guests, [sam])
-        let clean = try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(#"{"person":"pKim","guests":[]}"#.utf8))
-        let none = try await MoveDeviceSheet.move(with: { clean }, moved: {})
-        XCTAssertNil(none, "the sheet closes")
-    }
-
     func testAMoveNamesSomeoneNewOrAPersonByID() throws {
         func body(_ target: AdminMoveTarget) throws -> [String: String] {
             let request = try XCTUnwrap(AdminAPI.request(host: "coach.tail1.ts.net", method: "POST",

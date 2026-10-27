@@ -519,7 +519,10 @@ struct MoveDeviceSheet: View {
         }
         defer { client.session.finishTasksAndInvalidate() }
         do {
-            if let problem = try await Self.move(with: { try await client.moveDevice(deviceID, to: target) }, moved: moved) {
+            let result = try await client.moveDevice(deviceID, to: target)
+            await moved()
+            // Moved, but the connector says what didn't go as it should, as a removal does.
+            if let problem = result.errors?.first {
                 error = problem
                 done = true
             } else {
@@ -528,15 +531,5 @@ struct MoveDeviceSheet: View {
         } catch {
             self.error = AdminError.message(for: error)
         }
-    }
-
-    /// Sends the move, then refreshes the list, and returns the first thing the connector
-    /// says didn't go as it should though the device moved, as a removal does; nil when all
-    /// did. The refresh can take the person off the list: the sheet shows the answer from
-    /// what it opened with.
-    static func move(with send: () async throws -> AdminMoveResult, moved: () async -> Void) async throws -> String? {
-        let result = try await send()
-        await moved()
-        return result.errors?.first
     }
 }
