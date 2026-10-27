@@ -370,8 +370,11 @@ kept as carefully as the app's own:
   Android 10 to 14 a copy is protected like its app's data: encrypted, and readable from
   the first unlock after a restart. After an update to Android 15, Ovenlight's first
   launch deletes the copies made before it and makes the new key. If that key stops
-  working, the next fetch deletes every copy and makes a new key. A guest keeps their copy
-  until Ovenlight on their phone next goes online and learns of it, 30 days at most.
+  working, the next fetch deletes every copy and makes a new key. Until a copy from the
+  mailbox is kept, whether it's waiting on the relay or staged while the phone is locked,
+  it opens with the phone's push key for the app, which works from the first unlock after
+  a restart, on both phones. A guest keeps their copy until Ovenlight on their phone next
+  goes online and learns of it, 30 days at most.
 
 Showing a copy at the app's own address takes three things on the iPhone:
 
