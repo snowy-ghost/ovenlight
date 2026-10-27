@@ -1128,6 +1128,7 @@ final class AdminAPITests: XCTestCase {
                 let result = try AdminAPI.decoder.decode(AdminMoveResult.self, from: data)
                 XCTAssertEqual(result.guests.count, try count(data, "guests"))
                 XCTAssertTrue(result.guests.allSatisfy { $0.person == result.person })
+                XCTAssertEqual(result.errors?.count ?? 0, try count(data, "errors"))
             case "invite-canceled":
                 _ = try AdminAPI.decoder.decode(AdminInvite.self, from: data)
             case "invite-created":
@@ -1231,6 +1232,10 @@ final class AdminAPITests: XCTestCase {
         let moved = try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(json.utf8))
         XCTAssertEqual([moved.from, moved.to, moved.person], ["Eugene", "Annie", "p2"])
         XCTAssertEqual(moved.guests.map(\.name), ["Annie"], "a record it can't read costs only itself")
+        XCTAssertNil(moved.errors)
+        let saving = #"{"person":"p2","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}"#
+        XCTAssertEqual(try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(saving.utf8)).errors,
+                       ["moved, but saving that failed; run ovenlight doctor"], "shown as a removal's are")
     }
 
     func testAMoveNamesSomeoneNewOrAPersonByID() throws {
