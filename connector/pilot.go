@@ -318,6 +318,9 @@ func (p *pilot) askRenewal() {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now()
 	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
+	if p.heard.After(now) {
+		p.heard = time.Time{} // the wall clock was set back: an ask is due
+	}
 	since := now.Sub(p.heard)
 	// A proof handed on is asked about at once, and while the relay can't be reached,
 	// each minute.
@@ -855,6 +858,9 @@ func (d *daemon) heartbeat() {
 	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
 	p.mu.Unlock()
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
+	if last.After(now) {
+		last = time.Time{} // the wall clock was set back: a check-in is due
+	}
 	since := now.Sub(last)
 	owners := sealable(d.ownerDevices())
 	want := usable && !alertsOff && len(owners) > 0

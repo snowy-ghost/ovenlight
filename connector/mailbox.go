@@ -73,6 +73,7 @@ type mailboxState struct {
 	mu       sync.Mutex
 	due      time.Time // the next round, at the latest, on the wall clock
 	hold     time.Time // no round before this: the relay asked for a pause or refused the connector
+	seen     time.Time // the wall clock as last read for due and hold (see setBack)
 	tooLarge map[string]bool
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
@@ -149,10 +150,21 @@ func (p *pilot) pokeMailboxSoon(slug string) {
 	p.box.dueBy(now.Round(0).Add(mailboxAfterWrite))
 }
 
-func (b *mailboxState) nextRound() time.Time {
+// nextRound is when the next round is due at the latest, read at now.
+func (b *mailboxState) nextRound(now time.Time) time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.setBack(now)
 	return b.due
+}
+
+// setBack moves due and hold back as far as the wall clock went back since it was last
+// read, so neither waits out the jump as well. b.mu is held.
+func (b *mailboxState) setBack(now time.Time) {
+	if back := b.seen.Sub(now); back > 0 {
+		b.due, b.hold = b.due.Add(-back), b.hold.Add(-back)
+	}
+	b.seen = now
 }
 
 // paceEnd brings a round when the slot's pace ends, if its copy may have changed since
@@ -199,7 +211,7 @@ func (d *daemon) mailboxLoop() {
 			return
 		case <-p.box.poke:
 		case <-tick.C:
-			if p.now().Round(0).Before(p.box.nextRound()) {
+			if now := p.now().Round(0); now.Before(p.box.nextRound(now)) {
 				continue
 			}
 		}
@@ -271,6 +283,7 @@ func (d *daemon) mailboxRound() {
 	now := p.now().Round(0)
 	proof, refused := p.current()
 	box.mu.Lock()
+	box.setBack(now)
 	held := now.Before(box.hold) || refused // the round the failure set stays due
 	if !held {
 		box.due = now.Add(mailboxBackstop)

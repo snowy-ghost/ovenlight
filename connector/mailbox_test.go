@@ -163,7 +163,7 @@ func TestMailboxRound(t *testing.T) {
 	if relay.puts() != puts {
 		t.Fatal("a change went up within 15 minutes of the last")
 	}
-	if due := d.pilot.box.nextRound(); !due.Before(clock.now().Add(mailboxPace)) {
+	if due := d.pilot.box.nextRound(clock.now()); !due.Before(clock.now().Add(mailboxPace)) {
 		t.Errorf("the next round is due %v, after the pace", due)
 	}
 	clock.add(mailboxPace)
@@ -569,7 +569,7 @@ func (s *scene) tick(step time.Duration) bool {
 	select {
 	case <-s.d.pilot.box.poke:
 	default:
-		if s.clock.now().Before(s.d.pilot.box.nextRound()) {
+		if s.clock.now().Before(s.d.pilot.box.nextRound(s.clock.now())) {
 			return false
 		}
 	}
@@ -929,7 +929,7 @@ func TestMailboxScenarios(t *testing.T) {
 					t.Fatalf("indexes within the hold: %d", got)
 				}
 				s.round(time.Second)
-			} else if due := s.d.pilot.box.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
+			} else if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
 				t.Fatalf("the next round is due in %v", due.Sub(s.clock.now()))
 			} else {
 				s.round(mailboxRetry)
@@ -1020,7 +1020,7 @@ func TestMailboxScenarios(t *testing.T) {
 					t.Fatal("a body cut off held back a copy without it")
 				}
 			}
-			if due := s.d.pilot.box.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
+			if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
 				t.Errorf("the next round is due in %v", due.Sub(s.clock.now()))
 			}
 			s.refuseFor(nil)
@@ -1304,7 +1304,7 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 				fail(true)
 				s.round(time.Minute)
-				if due := s.d.pilot.box.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
+				if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
 					t.Fatalf("%s: due in %v", fault, due.Sub(s.clock.now()))
 				}
 				fail(false)
@@ -1312,13 +1312,13 @@ func TestMailboxScenarios(t *testing.T) {
 				if !s.current(owner) {
 					t.Fatalf("%s: the retry didn't send the write", fault)
 				}
-				if due := s.d.pilot.box.nextRound(); !due.Equal(s.clock.now().Add(mailboxBackstop)) {
+				if due := s.d.pilot.box.nextRound(s.clock.now()); !due.Equal(s.clock.now().Add(mailboxBackstop)) {
 					t.Errorf("%s: once the write went, due in %v", fault, due.Sub(s.clock.now()))
 				}
 				// An hour on, a failure is left to the backstop.
 				fail(true)
 				s.round(time.Hour)
-				if due := s.d.pilot.box.nextRound(); !due.Equal(s.clock.now().Add(mailboxBackstop)) {
+				if due := s.d.pilot.box.nextRound(s.clock.now()); !due.Equal(s.clock.now().Add(mailboxBackstop)) {
 					t.Errorf("%s: an hour after the write, due in %v", fault, due.Sub(s.clock.now()))
 				}
 				fail(false)
@@ -1408,7 +1408,7 @@ func TestMailboxScenarios(t *testing.T) {
 				s.write("coach")
 				s.round(mailboxPace)
 				if !s.current(owner) || !s.current(kim) || !s.starterCurrent(lee) {
-					if due := s.d.pilot.box.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
+					if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
 						t.Fatalf("those after Sam wait %v", due.Sub(s.clock.now()))
 					}
 					retries++
@@ -1904,6 +1904,36 @@ func TestMailboxScenarios(t *testing.T) {
 				s.converged()
 			}
 		})
+	}
+}
+
+// A wall clock set back holds the mailbox back no longer: a pause the relay asked for,
+// and the backstop, move back as far.
+func TestMailboxClockSetBack(t *testing.T) {
+	s := newScene(t, "")
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+	s.refuseFor(func(path string) *push.Error {
+		if path == "/v1/box/index" {
+			return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	s.write("coach")
+	s.round(mailboxAfterWrite)
+	s.refuseFor(nil)
+	from := indexes()
+	s.clock.add(-time.Hour)
+	s.live(2 * time.Minute)
+	if got := indexes() - from; got != 1 {
+		t.Errorf("rounds in the 2 minutes after the clock went back an hour, a minute's pause pending: %d", got)
+	}
+	from = indexes()
+	s.clock.add(-24 * time.Hour)
+	s.live(mailboxBackstop)
+	if got := indexes() - from; got != 1 {
+		t.Errorf("rounds in the backstop after the clock went back a day: %d", got)
 	}
 }
 

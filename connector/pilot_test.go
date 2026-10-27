@@ -598,8 +598,8 @@ func TestRegistrationPokes(t *testing.T) {
 	for range 50 {
 		remove(sam, newDevice(t, "b2"))
 	}
-	if beat, box := poked(); beat || box || !p.box.nextRound().Equal(backstop) {
-		t.Fatalf("no-op removals: check-in %v, round %v, next round %v", beat, box, p.box.nextRound())
+	if beat, box := poked(); beat || box || !p.box.nextRound(clock.now()).Equal(backstop) {
+		t.Fatalf("no-op removals: check-in %v, round %v, next round %v", beat, box, p.box.nextRound(clock.now()))
 	}
 
 	tablet := newDevice(t, "b2")
@@ -609,8 +609,8 @@ func TestRegistrationPokes(t *testing.T) {
 	register(n, sam, tablet.body(false))
 	clock.add(10 * time.Second)
 	remove(sam, tablet)
-	if beat, box := poked(); beat || box || !p.box.nextRound().Equal(first.Add(mailboxAfterWrite)) || len(p.reg.All()) != 1 {
-		t.Fatalf("a guest's changes: check-in %v, round %v, next round %v, %d registrations", beat, box, p.box.nextRound(), len(p.reg.All()))
+	if beat, box := poked(); beat || box || !p.box.nextRound(clock.now()).Equal(first.Add(mailboxAfterWrite)) || len(p.reg.All()) != 1 {
+		t.Fatalf("a guest's changes: check-in %v, round %v, next round %v, %d registrations", beat, box, p.box.nextRound(clock.now()), len(p.reg.All()))
 	}
 	remove(ownerID, newDevice(t, "a1"))
 	if beat, _ := poked(); !beat || len(p.reg.All()) != 0 {
@@ -1329,6 +1329,30 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	d.heartbeat()
 	if len(relay.calls("/v1/heartbeat")) != n0+4 || d.pilot.st.Watched == "" {
 		t.Fatal("handing it on didn't check in")
+	}
+}
+
+// A wall clock set back, as when one that ran an hour fast is corrected, holds back
+// neither the check-ins nor the asks about a renewal for the size of the jump.
+func TestSleepAlertClockSetBack(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(time.Hour)))
+	clock.add(2 * time.Hour) // past the purchase's until, so it's asked about hourly
+	d.heartbeat()
+	d.pilot.askRenewal()
+	beats, asks := len(relay.calls("/v1/heartbeat")), len(relay.calls("/v1/send"))
+	clock.add(-time.Hour)
+	for range 10 {
+		clock.add(time.Minute)
+		d.heartbeat()
+		d.pilot.askRenewal()
+	}
+	if got := len(relay.calls("/v1/heartbeat")) - beats; got != 2 {
+		t.Errorf("check-ins in the 10 minutes after the clock went back an hour: %d, not 2", got)
+	}
+	if got := len(relay.calls("/v1/send")) - asks; got != 1 {
+		t.Errorf("asks about the renewal in those 10 minutes: %d, not 1", got)
 	}
 }
 
