@@ -1063,7 +1063,9 @@ func (d *daemon) syncOnce() string {
 	for _, st := range nodes {
 		held[st.Slug] = listed(st.DeviceID)
 	}
-	d.sweepPush(func(reg push.Registration) bool { return !held[reg.App] || listed(reg.Device) || reg.Updated.After(fetched) })
+	d.sweepPush(func(reg push.Registration) bool {
+		return !held[reg.App] || listed(reg.Device) || reg.Updated.After(fetched)
+	})
 	_, _, errs := d.retag(ctx, api, res.Devices)
 	for _, e := range errs {
 		log.Printf("guest sync: %s", e)
