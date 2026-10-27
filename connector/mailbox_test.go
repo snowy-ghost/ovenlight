@@ -1928,6 +1928,35 @@ func TestMailboxScenarios(t *testing.T) {
 			s.refuseFor(nil)
 		}},
 	}...)
+	for _, kind := range []string{push.BoxBody, push.BoxManifest} {
+		// The relay answers 503 for a name mid-write or mid-delete, which can last up to an
+		// hour after it restarts.
+		cases = append(cases, scenario{"23 a busy name, " + kind, func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			busy := ""
+			s.refuseFor(func(path string) *push.Error {
+				if !strings.HasPrefix(path, "/v1/box/"+kind+"/") || busy != "" && path != busy {
+					return nil
+				}
+				busy = path
+				return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", RetryAfter: time.Minute}
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			if s.current(owner) == s.current(tablet) {
+				t.Fatalf("after a round with the first name busy: Alex's copy current %v, Sam's %v", s.current(owner), s.current(tablet))
+			}
+			s.refuseFor(nil)
+			s.live(mailboxRetry)
+			if !s.current(owner) || !s.current(tablet) {
+				t.Errorf("once the name was no longer busy: Alex's copy current %v, Sam's %v", s.current(owner), s.current(tablet))
+			}
+		}})
+	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")

@@ -906,8 +906,9 @@ targets:
 			case errors.Is(err, os.ErrNotExist), isStale(err):
 				r.retry(t.app) // gone from disk since the build, or a lost race
 				continue targets
-			case !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
-				// This body didn't go, too slow for the uplink or cut off: the rest may.
+			case passing(err) && ctx.Err() == nil:
+				// This body didn't go, too slow for the uplink, cut off, or its name busy
+				// on the relay (a 503): the rest may.
 				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
 				cut[h] = true
 				r.retry(t.app)
@@ -961,6 +962,9 @@ targets:
 			// gives: the clock overtakes it in time.
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
 			p.box.refuse(t, r.now)
+		case passing(err) && ctx.Err() == nil:
+			log.Printf("[%s] Pilot Light: uploading a copy: %v", t.app, err) // as a body's
+			r.retry(t.app)
 		default:
 			r.failed("uploading a copy", err)
 			return sent
@@ -975,6 +979,13 @@ targets:
 func objectRefused(err error) bool {
 	var e *push.Error
 	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Code == push.CodeTooLarge || e.Code == push.CodeNotYours)
+}
+
+// passing is a request the relay didn't answer, or answered with a 5xx, as for a name
+// busy mid-write: a failure of the moment, of the network or the relay.
+func passing(err error) bool {
+	var e *push.Error
+	return !errors.As(err, &e) || e.Status >= 500
 }
 
 func isStale(err error) bool {
