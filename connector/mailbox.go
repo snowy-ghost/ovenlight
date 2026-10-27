@@ -1896,7 +1896,9 @@ func set(names []string) map[string]bool {
 }
 
 // memberCaller is who a member's copy is built as, from the records: the owner, or an
-// active guest of the app.
+// active guest of the app. The owner's is built as userID, the tailnet login their phone
+// registered as, which the configured owner may match only regardless of case, so the
+// copy's whoami says exactly what the live one does.
 func (d *daemon) memberCaller(n *appNode, userID string) (caller, bool) {
 	app := n.App()
 	if strings.HasPrefix(userID, "guest:") {
@@ -1922,7 +1924,7 @@ func (d *daemon) memberCaller(n *appNode, userID string) (caller, bool) {
 	if name == "" && n.host != nil {
 		name = n.host.config().OwnerLabel
 	}
-	return caller{Identity: Identity{Login: owner, Name: name}, Role: RoleOwner}, true
+	return caller{Identity: Identity{Login: userID, Name: name}, Role: RoleOwner}, true
 }
 
 // revokeCopies hands the registrations sweepPush is about to drop to the mailbox, which

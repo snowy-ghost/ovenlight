@@ -3739,6 +3739,26 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("%v after the ledger saved again, Sam's slot: %+v", mailboxRetry, s.manifest(tablet))
 		}
 	}})
+	// An owner configured in another case than their tailnet login, as a typed --owner can
+	// be, has their copies built as the login their phones registered as, so a copy's
+	// whoami says exactly what the live one says: the phones compare the two.
+	cases = append(cases, scenario{"41 an owner configured in another case", func(t *testing.T, s *scene) {
+		n := s.d.node("coach")
+		s.d.mu.Lock()
+		s.d.cfg.Owner = "Alex@Example.com"
+		n.setOwner(s.d.cfg.Owner)
+		s.d.mu.Unlock()
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		var live, copied struct {
+			UserID string `json:"userId"`
+		}
+		json.Unmarshal(s.send("coach", ownerID, http.MethodGet, whoamiPath, "").Body.Bytes(), &live)
+		json.Unmarshal(s.manifest(owner).Whoami, &copied)
+		if live.UserID != ownerID.Login || copied.UserID != live.UserID {
+			t.Errorf("the live whoami says %q, the owner's copy %q", live.UserID, copied.UserID)
+		}
+	}})
 	for _, name := range []string{"Sam", "Samuel"} {
 		// With app.js's name another connector's, every copy naming it goes within minutes,
 		// not only the first to try it, Sam's, the smaller upload, or Alex's, smaller than
