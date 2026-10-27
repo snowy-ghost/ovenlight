@@ -360,9 +360,10 @@ Where the device goes depends on whether it is the only device its person has ev
   or the relay doesn't take it. Either way, at each look a guest phone deletes the copy of
   any app whose `whoami` answers with a `userId` other than the one in the copy's own
   `whoami`, closing any page that shows it, and fetches the new person's in the same look.
-  It then takes no copy built for the old ID, by fetch or mailbox, until a look gives that
-  ID again. A copy for another person replaces the one held whatever its `made`, which
-  orders copies of one person only.
+  It then refuses, by fetch or mailbox, any copy for the old ID made before that look's
+  `whoami` answered (by its `Date`), until a look gives that ID again, so a copy made after
+  a move back still comes in. A copy for another person replaces the one held whatever
+  its `made`, which orders copies of one person only.
 
 When the device was its person's only one, the old name's open invites go to a fresh
 person ID under the old name, no longer listing the device, so that person is still

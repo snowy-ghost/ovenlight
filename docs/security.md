@@ -289,14 +289,15 @@ someone you already share with, it takes their ID. Either way the old name's ope
 invites go to a new person under that name, so they still reach whoever they were for
 and not this phone, and their starter copies are built again for that person. Whenever
 the phone takes another person's ID, its feedback moves with it, its notification
-registrations follow it, so the old person's notifications stop reaching it, the copies
-it held as the old person are replaced by the next mailbox round with Pilot Light (whatever
-the pace), and in any case the phone deletes them as soon as it next reaches this computer
-and learns it's someone else, even one on screen or while the app can't make the new
-person's, and takes none made for the old person again, and the
-old person's Keep Warm copies and recorded paths for its apps are deleted from this
-computer. Its tags follow the new person's open invites. What it did inside an app as the
-old person stays in that app's own data, which Ovenlight can't reach. A phone can't be
+registrations follow it, so the old person's notifications stop reaching it, and the old
+person's Keep Warm copies and recorded paths for its apps are deleted from this computer.
+The copies it held as the old person are replaced by the next mailbox round with Pilot
+Light (whatever the pace). In any case the phone deletes them as soon as it next reaches
+this computer and learns it's someone else, even one on screen or while the app can't make
+the new person's, and it takes no copy made for the old person before then, by mailbox or
+otherwise, until it reaches this computer as them again. Its tags follow the new person's
+open invites. What it did inside an app as the old person stays in that app's own data,
+which Ovenlight can't reach. A phone can't be
 moved to someone you took off an app it holds, and one that joined through a review
 invite can't be moved at all.
 
