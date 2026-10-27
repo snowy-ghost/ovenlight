@@ -311,8 +311,9 @@ class PushTests {
 
     /**
      * Android only: an address Firebase hands over after its start stopped waiting is taken while
-     * a connector still wants one, and a start that gave none is tried again at the next look,
-     * until one comes. No address is taken while none is wanted.
+     * a connector still wants one, and a start that gave none is tried again at the first look
+     * after each return to the front, not at every look, until one comes. No address is taken
+     * while none is wanted.
      */
     @Test
     fun testALateAddressIsTakenAndAStartTriedAgain() = runTest {
@@ -331,16 +332,51 @@ class PushTests {
         val again = registration(MemoryStore(), failing)
         again.replied(host, push = true)
         again.registerAll(emptyList())
-        assertEquals("tried again at the next look", 2, failing.started)
+        again.replied(host, push = true)
+        assertEquals("not at each look or reply", 1, failing.started)
+        again.cameToFront()
+        again.registerAll(emptyList())
+        again.registerAll(emptyList())
+        assertEquals("once after a return to the front", 2, failing.started)
         failing.gives = true
+        again.cameToFront()
         again.registerAll(emptyList())
         assertEquals(FakeAddress.fid(3), again.fcmAddress)
+        again.cameToFront()
         again.registerAll(emptyList())
         assertEquals("and not once it has one", 3, failing.started)
 
         val unwanted = registration(MemoryStore())
         unwanted.addressChanged(FakeAddress.fid(5))
         assertNull("none wanted", unwanted.fcmAddress)
+    }
+
+    /**
+     * Android only: a start of Firebase that gave no address is owed a deletion all the same,
+     * since Firebase keeps what it started (rule 6): it goes once no connector wants an address,
+     * in a later process too, and never while one still does.
+     */
+    @Test
+    fun testAStartThatGaveNoAddressIsDeletedOnceNoneIsWanted() = runTest {
+        val preferences = MemoryStore()
+        val address = FakeAddress().apply { gives = false }
+        val push = registration(preferences, address)
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        push.replied(chores.host, push = true)
+        push.retryDelete()
+        registration(preferences, address).retryDelete()
+        assertEquals("not while a connector wants an address", 0, address.deleted)
+        // Its only app with something to send is muted.
+        push.replied(chores.host, push = false)
+        assertEquals(1, address.deleted)
+
+        push.replied(chores.host, push = true)
+        assertEquals(2, address.started)
+        registration(preferences, address).forget(chores, apps = emptyList())
+        assertEquals("removed after a relaunch", 2, address.deleted)
+        registration(preferences, address).retryDelete()
+        assertEquals("done once Google confirms it", 2, address.deleted)
+        assertNull(push.fcmAddress)
     }
 
     /**

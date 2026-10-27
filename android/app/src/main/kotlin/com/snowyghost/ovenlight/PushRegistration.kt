@@ -23,8 +23,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * mailbox, and with a push address once one is wanted. A registration goes without an address
  * until a connector's reply says it has something to send (`push`): then Firebase starts, and
  * every app registers again with its address. Once no reply says so, Firebase's registration
- * and installation ID go, tried again until Google confirms, and every app registers again
- * without one. Main thread only, like the nodes; [scope] runs on it.
+ * and installation ID go, whether or not its start gave an address, tried again until Google
+ * confirms, and every app registers again without one. Main thread only, like the nodes;
+ * [scope] runs on it.
  */
 class PushRegistration(
     private val keys: PushKeys,
@@ -75,10 +76,24 @@ class PushRegistration(
         get() = preferences.getString(ADDRESS_KEY)
         private set(value) = if (value == null) preferences.remove(ADDRESS_KEY) else preferences.putString(ADDRESS_KEY, value)
 
-    /** Firebase's registration and installation ID are owed a deletion Google hasn't confirmed (rule 6). */
+    /**
+     * Firebase was started, whether or not it gave an address, and Google hasn't confirmed its
+     * registration and installation ID deleted since: they go once no connector wants an
+     * address (rule 6).
+     */
     private var deleteOwed: Boolean
         get() = preferences.getBoolean(DELETE_OWED_KEY)
         set(value) = if (value) preferences.putBoolean(DELETE_OWED_KEY, true) else preferences.remove(DELETE_OWED_KEY)
+
+    /** A connector has something to send this phone, and Firebase can run here. */
+    private val wantsAddress: Boolean get() = wanted.isNotEmpty() && address.available
+
+    /**
+     * What Firebase last failed at since Ovenlight came to the front: a start that gave no
+     * address (true) or a deletion Google didn't confirm (false). It's tried again after the
+     * next return, not at each look or reply, and a deletion also by [retryDelete].
+     */
+    private var failed: Boolean? = null
 
     /** A reply said an app can send notifications (see [askFor]). */
     var onNotifies: () -> Unit = {}
@@ -91,7 +106,8 @@ class PushRegistration(
 
     /**
      * Registers each app whose computer answered its node's last look, when due, and sends each
-     * removal still owed. A start of Firebase that gave no address is tried again first.
+     * removal still owed. A start of Firebase that gave no address, or a deletion Google didn't
+     * confirm, is tried again first, once after each return to the front ([failed]).
      */
     fun registerAll(apps: List<WebApp>) {
         this.apps = apps
@@ -106,8 +122,14 @@ class PushRegistration(
         }
     }
 
-    /** Ovenlight came to the front: every app registers again at its computer's next answer (see [sent]). */
-    fun cameToFront() = sent.clear()
+    /**
+     * Ovenlight came to the front: every app registers again at its computer's next answer (see
+     * [sent]), and what Firebase last failed at is tried again ([failed]).
+     */
+    fun cameToFront() {
+        sent.clear()
+        failed = null
+    }
 
     /**
      * Android's notification settings changed, or this phone's address did: every app registers
@@ -211,9 +233,9 @@ class PushRegistration(
      */
     fun addressChanged(new: String) {
         if (fcmAddress == new) return
-        if (fcmAddress == null && (changingAddress || wanted.isEmpty() || !address.available)) return
+        if (fcmAddress == null && (changingAddress || !wantsAddress)) return
         fcmAddress = new
-        deleteOwed = false
+        deleteOwed = true
         registerAgain()
         onAddress()
     }
@@ -243,35 +265,37 @@ class PushRegistration(
 
     /**
      * Starts Firebase when a connector has something to send and there's no address yet, and
-     * deletes Firebase's registration when none has. A start that gives no address in time
-     * takes the one Firebase hands over later ([addressChanged]), or is tried again at the next
-     * look or reply, and a deletion Google doesn't confirm is owed (see [retryDelete]).
+     * deletes Firebase's registration when none has and a deletion is owed. A start that gives
+     * no address in time takes the one Firebase hands over later ([addressChanged]), and a start
+     * or deletion that doesn't go through is tried again after the next return to the front
+     * ([failed]), a deletion also by [retryDelete].
      */
     private fun followWanted() {
-        if (changingAddress) return
-        val want = wanted.isNotEmpty() && address.available
-        if (want == (fcmAddress != null)) return
+        val want = wantsAddress
+        val due = if (want) fcmAddress == null else fcmAddress != null || deleteOwed
+        if (changingAddress || !due || want == failed) return
         changingAddress = true
+        val before = fcmAddress
         scope.launch {
             try {
                 if (want) {
-                    address.register()?.let {
-                        fcmAddress = it
-                        deleteOwed = false
-                    }
+                    // Firebase keeps what a start makes, whether or not it gives an address.
+                    deleteOwed = true
+                    address.register()?.let { fcmAddress = it }
                 } else {
                     // No registration goes out with it from here on, whatever Google answers.
                     fcmAddress = null
-                    deleteOwed = true
                     if (address.delete()) deleteOwed = false
                 }
             } finally {
                 changingAddress = false
             }
-            if (want != (fcmAddress != null)) return@launch
-            log(if (want) "notifications: Firebase started" else "notifications: Firebase's registration deleted")
-            registerAgain()
-            if (want) onAddress()
+            failed = want.takeIf { if (want) fcmAddress == null else deleteOwed }
+            if (failed == null) log(if (want) "notifications: Firebase started" else "notifications: Firebase's registration deleted")
+            if (fcmAddress != before) {
+                registerAgain()
+                if (want) onAddress()
+            }
             // A reply that came meanwhile.
             followWanted()
         }
@@ -279,23 +303,12 @@ class PushRegistration(
 
     /**
      * Tries again a deletion Google didn't confirm, at each launch and when the network comes
-     * back, starting nothing else.
+     * back, while no connector wants an address, starting nothing else.
      */
     fun retryDelete() {
-        if (!deleteOwed || changingAddress || fcmAddress != null) return
-        changingAddress = true
-        scope.launch {
-            try {
-                if (address.delete()) {
-                    deleteOwed = false
-                    log("notifications: Firebase's registration deleted")
-                }
-            } finally {
-                changingAddress = false
-            }
-            // A reply that came meanwhile.
-            followWanted()
-        }
+        if (wantsAddress) return
+        if (failed == false) failed = null
+        followWanted()
     }
 
     /** One channel for each app with a connector, named after it, and one for the sleep alert on an owner's phone; the rest go. */
