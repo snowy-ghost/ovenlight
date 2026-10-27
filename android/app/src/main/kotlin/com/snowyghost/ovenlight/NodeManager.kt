@@ -296,10 +296,10 @@ class MembershipNode(
     var onGuestName: (String) -> Unit = {}
 
     /**
-     * For a guest: the ID of the person each app host that admitted it takes this phone for now,
-     * by host, which a move changes (see [CopyStore.person]).
+     * For a guest: as each look's answers come in, an app host that admitted it and the ID of the
+     * person it takes this phone for now, which a move changes (see [CopyStore.person]).
      */
-    var onPersonIDs: (Map<String, String>) -> Unit = {}
+    var onPersonID: (host: String, id: String) -> Unit = { _, _ -> }
 
     /** For a guest: the backend has needed a login for a few polls in a row. */
     var onLoginLost: () -> Unit = {}
@@ -561,11 +561,10 @@ class MembershipNode(
         val outcome = if (isOwner) {
             Discovery.probe(hosts, fetch(), firstAnswer)
         } else {
-            GuestProbe.probe(hosts, fetch(), firstAnswer).also {
+            GuestProbe.probe(hosts, fetch(), firstAnswer) { host, id -> onPersonID(host, id) }.also {
                 if (it.notInvited.isNotEmpty()) onNotInvited(it.notInvited)
                 if (it.appNames.isNotEmpty()) onAppNames(it.appNames)
                 it.user?.let(onGuestName)
-                if (it.userIDs.isNotEmpty()) onPersonIDs(it.userIDs)
             }.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -1011,21 +1010,24 @@ object GuestProbe {
         val appNames: Map<String, String> = emptyMap(),
         /** What a host that admitted the guest calls its person now. */
         val user: String? = null,
-        /** The ID of the person each host that admitted the guest takes it for now. */
-        val userIDs: Map<String, String> = emptyMap(),
     )
 
-    /** [firstAnswer] as in [Discovery.probeEach]. */
-    suspend fun probe(hosts: List<String>, fetch: Fetch?, firstAnswer: () -> Unit = {}): Outcome {
+    /**
+     * [firstAnswer] as in [Discovery.probeEach]. [person] hears, as each answer comes in, a host
+     * that admitted the guest and the ID of the person it takes the guest for now.
+     */
+    suspend fun probe(hosts: List<String>, fetch: Fetch?, firstAnswer: () -> Unit = {}, person: (host: String, id: String) -> Unit = { _, _ -> }): Outcome {
         if (fetch == null || hosts.isEmpty()) return Outcome()
-        val responses = Discovery.probeEach(hosts, firstAnswer) { host -> whoamiResponse(host, fetch) }
+        val responses = Discovery.probeEach(hosts, firstAnswer) { host ->
+            whoamiResponse(host, fetch)?.also { response -> if (response.status == 200) userID(response.body)?.let { person(host, it) } }
+        }
         val reaches = responses.mapValues { it.value?.let(::classify) }
         val answered = reaches.mapValues { it.value != null }
         val admitted = responses.mapNotNull { (host, response) -> response?.takeIf { it.status == 200 }?.let { host to it } }
         val names = admitted.mapNotNull { (host, response) -> appName(response.body)?.let { host to it } }.toMap()
         return Outcome(
             Discovery.Outcome(reachable = answered.containsValue(true), answered = answered), reaches.filterValues { it == Reach.NotInvited }.keys, names,
-            admitted.firstNotNullOfOrNull { user(it.second.body) }, admitted.mapNotNull { (host, response) -> userID(response.body)?.let { host to it } }.toMap(),
+            admitted.firstNotNullOfOrNull { user(it.second.body) },
         )
     }
 
