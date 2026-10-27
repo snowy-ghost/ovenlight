@@ -29,7 +29,7 @@ import kotlinx.coroutines.withContext
 class WebProfiles(
     private val context: Context,
     private val discard: (UUID) -> Unit,
-    /** Where the mailbox stages copies (see [Mailbox.removeStaged]). */
+    /** Where the mailbox stages copies (see [Mailbox.removeCopy]). */
     private val mailbox: Mailbox,
     /** The app's push key and its registration go (see [PushRegistration.forget]). */
     private val forgetPush: suspend (WebApp) -> Unit,
@@ -47,7 +47,7 @@ class WebProfiles(
         // A view still showing it routes nowhere from now on.
         Core.clearRoute(ProxyChallenge.routeKey(name))
         // Its copy goes with it, and anything the mailbox staged, with no fetch under way that could bring it back.
-        removeCopy(store)
+        mailbox.removeCopy(store)
         ProfileDeletions.enqueue(context, name)
         if (!ready()) return
         val profile = ProfileStore.getInstance().getProfile(name) ?: return
@@ -56,7 +56,7 @@ class WebProfiles(
 
     override suspend fun delete(store: UUID) {
         val name = profileName(store)
-        removeCopy(store)
+        mailbox.removeCopy(store)
         val deleted = WebViewSetup.state.value == WebViewSetup.State.Ready &&
             runCatching { ProfileStore.getInstance().deleteProfile(name) }.getOrDefault(false)
         if (!deleted) ProfileDeletions.enqueue(context, name)
@@ -65,13 +65,6 @@ class WebProfiles(
     override suspend fun sweepCopies(keeping: Set<UUID>) = withContext(Dispatchers.IO) {
         CopyStore.shared.sweep(keeping)
         mailbox.sweepStaged(keeping)
-    }
-
-    private suspend fun removeCopy(store: UUID) = KeepWarmSession.removing(store) {
-        withContext(Dispatchers.IO) {
-            CopyStore.shared.remove(store)
-            mailbox.removeStaged(store)
-        }
     }
 
     override suspend fun stores(): List<UUID> {

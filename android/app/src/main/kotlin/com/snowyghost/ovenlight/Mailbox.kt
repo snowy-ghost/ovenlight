@@ -182,6 +182,14 @@ class Mailbox(
         stagingFolder(storeID).deleteRecursively()
     }
 
+    /** Deletes the store's copy and what was staged for it, with no fetch under way that could bring either back. */
+    suspend fun removeCopy(storeID: UUID) = KeepWarmSession.removing(storeID) {
+        withContext(Dispatchers.IO) {
+            store.remove(storeID)
+            removeStaged(storeID)
+        }
+    }
+
     /** Deletes what was staged for stores no app uses, as a removal cut short leaves it. */
     fun sweepStaged(keeping: Set<UUID>) {
         val kept = keeping.map { it.toString().uppercase() }.toSet()
@@ -527,12 +535,7 @@ class MailboxRefresh(
 
     override suspend fun removeCopy(storeID: UUID, unlessShowing: Boolean) {
         if (unlessShowing && KeepWarmSession.isShowing(storeID)) return
-        KeepWarmSession.removing(storeID) {
-            withContext(Dispatchers.IO) {
-                store.remove(storeID)
-                mailbox.removeStaged(storeID)
-            }
-        }
+        mailbox.removeCopy(storeID)
     }
 
     private fun handle(outcome: Mailbox.Outcome, app: WebApp) {
