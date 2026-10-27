@@ -225,6 +225,45 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(due, PushRegistration.body(key: PushKeys.publicKey(of: key), token: nil, alerts: true, sleep: true))
     }
 
+    /// Removing an app takes the notifications it showed out of Notification Center, and
+    /// leaves other apps'.
+    func testForgettingAnAppClearsItsDeliveredNotifications() async throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let center = UNUserNotificationCenter.current()
+        _ = try? await center.requestAuthorization(options: [.alert, .provisional])
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let ids = ["chores.example.ts.net": "\(#function).chores", "guide.example.ts.net": "\(#function).guide"]
+        for (thread, id) in ids {
+            let content = UNMutableNotificationContent()
+            content.title = "Bins tonight"
+            content.threadIdentifier = thread
+            content.interruptionLevel = .passive
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        }
+        defer { center.removeDeliveredNotifications(withIdentifiers: Array(ids.values)) }
+        func delivered() async -> Set<String> {
+            Set(await center.deliveredNotifications().map(\.request.identifier)).intersection(ids.values)
+        }
+        var waited = 0
+        while await delivered().count < 2, waited < 50 {
+            try await Task.sleep(for: .milliseconds(100))
+            waited += 1
+        }
+        let shown = await delivered()
+        XCTAssertEqual(shown, Set(ids.values))
+        PushRegistration(defaults: defaults).forget(app)
+        waited = 0
+        while await delivered().count > 1, waited < 50 {
+            try await Task.sleep(for: .milliseconds(100))
+            waited += 1
+        }
+        let left = await delivered()
+        XCTAssertEqual(left, ["\(#function).guide"])
+    }
+
     /// An app's key is kept under the SHA-256 of its host, so the keys left in the Keychain once
     /// Ovenlight is deleted name no app. One under a plain host, as a build before kept it, goes
     /// at the launch's sweep, even for an app still here.

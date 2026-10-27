@@ -535,9 +535,9 @@ one someone shared, when its host is a `ts.net` name:
   the notification extension shares, readable after the first unlock, on this device only.
   Each key's Keychain account is the SHA-256 of its app's host, in hex, so the keys left
   once Ovenlight is deleted name no app. Each app's connector gets only that app's public
-  key, and removing the app deletes it. A claim of an app already on the phone, as after
-  the owner removed the person and invited them back, replaces its key, so nothing sealed
-  to the old one opens.
+  key, and removing the app deletes it, with the app's notifications in Notification
+  Center. A claim of an app already on the phone, as after the owner removed the person
+  and invited them back, replaces its key, so nothing sealed to the old one opens.
 - **Opening:** the notification extension tries each app's key. It shows an app's message,
   under the app's name and grouped by its host, only when the key that opened it is that
   host's, and a sleep alert only when that key is one of the owner's own apps'. So a

@@ -153,9 +153,10 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// An app removed from Ovenlight. Its key goes, so nothing its connector still sends
-    /// opens, and its connector is told to forget this iPhone for it, now or each time
-    /// Ovenlight looks until it can be: a computer asleep when the app goes would otherwise
-    /// keep notifying, and would seal the sleep alert for the key that's gone.
+    /// opens, and so do the notifications it showed in Notification Center. Its connector is
+    /// told to forget this iPhone for it, now or each time Ovenlight looks until it can be: a
+    /// computer asleep when the app goes would otherwise keep notifying, and would seal the
+    /// sleep alert for the key that's gone.
     func forget(_ app: WebApp) {
         let registered = app.hasConnector && PushKeys.key(for: app.host, owner: !app.isShared, create: false) != nil
         forget(host: app.host, telling: registered, through: app.membershipID)
@@ -192,6 +193,11 @@ final class PushRegistration: NSObject, ObservableObject {
         CopyMisses(defaults: defaults).forget { $0 == host }
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
         remember(notifies: notifies.subtracting([host]))
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let shown = await center.deliveredNotifications().filter { PushKeys.normalized($0.request.content.threadIdentifier) == host }
+            center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier))
+        }
         let key = PushKeys.all().first { $0.account == PushKeys.account(host) }?.key
         defer { PushKeys.delete(host: host) }
         guard telling, let key else { return }
