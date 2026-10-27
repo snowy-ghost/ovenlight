@@ -346,15 +346,16 @@ class KeepWarmSession(
 
         /**
          * Deletes [app]'s copy when it was built for anyone but [person], the ID the look's whoami
-         * gave this phone's person, as after a move, then brings the new person's through
-         * [makeSession], however recent the last try. Gone first, the old copy can't open while the
-         * app is down, nor hold back the new person's, and none of the old person's comes back
-         * ([CopyStore.drop]). A copy that names no one counts as someone else's. A rename keeps
-         * the ID, and the copy. The pages that show the copy, on screen or kept by the pool, close
-         * first through [close], as when access to the app ends (GuestManager.closePages). True
-         * when it takes the store's fetch over.
+         * gave this phone's person at [lookedAt] by its computer's clock, as after a move, then
+         * brings the new person's through [makeSession], however recent the last try. Gone first,
+         * the old copy can't open while the app is down, nor hold back the new person's, and none
+         * of the old person's made before the look comes back ([CopyStore.drop]). A copy that
+         * names no one counts as someone else's. A rename keeps the ID, and the copy. The pages
+         * that show the copy, on screen or kept by the pool, close first through [close], as when
+         * access to the app ends (GuestManager.closePages). True when it takes the store's fetch
+         * over.
          */
-        fun dropCopy(app: WebApp, person: String, close: () -> Unit, makeSession: () -> Send?, scope: CoroutineScope): Boolean {
+        fun dropCopy(app: WebApp, person: String, lookedAt: Instant?, close: () -> Unit, makeSession: () -> Send?, scope: CoroutineScope): Boolean {
             val id = app.dataStoreID
             val stamp = CopyStore.shared.stamp(id) ?: return false
             if (stamp.person == person) return false
@@ -367,7 +368,7 @@ class KeepWarmSession(
                 removing(id) {
                     // A page still opening it as it closed counts until its open ends: the next look tries again.
                     if (showing[id] != null) return@removing
-                    withContext(Dispatchers.IO) { CopyStore.shared.drop(id, stamp.person) }
+                    withContext(Dispatchers.IO) { CopyStore.shared.drop(id, stamp.person, lookedAt) }
                     dropped = true
                 }
                 if (!dropped) return@launch

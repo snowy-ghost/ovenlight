@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import java.io.File
 import java.net.URI
 import java.time.Instant
+import java.time.format.DateTimeFormatter
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
 import kotlin.math.pow
@@ -302,6 +303,10 @@ class MembershipNode(
     var personIDs: Map<String, String> = emptyMap()
         private set
 
+    /** When each of those hosts answered, by its computer's clock (see [CopyStore.drop]). */
+    var lookedAt: Map<String, Instant> = emptyMap()
+        private set
+
     /** For a guest: the backend has needed a login for a few polls in a row. */
     var onLoginLost: () -> Unit = {}
 
@@ -567,6 +572,7 @@ class MembershipNode(
                 if (it.appNames.isNotEmpty()) onAppNames(it.appNames)
                 it.user?.let(onGuestName)
                 personIDs = it.userIDs
+                lookedAt = it.answeredAt
             }.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -952,7 +958,7 @@ class NodeManager(
             if (person != null) CopyStore.shared.admit(person, app.dataStoreID)
             if (CopyStore.shared.stamp(app.dataStoreID) == null) continue
             val makeSession: () -> Send? = { if (openApp()?.dataStoreID == app.dataStoreID) null else node.copySession() }
-            if (person != null && KeepWarmSession.dropCopy(app, person, { closePages(listOf(app)) }, makeSession, scope)) continue
+            if (person != null && KeepWarmSession.dropCopy(app, person, node.lookedAt[host], { closePages(listOf(app)) }, makeSession, scope)) continue
             KeepWarmSession.refreshIfDue(app, makeSession, scope, afterLook = true)
         }
     }
@@ -1019,6 +1025,8 @@ object GuestProbe {
         val user: String? = null,
         /** The ID of the person each host that admitted the guest takes it for now. */
         val userIDs: Map<String, String> = emptyMap(),
+        /** When each host that admitted the guest answered, by its computer's clock. */
+        val answeredAt: Map<String, Instant> = emptyMap(),
     )
 
     /** [firstAnswer] as in [Discovery.probeEach]. */
@@ -1027,13 +1035,21 @@ object GuestProbe {
         val responses = Discovery.probeEach(hosts, firstAnswer) { host -> whoamiResponse(host, fetch) }
         val reaches = responses.mapValues { it.value?.let(::classify) }
         val answered = reaches.mapValues { it.value != null }
-        val admitted = responses.mapNotNull { (host, response) -> response?.takeIf { it.status == 200 }?.let { host to it.body } }
-        val names = admitted.mapNotNull { (host, body) -> appName(body)?.let { host to it } }.toMap()
+        val admitted = responses.mapNotNull { (host, response) -> response?.takeIf { it.status == 200 }?.let { host to it } }
+        val names = admitted.mapNotNull { (host, response) -> appName(response.body)?.let { host to it } }.toMap()
         return Outcome(
             Discovery.Outcome(reachable = answered.containsValue(true), answered = answered), reaches.filterValues { it == Reach.NotInvited }.keys, names,
-            admitted.firstNotNullOfOrNull { user(it.second) }, admitted.mapNotNull { (host, body) -> userID(body)?.let { host to it } }.toMap(),
+            admitted.firstNotNullOfOrNull { user(it.second.body) }, admitted.mapNotNull { (host, response) -> userID(response.body)?.let { host to it } }.toMap(),
+            admitted.mapNotNull { (host, response) -> answeredAt(response)?.let { host to it } }.toMap(),
         )
     }
+
+    /**
+     * When a computer answered, by its own clock: the answer's Date, as Go's server writes one,
+     * which a copy's `made` compares with (see [CopyStore.drop]).
+     */
+    private fun answeredAt(response: FetchResponse): Instant? =
+        response.header("Date")?.let { runCatching { Instant.from(DateTimeFormatter.RFC_1123_DATE_TIME.parse(it)) }.getOrNull() }
 
     /**
      * The app hosts worth probing: not those whose computer the network lists as offline, which

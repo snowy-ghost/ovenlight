@@ -573,14 +573,15 @@ class MailboxTests {
 
     /**
      * After a move drops the copy built for the person before ([CopyStore.drop]), none of theirs
-     * comes in, though the relay still holds the one this phone took and, with the copy gone,
-     * neither its ETag nor its seq stops it: not from the mailbox, after a relaunch too, nor from
-     * the computer. A look that takes the phone for them again lets theirs in.
+     * made before the look that dropped it comes in, though the relay still holds the one this
+     * phone took and, with the copy gone, neither its ETag nor its seq stops it: not from the
+     * mailbox, after a relaunch too, nor from the computer. A look that takes the phone for them
+     * again lets theirs in.
      */
     @Test
     fun testADroppedPersonsCopiesStayOut() = runTest {
         assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
-        store.drop(storeID, MailboxVectors.person)
+        store.drop(storeID, MailboxVectors.person, now)
         mailbox.refresh(target, unlocked = true, now)
         assertFalse("the mailbox brought the copy back", store.exists(storeID))
         store = CopyStore(store.root, seal)
@@ -590,6 +591,28 @@ class MailboxTests {
         assertThrows("the computer brought it back", IllegalArgumentException::class.java) { commitDirect(made = "2026-10-24T07:00:00Z", into = storeID) }
         store.admit(MailboxVectors.person, storeID)
         assertEquals("taken for them again, the phone kept theirs out", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+    }
+
+    /**
+     * A move by mistake and back while the computer can't be reached: the look that took this
+     * phone for Annie dropped Sam's copy and brought hers. Until the connector's next round
+     * replaces it, the relay can still serve a copy of Sam's made before that look, as one this
+     * phone never took, which stays out though Annie's copy is here. Sam's next copy, which the
+     * connector made after the move back, replaces hers.
+     */
+    @Test
+    fun testADroppedPersonsCopyMadeAfterTheLookComesIn() = runTest {
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        store.drop(storeID, MailboxVectors.person, AdminAPI.parseDate("2026-10-23T19:00:00Z"))
+        commitDirect(made = "2026-10-23T19:00:00Z", into = storeID, person = "guest:p-annie")
+        relayStub.answers["/v1/box/m/${target.slot}"] =
+            FetchResponse(200, sealing.seal(remade("copy", "2026-10-23T18:45:00Z", seq = 1761244200001), key), mapOf("ETag" to "\"2\""))
+        assertEquals(Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("Sam's copy made before the look replaced Annie's", "guest:p-annie", store.stamp(storeID, now)?.person)
+        relayStub.answers["/v1/box/m/${target.slot}"] =
+            FetchResponse(200, sealing.seal(remade("copy", "2026-10-23T19:30:00Z", seq = 1761244200002), key), mapOf("ETag" to "\"3\""))
+        assertEquals("Sam's copy made after the move back stayed out", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(MailboxVectors.person, store.stamp(storeID, now)?.person)
     }
 
     /**
