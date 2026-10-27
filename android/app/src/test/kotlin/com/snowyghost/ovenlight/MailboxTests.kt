@@ -90,12 +90,13 @@ private class StubRelay {
 /**
  * A relay on this computer's loopback, over plain HTTP: [answers] by path, and for a path in
  * [dribbled], headers that promise more than comes, then one byte every 200 ms, so no read waits
- * long enough to time out.
+ * long enough to time out. [heads] are the requests' header lines, as they came.
  */
 private class DribblingRelay : AutoCloseable {
     private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
     private val sockets = CopyOnWriteArrayList<Socket>()
     val answers = ConcurrentHashMap<String, ByteArray>()
+    val heads = CopyOnWriteArrayList<List<String>>()
 
     @Volatile
     var dribbled: Set<String> = emptySet()
@@ -114,7 +115,7 @@ private class DribblingRelay : AutoCloseable {
     private fun answer(socket: Socket) = socket.use {
         val input = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
         val path = input.readLine().split(" ")[1]
-        while (input.readLine().isNotEmpty()) continue
+        heads += generateSequence { input.readLine().takeIf { it.isNotEmpty() } }.toList()
         val out = socket.getOutputStream()
         if (path in dribbled) {
             out.write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n".toByteArray())
@@ -435,6 +436,18 @@ class MailboxTests {
         assertTrue("a body gets its own, longer ceiling", start.elapsedNow() >= 2.seconds)
         assertTrue(start.elapsedNow() < 5.seconds)
         assertNull(store.copy(storeID, now))
+    }
+
+    /** Every request to the relay names only Ovenlight, not the library that sends it or its version. */
+    @Test
+    fun testTheRelaySessionSendsAFixedUserAgent() = runBlocking {
+        val relay = DribblingRelay().also { dribbling = it }
+        relay.answers["/v1/box/m/${target.slot}"] = sealing.seal(MailboxVectors.plain("copy"), key)
+        relay.answers["/v1/box/c/${MailboxVectors.CHUNK}"] = MailboxVectors.bodySealed
+        val mailbox = Mailbox(relay.url, PilotLightRelay.session(relay.url), store, MailboxLedger(File(root, "agent.json")), File(root, "agent"), sealing)
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("a manifest and a body", 2, relay.heads.size)
+        for (head in relay.heads) assertEquals(listOf("User-Agent: Ovenlight"), head.filter { it.startsWith("User-Agent:", ignoreCase = true) })
     }
 
     @Test
