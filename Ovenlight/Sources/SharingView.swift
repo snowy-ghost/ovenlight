@@ -623,7 +623,7 @@ struct InviteComposer: View {
                             Button("Create") { Task { await create(person) } }
                         } else {
                             Button("Create") { Task { await create() } }
-                                .disabled(trimmed.isEmpty || trimmed.count > 64 || namesake != nil)
+                                .disabled(InviteLink.guestName(name) == nil || namesake != nil)
                         }
                     }
                 }
@@ -677,7 +677,7 @@ struct InviteComposer: View {
                     ProgressView()
                 } else {
                     Button("Create") { Task { await create(group: true) } }
-                        .disabled(groupLabel.isEmpty || groupLabel.count > 64)
+                        .disabled(InviteLink.guestName(groupName) == nil)
                 }
             }
         }
@@ -696,7 +696,7 @@ struct InviteComposer: View {
     private func create(_ person: GuestPerson? = nil, group: Bool = false) async {
         error = nil
         let who = group ? groupLabel : person?.name ?? trimmed
-        guard !who.isEmpty, who.count <= 64, group || person != nil || namesake == nil, !working else { return }
+        guard person != nil || InviteLink.guestName(who) != nil, group || person != nil || namesake == nil, !working else { return }
         // Not even Face ID while the phone's own connection is down: nothing could reach the
         // computer. One that is up, retrying the computers that didn't answer, may reach it.
         guard NodeManager.shared.owner.state == .ready || NodeManager.shared.owner.state.isRetrying else {

@@ -438,7 +438,7 @@ struct MoveDeviceSheet: View {
 
     private var target: AdminMoveTarget? {
         if let chosen { return .person(chosen.id) }
-        return trimmed.isEmpty || trimmed.count > 64 ? nil : .new(trimmed)
+        return InviteLink.guestName(name).map { .new($0) }
     }
 
     var body: some View {

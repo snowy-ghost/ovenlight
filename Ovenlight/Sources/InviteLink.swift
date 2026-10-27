@@ -178,12 +178,20 @@ struct InviteLink: Codable, Equatable, Hashable {
         return cleaned.isEmpty ? nil : String(cleaned.prefix(maxLabel))
     }
 
-    /// The name someone types to join with a group invite, as the connector takes it: a label
-    /// of at most 64 scalars, which is what the connector counts.
+    /// A name typed for the connector, for a person, a group link or a group invite's guest,
+    /// as the connector takes it: trimmed, and at most 64 scalars, which is what it counts.
+    /// Nil for one it refuses: with a control character, a bidi control that can make it read
+    /// as another, or "=?", which apps would read as an encoded name.
     static func guestName(_ text: String) -> String? {
-        guard var name = label(text) else { return nil }
-        while name.unicodeScalars.count > maxLabel { name.removeLast() }
-        return label(name)
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.unicodeScalars.count <= maxLabel, !name.contains("=?"),
+              !name.unicodeScalars.contains(where: isRefusedInName) else { return nil }
+        return name
+    }
+
+    private static func isRefusedInName(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.generalCategory == .control || (0x202A...0x202E).contains(scalar.value)
+            || (0x2066...0x2069).contains(scalar.value)
     }
 
     /// Control and invisible format characters, bidi overrides among them, which can make a

@@ -169,12 +169,22 @@ final class InviteLinkTests: XCTestCase {
                        "version 1 is never a group")
     }
 
-    func testATypedNameIsCleanedAndCountedAsTheConnectorCounts() {
-        XCTAssertEqual(InviteLink.guestName("  An\u{7}nie \n"), "Annie")
+    /// A typed name passes only as the connector takes it, so Join, Create and Move stay
+    /// off for one it would refuse after Face ID.
+    func testATypedNameIsOneTheConnectorTakes() {
+        XCTAssertEqual(InviteLink.guestName("  Annie B \n"), "Annie B")
         XCTAssertNil(InviteLink.guestName(" \n "))
+        XCTAssertNil(InviteLink.guestName("An\u{7}nie"), "a control character")
+        XCTAssertNil(InviteLink.guestName("Annie =?utf-8?b?Qm9i?="), "read by apps as an encoded name")
+        for bidi in [0x202A, 0x202E, 0x2066, 0x2069] {
+            XCTAssertNil(InviteLink.guestName("Ann\(Character(Unicode.Scalar(bidi)!))ie"), String(bidi, radix: 16))
+        }
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
-        let name = InviteLink.guestName(String(repeating: family, count: 20))
-        XCTAssertEqual(name?.unicodeScalars.count, 60, "at most 64 scalars, never part of a character")
+        XCTAssertEqual(InviteLink.guestName(String(repeating: family, count: 12) + "Kim")?.unicodeScalars.count, 63,
+                       "emoji joiners stay, and count as the connector counts")
+        let four = family + "\u{200D}\u{1F466}"
+        XCTAssertNil(InviteLink.guestName(String(repeating: four, count: 7) + String(repeating: "a", count: 20)),
+                     "27 characters, but 69 scalars")
     }
 
     func testParseErrorsHaveNeutralMessages() {
