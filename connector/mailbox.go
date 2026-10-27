@@ -128,8 +128,12 @@ func (p *pilot) pokeMailbox() {
 	if p == nil || p.box == nil {
 		return
 	}
+	now := p.now()
 	p.box.mu.Lock()
-	p.box.poked, p.box.quiet = p.now(), time.Time{}
+	p.box.poked = now
+	if p.box.quiet.After(now) {
+		p.box.quiet = now
+	}
 	p.box.pokes++
 	if p.box.holdCode == push.CodeOverQuota {
 		p.box.hold = time.Time{}
@@ -1860,10 +1864,15 @@ func (r *boxRound) failed(what string, err error) {
 // unanswered backs the loop off after a round the relay didn't answer in full: no round
 // for mailboxRetry, twice as long at each such round in a row, up to mailboxRetryMax,
 // since each round builds every copy before it asks the relay anything. No write or
-// registration brings a round before that wait ends, only a poke.
+// registration brings a round before that wait ends, only a poke. A round more than
+// mailboxRetryMax after the last wait ended, as the first after a sleep, which may come
+// before the network is back, isn't in a row: the waits start over.
 func (b *mailboxState) unanswered(now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if now.Sub(b.quiet) > mailboxRetryMax {
+		b.silent = 0
+	}
 	b.silent = min(max(2*b.silent, mailboxRetry), mailboxRetryMax)
 	if b.quiet = now.Add(b.silent); b.quiet.Before(b.due) {
 		b.due = b.quiet

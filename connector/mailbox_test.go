@@ -2806,6 +2806,31 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Error("the write didn't land once the relay answered")
 		}
 	}})
+	// The waits start over after a sleep: the first round on waking, which may come before
+	// the network is back, isn't in a row with those before it, so a write soon after lands
+	// within mailboxRetry of it.
+	cases = append(cases, scenario{"26 a round with no answer as the computer wakes", func(t *testing.T, s *scene) {
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		s.refuseFor(func(string) *push.Error { return errCut })
+		s.write("coach")
+		s.live(3 * time.Hour)
+		// A poke ends the wait, and a round it brings that gets no answer waits as long again.
+		s.d.pilot.pokeMailbox()
+		if s.tick(0); !s.d.pilot.box.nextRound(s.clock.now()).Equal(s.clock.now().Add(mailboxRetryMax)) {
+			t.Errorf("after a poke's round with no answer, the next round in %v", s.d.pilot.box.nextRound(s.clock.now()).Sub(s.clock.now()))
+		}
+		// Asleep 8 hours, it wakes before the network does.
+		if !s.tick(8 * time.Hour) {
+			t.Fatal("no round on waking")
+		}
+		s.refuseFor(nil)
+		s.live(2 * time.Minute)
+		s.write("coach")
+		if s.live(mailboxRetry); !s.current(owner) {
+			t.Errorf("a write 2 minutes after waking hadn't landed %v on", mailboxRetry)
+		}
+	}})
 	// After a long outage, a removal goes as soon as the relay answers again, and one made
 	// during it within mailboxRetryMax of then.
 	cases = append(cases, scenario{"27 removals after a long outage", func(t *testing.T, s *scene) {
