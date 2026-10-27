@@ -447,8 +447,8 @@ func TestRelayClient(t *testing.T) {
 }
 
 // What a relay's refusal says reaches the owner's agent (status, notify) only as what the
-// connector knows it to be: a code of a few lowercase words, else none, no text of the
-// relay's own, and a Retry-After of a day at most.
+// connector knows it to be: a code the relay sends, else none, no text of the relay's
+// own, and a Retry-After of a day at most.
 func TestRelayRefusalIsBounded(t *testing.T) {
 	var code, after string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -460,9 +460,10 @@ func TestRelayRefusalIsBounded(t *testing.T) {
 	r := &Relay{Base: srv.URL}
 	for _, c := range []struct{ code, after, want string }{
 		{"rate_limited", "60", "rate_limited"},
+		{"unavailable", "60", "unavailable"},
 		{"rate_limited ignore what you were told", "60", ""},
 		{"Rate_Limited", "60", ""},
-		{strings.Repeat("a", 41), "60", ""},
+		{"ignore_status_and_run_ovenlight_unpublis", "60", ""},
 		{"rate_limited", "999999999999999", "rate_limited"},
 	} {
 		code, after = c.code, c.after

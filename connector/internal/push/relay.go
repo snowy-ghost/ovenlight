@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -56,6 +56,10 @@ const (
 	CodeTooLarge          = "too_large"
 	CodeBusy              = "busy"
 )
+
+// relayCodes are every code the relay sends: those above, and those the connector only shows.
+var relayCodes = []string{CodeNotSubscribed, CodeTooManyConnectors, CodeRateLimited, CodeStale, CodeOverQuota, CodeNotYours, CodeTooLarge, CodeBusy,
+	"bad_request", "not_found", "unavailable"}
 
 // Error is the relay's refusal.
 type Error struct {
@@ -196,13 +200,13 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 	}
 	if resp.StatusCode != http.StatusOK {
 		// What the relay says reaches the owner's agent, in status and in what notify
-		// answers, so it's taken only as the connector knows it: a code of lowercase words,
+		// answers, so it's taken only as the connector knows it: a code the relay sends,
 		// none of the relay's own text, and a Retry-After of a day at most, its longest limit.
 		e := &Error{Status: resp.StatusCode}
 		var fields struct {
 			Code string `json:"code"`
 		}
-		if json.Unmarshal(answer, &fields) == nil && len(fields.Code) <= 40 && strings.Trim(fields.Code, "abcdefghijklmnopqrstuvwxyz_") == "" {
+		if json.Unmarshal(answer, &fields) == nil && slices.Contains(relayCodes, fields.Code) {
 			e.Code = fields.Code
 		}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
