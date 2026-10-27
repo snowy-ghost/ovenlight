@@ -4543,6 +4543,103 @@ func TestMailboxUnlandedRevocationGoes(t *testing.T) {
 	}
 }
 
+// A revocation that failed, then stopped being owed with nothing landed, leaves no wait:
+// the slot's next revocation is a first try, and goes before the builds.
+func TestMailboxRevocationWaitEnds(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	zeta := s.addApp("zeta")
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.phone("zeta", ownerID, "Alex", "f6", true)
+	s.round(0)
+	slot := slotOf(t, tablet.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		}
+		return nil
+	})
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(time.Second)
+	s.refusePut(nil)
+	s.keepWarm("coach", keepWarmEveryone)
+	s.round(time.Second)
+	s.clock.add(5 * time.Minute)
+	s.write("zeta")
+	s.clock.add(mailboxAfterWrite + time.Second)
+	zeta.mu.Lock()
+	zeta.asked = nil
+	zeta.mu.Unlock()
+	var asked atomic.Int64
+	asked.Store(-1)
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		if name == slot {
+			zeta.mu.Lock()
+			asked.CompareAndSwap(-1, int64(len(zeta.asked)))
+			zeta.mu.Unlock()
+		}
+	}
+	s.relay.mu.Unlock()
+	s.remove(sam)
+	s.round(time.Second)
+	if got := s.manifest(tablet).Kind; got != mailbox.KindRemoved {
+		t.Fatalf("Sam's slot: %s", got)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the removal went after %d of zeta's copy requests", n)
+	}
+}
+
+// A phone invited back after its removal, and not registered since, keeps its slot a month
+// from its off, not from the removal before, so a second removal still reaches it.
+func TestMailboxOwedAcrossInviteBack(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.addApp("zeta")
+	samDev := Identity{Tagged: true, Tags: []string{guestTag, policy.GuestTag("zeta")}, DeviceID: "nSam", DeviceName: "sam-iphone"}
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	invite := func(slug string) {
+		t.Helper()
+		res, err := s.d.createInvite(guestRef{Person: sam}, slug, "terminal", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		link, _ := parseInviteLink(res.Link)
+		app, _ := s.d.cfg.Find(slug)
+		if code, out := claimApp(t, s.d, samDev, link.Key, app); code != 200 {
+			t.Fatalf("claim: %d %v", code, out)
+		}
+		waitFor(t, func() bool { return keyDeleted(s.d, res.Invite.ID) }, "the spent key to be deleted")
+	}
+	invite("zeta") // the phone stays in the tailnet
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	remove := func() {
+		t.Helper()
+		if _, err := s.d.revoke(sam, "coach", true); err != nil {
+			t.Fatal(err)
+		}
+		s.round(time.Second)
+	}
+	remove()
+	s.clock.add(29 * 24 * time.Hour)
+	invite("coach")
+	if rec := s.send("coach", samDev, http.MethodGet, "/", ""); rec.Code != 200 {
+		t.Fatalf("opening: %d", rec.Code)
+	}
+	s.round(time.Second)
+	if got := s.manifest(tablet).Kind; got != mailbox.KindOff {
+		t.Fatalf("after the invite back: %s", got)
+	}
+	s.round(25 * time.Hour)
+	remove()
+	if got := s.manifest(tablet).Kind; got != mailbox.KindRemoved {
+		t.Errorf("after the second removal: %s", got)
+	}
+}
+
 // A revocation the relay keeps answering busy holds back no copy: only its first try goes
 // before the builds.
 func TestMailboxBusyRevocation(t *testing.T) {

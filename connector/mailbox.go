@@ -460,6 +460,8 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 	r := &boxRound{d: d, cfg: cfg, now: now, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
 		drop: map[string]bool{}, unname: map[string]bool{}, owing: map[string]bool{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
+	// A revocation's wait ends with what it owed, so the slot's next one is a first try.
+	maps.DeleteFunc(box.waits, func(key string, _ wait) bool { return strings.HasPrefix(key, push.BoxManifest+"/") && !r.owing[key] })
 	if !r.due() {
 		return nil
 	}
@@ -1239,6 +1241,9 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	}
 	t.landed = true
 	now := mailbox.Slot{App: t.app, Host: t.man.Host, For: t.to, Kind: t.man.Kind, As: t.as, Sum: t.sum(), Seq: seq, Sent: r.now, Bodies: t.bodies(), Owed: slot.Owed}
+	if t.revocation() {
+		now.Owed = r.now // its month starts again, whatever it owed before
+	}
 	if w := wakeOf(t.to); t.revocation() && w != nil && (slot.Sum != t.sum() || slot.Wake != nil) {
 		now.Wake = &push.Device{To: *w, Record: base64.StdEncoding.EncodeToString(object)}
 	}
