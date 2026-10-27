@@ -64,6 +64,7 @@ const (
 	CodeOverQuota         = "over_quota"
 	CodeNotYours          = "not_yours"
 	CodeTooLarge          = "too_large"
+	CodeBusy              = "busy"
 )
 
 // Error is the relay's refusal.

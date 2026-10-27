@@ -2071,8 +2071,8 @@ func TestMailboxScenarios(t *testing.T) {
 		}},
 	}...)
 	for _, kind := range []string{push.BoxBody, push.BoxManifest} {
-		// The relay answers 503 for a name mid-write or mid-delete, which can last up to an
-		// hour after it restarts.
+		// The relay answers 503 busy for a name mid-write or mid-delete, which can last up
+		// to an hour after it restarts.
 		cases = append(cases, scenario{"23 a busy name, " + kind, func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -2085,7 +2085,7 @@ func TestMailboxScenarios(t *testing.T) {
 					return nil
 				}
 				busy = path
-				return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", RetryAfter: time.Minute}
+				return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
 			})
 			s.write("coach")
 			s.round(mailboxPace)
@@ -2098,7 +2098,66 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("once the name was no longer busy: Alex's copy current %v, Sam's %v", s.current(owner), s.current(tablet))
 			}
 		}})
+		// Any other 5xx is the relay failing, not one name: the round ends at the first,
+		// and the next waits as after a round it didn't answer.
+		cases = append(cases, scenario{"24 a 503 that isn't a busy name, " + kind, func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.refuseFor(func(path string) *push.Error {
+				if strings.HasPrefix(path, "/v1/box/"+kind+"/") {
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+				}
+				return nil
+			})
+			puts := func(from int) (n int) {
+				s.relay.mu.Lock()
+				defer s.relay.mu.Unlock()
+				for _, c := range s.relay.requests[from:] {
+					if strings.HasPrefix(c.Path, "/v1/box/"+kind+"/") {
+						n++
+					}
+				}
+				return n
+			}
+			s.write("coach")
+			for i, wait := range []time.Duration{mailboxRetry, 2 * mailboxRetry} {
+				from := s.requests()
+				s.round(mailboxPace)
+				if puts, due := puts(from), s.d.pilot.box.nextRound(s.clock.now()); puts != 1 || !due.Equal(s.clock.now().Add(wait)) {
+					t.Errorf("round %d with the relay failing: %d PUTs, the next round in %v", i+1, puts, due.Sub(s.clock.now()))
+				}
+			}
+			s.refuseFor(nil)
+		}})
 	}
+	// A revocation behind a busy name goes within minutes, however long ago the app was
+	// last written to.
+	cases = append(cases, scenario{"25 a busy name on a quiet app", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		sam := s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		slot, busy := "/v1/box/"+slotOf(t, tablet.device), false
+		s.refuseFor(func(path string) *push.Error {
+			if path != slot || busy {
+				return nil
+			}
+			busy = true
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy, RetryAfter: time.Minute}
+		})
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		s.live(mailboxRetry + time.Minute)
+		if got := s.manifest(tablet); !busy || got.Kind != mailbox.KindRemoved {
+			t.Errorf("%v after a busy answer: %+v", mailboxRetry+time.Minute, got)
+		}
+		s.refuseFor(nil)
+	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")

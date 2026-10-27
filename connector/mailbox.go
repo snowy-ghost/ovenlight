@@ -46,8 +46,9 @@ const (
 	// so a phone doesn't count a current copy as old.
 	mailboxRefresh = 12 * time.Hour
 	// mailboxRetry is the wait before trying again what a round couldn't do: reach the
-	// relay, doubled at each round in a row it doesn't answer, up to the backstop, or,
-	// within the hour after a write, build or upload an app's copies.
+	// relay, doubled at each round in a row it doesn't answer, up to the backstop, upload
+	// an object whose name the relay held busy, or, within the hour after a write, build
+	// or upload an app's copies.
 	mailboxRetry = 5 * time.Minute
 	// maxBoxApp is the most of one app's bodies the mailbox holds: an app past it is
 	// left out, and status says so.
@@ -366,9 +367,6 @@ func (d *daemon) mailboxRound() {
 		r.failed("sending the mailbox's index", err)
 		return
 	}
-	box.mu.Lock()
-	box.silent = 0 // the relay answered
-	box.mu.Unlock()
 	sent := r.send(ctx, proof, conn, set(missing))
 	r.settle(sent)
 	// Its own time, so a round cut off still wakes the phones whose copies landed: the
@@ -1014,9 +1012,15 @@ targets:
 			case errors.Is(err, os.ErrNotExist), isStale(err):
 				r.retry(t.app) // gone from disk since the build, or a lost race
 				continue targets
-			case passing(err) && ctx.Err() == nil:
-				// This body didn't go, too slow for the uplink, cut off, or its name busy
-				// on the relay (a 503): the rest may.
+			case isBusy(err):
+				// Its name is busy on the relay, mid-write or mid-delete: the rest may go,
+				// and this one does within mailboxRetry.
+				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
+				cut[h] = true
+				p.box.dueBy(r.now.Add(mailboxRetry))
+				continue targets
+			case !errors.As(err, new(*push.Error)) && ctx.Err() == nil:
+				// This body didn't go, too slow for the uplink or cut off: the rest may.
 				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
 				cut[h] = true
 				r.retry(t.app)
@@ -1070,14 +1074,17 @@ targets:
 			// gives: the clock overtakes it in time.
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
 			p.box.refuse(t, r.now)
-		case passing(err) && ctx.Err() == nil:
+		case isBusy(err):
 			log.Printf("[%s] Pilot Light: uploading a copy: %v", t.app, err) // as a body's
-			r.retry(t.app)
+			p.box.dueBy(r.now.Add(mailboxRetry))
 		default:
 			r.failed("uploading a copy", err)
 			return sent
 		}
 	}
+	p.box.mu.Lock()
+	p.box.silent = 0 // the relay answered the round
+	p.box.mu.Unlock()
 	return sent
 }
 
@@ -1089,11 +1096,11 @@ func objectRefused(err error) bool {
 	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Code == push.CodeTooLarge || e.Code == push.CodeNotYours)
 }
 
-// passing is a request the relay didn't answer, or answered with a 5xx, as for a name
-// busy mid-write: a failure of the moment, of the network or the relay.
-func passing(err error) bool {
+// isBusy is the relay holding the object's name busy, mid-write or mid-delete: a 503
+// for that object alone, where any other 5xx is the relay's own failure.
+func isBusy(err error) bool {
 	var e *push.Error
-	return !errors.As(err, &e) || e.Status >= 500
+	return errors.As(err, &e) && e.Code == push.CodeBusy
 }
 
 func isStale(err error) bool {
