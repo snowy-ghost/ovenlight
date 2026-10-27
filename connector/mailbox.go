@@ -1229,9 +1229,11 @@ type sentSlot struct {
 // it with it, and so does one the round's first over_quota refuses, since the relay
 // checks its quota object by object and a smaller one may still fit: a second means the
 // box is full, and ends the round but for revocations. A copy last built as someone else
-// that doesn't land goes as its off record, once the rest had their turn (see moved): an
-// overwrite that shrinks takes no room, and what the relay refused of the copy holds back
-// no revocation. It returns what landed.
+// goes before any upload with its off record right behind it, should it not land, or, if
+// it uploads a body or waits, has its off go with the revocations and follows in its turn
+// (see moved): whatever cuts the round short, the old person's copy goes, an overwrite
+// that shrinks takes no room, and what the relay refused of the copy holds back no
+// revocation. It returns what landed.
 func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[string]bool) (sent []sentSlot) {
 	p := r.d.pilot
 	uploaded := map[string]bool{}
@@ -1268,18 +1270,27 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 		return slices.ContainsFunc(t.bodies(), func(h string) bool { return missing[push.BoxBody+"/"+r.rec.Bodies[h].Name] })
 	}
 	due = append(slices.DeleteFunc(slices.Clone(due), uploads), slices.DeleteFunc(due, func(t *boxTarget) bool { return !uploads(t) })...)
-	queue := append(revocations, due...)
+	var moved []*boxTarget // the copies built as someone else, each with its off behind it
 	for _, t := range r.targets {
-		if t.off != nil && !p.box.waiting(t.off, t.key, t.off.sum(), r.now) {
-			queue = append(queue, t.off)
+		if t.off == nil || p.box.waiting(t.off, t.key, t.off.sum(), r.now) {
+			continue
+		}
+		if i := slices.Index(due, t); i >= 0 && !uploads(t) {
+			due = slices.Delete(due, i, i+1)
+			moved = append(moved, t, t.off)
+		} else {
+			revocations = append(revocations, t.off)
 		}
 	}
-	went := map[string]bool{}   // the objects that landed
+	queue := slices.Concat(revocations, moved, due)
+	// The seq each object landed under: a copy after its off record takes the next one, and
+	// an off record after its copy goes no more.
+	went := map[string]int64{}
 	full, ended := false, false // whether the round had an over_quota, and a second
 	var late error              // the request the round's own deadline cut, the relay answering till then
 targets:
 	for _, t := range queue {
-		if went[t.key] || ended && !t.revocation() {
+		if t.revocation() && went[t.key] != 0 || ended && !t.revocation() {
 			continue
 		}
 		// Its bodies first, so no manifest lands naming one the relay lacks.
@@ -1340,7 +1351,7 @@ targets:
 		}
 		slot := r.rec.Slots[t.key]
 		changed := t.sum() != slot.Sum
-		seq := mailbox.NextSeq(slot.Seq, r.now)
+		seq := mailbox.NextSeq(max(slot.Seq, went[t.key]), r.now)
 		man := t.man
 		man.Seq = seq
 		if man.Made.IsZero() {
@@ -1359,7 +1370,7 @@ targets:
 		err = p.relay.Put(ctx, proof, conn, kind, name, object, seq, t.expires)
 		switch {
 		case err == nil:
-			went[t.key] = true
+			went[t.key] = seq
 			// Its waits start over, but a revocation's leave the wait of the copy the relay
 			// refused in its slot, as a moved one sent its off record in its place.
 			if !t.revocation() {

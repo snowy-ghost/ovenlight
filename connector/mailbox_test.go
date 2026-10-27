@@ -1996,11 +1996,12 @@ func TestMailboxScenarios(t *testing.T) {
 			// body past the quota the box is full.
 			s.clock.add(mailboxPace)
 			s.write("coach")
-			// The off record, the slot's first PUT after the copy's, takes no room.
+			// The off record, the slot's first PUT after the move, since Annie's copy uploads a
+			// body, takes no room.
 			slot, puts := "/v1/box/"+slotOf(t, phone.device), 0
 			s.refuseFor(func(path string) *push.Error {
 				if path == slot {
-					if puts++; puts == 2 {
+					if puts++; puts == 1 {
 						return nil
 					}
 				}
@@ -2115,6 +2116,80 @@ func TestMailboxScenarios(t *testing.T) {
 			if man := s.manifest(phone); man.Kind != mailbox.KindCopy || !s.current(phone) {
 				t.Errorf("a pace after the off record, the phone's slot is %s, %s", man.Kind, man.Whoami)
 			}
+		}})
+	}
+	for _, uploads := range []bool{true, false} {
+		// A body upload takes the round's clock, on a slow uplink, so the round's deadline cuts
+		// it. Moved to Annie, the phone's slot holds Eugene's copy no longer all the same:
+		// one whose new copy uploads a body (Annie is new, and coach was written) or that the
+		// relay refuses (Annie's copy is on the relay already, but the box is full) gets the
+		// off record before any upload.
+		cases = append(cases, scenario{fmt.Sprintf("20 a phone moved as the round runs out of time, its copy uploading %v", uploads), func(t *testing.T, s *scene) {
+			s.addApp("zulu")
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.phone("zulu", ownerID, "Alex", "c3", true)
+			to := guestRef{To: "Annie"}
+			if !uploads {
+				to = guestRef{Person: s.guest("coach", "Annie", leeDev)}
+				s.phone("coach", leeDev, "Annie", "d4", true)
+			}
+			eugene := s.guest("coach", "Eugene", samDev)
+			s.d.sh.mu.Lock()
+			s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+			s.d.sh.mu.Unlock()
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			s.round(0)
+			s.clock.add(2 * time.Hour)
+			slot := "/v1/box/" + slotOf(t, phone.device)
+			if uploads {
+				s.write("coach")
+			} else {
+				// Zulu's start page counts two writes, so it isn't coach's, and Annie's copy
+				// is refused once.
+				s.write("zulu")
+				s.write("zulu")
+				refused := false
+				s.refuseFor(func(path string) *push.Error {
+					if path != slot || refused {
+						return nil
+					}
+					refused = true
+					return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+				})
+			}
+			was, wasPlan := roundTimeout, planTimeout
+			roundTimeout, planTimeout = 2*time.Second, time.Second
+			t.Cleanup(func() { roundTimeout, planTimeout = was, wasPlan })
+			// The round's first body outlasts it.
+			release, stalled := make(chan struct{}), false
+			s.relay.mu.Lock()
+			s.relay.putHook = func(name string) {
+				s.relay.mu.Lock()
+				stall := !stalled && strings.HasPrefix(name, push.BoxBody+"/")
+				stalled = stalled || stall
+				s.relay.mu.Unlock()
+				if stall {
+					<-release
+				}
+			}
+			s.relay.mu.Unlock()
+			if _, err := s.d.moveDevice("nSam", to); err != nil {
+				t.Fatal(err)
+			}
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+			s.tick(time.Second)
+			close(release)
+			s.relay.mu.Lock()
+			s.relay.putHook = nil
+			s.relay.mu.Unlock()
+			roundTimeout, planTimeout = was, wasPlan
+			if man := s.manifest(phone); man.Kind != mailbox.KindOff {
+				t.Errorf("after the move's round, cut off, the phone's slot is %s, %s", man.Kind, man.Whoami)
+			}
+			s.refuseFor(nil)
+			s.live(time.Hour)
 		}})
 	}
 	cases = append(cases, scenario{"20 a starter for the only phone a person had, renamed while its app's node is down", func(t *testing.T, s *scene) {
