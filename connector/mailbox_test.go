@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -2971,6 +2972,123 @@ func TestMailboxScenarios(t *testing.T) {
 				s.current(owner), s.manifest(phone).Kind, s.relay.object(slotOf(t, ipad.device)) != nil, s.d.pilot.box.tooLargeApps()["zeta"])
 		}
 		maxBoxObjects = was
+	}})
+	for _, refused := range []*push.Error{
+		{Status: http.StatusForbidden, Code: push.CodeOverQuota},
+		{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge},
+		errCut,
+	} {
+		// A copy that waits out what the relay didn't take of it, its manifest past the
+		// quota or too large, or its body getting no answer, isn't built at every round
+		// another app's writes bring, nor at every write through its own: no build could
+		// go before its wait ends.
+		cases = append(cases, scenario{"38 a copy waiting out a refusal, " + cmp.Or(refused.Code, "no answer"), func(t *testing.T, s *scene) {
+			s.addApp("zeta")
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			z := s.phone("zeta", ownerID, "Alex", "f6", true)
+			s.round(0)
+			s.clock.add(2 * time.Hour)
+			slot, cut := "/v1/box/"+slotOf(t, z.device), ""
+			s.refuseFor(func(path string) *push.Error {
+				switch {
+				case refused != errCut && path == slot:
+					return refused
+				case refused == errCut && strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") && (cut == "" || cut == path):
+					cut = path
+					return errCut
+				}
+				return nil
+			})
+			builds := func(slug string) (n int) {
+				a := s.apps[slug]
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				for _, asked := range a.asked {
+					if strings.HasSuffix(asked, " /") {
+						n++
+					}
+				}
+				return n
+			}
+			// Zeta's start page counts two writes, so it isn't the one coach's writes go on to.
+			s.write("zeta")
+			s.write("zeta")
+			s.live(mailboxAfterWrite)
+			from := builds("zeta")
+			for i := range 60 {
+				s.write("coach")
+				// A poke may change zeta's copy, but needn't.
+				if i%10 == 0 {
+					s.d.pilot.registered()
+				}
+				s.tick(time.Minute)
+			}
+			if got := builds("zeta") - from; got > 6 {
+				t.Errorf("an hour of writes through coach and pokes: %d builds of zeta's copy", got)
+			}
+			s.refuseFor(nil)
+			s.live(mailboxRefresh)
+		}})
+	}
+	// Written to every minute, an app whose copy waits out an over_quota is built no more
+	// often than one whose copies go.
+	cases = append(cases, scenario{"38 a copy waiting out a refusal, its app written every minute", func(t *testing.T, s *scene) {
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		slot := "/v1/box/" + slotOf(t, owner.device)
+		s.refuseFor(func(path string) *push.Error {
+			if path == slot {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+			}
+			return nil
+		})
+		a := s.apps["coach"]
+		builds := func() int { a.mu.Lock(); defer a.mu.Unlock(); return len(a.copied) }
+		s.write("coach")
+		s.live(mailboxAfterWrite)
+		from := builds()
+		for range 60 {
+			s.write("coach")
+			s.tick(time.Minute)
+		}
+		if got := builds() - from; got > 8 {
+			t.Errorf("an hour of writes, the copy past the quota: %d builds", got)
+		}
+		s.refuseFor(nil)
+		s.live(time.Hour)
+	}})
+	// Writes through the app still build a copy that waits out an over_quota, once a pace
+	// at most, so a start page the app now refuses ends the copy before the wait does.
+	cases = append(cases, scenario{"38 a copy waiting out a refusal whose start page the app then refuses", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		slot := "/v1/box/" + slotOf(t, tablet.device)
+		s.refuseFor(func(path string) *push.Error {
+			if path == slot {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+			}
+			return nil
+		})
+		s.write("coach")
+		s.live(mailboxAfterWrite)
+		s.refuseFor(nil)
+		a := s.apps["coach"]
+		a.mu.Lock()
+		a.refuses = "Sam"
+		a.mu.Unlock()
+		for range 8 {
+			s.write("coach")
+			s.live(5 * time.Minute)
+		}
+		tablet.want = mailbox.KindOff
+		if got := s.manifest(tablet); got.Kind != mailbox.KindOff {
+			t.Errorf("40 minutes of writes after the app refused Sam's start page: %+v", got)
+		}
 	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

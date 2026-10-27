@@ -343,6 +343,8 @@ type boxRound struct {
 	// taken are the bodies whose object name the relay says is another connector's: the
 	// ledger forgets their names, so the next round gives them new ones.
 	taken []string
+	// waited are the jobs waitsOut didn't build, which keep when they last were.
+	waited []string
 }
 
 func (d *daemon) mailboxRound() {
@@ -466,7 +468,8 @@ type job struct {
 // stays as last sent and goes first next round, so a hung app holds back neither the
 // others nor, for long, their uploads. A person sent a copy within the pace on every
 // device isn't built, since none could be sent another, nor is one whose copies are
-// unchanged since a round within the pace.
+// unchanged since a round within the pace, nor one whose every copy waits out what the
+// relay last didn't take of it.
 func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 	d, box := r.d, r.d.pilot.box
 	decided = map[string]bool{}
@@ -511,8 +514,9 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 			for _, reg := range people[userID] {
 				keys = append(keys, slotKey(reg))
 			}
-			if r.moved(userID, keys...) || !r.paced(keys...) && !r.unchanged(app.Slug, keys...) {
-				jobs = append(jobs, &job{n: n, host: host, key: app.Slug + " " + userID, userID: userID, as: userID, regs: people[userID]})
+			key := app.Slug + " " + userID
+			if r.moved(userID, keys...) || !r.paced(keys...) && !r.unchanged(app.Slug, keys...) && !r.waitsOut(app.Slug, key, keys...) {
+				jobs = append(jobs, &job{n: n, host: host, key: key, userID: userID, as: userID, regs: people[userID]})
 			}
 		}
 		if app.Shareable && app.KeepWarm != keepWarmOff {
@@ -520,7 +524,7 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 			for _, inv := range d.sh.st.Invites {
 				as := Guest{Person: inv.Person}.UserID()
 				if key := starterKey(inv, host); inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && key != "" &&
-					(r.moved(as, key) || !r.paced(key) && !r.unchanged(app.Slug, key)) {
+					(r.moved(as, key) || !r.paced(key) && !r.unchanged(app.Slug, key) && !r.waitsOut(app.Slug, key, key)) {
 					jobs = append(jobs, &job{n: n, host: host, key: key, userID: starterMember(inv.ID), as: as, inv: &inv})
 				}
 			}
@@ -558,6 +562,9 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 	}
 	wg.Wait()
 	tried := map[string]time.Time{}
+	for _, key := range r.waited {
+		tried[key] = box.tried[key]
+	}
 	for _, app := range slices.Sorted(maps.Keys(apps)) {
 		for i, j := range apps[app] {
 			// In the order tried, so one slow to build sinks behind the rest.
@@ -860,6 +867,55 @@ func (r *boxRound) unchanged(app string, keys ...string) bool {
 			return false
 		}
 	}
+	for _, key := range keys {
+		r.kept[key] = true
+	}
+	return true
+}
+
+// waitsOut is whether every one of the slots waits out what the relay last didn't take of
+// it, so no build of the job could go now: within its wait whatever it holds, or, refused
+// for what it held, until mailboxRefresh while nothing written through the app or poked
+// since the job's last build could have changed it (see waiting). They're kept as they
+// are, as paced ones are, for a round once the first wait ends. A write since the last
+// build still brings one, once the app has been quiet mailboxAfterWrite and at most once a
+// pace, so a start page the app now refuses goes as the off record.
+func (r *boxRound) waitsOut(app, job string, keys ...string) bool {
+	box := r.d.pilot.box
+	last := box.tried[job]
+	if last.After(r.now) {
+		last = time.Time{} // a build before the wall clock was set back
+	}
+	box.mu.Lock()
+	wrote, poked := box.wrote[app], box.poked
+	var first time.Time // when the first wait ends
+	waits := !slices.ContainsFunc(keys, func(key string) bool {
+		f, ok := box.refused[key]
+		end := f.at.Add(f.wait)
+		if f.lasting && wrote.Before(last) && poked.Before(last) {
+			end = f.at.Add(mailboxRefresh)
+		}
+		if first.IsZero() || end.Before(first) {
+			first = end
+		}
+		return !ok || !r.now.Before(end)
+	})
+	box.mu.Unlock()
+	if !waits {
+		return false
+	}
+	if !wrote.Before(last) {
+		at := wrote.Round(0).Add(mailboxAfterWrite)
+		if next := last.Add(mailboxPace); next.After(at) {
+			at = next
+		}
+		if !r.now.Before(at) {
+			return false
+		}
+		box.dueBy(at)
+	}
+	box.dueBy(first)
+	r.waited = append(r.waited, job)
 	for _, key := range keys {
 		r.kept[key] = true
 	}
