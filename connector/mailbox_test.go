@@ -3406,6 +3406,36 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("%v after the app came back: Sam's first copy %v, Lee's starter %v", mailboxRetryMax, s.relay.object(slotOf(t, tablet.device)) != nil, s.starterOf(lee) != nil)
 		}
 	}})
+	// So does the copy of a phone moved to Annie while the app fails for over an hour: its
+	// slot holds the off record, and none of hers.
+	cases = append(cases, scenario{"33 a phone moved while its app fails for over an hour", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		annie := s.guest("coach", "Annie", leeDev)
+		s.phone("coach", leeDev, "Annie", "d4", true)
+		eugene := s.guest("coach", "Eugene", samDev)
+		s.d.sh.mu.Lock()
+		s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+		s.d.sh.mu.Unlock()
+		phone := s.phone("coach", samDev, "Eugene", "e5", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		a := s.apps["coach"]
+		a.down.Store(true)
+		if _, err := s.d.moveDevice("nSam", guestRef{Person: annie}); err != nil {
+			t.Fatal(err)
+		}
+		phone.name = "Annie"
+		s.live(90 * time.Minute)
+		if man := s.manifest(phone); man.Kind != mailbox.KindOff {
+			t.Fatalf("with the app down since the move, the phone's slot is %s, %s", man.Kind, man.Whoami)
+		}
+		a.down.Store(false)
+		s.live(mailboxRetryMax)
+		if man := s.manifest(phone); man.Kind != mailbox.KindCopy || !s.current(phone) {
+			t.Errorf("%v after the app came back, the phone's slot is %s, %s", mailboxRetryMax, man.Kind, man.Whoami)
+		}
+	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")

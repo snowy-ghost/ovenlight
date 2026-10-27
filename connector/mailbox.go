@@ -806,10 +806,11 @@ func (r *boxRound) retry(slug string) {
 	}
 }
 
-// retryFirst brings a round in mailboxRetryMax when the failed job has a slot never sent,
-// a new phone's first copy or a new invite's starter, however long ago a write, a poke or
-// a registration was (see retry), so it goes soon after an app down for long answers
-// again, with no write to bring it.
+// retryFirst brings a round in mailboxRetryMax when the failed job has a slot holding none
+// of its person's copies, one never sent, as a new phone's or a new invite's, or one
+// holding the off record, as a phone moved to them does, however long ago a write, a poke
+// or a registration was (see retry), so their copy goes soon after an app down for long
+// answers again, with no write to bring it.
 func (r *boxRound) retryFirst(j *job) {
 	var keys []string
 	if j.inv != nil {
@@ -818,7 +819,7 @@ func (r *boxRound) retryFirst(j *job) {
 	for _, reg := range j.regs {
 		keys = append(keys, slotKey(reg))
 	}
-	if slices.ContainsFunc(keys, func(key string) bool { _, ok := r.rec.Slots[key]; return !ok }) {
+	if slices.ContainsFunc(keys, func(key string) bool { slot, ok := r.rec.Slots[key]; return !ok || slot.Kind == mailbox.KindOff }) {
 		r.d.pilot.box.dueBy(r.now.Add(mailboxRetryMax))
 	}
 }
