@@ -34,14 +34,15 @@ private func manifest(_ answers: [Answer], made: String = "2026-10-11T14:02:07Z"
     return try JSONSerialization.data(withJSONObject: ["version": 1, "made": made, "whoami": whoami, "entries": entries])
 }
 
-/// Saves a copy of `answers` in `store`, as the fetcher would.
+/// Saves a copy of `answers` in `store`, built for `person`, as the fetcher would.
 @discardableResult
-private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(), fetched: Date = .now) throws -> UUID {
+private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(), fetched: Date = .now,
+                      person: String = "guest:p-sam") throws -> UUID {
     for answer in answers {
         let body = Data(answer.body.utf8)
         try store.writeBody(body, hash: sha(body), in: id)
     }
-    try store.commit(manifest: try manifest(answers), fetched: fetched, for: id)
+    try store.commit(manifest: try manifest(answers, person: person), fetched: fetched, for: id)
     return id
 }
 
@@ -1908,6 +1909,30 @@ final class KeepWarmSessionTests: XCTestCase {
         node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: "guest:p-sam"])
         let opened = await session.open(appName: app.name)
         XCTAssertNotNil(opened, "Sam's copy didn't open for him")
+        session.close()
+    }
+
+    /// A move while Ovenlight is away: the look before took the phone for Sam, and the mailbox
+    /// brought Annie's copy in place of his meanwhile. Back in front, before any look, as while
+    /// her computer can't be reached, her copy opens: a look from before Ovenlight came back
+    /// says nothing of a move while it was away.
+    func testAMoveWhileAwayLeavesTheNewPersonsCopyToOpen() async throws {
+        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let host = Discovery.normalizedHost(app.host)
+        node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: "guest:p-sam"])
+        KeepWarmSession.setAway(true)
+        do {
+            defer { KeepWarmSession.setAway(false) }
+            try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, person: "guest:p-annie")
+        }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opened = await session.open(appName: app.name)
+        XCTAssertNotNil(opened, "Annie's copy didn't open")
         session.close()
     }
 

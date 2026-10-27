@@ -242,10 +242,14 @@ final class MembershipNode: ObservableObject {
     /// machine is offline aren't probed, so they are missing here.
     @Published private(set) var answers: [String: Bool]?
     /// For a guest: the ID of the person each app host that admitted it in the last look takes
-    /// this phone for (see `NodeManager.refreshCopies`).
-    private(set) var personIDs: [String: String] = [:]
+    /// this phone for (see `NodeManager.refreshCopies`). Only a look since Ovenlight last came to
+    /// the front counts (`KeepWarmSession.setAway`): one from before says nothing of a move while
+    /// it was away, nor of the copy the mailbox brought meanwhile.
+    var personIDs: [String: String] { look.returns == KeepWarmSession.returns ? look.personIDs : [:] }
     /// When each of those hosts answered, by its computer's clock (see `CopyStore.drop`).
-    private(set) var lookedAt: [String: Date] = [:]
+    var lookedAt: [String: Date] { look.returns == KeepWarmSession.returns ? look.lookedAt : [:] }
+    /// The last look's `personIDs` and `lookedAt`, and the `KeepWarmSession.returns` it began after.
+    private var look: (personIDs: [String: String], lookedAt: [String: Date], returns: Int) = ([:], [:], 0)
     /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
     /// no saved login, since tsnet ignores the key once its state holds one.
     private(set) var registeredWith: String?
@@ -605,12 +609,12 @@ final class MembershipNode: ObservableObject {
         if isOwner {
             outcome = await Discovery.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer)
         } else {
+            let returns = KeepWarmSession.returns
             let guest = await GuestProbe.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer)
             if !guest.notInvited.isEmpty { onNotInvited(guest.notInvited) }
             if !guest.appNames.isEmpty { onAppNames(guest.appNames) }
             if let user = guest.user { onGuestName(user) }
-            personIDs = guest.userIDs
-            lookedAt = guest.answeredAt
+            look = (guest.userIDs, guest.answeredAt, returns)
             outcome = guest.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -700,8 +704,7 @@ final class MembershipNode: ObservableObject {
         cachedSession = session
         proxy = Self.closedProxy
         self.answers = answers
-        personIDs = persons
-        self.lookedAt = lookedAt
+        look = (persons, lookedAt, KeepWarmSession.returns)
         state = .ready
     }
     #endif
