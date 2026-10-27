@@ -56,6 +56,8 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	}
 	d := &daemon{configPath: configPath, stateDir: state, sh: sh, nodes: map[string]*appNode{}, exits: make(chan string, 1),
 		cfg: Config{Owner: "alex@example.com", OwnerLabel: "Alex"}}
+	// Cleanups run last first, so a claim's key deletion ends before the folder goes.
+	t.Cleanup(d.claimWork.Wait)
 	addApp(d, App{Name: "Interview Coach", Slug: "coach", Port: 4317, Shareable: true})
 	limiter = &feedbackLimiter{sent: map[string][]time.Time{}}
 	return d, f
@@ -1336,9 +1338,8 @@ func mustRead(t *testing.T, path string) string {
 	return string(b)
 }
 
-// keyDeleted is whether the invite's key is recorded deleted. A claim deletes the key in
-// the background and saves that last, under the lock this takes, so a test that waits for
-// it ends with no write still going into its temporary folder.
+// keyDeleted is whether the invite's key is recorded deleted, as a claim does in the
+// background.
 func keyDeleted(d *daemon, id string) bool {
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
