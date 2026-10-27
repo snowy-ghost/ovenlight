@@ -523,6 +523,8 @@ func TestVectorsForThePhone(t *testing.T) {
 
 func TestMailboxRelayCalls(t *testing.T) {
 	var puts []*http.Request
+	var index *http.Request
+	var indexBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPut:
@@ -536,6 +538,8 @@ func TestMailboxRelayCalls(t *testing.T) {
 			}
 			w.Write([]byte(`{"used": 12, "quota": 1073741824}`))
 		case r.URL.Path == "/v1/box/index":
+			index = r
+			json.NewDecoder(r.Body).Decode(&indexBody)
 			w.Write([]byte(`{"missing": ["c/a"], "used": 5, "quota": 9, "proof": "apple:renewed"}`))
 		case r.URL.Path == "/v1/wake":
 			w.Header().Set("Retry-After", "60")
@@ -565,6 +569,12 @@ func TestMailboxRelayCalls(t *testing.T) {
 	missing, err := r.Index(ctx, "apple:jws", "conn", nil)
 	if err != nil || !slices.Equal(missing, []string{"c/a"}) || renewed != "apple:jws apple:renewed" {
 		t.Fatalf("Index = %v %v, renewed %q", missing, err, renewed)
+	}
+	// The proof and the connector go in headers, as a PUT's do, so the relay can refuse a
+	// stranger before it reads 4 MiB of names.
+	if index.Header.Get("Authorization") != "Bearer apple:jws" || index.Header.Get("Ovenlight-Connector") != "conn" || len(indexBody) != 1 ||
+		indexBody["names"] == nil {
+		t.Fatalf("the index: %v, %v", index.Header, indexBody)
 	}
 	if _, err := r.Wake(ctx, "apple:jws", "conn", []Device{{To: *apns("01")}}); !errors.As(err, &e) || e.RetryAfter != time.Minute {
 		t.Fatalf("Wake = %v", err)

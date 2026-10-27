@@ -28,11 +28,7 @@ type Device struct {
 // Put stores one object in the mailbox: kind is BoxBody, BoxManifest (with its seq) or
 // BoxStarter (with its expiry).
 func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, data []byte, seq int64, expires time.Time) error {
-	header := http.Header{
-		"Content-Type":        {"application/octet-stream"},
-		"Authorization":       {"Bearer " + proof},
-		"Ovenlight-Connector": {connector},
-	}
+	header := boxHeader("application/octet-stream", proof, connector)
 	switch kind {
 	case BoxManifest:
 		header.Set("Ovenlight-Seq", strconv.FormatInt(seq, 10))
@@ -40,6 +36,12 @@ func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, da
 		header.Set("Ovenlight-Expires", strconv.FormatInt(expires.UnixMilli(), 10))
 	}
 	return r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, proof, data, header, nil, maxAnswer)
+}
+
+// boxHeader carries the proof and the connector's ID for a PUT or an index, whose body
+// the relay reads only once they pass.
+func boxHeader(contentType, proof, connector string) http.Header {
+	return http.Header{"Content-Type": {contentType}, "Authorization": {"Bearer " + proof}, "Ovenlight-Connector": {connector}}
 }
 
 // Index sends the connector's full list of objects, as kind/name. The relay deletes this
@@ -51,12 +53,11 @@ func (r *Relay) Index(ctx context.Context, proof, connector string, names []stri
 	var reply struct {
 		Missing []string `json:"missing"`
 	}
-	body := map[string]any{"connector": connector, "names": names, "proof": proof}
-	data, err := json.Marshal(body)
+	data, err := json.Marshal(map[string]any{"names": names})
 	if err != nil {
 		return nil, err
 	}
-	err = r.do(ctx, http.MethodPost, "/v1/box/index", proof, data, http.Header{"Content-Type": {"application/json"}}, &reply, maxIndexAnswer)
+	err = r.do(ctx, http.MethodPost, "/v1/box/index", proof, data, boxHeader("application/json", proof, connector), &reply, maxIndexAnswer)
 	return reply.Missing, err
 }
 
