@@ -969,8 +969,10 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(list.guests.count, try count(data, "guests"))
                 XCTAssertEqual(list.invites.count, try count(data, "invites"))
                 XCTAssertEqual(list.groupInvites.count, try count(data, "groupInvites"))
-                XCTAssertEqual(list.can.count, try count(data, "can"))
-                XCTAssertEqual(list.guests.map { $0.lastOpened != nil }, [true, false, false])
+                XCTAssertTrue(list.offersGroupInvites && list.offersMove)
+                XCTAssertEqual(list.groupInvites.map { $0.canceledWhy != nil }, [false, true])
+                XCTAssertEqual(list.openGroups(of: list.guests).map(\.label), ["Family chat"], "Annie joined through the open link")
+                XCTAssertEqual(list.guests.map { $0.lastOpened != nil }, [true, false, false, false])
                 XCTAssertNotNil(list.openedSince)
                 XCTAssertEqual(list.taggedDevices, AdminTaggedDevices(apps: 1, guests: 3, tailnet: 5))
             case "invite-created-group":
@@ -1044,6 +1046,9 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(status.apps.last?.copiesOff, 4)
                 XCTAssertTrue(status.active)
                 XCTAssertEqual(status.proof, "play:example-purchase-token")
+            case "error-name_taken":
+                XCTAssertEqual(Claim.interpret(status: 409, body: data, group: true), .nameTaken)
+                XCTAssertNotNil(AdminAPI.errorMessage(data))
             case _ where name.hasPrefix("error-"):
                 XCTAssertEqual(ConnectorError(header: nil, body: data)?.rawValue, String(name.dropFirst("error-".count)))
                 XCTAssertNotNil(AdminAPI.errorMessage(data))
