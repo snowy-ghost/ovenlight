@@ -1620,6 +1620,14 @@ func TestResolvePeople(t *testing.T) {
 	if _, err := d.resolvePeople(app, owner, []string{"Kim"}); err == nil || !strings.Contains(err.Error(), "nobody called") {
 		t.Fatalf("unknown: %v", err)
 	}
+	// A name with a character that doesn't show, as a group joiner may give, is found as
+	// revoke and share find it (see sameName).
+	d.sh.mu.Lock()
+	d.sh.st.Guests = append(d.sh.st.Guests, Guest{DeviceID: "nAnnie", Person: "annie", Name: "Annie\u200d", App: "coach"})
+	d.sh.mu.Unlock()
+	if got, err := d.resolvePeople(app, owner, []string{"Annie", "Al\u200bex"}); err != nil || strings.Join(got, ",") != "guest:annie,"+owner {
+		t.Fatalf("names with a character that doesn't show: %v, %v", got, err)
+	}
 	d.sh.mu.Lock()
 	d.sh.st.Guests = append(d.sh.st.Guests, Guest{DeviceID: "nOther", Person: "other", Name: "Sam", App: "coach"})
 	d.sh.mu.Unlock()
