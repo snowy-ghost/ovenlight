@@ -157,7 +157,16 @@ final class PilotLightStore: ObservableObject {
                 await self?.refresh()
             }
         }
-        Task { await refresh() }
+        Task {
+            await refresh()
+            sweepTestKey()
+        }
+    }
+
+    /// The key only the test after a purchase is sealed to (`PilotLightTest`) goes once this
+    /// iPhone holds no purchase.
+    func sweepTestKey() {
+        if transaction == nil { PushKeys.delete(host: PushKeys.selfHost) }
     }
 
     /// Reads the purchase that covers now, and sends it on.

@@ -544,6 +544,20 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(body, ["to": ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]], "sealed": sealed, "proof": "apple:jws"])
     }
 
+    /// The test's key goes at launch once this iPhone holds no Pilot Light purchase, and
+    /// every app's key stays.
+    @MainActor
+    func testTheTestsKeyGoesWithoutAPurchase() throws {
+        try XCTSkipIf(PilotLightStore.shared.transaction != nil, "this run holds a purchase")
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        for (keyHost, owner) in [(PushKeys.selfHost, false), (host, true)] {
+            XCTAssertNotNil(PushKeys.key(for: keyHost, owner: owner, create: true))
+        }
+        PilotLightStore.shared.sweepTestKey()
+        XCTAssertEqual(PushKeys.all().map(\.host), [host])
+    }
+
     /// Every released connector before Pilot Light answers its route with a 404 `not_found`.
     func testAConnectorWithoutPilotLightIsTooOld() async throws {
         StubProtocol.answers = ["/v1/pilot-light": (404, ["Ovenlight-Error": "not_found"], Data(#"{"error":"404 page not found","code":"not_found"}"#.utf8))]
