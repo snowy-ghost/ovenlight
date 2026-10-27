@@ -274,6 +274,48 @@ func TestRegistryKeepsOnePerAppAndKey(t *testing.T) {
 	}
 }
 
+// A change that can't be saved is kept all the same, and the next edit saves it, whether
+// or not it changes anything: until then, a removal fails again, so the phone sends it
+// again until it's saved.
+func TestRegistryKeepsWhatItCantSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "push.json")
+	r, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Set(Registration{App: "chores", Device: "sam-phone", UserID: "guest:sam", Key: "k1"})
+	r.Set(Registration{App: "chores", Device: "kim-phone", UserID: "guest:kim", Key: "k2"})
+	os.Remove(path)
+	os.MkdirAll(filepath.Join(path, "x"), 0o700)
+	if r.Rename(func(reg Registration) string { return strings.Replace(reg.UserID, "sam", "annie", 1) }) == nil {
+		t.Fatal("registrations saved where a directory stands")
+	}
+	if removed, err := r.Remove("chores", "kim-phone", "k2", "guest:kim"); !removed || err == nil {
+		t.Fatalf("removal: %v %v", removed, err)
+	}
+	if removed, err := r.Remove("chores", "kim-phone", "k2", "guest:kim"); removed || err == nil {
+		t.Errorf("the removal sent again, while saving fails: %v %v", removed, err)
+	}
+	if got := r.All(); len(got) != 1 || got[0].UserID != "guest:annie" {
+		t.Fatalf("what saving failed for isn't kept: %+v", got)
+	}
+	os.RemoveAll(path)
+	if removed, err := r.Remove("chores", "kim-phone", "k2", "guest:kim"); removed || err != nil {
+		t.Fatalf("the removal sent again, once saving works: %v %v", removed, err)
+	}
+	again, err := OpenRegistry(path)
+	if got := again.All(); err != nil || len(got) != 1 || got[0].UserID != "guest:annie" {
+		t.Fatalf("read back: %+v %v", got, err)
+	}
+	saved, _ := os.Stat(path)
+	if err := r.Keep(func(Registration) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := os.Stat(path); !os.SameFile(saved, now) {
+		t.Error("once a save went through, an edit that changed nothing saved the registrations")
+	}
+}
+
 // The sleep alert goes to each of the owner's phones whose registration says so, by its
 // own switch, whatever its app's alerts.
 func TestOwnersBySleep(t *testing.T) {

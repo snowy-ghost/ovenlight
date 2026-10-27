@@ -744,11 +744,12 @@ func (s *scene) requests() int {
 	return len(s.relay.requests)
 }
 
-// unsavable keeps the ledger from saving, as a full disk or a scanner holding the file
-// does, until the call it returns puts the file back as last saved.
-func (s *scene) unsavable() (saves func()) {
+// unsavable keeps a file of the connector's state, the mailbox's ledger or the push
+// registrations, from saving, as a full disk or a scanner holding it does, until the call
+// it returns puts the file back as last saved.
+func (s *scene) unsavable(name string) (saves func()) {
 	s.t.Helper()
-	path := filepath.Join(s.d.stateDir, "mailbox.json")
+	path := filepath.Join(s.d.stateDir, name)
 	saved, err := os.ReadFile(path)
 	if err != nil {
 		s.t.Fatal(err)
@@ -3658,7 +3659,7 @@ func TestMailboxScenarios(t *testing.T) {
 		sam := s.guest("coach", "Sam", samDev)
 		tablet := s.phone("coach", samDev, "Sam", "b2", true)
 		s.round(0)
-		saves := s.unsavable()
+		saves := s.unsavable("mailbox.json")
 		s.remove(sam)
 		tablet.want = mailbox.KindRemoved
 		s.live(10 * time.Minute)
@@ -3684,7 +3685,7 @@ func TestMailboxScenarios(t *testing.T) {
 		s.d.sh.mu.Unlock()
 		phone := s.phone("coach", samDev, "Eugene", "e5", true)
 		s.round(0)
-		saves := s.unsavable()
+		saves := s.unsavable("mailbox.json")
 		s.write("coach")
 		s.live(mailboxAfterWrite)
 		if _, err := s.d.moveDevice("nSam", guestRef{To: "Annie"}); err != nil {
@@ -3716,7 +3717,7 @@ func TestMailboxScenarios(t *testing.T) {
 		tablet := s.phone("coach", samDev, "Sam", "b2", true)
 		s.round(0)
 		s.live(2 * time.Hour)
-		saves := s.unsavable()
+		saves := s.unsavable("mailbox.json")
 		s.write("coach")
 		if s.live(mailboxAfterWrite); !s.current(owner) {
 			t.Fatal("the write's copy didn't go")
@@ -3730,7 +3731,7 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("the round after the ledger saved again deleted the body of %s, which Alex's copy names", e.Path)
 			}
 		}
-		saves = s.unsavable()
+		saves = s.unsavable("mailbox.json")
 		s.remove(sam)
 		tablet.want = mailbox.KindRemoved
 		s.live(10 * time.Minute)
@@ -3773,6 +3774,114 @@ func TestMailboxScenarios(t *testing.T) {
 		if st := s.starterOf(lee); st == nil || !slices.Contains(entryPaths(*st), "/app.js") {
 			t.Errorf("Lee's starter, from what the owner opened: %+v", st)
 		}
+	}})
+	for _, c := range []struct {
+		name               string
+		ledger, sweepFirst bool // the mailbox's ledger can't be saved either; once both can, the guest sync's sweep comes before the round
+	}{{"", false, false}, {", nor the ledger, the round first", true, false}, {", nor the ledger, the sweep first", true, true}} {
+		// A phone moved to Annie while the registrations can't be saved is hers all the same,
+		// so no sweep counts its registration gone and sends it the removed record, which
+		// has a phone take the app, its key and its data away, and her copy goes once saving
+		// works.
+		cases = append(cases, scenario{"42 a phone moved while the registrations can't be saved" + c.name, func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			annie := s.guest("coach", "Annie", leeDev)
+			s.phone("coach", leeDev, "Annie", "d4", true)
+			eugene := s.guest("coach", "Eugene", samDev)
+			s.d.sh.mu.Lock()
+			s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+			s.d.sh.mu.Unlock()
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			s.round(0)
+			s.live(2 * time.Hour)
+			saves := s.unsavable("push.json")
+			ledger := func() {}
+			if c.ledger {
+				ledger = s.unsavable("mailbox.json")
+			}
+			if _, err := s.d.moveDevice("nSam", guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			phone.name = "Annie"
+			s.live(10 * time.Minute)
+			saves()
+			ledger()
+			if c.sweepFirst {
+				s.d.sweepPush(nil)
+			}
+			if s.live(10 * time.Minute); s.manifest(phone).Kind == mailbox.KindRemoved {
+				t.Errorf("the phone moved to Annie was sent the removed record")
+			}
+		}})
+	}
+	// Sam's registration, forgotten while the registrations can't be saved, stays
+	// forgotten: the guest sync's sweep, every 3 minutes, doesn't hand his revocation over
+	// again, which brought a round that built every copy again. Once saving works, the next
+	// sweep saves the registrations.
+	cases = append(cases, scenario{"42 sweeps while the registrations can't be saved", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		sam := s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		s.live(2 * time.Hour)
+		saves := s.unsavable("push.json")
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		s.live(10 * time.Minute)
+		a := s.apps["coach"]
+		built := func() int {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return len(a.copied)
+		}
+		indexes, builds := len(s.relay.calls("/v1/box/index")), built()
+		for range 20 {
+			s.clock.add(3 * time.Minute)
+			s.d.sweepPush(nil)
+			s.tick(0)
+		}
+		if n, b := len(s.relay.calls("/v1/box/index"))-indexes, built()-builds; n > 0 || b > 0 {
+			t.Errorf("an hour of sweeps after the removal brought %d indexes and %d requests for copies", n, b)
+		}
+		saves()
+		s.d.sweepPush(nil)
+		if again, err := push.OpenRegistry(filepath.Join(s.d.stateDir, "push.json")); err != nil || len(again.All()) != 1 {
+			t.Errorf("once saving works, the next sweep doesn't save Sam's registration forgotten: %v", err)
+		}
+	}})
+	// A phone registering while the registrations can't be saved is registered all the
+	// same, though the answer is 500, and its first copy goes within minutes. Its removal
+	// answers 500 until it's saved, so the phone sends it again until then.
+	cases = append(cases, scenario{"42 a phone registering while the registrations can't be saved", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		saves := s.unsavable("push.json")
+		ipad := Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}
+		dv := newDevice(t, "b2")
+		if rec := s.send("coach", ipad, http.MethodPost, pushPath, dv.body(true)); rec.Code != http.StatusInternalServerError {
+			t.Fatalf("a registration while saving fails: %d", rec.Code)
+		}
+		s.send("coach", ipad, http.MethodGet, "/", "")
+		if s.live(2 * mailboxAfterWrite); s.relay.object(slotOf(t, dv)) == nil {
+			t.Error("the phone registered while saving failed has no copy")
+		}
+		removal := fmt.Sprintf(`{"key": %q, "remove": true}`, dv.key)
+		for range 2 {
+			if rec := s.send("coach", ipad, http.MethodPost, pushPath, removal); rec.Code != http.StatusInternalServerError {
+				t.Errorf("a removal while saving fails: %d", rec.Code)
+			}
+		}
+		saves()
+		if rec := s.send("coach", ipad, http.MethodPost, pushPath, removal); rec.Code != http.StatusOK {
+			t.Errorf("the removal once saving works: %d", rec.Code)
+		}
+		if again, err := push.OpenRegistry(filepath.Join(s.d.stateDir, "push.json")); err != nil || len(again.All()) != 1 {
+			t.Errorf("the removal isn't saved: %v", err)
+		}
+		s.phones = append(s.phones, &phone{device: dv, app: "coach", name: "Alex"})
 	}})
 	for _, name := range []string{"Sam", "Samuel"} {
 		// With app.js's name another connector's, every copy naming it goes within minutes,

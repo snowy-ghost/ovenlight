@@ -524,19 +524,22 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	p, slug := n.host.pilot, n.App().Slug
 	// The app was removed from Ovenlight on this phone, which deleted its key: nothing
-	// sealed for that key, the sleep alert included, would open.
+	// sealed for that key, the sleep alert included, would open. A change the registry
+	// can't save is made all the same (see push.Registry), a registration's too, so what
+	// follows from it goes, but the answer is 500 until it's saved: the phone sends the
+	// removal again until then.
 	if body.Remove {
 		removed, err := p.reg.Remove(slug, c.DeviceID, body.Key, c.userID())
-		if err != nil {
-			n.logf("notifications: forgetting a device: %v", err)
-			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
-			return
-		}
 		if removed {
 			if c.Role == RoleOwner {
 				p.pokeHeartbeat()
 			}
 			p.registered(slug)
+		}
+		if err != nil {
+			n.logf("notifications: forgetting a device: %v", err)
+			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
+			return
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
 		return
@@ -556,15 +559,16 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		old.Updated = reg.Updated
 		return reflect.DeepEqual(old, reg) && reg.Updated.Sub(at) < 24*time.Hour
 	}); len(same) == 0 {
-		if err := p.reg.Set(reg); err != nil {
-			n.logf("notifications: registering a device: %v", err)
-			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
-			return
-		}
+		err := p.reg.Set(reg)
 		if reg.Owner {
 			p.pokeHeartbeat()
 		}
 		p.registered(slug)
+		if err != nil {
+			n.logf("notifications: registering a device: %v", err)
+			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
+			return
+		}
 	}
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)

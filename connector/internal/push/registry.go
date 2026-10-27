@@ -106,11 +106,13 @@ func (a *Address) ID() string {
 	return ""
 }
 
-// Registry is the connector's registrations, saved in one file after every change.
+// Registry is the connector's registrations, saved in one file after every change (see
+// edit).
 type Registry struct {
-	mu   sync.Mutex
-	path string
-	regs []Registration
+	mu      sync.Mutex
+	path    string
+	regs    []Registration
+	unsaved bool // whether the last save failed
 }
 
 type registryFile struct {
@@ -141,12 +143,13 @@ func OpenRegistry(path string) (*Registry, error) {
 // (Ovenlight's own node, and the Tailscale app's), and would otherwise get everything
 // twice. Two phones have two keys, with or without an address.
 func (r *Registry) Set(reg Registration) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	regs := slices.DeleteFunc(slices.Clone(r.regs), func(old Registration) bool {
-		return old.App == reg.App && (old.Device == reg.Device || old.Key == reg.Key && old.UserID == reg.UserID)
+	_, err := r.edit(func(regs []Registration) ([]Registration, bool) {
+		regs = slices.DeleteFunc(regs, func(old Registration) bool {
+			return old.App == reg.App && (old.Device == reg.Device || old.Key == reg.Key && old.UserID == reg.UserID)
+		})
+		return append(regs, reg), true
 	})
-	return r.save(append(regs, reg))
+	return err
 }
 
 // Remove forgets a phone's registration for an app it removed: the device's, and the
@@ -185,29 +188,25 @@ func (r *Registry) Keep(keep func(Registration) bool) error {
 
 // keep is Keep, and reports whether it forgot any.
 func (r *Registry) keep(keep func(Registration) bool) (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	regs := slices.DeleteFunc(slices.Clone(r.regs), func(reg Registration) bool { return !keep(reg) })
-	if len(regs) == len(r.regs) {
-		return false, nil
-	}
-	return true, r.save(regs)
+	return r.edit(func(regs []Registration) ([]Registration, bool) {
+		n := len(regs)
+		regs = slices.DeleteFunc(regs, func(reg Registration) bool { return !keep(reg) })
+		return regs, len(regs) < n
+	})
 }
 
 // Rename gives each registration the user ID userID returns for it.
 func (r *Registry) Rename(userID func(Registration) string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	regs, changed := slices.Clone(r.regs), false
-	for i := range regs {
-		if id := userID(regs[i]); id != regs[i].UserID {
-			regs[i].UserID, changed = id, true
+	_, err := r.edit(func(regs []Registration) ([]Registration, bool) {
+		changed := false
+		for i := range regs {
+			if id := userID(regs[i]); id != regs[i].UserID {
+				regs[i].UserID, changed = id, true
+			}
 		}
-	}
-	if !changed {
-		return nil
-	}
-	return r.save(regs)
+		return regs, changed
+	})
+	return err
 }
 
 // For is the app's registrations that match.
@@ -252,14 +251,23 @@ func (r *Registry) Owners() []Registration {
 	return out
 }
 
-// save writes regs and, once that works, keeps them. Call with mu held.
-func (r *Registry) save(regs []Registration) error {
+// edit is every change to the registrations: change edits a copy and reports whether it
+// changed it. They're saved if it did, or if the last save failed, and kept whether or not
+// that works, so the connector goes on from them as it would with a healthy disk, and the
+// next edit saves them. Whatever a restart before then loses comes back: the sweeps rename
+// and forget again, a push service answers gone again, and a phone registers again each
+// time Ovenlight comes to the front, and sends its removal again until one is saved.
+func (r *Registry) edit(change func([]Registration) ([]Registration, bool)) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	regs, changed := change(slices.Clone(r.regs))
+	if !changed && !r.unsaved {
+		return false, nil
+	}
 	if regs == nil {
 		regs = []Registration{}
 	}
-	if err := jsonfile.Save(r.path, registryFile{Devices: regs}); err != nil {
-		return err
-	}
-	r.regs = regs
-	return nil
+	err := jsonfile.Save(r.path, registryFile{Devices: regs})
+	r.regs, r.unsaved = regs, err != nil
+	return changed, err
 }
