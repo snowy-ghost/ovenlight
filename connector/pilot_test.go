@@ -45,6 +45,8 @@ type fakeRelay struct {
 	// refuseFor, when set, refuses each request it answers an error for, by path, and
 	// cuts the connection for errCut.
 	refuseFor func(path string) *push.Error
+	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
+	room int
 	// until is when each proof's purchase counts, which every answer under it adds, and
 	// replaced the newer proof the relay holds for a proof, which answers under it add.
 	until    map[string]time.Time
@@ -144,6 +146,11 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			json.NewEncoder(w).Encode(map[string]any{"results": results})
 		default:
 			if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && r.Method == http.MethodPut {
+				if f.room > 0 && strings.HasPrefix(name, push.BoxBody+"/") && len(raw) > f.room {
+					w.WriteHeader(http.StatusForbidden)
+					w.Write([]byte(`{"error": "full", "code": "over_quota"}`))
+					return
+				}
 				if seq, err := strconv.ParseInt(r.Header.Get("Ovenlight-Seq"), 10, 64); err == nil {
 					if seq <= f.seqs[name] {
 						w.WriteHeader(http.StatusConflict)
