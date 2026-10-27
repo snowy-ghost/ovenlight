@@ -90,6 +90,8 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(try alert(["A", "B", "C", "D", "E"]).body, "It may be asleep or offline. A, B, C, and 2 more aren’t live until it’s back.")
         XCTAssertEqual(try alert(["A"], more: 1).body, "It may be asleep or offline. A and 1 more aren’t live until it’s back.")
         XCTAssertEqual(try alert([]).body, "It may be asleep or offline. Your apps on it aren’t live until it’s back.")
+        XCTAssertEqual(try alert(["A"], more: .max).body, "It may be asleep or offline. A and 999 more aren’t live until it’s back.",
+                       "a count that would overflow")
 
         let old = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(old, now: sealedAt.addingTimeInterval(31 * 60), seenBefore: false)).quiet,

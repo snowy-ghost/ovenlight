@@ -183,10 +183,11 @@ enum PushRendering {
 enum PushCopy {
     static func unreachableTitle(_ computer: String) -> String { "\(computer) can’t be reached" }
 
-    /// The connector names three apps at most and counts the rest (`more`).
+    /// The connector names three apps at most and counts the rest (`more`), taken as 999 at
+    /// most: a count near `Int.max` would overflow, and end the extension.
     static func unreachableBody(apps: [String], more: Int) -> String {
         let named = Array(apps.prefix(3))
-        let others = more + apps.count - named.count
+        let others = min(max(more, 0), 999) + apps.count - named.count
         guard !named.isEmpty else { return "It may be asleep or offline. Your apps on it aren’t live until it’s back." }
         let list = (others > 0 ? named + ["\(others) more"] : named).formatted(.list(type: .and))
         return "It may be asleep or offline. \(list) \(named.count + others == 1 ? "isn’t" : "aren’t") live until it’s back."
