@@ -838,6 +838,12 @@ class NodeManager(
 
     /** Brings every node up: on return to the foreground, and at launch. */
     suspend fun didBecomeActive() = coroutineScope {
+        // Read as the nodes start, for their first look, and again for a copy a launch while the
+        // phone was locked couldn't read. A look that answered before the read brings its copy.
+        scope.launch {
+            withContext(io) { CopyStore.shared.warm() }
+            refreshCopies()
+        }
         if (mutableOwnerEnabled.value) launch { owner.start() }
         for (node in mutableGuests.value.values) launch { node.start() }
     }

@@ -740,10 +740,11 @@ class KeepWarmTests {
     // One app's session
 
     private lateinit var shared: CopyStore
+    private val sharedSeal = KeySeal.random()
 
     @Before
     fun setUp() {
-        shared = temporaryStore()
+        shared = temporaryStore(sharedSeal)
         CopyStore.shared = shared
     }
 
@@ -998,15 +999,40 @@ class KeepWarmTests {
     fun testAMovedPhoneDropsTheOldPersonsCopyWhenTheAppIsDown() = runTest {
         val phone = samsPhone()
         val id = phone.app.dataStoreID
-        phone.copy = mapOf(
-            "/__ovenlight/copy" to FetchResponse(503, """{"error":"The app didn't answer.","code":"unavailable"}""".toByteArray(), mapOf("Ovenlight-Error" to "unavailable")),
-        )
+        phone.copy = appDown
         phone.person = "guest:p-annie"
         phone.nodes.rediscover()
         assertTrue("the look asked for no copy of Annie's", phone.asked())
         KeepWarmSession.fetches[id]?.join()
         assertNull("the failed fetch left Sam's copy", shared.stamp(id))
         assertFalse(shared.exists(id))
+    }
+
+    /** What the computer answers a copy fetch while the app on it is down. */
+    private val appDown = mapOf(
+        "/__ovenlight/copy" to FetchResponse(503, """{"error":"The app didn't answer.","code":"unavailable"}""".toByteArray(), mapOf("Ovenlight-Error" to "unavailable")),
+    )
+
+    /**
+     * Android only: a launch's look that answers before the copies' stamps are read skips the
+     * store, as one with no copy. Once the read finds Sam's copy, it goes as the look that took
+     * the phone for Annie asked, without waiting for the next return to the front.
+     */
+    @Test
+    fun testALookBeforeTheStampsAreReadStillDropsTheOldPersonsCopy() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        // A launch: the copy is on disk, its stamp not read yet.
+        CopyStore.shared = CopyStore(shared.root, sharedSeal)
+        phone.copy = appDown
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertFalse("a look asked before the stamps were read", phone.asked())
+        assertTrue(CopyStore.shared.exists(id))
+        phone.nodes.didBecomeActive()
+        assertTrue("the read found Sam's copy, and nothing asked for Annie's", phone.asked())
+        KeepWarmSession.fetches[id]?.join()
+        assertFalse("Sam's copy stayed", CopyStore.shared.exists(id))
     }
 
     /**
