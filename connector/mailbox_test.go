@@ -2256,6 +2256,37 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 		s.refuseFor(nil)
 	}})
+	// Writes through one app bring a round a minute, which builds another app's unchanged
+	// copy once a pace at most.
+	cases = append(cases, scenario{"29 a write storm through another app", func(t *testing.T, s *scene) {
+		zeta := s.addApp("zeta")
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("zeta", ownerID, "Alex", "f6", true)
+		s.round(0)
+		builds := func() (n int) {
+			zeta.mu.Lock()
+			defer zeta.mu.Unlock()
+			for _, asked := range zeta.asked {
+				if strings.HasSuffix(asked, " /") {
+					n++
+				}
+			}
+			return n
+		}
+		from, rounds := builds(), 0
+		for range 120 {
+			s.write("coach")
+			if s.tick(30 * time.Second) {
+				rounds++
+			}
+		}
+		if got := builds() - from; rounds < 40 || got > 5 {
+			t.Errorf("an hour of writes through coach: %d rounds, %d builds of zeta's unchanged copy", rounds, got)
+		}
+		if s.live(2 * mailboxAfterWrite); !s.current(owner) {
+			t.Error("coach's last write didn't land")
+		}
+	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")
