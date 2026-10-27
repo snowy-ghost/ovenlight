@@ -144,10 +144,13 @@ object PushRendering {
 object PushCopy {
     fun unreachableTitle(computer: String) = "$computer can’t be reached"
 
-    /** The connector names three apps at most and counts the rest (`more`). */
+    /**
+     * The connector names three apps at most and counts the rest (`more`), taken as 0 to 999: a
+     * count near `Int.MAX_VALUE` would wrap adding up the apps, and a negative one would miscount them.
+     */
     fun unreachableBody(apps: List<String>, more: Int): String {
         val named = apps.take(3)
-        val others = more + apps.size - named.size
+        val others = more.coerceIn(0, 999) + apps.size - named.size
         if (named.isEmpty()) return "It may be asleep or offline. Your apps on it aren’t live until it’s back."
         val items = if (others > 0) named + "$others more" else named
         val list = when (items.size) {
