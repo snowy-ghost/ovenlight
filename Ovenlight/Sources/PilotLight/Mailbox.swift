@@ -190,7 +190,6 @@ struct Mailbox: Sendable {
 
     /// A manifest or starter, as the relay takes them.
     static let maxObject = 1 << 20
-    static let parallel = 4
 
     /// One app's copy, as this iPhone keeps it.
     struct Target: Sendable {
@@ -356,24 +355,12 @@ struct Mailbox: Sendable {
     /// Writes each body the copy lacks into the store, opened and checked.
     private func bring(_ copy: CopyManifest, sealed: [String: MailboxManifest.Entry], into storeID: UUID, fetch: @escaping Fetch) async -> Bool {
         let sizes = Dictionary(copy.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
-        var missing = sizes.filter { !store.hasBody($0.key, in: storeID) }.makeIterator()
-        guard sizes.keys.allSatisfy({ sealed[$0] != nil || store.hasBody($0, in: storeID) }) else { return false }
-        return await withTaskGroup(of: Bool.self) { group in
-            func next() -> Bool {
-                guard let (hash, size) = missing.next(), let entry = sealed[hash] else { return false }
-                group.addTask {
-                    guard let object = await fetch(entry.chunk, size), let body = try? MailboxSeal.openBody(object, key: entry.key) else { return false }
-                    return (try? store.writeBody(body, hash: hash, in: storeID)) != nil
-                }
-                return true
-            }
-            for _ in 0..<Self.parallel where !next() { break }
-            var complete = true
-            for await fetched in group {
-                complete = complete && fetched
-                if complete { _ = next() }
-            }
-            return complete
+        let missing = sizes.filter { !store.hasBody($0.key, in: storeID) }
+        guard missing.keys.allSatisfy({ sealed[$0] != nil }) else { return false }
+        return await CopyFetcher.fetchBodies(missing) { hash, size in
+            guard let entry = sealed[hash], let object = await fetch(entry.chunk, size),
+                  let body = try? MailboxSeal.openBody(object, key: entry.key) else { return false }
+            return (try? store.writeBody(body, hash: hash, in: storeID)) != nil
         }
     }
 
