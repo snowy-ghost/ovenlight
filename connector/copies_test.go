@@ -24,6 +24,7 @@ import (
 type copyApp struct {
 	mu        sync.Mutex
 	copied    []http.Header     // the headers of each request marked as a copy's
+	asked     []string          // and "<user> <path>" of each
 	live      []http.Header     // and of every other
 	noStore   atomic.Bool       // / answers with no-store
 	rootMoved atomic.Bool       // / redirects to /home, which greets
@@ -43,6 +44,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	if r.Header.Get(copyHeader) != "" {
 		a.copied = append(a.copied, r.Header.Clone())
+		a.asked = append(a.asked, r.Header.Get("Ovenlight-User")+" "+r.URL.Path)
 	} else {
 		a.live = append(a.live, r.Header.Clone())
 	}
@@ -87,7 +89,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.noStore.Load() {
 			w.Header().Set("Cache-Control", "no-store")
 		}
-		w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + "</h1>"))
+		w.Write([]byte("<h1>Hello, " + r.Header.Get("Ovenlight-User") + `</h1><script src="/app.js"></script>`))
 		if n := a.writes.Load(); n > 0 {
 			fmt.Fprintf(w, "<p>%d writes</p>", n)
 		}
@@ -96,13 +98,17 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/app.js":
 		w.Header().Set("Content-Type", "text/javascript")
-		w.Write([]byte("start()"))
+		w.Write([]byte(`fetch("/data.json").then(start)`))
 	case "/api/me":
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte(r.Header.Get("Ovenlight-User-Id")))
 	case "/data.json":
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"visits": %d}`, a.visits.Load())
+	case "/api/search/divorce-lawyer", "/uploads/7f3a-ultrasound.png":
+		// The same for everyone: a search in a path segment, a capability URL.
+		w.Header().Set("Content-Type", map[bool]string{true: "image/png", false: "application/json"}[strings.HasSuffix(r.URL.Path, ".png")])
+		w.Write([]byte("private to whoever has the path"))
 	case "/api/recipes":
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`[{"name":"Soup","by":"` + r.Header.Get("Ovenlight-User-Id") + `"}]`))
