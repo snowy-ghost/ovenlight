@@ -522,13 +522,11 @@ class MailboxRefresh(
     }
 
     /** A wake's work: the staged copies, then every app's manifest, mostly 304s, ended after [within]. */
-    suspend fun backgroundWork(within: Duration): Map<String, Mailbox.Outcome> {
-        val outcomes = mutableMapOf<String, Mailbox.Outcome>()
+    suspend fun backgroundWork(within: Duration) {
         withTimeoutOrNull(within) {
             finishStaged()
-            coroutineScope { for (app in apps()) launch { fetch(app)?.let { outcomes[app.host] = it } } }
+            coroutineScope { for (app in apps()) launch { fetch(app) } }
         }
-        return outcomes
     }
 
     override suspend fun open(claim: PendingClaim): Mailbox.Starter? = withContext(Dispatchers.IO) { mailbox.openStarter(claim) }
