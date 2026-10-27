@@ -35,10 +35,11 @@ type daemon struct {
 	opMu  sync.Mutex // serializes reloads and node conversions
 	tagMu sync.Mutex // serializes guest device tag changes; see retag
 
-	// claimWork is what claims go on with after they answer: deleting the spent key and
-	// retagging the device. Shutdown leaves what it cuts off to the next guest sync; tests
-	// wait for it before their state folder goes.
-	claimWork sync.WaitGroup
+	// background is what the daemon goes on with after it answers or reloads: a claim
+	// deleting its spent key and retagging the device, a reload's guest sync and its
+	// unpublished apps' key deletions. Shutdown leaves what it cuts off to the next guest
+	// sync; tests wait for it before their state folder goes.
+	background sync.WaitGroup
 
 	// stop is closed when shutdown begins, so a conversion waiting on a login gives up.
 	stopOnce sync.Once
@@ -325,7 +326,7 @@ func (d *daemon) reload() error {
 	// reload or while the connector was down; a sync then deletes their keys and retags
 	// or deletes their devices, and retries what fails.
 	if d.retireUnpublished() {
-		go d.syncOnce()
+		d.background.Go(func() { d.syncOnce() })
 	}
 	for _, n := range gone {
 		n.close()
@@ -333,7 +334,7 @@ func (d *daemon) reload() error {
 			n.copies.Delete()
 		}
 		log.Printf("[%s] unpublished", n.App().Slug)
-		go n.dropUnusedKey()
+		d.background.Go(n.dropUnusedKey)
 	}
 	// The apps' own processes start before the new nodes, whose first login can take a while.
 	d.procs.apply(cfg.Apps)
