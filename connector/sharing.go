@@ -36,6 +36,7 @@ const (
 	reviewInviteDevices = 10                  // how many devices a review invite admits: a store may review on several
 	groupInviteTTL      = 3 * 24 * time.Hour  // a group invite's key: a link in a group chat is seen by everyone in it
 	groupInviteDevices  = 10                  // how many devices a group invite admits, each as whoever joins on it
+	maxNameTaken        = 3                   // name_taken answers a device gets on a group invite before it is refused it
 	claimGrace          = time.Hour           // a device that joined just before expiry may still claim
 	reconcileEvery      = 3 * time.Minute
 	appKeyTTL           = 10 * time.Minute
@@ -72,7 +73,8 @@ type Invite struct {
 	// ones, so an older connector never takes it for one: To is the owner's label for the
 	// group, it has no Person, and its reusable key admits up to groupInviteDevices
 	// devices for groupInviteTTL, each as its own person (see claimInvite). Joined counts
-	// them. CanceledWhy says why the sync canceled it (see reconcile).
+	// them on a copy as it is shown (see counted), never in the files, where it could lag
+	// the guests. CanceledWhy says why the sync canceled it (see reconcile).
 	Group       bool   `json:"group,omitempty"`
 	Joined      int    `json:"joined,omitempty"`
 	CanceledWhy string `json:"canceledWhy,omitempty"`
@@ -167,7 +169,11 @@ type sharing struct {
 	tagged    *taggedDevices // as of lastSync, nil before the first
 	lastSync  time.Time
 	syncErr   string
-	opened    bool             // a guest's LastOpened changed since the last save
+	opened    bool // a guest's LastOpened changed since the last save
+	// nameTaken counts the name_taken answers each device had on each group invite,
+	// keyed by invite ID and device ID, so a group link can't be asked about names
+	// without end. Memory is enough: a restart lets a few more.
+	nameTaken map[[2]string]int
 	now       func() time.Time // the clock the guest list is read by; time.Now when nil
 }
 
@@ -417,15 +423,19 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 	}
 	st.Guests = append(st.Guests, Guest{DeviceID: caller.DeviceID, Person: cmp.Or(person, inv.Person), Name: to, App: app,
 		DeviceName: caller.DeviceName, InviteID: inv.ID, ClaimedAt: now})
-	joined := len(st.claimants(inv.ID))
-	if inv.Group {
-		inv.Joined = joined
-	}
-	if !inv.Reusable || joined >= inv.places() {
+	if !inv.Reusable || len(st.claimants(inv.ID)) >= inv.places() {
 		at := now
 		inv.State, inv.ClaimedBy, inv.ClaimedAt = inviteClaimed, caller.DeviceID, &at
 	}
 	return inv, &st.Guests[len(st.Guests)-1], true, nil
+}
+
+// counted is the invite as shown: a group invite with how many devices joined with it.
+func (st *sharingState) counted(inv Invite) Invite {
+	if inv.Group {
+		inv.Joined = len(st.claimants(inv.ID))
+	}
+	return inv
 }
 
 // places is how many devices the invite admits.
@@ -815,10 +825,16 @@ func (st *sharingState) moveDevice(deviceID string, ref guestRef) (moved, error)
 		}
 	}
 	if !m.rekeyed() {
-		// A rename: the device's records from apps it was taken off are the person's too.
+		// A rename: the device's records from apps it was taken off are the person's too,
+		// and so is their feedback.
 		for i := range st.Guests {
 			if g := &st.Guests[i]; g.Person == from {
 				g.Name = name
+			}
+		}
+		for i := range st.Feedback {
+			if f := &st.Feedback[i]; f.UserID == "guest:"+from {
+				f.From = name
 			}
 		}
 		return m, nil
