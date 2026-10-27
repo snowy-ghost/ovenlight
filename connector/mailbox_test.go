@@ -3577,6 +3577,54 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("%v after the app came back, the phone's slot is %s, %s", mailboxRetryMax, man.Kind, man.Whoami)
 		}
 	}})
+	for _, what := range []string{"a phone", "an invite"} {
+		// And so do they with the relay out of reach since the move as well: the round whose
+		// off record replaces Eugene's copy, over an hour after the move, brings one, and so
+		// does the one that takes away the starter of Kim's invite, gone to a fresh person as
+		// Kim's only phone became Lee's.
+		cases = append(cases, scenario{"33 " + what + " moved while the relay is out of reach and the app fails", func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			annie := s.guest("coach", "Annie", leeDev)
+			s.phone("coach", leeDev, "Annie", "d4", true)
+			eugene := s.guest("coach", "Eugene", samDev)
+			s.d.sh.mu.Lock()
+			s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+			s.d.sh.mu.Unlock()
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			st := s.inviteFor("coach", guestRef{Person: s.guest("coach", "Kim", kimDev)}, "Kim")
+			s.round(0)
+			s.clock.add(2 * time.Hour)
+			a := s.apps["coach"]
+			a.down.Store(true)
+			s.refuseFor(func(string) *push.Error { return errCut })
+			invite := what == "an invite"
+			dev, to := "nSam", guestRef{Person: annie}
+			if invite {
+				dev, to = "nKim", guestRef{To: "Lee"}
+			} else {
+				phone.name = "Annie"
+			}
+			if _, err := s.d.moveDevice(dev, to); err != nil {
+				t.Fatal(err)
+			}
+			gone := func() bool {
+				if invite {
+					return s.starterOf(st) == nil
+				}
+				return s.manifest(phone).Kind == mailbox.KindOff
+			}
+			s.live(2 * time.Hour)
+			s.refuseFor(nil)
+			if s.live(mailboxRetryMax); !gone() {
+				t.Fatalf("%v after the relay answered, the app down since the move: %s keeps what was built before it", mailboxRetryMax, what)
+			}
+			a.down.Store(false)
+			if s.live(mailboxRetryMax); gone() || !invite && !s.current(phone) {
+				t.Errorf("%v after the app came back, %s has nothing built since the move", mailboxRetryMax, what)
+			}
+		}})
+	}
 	for _, name := range []string{"Sam", "Samuel"} {
 		// With app.js's name another connector's, every copy naming it goes within minutes,
 		// not only the first to try it, Sam's, the smaller upload, or Alex's, smaller than
