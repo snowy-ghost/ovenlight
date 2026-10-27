@@ -118,8 +118,12 @@ type pilot struct {
 	// watchedElsewhere is whether the relay answered the last check-in 403 not_yours:
 	// another purchase is watching this computer, so it takes none under this one.
 	watchedElsewhere bool
-	box              *mailboxState // the mailbox loop's (mailbox.go)
-	counts           *pilotCounts  // what the owner's card shows (pilot_counts.go)
+	// lastRefusal is the relay's last refusal of any request, by its code (see
+	// refusalCode), and lastRefusalAt when: the view's.
+	lastRefusal   string
+	lastRefusalAt time.Time
+	box           *mailboxState // the mailbox loop's (mailbox.go)
+	counts        *pilotCounts  // what the owner's card shows (pilot_counts.go)
 	// loopDone closes once the heartbeat loop has sent its last check-in or stop.
 	loopDone chan struct{}
 }
@@ -221,6 +225,17 @@ type pilotView struct {
 	// SleepWatchedElsewhere is set while another purchase is watching this computer for
 	// the sleep alert, so the relay takes no check-in under this one (asked again hourly).
 	SleepWatchedElsewhere bool `json:"sleepWatchedElsewhere,omitempty"`
+	// CheckedIn is when the relay last took a check-in that watches this computer for the
+	// sleep alert, since the connector started.
+	CheckedIn *time.Time `json:"checkedIn,omitempty"`
+	// LastRefusal is the relay's last refusal of a request from this computer, since the
+	// connector started, by its code (see refusalCode), and LastRefusalAt when.
+	LastRefusal   string     `json:"lastRefusal,omitempty"`
+	LastRefusalAt *time.Time `json:"lastRefusalAt,omitempty"`
+	// MailboxHeldUntil is while the mailbox sends nothing, as the relay asked for a pause
+	// or refused this computer, and MailboxHeldFor the relay's code.
+	MailboxHeldUntil *time.Time `json:"mailboxHeldUntil,omitempty"`
+	MailboxHeldFor   string     `json:"mailboxHeldFor,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
 }
@@ -232,8 +247,17 @@ func (p *pilot) view() pilotView {
 	if v.Alerts {
 		v.SleepPhoneLimit = p.sleepHeld // an alert that's off reaches no phone, held back or not
 		v.SleepWatchedElsewhere = p.watchedElsewhere
+		if took := p.took; !took.IsZero() {
+			v.CheckedIn = &took
+		}
+	}
+	if at := p.lastRefusalAt; !at.IsZero() {
+		v.LastRefusal, v.LastRefusalAt = p.lastRefusal, &at
 	}
 	p.mu.Unlock()
+	if until, code := p.box.held(p.now()); !until.IsZero() {
+		v.MailboxHeldUntil, v.MailboxHeldFor = &until, code
+	}
 	seen := map[string]bool{}
 	for _, reg := range p.reg.All() {
 		seen[reg.Device] = true
@@ -289,6 +313,9 @@ func (p *pilot) paid(proof string, err error) {
 	answered := err == nil || errors.As(err, &e) && e.Status < 500 && e.Status != http.StatusTooManyRequests
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if e != nil && !p.heldLocked(proof) { // hold's answer is none of the relay's
+		p.lastRefusal, p.lastRefusalAt = refusalCode(e), p.now().Round(0)
+	}
 	if answered && proof == p.st.Proof {
 		p.ask = false
 	}
@@ -300,6 +327,15 @@ func (p *pilot) paid(proof string, err error) {
 		p.pokeHeartbeat()
 		p.pokeMailbox()
 	}
+}
+
+// refusalCode names the relay's refusal: its code, or its HTTP status for an answer with
+// none, as from Cloudflare in front of it.
+func refusalCode(e *push.Error) string {
+	if e.Code != "" {
+		return e.Code
+	}
+	return strconv.Itoa(e.Status)
 }
 
 // standing is whether the stored purchase counts, as every reader of it sees it: active,

@@ -262,6 +262,59 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 	}
 }
 
+// The view says what the relay last said, the one record of a computer whose requests it
+// refuses while active stays true: when it last took a check-in, its last refusal, and
+// the mailbox's hold.
+func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
+	d, relay, clock, _ := mailboxDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	view := func() map[string]any {
+		t.Helper()
+		whoIsAs(n, ownerID)
+		var v map[string]any
+		if rec := adminCall(n, "GET", "/v1/pilot-light", ""); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &v) != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return v
+	}
+	at := func(v map[string]any, field string) time.Time {
+		t.Helper()
+		s, _ := v[field].(string)
+		got, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			t.Fatalf("%s: %q", field, v[field])
+		}
+		return got
+	}
+	took := clock.now()
+	d.heartbeat()
+	if v := view(); !at(v, "checkedIn").Equal(took) || v["lastRefusal"] != nil || v["mailboxHeldUntil"] != nil {
+		t.Fatalf("after a check-in: %v", v)
+	}
+
+	// Past the purchase's 10 connectors, the relay refuses everything, the mailbox holds
+	// for an hour, and the view stays active.
+	clock.add(heartbeatEvery)
+	refused := clock.now()
+	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	d.heartbeat()
+	d.mailboxRound()
+	v := view()
+	if v["active"] != true || !at(v, "checkedIn").Equal(took) || v["lastRefusal"] != push.CodeTooManyConnectors || !at(v, "lastRefusalAt").Equal(refused) ||
+		!at(v, "mailboxHeldUntil").Equal(refused.Add(time.Hour)) || v["mailboxHeldFor"] != push.CodeTooManyConnectors {
+		t.Fatalf("refused: %v", v)
+	}
+
+	// A refusal without a code, as from Cloudflare, says its status; the hold ends.
+	clock.add(time.Hour)
+	relay.setRefuse(&push.Error{Status: http.StatusBadGateway})
+	d.mailboxRound()
+	if v := view(); v["lastRefusal"] != "502" || v["mailboxHeldUntil"] != nil {
+		t.Fatalf("a 502: %v", v)
+	}
+}
+
 // An app's size counts its slots kept as last sent, so pacing can't take it past
 // maxBoxApp.
 func TestMailboxAppSize(t *testing.T) {

@@ -74,6 +74,7 @@ type mailboxState struct {
 	mu       sync.Mutex
 	due      time.Time     // the next round, at the latest, on the wall clock
 	hold     time.Time     // no round before this: the relay asked for a pause or refused the connector
+	holdCode string        // the relay's code for the hold (see refusalCode)
 	seen     time.Time     // the wall clock as last read for due and hold (see setBack)
 	silent   time.Duration // the wait after the last round, while rounds in a row got no answer (see failed)
 	tooLarge map[string]bool
@@ -188,6 +189,17 @@ func (b *mailboxState) dueBy(at time.Time) {
 	if at.Before(b.due) {
 		b.due = at
 	}
+}
+
+// held is until when no round goes, as the relay asked or refused this computer, and the
+// relay's code for it, or nothing while none is held.
+func (b *mailboxState) held(now time.Time) (until time.Time, code string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if now.Before(b.hold) {
+		return b.hold, b.holdCode
+	}
+	return time.Time{}, ""
 }
 
 // tooLargeApps is the apps the last round left out.
@@ -1244,7 +1256,7 @@ func (r *boxRound) failed(what string, err error) {
 		box.silent = 0
 	}
 	if hold {
-		box.hold = r.now.Add(wait)
+		box.hold, box.holdCode = r.now.Add(wait), refusalCode(e)
 	}
 	box.mu.Unlock()
 	box.dueBy(r.now.Add(wait))
