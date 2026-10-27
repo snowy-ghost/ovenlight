@@ -3702,6 +3702,43 @@ func TestMailboxScenarios(t *testing.T) {
 		phone.name = "Annie"
 		s.send("coach", samDev, http.MethodGet, "/", "")
 	}})
+	// What a round sent stays in the ledger though its settle can't save it, for the next
+	// edit to save: once saving works, the next round, brought by another app's write,
+	// lists the bodies the write's copy names, and the relay keeps them. A removal made
+	// while saving fails goes within mailboxRetry of saving working, with no sweep to hand
+	// it over again.
+	cases = append(cases, scenario{"40 a round whose ledger can't be saved", func(t *testing.T, s *scene) {
+		s.addApp("zeta")
+		s.keepWarm("coach", keepWarmEveryone)
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("zeta", ownerID, "Alex", "f6", true)
+		sam := s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		s.live(2 * time.Hour)
+		saves := s.unsavable()
+		s.write("coach")
+		if s.live(mailboxAfterWrite); !s.current(owner) {
+			t.Fatal("the write's copy didn't go")
+		}
+		s.clock.add(time.Minute)
+		saves()
+		s.write("zeta")
+		s.live(mailboxAfterWrite)
+		for _, e := range s.manifest(owner).Entries {
+			if s.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
+				t.Errorf("the round after the ledger saved again deleted the body of %s, which Alex's copy names", e.Path)
+			}
+		}
+		saves = s.unsavable()
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		s.live(10 * time.Minute)
+		saves()
+		if s.live(mailboxRetry); s.manifest(tablet).Kind != mailbox.KindRemoved {
+			t.Errorf("%v after the ledger saved again, Sam's slot: %+v", mailboxRetry, s.manifest(tablet))
+		}
+	}})
 	for _, name := range []string{"Sam", "Samuel"} {
 		// With app.js's name another connector's, every copy naming it goes within minutes,
 		// not only the first to try it, Sam's, the smaller upload, or Alex's, smaller than
