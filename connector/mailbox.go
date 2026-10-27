@@ -285,6 +285,7 @@ type boxTarget struct {
 	wake    *push.Address       // the phone to wake once a change lands, nil for none
 	phone   string              // a copy's device, by its tailnet ID
 	as      string              // who a copy or starter is built as (see job)
+	off     *boxTarget          // the off record a copy last built as someone else falls back to (see moved)
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -327,7 +328,8 @@ type boxRound struct {
 	targets []*boxTarget
 	// kept are the slots this round leaves as they were sent: of apps whose node isn't
 	// up, of builds that failed, were paced or unchanged or didn't get their turn, of
-	// apps past maxBoxApp, and of devices sweepPush is yet to revoke.
+	// apps past maxBoxApp, and of devices sweepPush is yet to revoke, but for those built
+	// as someone else since (see moved).
 	kept     map[string]bool
 	tooLarge map[string]bool
 	// rejoined are the slots of revocations whose phone holds the app's key as a member
@@ -389,10 +391,12 @@ func (d *daemon) mailboxRound() {
 	box.tooLarge = r.tooLarge
 	box.mu.Unlock()
 	// The slots of apps no longer published go, but for their revocations, and but for
-	// those of registrations sweepPush is yet to hand over as revocations.
+	// those of registrations sweepPush is yet to hand over as revocations. Those of apps
+	// the round didn't decide stay as they were, but for any built as someone else since.
+	regs := sealable(p.reg.All())
 	for key, slot := range r.rec.Slots {
 		_, published := cfg.Find(slot.App)
-		if published && !decided[slot.App] {
+		if published && !decided[slot.App] && !r.movedAway(key, slot, regs) {
 			r.kept[key] = true
 		}
 	}
@@ -652,10 +656,10 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 // wipes it, and a starter it refuses goes. Every other failure, and every job the round
 // didn't get to, keeps what was last sent, and brings a retry (see retry), and so does an
 // app past maxBoxApp, but for a copy or starter last built as someone else (see moved),
-// which goes as a refused one does.
+// which goes as a refused one does, as it does when the relay doesn't take its new build
+// (see send).
 func (r *boxRound) decide(app string, jobs []*job) {
 	var objs []*boxTarget
-	offs := map[string]*boxTarget{} // for the moved slots, should the app be past maxBoxApp
 	for _, j := range jobs {
 		failed := j.man == nil && !errors.Is(j.err, copies.ErrNoCopy)
 		if failed {
@@ -678,12 +682,13 @@ func (r *boxRound) decide(app string, jobs []*job) {
 				r.kept[key] = true
 			default:
 				pushKey := reg.key
-				objs = append(objs, &boxTarget{key: key, app: app,
+				t := &boxTarget{key: key, app: app,
 					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: j.man.Made, Whoami: j.man.Whoami, Entries: r.entries(j.man, j.n.copies, j.userID)},
-					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration), phone: reg.Device, as: j.as})
+					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration), phone: reg.Device, as: j.as}
 				if r.moved(j.as, key) {
-					offs[key] = r.revocation(key, app, j.host, mailbox.KindOff, reg.key, wakeFor(reg.Registration))
+					t.off = r.revocation(key, app, j.host, mailbox.KindOff, reg.key, wakeFor(reg.Registration))
 				}
+				objs = append(objs, t)
 			}
 		}
 	}
@@ -691,8 +696,8 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		r.tooLarge[app] = true
 		for _, t := range objs {
 			switch {
-			case offs[t.key] != nil:
-				r.add(offs[t.key])
+			case t.off != nil:
+				r.add(t.off)
 			case !r.moved(t.as, t.key):
 				r.kept[t.key] = true
 			}
@@ -736,6 +741,33 @@ func (r *boxRound) moved(as string, keys ...string) bool {
 		slot, ok := r.rec.Slots[key]
 		return ok && (slot.Kind == mailbox.KindCopy || slot.Kind == mailbox.KindStarter) && slot.As != as
 	})
+}
+
+// movedAway is whether the slot, of an app the round didn't decide, holds a copy or
+// starter last built as someone other than whom its registration or invite is for now
+// (see moved): a copy's phone is sent the off record, and a starter goes.
+func (r *boxRound) movedAway(key string, slot mailbox.Slot, regs []keyed) bool {
+	switch slot.Kind {
+	case mailbox.KindCopy:
+		for _, reg := range regs {
+			if slotKey(reg) == key && r.moved(reg.UserID, key) {
+				r.off(key, slot.App, slot.Host, reg)
+				return true
+			}
+		}
+	case mailbox.KindStarter:
+		r.d.sh.mu.Lock()
+		defer r.d.sh.mu.Unlock()
+		return slices.ContainsFunc(r.d.sh.st.Invites, func(inv Invite) bool {
+			return inv.App == slot.App && starterKey(inv, slot.Host) == key && r.moved(Guest{Person: inv.Person}.UserID(), key)
+		})
+	}
+	return false
+}
+
+// movedStarter is whether the target is a starter last built as someone else.
+func (r *boxRound) movedStarter(t *boxTarget) bool {
+	return t.man.Kind == mailbox.KindStarter && r.moved(t.as, t.key)
 }
 
 // paced is whether every one of the slots was sent a copy within the pace, and none may
@@ -1000,7 +1032,9 @@ func starterKey(inv Invite, host string) string {
 }
 
 // names is the round's full list of objects: every target and kept slot, the bodies
-// their new manifests name, and the bodies their last ones did, until a new one lands.
+// their new manifests name, and the bodies their last ones did, until a new one lands. A
+// starter last built as someone else isn't listed, so the relay deletes it now, whatever
+// becomes of its new build (see moved).
 func (r *boxRound) names() []string {
 	var names []string
 	seen := map[string]bool{}
@@ -1016,11 +1050,13 @@ func (r *boxRound) names() []string {
 		}
 	}
 	for _, t := range r.targets {
-		add(t.key)
-		for _, h := range t.bodies() {
-			body(h)
+		if !r.movedStarter(t) {
+			add(t.key)
+			for _, h := range r.rec.Slots[t.key].Bodies {
+				body(h)
+			}
 		}
-		for _, h := range r.rec.Slots[t.key].Bodies {
+		for _, h := range t.bodies() {
 			body(h)
 		}
 	}
@@ -1047,8 +1083,11 @@ type sentSlot struct {
 // relay lacks. An object the relay refuses, holds busy or, a body, doesn't answer waits
 // on its own (see refuse), and the manifests naming it with it, and so does one the
 // round's first over_quota refuses, since the relay checks its quota object by object
-// and a smaller one may still fit: a second means the box is full, and ends the round.
-// It returns what landed.
+// and a smaller one may still fit: a second means the box is full, and ends the round
+// but for revocations. A copy last built as someone else that doesn't land goes as its
+// off record, once the rest had their turn (see moved): an overwrite that shrinks takes
+// no room, and what the relay refused of the copy holds back no revocation. It returns
+// what landed.
 func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[string]bool) (sent []sentSlot) {
 	p := r.d.pilot
 	uploaded := map[string]bool{}
@@ -1080,10 +1119,20 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 			p.box.landed[t.key] = r.now // the relay holds it as built
 		}
 	}
-	full := false  // whether the round had an over_quota: a second ends it
-	var late error // the request the round's own deadline cut, the relay answering till then
+	queue := append(revocations, due...)
+	for _, t := range r.targets {
+		if t.off != nil && !p.box.waiting(t.off, t.key, t.off.sum(), r.now) {
+			queue = append(queue, t.off)
+		}
+	}
+	went := map[string]bool{}   // the objects that landed
+	full, ended := false, false // whether the round had an over_quota, and a second
+	var late error              // the request the round's own deadline cut, the relay answering till then
 targets:
-	for _, t := range append(revocations, due...) {
+	for _, t := range queue {
+		if went[t.key] || ended && !t.revocation() {
+			continue
+		}
 		// Its bodies first, so no manifest lands naming one the relay lacks.
 		for _, h := range t.bodies() {
 			chunk := r.rec.Bodies[h]
@@ -1112,6 +1161,10 @@ targets:
 				log.Printf("[%s] Pilot Light: the mailbox has no room for a body of a copy: %v", t.app, err)
 				full = true
 				p.box.refuse(name, h, r.now, err)
+				continue targets
+			case isOverQuota(err) && !ended:
+				r.failed("uploading a copy's body", err)
+				ended = true
 				continue targets
 			case errors.Is(err, os.ErrNotExist), isStale(err):
 				r.retry(t.app) // gone from disk since the build, or a lost race
@@ -1157,9 +1210,14 @@ targets:
 		err = p.relay.Put(ctx, proof, conn, kind, name, object, seq, t.expires)
 		switch {
 		case err == nil:
-			p.box.mu.Lock()
-			delete(p.box.refused, t.key) // its waits start over
-			p.box.mu.Unlock()
+			went[t.key] = true
+			// Its waits start over, but a revocation's leave the wait of the copy the relay
+			// refused in its slot, as a moved one sent its off record in its place.
+			if !t.revocation() {
+				p.box.mu.Lock()
+				delete(p.box.refused, t.key)
+				p.box.mu.Unlock()
+			}
 			if t.phone != "" {
 				p.box.copiedTo(t, r.now)
 			}
@@ -1190,6 +1248,9 @@ targets:
 			log.Printf("[%s] Pilot Light: the mailbox has no room for a copy: %v", t.app, err)
 			full = true
 			p.box.refuse(t.key, t.sum(), r.now, err)
+		case isOverQuota(err) && !ended:
+			r.failed("uploading a copy", err)
+			ended = true
 		case isBusy(err):
 			log.Printf("[%s] Pilot Light: uploading a copy: %v", t.app, err) // as a body's
 			p.box.refuse(t.key, t.sum(), r.now, err)
@@ -1356,7 +1417,10 @@ func (r *boxRound) putBody(ctx context.Context, proof, conn, hash string, chunk 
 func (r *boxRound) settle(sent []sentSlot) {
 	keep := map[string]bool{}
 	for _, t := range r.targets {
-		keep[t.key] = true
+		keep[t.key] = !r.movedStarter(t) // gone from the relay (see names) until its new build lands
+	}
+	for _, s := range sent {
+		keep[s.target.key] = true
 	}
 	maps.Copy(keep, r.kept)
 	err := r.d.pilot.box.ledger.Edit(func(f *mailbox.Record) {

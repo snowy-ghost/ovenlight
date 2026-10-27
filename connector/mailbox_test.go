@@ -733,6 +733,20 @@ func (s *scene) requests() int {
 	return len(s.relay.requests)
 }
 
+// nodeDown takes the node's tailnet name away, as while it's down, and returns it.
+func nodeDown(n *appNode) (host string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	host, n.dnsName = n.dnsName, ""
+	return host
+}
+
+func nodeUp(n *appNode, host string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.dnsName = host
+}
+
 // TestMailboxScenarios runs the mailbox through what can go wrong around it. Each ends
 // in converged, which checks nothing was lost on the way.
 func TestMailboxScenarios(t *testing.T) {
@@ -1902,6 +1916,153 @@ func TestMailboxScenarios(t *testing.T) {
 			s.send("coach", samDev, http.MethodGet, "/", "")
 		}})
 	}
+	for _, refused := range []*push.Error{
+		{Status: http.StatusForbidden, Code: push.CodeOverQuota},
+		{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge},
+	} {
+		// Eugene's only phone is Annie's, so once it's moved to her his invite is for a fresh
+		// person, and while the relay refuses the starter built as them, the one built as the
+		// old person, which holds Annie's data, is gone from the move's round on.
+		cases = append(cases, scenario{"20 a moved starter whose new build the relay refuses, " + refused.Code, func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			eugene := s.guest("coach", "Eugene", samDev)
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			st := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene")
+			s.round(0)
+			if s.starterOf(st) == nil {
+				t.Fatal("no starter before the move")
+			}
+			s.refuseFor(func(path string) *push.Error {
+				if path == "/v1/box/"+st.object {
+					return refused
+				}
+				return nil
+			})
+			if _, err := s.d.moveDevice("nSam", guestRef{To: "Annie"}); err != nil {
+				t.Fatal(err)
+			}
+			if s.tick(0); s.starterOf(st) != nil {
+				t.Error("after the move's round, the relay holds the starter built as the old person")
+			}
+			if s.live(3 * time.Hour); s.starterOf(st) != nil {
+				t.Error("3 hours on, the relay holds a starter it refused")
+			}
+			s.refuseFor(nil)
+			s.live(mailboxRefresh)
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+		}})
+	}
+	for _, c := range []struct {
+		name    string
+		refuses func(path, slot string) *push.Error
+	}{
+		{"its manifest past the quota", func(path, slot string) *push.Error {
+			if path == slot {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+			}
+			return nil
+		}},
+		{"its manifest too large", func(path, slot string) *push.Error {
+			if path == slot {
+				return &push.Error{Status: http.StatusRequestEntityTooLarge, Code: push.CodeTooLarge}
+			}
+			return nil
+		}},
+		{"every body past the quota", func(path, _ string) *push.Error {
+			if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+			}
+			return nil
+		}},
+	} {
+		// Moved to Annie, who has a phone of her own, the phone's slot holds Eugene's copy no
+		// longer from the move's round on, even while the relay refuses Annie's, which goes
+		// once the relay takes it.
+		cases = append(cases, scenario{"20 a moved phone's copy the relay refuses, " + c.name, func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			annie := s.guest("coach", "Annie", leeDev)
+			s.phone("coach", leeDev, "Annie", "d4", true)
+			eugene := s.guest("coach", "Eugene", samDev)
+			s.d.sh.mu.Lock()
+			s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+			s.d.sh.mu.Unlock()
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			s.round(0)
+			// A write a pace on, so every copy goes again, each with a new body, and with every
+			// body past the quota the box is full.
+			s.clock.add(mailboxPace)
+			s.write("coach")
+			// The off record, the slot's first PUT after the copy's, takes no room.
+			slot, puts := "/v1/box/"+slotOf(t, phone.device), 0
+			s.refuseFor(func(path string) *push.Error {
+				if path == slot {
+					if puts++; puts == 2 {
+						return nil
+					}
+				}
+				return c.refuses(path, slot)
+			})
+			if _, err := s.d.moveDevice("nSam", guestRef{Person: annie}); err != nil {
+				t.Fatal(err)
+			}
+			if s.tick(0); s.manifest(phone).Kind != mailbox.KindOff {
+				t.Errorf("after the move's round, the phone's slot is %s, %s", s.manifest(phone).Kind, s.manifest(phone).Whoami)
+			}
+			if s.live(3 * time.Hour); s.manifest(phone).Kind != mailbox.KindOff {
+				t.Errorf("3 hours on, the phone's slot is %s, %s", s.manifest(phone).Kind, s.manifest(phone).Whoami)
+			}
+			s.refuseFor(nil)
+			s.live(mailboxRefresh)
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+		}})
+	}
+	// A round that can't build the app's copies, its node down, keeps its slots as they
+	// were, but for those built as someone else since: a phone moved to Annie gets the off
+	// record, and the starter of an invite gone to a fresh person goes.
+	cases = append(cases, scenario{"20 a phone moved while its app's node is down", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		annie := s.guest("coach", "Annie", leeDev)
+		s.phone("coach", leeDev, "Annie", "d4", true)
+		eugene := s.guest("coach", "Eugene", samDev)
+		s.d.sh.mu.Lock()
+		s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+		s.d.sh.mu.Unlock()
+		phone := s.phone("coach", samDev, "Eugene", "e5", true)
+		s.round(0)
+		host := nodeDown(s.d.nodes["coach"])
+		if _, err := s.d.moveDevice("nSam", guestRef{Person: annie}); err != nil {
+			t.Fatal(err)
+		}
+		if s.tick(0); s.manifest(phone).Kind != mailbox.KindOff {
+			t.Errorf("after the move's round, the phone's slot is %s, %s", s.manifest(phone).Kind, s.manifest(phone).Whoami)
+		}
+		nodeUp(s.d.nodes["coach"], host)
+		phone.name = "Annie"
+		s.send("coach", samDev, http.MethodGet, "/", "")
+	}})
+	cases = append(cases, scenario{"20 a starter for the only phone a person had, renamed while its app's node is down", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		eugene := s.guest("coach", "Eugene", samDev)
+		phone := s.phone("coach", samDev, "Eugene", "e5", true)
+		st := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene")
+		s.round(0)
+		host := nodeDown(s.d.nodes["coach"])
+		if _, err := s.d.moveDevice("nSam", guestRef{To: "Annie"}); err != nil {
+			t.Fatal(err)
+		}
+		if s.tick(0); s.starterOf(st) != nil {
+			t.Error("after the move's round, the relay holds the starter built as the old person")
+		}
+		nodeUp(s.d.nodes["coach"], host)
+		phone.name = "Annie"
+		s.send("coach", samDev, http.MethodGet, "/", "")
+	}})
 	cases = append(cases, []scenario{
 		{"19 an edit, then the lid closes", func(t *testing.T, s *scene) {
 			// An edit within the pace goes once the app has been quiet mailboxAfterWrite, so
