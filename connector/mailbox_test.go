@@ -3740,23 +3740,38 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 	}})
 	// An owner configured in another case than their tailnet login, as a typed --owner can
-	// be, has their copies built as the login their phones registered as, so a copy's
-	// whoami says exactly what the live one says: the phones compare the two.
+	// be, is the owner as the node's network map spells their login: their copies are built
+	// as the login their phones registered as, so the mailbox's copy and the direct one say
+	// exactly what the live whoami says (the phones compare them), and an invite's starter
+	// is built from what they opened.
 	cases = append(cases, scenario{"41 an owner configured in another case", func(t *testing.T, s *scene) {
 		n := s.d.node("coach")
 		s.d.mu.Lock()
 		s.d.cfg.Owner = "Alex@Example.com"
 		n.setOwner(s.d.cfg.Owner)
 		s.d.mu.Unlock()
+		tags := tsviews.SliceOf([]string{policy.AppTag("coach")})
+		n.applyStatus(&ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{ID: tailcfg.StableNodeID("ncoach"), DNSName: "coach.tail1.ts.net.", Tags: &tags},
+			User: map[tailcfg.UserID]tailcfg.UserProfile{1: {LoginName: ownerID.Login, DisplayName: "Alex"}}})
 		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.send("coach", ownerID, http.MethodGet, "/app.js", "")
+		lee := s.invite("coach", "Lee")
 		s.round(0)
-		var live, copied struct {
-			UserID string `json:"userId"`
+		userID := func(whoami []byte) string {
+			var who struct {
+				UserID string `json:"userId"`
+			}
+			json.Unmarshal(whoami, &who)
+			return who.UserID
 		}
-		json.Unmarshal(s.send("coach", ownerID, http.MethodGet, whoamiPath, "").Body.Bytes(), &live)
-		json.Unmarshal(s.manifest(owner).Whoami, &copied)
-		if live.UserID != ownerID.Login || copied.UserID != live.UserID {
-			t.Errorf("the live whoami says %q, the owner's copy %q", live.UserID, copied.UserID)
+		var direct copies.Manifest
+		json.Unmarshal(s.send("coach", ownerID, http.MethodGet, copyPath, "").Body.Bytes(), &direct)
+		live := userID(s.send("coach", ownerID, http.MethodGet, whoamiPath, "").Body.Bytes())
+		if copied := userID(s.manifest(owner).Whoami); live != ownerID.Login || copied != live || userID(direct.Whoami) != live {
+			t.Errorf("the live whoami says %q, the mailbox's copy %q, the direct one %q", live, copied, userID(direct.Whoami))
+		}
+		if st := s.starterOf(lee); st == nil || !slices.Contains(entryPaths(*st), "/app.js") {
+			t.Errorf("Lee's starter, from what the owner opened: %+v", st)
 		}
 	}})
 	for _, name := range []string{"Sam", "Samuel"} {
