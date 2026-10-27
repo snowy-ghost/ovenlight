@@ -1,16 +1,9 @@
 package com.snowyghost.ovenlight
 
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import com.snowyghost.ovenlight.core.Core
 import java.io.File
 import java.security.GeneralSecurityException
-import java.security.InvalidKeyException
-import java.security.KeyStore
 import java.util.Base64
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -71,39 +64,6 @@ interface Sealing {
         override fun starterKey(keyHash: ByteArray, host: String): ByteArray = Core.starterKey(keyHash, host)
 
         override fun openStarter(key: ByteArray, signingKey: ByteArray, sealed: ByteArray): ByteArray = Core.openStarter(key, signingKey, sealed)
-    }
-}
-
-/**
- * The push keys' seal: an AES-256 key in Android Keystore with no lock limit, so a locked phone
- * that has been unlocked since it started can open a wake's revocation, as iPhone's keys are
- * readable after the first unlock. Keystore holds no X25519 key below Android 13, so the push
- * keys are sealed under this one instead.
- */
-class KeystorePushSeal : CopySeal {
-    override fun seal(plain: ByteArray, name: String): ByteArray =
-        CopySeal.sealed(Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }, plain, name)
-
-    override fun open(sealed: ByteArray, name: String): ByteArray =
-        CopySeal.opened({ Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key(), it) } }, sealed, name)
-
-    override val isLocked: Boolean get() = false
-
-    override fun newKey() {
-        // Never setUnlockedDeviceRequired: see the class.
-        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
-    }
-
-    private fun key(): SecretKey =
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as? SecretKey ?: throw InvalidKeyException("no key")
-
-    private companion object {
-        const val ALIAS = "pilot-light-push-keys"
     }
 }
 

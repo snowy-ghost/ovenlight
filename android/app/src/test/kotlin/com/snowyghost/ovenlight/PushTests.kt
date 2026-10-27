@@ -1,5 +1,8 @@
 package com.snowyghost.ovenlight
 
+import android.app.KeyguardManager
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
@@ -27,6 +30,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 
 private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 
@@ -595,17 +599,22 @@ class PushTests {
 /** Android only: the push keys' Keystore key, through a stand-in for Keystore. */
 @RunWith(AndroidJUnit4::class)
 class PushKeySealTests {
-    /** It has no lock limit, so a locked phone opens a wake's revocation, and it's made once there is none. */
+    /** It has no lock limit, so a locked phone opens a wake's revocation, and it's made once there is none, under the alias phones have. */
     @Test
     fun testThePushKeysKeyWorksWhileLocked() = StandInKeystore().use { keystore ->
         val file = File.createTempFile("push-keys", ".json").also { it.delete() }
+        val keyguard = ApplicationProvider.getApplicationContext<Context>().getSystemService(KeyguardManager::class.java)
+        shadowOf(keyguard).setIsDeviceLocked(true)
+        fun seal() = KeystoreSeal(keyguard, "pilot-light-push-keys", unlockedOnly = false)
         try {
-            val keys = PushKeys(file, KeystorePushSeal(), FakeSealing())
+            val keys = PushKeys(file, seal(), FakeSealing())
             val key = keys.key("chores.example.ts.net", owner = true, create = true)!!
             val spec = keystore.specs.single()
             assertFalse("works while locked", spec.isUnlockedDeviceRequired)
+            assertFalse(seal().isLocked)
+            assertEquals("pilot-light-push-keys", spec.keystoreAlias)
             assertTrue(spec.blockModes.contentEquals(arrayOf("GCM")))
-            assertArrayEquals(key, PushKeys(file, KeystorePushSeal(), FakeSealing()).key("chores.example.ts.net", owner = true, create = false))
+            assertArrayEquals(key, PushKeys(file, seal(), FakeSealing()).key("chores.example.ts.net", owner = true, create = false))
             assertNotNull(keys.key("guide.other.ts.net", owner = false, create = true))
             assertEquals("one Keystore key for every push key", 1, keystore.specs.size)
         } finally {
