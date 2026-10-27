@@ -186,10 +186,15 @@ func TestMailboxRound(t *testing.T) {
 		t.Errorf("refresh: %+v", refreshed)
 	}
 
-	// A lost ledger starts over above the relay's seq, which follows the clock.
+	// A ledger lost, as the connector starts again, starts over above the relay's seq,
+	// which follows the clock.
 	d.pilot.box.ledger.Edit(func(r *mailbox.Record) {
 		*r = mailbox.Record{Bodies: map[string]mailbox.Chunk{}, Slots: map[string]mailbox.Slot{}}
 	})
+	var err error
+	if d.pilot.box, err = openMailbox(d.stateDir); err != nil {
+		t.Fatal(err)
+	}
 	clock.add(time.Minute)
 	d.mailboxRound()
 	if after := openSlot(t, relay, phone); bodyOf(t, relay, after.Entries[0]) != "<h1>Hello, Alexandra</h1>" {
@@ -1847,6 +1852,47 @@ func TestMailboxScenarios(t *testing.T) {
 			s.round(0)
 			if got := s.relay.objects(push.BoxStarter); len(got) != 0 {
 				t.Errorf("starters: %v", got)
+			}
+		}},
+		{"21 a phone that keeps changing its key", func(t *testing.T, s *scene) {
+			// A guest's phone that registers a new key at a new address every minute costs
+			// the relay a copy and a wake a pace, as one keeping its key does. One that
+			// removes the app and adds it again gets its copy once the pace ends.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			first := s.phone("coach", samDev, "Sam", "b2", true)
+			first.want = ""
+			s.round(0)
+			from := s.requests()
+			var dv device
+			for i := range 60 {
+				dv = newDevice(t, fmt.Sprintf("%04x", 0xe000+i))
+				if rec := s.send("coach", samDev, http.MethodPost, pushPath, dv.body(true)); rec.Code != 200 {
+					t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+				}
+				s.tick(time.Minute)
+			}
+			wakes := 0
+			s.relay.mu.Lock()
+			for _, c := range s.relay.requests[from:] {
+				if c.Path == "/v1/wake" {
+					wakes += len(c.Body["devices"].([]any))
+				}
+			}
+			s.relay.mu.Unlock()
+			if puts := len(s.manifestPuts(from)); puts != 4 || wakes != 4 {
+				t.Fatalf("an hour of new keys: %d copies, %d wakes", puts, wakes)
+			}
+			s.send("coach", samDev, http.MethodPost, pushPath, fmt.Sprintf(`{"key": %q, "remove": true}`, dv.key))
+			again := s.phone("coach", samDev, "Sam", "b2", true)
+			s.live(mailboxPace - time.Minute)
+			if s.relay.object(slotOf(t, again.device)) != nil {
+				t.Fatal("the new key's copy went within the pace")
+			}
+			s.tick(time.Minute)
+			if !s.current(again) {
+				t.Fatal("the new key got no copy once the pace ended")
 			}
 		}},
 	}...)

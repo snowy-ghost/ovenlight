@@ -79,6 +79,7 @@ type mailboxState struct {
 	poked    time.Time              // the last poke
 	resend   map[string]bool        // slots the next round sends whatever their pace (see resend)
 	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID
+	copied   map[string]time.Time   // the copies sent within the pace, by app and device (see rekeyed)
 }
 
 func openMailbox(stateDir string) (*mailboxState, error) {
@@ -87,7 +88,7 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 		return nil, err
 	}
 	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{},
-		resend: map[string]bool{}}, nil
+		resend: map[string]bool{}, copied: map[string]time.Time{}}, nil
 }
 
 // pokeMailbox asks for a round now: something a copy depends on changed.
@@ -216,6 +217,7 @@ type boxTarget struct {
 	expires time.Time           // a starter's
 	device  *mailbox.Revocation // a revocation's, kept in the ledger since the registration is gone
 	wake    *push.Address       // the phone to wake once a change lands, nil for none
+	phone   string              // a copy's device, by its tailnet ID
 }
 
 // sum is what the manifest says, seq and made aside.
@@ -408,7 +410,9 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 				role = RoleOwner
 			}
 			if app.keepsCopiesFor(role) {
-				people[reg.UserID] = append(people[reg.UserID], reg)
+				if !r.rekeyed(reg) {
+					people[reg.UserID] = append(people[reg.UserID], reg)
+				}
 				continue
 			}
 			// Keep Warm keeps no copy for them now: a phone that had one hears so.
@@ -562,7 +566,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 				pushKey := reg.key
 				objs = append(objs, &boxTarget{key: key, app: app,
 					man:  mailbox.Manifest{Version: 1, Kind: mailbox.KindCopy, Host: j.host, Made: j.man.Made, Whoami: j.man.Whoami, Entries: r.entries(j.man, j.n.copies, j.userID)},
-					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration)})
+					seal: func(plain []byte) ([]byte, error) { return seal.SealManifest(pushKey, plain) }, wake: wakeFor(reg.Registration), phone: reg.Device})
 			}
 		}
 	}
@@ -615,6 +619,33 @@ func (r *boxRound) paced(keys ...string) bool {
 		r.d.pilot.box.paceEnd(r.rec.Slots[key])
 	}
 	return true
+}
+
+// rekeyed is whether the device was sent a copy of the app under another key within the
+// pace, so the first copy for its new key waits for the pace's end: a phone that changes
+// its key, as one does when the app is removed and added again, costs the relay no more
+// writes and wakes than one that keeps it.
+func (r *boxRound) rekeyed(reg keyed) bool {
+	if _, ok := r.rec.Slots[slotKey(reg)]; ok {
+		return false
+	}
+	box := r.d.pilot.box
+	box.mu.Lock()
+	at, ok := box.copied[reg.App+" "+reg.Device]
+	box.mu.Unlock()
+	if !ok || r.now.Sub(at) >= mailboxPace {
+		return false
+	}
+	box.dueBy(at.Add(mailboxPace))
+	return true
+}
+
+// copiedTo notes a copy sent to the target's device, for rekeyed.
+func (b *mailboxState) copiedTo(t *boxTarget, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	maps.DeleteFunc(b.copied, func(_ string, at time.Time) bool { return now.Sub(at) >= mailboxPace })
+	b.copied[t.app+" "+t.phone] = now
 }
 
 // early is whether a person's copy sent within the pace may go again before the pace
@@ -892,6 +923,9 @@ targets:
 		p.paid(proof, err)
 		switch {
 		case err == nil:
+			if t.phone != "" {
+				p.box.copiedTo(t, r.now)
+			}
 			until := slot.Until
 			if t.device == nil && t.man.Kind == mailbox.KindOff && until.IsZero() {
 				until = r.now.Add(mailbox.RevocationKept)
