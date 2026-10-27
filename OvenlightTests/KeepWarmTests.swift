@@ -220,6 +220,21 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertNil(store.copy(for: kept))
         XCTAssertEqual(store.person(of: kept), "guest:p-sam", "whom its computer took the phone for went with the copy")
     }
+
+    /// The first copy's create-only write isn't atomic: a phone killed right after it can come
+    /// back with an empty record, which is none, not a person no copy is built for.
+    func testAnEmptyRecordCountsAsNone() throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store)
+        let record = store.root.deletingLastPathComponent().appendingPathComponent("people").appendingPathComponent(id.uuidString)
+        try Data().write(to: record)
+        XCTAssertNil(store.person(of: id))
+        XCTAssertNotNil(store.copy(for: id), "the copy opens")
+        let later = "2026-10-11T15:00:00Z"
+        try store.commit(manifest: try manifest(recipeBox, made: later), fetched: .now, for: id, direct: false)
+        XCTAssertEqual(store.copy(for: id)?.manifest.made, AdminAPI.parseDate(later), "a copy for its person is taken")
+        XCTAssertNil(store.person(of: id), "the record stays empty until a whoami says")
+    }
 }
 
 /// Answers every request from a table, keyed by path, for the fetcher's tests.

@@ -322,8 +322,9 @@ struct CopyStore: Sendable {
     /// move from one made after a move back, and a direct one could have been made before a
     /// move its whoami since told of. Only that person's copies come in or open. Kept outside
     /// the copies, readable as `made` is, so a removal of the copy keeps it, until the store goes.
+    /// An empty file, the first copy's create-only write cut short, is none.
     func person(of storeID: UUID) -> String? {
-        try? String(contentsOf: people.appendingPathComponent(storeID.uuidString), encoding: .utf8)
+        (try? String(contentsOf: people.appendingPathComponent(storeID.uuidString), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The store's computer takes this iPhone for `person` now, as its whoami says (see
