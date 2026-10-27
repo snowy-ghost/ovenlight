@@ -4071,6 +4071,32 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("once saving works, the file doesn't say Sam's wake went: %+v %v", slot, err)
 		}
 	}})
+	// A phone moved to Annie, a fresh person, gets the off record at the move's round, since
+	// she has opened nothing yet, and her first opening on it brings the round that sends
+	// her copy, within the pace, not at the backstop.
+	cases = append(cases, scenario{"42 a phone moved to a fresh person, opened", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		eugene := s.guest("coach", "Eugene", samDev)
+		s.d.sh.mu.Lock()
+		s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+		s.d.sh.mu.Unlock()
+		phone := s.phone("coach", samDev, "Eugene", "e5", true)
+		s.round(0)
+		s.live(2 * time.Hour)
+		if _, err := s.d.moveDevice("nSam", guestRef{To: "Annie"}); err != nil {
+			t.Fatal(err)
+		}
+		if s.live(3 * time.Minute); s.manifest(phone).Kind != mailbox.KindOff {
+			t.Fatalf("after the move, the phone's slot is %s", s.manifest(phone).Kind)
+		}
+		phone.name = "Annie"
+		s.send("coach", samDev, http.MethodPost, pushPath, phone.body(true))
+		s.send("coach", samDev, http.MethodGet, "/", "")
+		if s.live(mailboxPace); s.manifest(phone).Kind != mailbox.KindCopy || !s.current(phone) {
+			t.Errorf("%v after Annie opened the app, the phone's slot is %s", mailboxPace, s.manifest(phone).Kind)
+		}
+	}})
 	for _, name := range []string{"Sam", "Samuel"} {
 		// With app.js's name another connector's, every copy naming it goes within minutes,
 		// not only the first to try it, Sam's, the smaller upload, or Alex's, smaller than
