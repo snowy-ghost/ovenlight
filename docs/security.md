@@ -487,7 +487,8 @@ somewhere that isn't the owner's, so it is sealed like a message.
   answers are equal within one connector, and the IP address of each phone that fetches,
   which can tie one guest's phone to several owners, as its push token already can. A
   phone fetches only for apps whose computer has Pilot Light, as its connector last
-  answered the phone's registration.
+  answered the phone's registration. Its requests name only `Ovenlight` as their user
+  agent, with no build, OS version or language of the phone's.
 - **What the relay can do:** withhold or delete objects, and wake phones. It can't read,
   forge or roll back a copy: each list carries a sequence number the phone checks, and a
   404 never wipes anything. Only a sealed record wipes a copy.
