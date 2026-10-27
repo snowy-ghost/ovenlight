@@ -876,7 +876,7 @@ func TestNotify(t *testing.T) {
 	if sent, err := d.notify(ctx, "coach", nil, true, "Still", "", ""); err != nil || sent.Devices != 1 {
 		t.Fatalf("with a bad key and an off device: %+v, %v", sent, err)
 	}
-	d.pilot.reg.Delete("coach", "nOld")
+	d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.App != "coach" || reg.Device != "nOld" })
 	register(n, samDev, tablet.body(true))
 
 	// APNs no longer takes the tablet's token: its registration goes.
@@ -1094,7 +1094,7 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 		t.Fatalf("a new phone: %d check-ins, not 3", beats())
 	}
 	// And so does a removed one, with nothing else changed.
-	d.pilot.reg.Delete("coach", "nPixel")
+	d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.App != "coach" || reg.Device != "nPixel" })
 	d.pilot.dirty.Store(false)
 	d.heartbeat()
 	if beats() != 4 {
@@ -1115,7 +1115,7 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 	d.pilot.setAlerts(true)
 	clock.add(time.Minute)
 	d.heartbeat()
-	d.pilot.reg.Delete("coach", ownerID.DeviceID)
+	d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.App != "coach" || reg.Device != ownerID.DeviceID })
 	clock.add(time.Minute)
 	d.heartbeat()
 	if held := d.pilot.view().SleepPhoneLimit; beats() != 5 || held != 0 {
