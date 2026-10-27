@@ -670,6 +670,23 @@ class PushTests {
     }
 
     /**
+     * Removing an app deletes its channel, which takes the notifications it showed with it, and
+     * leaves other apps': at once, or at the launch's sweep for an app a removal cut short.
+     */
+    @Test
+    fun testForgettingAnAppClearsItsDeliveredNotifications() = runTest {
+        val push = registration()
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        push.registerAll(listOf(chores, guide))
+        keys.key(guide.host, owner = false, create = true)
+        push.forget(chores, apps = listOf(guide))
+        assertEquals(setOf(PushChannels.app(guide.host), PushChannels.COMPUTERS, PushChannels.PILOT_LIGHT), notices.made.keys)
+        push.sweep(keeping = emptyList(), memberships = emptyList())
+        assertEquals("the sweep's", setOf(PushChannels.COMPUTERS, PushChannels.PILOT_LIGHT), notices.made.keys)
+    }
+
+    /**
      * Android only: a message shows on its app's channel, with no network call, and nothing shows
      * for one this phone can't open, or on a channel Android blocks. A wake shows nothing and
      * hands its record to the mailbox.
