@@ -41,6 +41,8 @@ class GuestManager(
     private val isOnline: () -> Boolean = { true },
     /** The date, for when an invite was accepted and how long its claim waited. */
     private val wallClock: () -> Instant = ::savedNow,
+    /** A claim landed for an app already here: its push key is made anew (PushRegistration.renew). */
+    private val renewPushKey: suspend (WebApp) -> Unit = {},
 ) {
     private val mutablePhases = MutableStateFlow<Map<String, JoinPhase>>(emptyMap())
 
@@ -362,9 +364,13 @@ class GuestManager(
         when (outcome) {
             is Claim.Step.Claimed -> {
                 val names = outcome.response.names(invite)
+                val here = registry.apps.any { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == invite.host && !it.isStarter }
                 // A starter app for the host, whichever invite opened it, is the one returned.
                 val app = registry.addShared(names.appName, invite.host, names.app, membershipID, names.owner)
                     ?: return fail(inviteID, membershipID, JoinError.WrongNetwork, node)
+                // A `removed` sealed to its old key before this claim, as a deferred wake or the
+                // relay can still bring, would otherwise end access just given again.
+                if (here) renewPushKey(app)
                 store.update(membershipID) { it.claimed(invite, names.owner, outcome.response.name) }
                 log("claimed ${invite.host}")
                 setPhase(inviteID, JoinPhase.Joined(app.id))

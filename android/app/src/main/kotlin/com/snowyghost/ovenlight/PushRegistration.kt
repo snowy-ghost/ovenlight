@@ -342,6 +342,18 @@ class PushRegistration(
     }
 
     /**
+     * A claim landed for [app], already here: its key goes, and its next registration, due at
+     * once, makes and sends a new one, which takes the old one's place at its connector. What
+     * was sealed to the old key opens nowhere, and its slot in the mailbox is never asked again.
+     */
+    suspend fun renew(app: WebApp) {
+        val host = Discovery.normalizedHost(app.host)
+        withContext(Dispatchers.IO) { keys.delete(host) }
+        sent.remove(host)
+        if (host in sending) stale += host
+    }
+
+    /**
      * Forgets, as [forget] does, each key whose app is gone, as one a removal cut short leaves. A
      * guest's key is told through the membership of its network, if one is left.
      */

@@ -165,8 +165,9 @@ class AppModel(context: Context) {
         webData = WebProfiles(context, discard = pool::discard, mailbox = box, forgetPush = { push.forget(it, registry.apps) }),
         iconPNG = { withContext(Dispatchers.Default) { IconDecoder.png(it) } }, scope = scope,
     )
-    val guests = GuestManager(nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value })
-        .also { pool.guests = it }
+    val guests = GuestManager(
+        nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value }, renewPushKey = push::renew,
+    ).also { pool.guests = it }
 
     /** The mailbox's fetches, which phase 2's wakes call too (see [MailboxRefresh]). */
     val mailbox = MailboxRefresh(
