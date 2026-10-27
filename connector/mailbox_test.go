@@ -1781,11 +1781,15 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 		}},
 		{"20 a phone moved to someone else", func(t *testing.T, s *scene) {
-			// Annie's phone took Eugene's invite, so it holds Eugene's copy until the owner
-			// moves it to Annie. Within the pace, the next round replaces it, nothing is
-			// revoked, and Eugene's notifications no longer reach it.
+			// Annie's phone took one of Eugene's invites, so it holds Eugene's copy until the
+			// owner moves it to Annie. Within the pace, the next round replaces it, nothing
+			// is revoked, Eugene's notifications no longer reach it, and the copy made for
+			// Eugene on it is gone (his own phone gets one of its own on its next visit).
 			s.keepWarm("coach", keepWarmEveryone)
 			eugene := s.guest("coach", "Eugene", samDev)
+			s.d.sh.mu.Lock()
+			s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+			s.d.sh.mu.Unlock()
 			phone := s.phone("coach", samDev, "Eugene", "e5", true)
 			s.round(0)
 			if !s.current(phone) {
@@ -1794,6 +1798,9 @@ func TestMailboxScenarios(t *testing.T) {
 			res, err := s.d.moveDevice("nSam", guestRef{To: "Annie"})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if rs, opened := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 0 || !opened.IsZero() {
+				t.Errorf("Eugene's recorded requests are still there: %v %v", rs, opened)
 			}
 			s.round(time.Minute)
 			if man := s.manifest(phone); man.Kind == mailbox.KindRemoved || man.Kind == mailbox.KindCopy && s.start(phone) == s.greeting("coach", "Eugene") {
@@ -1808,6 +1815,26 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 			}
 			// Annie opens the app as herself, and her copy follows.
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+		}},
+		{"20 the only phone a person had, renamed", func(t *testing.T, s *scene) {
+			// Annie's phone is the only one Eugene's ID ever had, so a move to someone new
+			// renames the person: the ID, its registration and its notifications stay.
+			s.keepWarm("coach", keepWarmEveryone)
+			eugene := s.guest("coach", "Eugene", samDev)
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			s.round(0)
+			res, err := s.d.moveDevice("nSam", guestRef{To: "Annie"})
+			if err != nil || res.Person != eugene || res.To != "Annie" {
+				t.Fatalf("move: %+v %v", res, err)
+			}
+			if regs := s.d.pilot.reg.All(); len(regs) != 1 || regs[0].UserID != "guest:"+eugene {
+				t.Errorf("registrations after the rename: %+v", regs)
+			}
+			if sent, err := s.d.notify(t.Context(), "coach", []string{"guest:" + eugene}, false, "Hi", "", "/"); err != nil || sent.Devices != 1 {
+				t.Errorf("a notification went to %d phones: %v", sent.Devices, err)
+			}
 			phone.name = "Annie"
 			s.send("coach", samDev, http.MethodGet, "/", "")
 		}},

@@ -18,6 +18,7 @@ const (
 	codeNotInvited    = "not_invited"
 	codeUsedElsewhere = "used_elsewhere" // the invite's key was used on another device
 	codeOtherPerson   = "other_person"   // the device belongs to another guest
+	codeNameTaken     = "name_taken"     // a group invite's joiner typed the name of someone here
 	codeOwnerOnly     = "owner_only"
 	codeNotFound      = "not_found"
 	codeBadRequest    = "bad_request"
@@ -59,12 +60,14 @@ type inviteView struct {
 	Expires     time.Time `json:"expires"`
 	Review      bool      `json:"review,omitempty"`
 	// Group marks an invite for a group chat: To is the owner's label for it and Person is
-	// empty. Joined is how many devices joined with it, of Places.
-	Group     bool       `json:"group,omitempty"`
-	Joined    *int       `json:"joined,omitempty"`
-	Places    int        `json:"places,omitempty"`
-	ClaimedBy string     `json:"claimedBy,omitempty"`
-	ClaimedAt *time.Time `json:"claimedAt,omitempty"`
+	// empty. Joined is how many devices joined with it, of Places. CanceledWhy says why the
+	// connector canceled it itself.
+	Group       bool       `json:"group,omitempty"`
+	Joined      *int       `json:"joined,omitempty"`
+	Places      int        `json:"places,omitempty"`
+	CanceledWhy string     `json:"canceledWhy,omitempty"`
+	ClaimedBy   string     `json:"claimedBy,omitempty"`
+	ClaimedAt   *time.Time `json:"claimedAt,omitempty"`
 }
 
 func (inv Invite) view() inviteView {
@@ -72,7 +75,7 @@ func (inv Invite) view() inviteView {
 		Created: inv.Created, Expires: inv.Expires, Review: inv.Review,
 		ClaimedBy: inv.ClaimedBy, ClaimedAt: inv.ClaimedAt}
 	if inv.Group {
-		v.Group, v.Joined, v.Places = true, &inv.Joined, inv.places()
+		v.Group, v.Joined, v.Places, v.CanceledWhy = true, &inv.Joined, inv.places(), inv.CanceledWhy
 	}
 	return v
 }
@@ -112,14 +115,16 @@ type deviceView struct {
 type guestListView struct {
 	// Can lists what this connector does beyond the first release's sharing, for the owner's
 	// phone to offer only then: "group" invites and "move" (a guest device to another person).
-	Can         []string       `json:"can"`
-	Guests      []guestView    `json:"guests"`
-	Invites     []inviteView   `json:"invites"` // waiting for the guest
-	Unclaimed   []deviceView   `json:"unclaimed"`
-	OpenedSince time.Time      `json:"openedSince,omitzero"`
-	Tagged      *taggedDevices `json:"taggedDevices,omitempty"` // as of lastSync
-	LastSync    time.Time      `json:"lastSync,omitzero"`
-	SyncError   string         `json:"syncError,omitempty"`
+	Can     []string     `json:"can"`
+	Guests  []guestView  `json:"guests"`
+	Invites []inviteView `json:"invites"` // waiting for the guest
+	// GroupInvites are apart from Invites, so a phone that predates them never lists one.
+	GroupInvites []inviteView   `json:"groupInvites"`
+	Unclaimed    []deviceView   `json:"unclaimed"`
+	OpenedSince  time.Time      `json:"openedSince,omitzero"`
+	Tagged       *taggedDevices `json:"taggedDevices,omitempty"` // as of lastSync
+	LastSync     time.Time      `json:"lastSync,omitzero"`
+	SyncError    string         `json:"syncError,omitempty"`
 }
 
 type shareView struct {
@@ -146,12 +151,21 @@ func (r moveResult) view() moveView {
 	return moveView{From: r.From, To: r.To, Person: r.Person, Guests: views(r.Guests, Guest.view)}
 }
 
+// groupRef names a group invite: its ID and the owner's label for it.
+type groupRef struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
 type revokeView struct {
-	Removed  []guestView  `json:"removed"`
-	Deleted  []string     `json:"deletedDevices"`
-	Retagged []string     `json:"retaggedDevices,omitempty"`
-	Canceled []inviteView `json:"canceledInvites,omitempty"`
-	Errors   []string     `json:"errors,omitempty"`
+	Removed []guestView `json:"removed"`
+	// OpenGroups are the open group links removed devices joined through, which the owner
+	// may want to stop too.
+	OpenGroups []groupRef   `json:"openGroups,omitempty"`
+	Deleted    []string     `json:"deletedDevices"`
+	Retagged   []string     `json:"retaggedDevices,omitempty"`
+	Canceled   []inviteView `json:"canceledInvites,omitempty"`
+	Errors     []string     `json:"errors,omitempty"`
 }
 
 type feedbackView struct {
@@ -211,7 +225,7 @@ func deviceViewOf(d tsapi.Device) deviceView {
 }
 
 func (l guestList) view() guestListView {
-	return guestListView{Can: []string{"group", "move"}, Guests: views(l.Guests, Guest.view), Invites: views(l.Invites, Invite.view),
+	return guestListView{Can: []string{"group", "move"}, Guests: views(l.Guests, Guest.view), Invites: views(l.Invites, Invite.view), GroupInvites: views(l.GroupInvites, Invite.view),
 		Unclaimed: views(l.Unclaimed, deviceViewOf), OpenedSince: l.OpenedSince, Tagged: l.Tagged, LastSync: l.LastSync, SyncError: l.SyncError}
 }
 
@@ -227,6 +241,9 @@ func (r revokeResult) view() revokeView {
 	}
 	if len(r.Canceled) > 0 {
 		v.Canceled = views(r.Canceled, Invite.view)
+	}
+	for _, inv := range r.OpenGroups {
+		v.OpenGroups = append(v.OpenGroups, groupRef{ID: inv.ID, Label: inv.To})
 	}
 	return v
 }

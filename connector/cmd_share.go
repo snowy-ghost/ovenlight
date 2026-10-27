@@ -270,7 +270,7 @@ func cmdGuests(args []string) error {
 		if err != nil {
 			return err
 		}
-		list = buildGuestList(st, nil, nil, time.Time{}, "the connector isn't running")
+		list = buildGuestList(st, nil, nil, time.Time{}, "the connector isn't running", time.Now())
 	default:
 		return err
 	}
@@ -304,15 +304,27 @@ func cmdGuests(args []string) error {
 		fmt.Fprintln(w, "INVITE\tFOR\tPERSON\tAPP\tSTATE\tEXPIRES\tASKED BY")
 		for _, inv := range list.Invites {
 			state := inv.State
-			switch {
-			case inv.Review:
+			if inv.Review {
 				state += " (review)"
-			case inv.Group:
-				state += fmt.Sprintf(" (group, %d of %d joined)", inv.Joined, inv.places())
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", inv.ID, inv.To, orDash(inv.Person), inv.App, state, inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", inv.ID, inv.To, inv.Person, inv.App, state, inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
 		}
 		w.Flush()
+	}
+	if len(list.GroupInvites) > 0 {
+		fmt.Println()
+		w = tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "GROUP INVITE\tLABEL\tAPP\tJOINED\tSTATE\tEXPIRES\tASKED BY")
+		for _, inv := range list.GroupInvites {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d of %d\t%s\t%s\t%s\n", inv.ID, inv.To, inv.App, inv.Joined, inv.places(), inv.State,
+				inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
+		}
+		w.Flush()
+		for _, inv := range list.GroupInvites {
+			if inv.CanceledWhy != "" {
+				fmt.Printf("Ovenlight canceled group invite %s (%s): %s.\n", inv.ID, inv.To, inv.CanceledWhy)
+			}
+		}
 	}
 	if t := list.Tagged; t != nil && t.Apps+t.Guests > 0 {
 		fmt.Printf("\nOvenlight uses %s: %d for shareable apps and %d for guests. Tailscale's plans include a set number of tagged devices and charge for more: https://tailscale.com/pricing\n",
@@ -432,6 +444,10 @@ func cmdRevoke(args []string) error {
 	}
 	for _, inv := range reply.Revoke.Canceled {
 		fmt.Printf("Canceled invite %s for %s to %s%s.\n", inv.ID, inv.To, inv.App, keyFate(inv))
+	}
+	for _, inv := range reply.Revoke.OpenGroups {
+		fmt.Printf("The group link %s (%s) they joined through is still open, so they can join again with it. To stop it: ovenlight share --cancel %s\n",
+			inv.ID, inv.To, inv.ID)
 	}
 	for _, d := range reply.Revoke.Deleted {
 		fmt.Printf("Deleted device %s from your tailnet.\n", d)

@@ -413,8 +413,7 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 		if app.Shareable && app.KeepWarm != keepWarmOff {
 			d.sh.mu.Lock()
 			for _, inv := range d.sh.st.Invites {
-				// A group invite is no one's, so it has no starter: one would be built as no one.
-				if key := starterKey(inv, host); inv.App == app.Slug && inv.open() && !inv.Group && r.now.Before(inv.Expires.Add(claimGrace)) && key != "" && !r.paced(key) {
+				if key := starterKey(inv, host); inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && key != "" && !r.paced(key) {
 					jobs = append(jobs, &job{n: n, host: host, key: key, userID: starterMember(inv.ID), inv: &inv})
 				}
 			}

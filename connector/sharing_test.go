@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -103,25 +104,25 @@ func TestGuestHeaders(t *testing.T) {
 func TestClaimInvite(t *testing.T) {
 	st := sharingState{Invites: []Invite{sentInvite("i1", "Sam", "coach", "key-sam"), sentInvite("i2", "Kim", "coach", "key-kim")}}
 
-	if _, _, _, err := st.claimInvite(hashKey("wrong"), "coach", shareableApps, samDev, t0, ""); !errors.Is(err, errNotInvited) {
+	if _, _, _, err := st.claimInvite(hashKey("wrong"), "coach", shareableApps, samDev, t0, "", ""); !errors.Is(err, errNotInvited) {
 		t.Errorf("wrong key: %v", err)
 	}
-	if _, _, _, err := st.claimInvite(hashKey("key-sam"), "notes", shareableApps, samDev, t0, ""); !errors.Is(err, errNotInvited) {
+	if _, _, _, err := st.claimInvite(hashKey("key-sam"), "notes", shareableApps, samDev, t0, "", ""); !errors.Is(err, errNotInvited) {
 		t.Errorf("key for another app: %v", err)
 	}
-	if _, _, _, err := st.claimInvite(hashKey("key-sam"), "coach", shareableApps, ownerID, t0, ""); !errors.Is(err, errNotInvited) {
+	if _, _, _, err := st.claimInvite(hashKey("key-sam"), "coach", shareableApps, ownerID, t0, "", ""); !errors.Is(err, errNotInvited) {
 		t.Errorf("untagged caller: %v", err)
 	}
 
-	inv, g, fresh, err := st.claimInvite(hashKey("key-sam"), "coach", shareableApps, samDev, t0, "")
+	inv, g, fresh, err := st.claimInvite(hashKey("key-sam"), "coach", shareableApps, samDev, t0, "", "")
 	if err != nil || !fresh || g.Name != "Sam" || g.DeviceID != "nSam" || inv.State != inviteClaimed || inv.ClaimedBy != "nSam" {
 		t.Fatalf("claim: %+v %+v %v %v", inv, g, fresh, err)
 	}
 	// Same device again: fine, not fresh. Another device with the same key: refused.
-	if _, _, fresh, err := st.claimInvite(hashKey("key-sam"), "coach", shareableApps, samDev, t0, ""); err != nil || fresh {
+	if _, _, fresh, err := st.claimInvite(hashKey("key-sam"), "coach", shareableApps, samDev, t0, "", ""); err != nil || fresh {
 		t.Errorf("repeat claim: fresh=%v err=%v", fresh, err)
 	}
-	if _, _, _, err := st.claimInvite(hashKey("key-sam"), "coach", shareableApps, kimDev, t0, ""); !errors.Is(err, errInviteUsed) {
+	if _, _, _, err := st.claimInvite(hashKey("key-sam"), "coach", shareableApps, kimDev, t0, "", ""); !errors.Is(err, errInviteUsed) {
 		t.Errorf("stolen key: %v", err)
 	}
 	if len(st.Guests) != 1 {
@@ -130,26 +131,26 @@ func TestClaimInvite(t *testing.T) {
 
 	// Removed, then presenting the spent key again doesn't bring the guest back.
 	st.removeGuests(match(t, &st, "Sam", ""), "test", t0)
-	if _, _, _, err := st.claimInvite(hashKey("key-sam"), "coach", shareableApps, samDev, t0, ""); !errors.Is(err, errNotInvited) {
+	if _, _, _, err := st.claimInvite(hashKey("key-sam"), "coach", shareableApps, samDev, t0, "", ""); !errors.Is(err, errNotInvited) {
 		t.Errorf("claim after removal: %v", err)
 	}
 
 	// Past expiry plus grace: refused. Canceled: refused.
-	if _, _, _, err := st.claimInvite(hashKey("key-kim"), "coach", shareableApps, kimDev, t0.Add(inviteTTL+claimGrace+time.Minute), ""); !errors.Is(err, errNotInvited) {
+	if _, _, _, err := st.claimInvite(hashKey("key-kim"), "coach", shareableApps, kimDev, t0.Add(inviteTTL+claimGrace+time.Minute), "", ""); !errors.Is(err, errNotInvited) {
 		t.Errorf("expired: %v", err)
 	}
 	st.Invites[1].State = inviteCanceled
-	if _, _, _, err := st.claimInvite(hashKey("key-kim"), "coach", shareableApps, kimDev, t0, ""); !errors.Is(err, errNotInvited) {
+	if _, _, _, err := st.claimInvite(hashKey("key-kim"), "coach", shareableApps, kimDev, t0, "", ""); !errors.Is(err, errNotInvited) {
 		t.Errorf("canceled: %v", err)
 	}
 	st.Invites[1].State = inviteSent
-	if _, _, fresh, err := st.claimInvite(hashKey("key-kim"), "coach", shareableApps, kimDev, t0.Add(inviteTTL+time.Minute), ""); err != nil || !fresh {
+	if _, _, fresh, err := st.claimInvite(hashKey("key-kim"), "coach", shareableApps, kimDev, t0.Add(inviteTTL+time.Minute), "", ""); err != nil || !fresh {
 		t.Errorf("claim within the grace period: %v", err)
 	}
 	// Kim's device holds coach now. An invite for Sam, who has a device, presented from it,
 	// is refused and stays usable; one for Kim again (any case) is taken.
 	st.Invites = append(st.Invites, sentInvite("i3", "Sam", "coach", "key-lee"), sentInvite("i4", "KIM", "coach", "key-kim2"))
-	if _, _, _, err := st.claimInvite(hashKey("key-lee"), "coach", shareableApps, kimDev, t0, ""); !errors.Is(err, errOtherPerson) {
+	if _, _, _, err := st.claimInvite(hashKey("key-lee"), "coach", shareableApps, kimDev, t0, "", ""); !errors.Is(err, errOtherPerson) {
 		t.Errorf("another person's invite from a guest device: %v", err)
 	}
 	if st.Invites[2].State != inviteSent || st.Invites[2].ClaimedBy != "" {
@@ -157,7 +158,7 @@ func TestClaimInvite(t *testing.T) {
 	}
 	// Kim's invite again, from the device that already holds coach: fine, and the invite
 	// stays for another device of Kim's.
-	if _, g, fresh, err := st.claimInvite(hashKey("key-kim2"), "coach", shareableApps, kimDev, t0, ""); err != nil || fresh || g.Name != "Kim" || len(st.Guests) != 2 {
+	if _, g, fresh, err := st.claimInvite(hashKey("key-kim2"), "coach", shareableApps, kimDev, t0, "", ""); err != nil || fresh || g.Name != "Kim" || len(st.Guests) != 2 {
 		t.Errorf("second invite for the same person: %+v %v %v, guests %d", g, fresh, err, len(st.Guests))
 	}
 	if st.Invites[3].State != inviteSent {
@@ -174,7 +175,7 @@ func TestClaimInvite(t *testing.T) {
 	if got := st.guestTags("nKim"); !reflect.DeepEqual(got, []string{policy.GuestTag("notes")}) {
 		t.Errorf("after removal from coach Kim's device is tagged %v", got)
 	}
-	if _, _, _, err := st.claimInvite(hashKey("key-kim2"), "coach", shareableApps, kimDev, t0, ""); !errors.Is(err, errNotInvited) {
+	if _, _, _, err := st.claimInvite(hashKey("key-kim2"), "coach", shareableApps, kimDev, t0, "", ""); !errors.Is(err, errNotInvited) {
 		t.Errorf("a removed device claimed coach again: %v", err)
 	}
 	if hashKey("key-kim") == "key-kim" || len(hashKey("x")) != 64 {
@@ -192,10 +193,10 @@ func TestClaimReviewInvite(t *testing.T) {
 		return Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprint("n", i), DeviceName: fmt.Sprint("review-", i)}
 	}
 	for i := range reviewInviteDevices - 1 {
-		if _, _, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(i), t0, ""); err != nil || !fresh {
+		if _, _, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(i), t0, "", ""); err != nil || !fresh {
 			t.Fatalf("claim %d: %v %v", i, fresh, err)
 		}
-		if _, _, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(i), t0, ""); err != nil || fresh {
+		if _, _, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(i), t0, "", ""); err != nil || fresh {
 			t.Fatalf("claim %d again: %v %v", i, fresh, err)
 		}
 	}
@@ -204,18 +205,18 @@ func TestClaimReviewInvite(t *testing.T) {
 	}
 	// The first device is taken off coach: it can't claim again, and its place stays taken.
 	st.removeGuests(match(t, &st, "n0", "coach"), "owner", t0)
-	if _, _, _, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(0), t0, ""); !errors.Is(err, errNotInvited) {
+	if _, _, _, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(0), t0, "", ""); !errors.Is(err, errNotInvited) {
 		t.Errorf("a removed device claimed again: %v", err)
 	}
 	last := reviewInviteDevices - 1
-	inv, _, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(last), t0, "")
+	inv, _, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(last), t0, "", "")
 	if err != nil || !fresh || inv.State != inviteClaimed || inv.ClaimedBy != dev(last).DeviceID || len(st.spentKeys()) != 1 {
 		t.Fatalf("last claim: %+v %v %v", inv, fresh, err)
 	}
-	if _, _, _, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(last+1), t0, ""); !errors.Is(err, errInviteUsed) {
+	if _, _, _, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(last+1), t0, "", ""); !errors.Is(err, errInviteUsed) {
 		t.Errorf("one device too many: %v", err)
 	}
-	if _, g, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(1), t0, ""); err != nil || fresh || g.DeviceID != "n1" {
+	if _, g, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, dev(1), t0, "", ""); err != nil || fresh || g.DeviceID != "n1" {
 		t.Errorf("a device that claimed, once the invite is used up: %+v %v %v", g, fresh, err)
 	}
 }
@@ -227,14 +228,14 @@ func TestClaimAgainAfterTheInviteEnded(t *testing.T) {
 		review := sentInvite("r1", "App Review", "coach", "key-review")
 		review.Review, review.Reusable = true, true
 		st := sharingState{Invites: []Invite{review}}
-		if _, _, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, samDev, t0, ""); err != nil || !fresh {
+		if _, _, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, samDev, t0, "", ""); err != nil || !fresh {
 			t.Fatalf("claim: %v %v", fresh, err)
 		}
 		st.Invites[0].State = state
-		if _, g, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, samDev, t0.Add(reviewInviteTTL+claimGrace+time.Hour), ""); err != nil || fresh || g.DeviceID != "nSam" {
+		if _, g, fresh, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, samDev, t0.Add(reviewInviteTTL+claimGrace+time.Hour), "", ""); err != nil || fresh || g.DeviceID != "nSam" {
 			t.Errorf("%s: claiming again: %+v %v %v", state, g, fresh, err)
 		}
-		if _, _, _, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, kimDev, t0, ""); !errors.Is(err, errNotInvited) {
+		if _, _, _, err := st.claimInvite(hashKey("key-review"), "coach", shareableApps, kimDev, t0, "", ""); !errors.Is(err, errNotInvited) {
 			t.Errorf("%s: another device: %v", state, err)
 		}
 	}
@@ -249,7 +250,7 @@ func TestClaimThroughAnotherApp(t *testing.T) {
 		return &sharingState{Guests: []Guest{{DeviceID: "nSam", Person: "p-sam", Name: "Sam", App: "coach", InviteID: "i0"}}, Invites: invites}
 	}
 	claimed := func(st *sharingState, key string, at time.Time) (*Invite, *Guest, bool, error) {
-		return st.claimInvite(hashKey(key), "coach", shareableApps, samDev, at, "")
+		return st.claimInvite(hashKey(key), "coach", shareableApps, samDev, at, "", "")
 	}
 
 	// Sam's own invite: admitted as Sam, the invite used up, the device given notes' tag.
@@ -264,7 +265,7 @@ func TestClaimThroughAnotherApp(t *testing.T) {
 	if _, _, fresh, err := claimed(st, "k1", t0); err != nil || fresh {
 		t.Errorf("claiming again: %v %v", fresh, err)
 	}
-	if _, _, _, err := st.claimInvite(hashKey("k1"), "coach", shareableApps, kimDev, t0, ""); !errors.Is(err, errNotInvited) {
+	if _, _, _, err := st.claimInvite(hashKey("k1"), "coach", shareableApps, kimDev, t0, "", ""); !errors.Is(err, errNotInvited) {
 		t.Errorf("a device that holds no app: %v", err)
 	}
 
@@ -282,7 +283,7 @@ func TestClaimThroughAnotherApp(t *testing.T) {
 		t.Errorf("claiming the settled invite again: %v %v", fresh, err)
 	}
 	both := Identity{Tagged: true, Tags: []string{guestTag, notesTag}, DeviceID: "nSam", DeviceName: "sam-iphone"}
-	if _, g, fresh, err := st.claimInvite(hashKey("k2"), "notes", shareableApps, both, t0, ""); err != nil || !fresh || g.App != "echo" || g.Person != "p-sam" || g.Name != "Sam" {
+	if _, g, fresh, err := st.claimInvite(hashKey("k2"), "notes", shareableApps, both, t0, "", ""); err != nil || !fresh || g.App != "echo" || g.Person != "p-sam" || g.Name != "Sam" {
 		t.Fatalf("Sam Lee's second invite: %+v %v %v", g, fresh, err)
 	}
 	if got := st.people(); !reflect.DeepEqual(got, map[string]string{"p-sam": "Sam"}) {
@@ -313,7 +314,7 @@ func TestClaimThroughAnotherApp(t *testing.T) {
 		t.Errorf("Sam Lee's coach invite: %+v %v %v, %+v", g, fresh, err, st.Invites[0])
 	}
 	st = samOnCoach(sentInvite("i3", "Sam", "notes", "k3"), sentInvite("i1", "Sam Lee", "notes", "k1"))
-	if inv, g, fresh, err := st.claimInvite(hashKey("k1"), "notes", shareableApps, both, t0, ""); err != nil || !fresh || g.Person != "p-sam" || g.Name != "Sam" || inv.Person != "p-sam" || inv.To != "Sam" {
+	if inv, g, fresh, err := st.claimInvite(hashKey("k1"), "notes", shareableApps, both, t0, "", ""); err != nil || !fresh || g.Person != "p-sam" || g.Name != "Sam" || inv.Person != "p-sam" || inv.To != "Sam" {
 		t.Errorf("Sam Lee's notes invite at notes: %+v %+v %v %v", inv, g, fresh, err)
 	}
 
@@ -363,7 +364,7 @@ func TestClaimThroughAnotherApp(t *testing.T) {
 	st = samOnCoach(review)
 	for i := range reviewInviteDevices {
 		dev := Identity{Tagged: true, Tags: []string{notesTag}, DeviceID: fmt.Sprint("n", i)}
-		if _, _, _, err := st.claimInvite(hashKey("kr"), "notes", shareableApps, dev, t0, ""); err != nil {
+		if _, _, _, err := st.claimInvite(hashKey("kr"), "notes", shareableApps, dev, t0, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -826,7 +827,7 @@ func TestRemovedDeviceCantClaimAnInviteThatListedIt(t *testing.T) {
 		Invites: []Invite{inv},
 	}
 	dev := Identity{Tagged: true, Tags: []string{policy.GuestTag("coach")}, DeviceID: "nSam"}
-	if _, _, _, err := st.claimInvite(hashKey("k1"), "coach", shareableApps, dev, t0, ""); err != errNotInvited {
+	if _, _, _, err := st.claimInvite(hashKey("k1"), "coach", shareableApps, dev, t0, "", ""); err != errNotInvited {
 		t.Errorf("claim = %v, want %v", err, errNotInvited)
 	}
 }
@@ -859,68 +860,76 @@ func groupInvite() Invite {
 	return inv
 }
 
-// A group invite admits up to groupInviteDevices devices, each as whoever types their
-// name on it, or as the person it already belongs to. It belongs to no one itself.
+// A group invite admits up to groupInviteDevices devices, each as whoever types a name no
+// one here has, or as the person it already belongs to. It belongs to no one itself.
 func TestClaimGroupInvite(t *testing.T) {
 	dev := func(i int) Identity {
 		return Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprint("n", i), DeviceName: fmt.Sprint("phone-", i)}
 	}
 	claim := func(st *sharingState, who Identity, at time.Time, name string) (*Invite, *Guest, bool, error) {
-		return st.claimInvite(hashKey("key-group"), "coach", shareableApps, who, at, name)
+		return st.claimInvite(hashKey("key-group"), "coach", shareableApps, who, at, name, "Alex")
 	}
-	st := sharingState{Invites: []Invite{groupInvite()}}
+	st := sharingState{Groups: []Invite{groupInvite()}, Invites: []Invite{sentInvite("i-kim", "Kim", "notes", "k-kim")}}
 
-	// Someone new needs a name, and any valid one will do.
-	for _, name := range []string{"", "  ", strings.Repeat("a", 65), "Ann\x07ie"} {
+	// Someone new needs a valid name.
+	for _, name := range []string{"", "  ", strings.Repeat("a", 65), "Ann\x07ie", "Ann\u202eie", "Ann\u2066ie"} {
 		if _, _, _, err := claim(&st, dev(0), t0, name); !errors.Is(err, errNeedName) {
 			t.Errorf("name %q: %v", name, err)
 		}
 	}
-	inv, annie, fresh, err := claim(&st, dev(0), t0, " Annie ")
-	if err != nil || !fresh || annie.Name != "Annie" || annie.Person == "" || inv.Person != "" || inv.To != "Family chat" || inv.Joined != 1 || inv.State != inviteSent {
+	inv, annie, fresh, err := claim(&st, dev(0), t0, " Annie\u200d ")
+	if err != nil || !fresh || annie.Name != "Annie\u200d" || annie.Person == "" || inv.Person != "" || inv.To != "Family chat" || inv.Joined != 1 || inv.State != inviteSent {
 		t.Fatalf("Annie: %+v %+v %v %v", inv, annie, fresh, err)
 	}
 	// Again from her phone, under another name: nothing changes.
-	if _, g, fresh, err := claim(&st, dev(0), t0, "Eugene"); err != nil || fresh || g.Person != annie.Person || g.Name != "Annie" {
+	if _, g, fresh, err := claim(&st, dev(0), t0, "Eugene"); err != nil || fresh || g.Person != annie.Person || g.Name != annie.Name {
 		t.Errorf("Annie again: %+v %v %v", g, fresh, err)
 	}
-	// A second Annie is someone else.
-	if _, g, _, err := claim(&st, dev(1), t0, "annie"); err != nil || g.Person == annie.Person || g.Name != "annie" {
-		t.Errorf("a second Annie: %+v %v", g, err)
+	// A name someone here has, the owner's, or one that only looks different, is taken.
+	for _, name := range []string{"annie", "ANN\u200bIE", "alex", "Kim"} {
+		var taken errJoinNameTaken
+		if _, _, _, err := claim(&st, dev(1), t0, name); !errors.As(err, &taken) {
+			t.Errorf("%q: %v", name, err)
+		}
 	}
-	// The invite is no one's: no person, no name taken, no device reached or tagged for it.
-	if _, ok := st.people()[""]; ok || len(st.peopleNamed("Family chat")) != 0 || st.nameTaken(Invite{ID: "x", To: "Family chat", Person: "new"}) {
-		t.Errorf("the group invite is someone: %v", st.people())
-	}
-	if got := st.reachOf(st.Invites[0]); len(got) != 0 {
-		t.Errorf("the group invite reaches %v", got)
-	}
-	if got := st.cancelInvitesOf("", ""); len(got) != 0 {
-		t.Errorf("canceled as no one's: %+v", got)
+	// The invite is no one's: nobody is called by its label.
+	if len(st.peopleNamed("Family chat")) != 0 || len(st.people()) != 2 {
+		t.Errorf("people: %v", st.people())
 	}
 
 	// Sam, who holds notes, joins coach as Sam: the name typed goes unused.
 	st.Guests = append(st.Guests, Guest{DeviceID: "nSam", Person: "p-sam", Name: "Sam", App: "notes", InviteID: "i0"})
-	if _, g, fresh, err := claim(&st, samDev, t0, "Samuel"); err != nil || !fresh || g.Person != "p-sam" || g.Name != "Sam" || st.Invites[0].Person != "" {
+	if _, g, fresh, err := claim(&st, samDev, t0, "Annie"); err != nil || !fresh || g.Person != "p-sam" || g.Name != "Sam" || st.Groups[0].Person != "" {
 		t.Errorf("Sam: %+v %v %v", g, fresh, err)
 	}
+	// Lee was taken off coach, and holds it on no device: his other phone can't bring him
+	// back on it.
+	lee := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nLee", DeviceName: "lee-iphone"}
+	st.Guests = append(st.Guests, Guest{DeviceID: "nLeeOld", Person: "p-lee", Name: "Lee", App: "coach", RemovedAt: &t0},
+		Guest{DeviceID: "nLee", Person: "p-lee", Name: "Lee", App: "notes"})
+	if _, _, _, err := claim(&st, lee, t0, ""); !errors.Is(err, errNotInvited) {
+		t.Errorf("a person removed from coach: %v", err)
+	}
 	// A device the owner took off coach can't come back on it.
+	if _, _, _, err := claim(&st, dev(1), t0, "Bea"); err != nil {
+		t.Fatal(err)
+	}
 	st.removeGuests(match(t, &st, "n1", "coach"), "owner", t0)
-	if _, _, _, err := claim(&st, dev(1), t0, "Annie"); !errors.Is(err, errNotInvited) {
+	if _, _, _, err := claim(&st, dev(1), t0, "Bea"); !errors.Is(err, errNotInvited) {
 		t.Errorf("a removed device: %v", err)
 	}
-	// Its place stays taken: 3 of 10 have joined (n0, n1 and Sam), so n8 is the tenth,
+	// Its place stays taken: 3 of 10 have joined (n0, Sam and n1), so n8 is the tenth,
 	// which closes the invite.
 	last := groupInviteDevices - 2
 	for i := 2; i <= last; i++ {
 		if _, _, fresh, err := claim(&st, dev(i), t0, fmt.Sprint("Guest ", i)); err != nil || !fresh {
 			t.Fatalf("device %d: %v %v", i, fresh, err)
 		}
-		if st.Invites[0].open() != (i < last) {
-			t.Fatalf("after device %d the invite is %+v", i, st.Invites[0])
+		if st.Groups[0].open() != (i < last) {
+			t.Fatalf("after device %d the invite is %+v", i, st.Groups[0])
 		}
 	}
-	if inv := st.Invites[0]; inv.Joined != groupInviteDevices || inv.ClaimedBy != dev(last).DeviceID || len(st.spentKeys()) != 1 {
+	if inv := st.Groups[0]; inv.Joined != groupInviteDevices || inv.ClaimedBy != dev(last).DeviceID || len(st.spentKeys()) != 1 {
 		t.Errorf("the full invite: %+v", inv)
 	}
 	if _, _, _, err := claim(&st, dev(last+1), t0, "Late"); !errors.Is(err, errInviteUsed) {
@@ -929,12 +938,16 @@ func TestClaimGroupInvite(t *testing.T) {
 
 	// Past its expiry and the grace, or once canceled, no one new joins; those who did
 	// may claim again.
-	st = sharingState{Invites: []Invite{groupInvite()}}
+	st = sharingState{Groups: []Invite{groupInvite()}}
 	if _, _, _, err := claim(&st, dev(0), t0.Add(groupInviteTTL+claimGrace+time.Minute), "Annie"); !errors.Is(err, errNotInvited) {
 		t.Errorf("expired: %v", err)
 	}
+	if r := st.reconcile(nil, []string{"coach"}, t0.Add(groupInviteTTL+claimGrace+time.Minute)); len(r.Expired) != 1 || st.Groups[0].State != inviteExpired || len(st.spentKeys()) != 1 {
+		t.Errorf("the sync didn't expire it: %+v %+v", r, st.Groups[0])
+	}
+	st = sharingState{Groups: []Invite{groupInvite()}}
 	claim(&st, dev(0), t0, "Annie")
-	st.Invites[0].State = inviteCanceled
+	st.Groups[0].State = inviteCanceled
 	if _, _, _, err := claim(&st, dev(1), t0, "Lee"); !errors.Is(err, errNotInvited) {
 		t.Errorf("canceled: %v", err)
 	}
@@ -947,15 +960,76 @@ func TestClaimGroupInvite(t *testing.T) {
 	}
 }
 
+// Group invites are saved in groups.json, so sharing.json, all an older connector
+// reads, never has one.
+func TestGroupInvitesHaveTheirOwnFile(t *testing.T) {
+	dir := t.TempDir()
+	sh, err := openSharing(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.st.Invites, sh.st.Groups = []Invite{sentInvite("i1", "Sam", "coach", "k1")}, []Invite{groupInvite()}
+	if err := sh.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	if data := mustRead(t, sharingPath(dir)); strings.Contains(data, "g1") {
+		t.Errorf("sharing.json has the group invite: %s", data)
+	}
+	st, err := loadSharingState(sharingPath(dir))
+	if err != nil || len(st.Invites) != 1 || len(st.Groups) != 1 || st.Groups[0].ID != "g1" || !st.Groups[0].Group {
+		t.Fatalf("loaded %+v %v", st, err)
+	}
+	os.WriteFile(filepath.Join(dir, groupsFileName), []byte("{"), 0o600)
+	if _, err := loadSharingState(sharingPath(dir)); err == nil || !strings.Contains(err.Error(), "groups.json is damaged") {
+		t.Errorf("a damaged groups.json: %v", err)
+	}
+}
+
+// A group link more devices joined than its places left, unclaimed for strayAfter of the
+// sync's own time, is canceled, with why.
+func TestReconcileCancelsALeakedGroupLink(t *testing.T) {
+	st := sharingState{Groups: []Invite{groupInvite()}, Guests: []Guest{{DeviceID: "nAnnie", Person: "p-annie", Name: "Annie", App: "coach", InviteID: "g1"}}}
+	st.Groups[0].Created = t0
+	stray := func(i int, joined time.Time) tsapi.Device {
+		return tsapi.Device{NodeID: fmt.Sprint("nStray", i), Tags: []string{guestTag}, Created: joined.UTC().Format(time.RFC3339)}
+	}
+	devices := []tsapi.Device{{NodeID: "nAnnie", Tags: []string{guestTag}, Created: t0.Format(time.RFC3339)}, {NodeID: "ncoach", Tags: []string{appTag}}}
+	for i := range groupInviteDevices - 1 { // as many as the places left: not too many
+		devices = append(devices, stray(i, t0.Add(time.Minute)))
+	}
+	devices = append(devices, stray(98, t0.Add(-time.Minute))) // joined before the link was made
+	st.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute))
+	if r := st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute)); len(r.Leaked) != 0 || !st.Groups[0].open() {
+		t.Fatalf("canceled with as many strays as places: %+v", st.Groups[0])
+	}
+	// One more, seen just now, counts only after strayAfter.
+	devices = append(devices, stray(99, t0.Add(19*time.Minute)))
+	if r := st.reconcile(devices, []string{"coach"}, t0.Add(21*time.Minute)); len(r.Leaked) != 0 {
+		t.Fatalf("a device seen a minute ago counted: %+v", r)
+	}
+	r := st.reconcile(devices, []string{"coach"}, t0.Add(21*time.Minute+strayAfter))
+	if inv := st.Groups[0]; len(r.Leaked) != 1 || !r.changed() || inv.State != inviteCanceled || !strings.Contains(inv.CanceledWhy, "10 guest devices") ||
+		len(st.spentKeys()) != 1 {
+		t.Fatalf("the leaked link: %+v %+v", r, inv)
+	}
+	// The guest list keeps it, with why, until it would have expired.
+	if l := buildGuestList(st, nil, nil, time.Time{}, "", t0.Add(time.Hour)); len(l.GroupInvites) != 1 || l.GroupInvites[0].view().CanceledWhy == "" {
+		t.Errorf("listed %+v", l.GroupInvites)
+	}
+	if l := buildGuestList(st, nil, nil, time.Time{}, "", t0.Add(groupInviteTTL+claimGrace+time.Minute)); len(l.GroupInvites) != 0 {
+		t.Errorf("still listed after its expiry: %+v", l.GroupInvites)
+	}
+}
+
 // A phone already in the tailnet, holding notes, claims a group invite to coach through
 // notes' node, as its person, and is then tagged for coach.
 func TestClaimGroupInviteThroughAnotherApp(t *testing.T) {
 	st := sharingState{
-		Guests:  []Guest{{DeviceID: "nSam", Person: "p-sam", Name: "Sam", App: "notes", InviteID: "i0"}},
-		Invites: []Invite{groupInvite()},
+		Guests: []Guest{{DeviceID: "nSam", Person: "p-sam", Name: "Sam", App: "notes", InviteID: "i0"}},
+		Groups: []Invite{groupInvite()},
 	}
 	phone := Identity{Tagged: true, Tags: []string{policy.GuestTag("notes")}, DeviceID: "nSam", DeviceName: "sam-iphone"}
-	inv, g, fresh, err := st.claimInvite(hashKey("key-group"), "notes", shareableApps, phone, t0, "")
+	inv, g, fresh, err := st.claimInvite(hashKey("key-group"), "notes", shareableApps, phone, t0, "", "")
 	if err != nil || !fresh || g.App != "coach" || g.Person != "p-sam" || g.Name != "Sam" || inv.Person != "" {
 		t.Fatalf("claim: %+v %+v %v %v", inv, g, fresh, err)
 	}
@@ -964,20 +1038,19 @@ func TestClaimGroupInviteThroughAnotherApp(t *testing.T) {
 	}
 }
 
-// moveScene is Annie's phone under Eugene, who also has a phone of his own: Annie's holds
-// coach and notes and was taken off echo. Eugene has an open invite that lists her phone,
-// Kim has one to chores, and a store's reviewer holds coach.
-func moveScene() sharingState {
+// moveScene is Annie's phone under Eugene: it holds coach and notes and was taken off
+// echo. With eugenesPhone, Eugene has a phone of his own. Eugene has an open invite that
+// lists her phone, Kim has one to chores, and a store's reviewer holds coach.
+func moveScene(eugenesPhone bool) sharingState {
 	eugeneInv := sentInvite("i-eu", "Eugene", "chores", "k-eu")
-	eugeneInv.Devices = []string{"nAnnie", "nEugene"}
+	eugeneInv.Person, eugeneInv.Devices = "p-eugene", []string{"nAnnie"}
 	review := sentInvite("i-rev", "App Review", "coach", "k-rev")
 	review.Review, review.Reusable = true, true
-	return sharingState{
+	st := sharingState{
 		Guests: []Guest{
 			{DeviceID: "nAnnie", Person: "p-eugene", Name: "Eugene", App: "coach", DeviceName: "annie-pixel", InviteID: "i1"},
 			{DeviceID: "nAnnie", Person: "p-eugene", Name: "Eugene", App: "notes", DeviceName: "annie-pixel", InviteID: "i2"},
 			{DeviceID: "nAnnie", Person: "p-eugene", Name: "Eugene", App: "echo", DeviceName: "annie-pixel", InviteID: "i3", RemovedAt: &t0},
-			{DeviceID: "nEugene", Person: "p-eugene", Name: "Eugene", App: "coach", DeviceName: "eugene-iphone", InviteID: "i4"},
 			{DeviceID: "nKim", Person: "p-kim", Name: "Kim", App: "coach", DeviceName: "kim-iphone", InviteID: "i5"},
 			{DeviceID: "nReview", Person: "p-rev", Name: "App Review", App: "coach", DeviceName: "review-1", InviteID: review.ID},
 		},
@@ -985,12 +1058,19 @@ func moveScene() sharingState {
 		Feedback: []Feedback{
 			{ID: "f1", App: "coach", From: "Eugene", UserID: "guest:p-eugene", Device: "annie-pixel", DeviceID: "nAnnie"},
 			{ID: "f2", App: "coach", From: "Eugene", UserID: "guest:p-eugene", Device: "annie-pixel"}, // from before device IDs
-			{ID: "f3", App: "coach", From: "Eugene", UserID: "guest:p-eugene", Device: "eugene-iphone", DeviceID: "nEugene"},
 			{ID: "f4", App: "coach", From: "Kim", UserID: "guest:p-kim", Device: "kim-iphone", DeviceID: "nKim"},
 		},
 	}
+	st.Invites[1].Person = "p-kim"
+	if eugenesPhone {
+		st.Guests = append(st.Guests, Guest{DeviceID: "nEugene", Person: "p-eugene", Name: "Eugene", App: "coach", DeviceName: "eugene-iphone", InviteID: "i4"})
+		st.Invites[0].Devices = []string{"nAnnie", "nEugene"}
+		st.Feedback = append(st.Feedback, Feedback{ID: "f3", App: "coach", From: "Eugene", UserID: "guest:p-eugene", Device: "eugene-iphone", DeviceID: "nEugene"})
+	}
+	return st
 }
 
+// Eugene has a phone of his own, so Annie's takes another person's ID, with its feedback.
 func TestMoveDevice(t *testing.T) {
 	chores, echo := policy.GuestTag("chores"), policy.GuestTag("echo")
 	notes := policy.GuestTag("notes")
@@ -1006,19 +1086,19 @@ func TestMoveDevice(t *testing.T) {
 		{"Kim by person ID", guestRef{Person: "p-kim"}, "p-kim", "Kim", []string{chores, guestTag, notes}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			st := moveScene()
+			st := moveScene(true)
 			if got := st.guestTags("nAnnie"); !reflect.DeepEqual(got, []string{chores, guestTag, notes}) {
 				t.Fatalf("tags before = %v", got)
 			}
-			from, moved, err := st.moveDevice("nAnnie", c.ref)
-			if err != nil || from != "Eugene" || len(moved) != 2 {
-				t.Fatalf("move: %q %+v %v", from, moved, err)
+			m, err := st.moveDevice("nAnnie", c.ref)
+			if err != nil || m.FromName != "Eugene" || m.FromPerson != "p-eugene" || len(m.Guests) != 2 || !m.rekeyed() {
+				t.Fatalf("move: %+v %v", m, err)
 			}
-			person := moved[0].Person
+			person := m.Guests[0].Person
 			if c.person != "" && person != c.person || person == "p-eugene" || person == "" {
 				t.Fatalf("moved to %q", person)
 			}
-			for _, g := range moved {
+			for _, g := range m.Guests {
 				if g.Person != person || g.Name != c.to || g.DeviceID != "nAnnie" || !g.Active() {
 					t.Errorf("moved record %+v", g)
 				}
@@ -1026,18 +1106,12 @@ func TestMoveDevice(t *testing.T) {
 			if g := st.Guests[2]; g.Person != "p-eugene" || g.Name != "Eugene" {
 				t.Errorf("the removed record moved: %+v", g)
 			}
-			if g := st.Guests[3]; g.Person != "p-eugene" {
-				t.Errorf("Eugene's own phone moved: %+v", g)
-			}
-			if got := st.Invites[0].Devices; !reflect.DeepEqual(got, []string{"nEugene"}) {
-				t.Errorf("Eugene's invite lists %v", got)
+			if inv := st.Invites[0]; inv.Person != "p-eugene" || !reflect.DeepEqual(inv.Devices, []string{"nEugene"}) {
+				t.Errorf("Eugene's invite: %+v", inv)
 			}
 			// Echo stays off: the device was taken off it, and Kim's chores invite reaches it.
-			if got := st.guestTags("nAnnie"); !reflect.DeepEqual(got, c.tags) {
+			if got := st.guestTags("nAnnie"); !reflect.DeepEqual(got, c.tags) || slices.Contains(got, echo) {
 				t.Errorf("tags after = %v", got)
-			}
-			if got := st.guestTags("nAnnie"); slices.Contains(got, echo) {
-				t.Errorf("echo came back: %v", got)
 			}
 			for _, f := range st.Feedback {
 				want := map[string]string{"f1": "guest:" + person, "f2": "guest:" + person, "f3": "guest:p-eugene", "f4": "guest:p-kim"}[f.ID]
@@ -1049,6 +1123,56 @@ func TestMoveDevice(t *testing.T) {
 				t.Errorf("feedback matched by name keeps no device ID: %+v", f)
 			}
 		})
+	}
+}
+
+// Annie's phone is the only device Eugene's person ID has ever had, so everything it did
+// was Annie's: to someone new, it keeps the ID under her name; to someone existing, it
+// takes theirs. Either way, Eugene's open invite goes to a fresh person.
+func TestMoveSoleDevice(t *testing.T) {
+	notes := policy.GuestTag("notes")
+	check := func(t *testing.T, st sharingState) string {
+		t.Helper()
+		inv := st.Invites[0]
+		if inv.Person == "p-eugene" || inv.Person == "" || inv.To != "Eugene" || len(inv.Devices) != 0 {
+			t.Errorf("Eugene's invite: %+v", inv)
+		}
+		if got := st.people()[inv.Person]; got != "Eugene" {
+			t.Errorf("Eugene is %q", got)
+		}
+		return inv.Person
+	}
+
+	st := moveScene(false)
+	m, err := st.moveDevice("nAnnie", guestRef{To: "Annie"})
+	if err != nil || m.rekeyed() || m.FromName != "Eugene" || m.Guests[0].Person != "p-eugene" || m.Guests[0].Name != "Annie" {
+		t.Fatalf("rename: %+v %v", m, err)
+	}
+	check(t, st)
+	if got := st.people()["p-eugene"]; got != "Annie" || st.Guests[2].Name != "Annie" {
+		t.Errorf("p-eugene is %q, and the record from echo %+v", got, st.Guests[2])
+	}
+	if !reflect.DeepEqual(st.Feedback, moveScene(false).Feedback) {
+		t.Errorf("the rename changed feedback: %+v", st.Feedback)
+	}
+	if got := st.guestTags("nAnnie"); !reflect.DeepEqual(got, []string{guestTag, notes}) {
+		t.Errorf("tags after the rename = %v", got)
+	}
+
+	st = moveScene(false)
+	if m, err = st.moveDevice("nAnnie", guestRef{Person: "p-kim"}); err != nil || !m.rekeyed() || m.Guests[0].Person != "p-kim" {
+		t.Fatalf("to Kim: %+v %v", m, err)
+	}
+	check(t, st)
+	if f := st.Feedback[0]; f.UserID != "guest:p-kim" || f.From != "Kim" {
+		t.Errorf("feedback: %+v", f)
+	}
+
+	// A phone Eugene had once, removed since, makes it not the only one.
+	st = moveScene(false)
+	st.Guests = append(st.Guests, Guest{DeviceID: "nOld", Person: "p-eugene", Name: "Eugene", App: "coach", RemovedAt: &t0})
+	if m, err = st.moveDevice("nAnnie", guestRef{To: "Annie"}); err != nil || !m.rekeyed() || st.Invites[0].Person != "p-eugene" {
+		t.Errorf("with a removed phone: %+v %v, invite %+v", m, err, st.Invites[0])
 	}
 }
 
@@ -1068,11 +1192,11 @@ func TestMoveDeviceRefusals(t *testing.T) {
 		{"nAnnie", guestRef{}, "say who"},
 		{"nReview", guestRef{To: "Annie"}, "review invite can't be moved"},
 	} {
-		st := moveScene()
+		st := moveScene(true)
 		st.Guests = append(st.Guests, Guest{DeviceID: "nGone", Person: "p-gone", Name: "Gone", App: "coach", RemovedAt: &t0})
-		before := moveScene()
+		before := moveScene(true)
 		before.Guests = append(before.Guests, st.Guests[len(st.Guests)-1])
-		_, _, err := st.moveDevice(c.device, c.ref)
+		_, err := st.moveDevice(c.device, c.ref)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s to %+v: %v, want %q", c.device, c.ref, err, c.want)
 		}

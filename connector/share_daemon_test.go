@@ -1477,6 +1477,26 @@ func TestUnpublishedWhileDownRetiresGuests(t *testing.T) {
 	}
 }
 
+// An open group invite alone, kept in groups.json, also holds a publish back.
+func TestRepublishWaitsForGroupInvites(t *testing.T) {
+	d, _ := testDaemon(t)
+	p := &paths{config: d.configPath, state: d.stateDir}
+	d.sh.mu.Lock()
+	d.sh.st = sharingState{Groups: []Invite{{ID: "g1", To: "Family chat", App: "notes", State: inviteSent, Group: true, Reusable: true,
+		Expires: time.Now().Add(time.Hour), KeyID: "kGroup"}}}
+	err := d.sh.saveLocked()
+	d.sh.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publishApp(p, App{Name: "Notes", Slug: "notes", Port: 4318}, nil, nil, false); err == nil || !strings.Contains(err.Error(), "hasn't removed notes's earlier guests") {
+		t.Fatalf("publish with a group invite open: %v", err)
+	}
+}
+
 // An app unpublished while the connector was down keeps its guests and invites in
 // sharing.json until the connector loads the config. Publishing the slug again before
 // then would leave them admitted, so publish refuses until they are retired.
@@ -2242,6 +2262,12 @@ func TestGroupInvite(t *testing.T) {
 	if rec := adminCall(n, "POST", "/v1/invites", `{"group": "Family chat", "to": "Sam", "app": "coach"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("a group invite for Sam: %d %s", rec.Code, rec.Body)
 	}
+	// The owner's names can't turn text around either.
+	for _, body := range []string{`{"group": "Family\u202echat", "app": "coach"}`, `{"to": "Ann\u2067ie", "app": "coach"}`} {
+		if rec := adminCall(n, "POST", "/v1/invites", body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "direction of text") {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
 	rec := adminCall(n, "POST", "/v1/invites", `{"group": "Family chat", "app": "coach"}`)
 	var res struct {
 		Invite  map[string]any `json:"invite"`
@@ -2289,20 +2315,46 @@ func TestGroupInvite(t *testing.T) {
 	if f.Keys[0].Deleted {
 		t.Error("the key went with places left")
 	}
+	// The guest list has it under groupInvites, apart from the personal ones.
+	var list struct{ Invites, GroupInvites []map[string]any }
+	if rec := adminCall(n, "GET", "/v1/guests", ""); json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.Invites) != 0 ||
+		len(list.GroupInvites) != 1 || list.GroupInvites[0]["id"] != id || list.GroupInvites[0]["joined"] != 2.0 {
+		t.Errorf("GET /v1/guests: %s", rec.Body)
+	}
+
+	// Lee can't join as Annie, as the owner, or with a name that turns text around.
+	lee := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nLee", DeviceName: "lee-iphone"}
+	for name, want := range map[string]string{"annie": codeNameTaken, "Alex": codeNameTaken, "Le\u202ee": codeBadRequest} {
+		code, out := claimAs(t, d, lee, link.Key, name, d.cfg.Apps[0])
+		if out["code"] != want || code != map[string]int{codeNameTaken: http.StatusConflict, codeBadRequest: http.StatusBadRequest}[want] {
+			t.Errorf("Lee as %q: %d %v", name, code, out)
+		}
+	}
+
+	// Taking Sam off coach says the link he came through is still open, and he can't use
+	// it to come back.
+	rr, err := d.revoke("nSam", "coach", false)
+	if err != nil || len(rr.Removed) != 1 || len(rr.OpenGroups) != 1 || rr.OpenGroups[0].ID != id {
+		t.Fatalf("revoke Sam: %+v %v", rr, err)
+	}
+	if code, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{policy.GuestTag("notes")}, DeviceID: "nSam", DeviceName: "sam-iphone"},
+		link.Key, "", notes); code != http.StatusForbidden || out["code"] != codeNotInvited {
+		t.Errorf("Sam again: %d %v", code, out)
+	}
 
 	// Canceled: no one new joins, the key goes, and those who joined keep the app.
 	rec = adminCall(n, "DELETE", "/v1/invites/"+id, "")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"joined":2`) || !f.Keys[0].Deleted {
 		t.Fatalf("cancel: %d %s", rec.Code, rec.Body)
 	}
-	lee := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nLee", DeviceName: "lee-iphone"}
 	if code, out := claimAs(t, d, lee, link.Key, "Lee", d.cfg.Apps[0]); code != http.StatusForbidden || out["code"] != codeNotInvited {
 		t.Errorf("after the cancel: %d %v", code, out)
 	}
-	if d.sh.guestFor("nAnnie", "coach") == nil || d.sh.guestFor("nSam", "coach") == nil {
+	if d.sh.guestFor("nAnnie", "coach") == nil {
 		t.Error("the cancel removed those who joined")
 	}
-	if rr, err := d.revoke(id, "", false); err != nil || len(rr.Removed) != 2 {
+	// A canceled link isn't named as open.
+	if rr, err := d.revoke(id, "", false); err != nil || len(rr.Removed) != 1 || len(rr.OpenGroups) != 0 {
 		t.Errorf("revoke by the invite's ID: %+v %v", rr, err)
 	}
 }
@@ -2345,17 +2397,22 @@ func TestMoveGuestDevice(t *testing.T) {
 	}
 	rec := adminCall(n, "POST", "/v1/guests/nAnnie/move", `{"to": "Annie"}`)
 	var moved moveView
+	// Annie's phone is the only one Eugene has, so the move renames him, and his notes
+	// invite goes to a fresh Eugene.
 	if err := json.Unmarshal(rec.Body.Bytes(), &moved); rec.Code != 200 || err != nil || moved.From != "Eugene" || moved.To != "Annie" ||
-		len(moved.Guests) != 1 || moved.Guests[0].Person != moved.Person || moved.Person == res.Invite.Person {
+		len(moved.Guests) != 1 || moved.Guests[0].Person != moved.Person || moved.Person != res.Invite.Person {
 		t.Fatalf("move: %d %s", rec.Code, rec.Body)
 	}
 	if req.Context().Err() == nil {
 		t.Error("the open connection made as Eugene wasn't ended")
 	}
-	if g := d.sh.guestFor("nAnnie", "coach"); g == nil || g.UserID() != "guest:"+moved.Person {
+	if g := d.sh.guestFor("nAnnie", "coach"); g == nil || g.UserID() != "guest:"+moved.Person || g.Name != "Annie" {
 		t.Errorf("Annie's phone is %+v", g)
 	}
 	if got := f.Devices[0].Tags; !reflect.DeepEqual(got, []string{guestTag}) {
 		t.Errorf("tags after = %v", got)
+	}
+	if inv := d.sh.st.Invites[len(d.sh.st.Invites)-1]; inv.App != "notes" || inv.To != "Eugene" || inv.Person == res.Invite.Person || len(inv.Devices) != 0 {
+		t.Errorf("Eugene's notes invite: %+v", inv)
 	}
 }

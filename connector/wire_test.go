@@ -60,7 +60,8 @@ func encoded(v any) *httptest.ResponseRecorder {
 
 // wireFixture is a daemon whose records hold, as stored (key hashes and all), a guest
 // with two devices (one opened the app, one not yet), a removed guest, an open, a review
-// and a group invite, a guest who joined with the group's, an unclaimed device, feedback
+// and a group invite, a group invite the connector canceled itself, a guest who joined
+// with the open group's, an unclaimed device, feedback
 // with and without a screenshot, and the tailnet's tagged devices.
 func wireFixture(t *testing.T) *daemon {
 	d, _ := wireDaemon(t)
@@ -81,8 +82,13 @@ func wireFixture(t *testing.T) *daemon {
 	lee.State, lee.ClaimedBy, lee.ClaimedAt, lee.KeyID = inviteClaimed, "nLeePhone", &claimed, ""
 	group := invite("a7b8c9d0e1", "Family chat", "", wireT0.Add(3*day), groupInviteTTL)
 	group.Group, group.Reusable, group.Joined = true, true, 1
+	leaked := invite("b8c9d0e1f2", "Book club", "", wireT0.Add(2*day), groupInviteTTL)
+	leaked.Group, leaked.Reusable, leaked.State, leaked.KeyID = true, true, inviteCanceled, ""
+	leaked.CanceledWhy = "11 guest devices for coach joined your tailnet after the link was made and never claimed it, more than the 10 places it had left: the link may have reached people outside the group"
+	d.sh.now = func() time.Time { return wireT0.Add(3 * day) }
 	d.sh.st = sharingState{
-		Invites: []Invite{samPhone, kim, review, lee, group},
+		Invites: []Invite{samPhone, kim, review, lee},
+		Groups:  []Invite{group, leaked},
 		Guests: []Guest{
 			{DeviceID: "nSamPhone", Person: "7c2e91a4d0", Name: "Sam", App: "coach", DeviceName: "sam-iphone", InviteID: samPhone.ID, ClaimedAt: claimed,
 				LastOpened: "2026-09-29"},
@@ -137,7 +143,7 @@ func TestWireFiles(t *testing.T) {
 	share := shareResult{Invite: kim, Link: link.String(), AppLink: link.AppLink(), AppName: "Interview Coach", Owner: "Alex"}
 	share.Message = inviteMessage(&share)
 	got["invite-created"] = encoded(share.view())
-	group := d.sh.st.Invites[4]
+	group := d.sh.st.Groups[0]
 	group.Joined = 0
 	link = InviteLink{Control: defaultControl, Key: "tskey-auth-kExample2CNTRL-ExampleSecretNotReal", Owner: "Alex", App: "coach",
 		Invite: group.ID, Host: "coach.tail1.ts.net", Name: "Interview Coach", Group: true}
@@ -152,7 +158,7 @@ func TestWireFiles(t *testing.T) {
 	canceled := Invite{ID: "b3c4d5e6f7", To: "Sam", Person: "7c2e91a4d0", App: "coach", State: inviteCanceled, RequestedBy: "ovenlight",
 		Created: wireT0.Add(3 * 24 * time.Hour), Expires: wireT0.Add(3*24*time.Hour + inviteTTL)}
 	got["guest-removed"] = encoded(revokeResult{Removed: removed, Deleted: []string{"nSamPhone"}, Retagged: []string{"nSamPad"},
-		Canceled: []Invite{canceled}}.view())
+		Canceled: []Invite{canceled}, OpenGroups: []Invite{group}}.view())
 	got["guest-removed-with-errors"] = encoded(revokeResult{Removed: removed[:1], Errors: []string{
 		"blocked here, but deleting device nSamPhone from the tailnet failed (retried every few minutes): tailscale api: DELETE /api/v2/device/nSamPhone: 500 Internal Server Error"}}.view())
 
@@ -259,18 +265,22 @@ func siteManifestAnswer(t *testing.T, n *appNode) *httptest.ResponseRecorder {
 
 // claimAnswers claims Sam's invite, then has the refusals answered: the invite used on
 // another device, the invite of someone who has had a device on Sam's phone, a device
-// without the tag.
+// without the tag, a group invite claimed under Sam's name.
 func claimAnswers(t *testing.T) map[string]*httptest.ResponseRecorder {
 	d, f := wireDaemon(t)
 	d.sh.st.Invites = []Invite{sentInvite("i1", "Sam", "coach", "key-sam"), sentInvite("i2", "Kim", "coach", "key-kim")}
 	d.sh.st.Guests = []Guest{{DeviceID: "nKimOld", Person: "p-kim", Name: "Kim", App: "coach", RemovedAt: &t0}} // so Kim's invite stays Kim's
-	for i := range d.sh.st.Invites {
-		d.sh.st.Invites[i].Expires = time.Now().Add(time.Hour)
+	group := sentInvite("g1", "Family chat", "coach", "key-group")
+	group.Person, group.Group, group.Reusable = "", true, true
+	d.sh.st.Groups = []Invite{group}
+	for _, inv := range []*Invite{&d.sh.st.Invites[0], &d.sh.st.Invites[1], &d.sh.st.Groups[0]} {
+		inv.Expires = time.Now().Add(time.Hour)
 	}
 	f.Keys = []tsapitest.FakeKey{{Key: tsapi.Key{ID: "ki1"}}} // Sam's key, which the claim deletes
-	post := func(who Identity, key string) *httptest.ResponseRecorder {
+	post := func(who Identity, key string, name ...string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]string{"key": key, "name": strings.Join(name, "")})
 		rec := httptest.NewRecorder()
-		d.handleClaim(rec, httptest.NewRequest(http.MethodPost, claimPath, strings.NewReader(`{"key": "`+key+`"}`)), who, d.cfg.Apps[0])
+		d.handleClaim(rec, httptest.NewRequest(http.MethodPost, claimPath, bytes.NewReader(body)), who, d.cfg.Apps[0])
 		return rec
 	}
 	out := map[string]*httptest.ResponseRecorder{"claim": post(samDev, "key-sam")}
@@ -279,6 +289,7 @@ func claimAnswers(t *testing.T) map[string]*httptest.ResponseRecorder {
 		"error-" + codeUsedElsewhere: post(kimDev, "key-sam"),
 		"error-" + codeOtherPerson:   post(samDev, "key-kim"),
 		"error-" + codeNotInvited:    post(Identity{Tagged: true, DeviceID: "nX"}, "key-kim"),
+		"error-" + codeNameTaken:     post(Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nY"}, "key-group", "sam"),
 	} {
 		out[name] = rec
 	}
@@ -416,7 +427,7 @@ func TestWireDropsStorageFields(t *testing.T) {
 	invite := func(at string) []string { return []string{at + "keyId", at + "keyHash", at + "devices"} }
 	device := func(at string) []string { return []string{at + "user", at + "addresses"} }
 	for name, fields := range map[string][]string{
-		"guests":               slices.Concat(invite("invites[]."), device("unclaimed[].")),
+		"guests":               slices.Concat(invite("invites[]."), invite("groupInvites[]."), device("unclaimed[].")),
 		"invite-created":       invite("invite."), // its own devices are the person's, by name
 		"invite-created-group": invite("invite."),
 		"invite-canceled":      invite(""),

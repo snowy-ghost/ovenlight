@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
@@ -39,6 +40,12 @@ const (
 	appKeyTTL           = 10 * time.Minute
 	defaultControl      = "https://controlplane.tailscale.com"
 	sharingFileName     = "sharing.json"
+	groupsFileName      = "groups.json"
+	// strayAfter is how long a guest device may stay unclaimed, counted while this
+	// computer is awake to answer, before it counts against an open group link: Ovenlight
+	// claims within seconds of joining and retries for 25, so one silent for minutes
+	// didn't join through it (see reconcile).
+	strayAfter = 5 * time.Minute
 )
 
 // Invite is one offer to share one app with one person. The auth key itself is never
@@ -60,11 +67,14 @@ type Invite struct {
 	// then admits up to reviewInviteDevices devices of its person. 1.0.6 minted review
 	// invites with single-use keys, so those still close at their first claim.
 	Reusable bool `json:"reusable,omitempty"`
-	// Group marks an invite for a group chat: To is the owner's label for it, Person is
-	// empty, and its reusable key admits up to groupInviteDevices devices for
-	// groupInviteTTL, each as its own person (see claimInvite). Joined counts them.
-	Group  bool `json:"group,omitempty"`
-	Joined int  `json:"joined,omitempty"`
+	// Group marks an invite for a group chat, kept in groups.json apart from the personal
+	// ones, so an older connector never takes it for one: To is the owner's label for the
+	// group, it has no Person, and its reusable key admits up to groupInviteDevices
+	// devices for groupInviteTTL, each as its own person (see claimInvite). Joined counts
+	// them. CanceledWhy says why the sync canceled it (see reconcile).
+	Group       bool   `json:"group,omitempty"`
+	Joined      int    `json:"joined,omitempty"`
+	CanceledWhy string `json:"canceledWhy,omitempty"`
 	// ClaimedBy and ClaimedAt are the device and time of the claim that used the invite
 	// up: its only one, or a review invite's last. Each device's claim is in its Guest.
 	ClaimedBy string     `json:"claimedBy,omitempty"` // device ID
@@ -126,6 +136,20 @@ type sharingState struct {
 	// OpenedSince is when the connector began noting when guests open apps. A guest who
 	// joined before then and has no LastOpened hasn't opened the app since.
 	OpenedSince time.Time `json:"openedSince,omitzero"`
+	// Groups are the group invites, saved in groups.json.
+	Groups []Invite `json:"-"`
+	// unclaimedSince is when the sync first saw each unclaimed guest device, on the
+	// monotonic clock, so time asleep doesn't count (see reconcile).
+	unclaimedSince map[string]time.Time
+}
+
+// groupsFile is groups.json.
+type groupsFile struct {
+	Groups []Invite `json:"groups"`
+}
+
+func groupsPath(sharingPath string) string {
+	return filepath.Join(filepath.Dir(sharingPath), groupsFileName)
 }
 
 // sharing is the daemon's record of invites, guests and feedback, saved in
@@ -139,27 +163,43 @@ type sharing struct {
 	tagged    *taggedDevices // as of lastSync, nil before the first
 	lastSync  time.Time
 	syncErr   string
-	opened    bool // a guest's LastOpened changed since the last save
+	opened    bool             // a guest's LastOpened changed since the last save
+	now       func() time.Time // the clock the guest list is read by; time.Now when nil
+}
+
+func (sh *sharing) clock() time.Time {
+	if sh.now != nil {
+		return sh.now()
+	}
+	return time.Now()
 }
 
 func sharingPath(stateDir string) string { return filepath.Join(stateDir, sharingFileName) }
 
 func feedbackDir(stateDir string) string { return filepath.Join(stateDir, "feedback") }
 
-// loadSharingState reads the file. A missing file is an empty state; a damaged one is
-// an error, never silently empty, because that would forget who was removed.
+// loadSharingState reads the file at path and groups.json beside it. A missing file is
+// empty; a damaged one is an error, never silently empty, because that would forget who
+// was removed.
 func loadSharingState(path string) (sharingState, error) {
 	var st sharingState
-	data, err := jsonfile.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return st, nil
+	var groups groupsFile
+	for _, f := range []struct {
+		path string
+		v    any
+	}{{path, &st}, {groupsPath(path), &groups}} {
+		data, err := jsonfile.ReadFile(f.path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return st, err
+		}
+		if err := json.Unmarshal(data, f.v); err != nil {
+			return st, fmt.Errorf("%s is damaged (%v); fix or move it aside, then restart", f.path, err)
+		}
 	}
-	if err != nil {
-		return st, err
-	}
-	if err := json.Unmarshal(data, &st); err != nil {
-		return st, fmt.Errorf("%s is damaged (%v); fix or move it aside, then restart", path, err)
-	}
+	st.Groups = groups.Groups
 	return st, nil
 }
 
@@ -176,9 +216,13 @@ func openSharing(stateDir string) (*sharing, error) {
 	return sh, nil
 }
 
-// saveLocked writes the state atomically, readable only by the owner.
+// saveLocked writes the state atomically, readable only by the owner: the guests first,
+// whose records are what a group invite's places are counted from.
 func (sh *sharing) saveLocked() error {
 	err := jsonfile.Save(sh.path, sh.st)
+	if err == nil {
+		err = jsonfile.Save(groupsPath(sh.path), groupsFile{Groups: append([]Invite{}, sh.st.Groups...)})
+	}
 	if err == nil {
 		sh.opened = false
 	}
@@ -241,10 +285,15 @@ func (st *sharingState) activeGuest(deviceID, app string) *Guest {
 	return nil
 }
 
+// invite is the personal or group invite with this ID, or nil.
 func (st *sharingState) invite(id string) *Invite {
-	for i := range st.Invites {
-		if st.Invites[i].ID == id {
-			return &st.Invites[i]
+	return st.findInvite(func(inv Invite) bool { return inv.ID == id })
+}
+
+func (st *sharingState) findInvite(match func(Invite) bool) *Invite {
+	for _, list := range []*[]Invite{&st.Invites, &st.Groups} {
+		if i := slices.IndexFunc(*list, match); i >= 0 {
+			return &(*list)[i]
 		}
 	}
 	return nil
@@ -255,18 +304,22 @@ var (
 	errInviteUsed = errors.New("this invite was already used by another device")
 	// Ovenlight reads "not invited" as a final refusal.
 	errOtherPerson = errors.New("not invited: this device already belongs to another guest")
-	// A group invite admits someone new only under the name they typed.
+	// A group invite admits someone new only under the name they typed, and one no one
+	// else has (errJoinNameTaken).
 	errNeedName = errors.New(`a group invite needs the name of the person joining: send {"key", "name"}`)
 )
 
-// inviteByKey is the invite whose key has this hash, or nil.
+// errJoinNameTaken refuses a group claim under the name of someone the owner shares with,
+// or the owner's: the phone asks for another.
+type errJoinNameTaken struct{ name string }
+
+func (e errJoinNameTaken) Error() string {
+	return fmt.Sprintf("someone here is already called %q; join under another name", e.name)
+}
+
+// inviteByKey is the personal or group invite whose key has this hash, or nil.
 func (st *sharingState) inviteByKey(keyHash string) *Invite {
-	for i := range st.Invites {
-		if st.Invites[i].KeyHash != "" && st.Invites[i].KeyHash == keyHash {
-			return &st.Invites[i]
-		}
-	}
-	return nil
+	return st.findInvite(func(inv Invite) bool { return inv.KeyHash != "" && inv.KeyHash == keyHash })
 }
 
 // claimInvite binds a guest device to the invite whose key it presents, through the node
@@ -274,12 +327,12 @@ func (st *sharingState) inviteByKey(keyHash string) *Invite {
 // so the key's hash is the proof. A reusable key (a review or group invite's) takes up to
 // its places devices before it is used up. Claiming again from the same device is
 // harmless; fresh reports a new claim. name is who the device's user says they are, which
-// only a group invite reads.
+// only a group invite reads, and owner the owner's label, which no one joining may take.
 //
 // The invite's app must be one of apps, the shareable ones. The claim may come through
 // another of them that the device holds: Ovenlight reuses a phone's node for the owner's
 // next invite, and when that invite names someone new, the node can't reach its app yet.
-func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller Identity, now time.Time, name string) (inv *Invite, g *Guest, fresh bool, err error) {
+func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller Identity, now time.Time, name, owner string) (inv *Invite, g *Guest, fresh bool, err error) {
 	if caller.DeviceID == "" || !caller.Tagged || !slices.Contains(caller.Tags, policy.GuestTag(via)) {
 		return nil, nil, false, errNotInvited
 	}
@@ -332,17 +385,20 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 	}
 	to := inv.To
 	switch {
+	case inv.Group && person != "" && st.personRemovedFrom(person, app):
+		return nil, nil, false, errNotInvited // the owner took them off the app: a group link can't bring them back
 	case inv.Group && person != "":
 		to = st.people()[person]
 	case inv.Group:
-		// Someone new, under the name they typed: names may repeat here, told apart by
-		// person ID and device.
+		// Someone new, under the name they typed, which no one here has.
 		typed, err := validGuestName(name)
 		switch {
 		case strings.TrimSpace(name) == "":
 			return nil, nil, false, errNeedName
 		case err != nil:
 			return nil, nil, false, fmt.Errorf("%w: %v", errNeedName, err)
+		case len(st.peopleNamed(typed)) > 0 || owner != "" && sameName(typed, owner):
+			return nil, nil, false, errJoinNameTaken{typed}
 		}
 		person, to = newID(), typed
 	case settle:
@@ -425,6 +481,21 @@ func (st *sharingState) matchGuests(ref, app string, byPerson bool) (idx []int, 
 	}
 }
 
+// personRemovedFrom reports whether the person was taken off the app and holds it on no
+// device.
+func (st *sharingState) personRemovedFrom(person, app string) bool {
+	removed := false
+	for _, g := range st.Guests {
+		if g.Person == person && g.App == app {
+			if g.Active() {
+				return false
+			}
+			removed = true
+		}
+	}
+	return removed
+}
+
 // removedFrom reports whether the device was taken off the app and holds it no more.
 func (st *sharingState) removedFrom(deviceID, app string) bool {
 	removed := false
@@ -459,7 +530,7 @@ func (st *sharingState) people() map[string]string {
 		}
 	}
 	for _, inv := range st.Invites {
-		if inv.open() && !inv.Group { // a group invite is no one's
+		if inv.open() {
 			out[inv.Person] = inv.To
 		}
 	}
@@ -470,9 +541,6 @@ func (st *sharingState) people() map[string]string {
 // person has. resolvePerson checks this too, but a key is minted without the lock, so
 // the invite is checked again as it's recorded.
 func (st *sharingState) nameTaken(inv Invite) bool {
-	if inv.Group {
-		return false // its label names no one
-	}
 	for _, g := range st.Guests {
 		if g.Active() && g.Person == inv.Person {
 			return false
@@ -519,11 +587,25 @@ func (inv Invite) open() bool { return inv.State == inviteSent }
 // for review.
 func (inv Invite) lifetime() time.Duration { return inv.Expires.Sub(inv.Created).Round(time.Hour) }
 
-// peopleNamed lists the current people called name (any case).
+// sameName compares names as people read them: without case, and without format
+// characters (zero-width ones among them), which don't show.
+func sameName(a, b string) bool {
+	visible := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.Is(unicode.Cf, r) {
+				return -1
+			}
+			return r
+		}, s)
+	}
+	return strings.EqualFold(visible(a), visible(b))
+}
+
+// peopleNamed lists the current people called name (see sameName).
 func (st *sharingState) peopleNamed(name string) []string {
 	var out []string
 	for id, n := range st.people() {
-		if strings.EqualFold(n, name) {
+		if sameName(n, name) {
 			out = append(out, id)
 		}
 	}
@@ -542,7 +624,7 @@ func (st *sharingState) guestTags(deviceID string) []string {
 	}
 	person := st.personOfDevice(deviceID)
 	for _, inv := range st.Invites {
-		if inv.State == inviteSent && !inv.Group && person != "" && inv.Person == person &&
+		if inv.State == inviteSent && person != "" && inv.Person == person &&
 			(slices.Contains(inv.Devices, deviceID) || !st.removedFrom(deviceID, inv.App)) {
 			tags = append(tags, policy.GuestTag(inv.App))
 		}
@@ -578,7 +660,7 @@ func (st *sharingState) cancelInvitesOf(person, app string) []Invite {
 	var out []Invite
 	for i := range st.Invites {
 		inv := &st.Invites[i]
-		if inv.open() && !inv.Group && inv.Person == person && (app == "" || inv.App == app) {
+		if inv.open() && inv.Person == person && (app == "" || inv.App == app) {
 			inv.State = inviteCanceled
 			out = append(out, *inv)
 		}
@@ -587,11 +669,11 @@ func (st *sharingState) cancelInvitesOf(person, app string) []Invite {
 }
 
 // reachOf lists the devices an open invite gives its app's tag: its person's (see
-// guestTags), none for a group invite.
+// guestTags). A group invite has no person, so it reaches none.
 func (st *sharingState) reachOf(inv Invite) []string {
 	var out []string
 	for _, g := range st.Guests {
-		if g.Active() && !inv.Group && g.Person == inv.Person {
+		if g.Active() && g.Person == inv.Person {
 			out = append(out, g.DeviceID)
 		}
 	}
@@ -600,14 +682,33 @@ func (st *sharingState) reachOf(inv Invite) []string {
 
 var errNoGuestDevice = errors.New("no current guest device")
 
-// moveDevice puts a guest device, with every app it holds, under another person: someone
-// new, whose name must be free, or someone already shared with (see resolvePerson). Its
-// active records take the person and name, and removed ones keep theirs. The old person's
-// open invites drop it from their Devices, so guestTags gives it the new person's open
-// invites instead. Its feedback goes with it, since its user wrote it. A device that holds
-// an app through a review invite is the reviewers' and stays so. It returns the old
-// person's name and the moved records.
-func (st *sharingState) moveDevice(deviceID string, ref guestRef) (fromName string, moved []Guest, err error) {
+// moved is what moveDevice did: whose the device was, and its records now.
+type moved struct {
+	FromPerson, FromName string
+	Guests               []Guest
+}
+
+// rekeyed reports whether the device took another person ID, rather than its person a
+// new name.
+func (m moved) rekeyed() bool { return m.Guests[0].Person != m.FromPerson }
+
+// moveDevice puts a guest device, with every app it holds, under someone else: someone new,
+// whose name must be free, or someone already shared with (see resolvePerson). Its active
+// records take the person and name, and removed ones keep theirs unless the person is only
+// renamed. A device that holds an app through a review invite is the reviewers' and stays
+// so.
+//
+// A person no other device has ever been is the device's user: everything the person ID
+// did came from it. Someone new is then that person renamed, keeping the ID and with it
+// their data in the apps, and nothing else changes; someone existing gives the device
+// their ID. Either way, the old name's open invites go to a fresh person, so whoever
+// claims them later never inherits the device user's data.
+//
+// A person with other devices keeps their ID, and the device takes a fresh one or the
+// existing person's, with its feedback, since its user wrote it. Open invites of the old
+// person drop it from their Devices either way, so guestTags gives it the new person's
+// open invites instead.
+func (st *sharingState) moveDevice(deviceID string, ref guestRef) (moved, error) {
 	var idx []int
 	for i, g := range st.Guests {
 		if g.Active() && g.DeviceID == deviceID {
@@ -615,33 +716,51 @@ func (st *sharingState) moveDevice(deviceID string, ref guestRef) (fromName stri
 		}
 	}
 	if len(idx) == 0 {
-		return "", nil, fmt.Errorf("%w %q; see `ovenlight guests`", errNoGuestDevice, deviceID)
+		return moved{}, fmt.Errorf("%w %q; see `ovenlight guests`", errNoGuestDevice, deviceID)
 	}
 	for _, i := range idx {
 		if inv := st.invite(st.Guests[i].InviteID); inv != nil && inv.Review {
-			return "", nil, errors.New("devices that joined through a review invite can't be moved")
+			return moved{}, errors.New("devices that joined through a review invite can't be moved")
 		}
 	}
 	from := st.Guests[idx[0]].Person
-	fromName = st.people()[from]
+	m := moved{FromPerson: from, FromName: st.people()[from]}
 	person, name, err := st.resolvePerson(ref)
 	if err != nil {
-		return "", nil, err
+		return moved{}, err
 	}
 	if person == from {
-		return "", nil, fmt.Errorf("this device is already %s's", name)
+		return moved{}, fmt.Errorf("this device is already %s's", name)
+	}
+	sole := !slices.ContainsFunc(st.Guests, func(g Guest) bool { return g.Person == from && g.DeviceID != deviceID })
+	if sole && ref.Person == "" && !ref.Existing {
+		person = from
 	}
 	names := map[string]bool{}
 	for _, i := range idx {
 		g := &st.Guests[i]
 		names[g.DeviceName] = true
 		g.Person, g.Name = person, name
-		moved = append(moved, *g)
+		m.Guests = append(m.Guests, *g)
 	}
+	fresh := ""
 	for i := range st.Invites {
 		if inv := &st.Invites[i]; inv.open() && inv.Person == from {
 			inv.Devices = slices.DeleteFunc(inv.Devices, func(d string) bool { return d == deviceID })
+			if sole {
+				fresh = cmp.Or(fresh, newID())
+				inv.Person = fresh
+			}
 		}
+	}
+	if !m.rekeyed() {
+		// A rename: the device's records from apps it was taken off are the person's too.
+		for i := range st.Guests {
+			if g := &st.Guests[i]; g.Person == from {
+				g.Name = name
+			}
+		}
+		return m, nil
 	}
 	// Feedback sent before it recorded the device's ID is the device's by name.
 	for i := range st.Feedback {
@@ -649,7 +768,7 @@ func (st *sharingState) moveDevice(deviceID string, ref guestRef) (fromName stri
 			f.UserID, f.From, f.DeviceID = "guest:"+person, name, deviceID
 		}
 	}
-	return fromName, moved, nil
+	return m, nil
 }
 
 // deviceChange is what should happen to a guest device in the tailnet: new tags, or,
@@ -686,11 +805,12 @@ func (st *sharingState) removeGuests(idx []int, why string, now time.Time) {
 // the connector was down is retired when it next loads the config. It returns the
 // canceled invites and the removed guests.
 func (st *sharingState) retireUnpublished(apps []string, now time.Time) (canceled []Invite, removed []Guest) {
-	for i := range st.Invites {
-		inv := &st.Invites[i]
-		if inv.open() && !slices.Contains(apps, inv.App) {
-			inv.State = inviteCanceled
-			canceled = append(canceled, *inv)
+	for _, list := range []*[]Invite{&st.Invites, &st.Groups} {
+		for i := range *list {
+			if inv := &(*list)[i]; inv.open() && !slices.Contains(apps, inv.App) {
+				inv.State = inviteCanceled
+				canceled = append(canceled, *inv)
+			}
 		}
 	}
 	var idx []int
@@ -710,6 +830,7 @@ func (st *sharingState) retireUnpublished(apps []string, now time.Time) (cancele
 type syncResult struct {
 	Removed   []string       // guests whose device disappeared from the tailnet
 	Expired   []string       // invites that ran out unused
+	Leaked    []string       // group invites canceled as more devices joined than claimed
 	Devices   []string       // guest devices whose tags are off: retag, or delete when they hold nothing
 	Unclaimed []tsapi.Device // guest devices this connector has no record of
 	Tagged    taggedDevices
@@ -724,7 +845,7 @@ type taggedDevices struct {
 	Tailnet int `json:"tailnet"`
 }
 
-func (r syncResult) changed() bool { return len(r.Removed)+len(r.Expired) > 0 }
+func (r syncResult) changed() bool { return len(r.Removed)+len(r.Expired)+len(r.Leaked) > 0 }
 
 // reconcile brings the records in line with the tailnet: a guest whose device was
 // deleted elsewhere (admin console, another tool) is removed, unused invites expire,
@@ -760,11 +881,12 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 			g.DeviceGone = true
 		}
 	}
-	for i := range st.Invites {
-		inv := &st.Invites[i]
-		if inv.State == inviteSent && now.After(inv.Expires.Add(claimGrace)) {
-			inv.State = inviteExpired
-			r.Expired = append(r.Expired, fmt.Sprintf("%s for %s (%s)", inv.ID, inv.To, inv.App))
+	for _, list := range []*[]Invite{&st.Invites, &st.Groups} {
+		for i := range *list {
+			if inv := &(*list)[i]; inv.State == inviteSent && now.After(inv.Expires.Add(claimGrace)) {
+				inv.State = inviteExpired
+				r.Expired = append(r.Expired, fmt.Sprintf("%s for %s (%s)", inv.ID, inv.To, inv.App))
+			}
 		}
 	}
 	for _, d := range devices {
@@ -780,12 +902,37 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 			r.Devices = append(r.Devices, d.NodeID)
 		}
 	}
+	since := map[string]time.Time{}
 	for _, d := range devices {
 		// Unauthorized ones too (from a key minted before invites were always
 		// preauthorized, or de-authorized in the admin console): they reach nothing, but
 		// listing them lets the owner see and remove them.
 		if !known[d.NodeID] && slices.ContainsFunc(d.Tags, ours) {
 			r.Unclaimed = append(r.Unclaimed, d)
+			since[d.NodeID] = cmp.Or(st.unclaimedSince[d.NodeID], now)
+		}
+	}
+	st.unclaimedSince = since
+	// A group link more devices joined with than can claim it has reached people beyond
+	// the group, or will turn some of them away: it is canceled, so no more join. Which key
+	// a device joined with isn't known, so this counts the app's guest devices that joined
+	// after the link was made and stayed unclaimed for strayAfter.
+	for i := range st.Groups {
+		inv := &st.Groups[i]
+		if !inv.open() || !slices.Contains(apps, inv.App) {
+			continue
+		}
+		strays := 0
+		for _, d := range r.Unclaimed {
+			joined, err := time.Parse(time.RFC3339, d.Created)
+			if err == nil && !joined.Before(inv.Created) && slices.Contains(d.Tags, policy.GuestTag(inv.App)) && now.Sub(since[d.NodeID]) >= strayAfter {
+				strays++
+			}
+		}
+		if left := inv.places() - len(st.claimants(inv.ID)); strays > left {
+			inv.State = inviteCanceled
+			inv.CanceledWhy = fmt.Sprintf("%d guest devices for %s joined your tailnet after the link was made and never claimed it, more than the %d places it had left: the link may have reached people outside the group", strays, inv.App, left)
+			r.Leaked = append(r.Leaked, fmt.Sprintf("%s for %s (%s): %s", inv.ID, inv.To, inv.App, inv.CanceledWhy))
 		}
 	}
 	app := func(tag string) bool {
@@ -809,7 +956,7 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 // expired) but are still in the tailnet.
 func (st *sharingState) spentKeys() []Invite {
 	var out []Invite
-	for _, inv := range st.Invites {
+	for _, inv := range slices.Concat(st.Invites, st.Groups) {
 		if inv.KeyID != "" && (inv.State == inviteClaimed || inv.State == inviteCanceled || inv.State == inviteExpired) {
 			out = append(out, inv)
 		}

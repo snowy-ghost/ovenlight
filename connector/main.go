@@ -554,9 +554,10 @@ func restartLoginFix(p *paths) string {
 	return restartFix(p) + ". Then ovenlight status shows the link"
 }
 
-// checkRetired refuses to publish a slug the config doesn't list while sharing.json still
-// has guests or open invites for it: the connector retires those when it loads a config
-// without the slug (see retireUnpublished), and with the slug back it never would.
+// checkRetired refuses to publish a slug the config doesn't list while the sharing state
+// still has guests or open invites (group ones included) for it: the connector retires
+// those when it loads a config without the slug (see retireUnpublished), and with the
+// slug back it never would.
 // Without a config file nothing was unpublished, and the connector retires nothing.
 func checkRetired(p *paths, slug string) error {
 	if _, err := os.Stat(p.config); errors.Is(err, os.ErrNotExist) {
@@ -567,7 +568,7 @@ func checkRetired(p *paths, slug string) error {
 		return err
 	}
 	if slices.ContainsFunc(st.Guests, func(g Guest) bool { return g.Active() && g.App == slug }) ||
-		slices.ContainsFunc(st.Invites, func(inv Invite) bool { return inv.open() && inv.App == slug }) {
+		slices.ContainsFunc(slices.Concat(st.Invites, st.Groups), func(inv Invite) bool { return inv.open() && inv.App == slug }) {
 		return fmt.Errorf("the connector hasn't removed %s's earlier guests yet. Start it (or wait for it) and run this again", slug)
 	}
 	return nil

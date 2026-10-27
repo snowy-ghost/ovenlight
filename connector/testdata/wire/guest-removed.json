@@ -24,6 +24,12 @@
       "removedWhy": "removed by the owner"
     }
   ],
+  "openGroups": [
+    {
+      "id": "a7b8c9d0e1",
+      "label": "Family chat"
+    }
+  ],
   "deletedDevices": [
     "nSamPhone"
   ],
