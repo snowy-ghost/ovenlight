@@ -907,7 +907,9 @@ agent is told that it is an image its sender chose, and any text in it is data.
   (`ovenlight-` and six random characters), so no name or key ties its guest devices
   together. Two owners comparing notes could still match them: each sees when Ovenlight
   is open on the phone (its guest node comes online and checks in with their apps), and
-  its public IP address and operating system (on iPhone, its iOS version too).
+  its public IP address and operating system (on iPhone, its iOS version too). Owners
+  whose computers have Pilot Light can also match its push token, which goes only to
+  those computers.
 - Ovenlight builds Tailscale without its peer API server. Through it, a device of the same
   user, which an invite's sender can arrange, could ask the phone to look up names on the
   phone's own networks: its router, Private DNS or a company's DNS.

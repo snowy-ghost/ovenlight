@@ -3,9 +3,9 @@ import UIKit
 import UserNotifications
 
 /// Pilot Light's notifications on this iPhone: it registers the app's own key (PushKeys)
-/// with the connector of each app it has, with the APNs token once iOS gives one, and opens
-/// the app a notification is about when it's tapped. Copies are sealed to the key alone, so
-/// an iPhone with no token still gets them.
+/// with the connector of each app it has, with the APNs token once iOS gives one and that
+/// computer has Pilot Light, and opens the app a notification is about when it's tapped.
+/// Copies are sealed to the key alone, so an iPhone with no token still gets them.
 ///
 /// Nobody is asked anything up front: Ovenlight takes provisional authorization, so the
 /// first notifications arrive quietly in Notification Center, with Keep and Turn Off there.
@@ -21,8 +21,8 @@ final class PushRegistration: NSObject, ObservableObject {
     @Published private(set) var off: Set<String>
     /// The hosts whose connector last answered a registration with `notifies`: their computer
     /// has Pilot Light, which alone leaves copies in the mailbox, so only theirs is asked for
-    /// (`MailboxRefresh`). Kept across launches, and read each time, since a launch prewarmed
-    /// before the first unlock reads no defaults.
+    /// (`MailboxRefresh`), and only theirs gets the token (`due`). Kept across launches, and
+    /// read each time, since a launch prewarmed before the first unlock reads no defaults.
     var notifies: Set<String> { Set(defaults.stringArray(forKey: Self.notifiesKey) ?? []) }
     /// Notifications turned off for Ovenlight in iOS Settings: every app registers as off,
     /// so connectors send nothing that would only be dropped.
@@ -237,7 +237,8 @@ final class PushRegistration: NSObject, ObservableObject {
             session.finishTasksAndInvalidate()
             sending.remove(host)
             answered(outcome, for: host, body: body, misses: misses)
-            // A switch flipped while this was on its way goes now.
+            // A switch flipped while this was on its way goes now, and so does the token
+            // once an answer says Pilot Light started, or its going once one says it lapsed.
             if case .registered = outcome { registerIfDue(app, node: node) }
         }
     }
@@ -268,13 +269,16 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// The registration the app's connector is owed, and the copies missed since the last
-    /// one, which ride along and are counted once. Due each time Ovenlight comes to the front and
-    /// again whenever it changes, as when iOS gives a token. Nil while none is due.
+    /// one, which ride along and are counted once. The token goes only to a computer whose last
+    /// answer said it has Pilot Light: it's one for the whole iPhone, so owners comparing what
+    /// their computers keep could otherwise tie its apps together. Due each time Ovenlight comes
+    /// to the front and again whenever it changes, as when iOS gives a token. Nil while none is due.
     func due(_ app: WebApp) -> (body: Data, misses: CopyMisses.Counts?)? {
         let host = PushKeys.normalized(app.host)
         guard !sending.contains(host), pending[host] == nil,
               let key = PushKeys.key(for: host, owner: !app.isShared, create: true) else { return nil }
-        let body = Self.body(key: PushKeys.publicKey(of: key), token: token, alerts: !denied && !off.contains(host), sleep: !denied)
+        let body = Self.body(key: PushKeys.publicKey(of: key), token: notifies.contains(host) ? token : nil,
+                             alerts: !denied && !off.contains(host), sleep: !denied)
         let misses = CopyMisses(defaults: defaults).counts(for: host)
         return sent[host] != body || misses != nil ? (body, misses) : nil
     }

@@ -228,8 +228,10 @@ an iPhone's APNs device token, or an Android phone's Firebase installation ID (F
 `{"fcm": {"fid": "<FID>"}}`, 22 letters, digits, `_` and `-`, or on a phone whose Play
 services predate FID registration `{"fcm": {"token": "<FCM registration token>"}}`, 32 to
 4,096 letters, digits and `_:.-`: exactly one of the two, kept as given since its case
-matters. A phone with none, such as an iPhone whose push registration failed or an Android
-phone before an answer says `push`, leaves it out, and still gets mailbox copies. `alerts`
+matters. A phone sends `to` only to a computer whose last answer said `notifies` (an
+iPhone) or `push` (an Android phone), so a computer without Pilot Light never has it, and
+registers again at once when an answer changes that. Without `to`, as before such an answer
+or on an iPhone whose push registration failed, a phone still gets mailbox copies. `alerts`
 sends it this app's notifications, `wakes` a push when its mailbox copy changes, and
 `sleep` the computer's sleep alert, honored only from the owner. Each needs `to`. On
 iPhone, `alerts` is notifications allowed and the app not muted, `sleep` is notifications

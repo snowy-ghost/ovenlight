@@ -225,6 +225,35 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(due, PushRegistration.body(key: PushKeys.publicKey(of: key), token: nil, alerts: true, sleep: true))
     }
 
+    /// The push address goes only to a computer whose last answer said it has Pilot Light: it's
+    /// one per install, so owners comparing registrations could otherwise tie this iPhone's
+    /// apps together. An answer that turns it on or off makes the registration due at once.
+    func testOnlyAComputerWithPilotLightGetsThePushAddress() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let registration = PushRegistration(defaults: defaults)
+        registration.didRegister(Data([0xab, 0x12]))
+        func address(_ body: Data?) throws -> NSDictionary? {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(body)) as? NSDictionary)["to"] as? NSDictionary
+        }
+        let first = try XCTUnwrap(registration.due(app)?.body)
+        XCTAssertNil(try address(first), "before any answer")
+        registration.answered(.registered(notifies: false), for: app.host, body: first, misses: nil)
+        XCTAssertNil(registration.due(app), "taken")
+        registration.cameToFront()
+        XCTAssertNil(try address(registration.due(app)?.body), "nor at the next look")
+        registration.answered(.registered(notifies: true), for: app.host, body: first, misses: nil)
+        let on = try XCTUnwrap(registration.due(app)?.body, "due at once")
+        XCTAssertEqual(try address(on), ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]])
+        registration.answered(.registered(notifies: true), for: app.host, body: on, misses: nil)
+        XCTAssertNil(registration.due(app))
+        registration.answered(.registered(notifies: false), for: app.host, body: on, misses: nil)
+        XCTAssertNil(try address(registration.due(app)?.body), "due at once, without it, once Pilot Light lapses")
+    }
+
     func testPostingReadsTheConnectorsAnswer() async throws {
         let body = PushRegistration.body(key: "k", token: "ab12", alerts: true, sleep: true)
         let notFound = try JSONSerialization.data(withJSONObject: ["error": "404 page not found", "code": "not_found"])
