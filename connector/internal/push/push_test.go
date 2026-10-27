@@ -250,7 +250,7 @@ func TestRegistryKeepsOnePerAppAndKey(t *testing.T) {
 	if err != nil || len(again.For("chores", func(Registration) bool { return true })) != 3 {
 		t.Fatalf("reopened: %v", err)
 	}
-	if err := again.DropAddresses([]string{apns("02").ID()}); err != nil {
+	if err := again.DropAddresses([]Address{*apns("02")}); err != nil {
 		t.Fatal(err)
 	}
 	if got, rest := again.Owners(), again.For("chores", func(Registration) bool { return true }); len(got) != 0 || len(rest) != 2 {
@@ -296,7 +296,7 @@ func TestOwnersBySleep(t *testing.T) {
 	if got := r.Owners(); len(got) != 2 || got[1].Key != "k5" || got[1].To.ID() != pixel.ID() {
 		t.Fatalf("owners with an FCM phone = %+v", got)
 	}
-	if err := r.DropAddresses([]string{pixel.ID()}); err != nil || len(r.Owners()) != 1 {
+	if err := r.DropAddresses([]Address{*pixel}); err != nil || len(r.Owners()) != 1 {
 		t.Fatalf("dropping the FCM address: %v, %+v", err, r.Owners())
 	}
 }

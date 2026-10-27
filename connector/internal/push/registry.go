@@ -91,7 +91,7 @@ func validFCMToken(t string) bool {
 }
 
 // ID is the address as one string, its transport first: the same for one phone however
-// it registers.
+// it registers, and for an APNs token in either environment (see DropAddresses).
 func (a *Address) ID() string {
 	switch {
 	case a == nil:
@@ -158,10 +158,23 @@ func (r *Registry) Remove(app, device, key, userID string) (bool, error) {
 	})
 }
 
-// DropAddresses forgets every registration at one of these addresses (by ID), which
-// their push service no longer takes.
-func (r *Registry) DropAddresses(ids []string) error {
-	return r.Keep(func(reg Registration) bool { return reg.To == nil || !slices.Contains(ids, reg.To.ID()) })
+// DropAddresses forgets every registration at one of these addresses, which their push
+// service no longer takes. Only those at the exact address go, the same transport, token
+// and, for APNs, environment: anyone can register another phone's token in the other
+// environment, whose pushes APNs turns down, and that phone's own registrations stay.
+func (r *Registry) DropAddresses(gone []Address) error {
+	return r.Keep(func(reg Registration) bool { return reg.To == nil || !slices.ContainsFunc(gone, reg.To.is) })
+}
+
+// is whether the address is exactly b.
+func (a *Address) is(b Address) bool {
+	switch {
+	case a.APNs != nil && b.APNs != nil:
+		return *a.APNs == *b.APNs
+	case a.FCM != nil && b.FCM != nil:
+		return *a.FCM == *b.FCM
+	}
+	return false
 }
 
 // Keep forgets the registrations keep turns down.

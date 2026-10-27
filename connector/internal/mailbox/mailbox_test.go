@@ -219,6 +219,16 @@ func TestLedger(t *testing.T) {
 	if len(got.Slots) != 1 || got.Slots["m/x"].Seq != 9 || got.Bodies["ab"].Name != "n" || len(got.Pending) != 1 {
 		t.Fatalf("read back: %+v", got)
 	}
+	// An edit that changes nothing saves nothing, and one that changes something does.
+	saved, _ := os.Stat(path)
+	l.Edit(func(r *Record) { r.Slots["m/x"] = r.Slots["m/x"] })
+	if now, _ := os.Stat(path); !os.SameFile(saved, now) {
+		t.Error("an edit that changed nothing saved the ledger")
+	}
+	l.Edit(func(r *Record) { r.Pending = nil })
+	if now, _ := os.Stat(path); os.SameFile(saved, now) {
+		t.Error("an edit that changed the ledger didn't save it")
+	}
 	// A damaged ledger starts over: the next round sends everything, under seqs from the clock.
 	os.WriteFile(path, []byte("{"), 0o600)
 	if l, err := OpenLedger(path); err != nil || len(l.Read().Slots) != 0 {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -114,12 +115,16 @@ func (f Record) clone() Record {
 	return f
 }
 
-// Edit changes the ledger and saves it. A change that can't be saved isn't kept.
+// Edit changes the ledger and saves it, unless nothing changed, as at most rounds. A
+// change that can't be saved isn't kept.
 func (l *Ledger) Edit(change func(*Record)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	f := l.f.clone()
 	change(&f)
+	if reflect.DeepEqual(f, l.f) {
+		return nil
+	}
 	if err := jsonfile.Save(l.path, f); err != nil {
 		return err
 	}

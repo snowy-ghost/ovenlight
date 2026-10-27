@@ -40,13 +40,20 @@ type fakeRelay struct {
 	// box is the mailbox's objects, by kind/name, with each manifest's seq.
 	box  map[string][]byte
 	seqs map[string]int64
-	// putHook, when set, runs as a box PUT arrives, before the relay answers it.
-	putHook func(name string)
+	// putHook, when set, runs as a box PUT arrives, with the object it carries, before the
+	// relay answers it.
+	putHook func(name string, object []byte)
 	// refuseFor, when set, refuses each request it answers an error for, by path, and
 	// cuts the connection for errCut.
 	refuseFor func(path string) *push.Error
+	// refusePut, when set, refuses each box PUT it answers an error for, by name and the
+	// object it carries.
+	refusePut func(name string, object []byte) *push.Error
 	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
 	room int
+	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
+	// to it through the other environment comes back gone, as APNs answers BadDeviceToken.
+	issued map[string]bool
 	// until is when each proof's purchase counts, which every answer under it adds, and
 	// replaced the newer proof the relay holds for a proof, which answers under it add.
 	until    map[string]time.Time
@@ -63,6 +70,10 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 	f := &fakeRelay{results: map[string]push.Result{}, sleepRefused: map[string]bool{}, box: map[string][]byte{}, seqs: map[string]int64{},
 		until: map[string]time.Time{}, replaced: map[string]string{}}
 	result := func(m any) push.Result {
+		apns, _ := m.(map[string]any)["to"].(map[string]any)["apns"].(map[string]any)
+		if sandbox, ok := f.issued[tokenOf(m)]; ok && apns["sandbox"] != sandbox {
+			return push.Result{Status: push.StatusGone}
+		}
 		if res, ok := f.results[tokenOf(m)]; ok {
 			return res
 		}
@@ -72,10 +83,10 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		f.mu.Lock()
 		hook := f.putHook
 		f.mu.Unlock()
-		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && hook != nil && r.Method == http.MethodPut {
-			hook(name)
-		}
 		raw, _ := io.ReadAll(r.Body)
+		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && hook != nil && r.Method == http.MethodPut {
+			hook(name, raw)
+		}
 		var body map[string]any
 		json.Unmarshal(raw, &body)
 		f.mu.Lock()
@@ -84,6 +95,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		e := f.refuse
 		if f.refuseFor != nil && e == nil {
 			e = f.refuseFor(r.URL.Path)
+		}
+		if name, ok := strings.CutPrefix(r.URL.Path, "/v1/box/"); ok && f.refusePut != nil && e == nil && r.Method == http.MethodPut {
+			e = f.refusePut(name, raw)
 		}
 		if e == errCut {
 			panic(http.ErrAbortHandler)
