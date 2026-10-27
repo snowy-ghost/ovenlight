@@ -66,6 +66,11 @@ data class Membership(
     val pendingClaims: List<PendingClaim>,
     /** This phone's name in the owner's network, its own per membership so owners who compare notes can't tell it's the same phone. */
     val hostName: String,
+    /**
+     * Left, or its last app removed, while a connector was still owed word of it: out of every
+     * screen, and its node kept only until that word goes (see GuestManager.collectOrphans).
+     */
+    val leaving: Boolean = false,
 ) {
     constructor(invite: InviteLink, id: String = UUID.randomUUID().toString().uppercase(), created: Instant = savedNow()) : this(
         id = id, ownerName = invite.owner, controlURL = invite.control, networkDomain = invite.networkDomain,
@@ -117,6 +122,7 @@ data class Membership(
                 guestName = fields.string("guestName") ?: "",
                 created = fields["created"]?.let(SavedDate::decode) ?: SavedDate.distantPast,
                 pendingClaims = claims ?: emptyList(),
+                leaving = fields.boolean("leaving") ?: false,
             )
         }
 
@@ -133,6 +139,7 @@ data class Membership(
                     put("joined", value.joined)
                     put("pendingClaims", json.encodeToJsonElement(ListSerializer(PendingClaim.serializer()), value.pendingClaims))
                     put("hostName", value.hostName)
+                    put("leaving", value.leaving)
                 },
             )
         }
@@ -161,16 +168,21 @@ data class PendingClaim(
 class MembershipStore(directory: File) {
     private val state = MutableStateFlow<List<Membership>>(emptyList())
 
-    /** The memberships, for screens to observe. */
+    /** The memberships, for screens to observe: none that's [Membership.leaving]. */
     val membershipsFlow: StateFlow<List<Membership>> = state
-    var memberships: List<Membership>
-        get() = state.value
+    val memberships: List<Membership> get() = state.value
+
+    /** Every membership, the leaving ones too, whose nodes stay until they go. */
+    var all: List<Membership> = emptyList()
         private set(value) {
-            state.value = value
+            field = value
+            state.value = value.filter { !it.leaving }
             onChange()
         }
 
-    /** Runs after every change to [memberships]: the node manager makes the nodes of new ones. */
+    val leaving: List<Membership> get() = all.filter { it.leaving }
+
+    /** Runs after every change to [all]: the node manager makes the nodes of new ones. */
     var onChange: () -> Unit = {}
 
     private val saved = SavedList(File(directory, "memberships.json"), Membership.serializer(), "memberships")
@@ -192,32 +204,32 @@ class MembershipStore(directory: File) {
     }
 
     private fun load() {
-        saved.load()?.let { memberships = it }
+        saved.load()?.let { all = it }
     }
 
-    operator fun get(id: String): Membership? = memberships.firstOrNull { it.id == id }
+    operator fun get(id: String): Membership? = all.firstOrNull { it.id == id }
 
     fun membership(invite: InviteLink): Membership? = memberships.firstOrNull { it.matches(invite) }
 
     fun upsert(membership: Membership) {
-        val index = memberships.indexOfFirst { it.id == membership.id }
-        memberships = if (index >= 0) memberships.toMutableList().apply { set(index, membership) } else memberships + membership
+        val index = all.indexOfFirst { it.id == membership.id }
+        all = if (index >= 0) all.toMutableList().apply { set(index, membership) } else all + membership
         save()
     }
 
     fun update(id: String, change: (Membership) -> Membership) {
-        val index = memberships.indexOfFirst { it.id == id }
+        val index = all.indexOfFirst { it.id == id }
         if (index < 0) return
-        memberships = memberships.toMutableList().apply { set(index, change(get(index))) }
+        all = all.toMutableList().apply { set(index, change(get(index))) }
         save()
     }
 
     fun delete(id: String) {
-        memberships = memberships.filter { it.id != id }
+        all = all.filter { it.id != id }
         save()
     }
 
-    private fun save() = saved.save(memberships)
+    private fun save() = saved.save(all)
 }
 
 /**

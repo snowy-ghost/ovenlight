@@ -167,6 +167,7 @@ class AppModel(context: Context) {
     )
     val guests = GuestManager(
         nodes, registry, router, scope, SystemClock::uptimeMillis, log = { OvenlightLog.i(it) }, isOnline = { TailnetCore.online.value }, renewPushKey = push::renew,
+        owesRemoval = push::owes,
     ).also { pool.guests = it }
 
     /** The mailbox's fetches, which phase 2's wakes call too (see [MailboxRefresh]). */
@@ -325,6 +326,8 @@ class AppModel(context: Context) {
         push.onNotifies = ::askForNotifications
         // A Pilot Light test that waited for an address goes once there is one.
         push.onAddress = { scope.launch { pilotLight.addressArrived() } }
+        // A membership left goes once its connectors have been told (see GuestManager.collectOrphans).
+        push.onRemovalSettled = { scope.launch { guests.collectOrphans() } }
         // A deletion Google didn't confirm is tried again at launch and each time the network comes back (rule 6).
         scope.launch { TailnetCore.online.collect { if (it) push.retryDelete() } }
         nodes.canHear = { TailnetCore.online.value && !lifecycle.inExcursion }

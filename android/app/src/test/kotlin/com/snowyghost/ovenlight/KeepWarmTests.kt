@@ -19,14 +19,18 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.toJavaDuration
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -971,14 +975,56 @@ class KeepWarmTests {
         KeepWarmSession.removing(asking.dataStoreID) {}
     }
 
-    /** A copy fetched while the phone's clock ran a day ahead is due once the clock is set right, as the lock counts such a time. */
+    /**
+     * A copy fetched, or a try asked, while the phone's clock ran ahead, and the clock set right
+     * since: a new copy is due, as a time ahead of now counts as long ago, rather than waiting for
+     * the clock to catch up. A try that got no session asked nothing, so it doesn't count. The
+     * mailbox is asked by the same rule.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun testACopyFetchedAheadOfTheClockIsDue() = runTest {
-        val app = sessionApp
-        saveCopy(recipeBox, shared, app.dataStoreID, fetched = Instant.now() + 24.hours.toJavaDuration())
-        KeepWarmSession.refreshIfDue(app, { null }, this)
-        assertNotNull(KeepWarmSession.fetches[app.dataStoreID])
+        val fetched = sessionApp
+        val asked = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), discovered = true)
+        saveCopy(recipeBox, shared, fetched.dataStoreID, fetched = Instant.now() + 24.hours.toJavaDuration())
+        KeepWarmSession.refreshIfDue(fetched, { null }, this)
+        assertNotNull("a copy fetched a day ahead counts as recent", KeepWarmSession.fetches[fetched.dataStoreID])
+        var sessions = 0
+        KeepWarmSession.refreshIfDue(asked, { sessions++; null }, this)
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        assertEquals(1, sessions)
+        // A try that asks, and the clock set a day back.
+        val noCopy: Send = { FetchResponse(404) }
+        KeepWarmSession.refreshIfDue(asked, { noCopy }, this)
+        assertNotNull("a try that got no session counted", KeepWarmSession.fetches[asked.dataStoreID])
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        // It asks off the test's thread.
+        KeepWarmSession.fetches[asked.dataStoreID]?.join()
+        KeepWarmSession.refreshIfDue(asked, { null }, this)
+        assertNull("the try didn't count", KeepWarmSession.fetches[asked.dataStoreID])
+        KeepWarmSession.refreshIfDue(asked, { null }, this, now = Instant.now() - 24.hours.toJavaDuration())
+        assertNotNull("a try a day ahead counts as recent", KeepWarmSession.fetches[asked.dataStoreID])
         testScheduler.advanceUntilIdle()
+
+        // A relay that never leaves the test, with no copy for either.
+        val relayAsks = Channel<Unit>(Channel.UNLIMITED)
+        val folder = Files.createTempDirectory("mailbox").toFile().also(roots::add)
+        val sealing = FakeSealing()
+        val keys = PushKeys(File(folder, "push-keys.json"), KeySeal.random(), sealing)
+        for (app in listOf(fetched, asked)) keys.key(app.host, owner = true, create = true)
+        val mailbox = Mailbox("https://relay.example/", { relayAsks.send(Unit); FetchResponse(404) }, shared, MailboxLedger(File(folder, "mailbox.json")), File(folder, "staged"), sealing)
+        val refresh = MailboxRefresh(mailbox, keys, sealing, shared, apps = { listOf(fetched, asked) }, accessEnded = {}, backgroundScope, hasPilotLight = { true })
+        suspend fun asks(app: WebApp, now: Instant): Boolean {
+            refresh.fetchIfDue(app, now)
+            val ask = withContext(Dispatchers.Default) { withTimeoutOrNull(5_000) { relayAsks.receive() } } != null
+            KeepWarmSession.fetches[app.dataStoreID]?.join()
+            testScheduler.advanceUntilIdle()
+            return ask
+        }
+        val now = Instant.now()
+        assertTrue("the mailbox, for a copy fetched a day ahead", asks(fetched, now))
+        assertTrue(asks(asked, now + 24.hours.toJavaDuration()))
+        assertTrue("the mailbox, asked a day ahead", asks(asked, now))
     }
 
     /** The owner's nodes, whose computers serve [apps], each with a copy an hour old, so due for a new one. */

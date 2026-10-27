@@ -4,9 +4,12 @@ import java.io.File
 import java.net.URI
 import java.time.Instant
 import java.util.UUID
+import kotlin.time.Duration.Companion.days
+import kotlin.time.toJavaDuration
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -78,7 +81,7 @@ class GuestManagerTests {
 
     private fun TestScope.setup(
         clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow,
-        renewPushKey: suspend (WebApp) -> Unit = {},
+        renewPushKey: suspend (WebApp) -> Unit = {}, forgetPush: suspend (WebApp) -> Unit = {}, owesRemoval: (String) -> Boolean = { false },
     ): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
@@ -86,10 +89,11 @@ class GuestManagerTests {
             clients, MemoryStore(), MembershipStore(ovenlight), File(folder, "tailscale"),
             backgroundScope, dispatcher, { testScheduler.currentTime }, {},
         )
-        val registry = offlineRegistry(ovenlight)
+        val registry = offlineRegistry(ovenlight, forgetPush)
         val router = Router()
         val guests = GuestManager(
             nodes, registry, router, backgroundScope, { testScheduler.currentTime }, {}, isOnline = online, wallClock = wallClock, renewPushKey = renewPushKey,
+            owesRemoval = owesRemoval,
         )
         return Setup(clients, nodes, registry, router, guests)
     }
@@ -484,6 +488,72 @@ class GuestManagerTests {
         val fresh = posted.receive()
         assertNotEquals(first, fresh)
         assertEquals(fresh, keys.key(app.host, owner = false, create = false)?.let(keys::publicKey))
+    }
+
+    /**
+     * Leaving, or removing the last app held from an owner, tells each app's connector to forget
+     * this phone through the membership's node, which stays, out of every screen, until it has:
+     * a computer asleep takes the removal at a later look, and only then does the node log out.
+     * One never taken is given up on after 30 days, and the node goes then.
+     */
+    @Test
+    fun testALeaveStillTellsTheConnector() = runTest {
+        var clock = Instant.parse("2026-10-27T08:00:00Z")
+        val keys = PushKeys(File(folder, "push-keys.json"), KeySeal.random(), FakeSealing())
+        lateinit var push: PushRegistration
+        lateinit var s: Setup
+        s = setup(forgetPush = { push.forget(it, s.registry.apps) }, owesRemoval = { push.owes(it) })
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), now = { clock })
+        // As the app model wires them.
+        push.onRemovalSettled = { backgroundScope.launch { s.guests.collectOrphans() } }
+        backgroundScope.launch { s.registry.appsFlow.drop(1).collect { launch { s.guests.collectOrphans() } } }
+        s.clients.anyStatus = guestRunning
+        var asleep = true
+        val removals = mutableListOf<JsonObject>()
+        s.clients.respond = { request ->
+            when (request.url.toString()) {
+                claimURL -> answer(200, "{}")
+                "https://echo-board.taildef456.ts.net/__ovenlight/push" -> {
+                    removals += Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+                    if (asleep) null else answer(200, "{}")
+                }
+                else -> null
+            }
+        }
+        s.guests.accept(echoInvite)
+        val app = s.registry.apps.single()
+        keys.key(app.host, owner = false, create = true)
+        val left = s.nodes.memberships.memberships.single().id
+        s.guests.leave(left)
+        runCurrent()
+        assertEquals("out of every screen", emptyList<Membership>(), s.nodes.memberships.memberships)
+        assertNotNull("its node is kept for the removal", s.nodes.guestNode(left))
+        assertFalse(s.clients.nodes.single().loggedOut)
+
+        // A later look, with the computer awake.
+        asleep = false
+        push.registerAll(s.registry.apps)
+        runCurrent()
+        assertEquals(JsonPrimitive(true), removals.last()["remove"])
+        assertNull("then it logs out", s.nodes.guestNode(left))
+        assertTrue(s.clients.nodes.single().loggedOut)
+        assertEquals(emptyList<Membership>(), s.nodes.memberships.all)
+
+        // Its last app removed, with the computer asleep for good.
+        asleep = true
+        s.guests.accept(echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal"))
+        val again = s.registry.apps.single()
+        keys.key(again.host, owner = false, create = true)
+        val emptied = s.nodes.memberships.memberships.single().id
+        s.registry.remove(again.id)
+        runCurrent()
+        assertEquals(emptyList<Membership>(), s.nodes.memberships.memberships)
+        assertNotNull(s.nodes.guestNode(emptied))
+        clock += 30.days.toJavaDuration()
+        push.registerAll(s.registry.apps)
+        runCurrent()
+        assertNull("given up on after 30 days", s.nodes.guestNode(emptied))
+        assertTrue(s.clients.nodes.last().loggedOut)
     }
 
     /**

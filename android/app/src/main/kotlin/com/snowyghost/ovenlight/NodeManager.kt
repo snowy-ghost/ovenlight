@@ -853,10 +853,10 @@ class NodeManager(
     /** The node for a guest membership. Null if there is no such membership (it was removed). */
     fun guestNode(membershipID: String): MembershipNode? = mutableGuests.value[membershipID]
 
-    /** Makes the node of each membership that has none, as memberships load and are added. */
+    /** Makes the node of each membership that has none, leaving ones too, as memberships load and are added. */
     private fun syncGuestNodes() {
         val made = mutableGuests.value.toMutableMap()
-        for (membership in memberships.memberships) {
+        for (membership in memberships.all) {
             if (made.containsKey(membership.id)) continue
             val id = membership.id
             val node = node(id) {
