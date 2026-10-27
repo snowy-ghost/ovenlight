@@ -111,6 +111,9 @@ final class KeepWarmSession {
     /// The stores whose fetch hasn't asked yet, each true when a look started it (see
     /// `refreshIfDue`).
     private static var waits: [UUID: Bool] = [:]
+    /// The stores whose copy is the person's before a move, each due at its next call (see
+    /// `personChanged`).
+    private static var moved: Set<UUID> = []
     /// Whether Ovenlight is in the background, where no fetch waits (see `setAway`).
     private static var away = false
     /// How many sessions show or open each store's copy, which no new copy may replace
@@ -231,12 +234,15 @@ final class KeepWarmSession {
     /// page that loads itself again every few seconds still gets its fetch 10 seconds after
     /// its first load. A look's try never stands for a page's: one that found no copy, as for
     /// a guest who hasn't opened the app since Keep Warm covered guests, would otherwise keep
-    /// the copy this load makes from the phone for ten minutes.
+    /// the copy this load makes from the phone for ten minutes. A store whose person changed is
+    /// due however recent both are (`personChanged`).
     static func refreshIfDue(app: WebApp, makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now, afterLook: Bool = false) {
         let id = app.dataStoreID
         guard !away, showing[id] == nil else { return }
-        if let last = asked[id], isRecent(last.at, now: now), afterLook || !last.byLook { return }
-        if let stamp = CopyStore.shared.stamp(for: id, now: now), isRecent(stamp.fetched, now: now) { return }
+        if !moved.contains(id) {
+            if let last = asked[id], isRecent(last.at, now: now), afterLook || !last.byLook { return }
+            if let stamp = CopyStore.shared.stamp(for: id, now: now), isRecent(stamp.fetched, now: now) { return }
+        }
         if let under = fetches[id] {
             guard !afterLook, waits[id] == true else { return }
             // It hasn't asked, so it hasn't counted as a try.
@@ -272,8 +278,18 @@ final class KeepWarmSession {
     private static func fetchSession(for id: UUID, byLook: Bool, _ makeSession: @MainActor () -> URLSession?) -> URLSession? {
         guard !Task.isCancelled, let session = makeSession() else { return nil }
         waits.removeValue(forKey: id)
+        moved.remove(id)
         asked[id] = (.now, byLook)
         return session
+    }
+
+    /// This phone's person on the computer changed, as after a move, so the copies of
+    /// `storeIDs` are the person's before: each is due at its next call, which the look that
+    /// brought the new name makes as its answers come. Each copy stays until then, since
+    /// moving a person's only phone to someone new only renames them, and their copy holds.
+    /// The fetch brings the new person's copy, or deletes this one for a person with none.
+    static func personChanged(_ storeIDs: [UUID]) {
+        moved.formUnion(storeIDs)
     }
 
     /// Runs another fetch of a store's copy (the mailbox's) as one of these: never while a
