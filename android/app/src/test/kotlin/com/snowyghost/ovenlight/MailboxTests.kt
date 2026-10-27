@@ -328,6 +328,28 @@ class MailboxTests {
     }
 
     /**
+     * A wake's `removed` record is taken, with what was staged for the copy, for an app whose
+     * computer this phone doesn't remember as having Pilot Light: only asks of the mailbox wait
+     * for that ([testTheMailboxIsAskedOnlyForAComputerWithPilotLight]), never what a wake brings.
+     */
+    @Test
+    fun testAWakesRevocationIsTakenWithoutPilotLightRemembered() = runTest {
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley", dataStoreID = storeID)
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        val ended = mutableListOf<WebApp>()
+        val refresh = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = { ended += it }, backgroundScope, hasPilotLight = { false })
+        val key = keys.key(host, owner = false, create = true)!!
+        val target = refresh.target(app)!!
+        relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(MailboxVectors.plain("copy"), key), mapOf("ETag" to "\"1\""))
+        assertEquals(Mailbox.Outcome.Staged, mailbox.refresh(target, unlocked = false, now))
+        assertNull("the mailbox isn't asked", refresh.fetch(app))
+        val delivery = PushDelivery({ keys.all() }, sealing, FakeNotices(), PushSeen(MemoryStore())) { it?.let { record -> refresh.revoke(record) } }
+        delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString(sealing.seal(MailboxVectors.plain("removed"), key))), now)
+        assertFalse("what was staged is gone", mailbox.hasStaged(storeID))
+        assertEquals("access ended", listOf(app), ended)
+    }
+
+    /**
      * The mailbox is asked for an app's copy, at a look, on a wake or as the app gives up on its
      * computer, only while that computer's last answer to a registration said it has Pilot Light
      * (`notifies`), remembered across launches and forgotten with the app. A computer without
