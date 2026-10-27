@@ -545,6 +545,11 @@ ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --
 `--everyone` is you and every guest. An app the connector runs sends its own
 ([app-contract.md](app-contract.md#notifications)).
 
+Store a Tailscale API credential (`ovenlight auth set`, see [Share an app](#share-an-app))
+even if you share nothing. Then a phone of yours that you delete from the tailnet, such as
+a lost one, stops getting this computer's notifications, alerts and copies. An API access
+token lasts 90 days at most, and an OAuth client doesn't expire.
+
 ```sh
 ovenlight pilot-light
 ```
