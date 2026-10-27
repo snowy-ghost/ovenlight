@@ -675,6 +675,34 @@ class PilotLightTests {
     }
 
     /**
+     * Android only: one opening of Pilot Light asks Play once and hands a computer the proof it
+     * refused once, and so does a launch's look and each four-hourly ask at one, since each hand
+     * makes its connector ask the relay.
+     */
+    @Test
+    fun testAnOpeningAsksPlayOnceAndHandsARefusedProofOnce() = runTest {
+        preferences.putString(PilotLightStore.TOKEN_KEY, "t1")
+        preferences.putString(PilotLightStore.ACKNOWLEDGED_KEY, "t1")
+        preferences.putBoolean(PilotLightStore.BOUGHT_KEY, true)
+        preferences.putBoolean(PilotLightStore.BOUGHT_HERE_KEY, true)
+        owned = listOf(purchase("t1", acknowledged = true))
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "play:t1"))
+        computers.refusedProofs += "play:t1"
+        val store = store(computers)
+        store.opened(emptyList())
+        assertEquals("Play asked once", 1, billing!!.restores)
+        assertEquals("handed once", listOf("a.ts.net" to "play:t1"), computers.puts)
+        clock += 4 * 3_600_000
+        store.computersAnswered(emptyList())
+        assertEquals(2, billing!!.restores)
+        assertEquals("once at the next ask", 2, computers.puts.size)
+
+        store(computers).computersAnswered(emptyList())
+        assertEquals("a launch's look", 1, billing!!.restores)
+        assertEquals(3, computers.puts.size)
+    }
+
+    /**
      * Opening Pilot Light offers nothing until Play and every computer have been read, so an
      * owner a computer's purchase covers isn't offered a second subscription meanwhile.
      */

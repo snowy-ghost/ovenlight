@@ -316,8 +316,8 @@ class PilotLightStore(
     private val sent = mutableMapOf<String, Pair<String, Long>>()
     private var lastLook: Long? = null
 
-    /** When a look last asked Play, for a computer that lacks a purchase (see [look]). */
-    private var lookRestored: Long? = null
+    /** When Play was last asked for this account's subscription, so a look asks only every four hours (see [look]). */
+    private var lastRestore: Long? = null
 
     /** The token of this phone's Play purchase, saved so it can be handed on without asking Play. */
     private var token: String?
@@ -389,10 +389,13 @@ class PilotLightStore(
 
     /** Asks Play for this account's subscription, as Restore Purchases does, and hands it on. */
     suspend fun restore(): Boolean {
+        val lapsed = lastRestore != null && mutablePurchase.value == null
+        lastRestore = now()
         val purchases = billing().purchases() ?: return false
         take(purchases)
-        // One back from an account hold or a pause keeps its token: a computer that refused it hears of it again now.
-        if (mutablePurchase.value != null) sent.clear()
+        // One back from an account hold or a pause keeps its token: a computer that refused it
+        // hears of it again now. One Play still had is handed at most hourly (see [forward]).
+        if (lapsed && mutablePurchase.value != null) sent.clear()
         forward()
         return true
     }
@@ -515,10 +518,7 @@ class PilotLightStore(
         }
         setComputers(found)
         forward()
-        if (boughtHere && lacking().isNotEmpty() && lookRestored?.let { now() - it < RESTORE_EVERY } != true) {
-            lookRestored = now()
-            restore()
-        }
+        if (boughtHere && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore()
     }
 
     /**
