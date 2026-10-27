@@ -491,10 +491,14 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 		people := map[string][]keyed{}
 		for _, reg := range sealable(d.pilot.reg.For(app.Slug, func(reg push.Registration) bool { return d.stillReaches(reg, app, owner) })) {
 			// A revocation sealed for this key, as for a guest removed and invited again
-			// on the same phone, would end the access they have now: it goes.
-			if key := slotKey(reg); r.rec.Slots[key].Device != nil {
-				delete(r.rec.Slots, key)
-				r.rejoined = append(r.rejoined, key)
+			// on the same phone, would end the access they have now: it goes. So does one
+			// for the app sealed for another key at the phone's address, which a claim
+			// that made the phone a new key for the app left it unable to open.
+			for key, slot := range r.rec.Slots {
+				if slot.Device != nil && (key == slotKey(reg) || slot.App == app.Slug && reg.To != nil && slot.Device.To.ID() == reg.To.ID()) {
+					delete(r.rec.Slots, key)
+					r.rejoined = append(r.rejoined, key)
+				}
 			}
 			role := RoleGuest
 			if reg.Owner {
