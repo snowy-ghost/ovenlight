@@ -476,9 +476,10 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * that: without the computer's clock nothing tells a mailbox copy made before a move from one
      * made after a move back, and a direct one could have been made before a move its whoami since
      * told of. Only that person's copies come in or open. Kept outside the copies, unsealed as
-     * `made` is, so a removal of the copy keeps it, until the store goes.
+     * `made` is, so a removal of the copy keeps it, until the store goes. An empty file, the first
+     * copy's create-only write cut short, is none.
      */
-    fun person(storeID: UUID): String? = runCatching { personFile(storeID).readText() }.getOrNull()
+    fun person(storeID: UUID): String? = runCatching { personFile(storeID).readText() }.getOrNull()?.ifEmpty { null }
 
     /**
      * The store's computer takes this phone for [person] now, as its whoami says (see [person]).

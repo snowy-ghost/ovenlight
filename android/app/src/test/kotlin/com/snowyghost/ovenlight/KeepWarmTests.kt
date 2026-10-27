@@ -249,6 +249,23 @@ class KeepWarmTests {
     }
 
     /**
+     * The first copy's create-only write isn't atomic: a phone killed right after it can come back
+     * with an empty record, which is none, not a person no copy is built for.
+     */
+    @Test
+    fun testAnEmptyRecordCountsAsNone() {
+        val store = temporaryStore()
+        val id = saveCopy(recipeBox, store)
+        File(store.root.parentFile, "people/${id.toString().uppercase()}").writeBytes(ByteArray(0))
+        assertNull(store.person(id))
+        assertNotNull("the copy opens", store.copy(id))
+        val later = "2026-10-11T15:00:00Z"
+        store.commit(manifest(recipeBox, made = later), Instant.now(), id, direct = false)
+        assertEquals("a copy for its person is taken", AdminAPI.parseDate(later), store.copy(id)?.manifest?.made)
+        assertNull("the record stays empty until a whoami says", store.person(id))
+    }
+
+    /**
      * A store made since launch outlives the sweep, which can run while a starter copy is filled
      * and before its app names the store; the sweep at the next launch takes it.
      */
