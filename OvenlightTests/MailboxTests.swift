@@ -282,8 +282,6 @@ final class MailboxFetchTests: XCTestCase {
         await guests.cancel(invite.invite)
         XCTAssertFalse(guests.isClaiming(app))
         let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
-        // Its computer has Pilot Light, as its connector answered.
-        PushRegistration.shared.answered(.registered(notifies: true), for: host, body: Data(), misses: nil)
         func record(_ kind: String, seq: Int, made: String = "2026-10-23T18:31:00Z",
                     to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
             let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": kind, "host": host, "seq": seq,
@@ -311,6 +309,30 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(PushKeys.key(for: host, owner: false, create: false), "and the app's key went with it")
         guests.notice = nil
         await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    /// A wake's revocation is taken whatever this iPhone remembers of its computer's Pilot
+    /// Light: a guest's iPhone that last registered before the owner bought it, and was
+    /// removed since, never registers again to hear otherwise, and would keep the copy.
+    @MainActor
+    func testAWakesRevocationIsTakenWithoutPilotLightRemembered() async throws {
+        var app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
+        app.membershipID = "m1"
+        let launcher = MailboxRefresh.apps
+        MailboxRefresh.apps = { [app] }
+        defer {
+            MailboxRefresh.apps = launcher
+            PushKeys.delete(host: host)
+        }
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        PushRegistration.shared.answered(.registered(notifies: false), for: host, body: Data(), misses: nil)
+        try commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
+        let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": "removed", "host": host, "seq": 1,
+                                                                "made": "2026-10-23T18:45:00Z", "entries": []])
+        var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
+        let removed = await MailboxRefresh.revoke(sender.encapsulatedKey + (try sender.seal(plain)), mailbox: mailbox)
+        XCTAssertEqual(removed, .removed)
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
     }
 
     /// While the iPhone is locked, the sealed objects wait, and the copy is committed once
@@ -632,6 +654,31 @@ final class PilotLightActivationTests: XCTestCase {
                                                                                          "b.ts.net": try status(active: false)], sent: [:]))
         XCTAssertEqual(own.proof, "apple:jws")
         XCTAssertEqual(own.hosts, ["b.ts.net"])
+    }
+
+    /// A purchase this iPhone hands a computer that turns its Pilot Light on registers every
+    /// app again, as a return to the front does: each connector's answer then says `notifies`,
+    /// which the mailbox and background refresh go by. One that turns none on registers none.
+    @MainActor
+    func testAPurchaseOnThisPhoneRegistersEveryAppAgain() throws {
+        func status(active: Bool) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": active, "refused": false, "apps": []])))
+        }
+        let store = PilotLightStore.shared, registration = PushRegistration.shared
+        PushKeys.deleteAll()
+        store.ownerForgotten()
+        defer {
+            store.ownerForgotten()
+            PushKeys.deleteAll()
+            registration.cameToFront()
+        }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!, discovered: true)
+        let body = try XCTUnwrap(registration.due(app)?.body)
+        registration.answered(.registered(notifies: false), for: app.host, body: body, misses: nil)
+        store.took(["a.ts.net": try status(active: false), "b.ts.net": .tooOld], proof: "apple:jws")
+        XCTAssertNil(registration.due(app), "no computer turned on")
+        store.took(["a.ts.net": try status(active: true)], proof: "apple:jws")
+        XCTAssertEqual(registration.due(app)?.body, body, "registered again")
     }
 
     /// An owner covered is never offered Pilot Light again, wherever they bought it: their

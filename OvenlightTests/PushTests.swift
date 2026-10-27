@@ -240,11 +240,15 @@ final class PushRegistrationTests: XCTestCase {
     /// The relay's mailbox is asked for an app only while its connector's last answer to a
     /// registration said its computer has Pilot Light, remembered across launches: else the
     /// relay would see, for every app, when its computer is down. Removing the app forgets it.
-    func testTheMailboxIsAskedOnlyForAComputerWithPilotLight() throws {
+    func testTheMailboxIsAskedOnlyForAComputerWithPilotLight() async throws {
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mailbox-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mailbox = Mailbox(relay: URL(string: "https://relay.test/")!, session: StubProtocol.session(), store: CopyStore(root: root.appendingPathComponent("copies")),
+                              ledger: MailboxLedger(file: root.appendingPathComponent("mailbox.json")), staging: root.appendingPathComponent("staged"))
         let app = WebApp(name: "Chores", startURL: URL(string: "https://pilot.tailabc123.ts.net/")!, discovered: true)
         let shared = PushRegistration.shared
         let body = try XCTUnwrap(shared.due(app)?.body)
@@ -252,11 +256,14 @@ final class PushRegistrationTests: XCTestCase {
             shared.answered(.unsupported, for: app.host, body: body, misses: nil)
             shared.cameToFront()
         }
-        XCTAssertNil(MailboxRefresh.target(for: app), "its computer not heard from")
+        StubProtocol.answers = [:]
+        let unheard = await MailboxRefresh.fetch(app, mailbox: mailbox)
+        XCTAssertNil(unheard, "its computer not heard from")
         for (outcome, asked) in [(.registered(notifies: true), true), (nil, true), (.refused(500), true), (.registered(notifies: false), false),
                                  (.registered(notifies: true), true), (.unsupported, false)] as [(PushRegistration.Outcome?, Bool)] {
             shared.answered(outcome, for: app.host, body: body, misses: nil)
-            XCTAssertEqual(MailboxRefresh.target(for: app) != nil, asked, String(describing: outcome))
+            let fetched = await MailboxRefresh.fetch(app, mailbox: mailbox)
+            XCTAssertEqual(fetched != nil, asked, String(describing: outcome))
         }
 
         let registration = PushRegistration(defaults: defaults)

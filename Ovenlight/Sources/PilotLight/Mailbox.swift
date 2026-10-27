@@ -521,12 +521,10 @@ enum MailboxRefresh {
     private(set) static var asked: [UUID: Date] = [:]
     private static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "mailbox")
 
-    /// Only apps that keep Keep Warm copies, whose computer last said it has Pilot Light, once
-    /// this iPhone made the push key their connector seals copies to: the relay sees each ask,
-    /// and when it comes.
+    /// Only apps that keep Keep Warm copies, once this iPhone made the push key their
+    /// connector seals copies to.
     static func target(for app: WebApp) -> Mailbox.Target? {
-        guard KeepWarm.isAvailable(for: app), PushRegistration.shared.hasPilotLight(app.host),
-              let key = PushKeys.key(for: app.host, owner: !app.isShared, create: false) else { return nil }
+        guard KeepWarm.isAvailable(for: app), let key = PushKeys.key(for: app.host, owner: !app.isShared, create: false) else { return nil }
         return Mailbox.Target(host: app.host, storeID: app.dataStoreID, start: app.copyStartTarget, key: key)
     }
 
@@ -547,11 +545,13 @@ enum MailboxRefresh {
         Task { if await fetch(app) == nil, asked[id] == now { asked[id] = nil } }
     }
 
+    /// Asked only for an app whose computer last said it has Pilot Light: the relay sees each
+    /// ask, and when it comes. A wake's record and what was staged reach no network, so they
+    /// wait on no such answer: a removed guest's iPhone never registers again to hear one.
     @discardableResult
-    static func fetch(_ app: WebApp) async -> Mailbox.Outcome? {
-        guard let target = target(for: app) else { return nil }
+    static func fetch(_ app: WebApp, mailbox: Mailbox = .shared) async -> Mailbox.Outcome? {
+        guard PushRegistration.shared.hasPilotLight(app.host), let target = target(for: app) else { return nil }
         let unlocked = UIApplication.shared.isProtectedDataAvailable
-        let mailbox = Mailbox.shared
         let outcome = await KeepWarmSession.fetch(for: app.dataStoreID) { await mailbox.refresh(target, unlocked: unlocked) }
         if let outcome { handle(outcome, for: app) }
         return outcome
@@ -600,7 +600,7 @@ enum MailboxRefresh {
     }
 
     /// The next background refresh, asked for each time Ovenlight goes to the background while
-    /// some app's computer has Pilot Light (`target`).
+    /// some app's computer has Pilot Light (`fetch`).
     static func schedule() {
         guard !PushRegistration.shared.notifies.isEmpty else { return BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskID) }
         let request = BGAppRefreshTaskRequest(identifier: taskID)

@@ -249,24 +249,37 @@ final class PilotLightStore: ObservableObject {
         await loadComputers(apps: apps)
     }
 
-    /// Hands each computer what `handOffs` says. One that took it isn't handed it again this
-    /// launch; one that didn't is tried again as the computers next answer.
+    /// Hands each computer what `handOffs` says, and takes their answers (`took`).
     func forward() async {
         guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent),
               let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
         defer { session.finishTasksAndInvalidate() }
+        var answers: [String: Computer] = [:]
         for host in hosts {
             do {
-                let status = try await AdminClient(host: host, session: session)
-                    .send("PUT", "/v1/pilot-light", body: ["proof": proof], as: PilotLightStatus.self)
-                sent[host] = proof
-                computers[host] = .status(status)
+                answers[host] = .status(try await AdminClient(host: host, session: session)
+                    .send("PUT", "/v1/pilot-light", body: ["proof": proof], as: PilotLightStatus.self))
             } catch AdminError.notFound {
-                computers[host] = .tooOld
+                answers[host] = .tooOld
             } catch {
                 // Tried again as the computers next answer.
             }
         }
+        took(answers, proof: proof)
+    }
+
+    /// The computers' answers to a hand-off. One that took it isn't handed it again this
+    /// launch; one that didn't is tried again as the computers next answer. Once one has Pilot
+    /// Light on, every app registers again, as at a return to the front, and its connector's
+    /// answer says `notifies`, which the mailbox and background refresh go by.
+    func took(_ answers: [String: Computer], proof: String) {
+        for (host, computer) in answers {
+            if case .status = computer { sent[host] = proof }
+            computers[host] = computer
+        }
+        guard answers.values.contains(where: { if case .status(let status) = $0 { status.active } else { false } }) else { return }
+        PushRegistration.shared.cameToFront()
+        NodeManager.shared.registerForNotifications()
     }
 
     /// What to hand on, and to which computers: this iPhone's own purchase or, with none here,
