@@ -145,10 +145,11 @@ type moveView struct {
 	To     string      `json:"to"`
 	Person string      `json:"person"`
 	Guests []guestView `json:"guests"`
+	Errors []string    `json:"errors,omitempty"`
 }
 
 func (r moveResult) view() moveView {
-	return moveView{From: r.From, To: r.To, Person: r.Person, Guests: views(r.Guests, Guest.view)}
+	return moveView{From: r.From, To: r.To, Person: r.Person, Guests: views(r.Guests, Guest.view), Errors: r.Errors}
 }
 
 // groupRef names a group invite: its ID and the owner's label for it.

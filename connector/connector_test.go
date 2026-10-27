@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -74,6 +75,28 @@ func TestApplyIdentityEncodesNonASCIIAndFallsBackToLogin(t *testing.T) {
 	applyIdentity(h, caller{Identity: Identity{Login: "sam@example.com"}, Role: RoleOwner})
 	if got := h.Get("Ovenlight-User"); got != "sam@example.com" {
 		t.Errorf("Ovenlight-User without a display name = %q", got)
+	}
+}
+
+// A name that holds "=?" goes as B-encoded words, so an app that decodes encoded words
+// reads it as typed, whatever it says. A long one is split between characters.
+func TestHeaderValueEncodesEncodedWords(t *testing.T) {
+	for _, name := range []string{"=?utf-8?q?Eugene?=", "=?utf-8?q?=E2=80=AEenegue?=", "a=?b", strings.Repeat("Zoë =?", 20)} {
+		got := headerValue(name)
+		for _, word := range strings.Split(got, " ") {
+			if len(word) > 75 || !strings.HasPrefix(word, "=?utf-8?b?") {
+				t.Errorf("%q: word %q", name, word)
+			}
+		}
+		if decoded, err := new(mime.WordDecoder).DecodeHeader(got); err != nil || decoded != name {
+			t.Errorf("%q went as %q, which decodes to %q (%v)", name, got, decoded, err)
+		}
+	}
+	if got := headerValue("Eugene"); got != "Eugene" {
+		t.Errorf("plain ASCII: %q", got)
+	}
+	if _, err := validGuestName("=?utf-8?q?Eugene?="); err == nil {
+		t.Error("an encoded word passed as a name")
 	}
 }
 

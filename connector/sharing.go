@@ -19,6 +19,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Invite states.
@@ -133,6 +134,9 @@ type sharingState struct {
 	Invites  []Invite   `json:"invites"`
 	Guests   []Guest    `json:"guests"`
 	Feedback []Feedback `json:"feedback"`
+	// OwnerName is the display name apps were last shown for the owner, from Tailscale,
+	// which no one joining with a group invite may take (see noteOwnerName).
+	OwnerName string `json:"ownerName,omitempty"`
 	// OpenedSince is when the connector began noting when guests open apps. A guest who
 	// joined before then and has no LastOpened hasn't opened the app since.
 	OpenedSince time.Time `json:"openedSince,omitzero"`
@@ -310,11 +314,11 @@ var (
 )
 
 // errJoinNameTaken refuses a group claim under the name of someone the owner shares with,
-// or the owner's: the phone asks for another.
+// the owner's, or an ID revoke would read first: the phone asks for another.
 type errJoinNameTaken struct{ name string }
 
 func (e errJoinNameTaken) Error() string {
-	return fmt.Sprintf("someone here is already called %q; join under another name", e.name)
+	return fmt.Sprintf("%q is taken here; join under another name", e.name)
 }
 
 // inviteByKey is the personal or group invite whose key has this hash, or nil.
@@ -359,6 +363,11 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 		if now.After(inv.Expires.Add(claimGrace)) {
 			return nil, nil, false, errNotInvited
 		}
+		// Full, whatever its state says: a group invite's state is saved in groups.json
+		// after the guests, so a failed save could leave it open with its places taken.
+		if len(st.claimants(inv.ID)) >= inv.places() {
+			return nil, nil, false, errInviteUsed
+		}
 	default:
 		return nil, nil, false, errNotInvited
 	}
@@ -397,7 +406,8 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 			return nil, nil, false, errNeedName
 		case err != nil:
 			return nil, nil, false, fmt.Errorf("%w: %v", errNeedName, err)
-		case len(st.peopleNamed(typed)) > 0 || owner != "" && sameName(typed, owner):
+		case len(st.peopleNamed(typed)) > 0 || slices.ContainsFunc([]string{owner, st.OwnerName}, func(o string) bool { return o != "" && sameName(typed, o) }) ||
+			st.isID(typed):
 			return nil, nil, false, errJoinNameTaken{typed}
 		}
 		person, to = newID(), typed
@@ -565,10 +575,31 @@ func (e errAmbiguousName) Error() string {
 }
 
 // errNameTaken says a name belongs to someone else; how says how the caller picks them.
-type errNameTaken struct{ name, how string }
+// group is set when they joined through a group link and typed the name themselves.
+type errNameTaken struct {
+	name, how string
+	group     *Invite
+}
 
 func (e errNameTaken) Error() string {
+	if e.group != nil {
+		return fmt.Sprintf("%q is the name someone typed joining through the group link %q (%s), so it may not be who you mean. Invite them under a name that tells them apart, and see `ovenlight guests` for who joined; only if it is them, choose them as someone you already share with%s", e.name, e.group.To, e.group.ID, e.how)
+	}
 	return fmt.Sprintf("%q is already the name of someone you share with or invited. To invite them again, choose them as someone you already share with%s; for someone else, use a name that tells them apart", e.name, e.how)
+}
+
+// nameTakenBy is errNameTaken for name, saying when the person who has it joined through a
+// group link.
+func (st *sharingState) nameTakenBy(name string) errNameTaken {
+	people := st.people()
+	for _, person := range st.peopleNamed(name) {
+		for _, g := range st.Guests {
+			if inv := st.invite(g.InviteID); g.Person == person && inv != nil && inv.Group {
+				return errNameTaken{name: people[person], group: inv}
+			}
+		}
+	}
+	return errNameTaken{name: name}
 }
 
 // forTerminal fits a name error to the terminal: how to pick the person there.
@@ -587,18 +618,35 @@ func (inv Invite) open() bool { return inv.State == inviteSent }
 // for review.
 func (inv Invite) lifetime() time.Duration { return inv.Expires.Sub(inv.Created).Round(time.Hour) }
 
-// sameName compares names as people read them: without case, and without format
-// characters (zero-width ones among them), which don't show.
-func sameName(a, b string) bool {
-	visible := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if unicode.Is(unicode.Cf, r) {
-				return -1
-			}
-			return r
-		}, s)
+// sameName compares names as people read them (see nameKey), without case.
+func sameName(a, b string) bool { return strings.EqualFold(nameKey(a), nameKey(b)) }
+
+// nameKey is a name as it reads, for comparing only, never to keep: without the
+// characters that don't show (format characters, variation selectors, the other
+// default-ignorable ones, such as the Hangul fillers), every run of spaces of any kind as
+// one plain space, trimmed, and composed (NFC) last, so a mark kept apart by a dropped
+// character composes too.
+func nameKey(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+			return -1
+		}
+		return r
+	}, s)
+	return norm.NFC.String(strings.Join(strings.Fields(s), " ")) // Fields splits on every Zs space
+}
+
+// isID reports whether s is, read as a name, the ID of a device, invite or person here,
+// which revoke resolves before names.
+func (st *sharingState) isID(s string) bool {
+	for _, g := range st.Guests {
+		if sameName(s, g.DeviceID) || sameName(s, g.Person) {
+			return true
+		}
 	}
-	return strings.EqualFold(visible(a), visible(b))
+	return slices.ContainsFunc(slices.Concat(st.Invites, st.Groups), func(inv Invite) bool {
+		return sameName(s, inv.ID) || inv.Person != "" && sameName(s, inv.Person)
+	})
 }
 
 // peopleNamed lists the current people called name (see sameName).
@@ -682,10 +730,12 @@ func (st *sharingState) reachOf(inv Invite) []string {
 
 var errNoGuestDevice = errors.New("no current guest device")
 
-// moved is what moveDevice did: whose the device was, and its records now.
+// moved is what moveDevice did: whose the device was, its records now, and the old
+// name's open invites it gave a fresh person, whose starters were built as the old one.
 type moved struct {
 	FromPerson, FromName string
 	Guests               []Guest
+	Rekeyed              []Invite
 }
 
 // rekeyed reports whether the device took another person ID, rather than its person a
@@ -732,6 +782,16 @@ func (st *sharingState) moveDevice(deviceID string, ref guestRef) (moved, error)
 	if person == from {
 		return moved{}, fmt.Errorf("this device is already %s's", name)
 	}
+	// Someone the owner took off an app doesn't get it back by being given a phone.
+	var removed []string
+	for _, i := range idx {
+		if app := st.Guests[i].App; st.personRemovedFrom(person, app) {
+			removed = append(removed, app)
+		}
+	}
+	if len(removed) > 0 {
+		return moved{}, fmt.Errorf("you took %s off %s, which this device holds; invite them to it again first, or move the device to someone else", name, strings.Join(removed, ", "))
+	}
 	sole := !slices.ContainsFunc(st.Guests, func(g Guest) bool { return g.Person == from && g.DeviceID != deviceID })
 	if sole && ref.Person == "" && !ref.Existing {
 		person = from
@@ -750,6 +810,7 @@ func (st *sharingState) moveDevice(deviceID string, ref guestRef) (moved, error)
 			if sole {
 				fresh = cmp.Or(fresh, newID())
 				inv.Person = fresh
+				m.Rekeyed = append(m.Rekeyed, *inv)
 			}
 		}
 	}

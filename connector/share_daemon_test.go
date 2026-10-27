@@ -1880,12 +1880,12 @@ func TestMCPFencesGuestText(t *testing.T) {
 	if guest.ID != "f2" {
 		guest, owner = owner, guest
 	}
-	for _, s := range []string{guest.Note, guest.PageURL, guest.Device} {
+	for _, s := range []string{guest.From, guest.Note, guest.PageURL, guest.Device} {
 		if !strings.HasPrefix(s, open) || !strings.HasSuffix(s, end) {
 			t.Errorf("guest text not fenced: %q", s)
 		}
 	}
-	if owner.Note != "make the button blue" {
+	if owner.Note != "make the button blue" || owner.From != "Alex" {
 		t.Errorf("the owner's own note was fenced: %q", owner.Note)
 	}
 	st, err := callTool("status", nil, p)
@@ -2340,9 +2340,13 @@ func TestGroupInvite(t *testing.T) {
 		t.Errorf("GET /v1/guests: %s", rec.Body)
 	}
 
-	// Lee can't join as Annie, as the owner, or with a name that turns text around.
+	// Lee can't join as Annie, as the owner (by label, or by the name apps are shown for
+	// them), as an ID, or with a name that turns text around or is an encoded word.
+	whoIsAs(n, Identity{Login: "alex@example.com", Name: "Alex Rivera", DeviceID: "nAlexMac"})
+	adminCall(n, "GET", "/v1/apps", "")
 	lee := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nLee", DeviceName: "lee-iphone"}
-	for name, want := range map[string]string{"annie": codeNameTaken, "Alex": codeNameTaken, "Le\u202ee": codeBadRequest} {
+	for name, want := range map[string]string{"annie": codeNameTaken, "Alex": codeNameTaken, "alex\u00a0rivera": codeNameTaken, id: codeNameTaken,
+		"Le\u202ee": codeBadRequest, "=?utf-8?q?Annie?=": codeBadRequest} {
 		code, out := claimAs(t, d, lee, link.Key, name, d.cfg.Apps[0])
 		if out["code"] != want || code != map[string]int{codeNameTaken: http.StatusConflict, codeBadRequest: http.StatusBadRequest}[want] {
 			t.Errorf("Lee as %q: %d %v", name, code, out)
@@ -2432,5 +2436,47 @@ func TestMoveGuestDevice(t *testing.T) {
 	}
 	if inv := d.sh.st.Invites[len(d.sh.st.Invites)-1]; inv.App != "notes" || inv.To != "Eugene" || inv.Person == res.Invite.Person || len(inv.Devices) != 0 {
 		t.Errorf("Eugene's notes invite: %+v", inv)
+	}
+}
+
+// A phone can't go to someone the owner took off an app it holds, and a move whose save
+// fails still answers, saying so.
+func TestMoveGuestDeviceRemovedTargetAndFailedSave(t *testing.T) {
+	d, _ := wireDaemon(t)
+	n := d.nodes["coach"]
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true})
+	join := func(name string, dev Identity) string {
+		res, err := d.createInvite(guestRef{To: name}, "coach", "ovenlight", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		link, _ := parseInviteLink(res.Link)
+		if code, out := claim(t, d, dev, link.Key); code != 200 {
+			t.Fatalf("claim: %d %v", code, out)
+		}
+		return res.Invite.Person
+	}
+	join("Eugene", Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nAnnie", DeviceName: "annie-pixel"})
+	kim := join("Kim", Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKim", DeviceName: "kim-iphone"})
+	if _, err := d.createInvite(guestRef{Person: kim}, "notes", "ovenlight", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.revoke("nKim", "coach", false); err != nil {
+		t.Fatal(err)
+	}
+	rec := adminCall(n, "POST", "/v1/guests/nAnnie/move", `{"person": "`+kim+`"}`)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "you took Kim off coach") {
+		t.Errorf("a move to someone taken off coach: %d %s", rec.Code, rec.Body)
+	}
+
+	if err := os.Chmod(d.stateDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(d.stateDir, 0o700) })
+	rec = adminCall(n, "POST", "/v1/guests/nAnnie/move", `{"to": "Annie"}`)
+	var moved moveView
+	if err := json.Unmarshal(rec.Body.Bytes(), &moved); rec.Code != 200 || err != nil || moved.To != "Annie" ||
+		len(moved.Errors) == 0 || !strings.Contains(moved.Errors[0], "saving that failed") {
+		t.Errorf("a move whose save failed: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -115,11 +115,24 @@ func (p *pilot) resend(device string) {
 	if p == nil || p.box == nil {
 		return
 	}
-	p.box.mu.Lock()
+	var keys []string
 	for _, reg := range sealable(p.reg.All()) {
 		if reg.Device == device {
-			p.box.resend[slotKey(reg)] = true
+			keys = append(keys, slotKey(reg))
 		}
+	}
+	p.resendSlots(keys...)
+}
+
+// resendSlots has the next round send these slots whatever their pace: a device's, or an
+// invite's starter (starterKey).
+func (p *pilot) resendSlots(keys ...string) {
+	if p == nil || p.box == nil {
+		return
+	}
+	p.box.mu.Lock()
+	for _, key := range keys {
+		p.box.resend[key] = true
 	}
 	p.box.mu.Unlock()
 	p.pokeMailbox()
