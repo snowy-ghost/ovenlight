@@ -69,11 +69,12 @@ type Slot struct {
 // Revocation is a device whose access to an app's copy ended: what the removed or off
 // record is sealed for.
 type Revocation struct {
-	App   string        `json:"app"`
-	Kind  string        `json:"kind"`
-	Key   string        `json:"key"` // the phone's push key for the app, standard base64
-	To    *push.Address `json:"to,omitempty"`
-	Wakes bool          `json:"wakes,omitempty"` // whether it takes wakes at To
+	App    string        `json:"app"`
+	Kind   string        `json:"kind"`
+	Key    string        `json:"key"` // the phone's push key for the app, standard base64
+	To     *push.Address `json:"to,omitempty"`
+	Wakes  bool          `json:"wakes,omitempty"`  // whether it takes wakes at To
+	UserID string        `json:"userId,omitempty"` // whose access ended, as the app saw them
 }
 
 // RevocationKept is how long a revocation stays in the mailbox: as long as a phone keeps a

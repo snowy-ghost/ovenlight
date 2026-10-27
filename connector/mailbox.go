@@ -499,10 +499,12 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 		for _, reg := range sealable(d.pilot.reg.For(app.Slug, func(reg push.Registration) bool { return d.stillReaches(reg, app, owner) })) {
 			// A revocation sealed for this key, as for a guest removed and invited again
 			// on the same phone, would end the access they have now: it goes. So does one
-			// for the app sealed for another key at the phone's address, which a claim
-			// that made the phone a new key for the app left it unable to open.
+			// for the app sealed for the same person under another key at the phone's
+			// address, which a claim that made the phone a new key for the app left it
+			// unable to open. Anyone can register at an address they learned, so one of
+			// someone else's stays.
 			for key, slot := range r.rec.Slots {
-				if slot.Device != nil && (key == slotKey(reg) || slot.App == app.Slug && reg.To != nil && slot.Device.To.ID() == reg.To.ID()) {
+				if slot.Device != nil && (key == slotKey(reg) || slot.App == app.Slug && reg.To != nil && slot.Device.To.ID() == reg.To.ID() && slot.Device.UserID == reg.UserID) {
 					delete(r.rec.Slots, key)
 					r.rejoined = append(r.rejoined, key)
 				}
@@ -1860,7 +1862,7 @@ func (p *pilot) revokeCopies(regs []push.Registration) {
 	}
 	var revs []mailbox.Revocation
 	for _, reg := range regs {
-		revs = append(revs, mailbox.Revocation{App: reg.App, Kind: mailbox.KindRemoved, Key: reg.Key, To: reg.To, Wakes: reg.Wakes})
+		revs = append(revs, mailbox.Revocation{App: reg.App, Kind: mailbox.KindRemoved, Key: reg.Key, To: reg.To, Wakes: reg.Wakes, UserID: reg.UserID})
 	}
 	if err := p.box.ledger.Revoke(revs...); err != nil {
 		log.Printf("Pilot Light: recording the mailbox copies to revoke: %v", err)

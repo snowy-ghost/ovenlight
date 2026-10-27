@@ -983,6 +983,32 @@ func TestMailboxScenarios(t *testing.T) {
 			a.down.Store(false)
 		}})
 	}
+	// A removal goes when its phone registers for the app again as the person removed, but
+	// not when another guest registers at its push address: Kim, who learned Sam's, can't
+	// take his removal off the relay, nor its wake.
+	cases = append(cases, scenario{"1 a removal, and another guest at its phone's address", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		sam := s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.guest("coach", "Kim", kimDev)
+		s.round(0)
+		// The removal's wake fails for a moment, so it's owed.
+		s.relay.setResult(tablet.token, push.Result{Status: push.StatusFailed, Reason: "Unreachable", Passing: true})
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		s.round(mailboxPace)
+		if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved || s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)].Wake == nil {
+			t.Fatalf("after the removal: %+v", got)
+		}
+		kim := newDevice(t, "b2") // her own key, at Sam's address
+		s.phoneWith("coach", kimDev, "Kim", kim, kim.body(true))
+		s.round(time.Minute)
+		if slot := s.d.pilot.box.ledger.Read().Slots[slotOf(t, tablet.device)]; slot.Device == nil || slot.Wake == nil || s.relay.object(slotOf(t, tablet.device)) == nil {
+			t.Fatalf("after Kim registered at Sam's address, his removal: %+v, on the relay %v", slot, s.relay.object(slotOf(t, tablet.device)) != nil)
+		}
+		s.relay.setResult(tablet.token, push.Result{Status: push.StatusSent})
+	}})
 	for _, limit := range []struct {
 		name string
 		on   string // the path refused, or "" for every manifest after the round's first
