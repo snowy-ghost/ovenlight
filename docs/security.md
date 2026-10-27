@@ -509,9 +509,10 @@ somewhere that isn't the owner's, so it is sealed like a message.
 - **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for each
   of that person's devices, and turning copies off seals an `off` record. Each is kept for
   30 days, and the wake that tells a phone of it carries the record itself, so the phone
-  can act on it with no network. A removed guest keeps what their phone already had, at
-  most 30 days, and can't open answers made later. A relay that withholds the record can keep a removed guest's
-  copy for those 30 days.
+  can act on it with no network. A phone takes a `removed` by its sequence number alone,
+  so a computer clock set back can't keep it out. A removed guest keeps what their phone
+  already had, at most 30 days, and can't open answers made later. A relay that withholds
+  the record can keep a removed guest's copy for those 30 days.
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   while the connector writes that invite's starter itself: Pilot Light active, Keep Warm
   on, and not a group invite. Anyone holding a link can derive the starter's name, so a
