@@ -1924,16 +1924,15 @@ func (d *daemon) memberCaller(n *appNode, userID string) (caller, bool) {
 
 // revokeCopies hands the registrations sweepPush is about to drop to the mailbox, which
 // seals each device's removed record from them.
-func (p *pilot) revokeCopies(regs []push.Registration) {
+func (p *pilot) revokeCopies(regs []push.Registration) error {
 	if p == nil || p.box == nil || len(regs) == 0 {
-		return
+		return nil
 	}
 	var revs []mailbox.Revocation
 	for _, reg := range regs {
 		revs = append(revs, mailbox.Revocation{App: reg.App, Kind: mailbox.KindRemoved, Key: reg.Key, To: reg.To, Wakes: reg.Wakes, UserID: reg.UserID})
 	}
-	if err := p.box.ledger.Revoke(revs...); err != nil {
-		log.Printf("Pilot Light: recording the mailbox copies to revoke: %v", err)
-	}
+	err := p.box.ledger.Revoke(revs...)
 	p.pokeMailbox()
+	return err
 }

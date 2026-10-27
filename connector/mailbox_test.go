@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -740,6 +742,27 @@ func (s *scene) requests() int {
 	s.relay.mu.Lock()
 	defer s.relay.mu.Unlock()
 	return len(s.relay.requests)
+}
+
+// unsavable keeps the ledger from saving, as a full disk or a scanner holding the file
+// does, until the call it returns puts the file back as last saved.
+func (s *scene) unsavable() (saves func()) {
+	s.t.Helper()
+	path := filepath.Join(s.d.stateDir, "mailbox.json")
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	os.Remove(path)
+	if err := os.MkdirAll(filepath.Join(path, "x"), 0o700); err != nil {
+		s.t.Fatal(err)
+	}
+	return func() {
+		os.RemoveAll(path)
+		if err := os.WriteFile(path, saved, 0o600); err != nil {
+			s.t.Fatal(err)
+		}
+	}
 }
 
 // nodeDown takes the node's tailnet name away, as while it's down, and returns it.
@@ -3625,6 +3648,31 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 		}})
 	}
+	// Sam, removed while the ledger can't be saved, keeps his registration, and so his
+	// slot, until his revocation is recorded: once saving works, the next sweep hands it
+	// over, here the one the connector makes as it starts again, and his removed record
+	// goes.
+	cases = append(cases, scenario{"40 a removal while the ledger can't be saved", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		sam := s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		saves := s.unsavable()
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		s.live(10 * time.Minute)
+		saves()
+		box, err := openMailbox(s.d.stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.d.pilot.box = box
+		s.d.sweepPush(nil)
+		if s.live(time.Hour); s.relay.object(slotOf(t, tablet.device)) == nil || s.manifest(tablet).Kind != mailbox.KindRemoved {
+			t.Errorf("an hour after the ledger saved again and the connector started again, Sam's slot holds no removed record (%d registrations)", len(s.d.pilot.reg.All()))
+		}
+	}})
 	for _, name := range []string{"Sam", "Samuel"} {
 		// With app.js's name another connector's, every copy naming it goes within minutes,
 		// not only the first to try it, Sam's, the smaller upload, or Alex's, smaller than
