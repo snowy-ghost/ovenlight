@@ -1092,10 +1092,11 @@ func TestMailboxScenarios(t *testing.T) {
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
-			s.guest("coach", "Sam", samDev)
-			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.guest("coach", "Samuel", samDev)
+			tablet := s.phone("coach", samDev, "Samuel", "b2", true)
 			s.round(0)
-			// The owner's new start page, which both their devices name, never goes up.
+			// The owner's new start page, which both their devices name, never goes up: it
+			// goes first, a smaller upload than Samuel's.
 			cut := ""
 			s.refuseFor(func(path string) *push.Error {
 				if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") && (cut == "" || cut == path) {
@@ -2064,13 +2065,11 @@ func TestMailboxScenarios(t *testing.T) {
 			})
 		}},
 		{"her new body getting no answer", true, true, func(s *scene, _ string) {
-			cut := false
 			s.refuseFor(func(path string) *push.Error {
-				if !strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") || cut {
-					return nil
+				if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+					return errCut
 				}
-				cut = true
-				return errCut
+				return nil
 			})
 		}},
 		{"the app down for 2 minutes", true, false, func(s *scene, _ string) { s.apps["coach"].down.Store(true) }},
@@ -3263,6 +3262,37 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("6 hours with every body past the quota: the iPad's first copy of zulu sent %d times", s.putsTo(slotOf(t, ipad.device)))
 		}
 		s.refuseFor(nil)
+		s.live(time.Hour)
+	}})
+	// With the box full, the copy whose body fits still goes, hour after hour, though two
+	// copies whose bodies don't come before it.
+	cases = append(cases, scenario{"39 a full box, and a copy whose body fits", func(t *testing.T, s *scene) {
+		s.addApp("yankee")
+		s.addApp("zulu")
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("yankee", ownerID, "Alex", "f6", true)
+		zulu := s.phone("zulu", ownerID, "Alex", "c3", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		// Zulu's start page counts one write, coach's 10 and yankee's 11, so each is a body
+		// of its own, and zulu's, a byte smaller, is the one the box has room for.
+		s.write("zulu")
+		for range 10 {
+			s.write("coach")
+			s.write("yankee")
+		}
+		s.write("yankee")
+		sealed, _ := seal.SealBody(mailbox.NewKey(), []byte(s.greeting("zulu", "Alex")))
+		s.relay.mu.Lock()
+		s.relay.room = len(sealed)
+		s.relay.mu.Unlock()
+		s.live(6 * time.Hour)
+		if !s.current(zulu) {
+			t.Errorf("6 hours with room for zulu's body alone: zulu's copy sent %d times", s.putsTo(slotOf(t, zulu.device))-1)
+		}
+		s.relay.mu.Lock()
+		s.relay.room = 0
+		s.relay.mu.Unlock()
 		s.live(time.Hour)
 	}})
 	// A new phone's first copy and a new invite's starter whose builds fail for over an hour

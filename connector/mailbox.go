@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -1222,9 +1223,9 @@ type sentSlot struct {
 	changed bool
 }
 
-// send uploads, revocations first and then what names no body the relay lacks, each
-// manifest and starter that changed, that the relay lacks or that is due for a refresh,
-// each after the bodies it names that the relay lacks. An object the relay refuses, holds
+// send uploads, revocations first and then what uploads the fewest bytes, each manifest
+// and starter that changed, that the relay lacks or that is due for a refresh, each after
+// the bodies it names that the relay lacks. An object the relay refuses, holds
 // busy or, a body, doesn't answer waits on its own (see refuse), and the manifests naming
 // it with it, and so does one the round's first over_quota refuses, since the relay
 // checks its quota object by object and a smaller one may still fit: a second means the
@@ -1265,17 +1266,23 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 			p.box.landed[t.key] = r.now // the relay holds it as built
 		}
 	}
-	// What uploads no body goes first: with the box full, it may still fit.
-	uploads := func(t *boxTarget) bool {
-		return slices.ContainsFunc(t.bodies(), func(h string) bool { return missing[push.BoxBody+"/"+r.rec.Bodies[h].Name] })
+	// What uploads the fewest bytes goes first: with the box full, a smaller body may still
+	// fit where a larger one didn't, and what uploads none surely does.
+	uploads := func(t *boxTarget) (bytes int64) {
+		for _, h := range t.bodies() {
+			if c := r.rec.Bodies[h]; missing[push.BoxBody+"/"+c.Name] {
+				bytes += c.Size
+			}
+		}
+		return bytes
 	}
-	due = append(slices.DeleteFunc(slices.Clone(due), uploads), slices.DeleteFunc(due, func(t *boxTarget) bool { return !uploads(t) })...)
+	slices.SortStableFunc(due, func(x, y *boxTarget) int { return cmp.Compare(uploads(x), uploads(y)) })
 	var moved []*boxTarget // the copies built as someone else, each with its off behind it
 	for _, t := range r.targets {
 		if t.off == nil || p.box.waiting(t.off, t.key, t.off.sum(), r.now) {
 			continue
 		}
-		if i := slices.Index(due, t); i >= 0 && !uploads(t) {
+		if i := slices.Index(due, t); i >= 0 && uploads(t) == 0 {
 			due = slices.Delete(due, i, i+1)
 			moved = append(moved, t, t.off)
 		} else {
