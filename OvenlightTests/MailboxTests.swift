@@ -667,7 +667,14 @@ final class PilotLightActivationTests: XCTestCase {
     func testRememberedComputersOutlastALaunchBeforeTheFirstUnlock() async throws {
         let store = PilotLightStore.shared
         store.ownerForgotten()
-        defer { store.ownerForgotten() }
+        // Covered, the launcher would ask for notifications that interrupt, and iOS's question
+        // would stay over every later run's pages.
+        let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey)
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        defer {
+            store.ownerForgotten()
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+        }
         let until = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded()) + 30 * 86_400
         // What the disk holds, which the launch read as nothing.
         UserDefaults.standard.set(["a.ts.net": until.timeIntervalSince1970], forKey: "pilotLightOn")
