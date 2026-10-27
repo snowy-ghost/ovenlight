@@ -229,8 +229,12 @@ struct SharingPersonView: View {
     @State private var working = false
     @State private var error: String?
 
-    /// A device "This Is Someone Else" moves, and when it joined when they have several.
+    /// A device "This Is Someone Else" moves, and when it joined when they have several, with
+    /// the machine and the person as they were when the sheet opened: the move can take the
+    /// person off the list while the sheet still has its answer to show.
     struct Moving: Identifiable {
+        var machine: OwnerSharing.Machine
+        var person: GuestPerson
         var deviceID: String
         var joined: Date?
         var id: String { deviceID }
@@ -280,14 +284,16 @@ struct SharingPersonView: View {
                                 .swipeActions {
                                     Button("Remove", role: .destructive) { removing = .device(guests[0].deviceId) }
                                     if moves {
-                                        Button(SharingCopy.someoneElse) { moving = Moving(deviceID: guests[0].deviceId, joined: joined) }
+                                        Button(SharingCopy.someoneElse) {
+                                            moving = Moving(machine: machine, person: person, deviceID: guests[0].deviceId, joined: joined)
+                                        }
                                             .tint(.accentColor)
                                     }
                                 }
                                 .contextMenu {
                                     if moves {
                                         Button(SharingCopy.thisIsSomeoneElse, systemImage: "person.crop.circle.badge.questionmark") {
-                                            moving = Moving(deviceID: guests[0].deviceId, joined: joined)
+                                            moving = Moving(machine: machine, person: person, deviceID: guests[0].deviceId, joined: joined)
                                         }
                                     }
                                 }
@@ -304,7 +310,7 @@ struct SharingPersonView: View {
                         HStack { Spacer(); ProgressView(); Spacer() }
                     } else {
                         if moves, devices.count == 1, let device = devices.first?.first?.deviceId {
-                            Button(SharingCopy.thisIsSomeoneElse) { moving = Moving(deviceID: device) }
+                            Button(SharingCopy.thisIsSomeoneElse) { moving = Moving(machine: machine, person: person, deviceID: device) }
                         }
                         Button("Remove \(person.name)", role: .destructive) { removing = .everything }
                     }
@@ -324,10 +330,8 @@ struct SharingPersonView: View {
         .refreshable { await sharing.refresh(apps: registry.apps) }
         // A person whose only device moved is gone from the list: back to it.
         .sheet(item: $moving, onDismiss: { if person == nil, error == nil { dismiss() } }) { moving in
-            if let machine, let person {
-                MoveDeviceSheet(machine: machine, person: person, deviceID: moving.deviceID, joined: moving.joined) {
-                    await sharing.refresh(apps: registry.apps)
-                }
+            MoveDeviceSheet(machine: moving.machine, person: moving.person, deviceID: moving.deviceID, joined: moving.joined) {
+                await sharing.refresh(apps: registry.apps)
             }
         }
         .alert(removalTitle, isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
@@ -515,10 +519,7 @@ struct MoveDeviceSheet: View {
         }
         defer { client.session.finishTasksAndInvalidate() }
         do {
-            let result = try await client.moveDevice(deviceID, to: target)
-            await moved()
-            // Moved, but the connector says what didn't go as it should, as a removal does.
-            if let problem = result.errors?.first {
+            if let problem = try await Self.move(with: { try await client.moveDevice(deviceID, to: target) }, moved: moved) {
                 error = problem
                 done = true
             } else {
@@ -527,5 +528,15 @@ struct MoveDeviceSheet: View {
         } catch {
             self.error = AdminError.message(for: error)
         }
+    }
+
+    /// Sends the move, then refreshes the list, and returns the first thing the connector
+    /// says didn't go as it should though the device moved, as a removal does; nil when all
+    /// did. The refresh can take the person off the list: the sheet shows the answer from
+    /// what it opened with.
+    static func move(with send: () async throws -> AdminMoveResult, moved: () async -> Void) async throws -> String? {
+        let result = try await send()
+        await moved()
+        return result.errors?.first
     }
 }
