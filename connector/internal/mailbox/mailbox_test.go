@@ -229,6 +229,25 @@ func TestLedger(t *testing.T) {
 	if now, _ := os.Stat(path); os.SameFile(saved, now) {
 		t.Error("an edit that changed the ledger didn't save it")
 	}
+	// After a save that failed, the next edit saves though it changes nothing, so a round
+	// that couldn't record what it sent stops before it sends anything again.
+	os.Remove(path)
+	os.MkdirAll(filepath.Join(path, "x"), 0o700)
+	if l.Edit(func(r *Record) { r.Pending = []Revocation{{App: "coach"}} }) == nil {
+		t.Fatal("a ledger saved where a directory stands")
+	}
+	if l.Edit(func(*Record) {}) == nil {
+		t.Error("after a save that failed, an edit that changed nothing saved nothing")
+	}
+	os.RemoveAll(path)
+	if err := l.Edit(func(*Record) {}); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := os.Stat(path); err != nil || l.Edit(func(*Record) {}) != nil {
+		t.Fatal(err)
+	} else if now, _ := os.Stat(path); !os.SameFile(saved, now) {
+		t.Error("once a save went through, an edit that changed nothing saved the ledger")
+	}
 	// A damaged ledger starts over: the next round sends everything, under seqs from the clock.
 	os.WriteFile(path, []byte("{"), 0o600)
 	if l, err := OpenLedger(path); err != nil || len(l.Read().Slots) != 0 {

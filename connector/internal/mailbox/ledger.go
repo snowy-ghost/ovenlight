@@ -17,9 +17,10 @@ import (
 // Ledger is the mailbox's record, <state>/mailbox.json: each body's object and key, each
 // slot's manifest as last sent, and the revocations handed over to be sealed.
 type Ledger struct {
-	mu   sync.Mutex
-	path string
-	f    Record
+	mu      sync.Mutex
+	path    string
+	f       Record
+	unsaved bool // whether the last save failed
 }
 
 // Record is what the ledger holds.
@@ -116,16 +117,19 @@ func (f Record) clone() Record {
 }
 
 // Edit changes the ledger and saves it, unless nothing changed, as at most rounds. A
-// change that can't be saved isn't kept.
+// change that can't be saved isn't kept, and the next edit saves whatever it changes, so
+// a round that couldn't record what it sent fails at its first edit, before it sends
+// anything again.
 func (l *Ledger) Edit(change func(*Record)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	f := l.f.clone()
 	change(&f)
-	if reflect.DeepEqual(f, l.f) {
+	if !l.unsaved && reflect.DeepEqual(f, l.f) {
 		return nil
 	}
-	if err := jsonfile.Save(l.path, f); err != nil {
+	err := jsonfile.Save(l.path, f)
+	if l.unsaved = err != nil; err != nil {
 		return err
 	}
 	l.f = f
