@@ -164,7 +164,7 @@ class AppModel(context: Context) {
     /** The mailbox's fetches, which phase 2's wakes call too (see [MailboxRefresh]). */
     val mailbox = MailboxRefresh(
         box, pushKeys, Sealing.GoCore, CopyStore.shared, apps = { registry.apps }, accessEnded = guests::accessEnded, scope,
-        online = { TailnetCore.online.value }, log = { OvenlightLog.i(it) },
+        hasPilotLight = push::hasPilotLight, online = { TailnetCore.online.value }, log = { OvenlightLog.i(it) },
     ).also {
         pool.mailbox = it
         guests.starters = it

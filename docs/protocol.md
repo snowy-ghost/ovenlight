@@ -219,10 +219,11 @@ computer has Pilot Light, so the app can send this phone notifications, and the 
 ask for permission to show them. `push` is `true` when it has, and the registration as
 sent gets alerts (`alerts`, or `sleep` from the owner while the computer's sleep alert is
 on) or wakes (`wakes`, for an app that keeps this person's copies in the mailbox), so its
-address would be used now. An Android phone starts Firebase only once an answer says
-`push`, and the iPhone ignores both. A change after the answer (Pilot Light starting or
-lapsing, the sleep alert, the app's Keep Warm) reaches the phone at its next registration,
-which comes at each launch.
+address would be used now. A phone remembers `notifies` for each app, and asks the relay's
+mailbox for the app's copy only while its computer's last answer said `true`. An Android
+phone starts Firebase only once an answer says `push`, which the iPhone ignores. A change
+after the answer (Pilot Light starting or lapsing, the sleep alert, the app's Keep Warm)
+reaches the phone at its next registration, which comes at each launch.
 
 `{"key": "...", "remove": true}` is for an app removed from Ovenlight, which deletes its
 key there: the connector forgets the calling device's registration for the app, and the

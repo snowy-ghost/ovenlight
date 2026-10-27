@@ -65,7 +65,7 @@ class PushRegistration(
         get() = preferences.getString(WANTED_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
         set(value) = preferences.putString(WANTED_KEY, json.encodeToString(value.sorted()))
 
-    /** The hosts whose connector's last reply said the app can send this phone notifications. */
+    /** The hosts whose connector's last reply said it has Pilot Light (`notifies`), so the app can send this phone notifications. */
     private var notifying: Set<String>
         get() = preferences.getString(NOTIFIES_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
         set(value) = preferences.putString(NOTIFIES_KEY, json.encodeToString(value.sorted()))
@@ -167,6 +167,14 @@ class PushRegistration(
     fun sleep(): Boolean = notices.enabled && notices.allows(PushChannels.COMPUTERS)
 
     fun isOn(app: WebApp): Boolean = Discovery.normalizedHost(app.host) !in off
+
+    /**
+     * The app's computer said it has Pilot Light at its last answer to this phone's
+     * registration: only then is the mailbox asked for the app's copy, since a computer without
+     * it keeps none there, and each ask would tell the relay this phone's address and when its
+     * computer is down.
+     */
+    fun hasPilotLight(host: String): Boolean = Discovery.normalizedHost(host) in notifying
 
     /** The app's menu: turns its notifications on or off for this phone, and tells its connector now if it can, else the next time it answers. */
     fun setOn(on: Boolean, app: WebApp) {

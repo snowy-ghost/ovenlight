@@ -431,9 +431,10 @@ object PilotLightRelay {
 
 /**
  * When this phone asks the mailbox: after each look, for apps whose computer didn't answer and
- * whose copy is ten minutes old, and as an app gives up on its computer. A wake, once Android
- * has one (the plan's phase 2), calls [revoke] with the record it carries and [backgroundWork].
- * Copies staged while locked are committed once the phone is unlocked. Main thread only, as
+ * whose copy is ten minutes old, and as an app gives up on its computer, only ever for an app
+ * whose computer last said it has Pilot Light ([hasPilotLight]). A wake, once Android has one
+ * (the plan's phase 2), calls [revoke] with the record it carries and [backgroundWork]. Copies
+ * staged while locked are committed once the phone is unlocked. Main thread only, as
  * KeepWarmSession is; [scope] runs on it.
  */
 class MailboxRefresh(
@@ -445,6 +446,8 @@ class MailboxRefresh(
     /** Takes apps away as a 403 `not_invited` does (GuestManager.accessEnded). */
     private val accessEnded: (List<WebApp>) -> Unit,
     private val scope: CoroutineScope,
+    /** The app's computer last said it has Pilot Light (PushRegistration.hasPilotLight), by host. */
+    private val hasPilotLight: (String) -> Boolean,
     /** The phone has a network (see TailnetCore.online). */
     private val online: () -> Boolean = { true },
     private val log: (String) -> Unit = {},
@@ -476,6 +479,7 @@ class MailboxRefresh(
     }
 
     suspend fun fetch(app: WebApp): Mailbox.Outcome? {
+        if (!hasPilotLight(app.host)) return null
         val target = withContext(Dispatchers.IO) { target(app) } ?: return null
         val unlocked = !store.isLocked
         val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.refresh(target, unlocked) } ?: return null
