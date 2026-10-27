@@ -46,10 +46,13 @@ const (
 	// so a phone doesn't count a current copy as old.
 	mailboxRefresh = 12 * time.Hour
 	// mailboxRetry is the wait before trying again what a round couldn't do: reach the
-	// relay, doubled at each round in a row it doesn't answer, up to the backstop, upload
-	// an object whose name the relay held busy, or, within the hour after a write, build
-	// or upload an app's copies.
+	// relay, doubled at each round in a row it doesn't answer, up to mailboxRetryMax,
+	// upload an object whose name the relay held busy, or, within the hour after a write,
+	// build or upload an app's copies.
 	mailboxRetry = 5 * time.Minute
+	// mailboxRetryMax is the longest wait after rounds the relay didn't answer, so what
+	// waits it out, as a new phone's first copy, goes soon after a long outage ends.
+	mailboxRetryMax = 30 * time.Minute
 	// maxBoxApp is the most of one app's bodies the mailbox holds: an app past it is
 	// left out, and status says so.
 	maxBoxApp = 64 << 20
@@ -83,7 +86,7 @@ type mailboxState struct {
 	holdCode string        // the relay's code for the hold (see refusalCode)
 	seen     time.Time     // the wall clock as last read (see setBack)
 	silent   time.Duration // the wait after the last round, while rounds in a row got no answer (see failed)
-	quiet    time.Time     // no round before this, the end of that wait, whatever pokes it
+	quiet    time.Time     // no round before this, the end of that wait, but for a poke (see pokeMailbox)
 	tooLarge map[string]bool
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
@@ -102,13 +105,17 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 		resend: map[string]bool{}, copied: map[string]time.Time{}}, nil
 }
 
-// pokeMailbox asks for a round now: something a copy depends on changed.
+// pokeMailbox asks for a round now: something a copy depends on changed. What pokes comes
+// at a person's pace (an owner's change, a claim, a node's first name, a purchase handed
+// on), so a poke also ends the wait after rounds the relay didn't answer, which writes and
+// registrations wait out: a removal or a new invite's starter goes as soon as the relay
+// answers again. The wait's length stays, so a round it doesn't answer waits longer still.
 func (p *pilot) pokeMailbox() {
 	if p == nil || p.box == nil {
 		return
 	}
 	p.box.mu.Lock()
-	p.box.poked = p.now()
+	p.box.poked, p.box.quiet = p.now(), time.Time{}
 	p.box.mu.Unlock()
 	select {
 	case p.box.poke <- struct{}{}:
@@ -1368,9 +1375,9 @@ func (r *boxRound) retryWake(to push.Address) time.Time {
 // failed backs the loop off after the relay refused this computer or couldn't be
 // reached: a 402 for an hour (and none goes while the purchase stays refused, see
 // pilot.hold), a rate limit for its Retry-After, another refusal for an hour, and no
-// answer (or a 5xx) for mailboxRetry, twice as long at each such round in a row, up to the
-// backstop, since each round builds every copy before it asks the relay anything: no
-// write, registration or poke brings a round before that wait ends.
+// answer (or a 5xx) for mailboxRetry, twice as long at each such round in a row, up to
+// mailboxRetryMax, since each round builds every copy before it asks the relay anything:
+// no write or registration brings a round before that wait ends, only a poke.
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box
 	var e *push.Error
@@ -1388,7 +1395,7 @@ func (r *boxRound) failed(what string, err error) {
 	log.Printf("Pilot Light: %s: %v", what, err)
 	box.mu.Lock()
 	if silent {
-		wait = min(max(2*box.silent, mailboxRetry), mailboxBackstop)
+		wait = min(max(2*box.silent, mailboxRetry), mailboxRetryMax)
 		box.silent, box.quiet = wait, r.now.Add(wait)
 	} else {
 		box.silent = 0

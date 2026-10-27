@@ -2054,11 +2054,11 @@ func TestMailboxScenarios(t *testing.T) {
 			a := s.apps["coach"]
 			builds := func() int { a.mu.Lock(); defer a.mu.Unlock(); return len(a.copied) }
 			s.refuseFor(func(string) *push.Error { return errCut })
-			// Each round the relay doesn't answer waits twice as long as the last: 5, 10,
-			// 20, 40 and 80 minutes, so 6 rounds in 3 hours, not 37, each building both
-			// copies at most.
+			// Each round the relay doesn't answer waits twice as long as the last, up to
+			// mailboxRetryMax: 5, 10, 20 and then 30 minutes, so 8 rounds in 3 hours, not
+			// 37, each building both copies at most.
 			from := builds()
-			if rounds := s.live(3 * time.Hour); rounds != 6 || builds()-from > 6*2 {
+			if rounds := s.live(3 * time.Hour); rounds != 8 || builds()-from > 8*2 {
 				t.Errorf("3 hours out of reach: %d rounds, %d copies built", rounds, builds()-from)
 			}
 			// A write waits for the wait's end too, and once the relay answers, the waits
@@ -2196,6 +2196,34 @@ func TestMailboxScenarios(t *testing.T) {
 		s.live(40 * time.Minute)
 		if !s.current(owner) {
 			t.Error("the write didn't land once the relay answered")
+		}
+	}})
+	// After a long outage, a removal goes as soon as the relay answers again, and one made
+	// during it within mailboxRetryMax of then.
+	cases = append(cases, scenario{"27 removals after a long outage", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		sam, lee := s.guest("coach", "Sam", samDev), s.guest("coach", "Lee", leeDev)
+		tablet, phone := s.phone("coach", samDev, "Sam", "b2", true), s.phone("coach", leeDev, "Lee", "d4", true)
+		s.round(0)
+		s.refuseFor(func(string) *push.Error { return errCut })
+		s.live(6 * time.Hour)
+		s.remove(lee)
+		phone.want = mailbox.KindRemoved
+		s.live(time.Hour)
+		s.refuseFor(nil)
+		back := s.clock.now()
+		for s.manifest(phone).Kind != mailbox.KindRemoved && s.clock.now().Before(back.Add(mailboxRetryMax)) {
+			s.tick(time.Minute)
+		}
+		if got := s.manifest(phone); got.Kind != mailbox.KindRemoved {
+			t.Errorf("%v after the relay answered again, Lee's slot: %+v", s.clock.now().Sub(back), got)
+		}
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		s.tick(0)
+		if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+			t.Errorf("a removal once the relay answers again: %+v", got)
 		}
 	}})
 	for _, c := range cases {
