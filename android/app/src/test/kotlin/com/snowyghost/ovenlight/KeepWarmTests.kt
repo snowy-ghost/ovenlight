@@ -771,6 +771,21 @@ class KeepWarmTests {
         CopyStore.shared = shared
     }
 
+    /**
+     * The record of whom an app's computer takes the phone for outlives its copy's removal, and
+     * goes with the app's data store at once, not at the next launch's sweep.
+     */
+    @Test
+    fun testLeavingAnAppDeletesItsPersonRecord() = runTest {
+        val id = saveCopy(recipeBox, shared)
+        val folder = Files.createTempDirectory("leaving").toFile().also(roots::add)
+        val mailbox = Mailbox("https://relay.test/", { FetchResponse(404) }, shared, MailboxLedger(File(folder, "mailbox.json")), File(folder, "staged"), FakeSealing())
+        shared.remove(id)
+        assertEquals("the copy's removal keeps the record", "guest:p-sam", shared.person(id))
+        WebProfiles(ApplicationProvider.getApplicationContext(), discard = {}, mailbox = mailbox, forgetPush = {}).delete(id)
+        assertNull("the record outlived the app's data store", shared.person(id))
+    }
+
     private val sessionApp get() = WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)
 
     /** From the moment the copy starts to open, no new copy is fetched under it. */

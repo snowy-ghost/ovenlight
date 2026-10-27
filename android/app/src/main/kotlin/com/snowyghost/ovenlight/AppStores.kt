@@ -57,6 +57,8 @@ class WebProfiles(
     override suspend fun delete(store: UUID) {
         val name = profileName(store)
         mailbox.removeCopy(store)
+        // Its copy's record goes with it, as the app goes, though the copy's own removal keeps it.
+        withContext(Dispatchers.IO) { CopyStore.shared.removePerson(store) }
         val deleted = WebViewSetup.state.value == WebViewSetup.State.Ready &&
             runCatching { ProfileStore.getInstance().deleteProfile(name) }.getOrDefault(false)
         if (!deleted) ProfileDeletions.enqueue(context, name)

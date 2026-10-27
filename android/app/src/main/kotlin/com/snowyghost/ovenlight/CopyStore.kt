@@ -493,6 +493,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         return before != null
     }
 
+    /** Deletes whom the store's computer took this phone for, as its app goes (see [person]). */
+    fun removePerson(storeID: UUID) {
+        personFile(storeID).delete()
+    }
+
     private fun personFile(storeID: UUID) = File(people, storeID.toString().uppercase())
 
     /** Notes a store as made since launch, before its folder is. */
