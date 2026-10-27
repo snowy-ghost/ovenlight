@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,6 +38,8 @@ private val guideInvite = echoInvite.copy(
     app = "house-guide", invite = "5c7e9a1b3d", host = "house-guide.taildef456.ts.net", name = "House Guide",
     key = "tskey-auth-" + "kGuest0-NotReal", to = "Sam",
 )
+/** A group link to Echo Board: `v=2`, no `to`. */
+private val groupInvite = echoInvite.copy(invite = "7a8b9c0d1e", key = "tskey-auth-" + "kGroup1-NotReal", to = "", group = true)
 private const val guideClaimURL = "https://house-guide.taildef456.ts.net/__ovenlight/claim"
 private const val guidePeer = """"k1":{"HostName":"house-guide","DNSName":"house-guide.taildef456.ts.net.","OS":"linux","Online":true,"UserID":1}"""
 
@@ -278,6 +282,100 @@ class GuestManagerTests {
         s.guests.accept(echoInvite)
         assertEquals("This invite was already used", s.guests.notice.value?.title)
         assertEquals("Each invite works once. Ask Riley for a new one.", s.guests.notice.value?.message)
+    }
+
+    /**
+     * A taken name sends the person back to the name field, and the join waits for another, sent
+     * from the same phone; the phone is then called what the connector answered.
+     */
+    @Test
+    fun testATakenNameAsksAgainAndKeepsTheJoinWaiting() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        val sent = mutableListOf<String?>()
+        s.clients.respond = { request ->
+            if (request.url.toString() != claimURL) {
+                null
+            } else {
+                val name = (ovenlightJSON.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()) as JsonObject)["name"]
+                    ?.let { (it as JsonPrimitive).content }
+                sent += name
+                if (name == "Annie") {
+                    answer(409, """{"error":"someone here is already called \"annie\"; join under another name","code":"name_taken"}""")
+                } else {
+                    answer(200, """{"name":"$name","app":"echo-board","appName":"Echo Board","owner":"Riley"}""")
+                }
+            }
+        }
+        s.guests.accept(groupInvite, name = "Annie")
+        assertEquals(JoinPhase.NameTaken("Annie"), s.guests.phases.value[groupInvite.invite])
+        val membership = s.nodes.memberships.memberships.single()
+        assertEquals("still waiting", "Annie", membership.pendingClaims.single().name)
+        assertTrue(s.registry.apps.isEmpty())
+        val notice = s.guests.notice.value!!
+        assertEquals(ConnectionCopy.nameTakenTitle, notice.title)
+        assertEquals("Someone already joined as Annie. Try another name, like adding a last initial.", notice.message)
+        assertEquals("it brings back the name field", groupInvite, notice.invite)
+        assertNull("its screen asks itself", Notice.nameTaken("Annie", groupInvite, screenShown = true))
+
+        s.guests.resumePending()
+        advanceTimeBy(5_000)
+        assertEquals("a taken name isn't sent again by itself", listOf<String?>("Annie"), sent)
+
+        s.guests.rename(groupInvite.invite, "Annie B")
+        assertEquals(listOf<String?>("Annie", "Annie B"), sent)
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[groupInvite.invite])
+        assertEquals("from the same phone", listOf(membership.id), s.nodes.memberships.memberships.map { it.id })
+        assertEquals("Annie B", s.nodes.memberships.memberships.single().guestName)
+        assertEquals("Annie B", s.guests.knownName(groupInvite))
+    }
+
+    /** The name goes with the pending join, saved, so a join resumed after Ovenlight was closed still sends it. */
+    @Test
+    fun testATypedNameRidesWithAJoinThatResumes() = runTest {
+        var online = false
+        val s = setup(online = { online })
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"name":"Annie"}""") else null }
+        s.guests.accept(groupInvite, name = "Annie")
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[groupInvite.invite])
+        val saved = MembershipStore(File(folder, "Ovenlight")).memberships.single().pendingClaims.single()
+        assertEquals("kept for Try again", "Annie", saved.name)
+        assertTrue(saved.invite.isGroup)
+
+        online = true
+        s.guests.resumePending()
+        advanceTimeBy(5_000)
+        val claim = s.clients.requests.last { it.url.toString() == claimURL }
+        assertEquals("""{"key":"${groupInvite.key}","name":"Annie"}""", Buffer().also { claim.body!!.writeTo(it) }.readUtf8())
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[groupInvite.invite])
+    }
+
+    /**
+     * Android only: a phone whose membership holds no app (its invite waits for a computer
+     * that's asleep) joins a group link as a new device would, with the link's key, since its
+     * node can't reach the group's app; the invites it waited on go with the old device.
+     */
+    @Test
+    fun testAGroupLinkJoinsAsANewDeviceWhereTheMembershipHoldsNoApp() = runTest {
+        val s = setup()
+        s.clients.anyStatus = guestRunning
+        var asleep = true
+        s.clients.respond = { request -> if (request.url.toString() == claimURL && !asleep) answer(200, """{"name":"Annie"}""") else null }
+        s.guests.accept(echoInvite)
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
+        val waiting = s.nodes.memberships.memberships.single()
+        assertTrue(waiting.joined)
+        val first = s.clients.nodes.last()
+
+        asleep = false
+        s.guests.accept(groupInvite, name = "Annie")
+        assertTrue("the old device logs out", first.loggedOut)
+        val membership = s.nodes.memberships.memberships.single()
+        assertEquals("the same membership", waiting.id, membership.id)
+        assertNull("the invite it waited on goes with it", s.guests.phases.value[echoInvite.invite])
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[groupInvite.invite])
+        assertEquals("Annie", membership.guestName)
     }
 
     /** With no network, a join says so at once rather than after the wait, keeps the invite, and goes on once there is one. */

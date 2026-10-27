@@ -107,7 +107,7 @@ class GuestCleanupTests {
         assertEquals("any answer proves the path", Reach.Reached, GuestProbe.classify(502, body = ByteArray(0)))
 
         val ok = """{"name":"Sam","userId":"guest:7","app":"echo-board","appName":"Echo Board","owner":"Riley"}""".toByteArray()
-        assertEquals(Claim.Step.Claimed(ClaimResponse(app = "echo-board", appName = "Echo Board", owner = "Riley")), Claim.interpret(200, body = ok))
+        assertEquals(Claim.Step.Claimed(ClaimResponse(app = "echo-board", appName = "Echo Board", owner = "Riley", name = "Sam")), Claim.interpret(200, body = ok))
         assertEquals(
             "the connector hasn't seen the device yet",
             Claim.Step.Retry,
@@ -151,6 +151,64 @@ class GuestCleanupTests {
         assertEquals("POST", request.method)
         val body = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
         assertEquals(mapOf("key" to "tskey-1"), ovenlightJSON.decodeFromString<Map<String, String>>(body))
+    }
+
+    @Test
+    fun testAGroupClaimSendsTheTypedName() {
+        val invite = InviteLink(control = URI("https://c.example"), key = "tskey-1", owner = "R", app = "a", invite = "i", host = echo, name = "E", to = "", group = true)
+        fun body(request: okhttp3.Request) = ovenlightJSON.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).toString()
+        assertEquals("""{"key":"tskey-1","waited":5400,"name":"Annie"}""", body(Claim.request(invite, echo, waited = 5400, name = "Annie")))
+        assertEquals("""{"key":"tskey-1"}""", body(Claim.request(invite, echo)))
+    }
+
+    /**
+     * Every group link asks a name, starting with the one this phone has with its owner: the
+     * connector uses it only for a phone with no person there.
+     */
+    @Test
+    fun testAGroupLinkAlwaysAsksANameStartingWithTheOneThisPhoneHas() {
+        var m = membership("m1")
+        val group = InviteLink(control = m.controlURL, key = "k", owner = "Riley", app = "notes", invite = "g", host = notes, name = "Notes", to = "", group = true)
+        assertEquals("Sam", Claim.knownName(group, listOf(m)))
+        m = m.copy(guestName = "")
+        assertNull(Claim.knownName(group, listOf(m)))
+        assertNull("a phone new to the owner's network", Claim.knownName(group, emptyList()))
+        val named = Claim.request(group, notes, name = "Annie")
+        val body = ovenlightJSON.parseToJsonElement(Buffer().also { named.body!!.writeTo(it) }.readUtf8()).jsonObject
+        assertEquals("\"Annie\"", body["name"].toString())
+    }
+
+    /** A node that joined but holds no app can't reach a group's app, so the group link registers it again with its own key. */
+    @Test
+    fun testAGroupLinkRegistersAgainANodeThatHoldsNoApp() {
+        val m = membership("m1", claiming = listOf(echo))
+        val group = InviteLink(control = m.controlURL, key = "kg", owner = "Riley", app = "notes", invite = "g", host = notes, name = "Notes", to = "", group = true)
+        assertTrue(Claim.registersAgain(group, m, emptyList()))
+        val starter = app(echo, "m1").copy(starterExpires = Instant.now().plusSeconds(3600))
+        assertTrue("a starter copy isn't a claimed app", Claim.registersAgain(group, m, listOf(starter)))
+        assertFalse("it joins as its person", Claim.registersAgain(group, m, listOf(app(echo, "m1"))))
+        assertFalse("not registered yet", Claim.registersAgain(group, membership("m1", joined = false), emptyList()))
+        val waiting = m.copy(pendingClaims = m.pendingClaims + PendingClaim(group, Instant.now()))
+        assertFalse("this link registered it", Claim.registersAgain(group, waiting, emptyList()))
+        assertFalse(Claim.registersAgain(group.copy(group = null), m, emptyList()))
+    }
+
+    @Test
+    fun testAClaimSaysWhoThePhoneJoinedAs() {
+        val ok = """{"name":"Annie","userId":"guest:7","app":"echo-board","appName":"Echo Board","owner":"Riley"}""".toByteArray()
+        assertEquals("Annie", (Claim.interpret(200, body = ok) as Claim.Step.Claimed).response.name)
+        assertEquals("It’s with your apps now, shared by Riley. You joined as Annie.", ConnectionCopy.joinedDetail("Riley", "Annie"))
+        assertEquals("It’s with your apps now, shared by Riley.", ConnectionCopy.joinedDetail("Riley", null))
+    }
+
+    @Test
+    fun testAFullGroupSaysSo() {
+        val full = """{"error":"this invite was already used by another device","code":"used_elsewhere"}""".toByteArray()
+        assertEquals(Claim.Step.Failed(JoinError.GroupFull), Claim.interpret(403, body = full, group = true))
+        assertEquals("a person's invite keeps its words", Claim.Step.Failed(JoinError.UsedOnAnotherDevice), Claim.interpret(403, body = full))
+        assertEquals("This group invite is full", JoinError.GroupFull.title("Riley", "Notes"))
+        assertEquals("Ask Riley for an invite of your own.", JoinError.GroupFull.message("Riley", "Notes"))
+        assertFalse("a full group is final", JoinError.GroupFull.isRetryable)
     }
 
     @Test

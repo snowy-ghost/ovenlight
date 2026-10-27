@@ -32,9 +32,6 @@
     <string name="sharing_add_device_for">Add a device for %1$s</string>
     <string name="sharing_remove_person">Remove %1$s</string>
     <string name="sharing_open_invites">Open invites</string>
-    <string name="sharing_invite_for">For %1$s</string>
-    <string name="sharing_unused">Unused, expires %1$s</string>
-    <string name="sharing_review_invite">Review invite, expires %1$s</string>
     <string name="sharing_cancel_invite">Cancel invite</string>
     <string name="sharing_remove_from_app_message">%1$s can’t open %2$s anymore, on any device. Each of their devices is also removed from your Tailscale network unless it has another of your apps.</string>
     <string name="sharing_remove_from_app_copies_message">%1$s can’t open %2$s anymore. Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. Each of their devices is also removed from your Tailscale network unless it has another of your apps.</string>
@@ -57,6 +54,7 @@
 
     <string name="sharing_invite_title">Invite for %1$s</string>
     <string name="sharing_invite_expires">Works once. Expires %1$s, at %2$s.</string>
+    <string name="sharing_expires_at">Expires %1$s, at %2$s.</string>
     <string name="sharing_invite_code">Invite code</string>
     <string name="sharing_in_person">In person: they scan this with their phone’s camera.</string>
     <string name="sharing_send_invite">Send invite</string>

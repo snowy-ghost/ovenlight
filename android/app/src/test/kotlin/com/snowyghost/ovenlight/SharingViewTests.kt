@@ -372,6 +372,139 @@ class SharingViewTests {
         assertEquals("one invite", 1, requests.size)
     }
 
+    /** A connector that lists "group" and "move" in `can`, with Kim joined through a group link still open. */
+    private val groupMachine = machine.copy(
+        guests = machine.guests.copy(
+            guests = machine.guests.guests.map { if (it.person == "p2") it.copy(inviteId = "g1") else it },
+            groupInvites = listOf(
+                AdminInvite("g1", "Family chat", "", "book-club", AdminInvite.sent, expires = now.plusSeconds(86_400 * 2), group = true, joined = 1, places = 10),
+                AdminInvite(
+                    "g2", "Book club", "", "book-club", "canceled", expires = now.plusSeconds(86_400), group = true,
+                    canceledWhy = "the link may have reached people outside the group",
+                ),
+            ),
+            can = setOf("group", "move"),
+        ),
+    )
+
+    /** Android only: an older connector, which lists no `can`, isn't offered a group invite. */
+    @Test
+    fun testInviteAGroupShowsOnlyWhereTheConnectorCan() {
+        val older = InviteComposer(machine, club)
+        composeRule.setContent { OvenlightTheme { InviteComposerDialog(older, state(), rememberCoroutineScope(), onDismiss = {}) } }
+        inDialog("Lee").assertIsDisplayed()
+        composeRule.onNodeWithText(SharingCopy.inviteGroup).assertDoesNotExist()
+    }
+
+    /** Android only: a group invite is made by its label and shares the connector's message. */
+    @Test
+    fun testAGroupInviteSharesTheConnectorsMessage() {
+        val link = "https://ovenlight.app/join#app=book-club&control=https%3A%2F%2Fcontrolplane.tailscale.com&group=1&host=book-club.tail1.ts.net&invite=g9&key=tskey-auth-k1&name=Book+Club&owner=Dimitri&v=2"
+        answer = {
+            FetchResponse(
+                200,
+                """{"invite":{"id":"g9","to":"Family chat","person":"","app":"book-club","state":"sent","expires":"${now.plusSeconds(86_400 * 3)}","group":true,"joined":0,"places":10},"link":"$link","message":"It works for up to 10 phones: $link"}""".toByteArray(),
+            )
+        }
+        val composer = InviteComposer(groupMachine, club)
+        composeRule.setContent { OvenlightTheme { InviteComposerDialog(composer, state(listOf(groupMachine)), rememberCoroutineScope(), onDismiss = {}) } }
+        inDialog(SharingCopy.inviteGroup).performScrollTo().performClick()
+        inDialog(SharingCopy.groupFooter).assertIsDisplayed()
+        inDialog("Create").assertIsNotEnabled()
+        composeRule.onNodeWithText(SharingCopy.groupName).performTextInput("Family chat ")
+        inDialog("Create").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("Share Book Club with Family chat"), confirmed)
+        val body = Json.parseToJsonElement(Buffer().also { requests.single().body!!.writeTo(it) }.readUtf8()).jsonObject
+        assertEquals(mapOf("group" to "Family chat", "app" to "book-club"), body.mapValues { it.value.jsonPrimitive.content })
+        inDialog("Invite for Family chat").assertIsDisplayed()
+        composeRule.onNode(hasText(SharingCopy.groupPlaces(10), substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        inDialog(SharingCopy.groupResult("Book Club")).performScrollTo().assertIsDisplayed()
+        inDialog("Send invite").performClick()
+        val chooser = shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).nextStartedActivity
+        @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33.
+        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals("It works for up to 10 phones: $link", send.getStringExtra(Intent.EXTRA_TEXT))
+    }
+
+    /** Android only: group links list with how many joined, a canceled one says why, and removing someone who joined through an open one can stop it. */
+    @Test
+    fun testGroupLinksListAndRemovingCanStopThem() {
+        answer = { request ->
+            val body = if (request.url.encodedPath.startsWith("/v1/invites/")) {
+                """{"id":"g1","to":"Family chat","person":"","app":"book-club","state":"canceled","expires":"${now.plusSeconds(60)}"}"""
+            } else {
+                """{"removed":[]}"""
+            }
+            FetchResponse(200, body.toByteArray())
+        }
+        show(state(listOf(groupMachine)), SharingPage.App(machine.id, "book-club"))
+        text("Family chat").assertIsDisplayed()
+        text("Group, 1 of 10 joined, expires in 2 days").assertIsDisplayed()
+        text("Canceled: the link may have reached people outside the group.").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Book club options").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Kim options").performScrollTo().performClick()
+        composeRule.onNodeWithText("Remove Kim").performClick()
+        inDialog("Remove and stop the link").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("DELETE /v1/guests/p2?app=book-club&by=person", "DELETE /v1/invites/g1"), requests.map { it.line() })
+        composeRule.onNodeWithText(SharingCopy.openLinksTitle(1)).assertDoesNotExist()
+    }
+
+    /** Android only: a link the removal's answer names that the list didn't is offered to stop afterwards. */
+    @Test
+    fun testALinkLeftOpenIsOfferedAfterTheRemoval() {
+        answer = { request ->
+            if (request.method == "DELETE" && request.url.encodedPath.startsWith("/v1/guests/")) {
+                FetchResponse(200, """{"removed":[],"openGroups":[{"id":"g3","label":"Team"}]}""".toByteArray())
+            } else {
+                FetchResponse(200, """{"id":"g3","to":"Team","person":"","app":"book-club","state":"canceled","expires":"${now.plusSeconds(60)}"}""".toByteArray())
+            }
+        }
+        show(state(), SharingPage.App(machine.id, "book-club"))
+        composeRule.onNodeWithContentDescription("Sam options").performClick()
+        composeRule.onNodeWithText("Remove Sam").performClick()
+        inDialog("Remove and stop the link").assertDoesNotExist()
+        inDialog("Remove").performClick()
+        composeRule.waitForIdle()
+        inDialog(SharingCopy.openLinksTitle(1)).assertIsDisplayed()
+        inDialog("Anyone with the link for Team can still join.").assertIsDisplayed()
+        inDialog("Stop the link").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("DELETE /v1/guests/p1?app=book-club&by=person", "DELETE /v1/invites/g3"), requests.map { it.line() })
+    }
+
+    /** Android only: "This is someone else" moves a device to someone new or someone shared with, and shows the connector's refusal. */
+    @Test
+    fun testADeviceMovesToSomeoneElse() {
+        val machines = MutableStateFlow(listOf(machine))
+        show(state(flow = machines), SharingPage.Person(machine.id, "p2"))
+        text("Remove Kim").assertIsDisplayed()
+        composeRule.onNodeWithText(SharingCopy.thisIsSomeoneElse).assertDoesNotExist()
+
+        answer = { FetchResponse(400, """{"error":"someone here is already called Lee","code":"bad_request"}""".toByteArray()) }
+        machines.value = listOf(groupMachine)
+        text(SharingCopy.thisIsSomeoneElse).performClick()
+        inDialog("Who uses Kim’s device?").assertIsDisplayed()
+        inDialog(SharingCopy.moveFooter("Kim’s device", "Kim")).assertIsDisplayed()
+        inDialog("Sam").assertIsDisplayed()
+        inDialog("Move").assertIsNotEnabled()
+        composeRule.onNodeWithText("Their name, like Sam").performTextInput("Lee")
+        inDialog("Move").performClick()
+        composeRule.waitForIdle()
+        inDialog("Someone here is already called Lee").assertIsDisplayed()
+        assertEquals(listOf("Move Kim’s device to Lee"), confirmed)
+
+        answer = { FetchResponse(200, """{"from":"Kim","to":"Sam","person":"p1","guests":[]}""".toByteArray()) }
+        inDialog("Sam").performClick()
+        inDialog("Move").performClick()
+        composeRule.waitForIdle()
+        val moves = requests.filter { it.url.encodedPath == "/v1/guests/n2/move" }
+        val bodies = moves.map { request -> Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject.mapValues { it.value.jsonPrimitive.content } }
+        assertEquals(listOf(mapOf("to" to "Lee"), mapOf("person" to "p1")), bodies)
+        composeRule.onNodeWithText("Who uses Kim’s device?").assertDoesNotExist()
+    }
+
     /** The screen opens where its place says, as after the lock took it apart. */
     @Test
     fun testTheScreenComesBackToItsPage() {

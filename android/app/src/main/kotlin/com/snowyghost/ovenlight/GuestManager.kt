@@ -123,6 +123,8 @@ class GuestManager(
         if (inviteID in inFlight) return
         val phase = mutablePhases.value[inviteID]
         if (phase is JoinPhase.Failed && !phase.error.isRetryable) return
+        // A taken name is sent again only once another is typed (rename).
+        if (phase is JoinPhase.NameTaken) return
         scope.launch { run(inviteID, membershipID) }
     }
 
@@ -135,14 +137,18 @@ class GuestManager(
         return Preflight.of(invite, ownerSuffix, registry.apps, store::get)
     }
 
+    /** What this phone is called in the invite's network ([Claim.knownName]). */
+    fun knownName(invite: InviteLink): String? = Claim.knownName(invite, store.memberships)
+
     fun membershipID(inviteID: String): String? =
         store.memberships.firstOrNull { m -> m.pendingClaims.any { it.invite.invite == inviteID } }?.id
 
     /**
      * Joins the owner's network with the invite's key (or reuses the node already there for
-     * this owner), claims the invite at the app's connector, and adds the app.
+     * this owner), claims the invite at the app's connector, and adds the app. [name] is the one
+     * typed for a group invite, kept with the claim until it lands.
      */
-    suspend fun accept(invite: InviteLink) {
+    suspend fun accept(invite: InviteLink, name: String? = null) {
         if (preflight(invite) == Preflight.OwnApp) {
             setPhase(invite.invite, JoinPhase.Failed(JoinError.OwnApp))
             return
@@ -150,9 +156,29 @@ class GuestManager(
         // Claimed again even for an app already here: after the owner removed it, a new
         // invite must reach the connector (an old link just fails quietly). An existing
         // membership keeps its names until this invite's claim succeeds.
-        val membership = (store.membership(invite) ?: Membership(invite)).awaiting(invite, wallClock())
+        var membership = store.membership(invite) ?: Membership(invite)
+        if (Claim.registersAgain(invite, membership, registry.apps)) {
+            // Registered again with the group's key, its node is a new device: the invites it
+            // waits on lose theirs, as at leave.
+            log("${membership.id}: no app yet, registering again for group invite ${invite.invite}")
+            for (claim in membership.pendingClaims) {
+                setPhase(claim.invite.invite, null)
+                starterApp(claim.invite.invite)?.let { registry.remove(it.id) }
+            }
+            nodes.guestNode(membership.id)?.logOutAndForget()
+            membership = membership.copy(joined = false, pendingClaims = emptyList())
+        }
+        membership = membership.awaiting(invite, wallClock(), name)
         store.upsert(membership)
         run(invite.invite, membership.id)
+    }
+
+    /** Sends a group invite's claim again with another name, after the one typed was taken. */
+    suspend fun rename(inviteID: String, name: String) {
+        val id = membershipID(inviteID) ?: return
+        store.update(id) { it.renaming(inviteID, name) }
+        setPhase(inviteID, null)
+        run(inviteID, id)
     }
 
     /** Try Again after a network failure. */
@@ -294,8 +320,8 @@ class GuestManager(
         if (through.isNotEmpty()) log("${invite.host} isn't among the peers, claiming through ${through.joinToString(", ")}")
         // A computer listed offline won't answer the claim soon: its starter copy, if it left one, opens meanwhile.
         if (node.isListedOffline(invite.host)) openStarter(inviteID, membershipID)
-        val accepted = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID }?.accepted
-        val outcome = claim(invite, node, through, accepted?.let { Claim.waited(it, wallClock()) })
+        val pending = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID }
+        val outcome = claim(invite, node, through, pending?.accepted?.let { Claim.waited(it, wallClock()) }, pending?.name)
         // Claimed through another app, the device's new tag reaches the node in a moment: the app
         // is added once it has, so it opens.
         if (outcome is Claim.Step.Claimed && through.isNotEmpty()) waitForPeer(node, invite.host, timeoutMillis = 30_000)
@@ -308,12 +334,20 @@ class GuestManager(
                 val names = outcome.response.names(invite)
                 // A starter app for the host, whichever invite opened it, is the one returned, its storage kept.
                 val app = registry.addShared(names.appName, invite.host, names.app, membershipID, names.owner)
-                store.update(membershipID) { it.claimed(invite, names.owner) }
+                store.update(membershipID) { it.claimed(invite, names.owner, outcome.response.name) }
                 log("claimed ${invite.host}")
                 setPhase(inviteID, JoinPhase.Joined(app.id))
                 node.rediscover()
             }
             is Claim.Step.Failed -> fail(inviteID, membershipID, outcome.error, node)
+            Claim.Step.NameTaken -> {
+                val taken = pending?.name.orEmpty()
+                log("invite $inviteID: the name is taken")
+                setPhase(inviteID, JoinPhase.NameTaken(taken))
+                Notice.nameTaken(taken, invite, screenShown = router.showsInvite(inviteID))?.let { notice ->
+                    router.afterClear { this@GuestManager.notice.value = notice }
+                }
+            }
             Claim.Step.Retry -> {
                 openStarter(inviteID, membershipID)
                 fail(inviteID, membershipID, JoinError.Network, node)
@@ -388,7 +422,7 @@ class GuestManager(
      * phone sleeps, and a try always follows a wait, so a suspension by itself doesn't fail the
      * claim.
      */
-    private suspend fun claim(invite: InviteLink, node: MembershipNode, through: List<String>, waited: Long?): Claim.Step {
+    private suspend fun claim(invite: InviteLink, node: MembershipNode, through: List<String>, waited: Long?, name: String?): Claim.Step {
         val deadline = now() + Claim.budget.inWholeMilliseconds
         var attempt = 0
         while (true) {
@@ -396,13 +430,13 @@ class GuestManager(
                 val timeout = Claim.tryTimeout((deadline - now()).milliseconds).inWholeMilliseconds
                 val session = node.makeSession(timeout, timeout) ?: break
                 val response = try {
-                    session(Claim.request(invite, host, waited))
+                    session(Claim.request(invite, host, waited, name))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     null
                 } ?: continue
-                val step = Claim.interpret(response.status, response.header(ConnectorError.header), response.body)
+                val step = Claim.interpret(response.status, response.header(ConnectorError.header), response.body, group = invite.isGroup)
                 if (step != Claim.Step.Retry) return step
                 log("claim answered ${response.status}, trying again")
                 break

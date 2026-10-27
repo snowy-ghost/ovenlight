@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
@@ -135,7 +136,7 @@ class JoinViewsTests {
     @Test
     fun testTheQuestionNamesWhoInvitedWhom() {
         val accepted = mutableListOf<InviteLink>()
-        state = JoinState(accept = { accepted += it })
+        state = JoinState(accept = { invite, _ -> accepted += invite })
         show()
         inEveryLook(ConnectionCopy.joinTitle("Riley", "Echo Board"), "Join", "Not now")
         // TalkBack also hears the address, which reads as code to a friend.
@@ -212,7 +213,7 @@ class JoinViewsTests {
     fun testAnAppAlreadyHereCanBeJoinedAgain() {
         val accepted = mutableListOf<InviteLink>()
         val opened = mutableListOf<WebApp>()
-        state = JoinState(preflight = { Preflight.AlreadyAdded(echo) }, accept = { accepted += it }, open = { opened += it })
+        state = JoinState(preflight = { Preflight.AlreadyAdded(echo) }, accept = { invite, _ -> accepted += invite }, open = { opened += it })
         show()
         inEveryLook(ConnectionCopy.joined("Echo Board"), "Open Echo Board", "Join again")
         tap("Join again")
@@ -239,6 +240,47 @@ class JoinViewsTests {
         tap("Stop joining")
         assertEquals(listOf(invite), canceled)
         assertEquals("closed once the invite is withdrawn", 1, closed)
+    }
+
+    /**
+     * Android only: a group link asks a name, starting with the one this phone has with its
+     * owner, Join waits for one, and a taken name asks again on the same screen. Once joined, it
+     * says who the phone joined as.
+     */
+    @Test
+    fun testAGroupLinkAsksANameAndAgainWhenItsTaken() {
+        val group = invite.copy(to = "", group = true)
+        val accepted = mutableListOf<Pair<InviteLink, String?>>()
+        val renamed = mutableListOf<String>()
+        var known: String? = null
+        state = JoinState(accept = { invite, name -> accepted += invite to name }, rename = { _, name -> renamed += name }, knownName = { known })
+        show(JoinRequest(Result.success(group)))
+        inEveryLook(ConnectionCopy.groupJoinDetail("Riley", "Echo Board"), ConnectionCopy.yourName, "Join")
+        node("Join").assertIsNotEnabled()
+        composeRule.onNode(hasSetTextAction()).performTextInput("  Annie ")
+        tap("Join")
+        assertEquals(listOf(group to "Annie"), accepted)
+
+        state = state.copy(phases = mapOf("i1" to JoinPhase.NameTaken("Annie")))
+        inEveryLook(ConnectionCopy.nameTakenTitle, ConnectionCopy.nameTaken("Annie"), "Join", "Stop joining")
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("Annie B")
+        tap("Join")
+        assertEquals(listOf("Annie B"), renamed)
+
+        known = "Annie B"
+        state = state.copy(phases = mapOf("i1" to JoinPhase.Joined(echo.id)), apps = listOf(echo))
+        inEveryLook(ConnectionCopy.joinedDetail("Riley", "Annie B"))
+        composeRule.onNode(hasSetTextAction()).assertDoesNotExist()
+    }
+
+    /** Android only: the name field starts with the one this phone has with the owner. */
+    @Test
+    fun testAGroupLinksNameStartsWithTheOneThisPhoneHas() {
+        val accepted = mutableListOf<String?>()
+        state = JoinState(accept = { _, name -> accepted += name }, knownName = { "Sam" })
+        show(JoinRequest(Result.success(invite.copy(to = "", group = true))))
+        tap("Join")
+        assertEquals(listOf<String?>("Sam"), accepted)
     }
 
     @Test

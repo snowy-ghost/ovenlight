@@ -9,33 +9,48 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import java.time.ZoneId
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import java.time.format.DateTimeFormatter
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -57,6 +72,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
     var selecting by place::selecting
     val selection = place.selection
     var removing by remember { mutableStateOf(emptyList<PersonRef>()) }
+    var openLinks by remember { mutableStateOf(emptyList<OpenLinks>()) }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { state.refreshIfStale() }
@@ -74,7 +90,13 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
     fun name(ref: PersonRef): String = state.machines.value.firstOrNull { it.id == ref.machineID }
         ?.let { machine -> GuestPerson.all(machine.guests.guests).firstOrNull { it.id == ref.person }?.name } ?: resources.getString(R.string.people_them)
 
-    suspend fun remove(refs: List<PersonRef>) {
+    /** The group links still open that these people, on one computer, joined through. */
+    fun openGroups(refs: List<PersonRef>, machine: OwnerSharing.Machine): List<AdminRevokeResult.Group> {
+        val people = refs.filter { it.machineID == machine.id }.map { it.person }.toSet()
+        return machine.guests.openGroups(machine.guests.guests.filter { it.isActive && it.person in people })
+    }
+
+    suspend fun remove(refs: List<PersonRef>, stopping: Boolean) {
         val reason = if (refs.size == 1) {
             resources.getString(R.string.sharing_remove_person, name(refs[0]))
         } else {
@@ -82,8 +104,29 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         }
         if (refs.isEmpty() || !state.confirm(reason)) return
         working = true
-        val current = state.machines.value
-        error = refs.mapNotNull { ref -> state.send(current.firstOrNull { it.id == ref.machineID }) { it.removePerson(ref.person).errors } }.firstOrNull()
+        val problems = mutableListOf<String>()
+        val left = mutableListOf<OpenLinks>()
+        for (machine in state.machines.value) {
+            val theirs = refs.filter { it.machineID == machine.id }
+            if (theirs.isEmpty()) continue
+            val offered = openGroups(theirs, machine)
+            state.send(machine) { client ->
+                val answered = mutableListOf<AdminRevokeResult.Group>()
+                val errors = mutableListOf<String>()
+                for (ref in theirs) {
+                    try {
+                        val result = client.removePerson(ref.person)
+                        errors += result.errors.orEmpty()
+                        answered += result.openGroups.filter { it !in answered }
+                    } catch (failure: AdminError) {
+                        errors += failure.message
+                    }
+                }
+                OpenLinks.settle(AdminRevokeResult(emptyList(), errors, answered), offered, stopping, client) { left += OpenLinks(machine, it) }
+            }?.let { problems += it }
+        }
+        error = problems.firstOrNull()
+        openLinks = left
         state.refresh()
         working = false
         stopSelecting()
@@ -176,11 +219,13 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         val who = if (refs.size == 1) name(refs[0]) else stringResource(R.string.people_they)
         val invited = refs.any { ref -> machines.any { it.id == ref.machineID && it.guests.hasOpenInvites(ref.person) } }
         val message = stringResource(R.string.people_remove_message, who) + if (invited) " " + stringResource(R.string.people_invites_canceled) else ""
-        Confirmation(
+        val links = machines.flatMap { openGroups(refs, it) }.toSet().size
+        RemoveConfirmation(
             if (refs.size == 1) stringResource(R.string.remove_title, name(refs[0])) else pluralStringResource(R.plurals.people_remove_several_title, refs.size, refs.size),
-            message, stringResource(R.string.sharing_remove), onDismiss = { removing = emptyList() },
-        ) { scope.launch { remove(refs) } }
+            message, links, onDismiss = { removing = emptyList() },
+        ) { stopping -> scope.launch { remove(refs, stopping) } }
     }
+    OfferToStopLinks(openLinks, state, scope, onDone = { openLinks = emptyList() }, failed = { error = it })
 }
 
 /** What to remove from one person's page. */
@@ -205,10 +250,23 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
     val machine = machines.firstOrNull { it.id == page.machineID }
     val person = person(machines)
     var removing by remember { mutableStateOf<Removal?>(null) }
+    var moving by remember { mutableStateOf<Moving?>(null) }
+    var openLinks by remember { mutableStateOf(emptyList<OpenLinks>()) }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    fun remove(removal: Removal) = scope.launch {
+    /** The group links still open that the guests a removal takes joined through. */
+    fun openGroups(removal: Removal): List<AdminRevokeResult.Group> {
+        val found = person ?: return emptyList()
+        val guests = when (removal) {
+            is Removal.App -> found.guests.filter { it.app == removal.app.slug }
+            is Removal.Device -> found.guests.filter { it.deviceId == removal.id }
+            Removal.Everything -> found.guests
+        }
+        return machine?.guests?.openGroups(guests).orEmpty()
+    }
+
+    fun remove(removal: Removal, stopping: Boolean) = scope.launch {
         val found = person ?: return@launch
         val reason = when (removal) {
             is Removal.App -> resources.getString(R.string.person_reason_from, found.name, removal.app.name)
@@ -217,16 +275,18 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
         }
         if (machine == null || !state.confirm(reason)) return@launch
         working = true
+        val offered = openGroups(removal)
         error = state.change(machine) { client ->
-            when (removal) {
+            val result = when (removal) {
                 is Removal.App -> client.removeGuest(found, removal.app.slug)
                 is Removal.Device -> client.removeDevice(removal.id)
                 Removal.Everything -> client.removePerson(found.id)
-            }.errors
+            }
+            OpenLinks.settle(result, offered, stopping, client) { openLinks = listOf(OpenLinks(machine, it)) }
         }
         working = false
-        // Gone from every app: back to the list, unless there's a problem to read here.
-        if (person(state.machines.value) == null && error == null) back()
+        // Gone from every app: back to the list, unless there's a problem to read here or links to offer to stop.
+        if (person(state.machines.value) == null && error == null && openLinks.isEmpty()) back()
     }
 
     GroupedScreen(person?.name.orEmpty(), onBack = back, scroll = scroll, refresh = state.refresh) {
@@ -253,6 +313,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                 }
             }
             val devices = person.guests.groupBy { it.deviceId }.values.sortedBy { guests -> guests.minOf { it.claimedAt } }
+            val moves = machine.guests.offersMove
             if (devices.size > 1) {
                 SettingsGroup(header = stringResource(R.string.person_devices), footer = { Footer(stringResource(R.string.person_devices_footer)) }) {
                     for (guests in devices) {
@@ -262,6 +323,11 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                                 shape, joined, supporting = GuestActivity(guests, since).caption,
                                 trailing = {
                                     RowMenu(joined) { close ->
+                                        if (moves) {
+                                            AppMenuItem(close, SharingCopy.thisIsSomeoneElse, R.drawable.ic_edit) {
+                                                moving = Moving(guests[0].deviceId, guests.minOf { it.claimedAt })
+                                            }
+                                        }
                                         AppMenuItem(close, stringResource(R.string.sharing_remove), R.drawable.ic_delete, destructive = true) { removing = Removal.Device(guests[0].deviceId) }
                                     }
                                 },
@@ -271,6 +337,10 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                 }
             }
             SettingsGroup {
+                val only = devices.singleOrNull()?.first()?.deviceId
+                if (moves && only != null && !working) {
+                    row { shape -> SettingsRow(shape, SharingCopy.thisIsSomeoneElse, color = MaterialTheme.colorScheme.primary, onClick = { moving = Moving(only) }) }
+                }
                 row { shape ->
                     if (working) {
                         // In the row's place, its size and on its background.
@@ -299,7 +369,121 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
             Removal.Everything -> stringResource(R.string.people_remove_message, name) +
                 if (machine?.guests?.hasOpenInvites(page.personID) == true) " " + stringResource(R.string.people_invites_canceled) else ""
         }
-        Confirmation(title, message, stringResource(R.string.sharing_remove), onDismiss = { removing = null }) { remove(removal) }
+        RemoveConfirmation(title, message, openGroups(removal).size, onDismiss = { removing = null }) { stopping -> remove(removal, stopping) }
+    }
+    OfferToStopLinks(
+        openLinks, state, scope, failed = { error = it },
+        onDone = {
+            openLinks = emptyList()
+            // Gone from every app, once the links it left are dealt with: back to the list.
+            if (person(state.machines.value) == null && error == null) back()
+        },
+    )
+    val move = moving
+    if (move != null && machine != null && person != null) {
+        MoveDeviceSheet(state, machine, person, move, scope) {
+            moving = null
+            // A person whose only device moved is gone from the list: back to it.
+            if (person(state.machines.value) == null && error == null) back()
+        }
+    }
+}
+
+/** A device "This is someone else" moves, and when it joined when they have several. */
+private data class Moving(val deviceID: String, val joined: Instant? = null)
+
+/**
+ * "This is someone else": a guest device, with every app it has, goes to someone the owner
+ * shares with or someone new, as when an invite meant for one person was opened by another.
+ * [machine] and [person] are as they were when it opened.
+ */
+@Composable
+private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, person: GuestPerson, moving: Moving, scope: CoroutineScope, onDismiss: () -> Unit) {
+    val name = remember { TextFieldState() }
+    var chosen by remember { mutableStateOf<GuestPerson?>(null) }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val trimmed = name.text.toString().trimmingWhitespaceAndNewlines()
+    // Typing a name is choosing someone new.
+    LaunchedEffect(name) { snapshotFlow { name.text.isNotEmpty() }.collect { if (it) chosen = null } }
+    val choices = remember(machine) { GuestPerson.invitable(machine.guests).filter { it.id != person.id } }
+    val target = chosen?.let { AdminMoveTarget.Person(it.id) }
+        ?: trimmed.takeIf { it.isNotEmpty() && it.graphemeCount() <= 64 }?.let { AdminMoveTarget.New(it) }
+    val device = SharingCopy.device(person.name, moving.joined)
+    fun move() {
+        val to = target ?: return
+        if (working) return
+        error = null
+        // From the first tap, so a second one during the screen lock can't move it twice.
+        working = true
+        scope.launch {
+            if (state.confirm(SharingCopy.moveReason(device, chosen?.name ?: trimmed))) {
+                val problem = state.send(machine) { client ->
+                    client.moveDevice(moving.deviceID, to)
+                    null
+                }
+                if (problem == null) {
+                    state.refresh()
+                    onDismiss()
+                }
+                error = problem
+            }
+            working = false
+        }
+    }
+    Dialog(
+        onDismissRequest = { if (!working) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnBackPress = !working),
+    ) {
+        FullScreenDialogBars()
+        GroupedScreen(
+            SharingCopy.moveTitle(device), onBack = { if (!working) onDismiss() }, scroll = rememberScrollState(),
+            navigationIcon = R.drawable.ic_close, navigationLabel = stringResource(R.string.close),
+            actions = {
+                if (working) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp) }
+                } else {
+                    TextButton(onClick = ::move, enabled = target != null) { Text(SharingCopy.move) }
+                }
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                if (choices.isNotEmpty()) {
+                    SettingsGroup(header = SharingCopy.someoneYouShareWith) {
+                        for (choice in choices) {
+                            row { shape ->
+                                val picked = chosen?.id == choice.id
+                                SettingsRow(
+                                    shape, choice.name, leading = { RadioButton(selected = picked, onClick = null) }, selected = picked,
+                                    onClick = {
+                                        chosen = choice
+                                        name.clearText()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                Column {
+                    Text(
+                        SharingCopy.someoneNew, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics { heading() },
+                    )
+                    val problem = error
+                    OutlinedTextField(
+                        name,
+                        label = { Text(stringResource(R.string.sharing_their_name)) },
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        isError = problem != null,
+                        // A failed move is announced: the connector's words, such as a name already taken.
+                        supportingText = { if (problem != null) FieldWarning(problem) else Text(SharingCopy.moveFooter(device, person.name)) },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                        onKeyboardAction = { move() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
     }
 }
 
