@@ -272,10 +272,11 @@ func (p *pilot) heldLocked(proof string) bool { return proof != "" && p.unpaid =
 
 // paid notes how the relay answered a request under proof: a 402 not_subscribed is kept,
 // and anything it took clears one, letting the heartbeat and the mailbox go again. Any
-// answer about the stored purchase is the one a phone handing it on asked for (ask).
+// answer about the stored purchase is the one a phone handing it on asked for (ask), but
+// for the relay's failure or its rate limit, after which askRenewal asks again.
 func (p *pilot) paid(proof string, err error) {
 	var e *push.Error
-	answered := err == nil || errors.As(err, &e)
+	answered := err == nil || errors.As(err, &e) && e.Status < 500 && e.Status != http.StatusTooManyRequests
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if answered && proof == p.st.Proof {

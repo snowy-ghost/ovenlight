@@ -1656,8 +1656,9 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 		t.Fatal("a refused purchase was asked about unprompted")
 	}
 
-	// The owner fixes payment, and the phone hands the same token on.
-	relay.setRefuse(nil)
+	// The owner fixes payment, and the phone hands the same token on. While the relay
+	// can't answer, or asks for a pause, it's asked again each minute.
+	relay.setRefuse(&push.Error{Status: http.StatusServiceUnavailable})
 	if rec := adminCall(n, "PUT", "/v1/pilot-light", `{"proof": "play:held"}`); rec.Code != 200 {
 		t.Fatalf("PUT: %d %s", rec.Code, rec.Body)
 	}
@@ -1665,11 +1666,17 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 		t.Fatalf("on before the relay agreed: %+v", v)
 	}
 	d.pilot.askRenewal()
-	if v := d.pilotView(); emptySends(relay) != 1 || !v.Active || v.Refused || !v.Expires.Equal(day(30)) {
-		t.Fatalf("after the ask: %+v, %d asks", v, emptySends(relay))
+	relay.setRefuse(&push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited})
+	clock.add(time.Minute)
+	d.pilot.askRenewal()
+	relay.setRefuse(nil)
+	clock.add(time.Minute)
+	d.pilot.askRenewal()
+	if v := d.pilotView(); emptySends(relay) != 3 || !v.Active || v.Refused || !v.Expires.Equal(day(30)) {
+		t.Fatalf("after the asks: %+v, %d asks", v, emptySends(relay))
 	}
 	d.pilot.askRenewal()
-	if emptySends(relay) != 1 {
+	if emptySends(relay) != 3 {
 		t.Fatal("asked again")
 	}
 }
