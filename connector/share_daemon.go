@@ -429,7 +429,7 @@ func (d *daemon) cancelInvite(id string) (Invite, error) {
 		return Invite{}, fmt.Errorf("%w %q", errNoInvite, id)
 	}
 	p.State = inviteCanceled
-	inv := *p
+	inv := d.sh.st.counted(*p)
 	reach := d.sh.st.reachOf(inv)
 	err := d.sh.saveLocked()
 	d.sh.mu.Unlock()
@@ -514,16 +514,38 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 	if p := d.sh.st.inviteByKey(keyHash); p != nil {
 		was = *p
 	}
-	inv, g, fresh, err := d.sh.st.claimInvite(keyHash, app.Slug, apps, caller, time.Now(), body.Name, cfg.OwnerLabel)
+	// Each name_taken answer tells the caller a name is taken here, so a device gets
+	// maxNameTaken of them on a group invite, and is then refused it.
+	asked := [2]string{was.ID, caller.DeviceID}
+	var inv *Invite
+	var g *Guest
+	var fresh bool
+	var err error
+	if was.Group && d.sh.nameTaken[asked] >= maxNameTaken {
+		err = errNotInvited
+	} else {
+		guests := len(d.sh.st.Guests)
+		inv, g, fresh, err = d.sh.st.claimInvite(keyHash, app.Slug, apps, caller, time.Now(), body.Name, cfg.OwnerLabel)
+		if errors.As(err, new(errJoinNameTaken)) {
+			if d.sh.nameTaken == nil {
+				d.sh.nameTaken = map[[2]string]int{}
+			}
+			d.sh.nameTaken[asked]++
+		}
+		if err == nil && fresh {
+			if err = d.sh.saveLocked(); err != nil {
+				// Undone, so the phone's retry claims again and is saved, rather than
+				// finding a claim only memory holds.
+				d.sh.st.Guests, *inv = d.sh.st.Guests[:guests], was
+			}
+		}
+	}
 	var invCopy Invite
 	var guestCopy Guest
 	var retagNeeded bool
 	if err == nil {
 		invCopy, guestCopy = *inv, *g
-		if fresh {
-			err = d.sh.saveLocked()
-			retagNeeded = !slices.Equal(d.sh.st.guestTags(caller.DeviceID), guestTagsOf(caller.Tags))
-		}
+		retagNeeded = fresh && !slices.Equal(d.sh.st.guestTags(caller.DeviceID), guestTagsOf(caller.Tags))
 	}
 	d.sh.mu.Unlock()
 	if err != nil {
@@ -619,7 +641,7 @@ func buildGuestList(st sharingState, unclaimed []tsapi.Device, tagged *taggedDev
 	for _, inv := range st.Groups {
 		// One the sync canceled stays listed with why, until it would have expired.
 		if inv.open() || inv.CanceledWhy != "" && now.Before(inv.Expires.Add(claimGrace)) {
-			out.GroupInvites = append(out.GroupInvites, inv)
+			out.GroupInvites = append(out.GroupInvites, st.counted(inv))
 		}
 	}
 	if out.Unclaimed == nil {
@@ -677,7 +699,7 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 	}
 	if named != nil {
 		named.State = inviteCanceled
-		canceled = append(canceled, *named)
+		canceled = append(canceled, d.sh.st.counted(*named))
 	}
 	for _, inv := range canceled {
 		devices = append(devices, d.sh.st.reachOf(inv)...)

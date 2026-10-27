@@ -84,9 +84,9 @@ Values that aren't plain ASCII are RFC 2047 encoded, as `tailscale serve` does, 
 any value with `=?` in it, so decoding a value always gives back the name as it is.
 
 Someone joining with a group invite chooses their own `Ovenlight-User`. The connector
-refuses a name that reads the same as another current guest's, the owner's Tailscale
-display name or the name invites show for the owner, or a device, invite or person ID:
-it compares them composed (Unicode NFC), without case, without invisible characters
+refuses a name that reads the same as another current guest's, the owner's
+`Ovenlight-User` or the name invites show for the owner, or a device, invite or person
+ID: it compares them composed (Unicode NFC), without case, without invisible characters
 (format characters, variation selectors and the other default-ignorable ones), with every
 run of spaces as one and trimmed. A name that merely looks like another isn't refused, so
 tell the owner by `Ovenlight-Role`, never by name. When the owner moves a phone that

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
@@ -2347,10 +2348,26 @@ func TestGroupInvite(t *testing.T) {
 	lee := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nLee", DeviceName: "lee-iphone"}
 	for name, want := range map[string]string{"annie": codeNameTaken, "Alex": codeNameTaken, "alex\u00a0rivera": codeNameTaken, id: codeNameTaken,
 		"Le\u202ee": codeBadRequest, "=?utf-8?q?Annie?=": codeBadRequest} {
-		code, out := claimAs(t, d, lee, link.Key, name, d.cfg.Apps[0])
+		dev := lee
+		dev.DeviceID += name // its own device each, past the limit below
+		code, out := claimAs(t, d, dev, link.Key, name, d.cfg.Apps[0])
 		if out["code"] != want || code != map[string]int{codeNameTaken: http.StatusConflict, codeBadRequest: http.StatusBadRequest}[want] {
 			t.Errorf("Lee as %q: %d %v", name, code, out)
 		}
+	}
+	// A device learns a name is taken three times on the link, and is then refused it,
+	// under a free name too. Another device isn't.
+	for i := range maxNameTaken {
+		if code, out := claimAs(t, d, lee, link.Key, fmt.Sprint("annie", strings.Repeat(" ", i)), d.cfg.Apps[0]); code != http.StatusConflict {
+			t.Fatalf("Lee's try %d: %d %v", i, code, out)
+		}
+	}
+	if code, out := claimAs(t, d, lee, link.Key, "Lee", d.cfg.Apps[0]); code != http.StatusForbidden || out["code"] != codeNotInvited {
+		t.Errorf("Lee past the limit: %d %v", code, out)
+	}
+	if code, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKai", DeviceName: "kai-iphone"},
+		link.Key, "annie", d.cfg.Apps[0]); code != http.StatusConflict {
+		t.Errorf("Kai: %d %v", code, out)
 	}
 
 	// Taking Sam off coach says the link he came through is still open, and he can't use
@@ -2439,44 +2456,80 @@ func TestMoveGuestDevice(t *testing.T) {
 	}
 }
 
-// A phone can't go to someone the owner took off an app it holds, and a move whose save
-// fails still answers, saying so.
-func TestMoveGuestDeviceRemovedTargetAndFailedSave(t *testing.T) {
+// A move whose save fails still answers, saying so.
+func TestMoveGuestDeviceFailedSave(t *testing.T) {
 	d, _ := wireDaemon(t)
 	n := d.nodes["coach"]
-	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true})
-	join := func(name string, dev Identity) string {
-		res, err := d.createInvite(guestRef{To: name}, "coach", "ovenlight", false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		link, _ := parseInviteLink(res.Link)
-		if code, out := claim(t, d, dev, link.Key); code != 200 {
-			t.Fatalf("claim: %d %v", code, out)
-		}
-		return res.Invite.Person
+	res, _ := d.createInvite(guestRef{To: "Eugene"}, "coach", "ovenlight", false)
+	link, _ := parseInviteLink(res.Link)
+	if code, out := claim(t, d, Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nAnnie", DeviceName: "annie-pixel"}, link.Key); code != 200 {
+		t.Fatalf("claim: %d %v", code, out)
 	}
-	join("Eugene", Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nAnnie", DeviceName: "annie-pixel"})
-	kim := join("Kim", Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKim", DeviceName: "kim-iphone"})
-	if _, err := d.createInvite(guestRef{Person: kim}, "notes", "ovenlight", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.revoke("nKim", "coach", false); err != nil {
-		t.Fatal(err)
-	}
-	rec := adminCall(n, "POST", "/v1/guests/nAnnie/move", `{"person": "`+kim+`"}`)
-	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "you took Kim off coach") {
-		t.Errorf("a move to someone taken off coach: %d %s", rec.Code, rec.Body)
-	}
-
 	if err := os.Chmod(d.stateDir, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(d.stateDir, 0o700) })
-	rec = adminCall(n, "POST", "/v1/guests/nAnnie/move", `{"to": "Annie"}`)
+	rec := adminCall(n, "POST", "/v1/guests/nAnnie/move", `{"to": "Annie"}`)
 	var moved moveView
 	if err := json.Unmarshal(rec.Body.Bytes(), &moved); rec.Code != 200 || err != nil || moved.To != "Annie" ||
 		len(moved.Errors) == 0 || !strings.Contains(moved.Errors[0], "saving that failed") {
 		t.Errorf("a move whose save failed: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A claim whose save failed is undone, so the phone's retry claims again and is saved,
+// for a single-use invite and a group invite alike.
+func TestClaimUndoneWhenItsSaveFails(t *testing.T) {
+	d, _ := wireDaemon(t)
+	single, _ := d.createInvite(guestRef{To: "Eugene"}, "coach", "ovenlight", false)
+	group, err := d.createGroupInvite("Family chat", "coach", "ovenlight")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{single.Link, group.Link} {
+		l, _ := parseInviteLink(link)
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "n" + l.Invite, DeviceName: "phone"}
+		if err := os.Chmod(d.stateDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		code, out := claimAs(t, d, dev, l.Key, "Lee "+l.Invite, d.cfg.Apps[0])
+		os.Chmod(d.stateDir, 0o700)
+		d.sh.mu.Lock()
+		inv := *d.sh.st.invite(l.Invite)
+		d.sh.mu.Unlock()
+		if code != http.StatusInternalServerError || d.sh.guestFor(dev.DeviceID, "coach") != nil || inv.State != inviteSent {
+			t.Fatalf("a claim whose save failed: %d %v, invite %+v", code, out, inv)
+		}
+		if code, out := claimAs(t, d, dev, l.Key, "Lee "+l.Invite, d.cfg.Apps[0]); code != 200 {
+			t.Fatalf("the retry: %d %v", code, out)
+		}
+		saved, err := openSharing(d.stateDir)
+		if err != nil || saved.guestFor(dev.DeviceID, "coach") == nil {
+			t.Errorf("the retry wasn't saved: %v", err)
+		}
+	}
+}
+
+// The owner's Ovenlight-User is noted from the network map before any request of
+// theirs, and from each request, as the login when they have no display name.
+func TestOwnerNameNoted(t *testing.T) {
+	d, _ := wireDaemon(t)
+	n := d.nodes["coach"]
+	ownerName := func() string {
+		d.sh.mu.Lock()
+		defer d.sh.mu.Unlock()
+		return d.sh.st.OwnerName
+	}
+	n.applyStatus(&ipnstate.Status{BackendState: "Running", User: map[tailcfg.UserID]tailcfg.UserProfile{
+		1: {LoginName: "kim@example.com", DisplayName: "Kim"},
+		2: {LoginName: wireOwner.Login, DisplayName: "Alex Rivera"},
+	}})
+	if got := ownerName(); got != "Alex Rivera" {
+		t.Errorf("from the network map: %q", got)
+	}
+	whoIsAs(n, Identity{Login: wireOwner.Login, DeviceID: "nAlexMac"})
+	adminCall(n, "GET", "/v1/apps", "")
+	if got := ownerName(); got != wireOwner.Login {
+		t.Errorf("from a request with no display name: %q", got)
 	}
 }

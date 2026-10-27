@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -92,7 +93,7 @@ func (n *appNode) decide(c *caller) {
 		c.Guest = nil
 	}
 	if c.Role == RoleOwner && n.host != nil {
-		n.host.noteOwnerName(c.Name)
+		n.host.noteOwnerName(cmp.Or(c.Name, c.Login)) // Ovenlight-User, as applyIdentity sends it
 	}
 }
 
