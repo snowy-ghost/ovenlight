@@ -350,6 +350,9 @@ type boxRound struct {
 	// rejoined are the slots of revocations whose phone holds the app's key as a member
 	// again: they go, from the ledger and so from the relay.
 	rejoined []string
+	// taken are the bodies whose object name the relay says is another connector's: the
+	// ledger forgets their names, so the next round gives them new ones.
+	taken []string
 }
 
 func (d *daemon) mailboxRound() {
@@ -1119,6 +1122,12 @@ targets:
 			case objectRefused(err):
 				log.Printf("[%s] Pilot Light: the mailbox refused a body of a copy: %v", t.app, err)
 				p.box.refuse(name, h, r.now, err)
+				// Another connector took its name, as someone who learned it from their own
+				// copy can once the relay purged a lapsed mailbox: it goes under a new one.
+				if e := new(push.Error); errors.As(err, &e) && e.Code == push.CodeNotYours {
+					r.taken = append(r.taken, h)
+					r.retry(t.app)
+				}
 				continue targets
 			case isOverQuota(err) && !full:
 				log.Printf("[%s] Pilot Light: the mailbox has no room for a body of a copy: %v", t.app, err)
@@ -1362,8 +1371,9 @@ func (r *boxRound) putBody(ctx context.Context, proof, conn, hash string, chunk 
 
 // settle records what landed and forgets the slots the mailbox no longer holds, and the
 // bodies that neither they nor this round's targets name: a body stays under its name
-// until its manifest lands, however many rounds that takes. A slot with a revocation
-// handed over meanwhile stays, for the next round to seal it.
+// until its manifest lands, however many rounds that takes, unless another connector took
+// the name (see taken). A slot with a revocation handed over meanwhile stays, for the
+// next round to seal it.
 func (r *boxRound) settle(sent []sentSlot) {
 	keep := map[string]bool{}
 	for _, t := range r.targets {
@@ -1397,6 +1407,9 @@ func (r *boxRound) settle(sent []sentSlot) {
 		}
 		bodies := map[string]mailbox.Chunk{}
 		for h := range named {
+			if slices.Contains(r.taken, h) {
+				continue
+			}
 			if c, ok := r.rec.Bodies[h]; ok {
 				bodies[h] = c
 			} else if c, ok := f.Bodies[h]; ok {

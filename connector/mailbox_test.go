@@ -1108,6 +1108,31 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			s.refuseFor(nil)
 		}},
+		{"5 a body's name another connector holds", func(t *testing.T, s *scene) {
+			// As after the relay purged a lapsed mailbox and a guest who learned the name took
+			// it: the body goes under a new name, with a new key, within minutes.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			var tried []string
+			s.refuseFor(func(path string) *push.Error {
+				if !strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+					return nil
+				}
+				if tried = append(tried, path); len(tried) == 1 {
+					return &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.live(mailboxAfterWrite + mailboxRetry)
+			s.relay.mu.Lock()
+			at := slices.Clone(tried)
+			s.relay.mu.Unlock()
+			if len(at) != 2 || at[1] == at[0] || !s.current(owner) {
+				t.Errorf("the body tried as %v, the copy current %v", at, s.current(owner))
+			}
+			s.refuseFor(nil)
+		}},
 		{"6 manifest 409", func(t *testing.T, s *scene) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)
