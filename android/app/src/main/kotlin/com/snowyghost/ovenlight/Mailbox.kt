@@ -221,9 +221,9 @@ class Mailbox(
         when (manifest.kind) {
             "removed", "off" -> {
                 if (manifest.seq == last && record?.store == null) return Outcome.Unchanged
-                // As between copies, the later `made` stands: a direct copy never moves the
-                // `seq` floor, so a genuine old revocation could otherwise end a later invite.
-                if (store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
+                // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
+                // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
+                if (manifest.kind == "off" && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
                 store.remove(target.storeID)
                 removeStaged(target.storeID)
                 ledger.set(MailboxLedger.Record(manifest.seq, etag), slot)

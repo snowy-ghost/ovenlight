@@ -273,7 +273,7 @@ class MailboxTests {
     /**
      * A wake's record opens with the key of the app it's for: `removed` ends a guest's access, as
      * a fetched one does, `off` takes only the copy, and one sealed to a key this phone doesn't
-     * hold or made before the copy here does nothing. The registry's removal takes the app's key
+     * hold, or an `off` made before the copy here, does nothing. The registry's removal takes the app's key
      * with it (testARemovedAppsKeyGoesUnlessAnotherAppKeepsIt).
      */
     @Test
@@ -297,8 +297,7 @@ class MailboxTests {
         assertEquals(Mailbox.Outcome.Off, refresh.revoke(record("off", 1)))
         assertEquals("off takes only the copy", emptyList<WebApp>(), ended)
         commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
-        assertEquals(Mailbox.Outcome.Refused, refresh.revoke(record("removed", 2, made = "2026-10-23T18:35:00Z")))
-        assertEquals("access kept", emptyList<WebApp>(), ended)
+        assertEquals(Mailbox.Outcome.Refused, refresh.revoke(record("off", 2, made = "2026-10-23T18:35:00Z")))
         assertNotNull(store.copy(app.dataStoreID, now))
         assertEquals(Mailbox.Outcome.Removed, refresh.revoke(record("removed", 3, made = "2026-10-23T18:45:00Z")))
         assertEquals("access ended", listOf(app), ended)
@@ -630,14 +629,29 @@ class MailboxTests {
         relayStub.answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(remade("copy", made, seq, person), key), mapOf("ETag" to etag))
     }
 
-    /** A revocation made before the copy here, as a relay could replay to a guest invited again whose copies since came direct, is refused by fetch and by wake. */
+    /** An `off` made before the copy here, as a move's before the new person's copy came direct at the look, is refused by fetch and by wake. */
     @Test
     fun testARevocationOlderThanTheCopyHereIsRefused() = runTest {
         commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
-        serve("removed")
+        serve("off")
         assertEquals(Mailbox.Outcome.Refused, mailbox.refresh(target, unlocked = true, now))
-        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, now))
+        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("off"), key), target, now))
         assertEquals(MailboxVectors.bodyPlain, bodyText())
+    }
+
+    /** A `removed` made before the copy here, as by a computer whose clock was set back since, still ends access, by fetch and by wake: its `seq` alone orders it. */
+    @Test
+    fun testARemovedMadeBeforeTheCopyHereStillEndsAccess() = runTest {
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        serve("removed")
+        assertEquals(Mailbox.Outcome.Removed, mailbox.refresh(target, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+
+        tearDown()
+        setUp()
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, now))
+        assertNull(store.copy(storeID, now))
     }
 
     /**
@@ -658,12 +672,12 @@ class MailboxTests {
         assertEquals(AdminAPI.parseDate("2026-10-24T09:30:00Z"), store.copy(storeID, later)?.manifest?.made)
     }
 
-    /** A revocation made after a copy from ahead of the phone's clock came is taken, and one made before it came still isn't. */
+    /** A revocation made after a copy from ahead of the phone's clock came is taken, and an `off` made before it came still isn't. */
     @Test
     fun testARevocationAfterACopyFromAheadOfThePhonesClockApplies() = runTest {
         commitDirect(made = "2026-10-25T08:00:00Z", into = storeID)
         val later = now.plusSeconds(3600)
-        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), target, later))
+        assertEquals(Mailbox.Outcome.Refused, mailbox.revoke(sealing.seal(MailboxVectors.plain("off"), key), target, later))
         assertEquals(MailboxVectors.bodyPlain, bodyText())
         assertEquals(Mailbox.Outcome.Removed, mailbox.revoke(sealing.seal(remade("removed", "2026-10-24T08:30:00Z"), key), target, later))
         assertNull(store.copy(storeID, later))
