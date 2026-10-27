@@ -42,12 +42,13 @@ const (
 )
 
 // Passing reports whether a failed result may go through if tried again: the push
-// service couldn't be reached, failed itself or asked for a pause. The reasons are APNs's
-// and FCM's.
+// service couldn't be reached, failed itself or asked for a pause, or FCM turned down the
+// relay's access token, which the relay signs again for the next send. The reasons are
+// APNs's and FCM's.
 func (res Result) Passing() bool {
 	switch res.Reason {
 	case "Unreachable", "TooManyRequests", "InternalServerError", "ServiceUnavailable", "Shutdown",
-		"UNAVAILABLE", "INTERNAL", "QUOTA_EXCEEDED":
+		"UNAVAILABLE", "INTERNAL", "QUOTA_EXCEEDED", "UNAUTHENTICATED":
 		return true
 	}
 	code, ok := strings.CutPrefix(res.Reason, "HTTP ")

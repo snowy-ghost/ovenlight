@@ -312,7 +312,7 @@ func TestRegistryKeepsPeopleApart(t *testing.T) {
 func TestResultPassing(t *testing.T) {
 	for reason, want := range map[string]bool{
 		"Unreachable": true, "HTTP 503": true, "HTTP 429": true, "TooManyRequests": true, "ServiceUnavailable": true,
-		"UNAVAILABLE": true, "INTERNAL": true, "QUOTA_EXCEEDED": true,
+		"UNAVAILABLE": true, "INTERNAL": true, "QUOTA_EXCEEDED": true, "UNAUTHENTICATED": true,
 		"HTTP 400": false, "PayloadTooLarge": false, "BadTopic": false, "": false, "THIRD_PARTY_AUTH_ERROR": false, "Unconfigured": false,
 	} {
 		if got := (Result{Status: StatusFailed, Reason: reason}).Passing(); got != want {
