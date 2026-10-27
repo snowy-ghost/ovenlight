@@ -47,8 +47,9 @@ const (
 	mailboxRefresh = 12 * time.Hour
 	// mailboxRetry is the wait before trying again what a round couldn't do: reach the
 	// relay, doubled at each round in a row it doesn't answer in full, up to
-	// mailboxRetryMax, upload an object whose name the relay held busy, or, within the
-	// hour after a write, build or upload an app's copies.
+	// mailboxRetryMax, upload an object whose name the relay held busy or that the round
+	// had no time left for, or, within the hour after a write, build or upload an app's
+	// copies.
 	mailboxRetry = 5 * time.Minute
 	// mailboxRetryMax is the longest wait after rounds the relay didn't answer, so what
 	// waits it out, as a new phone's first copy, goes soon after a long outage ends.
@@ -1048,6 +1049,7 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 	unanswered := false          // whether a body got no answer
 	full := ""                   // the object the round's first over_quota refused, a body by hash
 	var over []*boxTarget        // the targets it holds back, refused as the round ends but for a second
+	var late error               // the request the round's own deadline cut, the relay answering till then
 targets:
 	for _, t := range append(revocations, due...) {
 		// Its bodies first, so no manifest lands naming one the relay lacks.
@@ -1096,6 +1098,9 @@ targets:
 				log.Printf("[%s] Pilot Light: uploading a body of a copy: %v", t.app, err)
 				cut[h], unanswered = true, true
 				continue targets
+			case outOfTime(ctx, err):
+				late = err
+				break targets
 			default:
 				r.failed("uploading a copy's body", err)
 				return sent
@@ -1154,10 +1159,18 @@ targets:
 		case isBusy(err):
 			log.Printf("[%s] Pilot Light: uploading a copy: %v", t.app, err) // as a body's
 			p.box.dueBy(r.now.Add(mailboxRetry))
+		case outOfTime(ctx, err):
+			late = err
+			break targets
 		default:
 			r.failed("uploading a copy", err)
 			return sent
 		}
+	}
+	if late != nil {
+		// What landed stays, and the rest goes within mailboxRetry.
+		log.Printf("Pilot Light: the mailbox's round ran out of time: %v", late)
+		p.box.dueBy(r.now.Add(mailboxRetry))
 	}
 	for _, t := range over {
 		p.box.refuse(t, r.now)
@@ -1185,6 +1198,11 @@ func objectRefused(err error) bool {
 func isBusy(err error) bool {
 	var e *push.Error
 	return errors.As(err, &e) && e.Code == push.CodeBusy
+}
+
+// outOfTime is a request the round's own deadline cut short.
+func outOfTime(round context.Context, err error) bool {
+	return !errors.As(err, new(*push.Error)) && errors.Is(round.Err(), context.DeadlineExceeded)
 }
 
 func isOverQuota(err error) bool {

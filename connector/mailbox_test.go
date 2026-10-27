@@ -1173,13 +1173,20 @@ func TestMailboxScenarios(t *testing.T) {
 			s.round(mailboxPace)
 			s.relay.mu.Lock()
 			s.relay.putHook = nil
-			landed := owner
+			landed, cut := owner, tablet
 			if stalled == slotOf(t, owner.device) {
-				landed = tablet
+				landed, cut = tablet, owner
 			}
 			s.relay.mu.Unlock()
 			if w := s.relay.calls("/v1/wake"); len(w) != wakes+1 || !strings.Contains(fmt.Sprint(w[len(w)-1].Body), landed.token) {
 				t.Errorf("wakes after the round was cut off: %v", w[wakes:])
+			}
+			// The relay answered in time all the round asked, so no wait follows: a write
+			// brings the next round a minute on, which sends the copy cut off.
+			s.write("coach")
+			s.live(mailboxAfterWrite)
+			if !s.current(cut) {
+				t.Error("the copy the round's deadline cut off didn't go a minute after a write")
 			}
 		}},
 		{"7 a revocation's wake outlasts the hour's two", func(t *testing.T, s *scene) {
