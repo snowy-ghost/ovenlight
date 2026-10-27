@@ -1124,11 +1124,16 @@ final class AdminAPITests: XCTestCase {
                 let link = try InviteLink.parse(XCTUnwrap(URL(string: XCTUnwrap(result.link))), allowLocalHTTP: false)
                 XCTAssertTrue(link.isGroup)
                 XCTAssertEqual(link.invite, result.invite.id)
-            case "guest-moved":
+            case "guest-moved", "guest-moved-with-errors":
                 let result = try AdminAPI.decoder.decode(AdminMoveResult.self, from: data)
                 XCTAssertEqual(result.guests.count, try count(data, "guests"))
                 XCTAssertTrue(result.guests.allSatisfy { $0.person == result.person })
-                XCTAssertEqual(result.errors?.count ?? 0, try count(data, "errors"))
+                if name == "guest-moved" {
+                    XCTAssertNil(result.errors)
+                } else {
+                    XCTAssertEqual(result.errors?.count, 1)
+                    XCTAssertEqual(result.errors?.first?.hasPrefix("moved, but tagging device nSamPad"), true)
+                }
             case "invite-canceled":
                 _ = try AdminAPI.decoder.decode(AdminInvite.self, from: data)
             case "invite-created":
