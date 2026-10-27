@@ -171,8 +171,9 @@ type sharing struct {
 	syncErr   string
 	opened    bool // a guest's LastOpened changed since the last save
 	// nameTaken counts the name_taken answers each device had on each group invite,
-	// keyed by invite ID and device ID, so a group link can't be asked about names
-	// without end. Memory is enough: a restart lets a few more.
+	// keyed by invite ID and device ID, and each invite's in all under device ID "", so
+	// a group link can't be asked about names without end. Memory is enough: a restart
+	// lets a few more.
 	nameTaken map[[2]string]int
 	now       func() time.Time // the clock the guest list is read by; time.Now when nil
 }

@@ -2369,6 +2369,26 @@ func TestGroupInvite(t *testing.T) {
 		link.Key, "annie", d.cfg.Apps[0]); code != http.StatusConflict {
 		t.Errorf("Kai: %d %v", code, out)
 	}
+	// New devices can't ask past the link's own bound: then a taken name is refused as
+	// not invited, while a free name still joins.
+	d.sh.mu.Lock()
+	left := maxNameTaken*groupInviteDevices - d.sh.nameTaken[[2]string{id, ""}]
+	d.sh.mu.Unlock()
+	probe := func(i int, name string) (int, map[string]string) {
+		return claimAs(t, d, Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprint("nProbe", i), DeviceName: "probe"},
+			link.Key, name, d.cfg.Apps[0])
+	}
+	for i := range left {
+		if code, out := probe(i, "annie"); code != http.StatusConflict {
+			t.Fatalf("probe %d of %d: %d %v", i, left, code, out)
+		}
+	}
+	if code, out := probe(left, "annie"); code != http.StatusForbidden || out["code"] != codeNotInvited {
+		t.Errorf("past the link's bound: %d %v", code, out)
+	}
+	if code, out := probe(left+1, "Noor"); code != 200 {
+		t.Errorf("a free name past the link's bound: %d %v", code, out)
+	}
 
 	// Taking Sam off coach says the link he came through is still open, and he can't use
 	// it to come back.
@@ -2383,7 +2403,7 @@ func TestGroupInvite(t *testing.T) {
 
 	// Canceled: no one new joins, the key goes, and those who joined keep the app.
 	rec = adminCall(n, "DELETE", "/v1/invites/"+id, "")
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"joined":2`) || !f.Keys[0].Deleted {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"joined":3`) || !f.Keys[0].Deleted {
 		t.Fatalf("cancel: %d %s", rec.Code, rec.Body)
 	}
 	if code, out := claimAs(t, d, lee, link.Key, "Lee", d.cfg.Apps[0]); code != http.StatusForbidden || out["code"] != codeNotInvited {
@@ -2393,7 +2413,7 @@ func TestGroupInvite(t *testing.T) {
 		t.Error("the cancel removed those who joined")
 	}
 	// A canceled link isn't named as open.
-	if rr, err := d.revoke(id, "", false); err != nil || len(rr.Removed) != 1 || len(rr.OpenGroups) != 0 {
+	if rr, err := d.revoke(id, "", false); err != nil || len(rr.Removed) != 2 || len(rr.OpenGroups) != 0 {
 		t.Errorf("revoke by the invite's ID: %+v %v", rr, err)
 	}
 }

@@ -225,11 +225,13 @@ a node's key expires within 30 days.
   direction of text or with `=?`, which apps would read as an encoded name. A name that
   merely looks like another isn't refused, so apps tell you apart from guests by role,
   never by name. The refusal tells whoever holds the link that a name is taken here, so
-  each phone learns that at most 3 times per link, and is then refused it. Someone you
-  took off the app can't come back on a phone still in your tailnet; otherwise they can
-  join again as someone new until you stop the link. The invite itself belongs to no one:
-  it never tags a phone ahead of its claim and has no starter copy. Its key is deleted
-  once the tenth device has claimed, when you cancel it, or by the sync once it expires.
+  each phone learns that at most 3 times per link, and is then refused it. The link as a
+  whole answers at most 30 times, 3 for each of its places, and then refuses a taken name
+  as if the phone weren't invited, while a free name still joins. Someone you took off
+  the app can't come back on a phone still in your tailnet; otherwise they can join again
+  as someone new until you stop the link. The invite itself belongs to no one: it never
+  tags a phone ahead of its claim and has no starter copy. Its key is deleted once the
+  tenth device has claimed, when you cancel it, or by the sync once it expires.
   Revoking the invite's ID removes every device that joined with it. Removing a device
   that joined with a group link still open says so, and how to cancel it.
 - A leaked group link is bounded twice. Its places cap who can join the app. And while
