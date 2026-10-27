@@ -488,13 +488,23 @@ It prints a link, a QR code and a message to send. The other sharing commands:
 - `ovenlight revoke Sam`: removes Sam from every app; add `--app <slug>` to remove just
   one.
 - `ovenlight share --cancel <id>`: withdraws an invite that hasn't been used, or a review
-  invite with places left (devices that joined with it keep the app).
+  or group invite with places left (devices that joined with it keep the app).
 - `ovenlight share recipe-box --to "App Review" --review`: an invite for an app store's
   review, which lasts 90 days and works on up to 10 devices
   ([development.md](development.md#app-review-invites)).
+- `ovenlight share recipe-box --group "Family chat"`: one link for a group chat, which
+  works on up to 10 phones for 3 days. Each person types their name as they join and
+  becomes their own guest; a phone that already holds another of your apps joins as the
+  person it belongs to. Anyone who sees the link can join until it's full, so cancel it
+  once everyone's in.
+- `ovenlight guests --move <device ID> --to "Annie"`: when an invite was opened on
+  someone else's phone (a link for Eugene that Annie tapped first), puts that phone, with
+  every app it holds, under someone new, or with `--existing` (or `--person <ID>`
+  instead of `--to`) under someone you already share with. Apps then see it as that
+  person. A phone that joined through a review invite can't be moved.
 
 An invite link works once and expires after 7 days (a review invite's works on up to 10
-devices for 90 days). Your friend's phone joins without waiting for your approval, even
+devices for 90 days, and a group invite's on up to 10 phones for 3 days). Your friend's phone joins without waiting for your approval, even
 if your tailnet has device approval on ([security.md](security.md#invites) says why). You
 can also share apps and remove guests in Ovenlight on your phone: touch and hold one of
 your apps, or open People & Sharing under the More button.

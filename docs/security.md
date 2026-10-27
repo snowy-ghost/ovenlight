@@ -210,6 +210,16 @@ a node's key expires within 30 days.
   but the connector refuses one that hasn't claimed, and `guests` lists it for you to
   remove. Removing one of its devices doesn't keep that phone out while places remain:
   it can join again and claim. To end it, revoke the person or the invite's ID.
+- A group invite, for a group chat (`share --group "Family chat"`, or from Ovenlight), has
+  a reusable key too, valid for 3 days, and up to 10 devices can claim it. A group link
+  is a credential that admits up to 10 devices for 3 days, so anyone who sees the chat,
+  or a message forwarded from it, can join until it's full, expires or you cancel it.
+  Each phone joins as whoever types their name on it, unchecked, or as the person it
+  already belongs to; two people can join as "Annie", told apart by person ID and device.
+  The invite itself belongs to no one: it never tags a phone ahead of its claim and has
+  no starter copy. Its key is deleted once the tenth device has claimed, when you cancel
+  it, or by the sync once it expires. Revoking the invite's ID removes every device that
+  joined with it.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
@@ -224,8 +234,8 @@ a node's key expires within 30 days.
   gains nothing, so the invite stays open for whoever else it was meant for. Review
   invites never move.
 - Making an invite with `share` takes a terminal. The MCP server can't share at all.
-- `share --cancel <id>` withdraws an unused invite, or a review invite with places left
-  (devices that joined with it keep the app), and deletes its key. If the delete
+- `share --cancel <id>` withdraws an unused invite, or a review or group invite with
+  places left (devices that joined with it keep the app), and deletes its key. If the delete
   fails (an expired API token, say), the connector refuses the invite at once, retries
   the delete on each sync, and `--cancel` says the key still works until then.
 - When the person already has a phone in your tailnet for another of your apps
@@ -237,10 +247,20 @@ a node's key expires within 30 days.
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
 stamp. What protects you is the invite: it works once, for 7 days (a review invite, on
-up to 10 devices for 90 days), and only for one app, since the policy lets its guest tag
+up to 10 devices for 90 days, and a group invite, on up to 10 for 3 days), and only for
+one app, since the policy lets its guest tag
 reach that app alone. You can remove anyone at any time. If a stranger uses a forwarded
 link first, a single-use invite doesn't work for the guest you invited, and your guest
 list shows who has it, so you can remove them.
+
+When an invite was opened on someone else's phone, `guests --move` (in a terminal) or
+"This is someone else" in Ovenlight's People & Sharing puts that phone, with every app it
+holds, under another person. Apps see it as that person from its next request, since its open connections end.
+Its feedback moves with it. Its notification registrations follow it, so the old person's
+notifications stop reaching it, and the next mailbox round replaces the copies it held as
+the old person, whatever the pace. Its tags follow the new person's open invites. What it
+did inside an app as the old person stays in that app's own data, which Ovenlight can't
+reach. A phone that joined through a review invite can't be moved.
 
 ## Revocation
 
@@ -446,6 +466,7 @@ somewhere that isn't the owner's, so it is sealed like a message.
   answer the owner, status and headers included. So the owner's searches and personal
   pages never reach them, nor the path of any page the owner opened. A leaked link opens
   the starter until the invite is claimed, canceled or expires, as it can already join.
+  A group invite has no starter: it belongs to no one, so there's no one to build it as.
 - **Retention.** The relay deletes a starter when its invite expires, and everything a
   connector keeps 30 days after the connector last wrote with a purchase that counts.
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
