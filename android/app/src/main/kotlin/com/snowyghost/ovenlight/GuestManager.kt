@@ -81,13 +81,8 @@ class GuestManager(
             }
         }
         node.onAppNames = { names -> registry.renameShared(id, names) }
-        // Moving the phone to another person renames it there, and its copies were the person's before.
-        node.onGuestName = { name ->
-            if (store[id]?.let { it.guestName != name } == true) {
-                store.update(id) { it.copy(guestName = name) }
-                KeepWarmSession.personChanged(registry.apps.filter { it.membershipID == id }.map { it.dataStoreID })
-            }
-        }
+        // Moving the phone to another person renames it there.
+        node.onGuestName = { name -> if (store[id]?.let { it.guestName != name } == true) store.update(id) { it.copy(guestName = name) } }
         // The connector can't say "not invited" through a path that's gone: the owner stopped
         // sharing an app with a guest who keeps another (see GuestProbe.absentHosts).
         node.onPeersGone = { hosts ->

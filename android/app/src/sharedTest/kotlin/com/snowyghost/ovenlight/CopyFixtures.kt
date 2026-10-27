@@ -14,8 +14,8 @@ class Answer(val path: String, val status: Int = 200, val headers: Map<String, S
 
 fun sha(text: String) = CopyManifest.sha256(text.toByteArray())
 
-/** A manifest as the connector writes it, for [answers]. */
-fun manifest(answers: List<Answer>, made: String = "2026-10-11T14:02:07Z"): ByteArray {
+/** A manifest as the connector writes it, for [answers], built for [person]. */
+fun manifest(answers: List<Answer>, made: String = "2026-10-11T14:02:07Z", person: String = "guest:p-sam"): ByteArray {
     val entries = answers.map {
         JsonObject(
             mapOf(
@@ -26,7 +26,7 @@ fun manifest(answers: List<Answer>, made: String = "2026-10-11T14:02:07Z"): Byte
         )
     }
     val whoami = JsonObject(
-        mapOf("role" to "guest", "user" to "Sam", "userId" to "guest:p-sam", "app" to "recipes", "appName" to "Recipe Box", "owner" to "Riley")
+        mapOf("role" to "guest", "user" to "Sam", "userId" to person, "app" to "recipes", "appName" to "Recipe Box", "owner" to "Riley")
             .mapValues { JsonPrimitive(it.value) },
     )
     return JsonObject(mapOf("version" to JsonPrimitive(1), "made" to JsonPrimitive(made), "whoami" to whoami, "entries" to JsonArray(entries)))

@@ -57,6 +57,9 @@ internal object MailboxVectors {
     fun plain(kind: String): ByteArray =
         json.getValue("manifests").jsonArray.map { it.jsonObject }.first { it.string("kind") == kind }.getValue("plain").jsonPrimitive.content.toByteArray()
 
+    /** The ID of the person the copy was built for. */
+    val person = Json.parseToJsonElement(plain("copy").decodeToString()).jsonObject.getValue("whoami").jsonObject.string("userId")!!
+
     private val body = json.getValue("body").jsonObject
     val bodyPlain = body.getValue("plain").jsonPrimitive.content
     val bodySHA256 = body.getValue("sha256").jsonPrimitive.content
@@ -548,6 +551,26 @@ class MailboxTests {
         assertEquals(AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
     }
 
+    /**
+     * After a move, a copy built for the phone's new person replaces the one here though made
+     * before it, direct or from the mailbox: the connector may hand on the copy another of that
+     * person's phones brought first. The same person's older copy is still refused.
+     */
+    @Test
+    fun testACopyForAnotherPersonReplacesANewerOne() = runTest {
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie")
+        assertThrows(IllegalArgumentException::class.java) { commitDirect(made = "2026-10-24T07:00:00Z", into = storeID, person = "guest:p-annie") }
+        commitDirect(made = "2026-10-24T07:00:00Z", into = storeID)
+        assertEquals(MailboxVectors.person, store.stamp(storeID, now)?.person)
+
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-annie")
+        // As a wake before Ovenlight has come to the front, whose store has read no stamps.
+        store = CopyStore(store.root, seal)
+        mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
+        assertEquals("the mailbox's, made the day before", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(MailboxVectors.person, store.stamp(storeID, now)?.person)
+    }
+
     /** A revocation made before the copy here, as a relay could replay to a guest invited again whose copies since came direct, is refused by fetch and by wake. */
     @Test
     fun testARevocationOlderThanTheCopyHereIsRefused() = runTest {
@@ -770,11 +793,11 @@ class MailboxTests {
         assertNull(misses.counts(host))
     }
 
-    /** A copy brought from the computer, made at [made], at [at]. */
-    private fun commitDirect(made: String, into: UUID, at: Instant = now) {
+    /** A copy brought from the computer, made at [made], at [at], built for [person]. */
+    private fun commitDirect(made: String, into: UUID, at: Instant = now, person: String = MailboxVectors.person) {
         val body = MailboxVectors.bodyPlain
         store.writeBody(body.toByteArray(), MailboxVectors.bodySHA256, into)
-        store.commit(manifest(listOf(Answer("/", body = body)), made = made), at, into)
+        store.commit(manifest(listOf(Answer("/", body = body)), made = made, person = person), at, into)
     }
 
     /** The vectors' [kind] manifest as its computer would make it at [made], with [seq] if given. */

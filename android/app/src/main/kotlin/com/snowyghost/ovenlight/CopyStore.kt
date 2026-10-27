@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
@@ -39,7 +40,13 @@ import kotlinx.serialization.json.jsonObject
  * answered each path this person's devices used. Bodies are fetched by their SHA-256 from
  * `/__ovenlight/copy/<sha256>`.
  */
-data class CopyManifest(val version: Int, val made: Instant, val entries: List<Entry>) {
+data class CopyManifest(
+    val version: Int,
+    val made: Instant,
+    val entries: List<Entry>,
+    /** The ID of the person the connector built the copy for (its whoami's `userId`). */
+    val person: String? = null,
+) {
     data class Entry(val path: String, val status: Int, val headers: Map<String, String>, val body: String, val size: Long) {
         companion object {
             val decoder = ObjectDecoder("CopyManifest.Entry") { fields ->
@@ -82,7 +89,10 @@ data class CopyManifest(val version: Int, val made: Instant, val entries: List<E
         fun decode(data: ByteArray): CopyManifest? {
             val json = runCatching { Json.parseToJsonElement(data.decodeToString()).jsonObject }.getOrNull() ?: return null
             val manifest = runCatching {
-                CopyManifest(Math.toIntExact(json.requiredInt("version")), json.requiredDate("made"), EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements)
+                CopyManifest(
+                    Math.toIntExact(json.requiredInt("version")), json.requiredDate("made"), EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,
+                    (json["whoami"] as? JsonObject)?.string("userId"),
+                )
             }.getOrNull()?.takeIf { it.version == VERSION } ?: return null
             val paths = mutableSetOf<String>()
             val entries = manifest.entries.filter { entry ->
@@ -257,8 +267,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         if (stamps.put(storeID, known) != known) mutableStamped.update { it + 1 }
     }
 
-    /** When a copy was made, and when this phone brought it. */
-    data class Stamp(val made: Instant, val fetched: Instant)
+    /** When a copy was made, when this phone brought it, and whom it was built for. */
+    data class Stamp(val made: Instant, val fetched: Instant, val person: String?)
 
     private sealed interface Known {
         data class Copy(val stamp: Stamp) : Known
@@ -323,15 +333,15 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             discard(storeID, opened.sealed)
             return null
         }
-        know(storeID, Known.Copy(Stamp(manifest.made, fetched)))
+        know(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person)))
         return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), fetched, directory(storeID), seal)
     }
 
-    /** What [warm] reads of `copy.json`, which [commit] checked whole: only the dates, none of its entries. */
+    /** What [warm] reads of `copy.json`, which [commit] checked whole: the dates and the person, none of its entries. */
     @Serializable
     private class StampFile(val fetched: String, val manifest: Manifest) {
         @Serializable
-        class Manifest(val version: Int, val made: String)
+        class Manifest(val version: Int, val made: String, val whoami: JsonElement? = null)
     }
 
     /**
@@ -388,7 +398,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             discard(storeID, opened.sealed)
             return Known.None
         }
-        return Known.Copy(Stamp(made, fetched))
+        return Known.Copy(Stamp(made, fetched, (file.manifest.whoami as? JsonObject)?.string("userId")))
     }
 
     /** Whether the store has a copy, readable or not yet. */
@@ -405,8 +415,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here, and
-     * it mustn't be older than the copy it replaces, which may have come from the computer or
-     * the mailbox. Bodies it doesn't name then go.
+     * the store mustn't hold a newer one of the same person's ([holdsNewer]). Bodies it doesn't
+     * name then go.
      */
     fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID) {
         val decoded = CopyManifest.decode(manifest)
@@ -414,17 +424,32 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         val sealedFile = sealed(file, storeID, COPY_FILE)
         locked(storeID) {
             require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
-            require(made(storeID)?.isAfter(decoded.made) != true) { "older than the copy here" }
+            // The lock is never held while a file is opened.
+            require(!holdsNewer(decoded, storeID, read = false)) { "older than the same person's copy here" }
             making(storeID)
             write(copyFile(storeID), sealedFile)
             // After the copy, so a write cut short leaves it older, never newer, than the copy. No
             // later than it came: one made while its computer's clock ran ahead would otherwise
             // hold back every later copy and revocation until real time caught up.
             runCatching { write(File(directory(storeID), MADE_FILE), minOf(decoded.made, fetched).toString().toByteArray()) }
-            know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS))))
+            know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS), decoded.person)))
             val named = decoded.entries.map { it.body }.toSet() + COPY_FILE + MADE_FILE
             directory(storeID).listFiles()?.filter { it.name !in named }?.forEach { it.delete() }
         }
+    }
+
+    /**
+     * Whether the store holds a copy [copy] mustn't replace: the same person's, made after it
+     * ([made]), from the computer or the mailbox. Another person's never holds it back: after a
+     * move, the connector may hand on the new person's copy made before it. One whose person
+     * isn't known counts as the same person's: one not readable yet, as while the phone is
+     * locked, and without [read], one [warm] hasn't read. With it, the copy file is read as [warm]
+     * reads it, so only before a copy's bodies are written: a bad one goes with its folder.
+     */
+    fun holdsNewer(copy: CopyManifest, storeID: UUID, read: Boolean = true): Boolean {
+        if (made(storeID)?.isAfter(copy.made) != true) return false
+        val held = stamps[storeID] ?: if (read) read(storeID, Instant.now()).let { stamps.putIfAbsent(storeID, it) ?: it } else null
+        return (held as? Known.Copy)?.let { it.stamp.person == copy.person } ?: true
     }
 
     fun remove(storeID: UUID) = locked(storeID) {
