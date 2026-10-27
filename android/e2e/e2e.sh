@@ -85,8 +85,8 @@
 # sealed at the connector's round; with the connector stopped and the phone's own copy deleted, a
 # look fetches the copy from the mailbox, which opens read-only at the app's address; once Pilot
 # Light lapses, the phone deletes its registration and registers without its address. Then a fresh
-# guest opens an invite with the connector stopped and gets its starter copy, which keeps its
-# storage once the claim lands; a message no key opens shows nothing; removed with Ovenlight in
+# guest opens an invite with the connector stopped and gets its starter copy, and the live app
+# starts in a fresh store once the claim lands; a message no key opens shows nothing; removed with Ovenlight in
 # the background and the network off, the guest's wake reaches the fake at normal priority with
 # the removed record, which wipes the copy, ends access and deletes the registration. Last, the
 # owner's pass again with Play services disabled, with no address and no question about
@@ -1188,15 +1188,15 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
   shot pilotlight-starter
   note "the starter copy opened: $(screen_text | grep -E '^(origin|kept|save|copy at) ' | tr '\n' '|')"
 
-  say "pilotlight: the connector back, the claim lands, and the app keeps the starter's storage"
+  say "pilotlight: the connector back, the claim lands, and the app starts in a fresh store, keeping nothing the starter stored"
   since_claim=$(phone_now)
   start_connector
   start=$SECONDS
-  await_text 120 live "kept yes" || { shot pilotlight-claim-failed; fail "Recipes didn't go live with its storage: $(screen_text | tr '\n' '|')"; }
+  await_text 120 live "kept null" || { shot pilotlight-claim-failed; fail "Recipes didn't go live in a fresh store: $(screen_text | tr '\n' '|')"; }
   logged "$since_claim" "claimed recipes.$BASE" || fail "no claim landed: $(a logcat -d -T "$since_claim" -s Ovenlight 2>/dev/null | tail -20)"
   c guests --config $D/config.json --state $D/st > $D/guests.txt 2>&1 || true
   grep Sam $D/guests.txt >/dev/null || fail "the connector doesn't list Sam: $(cat $D/guests.txt)"
-  note "claimed, and live with kept yes, $((SECONDS - start)) s after the connector served"
+  note "claimed, and live in a fresh store (kept null), $((SECONDS - start)) s after the connector served"
 
   say "pilotlight: Keep Warm for guests, and Sam's phone registers its FCM address once a reply says push"
   until_ok 60 registration guest - 0 || fail "no registration for Sam's phone: $(cat $D/st/push.json)"
