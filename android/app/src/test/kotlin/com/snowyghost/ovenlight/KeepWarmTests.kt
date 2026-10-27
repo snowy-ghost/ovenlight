@@ -1228,9 +1228,14 @@ class KeepWarmTests {
                 val context = "seed $seed, step $step"
                 val move = random.nextInt(9)
                 // A drop runs once the main thread is free, before the work of any step that waits.
-                if (move >= 2 && dropping) {
-                    assertTrue("$context: the person changed, and no fetch asked for theirs", phone.asked())
-                    dropping = false
+                if (move >= 2) {
+                    if (dropping) {
+                        assertTrue("$context: the person changed, and no fetch asked for theirs", phone.asked())
+                        dropping = false
+                    }
+                    // No fetch under way, so the next ask is a drop's.
+                    while (true) (KeepWarmSession.fetches[id] ?: break).run { cancel(); join() }
+                    while (phone.asks.tryReceive().isSuccess) continue
                 }
                 when (move) {
                     0 -> who = people[1 - people.indexOf(who)]
@@ -1242,8 +1247,6 @@ class KeepWarmTests {
                         if (person != null) box.serveCopy(clock.toString(), slotSeq, person) else box.serveOff(clock.toString(), slotSeq)
                     }
                     2, 3 -> {
-                        // What asked before, so the drop's own ask counts.
-                        while (phone.asks.tryReceive().isSuccess) continue
                         phone.person = who
                         dropping = expected?.let { it != who } ?: false
                         if (move == 2) phone.nodes.rediscover() else node.canReach(app)
