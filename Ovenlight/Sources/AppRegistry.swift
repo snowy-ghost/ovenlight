@@ -233,9 +233,11 @@ final class AppRegistry: ObservableObject {
     /// use fails. So the data is cleared at once, and the store itself is removed once
     /// it's free: retried here, and swept at the next launch.
     private static func removeDataStore(_ id: UUID) async {
-        // A Keep Warm copy is part of what the store keeps: a fetch under way ends first.
+        // A Keep Warm copy is part of what the store keeps, and so is what the mailbox staged
+        // for it: a fetch under way ends first.
         await KeepWarmSession.stopFetching(id)
         CopyStore.shared.remove(id)
+        Mailbox.shared.removeStaged(id)
         _ = WKWebsiteDataStore.default()
         await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         for delay in [0.0, 1, 2, 4, 8] {
@@ -257,6 +259,7 @@ final class AppRegistry: ObservableObject {
         #endif
         if readInFull {
             CopyStore.shared.sweep(keeping: Set(apps.map(\.dataStoreID)))
+            Mailbox.shared.sweepStaged(keeping: Set(apps.map(\.dataStoreID)))
             await CopyContentRules.sweep(keeping: Set(apps.map(\.host)))
         }
         _ = WKWebsiteDataStore.default()

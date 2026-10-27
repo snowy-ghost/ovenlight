@@ -252,7 +252,7 @@ struct Mailbox: Sendable {
     /// Opens and commits a copy staged while the iPhone was locked, now that it isn't. What
     /// was staged stays only if this was cut short.
     func finishStaged(_ target: Target, now: Date = .now) async -> Outcome? {
-        let folder = stagingFolder(target)
+        let folder = stagingFolder(target.storeID)
         guard let sealed = try? Data(contentsOf: folder.appendingPathComponent("manifest")) else { return nil }
         defer { if !Task.isCancelled { try? FileManager.default.removeItem(at: folder) } }
         guard let records = ledger.read() else { return .failed }
@@ -269,21 +269,34 @@ struct Mailbox: Sendable {
     }
 
     func hasStaged(_ target: Target) -> Bool {
-        FileManager.default.fileExists(atPath: stagingFolder(target).appendingPathComponent("manifest").path)
+        FileManager.default.fileExists(atPath: stagingFolder(target.storeID).appendingPathComponent("manifest").path)
     }
 
-    private func stagingFolder(_ target: Target) -> URL {
-        staging.appendingPathComponent(target.slot, isDirectory: true)
+    /// The store is going, or its copy was revoked: what was staged for it goes too.
+    func removeStaged(_ storeID: UUID) {
+        try? FileManager.default.removeItem(at: stagingFolder(storeID))
+    }
+
+    /// Deletes what was staged for stores no app uses, as a removal cut short leaves it.
+    func sweepStaged(keeping storeIDs: Set<UUID>) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: staging.path)) ?? []
+            where !(UUID(uuidString: name).map(storeIDs.contains) ?? false) {
+            try? FileManager.default.removeItem(at: staging.appendingPathComponent(name))
+        }
+    }
+
+    private func stagingFolder(_ storeID: UUID) -> URL {
+        staging.appendingPathComponent(storeID.uuidString, isDirectory: true)
     }
 
     private func stagedETag(_ target: Target) -> String? {
         guard hasStaged(target) else { return nil }
-        return (try? String(contentsOf: stagingFolder(target).appendingPathComponent("etag"), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
+        return (try? String(contentsOf: stagingFolder(target.storeID).appendingPathComponent("etag"), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// A body object as staged, or else from the relay.
     private func stagedFirst(_ target: Target) -> Fetch {
-        let folder = stagingFolder(target)
+        let folder = stagingFolder(target.storeID)
         return { chunk, size in
             if let staged = try? Data(contentsOf: folder.appendingPathComponent(chunk)) { return staged }
             return await fetchBody(chunk, size: size)
@@ -306,6 +319,7 @@ struct Mailbox: Sendable {
             // `seq` floor, so a genuine old revocation could otherwise end a later invite.
             if let made = store.made(of: target.storeID), made > manifest.made { return .refused }
             store.remove(target.storeID)
+            removeStaged(target.storeID)
             ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)
             return manifest.kind == "removed" ? .removed : .off
         case "copy":
@@ -335,7 +349,7 @@ struct Mailbox: Sendable {
             guard await bring(copy, sealed: manifest.sealedBodies, into: target.storeID, fetch: fetch), !Task.isCancelled,
                   (try? store.commit(manifest: plain, fetched: min(now, copy.made), for: target.storeID)) != nil else { return .failed }
             ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
-            try? FileManager.default.removeItem(at: stagingFolder(target))
+            removeStaged(target.storeID)
             return .updated
         default:
             return .failed
@@ -371,7 +385,7 @@ struct Mailbox: Sendable {
     /// staged stay, so a wake cut short doesn't fetch them again.
     private func stage(_ sealed: Data, etag: String?, copy: CopyManifest, sealedBodies: [String: MailboxManifest.Entry],
                        for target: Target) async -> Bool {
-        let folder = stagingFolder(target)
+        let folder = stagingFolder(target.storeID)
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         let missing = copy.entries.filter { !store.hasBody($0.body, in: target.storeID) }
         guard missing.allSatisfy({ sealedBodies[$0.body] != nil }) else { return false }

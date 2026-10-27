@@ -299,6 +299,33 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertFalse(mailbox.hasStaged(target))
     }
 
+    /// A revocation, by wake or fetched, takes what was staged for the copy too: it would
+    /// otherwise wait as ciphertext for good.
+    func testARevocationTakesWhatWasStaged() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        let removed = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
+        XCTAssertEqual(removed, .removed)
+        XCTAssertFalse(mailbox.hasStaged(target), "by wake")
+        try setUpWithError()
+        let restaged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(restaged, .staged)
+        try serve("off", etag: "\"2\"")
+        let off = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(off, .off)
+        XCTAssertFalse(mailbox.hasStaged(target), "fetched")
+    }
+
+    /// What was staged for a store no app uses goes with the sweep of copies.
+    func testStagedCopiesOfStoresGoneAreSwept() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        mailbox.sweepStaged(keeping: [storeID])
+        XCTAssertTrue(mailbox.hasStaged(target))
+        mailbox.sweepStaged(keeping: [])
+        XCTAssertFalse(mailbox.hasStaged(target))
+    }
+
     /// A copy older than a copy may be kept is refused, so the relay can't serve the last
     /// one again once it's deleted here. The same one is taken again while it's young, as
     /// after Clear Data.
