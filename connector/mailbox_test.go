@@ -966,7 +966,6 @@ func TestMailboxScenarios(t *testing.T) {
 	}{
 		{"429 per IP", "/v1/box/index", &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Minute}, time.Minute},
 		{"429 daily cap", "", &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}, 10 * time.Hour},
-		{"403 over_quota", "", &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}, time.Hour},
 		{"403 too_many_connectors", "/v1/box/index", &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}, time.Hour},
 		{"503", "", &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}, 0},
 		{"unreachable", "/v1/box/index", errCut, 0},
@@ -1093,7 +1092,8 @@ func TestMailboxScenarios(t *testing.T) {
 					t.Fatal("a body cut off held back a copy without it")
 				}
 			}
-			if due := s.d.pilot.box.nextRound(s.clock.now()); due.After(s.clock.now().Add(mailboxRetry)) {
+			// Three rounds in a row not answered in full: the waits went 5, 10 and 20 minutes.
+			if due := s.d.pilot.box.nextRound(s.clock.now()); !due.Equal(s.clock.now().Add(4 * mailboxRetry)) {
 				t.Errorf("the next round is due in %v", due.Sub(s.clock.now()))
 			}
 			s.refuseFor(nil)
@@ -1179,13 +1179,20 @@ func TestMailboxScenarios(t *testing.T) {
 			s.round(mailboxPace)
 			s.relay.mu.Lock()
 			s.relay.putHook = nil
-			landed := owner
+			landed, cut := owner, tablet
 			if stalled == slotOf(t, owner.device) {
-				landed = tablet
+				landed, cut = tablet, owner
 			}
 			s.relay.mu.Unlock()
 			if w := s.relay.calls("/v1/wake"); len(w) != wakes+1 || !strings.Contains(fmt.Sprint(w[len(w)-1].Body), landed.token) {
 				t.Errorf("wakes after the round was cut off: %v", w[wakes:])
+			}
+			// The relay answered in time all the round asked, so no wait follows: a write
+			// brings the next round a minute on, which sends the copy cut off.
+			s.write("coach")
+			s.live(mailboxAfterWrite)
+			if !s.current(cut) {
+				t.Error("the copy the round's deadline cut off didn't go a minute after a write")
 			}
 		}},
 		{"7 a revocation's wake outlasts the hour's two", func(t *testing.T, s *scene) {
@@ -2123,11 +2130,11 @@ func TestMailboxScenarios(t *testing.T) {
 			a := s.apps["coach"]
 			builds := func() int { a.mu.Lock(); defer a.mu.Unlock(); return len(a.copied) }
 			s.refuseFor(func(string) *push.Error { return errCut })
-			// Each round the relay doesn't answer waits twice as long as the last: 5, 10,
-			// 20, 40 and 80 minutes, so 6 rounds in 3 hours, not 37, each building both
-			// copies at most.
+			// Each round the relay doesn't answer waits twice as long as the last, up to
+			// mailboxRetryMax: 5, 10, 20 and then 30 minutes, so 8 rounds in 3 hours, not
+			// 37, each building both copies at most.
 			from := builds()
-			if rounds := s.live(3 * time.Hour); rounds != 6 || builds()-from > 6*2 {
+			if rounds := s.live(3 * time.Hour); rounds != 8 || builds()-from > 8*2 {
 				t.Errorf("3 hours out of reach: %d rounds, %d copies built", rounds, builds()-from)
 			}
 			// A write waits for the wait's end too, and once the relay answers, the waits
@@ -2265,6 +2272,156 @@ func TestMailboxScenarios(t *testing.T) {
 		s.live(40 * time.Minute)
 		if !s.current(owner) {
 			t.Error("the write didn't land once the relay answered")
+		}
+	}})
+	// After a long outage, a removal goes as soon as the relay answers again, and one made
+	// during it within mailboxRetryMax of then.
+	cases = append(cases, scenario{"27 removals after a long outage", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		sam, lee := s.guest("coach", "Sam", samDev), s.guest("coach", "Lee", leeDev)
+		tablet, phone := s.phone("coach", samDev, "Sam", "b2", true), s.phone("coach", leeDev, "Lee", "d4", true)
+		s.round(0)
+		s.refuseFor(func(string) *push.Error { return errCut })
+		s.live(6 * time.Hour)
+		s.remove(lee)
+		phone.want = mailbox.KindRemoved
+		s.live(time.Hour)
+		s.refuseFor(nil)
+		back := s.clock.now()
+		for s.manifest(phone).Kind != mailbox.KindRemoved && s.clock.now().Before(back.Add(mailboxRetryMax)) {
+			s.tick(time.Minute)
+		}
+		if got := s.manifest(phone); got.Kind != mailbox.KindRemoved {
+			t.Errorf("%v after the relay answered again, Lee's slot: %+v", s.clock.now().Sub(back), got)
+		}
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		s.tick(0)
+		if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+			t.Errorf("a removal once the relay answers again: %+v", got)
+		}
+	}})
+	// A body that gets no answer goes again within mailboxRetry, however long ago the app
+	// was last written to, and while it gets none the waits double.
+	cases = append(cases, scenario{"28 a body with no answer on a quiet app", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		var tries []time.Time
+		s.refuseFor(func(path string) *push.Error {
+			if !strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+				return nil
+			}
+			if tries = append(tries, s.clock.now()); len(tries) > 2 {
+				return nil
+			}
+			return errCut
+		})
+		s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.live(time.Hour)
+		s.relay.mu.Lock()
+		at := slices.Clone(tries)
+		s.relay.mu.Unlock()
+		if s.relay.object(slotOf(t, tablet.device)) == nil || !s.current(tablet) || len(at) != 3 ||
+			at[1].Sub(at[0]) != mailboxRetry || at[2].Sub(at[1]) != 2*mailboxRetry {
+			t.Errorf("Sam's first copy, its body tried at %v", at)
+		}
+		s.refuseFor(nil)
+	}})
+	// Writes through one app bring a round a minute, which builds another app's unchanged
+	// copy once a pace at most.
+	cases = append(cases, scenario{"29 a write storm through another app", func(t *testing.T, s *scene) {
+		zeta := s.addApp("zeta")
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("zeta", ownerID, "Alex", "f6", true)
+		s.round(0)
+		builds := func() (n int) {
+			zeta.mu.Lock()
+			defer zeta.mu.Unlock()
+			for _, asked := range zeta.asked {
+				if strings.HasSuffix(asked, " /") {
+					n++
+				}
+			}
+			return n
+		}
+		from, rounds := builds(), 0
+		for range 120 {
+			s.write("coach")
+			if s.tick(30 * time.Second) {
+				rounds++
+			}
+		}
+		if got := builds() - from; rounds < 40 || got > 5 {
+			t.Errorf("an hour of writes through coach: %d rounds, %d builds of zeta's unchanged copy", rounds, got)
+		}
+		if s.live(2 * mailboxAfterWrite); !s.current(owner) {
+			t.Error("coach's last write didn't land")
+		}
+	}})
+	// The relay checks its quota object by object: one past it waits as a refused one does
+	// and the rest go, but a second in the round means the box is full, which holds the
+	// mailbox an hour, and then both go again.
+	cases = append(cases, scenario{"30 objects past the quota", func(t *testing.T, s *scene) {
+		s.addApp("zeta")
+		coach, zeta := s.phone("coach", ownerID, "Alex", "a1", true), s.phone("zeta", ownerID, "Alex", "f6", true)
+		s.round(0)
+		over := func(slots ...string) {
+			s.refuseFor(func(path string) *push.Error {
+				if slices.Contains(slots, strings.TrimPrefix(path, "/v1/box/")) {
+					return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+				}
+				return nil
+			})
+		}
+		over(slotOf(t, coach.device))
+		s.write("coach")
+		s.write("zeta")
+		s.live(time.Hour)
+		if held := s.d.pilot.view().MailboxHeldUntil; s.current(coach) || !s.current(zeta) || s.putsTo(slotOf(t, coach.device)) != 2 || held != nil {
+			t.Fatalf("an hour with coach's copy past the quota: coach's current %v, sent %d times; zeta's current %v; held until %v",
+				s.current(coach), s.putsTo(slotOf(t, coach.device))-1, s.current(zeta), held)
+		}
+		over(slotOf(t, coach.device), slotOf(t, zeta.device))
+		s.write("coach")
+		s.write("zeta")
+		s.live(mailboxAfterWrite)
+		if v := s.d.pilot.view(); v.MailboxHeldUntil == nil || !v.MailboxHeldUntil.Equal(s.clock.now().Add(time.Hour)) || v.MailboxHeldFor != push.CodeOverQuota {
+			t.Errorf("after a second object past the quota, held until %v for %q", v.MailboxHeldUntil, v.MailboxHeldFor)
+		}
+		s.refuseFor(nil)
+		s.live(time.Hour)
+		if !s.current(coach) || !s.current(zeta) {
+			t.Errorf("after the hold: coach's current %v, zeta's %v", s.current(coach), s.current(zeta))
+		}
+	}})
+	// A refusal of this computer holds the mailbox back only under the proof the relay
+	// refused: under a newer one an answer hands on, a round goes at once.
+	cases = append(cases, scenario{"31 a refusal, then a new proof", func(t *testing.T, s *scene) {
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		s.refuseFor(func(path string) *push.Error {
+			if path == "/v1/box/index" {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}
+			}
+			return nil
+		})
+		s.write("coach")
+		s.live(mailboxAfterWrite)
+		if s.d.pilot.view().MailboxHeldUntil == nil {
+			t.Fatal("no hold after the relay refused the computer")
+		}
+		s.refuseFor(nil)
+		old, _ := s.d.pilot.current()
+		s.d.pilot.answered(old, signedTransaction(monthly, wireT0.Add(60*24*time.Hour)), time.Time{})
+		if held := s.d.pilot.view().MailboxHeldUntil; held != nil {
+			t.Errorf("under the new proof, held until %v", held)
+		}
+		if s.tick(0); !s.current(owner) {
+			t.Error("the write didn't land under the new proof")
 		}
 	}})
 	for _, c := range cases {
