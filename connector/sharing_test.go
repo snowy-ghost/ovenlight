@@ -1191,11 +1191,18 @@ func TestMoveDeviceRefusals(t *testing.T) {
 		{"nAnnie", guestRef{Person: "p-nobody"}, "no one you share with"},
 		{"nAnnie", guestRef{}, "say who"},
 		{"nReview", guestRef{To: "Annie"}, "review invite can't be moved"},
+		// Kim was taken off coach, which Annie's phone holds, and is still someone the
+		// owner shares with through the open chores invite.
+		{"nAnnie", guestRef{Person: "p-kim"}, "you took Kim off coach"},
 	} {
 		st := moveScene(true)
 		st.Guests = append(st.Guests, Guest{DeviceID: "nGone", Person: "p-gone", Name: "Gone", App: "coach", RemovedAt: &t0})
+		if c.ref.Person == "p-kim" {
+			st.Guests[3].RemovedAt = &t0
+		}
 		before := moveScene(true)
 		before.Guests = append(before.Guests, st.Guests[len(st.Guests)-1])
+		before.Guests[3].RemovedAt = st.Guests[3].RemovedAt
 		_, err := st.moveDevice(c.device, c.ref)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s to %+v: %v, want %q", c.device, c.ref, err, c.want)
@@ -1237,4 +1244,64 @@ func parseInviteLink(s string) (InviteLink, error) {
 		return InviteLink{}, errors.New("invite link is missing a field")
 	}
 	return l, nil
+}
+
+// A group joiner's name is refused when it reads as a name or an ID already here: the
+// comparison drops what doesn't show, composes, folds case and treats every space alike.
+func TestGroupNamesThatReadAlike(t *testing.T) {
+	st := sharingState{
+		Guests: []Guest{
+			{DeviceID: "nEu", Person: "p-eu", Name: "Eugene", App: "coach"},
+			{DeviceID: "nZoe", Person: "p-zoe", Name: "Zoë", App: "coach"},
+			{DeviceID: "nMa", Person: "p-ma", Name: "Mary Ann", App: "coach"},
+		},
+		Invites:   []Invite{sentInvite("i-kim", "Kim", "notes", "k-kim")},
+		Groups:    []Invite{groupInvite()},
+		OwnerName: "Alex Rivera",
+	}
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nNew", DeviceName: "new-phone"}
+	for _, name := range []string{
+		"Eugene️", "Eu͏gene", "Eugeneㅤ", "ᅟEugene", "Eugeᅠne", "Eugeneﾠ", "EUGENE",
+		"Mary Ann", "Mary  Ann", " Mary Ann ", "Zoë", "zoË",
+		"Eu\u200bgene", "Zoe\u200b\u0308",
+		"alex", "alex rivera", "Alex Rivera",
+		"g1", "i-kim", "p-eu", "P-ZOE", "nMa",
+	} {
+		var taken errJoinNameTaken
+		if _, _, _, err := st.claimInvite(hashKey("key-group"), "coach", shareableApps, dev, t0, name, "Alex"); !errors.As(err, &taken) {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	// What's kept is the name as typed.
+	inv, g, _, err := st.claimInvite(hashKey("key-group"), "coach", shareableApps, dev, t0, "Zoë  Two", "Alex")
+	if err != nil || g.Name != "Zoë  Two" || inv.Joined != 1 {
+		t.Errorf("Zoë Two: %+v %v", g, err)
+	}
+}
+
+// A group invite whose places are taken refuses another device, though a failed save
+// left its state open.
+func TestFullGroupInviteRefusesWhateverItsState(t *testing.T) {
+	st := sharingState{Groups: []Invite{groupInvite()}}
+	for i := range groupInviteDevices {
+		st.Guests = append(st.Guests, Guest{DeviceID: fmt.Sprint("n", i), Person: fmt.Sprint("p", i), Name: fmt.Sprint("Guest ", i), App: "coach", InviteID: "g1"})
+	}
+	dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nLate", DeviceName: "late"}
+	if _, _, _, err := st.claimInvite(hashKey("key-group"), "coach", shareableApps, dev, t0, "Late", ""); !errors.Is(err, errInviteUsed) {
+		t.Errorf("an eleventh device: %v", err)
+	}
+}
+
+// Inviting someone under a name a group joiner typed says whose it is, and doesn't make
+// choosing them the obvious fix.
+func TestNameTakenThroughAGroupLink(t *testing.T) {
+	st := sharingState{Groups: []Invite{groupInvite()}, Guests: []Guest{{DeviceID: "nMal", Person: "p-mal", Name: "Mom", App: "coach", InviteID: "g1"}},
+		Invites: []Invite{sentInvite("i-kim", "Kim", "notes", "k-kim")}}
+	_, _, err := st.resolvePerson(guestRef{To: "mom"})
+	if err == nil || !strings.Contains(err.Error(), `group link "Family chat" (g1)`) || !strings.HasPrefix(err.Error(), `"Mom" is the name someone typed`) {
+		t.Errorf("Mom: %v", err)
+	}
+	if _, _, err := st.resolvePerson(guestRef{To: "Kim"}); err == nil || !strings.Contains(err.Error(), "is already the name of someone you share with") {
+		t.Errorf("Kim: %v", err)
+	}
 }

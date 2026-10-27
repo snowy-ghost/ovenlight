@@ -215,11 +215,17 @@ a node's key expires within 30 days.
   is a credential that admits up to 10 devices for 3 days, so anyone who sees the chat,
   or a message forwarded from it, can join until it's full, expires or you cancel it.
   A phone that already belongs to someone joins as that person, and any other as whoever
-  types their name on it. The connector refuses a name you or a current guest already go
-  by (ignoring case and invisible characters) and any name, yours included, with
-  characters that change the direction of text, but not one that merely looks like
-  another, so apps tell you apart from guests by role, never by name. Someone you took
-  off the app can't come back with the link. The invite itself belongs to no one: it
+  types their name on it. The connector refuses a name that reads the same as one a
+  current guest goes by, as your Tailscale display name or the name invites show for you,
+  or as a device, invite or person ID here. It compares the names composed (Unicode NFC),
+  without case, without invisible characters (format characters, variation selectors and
+  the other default-ignorable ones, such as the Hangul fillers), with every run of spaces
+  as one and trimmed, and never changes the name it keeps. Any name, yours included, is
+  refused with characters that change the direction of text or with `=?`, which apps
+  would read as an encoded name. A name that merely looks like another isn't refused, so
+  apps tell you apart from guests by role, never by name. Someone you took off the app
+  can't come back on a phone still in your tailnet; otherwise they can join again as
+  someone new until you stop the link. The invite itself belongs to no one: it
   never tags a phone ahead of its claim and has no starter copy. Its key is deleted once
   the tenth device has claimed, when you cancel it, or by the sync once it expires.
   Revoking the invite's ID removes every device that joined with it. Removing a device
@@ -275,13 +281,15 @@ open connections end. When it is the only phone its person ever had, everything 
 person did was done on it: moved to someone new, the person is just renamed, and moved to
 someone you already share with, it takes their ID. Either way the old name's open
 invites go to a new person under that name, so they still reach whoever they were for
-and not this phone. When the person has other phones, this one's feedback moves with it,
-its notification registrations follow it, so the old person's notifications stop
-reaching it, the next mailbox round replaces the copies it held as the old person,
-whatever the pace, and the old person's Keep Warm copies and recorded paths for its apps
-are deleted from this computer. Its tags follow the new person's open invites. What it
-did inside an app as the old person stays in that app's own data, which Ovenlight can't
-reach. A phone that joined through a review invite can't be moved.
+and not this phone, and their starter copies are built again for that person. Whenever
+the phone takes another person's ID, its feedback moves with it, its notification
+registrations follow it, so the old person's notifications stop reaching it, the next
+mailbox round replaces the copies it held as the old person, whatever the pace, and the
+old person's Keep Warm copies and recorded paths for its apps are deleted from this
+computer. Its tags follow the new person's open invites. What it did inside an app as the
+old person stays in that app's own data, which Ovenlight can't reach. A phone can't be
+moved to someone you took off an app it holds, and one that joined through a review
+invite can't be moved at all.
 
 ## Revocation
 
