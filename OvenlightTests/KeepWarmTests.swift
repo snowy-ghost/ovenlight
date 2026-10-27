@@ -2367,17 +2367,42 @@ final class StarterCopyTests: XCTestCase {
                            dataStoreID: storeID, starterExpires: .now - 1, starterInvite: first.invite)
         XCTAssertEqual(guests.starterApp(for: first.invite)?.dataStoreID, storeID)
 
-        // The second invite's claim lands, as its join adds it.
-        let app = registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID, sharedBy: "Riley")
-        XCTAssertEqual(app.dataStoreID, storeID)
+        // The second invite's claim lands, as its join adds it, and the app's first live load
+        // brings it a copy.
+        let app = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID,
+                                                   sharedBy: "Riley"))
         XCTAssertNil(guests.starterApp(for: first.invite))
+        let liveStore = try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(liveStore) }
         await guests.resumePending()
-        XCTAssertNotNil(CopyStore.shared.stamp(for: storeID), "the first invite's expiry took the app's copy")
+        XCTAssertNotNil(CopyStore.shared.stamp(for: liveStore), "the first invite's expiry took the app's copy")
         XCTAssertNotNil(guests.membershipID(for: first.invite), "the first invite went before its withdrawal")
         await guests.cancel(first.invite)
         XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "withdrawing the first invite took the app")
-        XCTAssertNotNil(CopyStore.shared.stamp(for: storeID))
+        XCTAssertNotNil(CopyStore.shared.stamp(for: liveStore))
         await guests.leave(membershipID)
+    }
+
+    /// The claim starts the starter's app in a fresh data store and drops the starter's, copy
+    /// and all: whoever relayed the link could have signed what the starter left there.
+    func testAClaimStartsTheAppInAFreshDataStore() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let storeID = try saveCopy(recipeBox, in: .shared)
+        defer { CopyStore.shared.remove(storeID) }
+        let starter = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: "m1",
+                                                       sharedBy: "Riley", dataStoreID: storeID, starterExpires: .now + 3600,
+                                                       starterInvite: "i0"))
+        let claimed = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: "m1",
+                                                       sharedBy: "Riley"))
+        XCTAssertEqual(claimed.id, starter.id)
+        XCTAssertNotEqual(claimed.dataStoreID, storeID)
+        XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.map(\.dataStoreID), [claimed.dataStoreID])
+        for _ in 0..<50 where CopyStore.shared.stamp(for: storeID) != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the starter's copy went with its store")
+        XCTAssertEqual(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: "m1",
+                                          sharedBy: "Riley")?.dataStoreID, claimed.dataStoreID, "a claim again keeps the app's store")
     }
 
     /// Removing a starter app withdraws its invite, so its claim can't open it again.
@@ -2389,9 +2414,9 @@ final class StarterCopyTests: XCTestCase {
         let waiting = invite()
         await guests.accept(waiting)
         let membershipID = try XCTUnwrap(guests.membershipID(for: waiting.invite))
-        let starter = registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID,
-                                         sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600,
-                                         starterInvite: waiting.invite)
+        let starter = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membershipID,
+                                                       sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600,
+                                                       starterInvite: waiting.invite))
         await guests.remove(starter)
         XCTAssertNil(guests.membershipID(for: waiting.invite), "its claim still waits, to open the starter again")
         await guests.resumePending()
