@@ -83,6 +83,7 @@ type mailboxState struct {
 	holdCode string        // the relay's code for the hold (see refusalCode)
 	seen     time.Time     // the wall clock as last read for due and hold (see setBack)
 	silent   time.Duration // the wait after the last round, while rounds in a row got no answer (see failed)
+	quiet    time.Time     // no round before this, the end of that wait, whatever pokes it
 	tooLarge map[string]bool
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
@@ -167,11 +168,11 @@ func (b *mailboxState) nextRound(now time.Time) time.Time {
 	return b.due
 }
 
-// setBack moves due and hold back as far as the wall clock went back since it was last
-// read, so neither waits out the jump as well. b.mu is held.
+// setBack moves due, hold and quiet back as far as the wall clock went back since it was
+// last read, so none waits out the jump as well. b.mu is held.
 func (b *mailboxState) setBack(now time.Time) {
 	if back := b.seen.Sub(now); back > 0 {
-		b.due, b.hold = b.due.Add(-back), b.hold.Add(-back)
+		b.due, b.hold, b.quiet = b.due.Add(-back), b.hold.Add(-back), b.quiet.Add(-back)
 	}
 	b.seen = now
 }
@@ -304,7 +305,7 @@ func (d *daemon) mailboxRound() {
 	proof, refused := p.current()
 	box.mu.Lock()
 	box.setBack(now)
-	held := now.Before(box.hold) || refused // the round the failure set stays due
+	held := now.Before(box.hold) || now.Before(box.quiet) || refused // the round the failure set stays due
 	if !held {
 		box.due = now.Add(mailboxBackstop)
 	}
@@ -1344,7 +1345,8 @@ func (r *boxRound) retryWake(to push.Address) time.Time {
 // reached: a 402 for an hour (and none goes while the purchase stays refused, see
 // pilot.hold), a rate limit for its Retry-After, another refusal for an hour, and no
 // answer (or a 5xx) for mailboxRetry, twice as long at each such round in a row, up to the
-// backstop, since each round builds every copy before it asks the relay anything.
+// backstop, since each round builds every copy before it asks the relay anything: no
+// write, registration or poke brings a round before that wait ends.
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box
 	var e *push.Error
@@ -1363,7 +1365,7 @@ func (r *boxRound) failed(what string, err error) {
 	box.mu.Lock()
 	if silent {
 		wait = min(max(2*box.silent, mailboxRetry), mailboxBackstop)
-		box.silent = wait
+		box.silent, box.quiet = wait, r.now.Add(wait)
 	} else {
 		box.silent = 0
 	}

@@ -1042,11 +1042,9 @@ func TestMailboxScenarios(t *testing.T) {
 				return nil
 			})
 			s.write("coach")
-			for range 4 {
-				s.round(mailboxRetry)
-			}
+			s.live(time.Hour) // rounds at 1, 6, 16 and 36 minutes
 			s.refuseFor(nil)
-			s.round(mailboxRetry)
+			s.live(time.Hour)
 			if !s.current(owner) || s.relay.putsOf(push.BoxBody) != bodies+1 {
 				t.Fatalf("current %v, bodies sent %d", s.current(owner), s.relay.putsOf(push.BoxBody)-bodies)
 			}
@@ -2054,10 +2052,11 @@ func TestMailboxScenarios(t *testing.T) {
 			if rounds := s.live(3 * time.Hour); rounds != 6 || builds()-from > 6*2 {
 				t.Errorf("3 hours out of reach: %d rounds, %d copies built", rounds, builds()-from)
 			}
-			// A write brings its round as ever, and once the relay answers, the waits start over.
+			// A write waits for the wait's end too, and once the relay answers, the waits
+			// start over.
 			s.refuseFor(nil)
 			s.write("coach")
-			s.live(mailboxAfterWrite)
+			s.live(mailboxBackstop)
 			if !s.current(owner) {
 				t.Fatal("the write didn't land once the relay answered")
 			}
@@ -2157,6 +2156,38 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("%v after a busy answer: %+v", mailboxRetry+time.Minute, got)
 		}
 		s.refuseFor(nil)
+	}})
+	// Writes and registrations while the relay is out of reach bring no round before the
+	// wait ends, so the waits hold however busy the app.
+	cases = append(cases, scenario{"26 writes while the relay is out of reach", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.guest("coach", "Sam", samDev)
+		s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		a := s.apps["coach"]
+		builds := func() int { a.mu.Lock(); defer a.mu.Unlock(); return len(a.copied) }
+		indexes := func() int { return len(s.relay.calls("/v1/box/index")) }
+		s.refuseFor(func(string) *push.Error { return errCut })
+		// A write a minute for an hour, and a new phone halfway: rounds at 1, 6, 16 and 36
+		// minutes, each building both copies at most.
+		from, built := indexes(), builds()
+		for i := range 60 {
+			s.write("coach")
+			if i == 30 {
+				s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "e5", true)
+			}
+			s.tick(time.Minute)
+		}
+		if got, copies := indexes()-from, builds()-built; got != 4 || copies > 4*2 {
+			t.Errorf("an hour of writes out of reach: %d rounds, %d copies built", got, copies)
+		}
+		// The write goes once the wait ends.
+		s.refuseFor(nil)
+		s.live(40 * time.Minute)
+		if !s.current(owner) {
+			t.Error("the write didn't land once the relay answered")
+		}
 	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
