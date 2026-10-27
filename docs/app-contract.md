@@ -76,11 +76,18 @@ the calling device. Only the owner and invited guests reach the app; everyone el
 | --- | --- | --- |
 | `Ovenlight-Role` | `owner` | `guest` |
 | `Ovenlight-User-Id` | the owner's Tailscale login | `guest:<person ID>`, the same on every device of theirs |
-| `Ovenlight-User` | the owner's display name, or login | the name the owner gave them when inviting (a label) |
+| `Ovenlight-User` | the owner's display name, or login | the name the owner gave them when inviting, or the name they typed joining with a group invite (a label) |
 | `Tailscale-User-Login` | the owner's login | not sent |
 | `Tailscale-User-Name` | the owner's display name | not sent |
 
 Values that aren't plain ASCII are RFC 2047 encoded, as `tailscale serve` does.
+
+Someone joining with a group invite chooses their own `Ovenlight-User`. The connector
+refuses a name the owner or another current guest goes by, ignoring case and invisible
+characters, but not one that merely looks like it, so tell the owner by
+`Ovenlight-Role`, never by name. When the owner moves a phone that joined with someone
+else's invite to the right person, its `Ovenlight-User` changes, and its
+`Ovenlight-User-Id` too unless it was that person's only device.
 
 ### Forwarding headers
 

@@ -210,6 +210,31 @@ a node's key expires within 30 days.
   but the connector refuses one that hasn't claimed, and `guests` lists it for you to
   remove. Removing one of its devices doesn't keep that phone out while places remain:
   it can join again and claim. To end it, revoke the person or the invite's ID.
+- A group invite, for a group chat (`share --group "Family chat"`, or from Ovenlight), has
+  a reusable key too, valid for 3 days, and up to 10 devices can claim it. A group link
+  is a credential that admits up to 10 devices for 3 days, so anyone who sees the chat,
+  or a message forwarded from it, can join until it's full, expires or you cancel it.
+  A phone that already belongs to someone joins as that person, and any other as whoever
+  types their name on it. The connector refuses a name you or a current guest already go
+  by (ignoring case and invisible characters) and any name, yours included, with
+  characters that change the direction of text, but not one that merely looks like
+  another, so apps tell you apart from guests by role, never by name. Someone you took
+  off the app can't come back with the link. The invite itself belongs to no one: it
+  never tags a phone ahead of its claim and has no starter copy. Its key is deleted once
+  the tenth device has claimed, when you cancel it, or by the sync once it expires.
+  Revoking the invite's ID removes every device that joined with it. Removing a device
+  that joined with a group link still open says so, and how to cancel it.
+- A leaked group link is bounded twice. Its places cap who can join the app. And while
+  its key works, any number of devices can join your tailnet with it without claiming,
+  each a tagged device the connector refuses. So the sync cancels a group link, deleting
+  its key, once more of the app's guest devices that joined after the link was made have
+  stayed unclaimed than it has places left. A device counts only after 5 minutes
+  unclaimed, timed while this computer is awake, since Ovenlight claims within seconds of
+  joining and keeps trying for 25. `guests` and Ovenlight's People & Sharing show why it
+  was canceled. The connector doesn't delete those devices: Tailscale doesn't say which
+  key a device joined with, so it can't tell a stranger's from a phone that joined with
+  another invite and hasn't claimed yet. They stay listed as unclaimed for you to remove
+  in the admin console, and reach nothing meanwhile.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
@@ -224,8 +249,8 @@ a node's key expires within 30 days.
   gains nothing, so the invite stays open for whoever else it was meant for. Review
   invites never move.
 - Making an invite with `share` takes a terminal. The MCP server can't share at all.
-- `share --cancel <id>` withdraws an unused invite, or a review invite with places left
-  (devices that joined with it keep the app), and deletes its key. If the delete
+- `share --cancel <id>` withdraws an unused invite, or a review or group invite with
+  places left (devices that joined with it keep the app), and deletes its key. If the delete
   fails (an expired API token, say), the connector refuses the invite at once, retries
   the delete on each sync, and `--cancel` says the key still works until then.
 - When the person already has a phone in your tailnet for another of your apps
@@ -237,10 +262,26 @@ a node's key expires within 30 days.
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
 stamp. What protects you is the invite: it works once, for 7 days (a review invite, on
-up to 10 devices for 90 days), and only for one app, since the policy lets its guest tag
+up to 10 devices for 90 days, and a group invite, on up to 10 for 3 days), and only for
+one app, since the policy lets its guest tag
 reach that app alone. You can remove anyone at any time. If a stranger uses a forwarded
 link first, a single-use invite doesn't work for the guest you invited, and your guest
 list shows who has it, so you can remove them.
+
+When an invite was opened on someone else's phone, `guests --move` (in a terminal) or
+"This is someone else" in Ovenlight's People & Sharing puts that phone, with every app it
+holds, under another person. Apps see it as that person from its next request, since its
+open connections end. When it is the only phone its person ever had, everything that
+person did was done on it: moved to someone new, the person is just renamed, and moved to
+someone you already share with, it takes their ID. Either way the old name's open
+invites go to a new person under that name, so they still reach whoever they were for
+and not this phone. When the person has other phones, this one's feedback moves with it,
+its notification registrations follow it, so the old person's notifications stop
+reaching it, the next mailbox round replaces the copies it held as the old person,
+whatever the pace, and the old person's Keep Warm copies and recorded paths for its apps
+are deleted from this computer. Its tags follow the new person's open invites. What it
+did inside an app as the old person stays in that app's own data, which Ovenlight can't
+reach. A phone that joined through a review invite can't be moved.
 
 ## Revocation
 
@@ -255,6 +296,8 @@ tailnet's devices:
 - a device deleted in the admin console removes that guest;
 - the guests of an app no longer published are removed, and its open invites canceled;
 - unused invites expire;
+- a group link that more unclaimed devices joined with than it has places left is
+  canceled ([Invites](#invites));
 - a guest device whose tags don't match the apps it holds is put right.
 
 A guest device that never claimed an invite is listed as unclaimed (`unclaimed` in
@@ -446,6 +489,7 @@ somewhere that isn't the owner's, so it is sealed like a message.
   answer the owner, status and headers included. So the owner's searches and personal
   pages never reach them, nor the path of any page the owner opened. A leaked link opens
   the starter until the invite is claimed, canceled or expires, as it can already join.
+  A group invite has no starter: it belongs to no one, so there's no one to build it as.
 - **Retention.** The relay deletes a starter when its invite expires, and everything a
   connector keeps 30 days after the connector last wrote with a purchase that counts.
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a

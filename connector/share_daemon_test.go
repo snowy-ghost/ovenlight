@@ -1477,6 +1477,26 @@ func TestUnpublishedWhileDownRetiresGuests(t *testing.T) {
 	}
 }
 
+// An open group invite alone, kept in groups.json, also holds a publish back.
+func TestRepublishWaitsForGroupInvites(t *testing.T) {
+	d, _ := testDaemon(t)
+	p := &paths{config: d.configPath, state: d.stateDir}
+	d.sh.mu.Lock()
+	d.sh.st = sharingState{Groups: []Invite{{ID: "g1", To: "Family chat", App: "notes", State: inviteSent, Group: true, Reusable: true,
+		Expires: time.Now().Add(time.Hour), KeyID: "kGroup"}}}
+	err := d.sh.saveLocked()
+	d.sh.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publishApp(p, App{Name: "Notes", Slug: "notes", Port: 4318}, nil, nil, false); err == nil || !strings.Contains(err.Error(), "hasn't removed notes's earlier guests") {
+		t.Fatalf("publish with a group invite open: %v", err)
+	}
+}
+
 // An app unpublished while the connector was down keeps its guests and invites in
 // sharing.json until the connector loads the config. Publishing the slug again before
 // then would leave them admitted, so publish refuses until they are retired.
@@ -2213,5 +2233,186 @@ func TestFailedClaimSaveIsInternal(t *testing.T) {
 	code, out := claim(t, d, samDev, "key-sam")
 	if code != http.StatusInternalServerError || out["code"] != codeInternal || strings.Contains(out["error"], blocker) || strings.Contains(out["error"], "not invited") {
 		t.Errorf("%d %v", code, out)
+	}
+}
+
+// claimAs posts a claim with a name, as Ovenlight does for a group invite.
+func claimAs(t *testing.T, d *daemon, who Identity, key, name string, app App) (int, map[string]string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	body, _ := json.Marshal(map[string]string{"key": key, "name": name})
+	d.handleClaim(rec, httptest.NewRequest(http.MethodPost, claimPath, strings.NewReader(string(body))), who, app)
+	var out map[string]string
+	json.NewDecoder(rec.Body).Decode(&out)
+	return rec.Code, out
+}
+
+// A group invite from the owner's phone: a reusable key for 3 days that tags no device
+// ahead of its claims, each person joining under the name they type. Canceling it stops
+// more joins, and revoking it by its ID removes those who joined.
+func TestGroupInvite(t *testing.T) {
+	d, f := wireDaemon(t)
+	notes := App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true}
+	addApp(d, notes)
+	n := d.nodes["coach"]
+	// Sam holds notes already.
+	d.sh.st.Guests = []Guest{{DeviceID: "nSam", Person: "p-sam", Name: "Sam", App: "notes", DeviceName: "sam-iphone", InviteID: "i0", ClaimedAt: t0}}
+	f.Devices = []tsapi.Device{{ID: "9", NodeID: "nSam", Tags: []string{policy.GuestTag("notes")}, Authorized: true}}
+
+	if rec := adminCall(n, "POST", "/v1/invites", `{"group": "Family chat", "to": "Sam", "app": "coach"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a group invite for Sam: %d %s", rec.Code, rec.Body)
+	}
+	// The owner's names can't turn text around either.
+	for _, body := range []string{`{"group": "Family\u202echat", "app": "coach"}`, `{"to": "Ann\u2067ie", "app": "coach"}`} {
+		if rec := adminCall(n, "POST", "/v1/invites", body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "direction of text") {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	rec := adminCall(n, "POST", "/v1/invites", `{"group": "Family chat", "app": "coach"}`)
+	var res struct {
+		Invite  map[string]any `json:"invite"`
+		Link    string         `json:"link"`
+		Message string         `json:"message"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); rec.Code != 200 || err != nil {
+		t.Fatalf("POST /v1/invites: %d %s", rec.Code, rec.Body)
+	}
+	if inv := res.Invite; inv["group"] != true || inv["joined"] != 0.0 || inv["places"] != 10.0 || inv["person"] != "" || inv["to"] != "Family chat" {
+		t.Errorf("invite = %v", inv)
+	}
+	k := f.Keys[0]
+	if !k.Reusable || !k.Preauthorized || !reflect.DeepEqual(k.Tags, []string{guestTag}) || k.Expires.Sub(k.Created) != groupInviteTTL {
+		t.Errorf("minted key = %+v", k)
+	}
+	if n := f.RequestCount("POST /api/v2/device/nSam/tags"); n != 0 {
+		t.Errorf("Sam's phone was tagged %d times ahead of its claim", n)
+	}
+	link, err := parseInviteLink(res.Link)
+	if err != nil || !link.Group || link.To != "" || !strings.Contains(res.Message, "type your name to join") {
+		t.Fatalf("link %+v %v, message %q", link, err, res.Message)
+	}
+	id := res.Invite["id"].(string)
+
+	// Annie's phone joins with the key: without a name it's refused, with one it's Annie.
+	annie := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nAnnie", DeviceName: "annie-pixel"}
+	if code, out := claimAs(t, d, annie, link.Key, "", d.cfg.Apps[0]); code != http.StatusBadRequest || out["code"] != codeBadRequest {
+		t.Errorf("no name: %d %v", code, out)
+	}
+	code, out := claimAs(t, d, annie, link.Key, "Annie", d.cfg.Apps[0])
+	if code != 200 || out["name"] != "Annie" || !strings.HasPrefix(out["userId"], "guest:") || out["userId"] == "guest:" {
+		t.Fatalf("Annie's claim: %d %v", code, out)
+	}
+	// Sam's phone claims through notes, as Sam, and is tagged for coach.
+	if code, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{policy.GuestTag("notes")}, DeviceID: "nSam", DeviceName: "sam-iphone"},
+		link.Key, "Samuel", notes); code != 200 || out["name"] != "Sam" || out["userId"] != "guest:p-sam" || out["app"] != "coach" {
+		t.Fatalf("Sam's claim: %d %v", code, out)
+	}
+	waitFor(t, func() bool {
+		f.Mu.Lock()
+		defer f.Mu.Unlock()
+		return reflect.DeepEqual(f.Devices[0].Tags, []string{guestTag, policy.GuestTag("notes")})
+	}, "Sam's phone to be tagged for coach")
+	if f.Keys[0].Deleted {
+		t.Error("the key went with places left")
+	}
+	// The guest list has it under groupInvites, apart from the personal ones.
+	var list struct{ Invites, GroupInvites []map[string]any }
+	if rec := adminCall(n, "GET", "/v1/guests", ""); json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.Invites) != 0 ||
+		len(list.GroupInvites) != 1 || list.GroupInvites[0]["id"] != id || list.GroupInvites[0]["joined"] != 2.0 {
+		t.Errorf("GET /v1/guests: %s", rec.Body)
+	}
+
+	// Lee can't join as Annie, as the owner, or with a name that turns text around.
+	lee := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nLee", DeviceName: "lee-iphone"}
+	for name, want := range map[string]string{"annie": codeNameTaken, "Alex": codeNameTaken, "Le\u202ee": codeBadRequest} {
+		code, out := claimAs(t, d, lee, link.Key, name, d.cfg.Apps[0])
+		if out["code"] != want || code != map[string]int{codeNameTaken: http.StatusConflict, codeBadRequest: http.StatusBadRequest}[want] {
+			t.Errorf("Lee as %q: %d %v", name, code, out)
+		}
+	}
+
+	// Taking Sam off coach says the link he came through is still open, and he can't use
+	// it to come back.
+	rr, err := d.revoke("nSam", "coach", false)
+	if err != nil || len(rr.Removed) != 1 || len(rr.OpenGroups) != 1 || rr.OpenGroups[0].ID != id {
+		t.Fatalf("revoke Sam: %+v %v", rr, err)
+	}
+	if code, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{policy.GuestTag("notes")}, DeviceID: "nSam", DeviceName: "sam-iphone"},
+		link.Key, "", notes); code != http.StatusForbidden || out["code"] != codeNotInvited {
+		t.Errorf("Sam again: %d %v", code, out)
+	}
+
+	// Canceled: no one new joins, the key goes, and those who joined keep the app.
+	rec = adminCall(n, "DELETE", "/v1/invites/"+id, "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"joined":2`) || !f.Keys[0].Deleted {
+		t.Fatalf("cancel: %d %s", rec.Code, rec.Body)
+	}
+	if code, out := claimAs(t, d, lee, link.Key, "Lee", d.cfg.Apps[0]); code != http.StatusForbidden || out["code"] != codeNotInvited {
+		t.Errorf("after the cancel: %d %v", code, out)
+	}
+	if d.sh.guestFor("nAnnie", "coach") == nil {
+		t.Error("the cancel removed those who joined")
+	}
+	// A canceled link isn't named as open.
+	if rr, err := d.revoke(id, "", false); err != nil || len(rr.Removed) != 1 || len(rr.OpenGroups) != 0 {
+		t.Errorf("revoke by the invite's ID: %+v %v", rr, err)
+	}
+}
+
+// The owner moves Annie's phone, which took Eugene's invite, to Annie: its open
+// connections end, its tags follow, and the answer names both.
+func TestMoveGuestDevice(t *testing.T) {
+	d, f := wireDaemon(t)
+	n := d.nodes["coach"]
+	res, _ := d.createInvite(guestRef{To: "Eugene"}, "coach", "ovenlight", false)
+	link, _ := parseInviteLink(res.Link)
+	annie := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nAnnie", DeviceName: "annie-pixel"}
+	if code, _ := claim(t, d, annie, link.Key); code != 200 {
+		t.Fatal("claim")
+	}
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "9", NodeID: "nAnnie", Tags: []string{guestTag}, Authorized: true}}
+	f.Mu.Unlock()
+	// Eugene has another invite open, to notes, which Annie's phone stops reaching.
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true})
+	if _, err := d.createInvite(guestRef{Person: res.Invite.Person}, "notes", "ovenlight", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Devices[0].Tags; !reflect.DeepEqual(got, []string{guestTag, policy.GuestTag("notes")}) {
+		t.Fatalf("tags before = %v", got)
+	}
+	req, done := n.trackGuest(httptest.NewRequest("GET", "/", nil), "nAnnie")
+	defer done()
+
+	for body, want := range map[string]int{`{"to": "Eugene"}`: 400, `{"person": "` + res.Invite.Person + `"}`: 400, `nope`: 400} {
+		if rec := adminCall(n, "POST", "/v1/guests/nAnnie/move", body); rec.Code != want {
+			t.Errorf("move %s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if rec := adminCall(n, "POST", "/v1/guests/nNobody/move", `{"to": "Annie"}`); rec.Code != 404 || rec.Header().Get(errorHeader) != codeNotFound {
+		t.Errorf("an unknown device: %d %s", rec.Code, rec.Body)
+	}
+	if req.Context().Err() != nil {
+		t.Fatal("a refused move ended the connection")
+	}
+	rec := adminCall(n, "POST", "/v1/guests/nAnnie/move", `{"to": "Annie"}`)
+	var moved moveView
+	// Annie's phone is the only one Eugene has, so the move renames him, and his notes
+	// invite goes to a fresh Eugene.
+	if err := json.Unmarshal(rec.Body.Bytes(), &moved); rec.Code != 200 || err != nil || moved.From != "Eugene" || moved.To != "Annie" ||
+		len(moved.Guests) != 1 || moved.Guests[0].Person != moved.Person || moved.Person != res.Invite.Person {
+		t.Fatalf("move: %d %s", rec.Code, rec.Body)
+	}
+	if req.Context().Err() == nil {
+		t.Error("the open connection made as Eugene wasn't ended")
+	}
+	if g := d.sh.guestFor("nAnnie", "coach"); g == nil || g.UserID() != "guest:"+moved.Person || g.Name != "Annie" {
+		t.Errorf("Annie's phone is %+v", g)
+	}
+	if got := f.Devices[0].Tags; !reflect.DeepEqual(got, []string{guestTag}) {
+		t.Errorf("tags after = %v", got)
+	}
+	if inv := d.sh.st.Invites[len(d.sh.st.Invites)-1]; inv.App != "notes" || inv.To != "Eugene" || inv.Person == res.Invite.Person || len(inv.Devices) != 0 {
+		t.Errorf("Eugene's notes invite: %+v", inv)
 	}
 }

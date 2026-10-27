@@ -1,4 +1,4 @@
 {
-  "error": "send {\"to\": \"Name\", \"app\": \"slug\"} or {\"person\": \"id\", \"app\": \"slug\"}",
+  "error": "send {\"to\": \"Name\", \"app\": \"slug\"}, {\"person\": \"id\", \"app\": \"slug\"} or {\"group\": \"Label\", \"app\": \"slug\"}",
   "code": "bad_request"
 }

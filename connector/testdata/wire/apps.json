@@ -6,7 +6,7 @@
     "state": "serving",
     "online": true,
     "shareable": true,
-    "guests": 1,
+    "guests": 2,
     "keepWarm": "owner"
   },
   {

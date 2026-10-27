@@ -1,4 +1,5 @@
-// Reads the invite from the fragment (#v=1&control=...&key=...), the same fields as
+// Reads the invite from the fragment (#v=1&control=...&key=..., or v=2&group=1 for a group
+// invite, which has no to), the same fields as
 // ovenlight://join?..., and never sends it anywhere: no requests, no storage, no analytics
 // (the page's Content-Security-Policy blocks them too). Reaching this page means the link
 // didn't open Ovenlight, so it offers Open in Ovenlight and the way to get the app.
@@ -24,14 +25,15 @@
   function render() {
     var params = new URLSearchParams(location.hash.slice(1));
     var required = ["control", "key", "app", "invite", "host"];
-    var isInvite = params.get("v") === "1" && required.every(function (name) { return params.get(name); });
+    var isGroup = params.get("v") === "2" && params.get("group") === "1";
+    var isInvite = (params.get("v") === "1" || isGroup) && required.every(function (name) { return params.get(name); });
     var title = "You're invited to an app on Ovenlight";
     var guest = "";
     if (isInvite) {
       var owner = label(params.get("owner")) || "Someone";
       var app = label(params.get("name")) || label(params.get("app"));
-      title = owner + " invited you to " + app;
-      guest = label(params.get("to"));
+      title = isGroup ? owner + " shared " + app + " with a group" : owner + " invited you to " + app;
+      guest = isGroup ? "" : label(params.get("to"));
       // Rebuilt from the parsed fields, so a "#" or anything else in a crafted link stays
       // inside a field's value. On Android, an intent: link names Ovenlight's package, since
       // any app can claim the ovenlight: scheme, and carries the fields in its fragment,
@@ -51,6 +53,9 @@
     var invitee = document.getElementById("for");
     invitee.textContent = "This invite is for " + guest + ".";
     invitee.hidden = !guest;
+    document.getElementById("once").textContent = isInvite && isGroup
+      ? "Everyone in the group joins with this link, typing their own name, until it expires, so open it as soon as you can. If it runs out, ask for a new one. This page doesn't send your invite anywhere."
+      : "The invite works once, on one phone, and expires, so open it as soon as you can. If it runs out, ask for a new one. This page doesn't send your invite anywhere.";
   }
   render();
   window.addEventListener("hashchange", render);
