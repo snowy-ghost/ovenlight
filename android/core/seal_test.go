@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -78,6 +79,11 @@ func TestOpensTheMailboxVectors(t *testing.T) {
 			Plain      string `json:"plain"`
 			Object     string `json:"object"`
 			Forged     string `json:"forged"`
+			AuthKey2   string `json:"authKey2"`
+			Key2       string `json:"key2"`
+			// The starter sealed again under the second invite's key: it opens, and the
+			// invite it names keeps the phone from taking it as that invite's.
+			Resealed string `json:"resealed"`
 		} `json:"starter"`
 	}
 	readVectors(t, "mailbox", &f)
@@ -129,6 +135,14 @@ func TestOpensTheMailboxVectors(t *testing.T) {
 	}
 	if _, err := OpenStarter(key, signer, decode(t, s.Forged)); err == nil {
 		t.Error("the forged starter opened")
+	}
+	hash2 := sha256.Sum256([]byte(s.AuthKey2))
+	key2, err := StarterKey(hash2[:], s.Host)
+	if err != nil || base64.StdEncoding.EncodeToString(key2) != s.Key2 {
+		t.Errorf("StarterKey for the second invite = %x, %v", key2, err)
+	}
+	if got, err := OpenStarter(key2, signer, decode(t, s.Resealed)); err != nil || string(got) != s.Plain {
+		t.Errorf("the resealed starter opened as %s, %v", got, err)
 	}
 }
 
