@@ -22,8 +22,8 @@ enum KeepWarm {
     /// How often a live app brings a new copy from its computer.
     static let refreshInterval: TimeInterval = 10 * 60
     /// How long a page that just loaded gets to fetch what it shows, before the copy is
-    /// asked for: the connector records those requests as they pass.
-    static let settle: Duration = .seconds(10)
+    /// asked for: the connector records those requests as they pass. A test shortens it.
+    static var settle: Duration = .seconds(10)
     /// How long Try Again over a copy says it's looking for the computer, and how long each look
     /// of a copy that doesn't look by itself lasts (see `WebCoordinator.pageAppeared`).
     static let lookAgain: TimeInterval = 15
@@ -105,7 +105,7 @@ final class KeepWarmSession {
     private var abandoned = false
     /// When each store last asked its computer for a copy, this launch, and whether a look
     /// asked (see `refreshIfDue`).
-    private static var asked: [UUID: (at: Date, byLook: Bool)] = [:]
+    private(set) static var asked: [UUID: (at: Date, byLook: Bool)] = [:]
     /// The fetch under way for each store.
     private(set) static var fetches: [UUID: Task<Void, Never>] = [:]
     /// The stores whose fetch hasn't asked yet, each true when a look started it (see
