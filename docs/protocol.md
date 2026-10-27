@@ -400,7 +400,7 @@ sorts them by name.
 | `host` | yes | the app node's MagicDNS name, a plain DNS name |
 | `owner` | no | how the owner calls themself |
 | `name` | no | the app's name |
-| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url; without it the phone fetches no starter copy ([security.md](security.md#in-the-mailbox)), and a group invite has none |
+| `sign` | no | the connector's Ed25519 public key, 32 bytes in unpadded base64url, there only while the connector writes the invite's starter copy itself (Pilot Light active, Keep Warm on, not a group invite); without it the phone fetches no starter copy ([Starter copies](#starter-copies)) |
 | `to` | no | the name the owner gave the person invited; never on a group invite |
 | `group` | with `v=2` | `1`: a group invite, where each person joining types their name |
 
@@ -409,6 +409,18 @@ most 64 characters.
 
 The key is a credential until it is used up: by one device, or by 10 for a review or group
 invite. It expires after 7 days (90 days for a review invite, 3 for a group invite).
+
+### Starter copies
+
+A link with `sign` has a starter copy in Pilot Light's mailbox, under a name and key
+derived from the SHA-256 of the link's `key` and its `host`, and sealed with the
+signature first, then the manifest's JSON. The manifest is a copy's, with `kind`
+`starter`, `expires` (the invite's expiry, claim grace included) and `invite`, the ID of
+the invite it was made for. The phone opens a starter only when the signature checks
+with `sign`, and `kind`, `host` and `invite` are the link's: anyone holding two links to
+one app could seal one's signed starter again under the other's key, and only `invite`
+tells them apart. `connector/testdata/mailbox/vectors.json` has a starter, a forged one
+and one sealed again under another invite's key, which the phone refuses.
 
 ## Joining, on the phone
 

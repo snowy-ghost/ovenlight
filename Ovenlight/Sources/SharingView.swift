@@ -64,6 +64,118 @@ struct ProblemLabel: View {
     }
 }
 
+/// The words for group invites and moving a device, on the owner's sharing screens.
+enum SharingCopy {
+    static let inviteGroup = "Invite a Group"
+    static let groupName = "Group name"
+    static let groupNamePrompt = "Family chat"
+    static let groupFooter = "One link for up to 10 phones, for 3 days. Each person types their name as they join. Anyone with the link can join, so share it only in a chat you trust."
+    static func groupPlaces(_ places: Int) -> String { "For up to \(places) phones." }
+    static func groupResult(appName: String) -> String {
+        "Anyone with the link can join without your approval and reaches only \(appName). Share it only in a chat you trust."
+    }
+
+    /// An open invite's row: whom it's for, then what it is and when it expires, or why the
+    /// connector canceled a group link.
+    static func inviteTitle(_ invite: AdminInvite) -> String { invite.group ? invite.to : "For \(invite.to)" }
+    static func inviteDetail(_ invite: AdminInvite, now: Date = .now) -> String {
+        if let why = invite.canceledWhy { return "Canceled: \(why)." }
+        let kind = invite.group ? "Group, \(invite.joined) of \(invite.places) joined" : invite.review == true ? "Review invite" : "Unused"
+        return "\(kind), expires \(invite.expiresIn(now: now))"
+    }
+
+    /// Removing someone who joined through a group link that's still open.
+    static func removeAndStop(_ links: Int) -> String { links == 1 ? "Remove and Stop the Link" : "Remove and Stop the Links" }
+    static func stopLinks(_ links: Int) -> String { links == 1 ? "Stop the Link" : "Stop the Links" }
+    static func openLinksTitle(_ links: Int) -> String { links == 1 ? "The Link Is Still Open" : "The Links Are Still Open" }
+    static func openLinks(_ labels: [String]) -> String {
+        "Anyone with the \(labels.count == 1 ? "link" : "links") for \(ListFormatter.localizedString(byJoining: labels)) can still join."
+    }
+
+    static let thisIsSomeoneElse = "This Is Someone Else…"
+    static let someoneElse = "Someone Else"
+    static let someoneYouShareWith = "Someone You Share With"
+    static let someoneNew = "Someone New"
+    static let move = "Move"
+    /// A guest device as the owner knows it: whose it is, and when it joined when they have
+    /// several. Its name in the network is random, and would say nothing.
+    static func device(of person: String, joined: Date?, titled: Bool = false) -> String {
+        let device = "\(person)’s \(titled ? "Device" : "device")"
+        return joined.map { "\(device) from \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? device
+    }
+    static func moveTitle(_ device: String) -> String { "Who Uses \(device)?" }
+    static func moveFooter(_ device: String, from person: String) -> String {
+        "\(device) moves with all its apps. Apps see the new person from now on. What was done in an app as \(person) stays with \(person)."
+    }
+}
+
+/// Group links a removal left open on one machine, which the owner may stop.
+struct OpenLinks: Equatable {
+    var machine: OwnerSharing.Machine
+    var groups: [AdminRevokeResult.Group]
+
+    /// After a removal: the links to stop now (those offered and any more the answer names,
+    /// when the owner chose to stop them), or else those the answer names that weren't
+    /// offered before it, to offer now.
+    static func after(_ answer: [AdminRevokeResult.Group], offered: [AdminRevokeResult.Group],
+                      stopping: Bool) -> (stop: [AdminRevokeResult.Group], offer: [AdminRevokeResult.Group]) {
+        guard stopping else { return ([], answer.filter { !offered.contains($0) }) }
+        return (offered + answer.filter { !offered.contains($0) }, [])
+    }
+
+    /// Cancels each link; the first failure's words.
+    @MainActor
+    static func stop(_ groups: [AdminRevokeResult.Group], with client: AdminClient) async -> String? {
+        var problem: String?
+        for group in groups {
+            do {
+                _ = try await client.cancelInvite(group.id)
+            } catch {
+                problem = problem ?? AdminError.message(for: error)
+            }
+        }
+        return problem
+    }
+}
+
+extension View {
+    /// After a removal, offers to stop the group links it left open that weren't offered with it.
+    func offeringToStop(_ links: Binding<[OpenLinks]>, failed: @escaping (String) -> Void) -> some View {
+        modifier(OfferToStopLinks(links: links, failed: failed))
+    }
+}
+
+private struct OfferToStopLinks: ViewModifier {
+    @Binding var links: [OpenLinks]
+    let failed: (String) -> Void
+    @EnvironmentObject private var registry: AppRegistry
+
+    func body(content: Content) -> some View {
+        let labels = links.flatMap(\.groups).map(\.label)
+        content.alert(SharingCopy.openLinksTitle(labels.count), isPresented: Binding(get: { !links.isEmpty }, set: { if !$0 { links = [] } })) {
+            Button("Not Now", role: .cancel) {}
+            Button(SharingCopy.stopLinks(labels.count), role: .destructive) {
+                let all = links
+                Task { await stop(all) }
+            }
+        } message: {
+            Text(SharingCopy.openLinks(labels))
+        }
+    }
+
+    private func stop(_ all: [OpenLinks]) async {
+        let sharing = OwnerSharing.shared
+        for links in all {
+            guard let client = sharing.client(for: links.machine) else {
+                failed(AdminError.unreachable.message)
+                continue
+            }
+            if let problem = await OpenLinks.stop(links.groups, with: client) { failed(problem) }
+            client.session.finishTasksAndInvalidate()
+        }
+        await sharing.refresh(apps: registry.apps)
+    }
+}
 
 /// The owner's controls for their connectors: apps and who they're shared with, and
 /// feedback. Admin credentials never leave the machines; Ovenlight asks each connector
@@ -206,10 +318,16 @@ struct SharingAppView: View {
     /// empty it while it shows an invite's link, which is shown only once.
     @State private var composing: Composing?
     @State private var removing: GuestPerson?
+    @State private var openLinks: [OpenLinks] = []
     @State private var error: String?
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
 
     private var machine: OwnerSharing.Machine? { sharing.machines.first { $0.id == machineID } }
+
+    /// The group links still open that `person` joined this app through.
+    private func openGroups(_ person: GuestPerson) -> [AdminRevokeResult.Group] {
+        machine?.guests.openGroups(of: person.guests.filter { $0.app == slug }) ?? []
+    }
     private var app: AdminApp? { machine?.apps.first { $0.slug == slug } }
 
     struct Composing: Identifiable {
@@ -233,7 +351,8 @@ struct SharingAppView: View {
             }
             if let app, let machine {
                 let people = GuestPerson.all(machine.guests.guests.filter { $0.app == slug })
-                let invites = machine.guests.invites.filter { $0.app == slug && $0.state == AdminInvite.sent }
+                let invites = (machine.guests.invites + machine.guests.groupInvites)
+                    .filter { $0.app == slug && ($0.state == AdminInvite.sent || $0.canceledWhy != nil) }
                 let feedback = FeedbackInbox.unseen(machine.feedback.filter { $0.app == slug }, seenUntil: feedbackSeenUntil)
                 Section {
                     if app.shareable {
@@ -294,15 +413,12 @@ struct SharingAppView: View {
                     if !invites.isEmpty {
                         Section {
                             ForEach(invites) { invite in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("For \(invite.to)")
-                                    Text("\(invite.review == true ? "Review invite" : "Unused"), expires \(invite.expiresIn())")
-                                        .font(.caption).foregroundStyle(Color.secondaryText)
-                                }
-                                .accessibilityElement(children: .combine)
-                                .swipeActions {
-                                    Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
-                                }
+                                GuestPersonRow(name: SharingCopy.inviteTitle(invite), detail: SharingCopy.inviteDetail(invite))
+                                    .swipeActions {
+                                        if invite.state == AdminInvite.sent {
+                                            Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
+                                        }
+                                    }
                             }
                         } header: {
                             Text("Open Invites")
@@ -342,9 +458,14 @@ struct SharingAppView: View {
             get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { person in
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { Task { await remove(person) } }
+            let links = openGroups(person).count
+            if links > 0 {
+                Button(SharingCopy.removeAndStop(links), role: .destructive) { Task { await remove(person, stopping: true) } }
+            }
         } message: { person in
             Text(removal(of: person))
         }
+        .offeringToStop($openLinks) { error = $0 }
     }
 
     /// What removing someone does, which with guests' copies on includes the copy their
@@ -356,16 +477,20 @@ struct SharingAppView: View {
         return "\(person.name) can’t open \(name) anymore. Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. \(devices)"
     }
 
-    private func remove(_ person: GuestPerson) async {
+    private func remove(_ person: GuestPerson, stopping: Bool = false) async {
         guard let machine, await OwnerAuth.confirm("Remove \(person.name)") else { return }
         guard let client = sharing.client(for: machine) else {
             error = AdminError.unreachable.message
             return
         }
         defer { client.session.finishTasksAndInvalidate() }
+        let offered = openGroups(person)
         do {
             let result = try await client.removeGuest(person, app: slug)
             error = result.errors?.first
+            let links = OpenLinks.after(result.openGroups, offered: offered, stopping: stopping)
+            if let problem = await OpenLinks.stop(links.stop, with: client) { error = problem }
+            if !links.offer.isEmpty { openLinks = [OpenLinks(machine: machine, groups: links.offer)] }
         } catch {
             self.error = AdminError.message(for: error)
         }
@@ -405,12 +530,14 @@ struct InviteComposer: View {
     @EnvironmentObject private var registry: AppRegistry
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var groupName = ""
     @State private var working = false
     @State private var error: String?
     @State private var result: AdminShareResult?
     @FocusState private var focused: Bool
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var groupLabel: String { groupName.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var people: [GuestPerson] { GuestPerson.everyone(in: machine.guests) }
     private var choices: [GuestPerson] { GuestPerson.invitable(in: machine.guests) }
@@ -458,6 +585,13 @@ struct InviteComposer: View {
                                 Text("Someone You’ve Shared With")
                             } footer: {
                                 Text("Choose someone here and your apps see them as one person, on every device.")
+                            }
+                            .ovenlightRows()
+                        }
+                        if machine.guests.offersGroupInvites {
+                            Section {
+                                NavigationLink { groupForm } label: { Label(SharingCopy.inviteGroup, systemImage: "person.3") }
+                                    .disabled(working)
                             }
                             .ovenlightRows()
                         }
@@ -510,6 +644,33 @@ struct InviteComposer: View {
         }
     }
 
+    private var groupForm: some View {
+        Form {
+            Section {
+                TextField(SharingCopy.groupName, text: $groupName, prompt: Text(SharingCopy.groupNamePrompt))
+                    // A field with a prompt passes neither its title nor a name to VoiceOver.
+                    .accessibilityLabel(SharingCopy.groupName)
+                    .submitLabel(.done)
+                    .onSubmit { Task { await create(group: true) } }
+            } footer: {
+                footer(SharingCopy.groupFooter)
+            }
+            .ovenlightRows()
+        }
+        .ovenlightGroupedBackground()
+        .navigationTitle(SharingCopy.inviteGroup)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                if working {
+                    ProgressView()
+                } else {
+                    Button("Create") { Task { await create(group: true) } }
+                        .disabled(groupLabel.isEmpty || groupLabel.count > 64)
+                }
+            }
+        }
+    }
+
     @ViewBuilder private func footer(_ text: String) -> some View {
         if let error {
             Label(error, systemImage: "exclamationmark.triangle.fill").labelStyle(.warning)
@@ -518,11 +679,12 @@ struct InviteComposer: View {
         }
     }
 
-    /// Invites someone new by name, or, given a person, someone already shared with.
-    private func create(_ person: GuestPerson? = nil) async {
+    /// Invites someone new by name, or, given a person, someone already shared with, or a
+    /// group by its label.
+    private func create(_ person: GuestPerson? = nil, group: Bool = false) async {
         error = nil
-        let who = person?.name ?? trimmed
-        guard !who.isEmpty, person != nil || namesake == nil, !working else { return }
+        let who = group ? groupLabel : person?.name ?? trimmed
+        guard !who.isEmpty, who.count <= 64, group || person != nil || namesake == nil, !working else { return }
         // Not even Face ID while the phone's own connection is down: nothing could reach the
         // computer. One that is up, retrying the computers that didn't answer, may reach it.
         guard NodeManager.shared.owner.state == .ready || NodeManager.shared.owner.state.isRetrying else {
@@ -539,7 +701,9 @@ struct InviteComposer: View {
         }
         defer { client.session.finishTasksAndInvalidate() }
         do {
-            let shared = if let person {
+            let shared = if group {
+                try await client.createGroupInvite(groupLabel, app: app.slug)
+            } else if let person {
                 try await client.createInvite(person: person.id, app: app.slug)
             } else {
                 try await client.createInvite(to: trimmed, app: app.slug)
@@ -572,7 +736,7 @@ struct InviteResultView: View {
                         Text("Invite for \(invite.to)")
                             .font(.display(.title2))
                             .accessibilityAddTraits(.isHeader)
-                        Text("Works once. Expires \(invite.expiresIn()), at \(invite.expires.formatted(date: .omitted, time: .shortened)).")
+                        Text("\(invite.group ? SharingCopy.groupPlaces(invite.places) : "Works once.") Expires \(invite.expiresIn()), at \(invite.expires.formatted(date: .omitted, time: .shortened)).")
                             .font(.subheadline)
                             .foregroundStyle(Color.secondaryText)
                     }
@@ -618,7 +782,8 @@ struct InviteResultView: View {
                         .controlSize(.large)
                         .sensoryFeedback(.success, trigger: copied)
                     }
-                    Text("\(invite.to) can join without your approval and reaches only \(appName). Until it’s used, the link works like a key, so send it privately.")
+                    Text(invite.group ? SharingCopy.groupResult(appName: appName)
+                         : "\(invite.to) can join without your approval and reaches only \(appName). Until it’s used, the link works like a key, so send it privately.")
                         .font(.footnote)
                         .foregroundStyle(Color.secondaryText)
                         .multilineTextAlignment(.center)

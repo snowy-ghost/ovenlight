@@ -906,6 +906,7 @@ type sharingSummary struct {
 	Guests         int            `json:"guests"`
 	Invites        int            `json:"pendingInvites"`
 	ReviewInvites  int            `json:"reviewInvites"` // of the invites out, those for a store's review
+	GroupInvites   int            `json:"groupInvites"`  // open group links, apart from the invites
 	Feedback       int            `json:"feedback"`
 	LatestFeedback []feedbackView `json:"latestFeedback,omitempty"`
 	SyncError      string         `json:"syncError,omitempty"`  // the running connector's last guest sync
@@ -983,6 +984,11 @@ func collectStatus(p *paths) (*statusOut, error) {
 				if inv.Review {
 					s.ReviewInvites++
 				}
+			}
+		}
+		for _, inv := range st.Groups {
+			if inv.open() {
+				s.GroupInvites++
 			}
 		}
 		s.Feedback = len(st.Feedback)
@@ -1124,6 +1130,9 @@ func cmdStatus(args []string) error {
 		fmt.Printf("Sharing: owner %s (%q), %d guests, %d invites out", s.Owner, s.OwnerLabel, s.Guests, s.Invites)
 		if s.ReviewInvites > 0 {
 			fmt.Printf(" (%d for an app store's review; revoke after the review)", s.ReviewInvites)
+		}
+		if s.GroupInvites > 0 {
+			fmt.Printf(", %d group links open", s.GroupInvites)
 		}
 		fmt.Println(".")
 		if s.Credential == "" {

@@ -62,7 +62,11 @@ internal object MailboxVectors {
     /** Where the vectors' copy names its one body. */
     const val CHUNK = "AAECAwQFBgcICQoLDA0ODw"
 
-    /** One of the starter vector's fields: authKey, keyHash, host, signingKey, name, key, plain, object or forged. */
+    /**
+     * One of the starter vector's fields: authKey, keyHash, host, signingKey, name, key, plain,
+     * object, forged, invite, and authKey2, invite2 and key2 for a second invite, whose key seals
+     * `resealed`: the starter sealed again, still naming `invite`.
+     */
     fun starter(field: String): String = json.getValue("starter").jsonObject.getValue(field).jsonPrimitive.content
 }
 
@@ -493,6 +497,7 @@ class MailboxTests {
         val plain = sealing.openStarter(starterKey, signer, Base64.getDecoder().decode(MailboxVectors.starter("object")))
         assertEquals(MailboxVectors.starter("plain"), plain.decodeToString())
         assertEquals(Instant.parse("2026-10-30T19:30:00Z"), MailboxManifest.decode(plain)?.expires)
+        assertEquals(MailboxVectors.starter("invite"), MailboxManifest.decode(plain)?.invite)
         assertThrows("a forged starter", Exception::class.java) {
             sealing.openStarter(starterKey, signer, Base64.getDecoder().decode(MailboxVectors.starter("forged")))
         }
@@ -516,7 +521,7 @@ class MailboxTests {
     fun testOpensAStarterOnlyWhenSigned() = runTest {
         val invite = InviteLink(
             control = URI("https://controlplane.tailscale.com"), key = MailboxVectors.starter("authKey"), owner = "Riley", app = "chores",
-            invite = "i1", host = host, name = "Chores", to = "Sam", sign = MailboxVectors.starter("signingKey"),
+            invite = MailboxVectors.starter("invite"), host = host, name = "Chores", to = "Sam", sign = MailboxVectors.starter("signingKey"),
         )
         fun claim(invite: InviteLink, registered: Boolean? = true) = PendingClaim(invite, now, registered)
         val path = "/v1/box/s/${MailboxVectors.starter("name")}"
@@ -530,6 +535,32 @@ class MailboxTests {
         assertFalse("due at once, so the first live load brings the guest's own", KeepWarmSession.recent(store.stamp(opened.storeID, now)!!.fetched, now))
         assertNull("past its expiry", mailbox.openStarter(claim(invite), opened.expires.plusSeconds(1)))
         assertNull("a link without a signing key", mailbox.openStarter(claim(invite.copy(sign = null)), now))
+        val second = invite.copy(key = MailboxVectors.starter("authKey2"), invite = MailboxVectors.starter("invite2"))
+        val secondHash = MessageDigest.getInstance("SHA-256").digest(second.key.toByteArray())
+        relayStub.answers["/v1/box/s/${sealing.starterName(secondHash, host)}"] = FetchResponse(200, Base64.getDecoder().decode(MailboxVectors.starter("resealed")))
+        assertNull("another invite's starter, sealed again under this one's key", mailbox.openStarter(claim(second), now))
+    }
+
+    /**
+     * A starter opens only for the invite it names: one sealed again under another invite's key
+     * checks with the signing key, but isn't that invite's.
+     */
+    @Test
+    fun testAStarterIsOnlyTheInviteItNames() {
+        fun link(id: String, key: String, host: String = MailboxVectors.starter("host")) = InviteLink(
+            control = URI("https://controlplane.tailscale.com"), key = key, owner = "Riley", app = "chores",
+            invite = id, host = host, name = "Chores", to = "Sam", sign = MailboxVectors.starter("signingKey"),
+        )
+        val keyHash = MessageDigest.getInstance("SHA-256").digest(MailboxVectors.starter("authKey2").toByteArray())
+        val key = sealing.starterKey(keyHash, MailboxVectors.starter("host"))
+        assertEquals(MailboxVectors.starter("key2"), Base64.getEncoder().encodeToString(key))
+        val signer = Base64.getUrlDecoder().decode(MailboxVectors.starter("signingKey"))
+        val resealed = MailboxManifest.decode(sealing.openStarter(key, signer, Base64.getDecoder().decode(MailboxVectors.starter("resealed"))))!!
+        assertFalse(Mailbox.isStarter(resealed, link(MailboxVectors.starter("invite2"), MailboxVectors.starter("authKey2"))))
+        assertTrue(Mailbox.isStarter(resealed, link(MailboxVectors.starter("invite"), MailboxVectors.starter("authKey"))))
+        assertFalse(Mailbox.isStarter(resealed, link(MailboxVectors.starter("invite"), MailboxVectors.starter("authKey"), host = "notes.tailabc123.ts.net")))
+        val unnamed = JsonObject(Json.parseToJsonElement(MailboxVectors.starter("plain")).jsonObject - "invite").toString().toByteArray()
+        assertFalse("one naming no invite", Mailbox.isStarter(MailboxManifest.decode(unnamed)!!, link(MailboxVectors.starter("invite"), MailboxVectors.starter("authKey"))))
     }
 
     /**
@@ -546,7 +577,7 @@ class MailboxTests {
         val sign = Base64.getUrlEncoder().withoutPadding().encodeToString(signer.public.encoded.takeLast(32).toByteArray())
         val invite = InviteLink(
             control = URI("https://controlplane.tailscale.com"), key = MailboxVectors.starter("authKey"), owner = "Riley", app = "chores",
-            invite = "i1", host = host, name = "Chores", to = "Sam", sign = sign,
+            invite = MailboxVectors.starter("invite"), host = host, name = "Chores", to = "Sam", sign = sign,
         )
         relayStub.answers["/v1/box/c/${MailboxVectors.CHUNK}"] = FetchResponse(200, MailboxVectors.bodySealed)
         suspend fun open(made: Instant): Mailbox.Starter? {

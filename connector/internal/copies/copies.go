@@ -299,7 +299,8 @@ func (s *Store) Requests(userID string) ([]Request, time.Time) {
 
 // SetRequests replaces the paths a member's builds ask for, and when they count as having
 // opened the app: a member who never visits, such as someone invited, whose copy is built
-// from another member's paths.
+// from another member's paths. Other paths make the copy stale, so the next Build asks
+// for them.
 func (s *Store) SetRequests(userID string, rs []Request, opened time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -307,8 +308,22 @@ func (s *Store) SetRequests(userID string, rs []Request, opened time.Time) {
 	if m == nil || slices.Equal(m.Requests, rs) && m.LastOpened.Equal(opened) {
 		return
 	}
+	before := requestPaths(m.Requests)
 	m.Requests, m.LastOpened = trim(slices.Clone(rs), s.Now()), opened
+	if !slices.Equal(before, requestPaths(m.Requests)) {
+		m.stale = true
+	}
 	s.changedLocked(m)
+}
+
+// requestPaths are the requests' paths, sorted.
+func requestPaths(rs []Request) []string {
+	out := make([]string, len(rs))
+	for i, r := range rs {
+		out[i] = r.Path
+	}
+	slices.Sort(out)
+	return out
 }
 
 // openedLately reports whether the member opened the app within requestTTL. One who

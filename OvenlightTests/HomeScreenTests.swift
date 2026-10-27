@@ -98,11 +98,11 @@ final class NewAppDotTests: XCTestCase {
 
     private func registry() -> AppRegistry { AppRegistry(directory: dir, session: { _ in nil }) }
 
-    func testSharedAndDiscoveredAppsAreNewUntilOpened() async {
+    func testSharedAndDiscoveredAppsAreNewUntilOpened() async throws {
         let registry = registry()
         let added = registry.add(url: URL(string: "https://typed.example.com/")!)
-        let shared = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                        membershipID: "m1", sharedBy: "Riley")
+        let shared = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                                      membershipID: "m1", sharedBy: "Riley"))
         await registry.mergeDiscovered([DiscoveredApp(host: "notes.tailabc123.ts.net", manifest: OvenlightManifest(name: "Notes", version: 1))])
         let notes = registry.apps.first { $0.name == "Notes" }!
         XCTAssertEqual(registry.apps.map(\.isNew), [false, true, true], "an app the user added by address isn't new")

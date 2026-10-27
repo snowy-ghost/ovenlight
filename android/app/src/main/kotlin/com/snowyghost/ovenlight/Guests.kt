@@ -36,8 +36,14 @@ enum class JoinError {
     /** The invite is for one of this phone's own apps. */
     OwnApp,
 
-    /** The key registered the node in a network other than the one the invite names. */
+    /**
+     * The key registered the node in a network other than the one the invite names, or the app's
+     * address is another membership's.
+     */
     WrongNetwork,
+
+    /** A group invite's places are all taken. */
+    GroupFull,
     ;
 
     /** Kept for Try Again: nothing says the invite itself is bad. */
@@ -54,6 +60,7 @@ enum class JoinError {
         Canceled -> "Joining canceled"
         OwnApp -> "$app is already yours"
         WrongNetwork -> "This invite leads somewhere else"
+        GroupFull -> "This group invite is full"
     }
 
     fun message(owner: String, app: String): String = when (this) {
@@ -64,7 +71,8 @@ enum class JoinError {
         Network -> "Check that you’re online. $owner’s computer may also be asleep or offline. Try again in a moment."
         Canceled -> "Nothing was added to Ovenlight."
         OwnApp -> "This invite is for one of your own apps. Open it from your apps instead."
-        WrongNetwork -> "It didn’t lead to $owner’s $app, so Ovenlight disconnected and added nothing. Ask $owner for a new one."
+        WrongNetwork -> "It didn’t lead to $owner’s $app, so Ovenlight added nothing. Ask $owner for a new one."
+        GroupFull -> "Ask $owner for an invite of your own."
     }
 
     companion object {
@@ -92,11 +100,20 @@ sealed class JoinPhase {
     data object Claiming : JoinPhase()
     data class Joined(val app: UUID) : JoinPhase()
     data class Failed(val error: JoinError) : JoinPhase()
+
+    /** Someone in the owner's network already has the name typed for a group invite: the join waits for another. */
+    data class NameTaken(val name: String) : JoinPhase()
 }
 
 /** The connector's names for an app: its answer to `POST /__ovenlight/claim`, and to `GET /__ovenlight/whoami` too. */
 @Serializable
-data class ClaimResponse(val app: String? = null, val appName: String? = null, val owner: String? = null) {
+data class ClaimResponse(
+    val app: String? = null,
+    val appName: String? = null,
+    val owner: String? = null,
+    /** Who the connector says this phone joined as. */
+    val name: String? = null,
+) {
     data class Names(val owner: String, val appName: String, val app: String)
 
     /** The names to save, cleaned like an invite's, with the invite's for any left out. */
@@ -111,6 +128,9 @@ object Claim {
         /** Not yet: the connector hasn't seen this device, or answered with a server error. */
         data object Retry : Step()
         data class Failed(val error: JoinError) : Step()
+
+        /** The name sent for a group invite is someone else's. */
+        data object NameTaken : Step()
     }
 
     const val path = "/__ovenlight/claim"
@@ -165,17 +185,37 @@ object Claim {
         return (listed.filter { it.online } + listed.filter { !it.online }).map { Discovery.normalizedHost(it.dnsName) }
     }
 
-    /** `waited` tells the owner how long the person waited for the computer ([waited]). */
-    fun request(invite: InviteLink, host: String = invite.host, waited: Long? = null): Request {
+    /**
+     * `waited` tells the owner how long the person waited for the computer ([waited]). [name] is
+     * the one typed for a group invite: the connector names a new person by it.
+     */
+    fun request(invite: InviteLink, host: String = invite.host, waited: Long? = null, name: String? = null): Request {
         val body = buildJsonObject {
             put("key", invite.key)
             waited?.let { put("waited", it) }
+            name?.let { put("name", it) }
         }.toString()
         return Request.Builder()
             .url("https://$host$path")
             .post(body.toByteArray().toRequestBody("application/json".toMediaType()))
             .build()
     }
+
+    /**
+     * What this phone is called in the invite's network, as its last claim there answered: what a
+     * group invite's name field starts with, and who "You joined as" names.
+     */
+    fun knownName(invite: InviteLink, memberships: List<Membership>): String? =
+        memberships.firstOrNull { it.matches(invite) }?.guestName?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Whether a group invite registers the membership's node again, with its own key: a node that
+     * joined but holds no app (its claims are waiting or failed) can't reach the group's app. One
+     * this invite registered keeps its login.
+     */
+    fun registersAgain(invite: InviteLink, membership: Membership, apps: List<WebApp>): Boolean =
+        invite.isGroup && membership.joined && membership.pendingClaims.none { it.invite.invite == invite.invite } &&
+            apps.none { it.membershipID == membership.id && !it.isStarter }
 
     /**
      * The whole seconds since the invite was accepted, up to 8 days, from a minute up: a claim
@@ -185,12 +225,13 @@ object Claim {
         java.time.Duration.between(since, now).seconds.coerceIn(0, 8 * 24 * 3600).takeIf { it >= 60 }
 
     /**
-     * Reads one answer. Only the connector's codes are final: `not_invited`, `used_elsewhere`,
-     * `other_person`, and a request it refuses (`bad_request`, `not_found`). Anything else,
-     * `unknown_caller` (its netmap doesn't have the new device yet), server errors and answers
-     * without a code among them, is worth another try.
+     * Reads one answer. Only the connector's codes are final: `not_invited`, `used_elsewhere`
+     * (for a [group] invite, every place taken), `other_person`, `name_taken`, and a request it
+     * refuses (`bad_request`, `not_found`). Anything else, `unknown_caller` (its netmap doesn't
+     * have the new device yet), server errors and answers without a code among them, is worth
+     * another try.
      */
-    fun interpret(status: Int, header: String? = null, body: ByteArray): Step {
+    fun interpret(status: Int, header: String? = null, body: ByteArray, group: Boolean = false): Step {
         if (status == 200) {
             val response = try {
                 ovenlightJSON.decodeFromString(ClaimResponse.serializer(), strictUTF8(body))
@@ -200,7 +241,8 @@ object Claim {
             return Step.Claimed(response)
         }
         return when (ConnectorError(header, body)) {
-            ConnectorError.UsedElsewhere -> Step.Failed(JoinError.UsedOnAnotherDevice)
+            ConnectorError.NameTaken -> Step.NameTaken
+            ConnectorError.UsedElsewhere -> Step.Failed(if (group) JoinError.GroupFull else JoinError.UsedOnAnotherDevice)
             ConnectorError.OtherPerson -> Step.Failed(JoinError.SomeoneElses)
             ConnectorError.NotInvited, ConnectorError.BadRequest, ConnectorError.NotFound -> Step.Failed(JoinError.NotInvited)
             else -> Step.Retry
@@ -208,9 +250,17 @@ object Claim {
     }
 }
 
-/** What a guest is told once, over the launcher: someone's apps stopped being shared, or a join failed with its screen closed. */
-data class Notice(val title: String, val message: String, val id: UUID = UUID.randomUUID()) {
+/**
+ * What a guest is told once, over the launcher: someone's apps stopped being shared, or a join
+ * failed or needs another name with its screen closed. [invite]: the join that brings its screen
+ * back to the name field, when there's one to bring back.
+ */
+data class Notice(val title: String, val message: String, val invite: InviteLink? = null, val id: UUID = UUID.randomUUID()) {
     companion object {
+        /** Null while the join's screen asks for another name. */
+        fun nameTaken(name: String, invite: InviteLink, screenShown: Boolean): Notice? =
+            if (screenShown) null else Notice(ConnectionCopy.nameTakenTitle, ConnectionCopy.nameTaken(name), invite)
+
         /**
          * The notice for apps taken away together, named by the first one's owner, or none when
          * every one of them is already gone from [listed], the registry's apps, so two sweeps of
@@ -228,15 +278,19 @@ data class Notice(val title: String, val message: String, val id: UUID = UUID.ra
 sealed class Preflight {
     data object Ready : Preflight()
     data class AlreadyAdded(val app: WebApp) : Preflight()
-    data object OwnApp : Preflight()
+
+    /** Not joined: one of this phone's own apps, or an address another owner's app has. */
+    data class Refused(val error: JoinError) : Preflight()
 
     companion object {
         /**
          * [ownerSuffix]: the owner's own tailnet, only while owner mode is on and an account is
-         * signed in. [membership] looks a membership up by ID.
+         * signed in. [memberOf]: the membership the invite belongs to, if there is one yet.
+         * [membership] looks a membership up by ID.
          */
-        fun of(invite: InviteLink, ownerSuffix: String?, apps: List<WebApp>, membership: (String) -> Membership?): Preflight {
-            if (ownerSuffix != null && invite.isNetwork(ownerSuffix)) return OwnApp
+        fun of(invite: InviteLink, ownerSuffix: String?, apps: List<WebApp>, memberOf: String?, membership: (String) -> Membership?): Preflight {
+            if (ownerSuffix != null && invite.isNetwork(ownerSuffix)) return Refused(JoinError.OwnApp)
+            if (AppRegistry.isShared(apps, invite.host, outside = memberOf)) return Refused(JoinError.WrongNetwork)
             val app = apps.firstOrNull { app ->
                 val m = app.membershipID?.let(membership) ?: return@firstOrNull false
                 m.matches(invite) && Discovery.normalizedHost(app.host) == invite.host
@@ -283,9 +337,16 @@ fun GuestCleanup.guestHosts(membership: Membership?, membershipID: String, apps:
 fun GuestCleanup.stranded(apps: List<WebApp>, membership: (String) -> Membership?): List<WebApp> =
     apps.filter { app -> app.isShared && app.membershipID?.let(membership) == null }
 
-/** The membership with [invite] waiting, added unless it already is (`GuestManager.accept` on iOS). */
-fun Membership.awaiting(invite: InviteLink, accepted: Instant = savedNow()): Membership =
-    if (pendingClaims.any { it.invite.invite == invite.invite }) this else copy(pendingClaims = pendingClaims + PendingClaim(invite, accepted))
+/**
+ * The membership with [invite] waiting, added unless it already is (`GuestManager.accept` on
+ * iOS). [name] is the one typed for a group invite, kept with the claim until it lands.
+ */
+fun Membership.awaiting(invite: InviteLink, accepted: Instant = savedNow(), name: String? = null): Membership =
+    if (pendingClaims.any { it.invite.invite == invite.invite }) this else copy(pendingClaims = pendingClaims + PendingClaim(invite, accepted, name = name))
+
+/** The membership with [inviteID]'s claim sending [name] next, after the one typed was taken. */
+fun Membership.renaming(inviteID: String, name: String): Membership =
+    copy(pendingClaims = pendingClaims.map { if (it.invite.invite == inviteID) it.copy(name = name) else it })
 
 /** The membership once [inviteID]'s key registered its node, when it did (see [PendingClaim.registeredNode]). */
 fun Membership.registered(inviteID: String, registered: Boolean): Membership =
@@ -306,11 +367,11 @@ fun Membership.puttingFirst(inviteID: String): Membership {
 
 /**
  * The membership once [invite]'s claim succeeded: the invite stops waiting and the owner's
- * name is the one the claim gave; the guest's name changes only when the invite names one
- * (`GuestManager.join` on iOS).
+ * name is the one the claim gave; the guest's name is the one the claim answered ([name]), else
+ * the invite's, and changes only when one of them names one (`GuestManager.join` on iOS).
  */
-fun Membership.claimed(invite: InviteLink, owner: String): Membership = copy(
+fun Membership.claimed(invite: InviteLink, owner: String, name: String? = null): Membership = copy(
     pendingClaims = pendingClaims.filter { it.invite.invite != invite.invite },
     ownerName = owner,
-    guestName = invite.to.ifEmpty { guestName },
+    guestName = InviteLink.label(name) ?: invite.to.ifEmpty { guestName },
 )

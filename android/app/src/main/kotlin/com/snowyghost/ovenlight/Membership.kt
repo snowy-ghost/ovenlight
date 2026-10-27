@@ -142,7 +142,13 @@ data class Membership(
  * starter copy open ([Mailbox.openStarter]).
  */
 @Serializable
-data class PendingClaim(val invite: InviteLink, @Serializable(with = SavedDate::class) val accepted: Instant, val registeredNode: Boolean? = null)
+data class PendingClaim(
+    val invite: InviteLink,
+    @Serializable(with = SavedDate::class) val accepted: Instant,
+    val registeredNode: Boolean? = null,
+    /** The name typed for a group invite, which its claim sends. */
+    val name: String? = null,
+)
 
 /**
  * The guest memberships, saved as JSON in [directory] (the app's `files/Ovenlight`). Main thread

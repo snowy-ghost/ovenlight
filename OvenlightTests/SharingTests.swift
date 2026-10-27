@@ -10,6 +10,9 @@ private let connectorLink = "ovenlight://join?app=echo-board&control=https%3A%2F
 /// The same invite as the universal link the connector sends: the fields in the fragment.
 private let universalLink = connectorLink.replacingOccurrences(of: "ovenlight://join?", with: "https://ovenlight.app/join#")
 
+/// A group invite: version 2, no `to`, and `group=1`.
+private let groupLink = connectorLink.replacingOccurrences(of: "&to=Sam+Lee&v=1", with: "&group=1&v=2")
+
 final class InviteLinkTests: XCTestCase {
     private func parse(_ text: String, local: Bool = false) throws -> InviteLink {
         try InviteLink.parse(URL(string: text)!, allowLocalHTTP: local)
@@ -149,6 +152,31 @@ final class InviteLinkTests: XCTestCase {
         }
     }
 
+    func testReadsAGroupLinkInBothForms() throws {
+        let link = try parse(groupLink)
+        XCTAssertTrue(link.isGroup)
+        XCTAssertEqual(link.to, "", "a group invite is for no one in particular")
+        XCTAssertEqual(link.invite, "3f9a1c2b7e")
+        XCTAssertEqual(try parse(groupLink.replacingOccurrences(of: "ovenlight://join?", with: "https://ovenlight.app/join#")), link)
+        XCTAssertFalse(try parse(connectorLink).isGroup)
+    }
+
+    func testVersion2IsReadOnlyAsAGroup() {
+        XCTAssertEqual(error(groupLink.replacingOccurrences(of: "group=1&", with: "")), .unsupportedVersion)
+        XCTAssertEqual(error(groupLink.replacingOccurrences(of: "group=1", with: "group=0")), .unsupportedVersion)
+        XCTAssertEqual(error(groupLink.replacingOccurrences(of: "v=2", with: "v=3")), .unsupportedVersion)
+        XCTAssertFalse((try? parse(connectorLink.replacingOccurrences(of: "&v=1", with: "&group=1&v=1")))?.isGroup ?? true,
+                       "version 1 is never a group")
+    }
+
+    func testATypedNameIsCleanedAndCountedAsTheConnectorCounts() {
+        XCTAssertEqual(InviteLink.guestName("  An\u{7}nie \n"), "Annie")
+        XCTAssertNil(InviteLink.guestName(" \n "))
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+        let name = InviteLink.guestName(String(repeating: family, count: 20))
+        XCTAssertEqual(name?.unicodeScalars.count, 60, "at most 64 scalars, never part of a character")
+    }
+
     func testParseErrorsHaveNeutralMessages() {
         let errors: [InviteLink.ParseError] = [.notAnInvite, .unsupportedVersion, .insecureControl, .missingField("key"), .invalidField("host")]
         for message in errors.map(\.message) { CopyRules.assertNeutral(message) }
@@ -224,14 +252,14 @@ final class MembershipTests: XCTestCase {
         XCTAssertTrue(again.isShared && again.hasConnector)
     }
 
-    func testSharedAppsAreAddedOnceAndNeverMergedWithOwnApps() async {
+    func testSharedAppsAreAddedOnceAndNeverMergedWithOwnApps() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
-        let first = registry.addShared(name: "Echo Board", host: "Echo-Board.taildef456.ts.net.", slug: "echo-board",
-                                       membershipID: "m1", sharedBy: "Riley")
-        let again = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                       membershipID: "m1", sharedBy: "Riley")
+        let first = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "Echo-Board.taildef456.ts.net.", slug: "echo-board",
+                                                     membershipID: "m1", sharedBy: "Riley"))
+        let again = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                                     membershipID: "m1", sharedBy: "Riley"))
         XCTAssertEqual(first.id, again.id)
         XCTAssertEqual(first.startURL.absoluteString, "https://echo-board.taildef456.ts.net/")
         let found = DiscoveredApp(host: "echo-board.taildef456.ts.net", manifest: OvenlightManifest(name: "Mine", version: 1))
@@ -242,24 +270,25 @@ final class MembershipTests: XCTestCase {
         await registry.remove(first.id)
         await registry.mergeDiscovered([])
         XCTAssertEqual(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                          membershipID: "m1", sharedBy: "Riley").name, "Echo Board",
+                                          membershipID: "m1", sharedBy: "Riley")?.name, "Echo Board",
                        "removing a shared app doesn't dismiss its host")
     }
 
     /// A shared app takes the name its connector's whoami gives it now, unless the guest
-    /// renamed it; another owner's app on the same host doesn't.
+    /// renamed it; another owner's app doesn't.
     func testASharedAppTakesItsNewName() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
-        let echo = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1", sharedBy: "Riley")
-        let notes = registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley")
-        let other = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m2", sharedBy: "Kim")
+        let echo = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1", sharedBy: "Riley"))
+        let notes = try XCTUnwrap(registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley"))
+        let other = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.tail0000.ts.net", slug: "echo-board", membershipID: "m2", sharedBy: "Kim"))
         registry.rename(notes.id, to: "My Notes")
         let whoami = try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("connector/testdata/wire/whoami-guest.json"))
         XCTAssertEqual(GuestProbe.appName(from: whoami), "Interview Coach")
-        registry.takeSharedNames(["echo-board.taildef456.ts.net": "Echo Board 2", "notes.taildef456.ts.net": "Notes 2"], in: "m1")
+        registry.takeSharedNames(["echo-board.taildef456.ts.net": "Echo Board 2", "notes.taildef456.ts.net": "Notes 2",
+                                  "echo-board.tail0000.ts.net": "Echo Board 3"], in: "m1")
         func name(_ app: WebApp) -> String? { registry.apps.first { $0.id == app.id }?.name }
         XCTAssertEqual(name(echo), "Echo Board 2")
         XCTAssertEqual(name(notes), "My Notes", "the guest's own name stays")
@@ -278,19 +307,17 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(AppRegistry(directory: dir, session: { _ in nil }).apps.map(\.sharedBy), ["Riley Q", "Kim", "Riley Q"])
     }
 
-    /// The app a starter copy added keeps its storage when the claim lands, and takes the
-    /// claim's names in place of the link's.
-    func testAClaimGivesTheStarterAppItsNames() {
+    /// The app a starter copy added takes the claim's names in place of the link's when the
+    /// claim lands.
+    func testAClaimGivesTheStarterAppItsNames() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
-        let store = UUID()
-        let starter = registry.addShared(name: "Linked", host: "echo-board.taildef456.ts.net", slug: "linked", membershipID: "m1",
-                                         sharedBy: "Riley", dataStoreID: store, starterExpires: .now + 3600, starterInvite: "i0")
-        let claimed = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                         membershipID: "m1", sharedBy: "Riley Q")
+        let starter = try XCTUnwrap(registry.addShared(name: "Linked", host: "echo-board.taildef456.ts.net", slug: "linked", membershipID: "m1",
+                                                       sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: "i0"))
+        let claimed = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                                       membershipID: "m1", sharedBy: "Riley Q"))
         XCTAssertEqual(claimed.id, starter.id)
-        XCTAssertEqual(claimed.dataStoreID, store)
         XCTAssertEqual([claimed.name, claimed.slug, claimed.sharedBy], ["Echo Board", "echo-board", "Riley Q"])
     }
     /// A starter app is saved without `startURL`, which 1.0's WebApp decoder requires
@@ -328,13 +355,32 @@ final class MembershipTests: XCTestCase {
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1",
                            sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: "i0")
-        let claimed = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                         membershipID: "m1", sharedBy: "Riley")
+        let claimed = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                                       membershipID: "m1", sharedBy: "Riley"))
         XCTAssertFalse(claimed.isStarter)
         XCTAssertNil(claimed.starterInvite, "no longer the starter of the invite that opened it")
         let reloaded = AppRegistry(directory: dir, session: { _ in nil }).apps
         XCTAssertEqual(reloaded.map(\.isStarter), [false])
         XCTAssertEqual(reloaded.map(\.starterInvite), [nil])
+    }
+
+    /// One host belongs to one membership, since push keys, slots and mailbox copies go by
+    /// host: another membership's link naming it adds nothing, claimed or as a starter.
+    func testAHostAnotherMembershipHoldsIsNotAdded() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m1", sharedBy: "Riley")
+        XCTAssertNil(registry.addShared(name: "Echo Board", host: "Echo-Board.taildef456.ts.net.", slug: "echo-board",
+                                        membershipID: "m2", sharedBy: "Kim"))
+        XCTAssertNil(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board", membershipID: "m2",
+                                        sharedBy: "Kim", dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: "i0"))
+        XCTAssertEqual(registry.apps.map(\.membershipID), ["m1"])
+        XCTAssertEqual(registry.apps.map(\.sharedBy), ["Riley"], "nor renames the owner")
+        XCTAssertTrue(registry.isShared("echo-board.taildef456.ts.net", outside: "m2"))
+        XCTAssertTrue(registry.isShared("echo-board.taildef456.ts.net", outside: nil))
+        XCTAssertFalse(registry.isShared("echo-board.taildef456.ts.net", outside: "m1"))
+        XCTAssertNotNil(registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m2", sharedBy: "Kim"))
     }
 }
 
@@ -426,7 +472,7 @@ final class GuestCleanupTests: XCTestCase {
 
         let ok = Data(#"{"name":"Sam","userId":"guest:7","app":"echo-board","appName":"Echo Board","owner":"Riley"}"#.utf8)
         XCTAssertEqual(Claim.interpret(status: 200, body: ok),
-                       .claimed(ClaimResponse(app: "echo-board", appName: "Echo Board", owner: "Riley")))
+                       .claimed(ClaimResponse(app: "echo-board", appName: "Echo Board", owner: "Riley", name: "Sam")))
         XCTAssertEqual(Claim.interpret(status: 403, header: "unknown_caller", body: Data("Unknown caller.".utf8)), .retry,
                        "the connector hasn't seen the device yet")
         XCTAssertEqual(Claim.interpret(status: 500, body: refusal("internal")), .retry)
@@ -463,6 +509,130 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(request.url?.absoluteString, "https://\(echo)/__ovenlight/claim")
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: request.httpBody!), ["key": "tskey-1"])
+    }
+
+    func testAGroupClaimSendsTheTypedName() throws {
+        let invite = InviteLink(control: URL(string: "https://c.example")!, key: "tskey-1", owner: "R", app: "a", invite: "i",
+                                host: echo, name: "E", to: "", group: true)
+        let named = Claim.request(for: invite, at: echo, waited: 5400, name: "Annie")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(named.httpBody)) as? NSDictionary,
+                       ["key": "tskey-1", "waited": 5400, "name": "Annie"])
+        let unnamed = Claim.request(for: invite, at: echo)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(unnamed.httpBody)) as? NSDictionary, ["key": "tskey-1"])
+    }
+
+    /// Every group link asks a name, starting with the one this phone has with its owner:
+    /// the connector uses it only for a phone with no person there.
+    func testAGroupLinkAlwaysAsksANameStartingWithTheOneThisPhoneHas() {
+        var m = membership("m1")
+        let group = InviteLink(control: m.controlURL, key: "k", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
+                               to: "", group: true)
+        XCTAssertEqual(Claim.knownName(for: group, in: [m]), "Sam")
+        m.guestName = ""
+        XCTAssertNil(Claim.knownName(for: group, in: [m]))
+        XCTAssertNil(Claim.knownName(for: group, in: []), "a phone new to the owner's network")
+        let named = Claim.request(for: group, at: notes, name: "Annie")
+        XCTAssertEqual((try? JSONSerialization.jsonObject(with: named.httpBody ?? Data()) as? [String: Any])?["name"] as? String, "Annie")
+    }
+
+    /// A node that joined but holds no app can't reach a group's app, so the group link
+    /// registers it again with its own key.
+    func testAGroupLinkRegistersAgainANodeThatHoldsNoApp() {
+        let m = membership("m1", claiming: [echo])
+        let group = InviteLink(control: m.controlURL, key: "kg", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
+                               to: "", group: true)
+        XCTAssertTrue(Claim.registersAgain(for: group, membership: m, apps: []))
+        var starter = app(echo, in: "m1")
+        starter.starterExpires = .distantFuture
+        XCTAssertTrue(Claim.registersAgain(for: group, membership: m, apps: [starter]), "a starter copy isn't a claimed app")
+        XCTAssertFalse(Claim.registersAgain(for: group, membership: m, apps: [app(echo, in: "m1")]), "it joins as its person")
+        XCTAssertFalse(Claim.registersAgain(for: group, membership: membership("m1", joined: false), apps: []), "not registered yet")
+        var waiting = m
+        waiting.pendingClaims.append(PendingClaim(invite: group, accepted: .now))
+        XCTAssertFalse(Claim.registersAgain(for: group, membership: waiting, apps: []), "this link registered it")
+        var person = group
+        person.group = nil
+        XCTAssertFalse(Claim.registersAgain(for: person, membership: m, apps: []))
+    }
+
+    func testAClaimSaysWhoThePhoneJoinedAs() {
+        let ok = Data(#"{"name":"Annie","userId":"guest:7","app":"echo-board","appName":"Echo Board","owner":"Riley"}"#.utf8)
+        guard case .claimed(let response) = Claim.interpret(status: 200, body: ok) else { return XCTFail("claimed") }
+        XCTAssertEqual(response.name, "Annie")
+        XCTAssertEqual(ConnectionCopy.joinedDetail(owner: "Riley", as: "Annie"),
+                       "It’s with your apps now, shared by Riley. You joined as Annie.")
+        XCTAssertEqual(ConnectionCopy.joinedDetail(owner: "Riley", as: nil), "It’s with your apps now, shared by Riley.")
+    }
+
+    /// A taken name sends the person back to the name field, and the join waits for another,
+    /// sent from the same phone.
+    @MainActor
+    func testATakenNameAsksAgainAndKeepsTheJoinWaiting() async throws {
+        let taken = Data(#"{"error":"someone here is already called Annie","code":"name_taken"}"#.utf8)
+        XCTAssertEqual(Claim.interpret(status: 409, body: taken, group: true), .nameTaken)
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "", group: true)
+        let notice = try XCTUnwrap(GuestNotice.nameTaken("Annie", invite: invite, screenShown: false))
+        XCTAssertEqual(notice.message, "Someone already joined as Annie. Try another name, like adding a last initial.")
+        XCTAssertEqual(notice.invite, invite, "it brings back the name field")
+        XCTAssertNil(GuestNotice.nameTaken("Annie", invite: invite, screenShown: true))
+
+        let guests = GuestManager.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(invite, name: "Annie")
+        await guests.rename(invite.invite, to: "Annie B")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "still waiting")
+        XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.first { $0.invite.invite == invite.invite }?.name, "Annie B")
+        await guests.cancel(invite.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    func testAFullGroupSaysSo() {
+        let full = Data(#"{"error":"this invite was already used by another device","code":"used_elsewhere"}"#.utf8)
+        XCTAssertEqual(Claim.interpret(status: 403, body: full, group: true), .failed(.groupFull))
+        XCTAssertEqual(Claim.interpret(status: 403, body: full), .failed(.usedOnAnotherDevice), "a person's invite keeps its words")
+        XCTAssertEqual(JoinError.groupFull.title(owner: "Riley", app: "Notes"), "This Group Invite Is Full")
+        XCTAssertEqual(JoinError.groupFull.message(owner: "Riley", app: "Notes"), "Ask Riley for an invite of your own.")
+    }
+
+    /// The name goes with the pending join, saved, so a join resumed after Ovenlight was
+    /// closed still sends it.
+    @MainActor
+    func testATypedNameRidesWithAJoinThatResumes() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "", group: true)
+        let guests = GuestManager.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(invite, name: "Annie")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "kept for Try Again")
+        let saved = try XCTUnwrap(MembershipStore()[membershipID]?.pendingClaims.first { $0.invite.invite == invite.invite })
+        XCTAssertEqual(saved.name, "Annie")
+        XCTAssertTrue(saved.invite.isGroup)
+        await guests.cancel(invite.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    /// A link naming the address of another owner's app on this iPhone is refused before
+    /// joining: one host belongs to one membership.
+    @MainActor
+    func testAnInviteForAnotherOwnersAddressIsRefused() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        let held = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: UUID().uuidString,
+                                                    sharedBy: "Kim"))
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+        XCTAssertEqual(guests.preflight(invite), .refused(.wrongNetwork))
+        await guests.accept(invite)
+        XCTAssertEqual(guests.phases[invite.invite], .failed(.wrongNetwork))
+        XCTAssertNil(guests.membershipID(for: invite.invite), "no membership waits on it")
+        XCTAssertEqual(JoinError.wrongNetwork.message(owner: "Riley", app: "Echo Board"),
+                       "It didn’t lead to Riley’s Echo Board, so Ovenlight added nothing. Ask Riley for a new one.")
+        await guests.cancel(invite.invite)
+        await registry.remove(held.id)
+        XCTAssertEqual(guests.preflight(invite), .ready)
     }
 
     /// A join that fails for good with its screen closed loses its launcher row with the
@@ -510,7 +680,7 @@ final class GuestCleanupTests: XCTestCase {
         let joined = invite(echo)
         await guests.accept(joined)
         let membershipID = try XCTUnwrap(guests.membershipID(for: joined.invite))
-        let app = registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID, sharedBy: "Riley")
+        let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID, sharedBy: "Riley"))
         // The app is here, so the join ends as joined even offline.
         await guests.accept(joined)
         XCTAssertEqual(guests.phases[joined.invite], .joined(app.id))
@@ -837,9 +1007,25 @@ final class AdminAPITests: XCTestCase {
                 let list = try AdminAPI.decoder.decode(AdminGuestList.self, from: data)
                 XCTAssertEqual(list.guests.count, try count(data, "guests"))
                 XCTAssertEqual(list.invites.count, try count(data, "invites"))
-                XCTAssertEqual(list.guests.map { $0.lastOpened != nil }, [true, false, false])
+                XCTAssertEqual(list.groupInvites.count, try count(data, "groupInvites"))
+                XCTAssertTrue(list.offersGroupInvites && list.offersMove)
+                XCTAssertEqual(list.groupInvites.map { $0.canceledWhy != nil }, [false, true])
+                XCTAssertEqual(list.openGroups(of: list.guests).map(\.label), ["Family chat"], "Annie joined through the open link")
+                XCTAssertEqual(list.guests.map { $0.lastOpened != nil }, [true, false, false, false])
                 XCTAssertNotNil(list.openedSince)
                 XCTAssertEqual(list.taggedDevices, AdminTaggedDevices(apps: 1, guests: 3, tailnet: 5))
+            case "invite-created-group":
+                let result = try AdminAPI.decoder.decode(AdminShareResult.self, from: data)
+                XCTAssertTrue(result.invite.group)
+                XCTAssertEqual(result.invite.person, "", "a group invite is no one's")
+                XCTAssertGreaterThan(result.invite.places, 0)
+                let link = try InviteLink.parse(XCTUnwrap(URL(string: XCTUnwrap(result.link))), allowLocalHTTP: false)
+                XCTAssertTrue(link.isGroup)
+                XCTAssertEqual(link.invite, result.invite.id)
+            case "guest-moved":
+                let result = try AdminAPI.decoder.decode(AdminMoveResult.self, from: data)
+                XCTAssertEqual(result.guests.count, try count(data, "guests"))
+                XCTAssertTrue(result.guests.allSatisfy { $0.person == result.person })
             case "invite-canceled":
                 _ = try AdminAPI.decoder.decode(AdminInvite.self, from: data)
             case "invite-created":
@@ -865,6 +1051,7 @@ final class AdminAPITests: XCTestCase {
             case "guest-removed", "guest-removed-with-errors":
                 let result = try AdminAPI.decoder.decode(AdminRevokeResult.self, from: data)
                 XCTAssertEqual(result.removed.count, try count(data, "removed"))
+                XCTAssertEqual(result.openGroups.count, try count(data, "openGroups"))
             case "feedback":
                 let items = try AdminAPI.decoder.decode(EachDecoded<AdminFeedback>.self, from: data).elements
                 XCTAssertEqual(items.map(\.hasScreenshot), [true, false])
@@ -898,6 +1085,9 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(status.apps.last?.copiesOff, 4)
                 XCTAssertTrue(status.active)
                 XCTAssertEqual(status.proof, "play:example-purchase-token")
+            case "error-name_taken":
+                XCTAssertEqual(Claim.interpret(status: 409, body: data, group: true), .nameTaken)
+                XCTAssertNotNil(AdminAPI.errorMessage(data))
             case _ where name.hasPrefix("error-"):
                 XCTAssertEqual(ConnectorError(header: nil, body: data)?.rawValue, String(name.dropFirst("error-".count)))
                 XCTAssertNotNil(AdminAPI.errorMessage(data))
@@ -905,6 +1095,51 @@ final class AdminAPITests: XCTestCase {
                 XCTFail("\(name).json: decode it here")
             }
         }
+    }
+
+    func testOffersGroupInvitesAndMovingOnlyWhereTheConnectorCan() throws {
+        func list(_ json: String) throws -> AdminGuestList { try AdminAPI.decoder.decode(AdminGuestList.self, from: Data(json.utf8)) }
+        let both = try list(#"{"guests":[],"invites":[],"can":["group","move"]}"#)
+        XCTAssertTrue(both.offersGroupInvites && both.offersMove)
+        let move = try list(#"{"guests":[],"can":["move","later"]}"#)
+        XCTAssertFalse(move.offersGroupInvites)
+        XCTAssertTrue(move.offersMove)
+        let older = try list(#"{"guests":[],"invites":[]}"#)
+        XCTAssertFalse(older.offersGroupInvites || older.offersMove, "an older connector gets neither")
+    }
+
+    /// Group links list apart from people's invites, open ones and those the connector canceled.
+    func testDecodesAGroupInvite() throws {
+        let group = #"{"id":"g1","to":"Family chat","person":"","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z","group":true,"joined":3,"places":10}"#
+        let canceled = #"{"id":"g2","to":"Book club","person":"","app":"coach","state":"canceled","expires":"2026-10-04T12:00:00Z","group":true,"joined":4,"places":10,"canceledWhy":"the link may have reached people outside the group"}"#
+        let json = #"{"guests":[],"invites":[{"id":"i1","to":"Kim","person":"pKim","app":"coach","state":"sent","expires":"2026-10-08T12:00:00Z"}],"groupInvites":["# + group + "," + canceled + "]}"
+        let list = try AdminAPI.decoder.decode(AdminGuestList.self, from: Data(json.utf8))
+        XCTAssertEqual(list.invites.map(\.to), ["Kim"])
+        XCTAssertFalse(list.invites[0].group)
+        XCTAssertEqual(list.groupInvites.map(\.id), ["g1", "g2"])
+        let open = list.groupInvites[0]
+        XCTAssertEqual([open.group ? 1 : 0, open.joined, open.places], [1, 3, 10])
+        XCTAssertEqual(open.person, "")
+        XCTAssertNil(open.canceledWhy)
+        XCTAssertEqual(list.groupInvites[1].canceledWhy, "the link may have reached people outside the group")
+    }
+
+    func testDecodesTheMoveAnswer() throws {
+        let json = #"{"from":"Eugene","to":"Annie","person":"p2","guests":[{"deviceId":"nAnnie","person":"p2","name":"Annie","app":"coach","claimedAt":"2026-10-01T12:00:00Z"},{"deviceId":"x"}]}"#
+        let moved = try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(json.utf8))
+        XCTAssertEqual([moved.from, moved.to, moved.person], ["Eugene", "Annie", "p2"])
+        XCTAssertEqual(moved.guests.map(\.name), ["Annie"], "a record it can't read costs only itself")
+    }
+
+    func testAMoveNamesSomeoneNewOrAPersonByID() throws {
+        func body(_ target: AdminMoveTarget) throws -> [String: String] {
+            let request = try XCTUnwrap(AdminAPI.request(host: "coach.tail1.ts.net", method: "POST",
+                                                         path: AdminAPI.path("/v1/guests/", "nAnnie") + "/move", body: target.body))
+            XCTAssertEqual(request.url?.path(), "/v1/guests/nAnnie/move")
+            return try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+        }
+        XCTAssertEqual(try body(.new("Annie")), ["to": "Annie"])
+        XCTAssertEqual(try body(.person("p2")), ["person": "p2"])
     }
 
     func testOneUnreadableRecordDoesntCostTheRest() throws {
@@ -1405,6 +1640,54 @@ final class GuestActivityTests: XCTestCase {
         // Clocks go back on Nov 1: a week of seconds from just after midnight ends late on the 6th day.
         XCTAssertEqual(expiresIn(from: at(10, 26, 0, 30), after: week), "in 6 days")
         XCTAssertEqual(expiresIn(from: at(10, 26, 12, 0), after: week), "in 7 days")
+    }
+
+    func testAnOpenGroupInviteSaysHowManyJoined() {
+        let expires = now.addingTimeInterval(3 * 86_400 - 60)
+        var group = AdminInvite(id: "g", to: "Family chat", person: "", app: "coach", state: AdminInvite.sent, expires: expires)
+        group.group = true
+        group.joined = 2
+        group.places = 10
+        XCTAssertEqual(SharingCopy.inviteTitle(group), "Family chat")
+        XCTAssertEqual(SharingCopy.inviteDetail(group, now: now), "Group, 2 of 10 joined, expires in 3 days")
+        let person = AdminInvite(id: "i", to: "Kim", person: "pKim", app: "coach", state: AdminInvite.sent, expires: expires)
+        XCTAssertEqual(SharingCopy.inviteTitle(person), "For Kim")
+        XCTAssertEqual(SharingCopy.inviteDetail(person, now: now), "Unused, expires in 3 days")
+    }
+
+    func testACanceledGroupLinkSaysWhy() {
+        var link = AdminInvite(id: "g", to: "Family chat", person: "", app: "coach", state: "canceled", expires: now)
+        link.group = true
+        link.canceledWhy = "the link may have reached people outside the group"
+        XCTAssertEqual(SharingCopy.inviteTitle(link), "Family chat")
+        XCTAssertEqual(SharingCopy.inviteDetail(link, now: now), "Canceled: the link may have reached people outside the group.")
+    }
+
+    /// Removing someone who joined through a group link still open offers to stop it with the
+    /// removal, and afterwards any the connector names that the list didn't.
+    func testRemovingOffersToStopTheGroupLinksLeftOpen() throws {
+        func group(_ id: String, _ label: String, state: String = AdminInvite.sent) -> AdminInvite {
+            var invite = AdminInvite(id: id, to: label, person: "", app: "coach", state: state, expires: now)
+            invite.group = true
+            return invite
+        }
+        var annie = guest("nAnnie", person: "pAnnie", name: "Annie", claimed: daysAgo(1))
+        annie.inviteId = "g1"
+        var bo = guest("nBo", person: "pBo", name: "Bo", claimed: daysAgo(1))
+        bo.inviteId = "g2"
+        let list = AdminGuestList(guests: [annie, bo], groupInvites: [group("g1", "Family chat"), group("g2", "Book club", state: "canceled")])
+        let family = AdminRevokeResult.Group(id: "g1", label: "Family chat")
+        XCTAssertEqual(list.openGroups(of: [annie, bo]), [family], "a canceled link is stopped already")
+
+        let answer = try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(
+            #"{"removed":[],"openGroups":[{"id":"g1","label":"Family chat"},{"id":"g3","label":"Team"}]}"#.utf8))
+        let team = AdminRevokeResult.Group(id: "g3", label: "Team")
+        XCTAssertEqual(answer.openGroups, [family, team])
+        XCTAssertEqual(try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(#"{"removed":[]}"#.utf8)).openGroups, [])
+        XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: true).stop, [family, team])
+        XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: false).offer, [team], "only what wasn't offered")
+        XCTAssertEqual(SharingCopy.removeAndStop(2), "Remove and Stop the Links")
+        XCTAssertEqual(SharingCopy.openLinks(["Team"]), "Anyone with the link for Team can still join.")
     }
 
     func testPeopleWhoOpenedAppsMostRecentlyComeFirst() {

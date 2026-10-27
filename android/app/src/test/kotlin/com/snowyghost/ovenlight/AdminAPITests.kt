@@ -60,9 +60,28 @@ class AdminAPITests {
                     val list = AdminAPI.decode(AdminGuestList.decoder, data)
                     assertEquals(count(data, "guests"), list.guests.size)
                     assertEquals(count(data, "invites"), list.invites.size)
-                    assertEquals(listOf(true, false, false), list.guests.map { it.lastOpened != null })
+                    assertEquals(count(data, "groupInvites"), list.groupInvites.size)
+                    assertTrue(list.offersGroupInvites && list.offersMove)
+                    assertEquals(listOf(false, true), list.groupInvites.map { it.canceledWhy != null })
+                    assertEquals("Annie joined through the open link", listOf("Family chat"), list.openGroups(list.guests).map { it.label })
+                    assertEquals(listOf(true, false, false, false), list.guests.map { it.lastOpened != null })
                     assertNotNull(list.openedSince)
                     assertEquals(AdminTaggedDevices(apps = 1, guests = 3, tailnet = 5), list.taggedDevices)
+                }
+                name == "invite-created-group" -> {
+                    val result = AdminAPI.decode(AdminShareResult.decoder, data)
+                    assertTrue(result.invite.group)
+                    assertEquals("a group invite is no one's", "", result.invite.person)
+                    assertTrue(result.invite.places > 0)
+                    val link = InviteLink.parse(URI(result.link!!), allowLocalHTTP = false)
+                    assertTrue(link.isGroup)
+                    assertEquals(result.invite.id, link.invite)
+                    assertEquals(link, InviteLink.parse(URI(string(data, "appLink")!!), allowLocalHTTP = false))
+                }
+                name == "guest-moved" -> {
+                    val result = AdminAPI.decode(AdminMoveResult.decoder, data)
+                    assertEquals(count(data, "guests"), result.guests.size)
+                    assertTrue(result.guests.all { it.person == result.person })
                 }
                 name == "invite-canceled" -> AdminAPI.decode(AdminInvite.decoder, data)
                 name == "invite-created" -> {
@@ -84,8 +103,11 @@ class AdminAPITests {
                     assertEquals("https://controlplane.tailscale.com", invite.control.toString())
                     assertEquals("tskey-auth-kExample1CNTRL-ExampleSecretNotReal", invite.key)
                 }
-                name == "guest-removed" || name == "guest-removed-with-errors" ->
-                    assertEquals(count(data, "removed"), AdminAPI.decode(AdminRevokeResult.decoder, data).removed.size)
+                name == "guest-removed" || name == "guest-removed-with-errors" -> {
+                    val result = AdminAPI.decode(AdminRevokeResult.decoder, data)
+                    assertEquals(count(data, "removed"), result.removed.size)
+                    assertEquals(count(data, "openGroups"), result.openGroups.size)
+                }
                 name == "feedback" ->
                     assertEquals(listOf(true, false), AdminAPI.decodeEach(AdminFeedback.decoder, data).elements.map { it.hasScreenshot })
                 name == "claim" -> assertTrue(name, Claim.interpret(200, body = data) is Claim.Step.Claimed)
@@ -117,6 +139,11 @@ class AdminAPITests {
                     assertEquals(string(data, "themeColor"), manifest.themeColor)
                     assertNotNull("the icon is on the app's own host", DiscoveredApp("coach.tail1.ts.net", manifest).iconURL)
                 }
+                name == "error-name_taken" -> {
+                    assertEquals(Claim.Step.NameTaken, Claim.interpret(409, body = data, group = true))
+                    assertEquals("name_taken", ConnectorError(null, data)?.code)
+                    assertNotNull(AdminAPI.errorMessage(data))
+                }
                 name.startsWith("error-") -> {
                     assertEquals(name.removePrefix("error-"), ConnectorError(null, data)?.code)
                     assertNotNull(AdminAPI.errorMessage(data))
@@ -124,6 +151,54 @@ class AdminAPITests {
                 else -> fail("$name.json: decode it here")
             }
         }
+    }
+
+    @Test
+    fun testOffersGroupInvitesAndMovingOnlyWhereTheConnectorCan() {
+        fun list(json: String) = AdminAPI.decode(AdminGuestList.decoder, json.toByteArray())
+        val both = list("""{"guests":[],"invites":[],"can":["group","move"]}""")
+        assertTrue(both.offersGroupInvites && both.offersMove)
+        val move = list("""{"guests":[],"can":["move","later"]}""")
+        assertFalse(move.offersGroupInvites)
+        assertTrue(move.offersMove)
+        val older = list("""{"guests":[],"invites":[]}""")
+        assertFalse("an older connector gets neither", older.offersGroupInvites || older.offersMove)
+    }
+
+    /** Group links list apart from people's invites, open ones and those the connector canceled. */
+    @Test
+    fun testDecodesAGroupInvite() {
+        val group = """{"id":"g1","to":"Family chat","person":"","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z","group":true,"joined":3,"places":10}"""
+        val canceled = """{"id":"g2","to":"Book club","person":"","app":"coach","state":"canceled","expires":"2026-10-04T12:00:00Z","group":true,"joined":4,"places":10,"canceledWhy":"the link may have reached people outside the group"}"""
+        val json = """{"guests":[],"invites":[{"id":"i1","to":"Kim","person":"pKim","app":"coach","state":"sent","expires":"2026-10-08T12:00:00Z"}],"groupInvites":[$group,$canceled]}"""
+        val list = AdminAPI.decode(AdminGuestList.decoder, json.toByteArray())
+        assertEquals(listOf("Kim"), list.invites.map { it.to })
+        assertFalse(list.invites[0].group)
+        assertEquals(listOf("g1", "g2"), list.groupInvites.map { it.id })
+        val open = list.groupInvites[0]
+        assertEquals(listOf(1L, 3L, 10L), listOf(if (open.group) 1L else 0L, open.joined, open.places))
+        assertEquals("", open.person)
+        assertNull(open.canceledWhy)
+        assertEquals("the link may have reached people outside the group", list.groupInvites[1].canceledWhy)
+    }
+
+    @Test
+    fun testDecodesTheMoveAnswer() {
+        val json = """{"from":"Eugene","to":"Annie","person":"p2","guests":[{"deviceId":"nAnnie","person":"p2","name":"Annie","app":"coach","claimedAt":"2026-10-01T12:00:00Z"},{"deviceId":"x"}]}"""
+        val moved = AdminAPI.decode(AdminMoveResult.decoder, json.toByteArray())
+        assertEquals(listOf("Eugene", "Annie", "p2"), listOf(moved.from, moved.to, moved.person))
+        assertEquals("a record it can't read costs only itself", listOf("Annie"), moved.guests.map { it.name })
+    }
+
+    @Test
+    fun testAMoveNamesSomeoneNewOrAPersonByID() {
+        fun body(target: AdminMoveTarget): Map<String, String> {
+            val request = AdminAPI.request("coach.tail1.ts.net", "POST", AdminAPI.path("/v1/guests/", "nAnnie") + "/move", target.body)!!
+            assertEquals("/v1/guests/nAnnie/move", request.url.encodedPath)
+            return ovenlightJSON.decodeFromString(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+        }
+        assertEquals(mapOf("to" to "Annie"), body(AdminMoveTarget.New("Annie")))
+        assertEquals(mapOf("person" to "p2"), body(AdminMoveTarget.Person("p2")))
     }
 
     @Test

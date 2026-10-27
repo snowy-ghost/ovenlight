@@ -139,6 +139,55 @@ class GuestActivityTests {
     }
 
     @Test
+    fun testAnOpenGroupInviteSaysHowManyJoined() {
+        val expires = now.plusSeconds(3 * 86_400 - 60)
+        val group = AdminInvite(id = "g", to = "Family chat", person = "", app = "coach", state = AdminInvite.sent, expires = expires, group = true, joined = 2, places = 10)
+        assertEquals("Family chat", SharingCopy.inviteTitle(group))
+        assertEquals("Group, 2 of 10 joined, expires in 3 days", SharingCopy.inviteDetail(group, now, zone))
+        val person = AdminInvite(id = "i", to = "Kim", person = "pKim", app = "coach", state = AdminInvite.sent, expires = expires)
+        assertEquals("For Kim", SharingCopy.inviteTitle(person))
+        assertEquals("Unused, expires in 3 days", SharingCopy.inviteDetail(person, now, zone))
+        assertEquals("Review invite, expires in 3 days", SharingCopy.inviteDetail(person.copy(review = true), now, zone))
+    }
+
+    @Test
+    fun testACanceledGroupLinkSaysWhy() {
+        val link = AdminInvite(
+            id = "g", to = "Family chat", person = "", app = "coach", state = "canceled", expires = now, group = true,
+            canceledWhy = "the link may have reached people outside the group",
+        )
+        assertEquals("Family chat", SharingCopy.inviteTitle(link))
+        assertEquals("Canceled: the link may have reached people outside the group.", SharingCopy.inviteDetail(link, now, zone))
+    }
+
+    /**
+     * Removing someone who joined through a group link still open offers to stop it with the
+     * removal, and afterwards any the connector names that the list didn't.
+     */
+    @Test
+    fun testRemovingOffersToStopTheGroupLinksLeftOpen() {
+        fun group(id: String, label: String, state: String = AdminInvite.sent) =
+            AdminInvite(id = id, to = label, person = "", app = "coach", state = state, expires = now, group = true)
+        val annie = guest("nAnnie", person = "pAnnie", name = "Annie", claimed = daysAgo(1.0)).copy(inviteId = "g1")
+        val bo = guest("nBo", person = "pBo", name = "Bo", claimed = daysAgo(1.0)).copy(inviteId = "g2")
+        val list = AdminGuestList(guests = listOf(annie, bo), groupInvites = listOf(group("g1", "Family chat"), group("g2", "Book club", state = "canceled")))
+        val family = AdminRevokeResult.Group("g1", "Family chat")
+        assertEquals("a canceled link is stopped already", listOf(family), list.openGroups(listOf(annie, bo)))
+
+        val answer = AdminAPI.decode(
+            AdminRevokeResult.decoder,
+            """{"removed":[],"openGroups":[{"id":"g1","label":"Family chat"},{"id":"g3","label":"Team"}]}""".toByteArray(),
+        )
+        val team = AdminRevokeResult.Group("g3", "Team")
+        assertEquals(listOf(family, team), answer.openGroups)
+        assertEquals(emptyList<AdminRevokeResult.Group>(), AdminAPI.decode(AdminRevokeResult.decoder, """{"removed":[]}""".toByteArray()).openGroups)
+        assertEquals(listOf(family, team), OpenLinks.after(answer.openGroups, offered = listOf(family), stopping = true).stop)
+        assertEquals("only what wasn't offered", listOf(team), OpenLinks.after(answer.openGroups, offered = listOf(family), stopping = false).offer)
+        assertEquals("Remove and stop the links", SharingCopy.removeAndStop(2))
+        assertEquals("Anyone with the link for Team can still join.", SharingCopy.openLinks(listOf("Team")))
+    }
+
+    @Test
     fun testPeopleWhoOpenedAppsMostRecentlyComeFirst() {
         val since = daysAgo(30.0)
         val list = AdminGuestList(

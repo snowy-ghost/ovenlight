@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.os.PersistableBundle
 import android.text.format.DateFormat
 import android.util.LruCache
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
@@ -46,7 +47,9 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -121,6 +124,148 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** The words for group invites and moving a device, as the iPhone's, with Android's sentence case. */
+object SharingCopy {
+    const val inviteGroup = "Invite a group"
+    const val groupName = "Group name"
+    const val groupNamePrompt = "Family chat"
+    const val groupFooter =
+        "One link for up to 10 phones, for 3 days. Each person types their name as they join. Anyone with the link can join, so share it only in a chat you trust."
+    fun groupPlaces(places: Long) = "For up to $places phones."
+    fun groupResult(appName: String) =
+        "Anyone with the link can join without your approval and reaches only $appName. Share it only in a chat you trust."
+
+    /** An open invite's row: whom it's for, then what it is and when it expires, or why the connector canceled a group link. */
+    fun inviteTitle(invite: AdminInvite) = if (invite.group) invite.to else "For ${invite.to}"
+    fun inviteDetail(invite: AdminInvite, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String {
+        invite.canceledWhy?.let { return "Canceled: $it." }
+        val kind = when {
+            invite.group -> "Group, ${invite.joined} of ${invite.places} joined"
+            invite.review == true -> "Review invite"
+            else -> "Unused"
+        }
+        return "$kind, expires ${invite.expiresIn(now, zone)}"
+    }
+
+    /** Removing someone who joined through a group link that's still open. */
+    fun removeAndStop(links: Int) = if (links == 1) "Remove and stop the link" else "Remove and stop the links"
+    fun stopLinks(links: Int) = if (links == 1) "Stop the link" else "Stop the links"
+    fun openLinksTitle(links: Int) = if (links == 1) "The link is still open" else "The links are still open"
+    fun openLinks(labels: List<String>) =
+        "Anyone with the ${if (labels.size == 1) "link" else "links"} for ${ConnectionCopy.listed(labels)} can still join."
+
+    const val thisIsSomeoneElse = "This is someone else…"
+    const val someoneYouShareWith = "Someone you share with"
+    const val someoneNew = "Someone new"
+    const val move = "Move"
+
+    /**
+     * A guest device as the owner knows it: whose it is, and when it joined when they have
+     * several. Its name in the network is random, and would say nothing.
+     */
+    fun device(person: String, joined: Instant?, zone: ZoneId = ZoneId.systemDefault()): String {
+        val device = "$person’s device"
+        return joined?.let { "$device from ${monthDay.format(it.atZone(zone))}" } ?: device
+    }
+    fun moveTitle(device: String) = "Who uses $device?"
+    fun moveReason(device: String, to: String) = "Move $device to $to"
+    fun moveFooter(device: String, from: String) =
+        "$device moves with all its apps. Apps see the new person from now on. What was done in an app as $from stays with $from."
+
+    /** "Oct 14", as iOS's abbreviated month and day. */
+    private val monthDay = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+}
+
+/** Group links a removal left open on one computer, which the owner may stop. */
+data class OpenLinks(val machine: OwnerSharing.Machine, val groups: List<AdminRevokeResult.Group>) {
+    /** The links to stop now, and those to offer to stop. */
+    data class Plan(val stop: List<AdminRevokeResult.Group>, val offer: List<AdminRevokeResult.Group>)
+
+    companion object {
+        /**
+         * After a removal: the links to stop now (those offered and any more the answer names,
+         * when the owner chose to stop them), or else those the answer names that weren't offered
+         * before it, to offer now.
+         */
+        fun after(answer: List<AdminRevokeResult.Group>, offered: List<AdminRevokeResult.Group>, stopping: Boolean): Plan {
+            val more = answer.filter { it !in offered }
+            return if (stopping) Plan(offered + more, emptyList()) else Plan(emptyList(), more)
+        }
+
+        /** Cancels each link; the first failure's words. */
+        suspend fun stop(groups: List<AdminRevokeResult.Group>, client: AdminClient): String? {
+            var problem: String? = null
+            for (group in groups) {
+                try {
+                    client.cancelInvite(group.id)
+                } catch (failure: AdminError) {
+                    problem = problem ?: failure.message
+                }
+            }
+            return problem
+        }
+
+        /**
+         * Settles a removal's [result] by [after]: stops what it says to and hands [offer] the
+         * rest. The problems, the stopping's first.
+         */
+        suspend fun settle(
+            result: AdminRevokeResult, offered: List<AdminRevokeResult.Group>, stopping: Boolean, client: AdminClient,
+            offer: (List<AdminRevokeResult.Group>) -> Unit,
+        ): List<String> {
+            val plan = after(result.openGroups, offered, stopping)
+            val problem = stop(plan.stop, client)
+            if (plan.offer.isNotEmpty()) offer(plan.offer)
+            return listOfNotNull(problem) + result.errors.orEmpty()
+        }
+    }
+}
+
+/**
+ * Removing someone, with "Remove and stop the link" beside Remove when they joined through
+ * group links still open ([links] of them).
+ */
+@Composable
+internal fun RemoveConfirmation(title: String, message: String, links: Int, onDismiss: () -> Unit, remove: (stopping: Boolean) -> Unit) {
+    if (links == 0) return Confirmation(title, message, stringResource(R.string.sharing_remove), onDismiss) { remove(false) }
+    val danger = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        // Stacked, as three choices with a long one don't fit side by side.
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = {
+                    onDismiss()
+                    remove(true)
+                }, colors = danger) { Text(SharingCopy.removeAndStop(links)) }
+                TextButton(onClick = {
+                    onDismiss()
+                    remove(false)
+                }, colors = danger) { Text(stringResource(R.string.sharing_remove)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+            }
+        },
+    )
+}
+
+/** After a removal, offers to stop the group links it left open that weren't offered with it. */
+@Composable
+internal fun OfferToStopLinks(links: List<OpenLinks>, state: SharingState, scope: CoroutineScope, onDone: () -> Unit, failed: (String) -> Unit) {
+    if (links.isEmpty()) return
+    val labels = links.flatMap { it.groups }.map { it.label }
+    Confirmation(
+        SharingCopy.openLinksTitle(labels.size), SharingCopy.openLinks(labels), SharingCopy.stopLinks(labels.size), onDismiss = onDone,
+        cancel = stringResource(R.string.not_now),
+    ) {
+        scope.launch {
+            for (open in links) state.send(open.machine) { listOfNotNull(OpenLinks.stop(open.groups, it)) }?.let(failed)
+            state.refresh()
+        }
+    }
+}
 
 /** The owner's People & sharing. */
 object SharingList {
@@ -492,8 +637,12 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     val machine = machines.firstOrNull { it.id == page.machineID }
     val app = machine?.apps?.firstOrNull { it.slug == page.slug }
     var removing by remember { mutableStateOf<GuestPerson?>(null) }
+    var openLinks by remember { mutableStateOf(emptyList<OpenLinks>()) }
     var error by remember { mutableStateOf<String?>(null) }
     val resources = LocalResources.current
+
+    /** The group links still open that [person] joined this app through. */
+    fun openGroups(person: GuestPerson) = machine?.guests?.openGroups(person.guests.filter { it.app == page.slug }).orEmpty()
     LaunchedEffect(Unit) { state.refreshIfStale() }
     GroupedScreen(app?.name ?: stringResource(R.string.sharing_app), onBack = back, scroll = scroll, refresh = state.refresh) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -501,7 +650,8 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                 return@Column state.problem?.let { Unavailable(stringResource(R.string.sharing_no_computers), it) } ?: Unavailable(stringResource(R.string.sharing_app_not_found))
             }
             val people = GuestPerson.all(machine.guests.guests.filter { it.app == page.slug })
-            val invites = machine.guests.invites.filter { it.app == page.slug && it.state == AdminInvite.sent }
+            val invites = (machine.guests.invites + machine.guests.groupInvites)
+                .filter { it.app == page.slug && (it.state == AdminInvite.sent || it.canceledWhy != null) }
             val feedback = SharingList.newFeedback(machine.feedback.filter { it.app == page.slug }, state.feedbackSeen)
             (error ?: machine.problem)?.let { SharingError(it) }
             SettingsGroup(
@@ -554,11 +704,11 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                     SettingsGroup(header = stringResource(R.string.sharing_open_invites)) {
                         for (invite in invites) {
                             row { shape ->
-                                val title = stringResource(R.string.sharing_invite_for, invite.to)
+                                val title = SharingCopy.inviteTitle(invite)
                                 SettingsRow(
-                                    shape, title,
-                                    supporting = stringResource(if (invite.review == true) R.string.sharing_review_invite else R.string.sharing_unused, invite.expiresIn()),
-                                    trailing = {
+                                    shape, title, supporting = SharingCopy.inviteDetail(invite),
+                                    // A link the connector canceled lists only to say why.
+                                    trailing = if (invite.state != AdminInvite.sent) null else ({
                                         RowMenu(title) { close ->
                                             AppMenuItem(close, stringResource(R.string.sharing_cancel_invite), R.drawable.ic_close, destructive = true) {
                                                 scope.launch {
@@ -569,7 +719,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                                                 }
                                             }
                                         }
-                                    },
+                                    }),
                                 )
                             }
                         }
@@ -588,21 +738,25 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     }
     val person = removing
     if (person != null && machine != null) {
-        Confirmation(
+        val offered = openGroups(person)
+        RemoveConfirmation(
             stringResource(R.string.remove_title, person.name),
             // With guests' copies on, their phones keep the copy until Ovenlight on them next goes online.
             stringResource(
                 if (app?.guestsKeepCopies == true) R.string.sharing_remove_from_app_copies_message else R.string.sharing_remove_from_app_message,
                 person.name, app?.name ?: page.slug,
             ),
-            stringResource(R.string.sharing_remove), onDismiss = { removing = null },
-        ) {
+            offered.size, onDismiss = { removing = null },
+        ) { stopping ->
             scope.launch {
                 if (!state.confirm(resources.getString(R.string.sharing_remove_person, person.name))) return@launch
-                error = state.change(machine) { it.removeGuest(person, page.slug).errors }
+                error = state.change(machine) { client ->
+                    OpenLinks.settle(client.removeGuest(person, page.slug), offered, stopping, client) { openLinks = listOf(OpenLinks(machine, it)) }
+                }
             }
         }
     }
+    OfferToStopLinks(openLinks, state, scope, onDone = { openLinks = emptyList() }, failed = { error = it })
 }
 
 /**
@@ -619,6 +773,10 @@ class InviteComposer(
     val person: GuestPerson? = null,
 ) {
     val name = TextFieldState()
+
+    /** A group invite's label, on the form [grouping] shows. */
+    val groupName = TextFieldState()
+    var grouping by mutableStateOf(false)
     var working by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var result by mutableStateOf<AdminShareResult?>(null)
@@ -638,10 +796,17 @@ class InviteComposer(
     /** A new person's name, as Create takes it. */
     val canCreate: Boolean get() = trimmed.isNotEmpty() && trimmed.graphemeCount() <= 64 && namesake == null
 
-    /** Invites someone new by name, or, given [chosen], someone already shared with, once the screen lock says so. */
+    val groupLabel: String get() = groupName.text.toString().trimmingWhitespaceAndNewlines()
+    val canCreateGroup: Boolean get() = groupLabel.isNotEmpty() && groupLabel.graphemeCount() <= 64
+
+    /**
+     * Invites someone new by name, or, given [chosen], someone already shared with, or while
+     * [grouping] a group by its label, once the screen lock says so.
+     */
     suspend fun create(chosen: GuestPerson?, sharing: SharingState, reason: (who: String) -> String) {
-        val who = chosen?.name ?: trimmed
-        if (who.isEmpty() || (chosen == null && namesake != null) || working) return
+        val group = grouping && chosen == null
+        val who = if (group) groupLabel else chosen?.name ?: trimmed
+        if (who.isEmpty() || (group && !canCreateGroup) || (!group && chosen == null && namesake != null) || working) return
         // Without the phone's own connection no computer could answer, so it says so before the screen lock.
         if (!sharing.isAvailable && AppLoadGate.neverConnected(sharing.ownerState)) {
             error = ConnectionCopy.notConnected
@@ -655,7 +820,11 @@ class InviteComposer(
         }
         working = true
         val made = try {
-            if (chosen != null) client.createInvite(chosen, app.slug) else client.createInvite(to = trimmed, app = app.slug)
+            when {
+                group -> client.createGroupInvite(groupLabel, app.slug)
+                chosen != null -> client.createInvite(chosen, app.slug)
+                else -> client.createInvite(to = trimmed, app = app.slug)
+            }
         } catch (failure: AdminError) {
             error = failure.message
             null
@@ -712,6 +881,7 @@ private fun InviteForm(composer: InviteComposer, sharing: SharingState, scope: C
         composer.create(chosen, sharing) { who -> resources.getString(R.string.sharing_reason_share, app.name, who) }
     }
     val target = composer.person
+    if (composer.grouping) return GroupInviteForm(composer, create = { create(null) })
     GroupedScreen(
         // Not while the invite is made, whose link shows only here.
         stringResource(R.string.sharing_share_title, app.name), onBack = { if (!composer.working) onDismiss() }, scroll = rememberScrollState(),
@@ -758,7 +928,52 @@ private fun InviteForm(composer: InviteComposer, sharing: SharingState, scope: C
                     }
                 }
             }
+            if (composer.machine.guests.offersGroupInvites) {
+                SettingsGroup {
+                    row { shape ->
+                        SettingsRow(
+                            shape, SharingCopy.inviteGroup, icon = R.drawable.ic_group, color = MaterialTheme.colorScheme.primary,
+                            onClick = { if (!composer.working) composer.grouping = true },
+                        )
+                    }
+                }
+            }
         }
+    }
+}
+
+/** One link for a group chat: its label, and what the link does. Back returns to inviting a person. */
+@Composable
+private fun GroupInviteForm(composer: InviteComposer, create: () -> Unit) {
+    val error = composer.error
+    BackHandler(!composer.working) { composer.grouping = false }
+    GroupedScreen(
+        SharingCopy.inviteGroup, onBack = { if (!composer.working) composer.grouping = false }, scroll = rememberScrollState(),
+        actions = {
+            if (composer.working) {
+                val label = stringResource(R.string.sharing_creating)
+                Box(Modifier.size(48.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                }
+            } else {
+                TextButton(onClick = create, enabled = composer.canCreateGroup) { Text(stringResource(R.string.sharing_create)) }
+            }
+        },
+    ) {
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        OutlinedTextField(
+            composer.groupName,
+            label = { Text(SharingCopy.groupName) },
+            placeholder = { Text(SharingCopy.groupNamePrompt) },
+            lineLimits = TextFieldLineLimits.SingleLine,
+            isError = error != null,
+            // A failed Create is announced.
+            supportingText = { if (error != null) FieldWarning(error) else Text(SharingCopy.groupFooter) },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+            onKeyboardAction = { create() },
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        )
     }
 }
 
@@ -817,8 +1032,13 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(R.string.sharing_invite_title, invite.to), Modifier.semantics { heading() }, style = OvenType.displayTitle, textAlign = TextAlign.Center)
+                val at = DateFormat.getTimeFormat(context).format(Date.from(invite.expires))
                 Text(
-                    stringResource(R.string.sharing_invite_expires, invite.expiresIn(), DateFormat.getTimeFormat(context).format(Date.from(invite.expires))),
+                    if (invite.group) {
+                        "${SharingCopy.groupPlaces(invite.places)} ${stringResource(R.string.sharing_expires_at, invite.expiresIn(), at)}"
+                    } else {
+                        stringResource(R.string.sharing_invite_expires, invite.expiresIn(), at)
+                    },
                     style = MaterialTheme.typography.bodyMedium, color = muted, textAlign = TextAlign.Center,
                 )
             }
@@ -861,7 +1081,9 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
                     }
                 }
             }
-            Text(stringResource(R.string.sharing_invite_footer, invite.to, appName), style = MaterialTheme.typography.bodySmall, color = muted, textAlign = TextAlign.Center)
+            Text(
+                if (invite.group) SharingCopy.groupResult(appName) else stringResource(R.string.sharing_invite_footer, invite.to, appName),
+                style = MaterialTheme.typography.bodySmall, color = muted, textAlign = TextAlign.Center)
         }
     }
 }

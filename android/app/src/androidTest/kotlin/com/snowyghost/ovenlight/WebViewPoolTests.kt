@@ -76,6 +76,8 @@ class WebViewPoolTests {
                 scope, Dispatchers.IO, System::currentTimeMillis, {},
             )
             pool = WebViewPool(context, nodes, scope, isLocked = MutableStateFlow(false))
+            // As at launch, over the test's own nodes and the registry its apps go in (see tearDown).
+            pool.guests = GuestManager(nodes, OvenlightApp.model.registry, Router(), scope, SystemClock::uptimeMillis, log = {})
         }
     }
 

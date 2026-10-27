@@ -20,7 +20,7 @@ class NewAppDotTests {
         val added = registry.add(URI("https://typed.example.com/"))
         val shared = registry.addShared(
             name = "Echo Board", host = "echo-board.taildef456.ts.net", slug = "echo-board", membershipID = "m1", sharedBy = "Riley",
-        )
+        )!!
         registry.mergeDiscovered(listOf(DiscoveredApp("notes.tailabc123.ts.net", OvenlightManifest(name = "Notes", version = 1))))
         val notes = registry.apps.first { it.name == "Notes" }
         assertEquals("an app the user added by address isn't new", listOf(false, true, true), registry.apps.map { it.isNew })

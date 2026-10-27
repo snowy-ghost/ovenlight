@@ -21,7 +21,8 @@ import kotlinx.serialization.encoding.Encoder
  * App Link, `https://ovenlight.app/join#v=1&control=&key=&owner=&app=&invite=&host=&name=&to=&sign=`,
  * or the same fields as `ovenlight://join?...`. The fields ride in the App Link's fragment,
  * which never reaches the website. The key is a single-use credential until Ovenlight has
- * joined with it.
+ * joined with it. A group invite is `v=2` with `group=1` and no `to`: one link for several
+ * people, each naming themself as they join.
  */
 @Serializable
 data class InviteLink(
@@ -46,6 +47,8 @@ data class InviteLink(
      * copy ([Mailbox.openStarter]). A link without it gets none.
      */
     val sign: String? = null,
+    /** A group invite. Null for a person's, and in what builds before group invites saved. */
+    val group: Boolean? = null,
 ) {
     /** Why a link can't be used, with what Ovenlight says about it. Neutral: anyone can see it. */
     sealed class ParseError(override val message: String) : Exception(message) {
@@ -61,6 +64,8 @@ data class InviteLink(
     }
 
     val appURL: URI get() = URI("https://$host/")
+
+    val isGroup: Boolean get() = group == true
 
     /** [sign] as its 32 bytes. */
     val signingKey: ByteArray? get() = sign?.let(::decodeSigningKey)
@@ -86,6 +91,7 @@ data class InviteLink(
 
     companion object {
         const val version = "1"
+        const val groupVersion = "2"
         const val maxLabel = 64
 
         /** The link scheme Ovenlight opens. */
@@ -164,7 +170,9 @@ data class InviteLink(
                 value(name)?.trimmingWhitespaceAndNewlines()?.takeIf { it.isNotEmpty() } ?: throw ParseError.MissingField(name)
 
             // The connector sorts the fields, so v comes last and a link cut short loses it first.
-            if (required("v") != version) throw ParseError.UnsupportedVersion
+            val v = required("v")
+            val group = v == groupVersion && value("group") == "1"
+            if (v != version && !group) throw ParseError.UnsupportedVersion
 
             val control = uri(required("control"))
             val controlHost = control?.bareHost
@@ -189,7 +197,8 @@ data class InviteLink(
             val sign = value("sign")?.takeIf { decodeSigningKey(it) != null }
             return InviteLink(
                 control = control, key = key, owner = label(value("owner")) ?: "Someone", app = app, invite = invite,
-                host = host, name = label(value("name")) ?: app, to = label(value("to")) ?: "", sign = sign,
+                host = host, name = label(value("name")) ?: app, to = if (group) "" else label(value("to")) ?: "", sign = sign,
+                group = if (group) true else null,
             )
         }
 
@@ -212,6 +221,17 @@ data class InviteLink(
             text.codePoints().filter { !isHidden(it) }.limit(maxLabel * 16L).forEach { visible.appendCodePoint(it) }
             val cleaned = visible.toString().trimmingWhitespaceAndNewlines()
             return if (cleaned.isEmpty()) null else cleaned.graphemePrefix(maxLabel)
+        }
+
+        /**
+         * The name someone types to join with a group invite, as the connector takes it: a label
+         * of at most 64 code points, which is what the connector counts, never cut inside a
+         * character.
+         */
+        fun guestName(text: String): String? {
+            var name = label(text) ?: return null
+            while (name.codePointCount(0, name.length) > maxLabel) name = name.graphemePrefix(name.graphemeCount() - 1)
+            return label(name)
         }
 
         /**

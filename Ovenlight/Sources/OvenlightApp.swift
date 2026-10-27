@@ -447,8 +447,13 @@ struct RootView: View {
                 .onAppear(perform: router.sheetAppeared)
         }
         .alert(guests.notice?.title ?? "", isPresented: Binding(
-            get: { guests.notice != nil }, set: { if !$0 { guests.notice = nil } }), presenting: guests.notice) { _ in
-            Button("OK", role: .cancel) {}
+            get: { guests.notice != nil }, set: { if !$0 { guests.notice = nil } }), presenting: guests.notice) { notice in
+            if let invite = notice.invite {
+                Button(ConnectionCopy.chooseName) { router.present(.join(JoinRequest(invite: .success(invite)))) }
+                Button("Not Now", role: .cancel) {}
+            } else {
+                Button("OK", role: .cancel) {}
+            }
         } message: { notice in
             Text(notice.message)
         }

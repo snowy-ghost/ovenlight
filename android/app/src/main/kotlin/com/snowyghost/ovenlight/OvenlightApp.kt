@@ -839,7 +839,19 @@ private fun DialogLayer(model: AppModel) {
             onDismissRequest = done,
             title = { Text(shown.title) },
             text = { Text(shown.message) },
-            confirmButton = { TextButton(onClick = done) { Text(stringResource(R.string.ok)) } },
+            confirmButton = {
+                // A join waiting for another name brings its screen back to the name field.
+                val invite = shown.invite
+                if (invite != null) {
+                    TextButton(onClick = {
+                        done()
+                        router.present(RootSheet.Join(JoinRequest(Result.success(invite))))
+                    }) { Text(ConnectionCopy.chooseName) }
+                } else {
+                    TextButton(onClick = done) { Text(stringResource(R.string.ok)) }
+                }
+            },
+            dismissButton = shown.invite?.let { { TextButton(onClick = done) { Text(stringResource(R.string.not_now)) } } },
         )
     }
 }

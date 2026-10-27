@@ -4,6 +4,7 @@ import java.net.URI
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,6 +18,9 @@ private const val connectorLink = "ovenlight://join?app=echo-board&control=https
 
 /** The same invite as the App Link the connector sends: the fields in the fragment. */
 private val universalLink = connectorLink.replace("ovenlight://join?", "https://ovenlight.app/join#")
+
+/** A group invite: version 2, no `to`, and `group=1`. */
+private val groupLink = connectorLink.replace("&to=Sam+Lee&v=1", "&group=1&v=2")
 
 class InviteLinkTests {
     private fun parse(text: String, local: Boolean = false): InviteLink = InviteLink.parse(URI(text), allowLocalHTTP = local)
@@ -199,6 +203,33 @@ class InviteLinkTests {
             assertEquals(Claim.Landing.Unknown, Claim.landing(link, suffix = "", registeredNow = registered))
         }
         assertTrue(JoinError.Network.isRetryable)
+    }
+
+    @Test
+    fun testReadsAGroupLinkInBothForms() {
+        val link = parse(groupLink)
+        assertTrue(link.isGroup)
+        assertEquals("a group invite is for no one in particular", "", link.to)
+        assertEquals("3f9a1c2b7e", link.invite)
+        assertEquals(link, parse(groupLink.replace("ovenlight://join?", "https://ovenlight.app/join#")))
+        assertFalse(parse(connectorLink).isGroup)
+    }
+
+    @Test
+    fun testVersion2IsReadOnlyAsAGroup() {
+        assertEquals(InviteLink.ParseError.UnsupportedVersion, error(groupLink.replace("group=1&", "")))
+        assertEquals(InviteLink.ParseError.UnsupportedVersion, error(groupLink.replace("group=1", "group=0")))
+        assertEquals(InviteLink.ParseError.UnsupportedVersion, error(groupLink.replace("v=2", "v=3")))
+        assertFalse("version 1 is never a group", parse(connectorLink.replace("&v=1", "&group=1&v=1")).isGroup)
+    }
+
+    @Test
+    fun testATypedNameIsCleanedAndCountedAsTheConnectorCounts() {
+        assertEquals("Annie", InviteLink.guestName("  An\u0007nie \n"))
+        assertNull(InviteLink.guestName(" \n "))
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        val name = InviteLink.guestName(family.repeat(20))!!
+        assertEquals("at most 64 code points, never part of a character", 60, name.codePointCount(0, name.length))
     }
 
     @Test

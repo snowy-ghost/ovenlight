@@ -19,8 +19,11 @@ enum JoinError: Error, Equatable {
     case canceled
     /// The invite is for one of this iPhone's own apps.
     case ownApp
-    /// The key registered the node in a network other than the one the invite names.
+    /// The key registered the node in a network other than the one the invite names, or the
+    /// app's address is another membership's.
     case wrongNetwork
+    /// A group invite's places are all taken.
+    case groupFull
 
     /// Reads the message `up()` fails with when the control server refuses the key:
     /// "authkey already used", "authkey expired" (Headscale), "invalid key: ..." (Tailscale).
@@ -64,6 +67,7 @@ enum JoinError: Error, Equatable {
         case .canceled: "Joining Canceled"
         case .ownApp: "\(app) Is Already Yours"
         case .wrongNetwork: "This Invite Leads Somewhere Else"
+        case .groupFull: "This Group Invite Is Full"
         }
     }
 
@@ -76,7 +80,8 @@ enum JoinError: Error, Equatable {
         case .network: "Check that you’re online. \(owner)’s computer may also be asleep or offline. Try again in a moment."
         case .canceled: "Nothing was added to Ovenlight."
         case .ownApp: "This invite is for one of your own apps. Open it from your apps instead."
-        case .wrongNetwork: "It didn’t lead to \(owner)’s \(app), so Ovenlight disconnected and added nothing. Ask \(owner) for a new one."
+        case .wrongNetwork: "It didn’t lead to \(owner)’s \(app), so Ovenlight added nothing. Ask \(owner) for a new one."
+        case .groupFull: "Ask \(owner) for an invite of your own."
         }
     }
 }
@@ -87,6 +92,9 @@ enum JoinPhase: Equatable {
     case claiming
     case joined(UUID)
     case failed(JoinError)
+    /// Someone in the owner's network already has the name typed for a group invite: the join
+    /// waits for another.
+    case nameTaken(String)
 }
 
 /// The connector's answer to `POST /__ovenlight/claim`.
@@ -94,6 +102,8 @@ struct ClaimResponse: Decodable, Equatable {
     var app: String?
     var appName: String?
     var owner: String?
+    /// Who the connector says this phone joined as.
+    var name: String? = nil
 
     /// The names to save, cleaned like an invite's, with the invite's for any left out.
     func names(for invite: InviteLink) -> (owner: String, appName: String, app: String) {
@@ -107,6 +117,8 @@ enum Claim {
         /// Not yet: the connector hasn't seen this device, or answered with a server error.
         case retry
         case failed(JoinError)
+        /// The name sent for a group invite is someone else's.
+        case nameTaken
     }
 
     static let path = "/__ovenlight/claim"
@@ -174,14 +186,30 @@ enum Claim {
     }
 
     /// `waited` tells the owner how long the person waited for the computer (`waited(since:)`).
-    static func request(for invite: InviteLink, at host: String, waited: Int? = nil) -> URLRequest {
+    /// `name` is the one typed for a group invite: the connector names a new person by it.
+    static func request(for invite: InviteLink, at host: String, waited: Int? = nil, name: String? = nil) -> URLRequest {
         var request = URLRequest(url: URL(string: "https://\(host)\(path)")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = ["key": invite.key]
         if let waited { body["waited"] = waited }
+        if let name { body["name"] = name }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
         return request
+    }
+
+    /// What this phone is called in the invite's network, as its last claim there answered:
+    /// what a group invite's name field starts with, and who "You joined as" names.
+    static func knownName(for invite: InviteLink, in memberships: [Membership]) -> String? {
+        memberships.first { $0.matches(invite) }.flatMap { $0.guestName.isEmpty ? nil : $0.guestName }
+    }
+
+    /// Whether a group invite registers the membership's node again, with its own key: a node
+    /// that joined but holds no app (its claims are waiting or failed) can't reach the group's
+    /// app. One this invite registered keeps its login.
+    static func registersAgain(for invite: InviteLink, membership: Membership, apps: [WebApp]) -> Bool {
+        invite.isGroup && membership.joined && !membership.pendingClaims.contains { $0.invite.invite == invite.invite }
+            && !apps.contains { $0.membershipID == membership.id && !$0.isStarter }
     }
 
     /// The whole seconds since the invite was accepted, up to 8 days, from a minute up: a
@@ -192,16 +220,18 @@ enum Claim {
     }
 
     /// Reads one answer. Only the connector's codes are final: `not_invited`,
-    /// `used_elsewhere`, `other_person`, and a request it refuses (`bad_request`,
-    /// `not_found`). Anything else, `unknown_caller` (its netmap doesn't have the new device
-    /// yet), server errors and answers without a code among them, is worth another try.
-    static func interpret(status: Int, header: String? = nil, body: Data) -> Step {
+    /// `used_elsewhere` (for a group invite, every place taken), `other_person`,
+    /// `name_taken`, and a request it refuses (`bad_request`, `not_found`). Anything else,
+    /// `unknown_caller` (its netmap doesn't have the new device yet), server errors and
+    /// answers without a code among them, is worth another try.
+    static func interpret(status: Int, header: String? = nil, body: Data, group: Bool = false) -> Step {
         if status == 200 {
             guard let response = try? JSONDecoder().decode(ClaimResponse.self, from: body) else { return .retry }
             return .claimed(response)
         }
         switch ConnectorError(header: header, body: body) {
-        case .usedElsewhere: return .failed(.usedOnAnotherDevice)
+        case .nameTaken: return .nameTaken
+        case .usedElsewhere: return .failed(group ? .groupFull : .usedOnAnotherDevice)
         case .otherPerson: return .failed(.someoneElses)
         case .notInvited, .badRequest, .notFound: return .failed(.notInvited)
         default: return .retry
@@ -218,6 +248,15 @@ struct GuestNotice: Identifiable, Equatable {
 
     static func accessEnded(owner: String, apps: [String]) -> GuestNotice {
         GuestNotice(title: ConnectionCopy.noLongerSharedTitle, message: ConnectionCopy.noLongerShared(apps: apps, owner: owner))
+    }
+
+    /// The join that brings its screen back to the name field, when there's one to bring back.
+    var invite: InviteLink?
+
+    /// Nil while the join's screen asks for another name.
+    static func nameTaken(_ name: String, invite: InviteLink, screenShown: Bool) -> GuestNotice? {
+        guard !screenShown else { return nil }
+        return GuestNotice(title: ConnectionCopy.nameTakenTitle, message: ConnectionCopy.nameTaken(name), invite: invite)
     }
 
     /// Nil while the join's screen shows why.
@@ -320,6 +359,8 @@ final class GuestManager: ObservableObject {
     private func resume(_ inviteID: String, in membershipID: String) {
         guard !inFlight.contains(inviteID) else { return }
         if case .failed(let error) = phases[inviteID], !error.isRetryable { return }
+        // A taken name is sent again only once another is typed (`rename`).
+        if case .nameTaken = phases[inviteID] { return }
         Task { await run(inviteID, in: membershipID) }
     }
 
@@ -328,14 +369,16 @@ final class GuestManager: ObservableObject {
     enum Preflight: Equatable {
         case ready
         case alreadyAdded(WebApp)
-        case ownApp
+        /// Not joined: one of this iPhone's own apps, or an address another owner's app has.
+        case refused(JoinError)
     }
 
     /// What accepting this invite would do, for the confirmation sheet.
     func preflight(_ invite: InviteLink) -> Preflight {
         if nodes.ownerEnabled, nodes.status?.account != nil, invite.isNetwork(nodes.status?.tailnet?.magicDNSSuffix) {
-            return .ownApp
+            return .refused(.ownApp)
         }
+        if registry?.isShared(invite.host, outside: store.membership(for: invite)?.id) == true { return .refused(.wrongNetwork) }
         if let app = registry?.apps.first(where: { app in
             guard let id = app.membershipID, let membership = store[id] else { return false }
             return membership.matches(invite) && Discovery.normalizedHost(app.host) == invite.host
@@ -345,16 +388,19 @@ final class GuestManager: ObservableObject {
         return .ready
     }
 
+    func knownName(for invite: InviteLink) -> String? { Claim.knownName(for: invite, in: store.memberships) }
+
     func membershipID(for inviteID: String) -> String? {
         store.memberships.first { $0.pendingClaims.contains { $0.invite.invite == inviteID } }?.id
     }
 
     /// Joins the owner's network with the invite's key (or reuses the node already there
-    /// for this owner), claims the invite at the app's connector, and adds the app.
-    func accept(_ invite: InviteLink) async {
+    /// for this owner), claims the invite at the app's connector, and adds the app. `name` is
+    /// the one typed for a group invite, kept with the claim until it lands.
+    func accept(_ invite: InviteLink, name: String? = nil) async {
         switch preflight(invite) {
-        case .ownApp:
-            phases[invite.invite] = .failed(.ownApp)
+        case .refused(let error):
+            phases[invite.invite] = .failed(error)
             return
         case .alreadyAdded, .ready:
             // Claimed again even for an app already here: after the owner removed it, a
@@ -363,11 +409,35 @@ final class GuestManager: ObservableObject {
         }
         // An existing membership keeps its names until this invite's claim succeeds.
         var membership = store.membership(for: invite) ?? Membership(invite: invite)
+        if Claim.registersAgain(for: invite, membership: membership, apps: registry?.apps ?? []) {
+            // Registered again with the group's key, its node is a new device: the invites it
+            // waits on lose theirs, as at Leave.
+            log.notice("\(membership.id, privacy: .public): no app yet, registering again for group invite \(invite.invite, privacy: .public)")
+            for claim in membership.pendingClaims {
+                phases[claim.invite.invite] = nil
+                if let starter = starterApp(for: claim.invite.invite) { await registry?.remove(starter.id) }
+            }
+            await nodes.guestNode(membership.id)?.logOutAndForget()
+            membership.joined = false
+            membership.pendingClaims = []
+        }
         if !membership.pendingClaims.contains(where: { $0.invite.invite == invite.invite }) {
-            membership.pendingClaims.append(PendingClaim(invite: invite, accepted: .now))
+            membership.pendingClaims.append(PendingClaim(invite: invite, accepted: .now, name: name))
         }
         store.upsert(membership)
         await run(invite.invite, in: membership.id)
+    }
+
+    /// Sends a group invite's claim again with another name, after the one typed was taken.
+    func rename(_ inviteID: String, to name: String) async {
+        guard let id = membershipID(for: inviteID) else { return }
+        store.update(id) { membership in
+            if let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }) {
+                membership.pendingClaims[index].name = name
+            }
+        }
+        phases[inviteID] = nil
+        await run(inviteID, in: id)
     }
 
     /// Try Again after a network failure.
@@ -504,8 +574,9 @@ final class GuestManager: ObservableObject {
         // A computer listed offline won't answer the claim soon: its starter copy, if it
         // left one, opens meanwhile.
         if node.isListedOffline(invite.host) { await openStarter(inviteID, in: membershipID) }
-        let accepted = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }?.accepted ?? .now
-        let outcome = await claim(invite, at: hosts, through: node, waited: Claim.waited(since: accepted))
+        let pending = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }
+        let outcome = await claim(invite, at: hosts, through: node, waited: Claim.waited(since: pending?.accepted ?? .now),
+                                  name: pending?.name)
         // After a claim through another app, the app can open once its host joins the peers.
         if case .claimed = outcome, hosts.first != invite.host {
             await Claim.waitForHost(invite.host) { await node.currentStatus() }
@@ -517,18 +588,27 @@ final class GuestManager: ObservableObject {
         switch outcome {
         case .claimed(let response):
             let (owner, appName, slug) = response.names(for: invite)
-            // A starter app for the host, whichever invite opened it, is the one returned, its storage kept.
-            let app = registry?.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner)
+            // A starter app for the host, whichever invite opened it, is the one returned.
+            guard let app = registry?.addShared(name: appName, host: invite.host, slug: slug, membershipID: membershipID, sharedBy: owner) else {
+                return await fail(inviteID, in: membershipID, .wrongNetwork, node: node)
+            }
             store.update(membershipID) {
                 $0.pendingClaims.removeAll { $0.invite.invite == inviteID }
                 $0.ownerName = owner
-                if !invite.to.isEmpty { $0.guestName = invite.to }
+                if let name = InviteLink.label(response.name) ?? (invite.to.isEmpty ? nil : invite.to) { $0.guestName = name }
             }
             log.notice("claimed \(invite.host, privacy: .public)")
-            if let app { phases[inviteID] = .joined(app.id) }
+            phases[inviteID] = .joined(app.id)
             await node.rediscover()
         case .failed(let error):
             await fail(inviteID, in: membershipID, error, node: node)
+        case .nameTaken:
+            let taken = pending?.name ?? ""
+            log.notice("invite \(inviteID, privacy: .public): the name is taken")
+            phases[inviteID] = .nameTaken(taken)
+            if let notice = GuestNotice.nameTaken(taken, invite: invite, screenShown: shownJoins.contains(inviteID)) {
+                router?.afterClear { self.notice = notice }
+            }
         case .retry:
             await openStarter(inviteID, in: membershipID)
             await fail(inviteID, in: membershipID, .network, node: node)
@@ -550,9 +630,11 @@ final class GuestManager: ObservableObject {
         // The membership's owner name stays until a claim gives one, and the claim's names
         // replace the link's on this app.
         let invite = claim.invite
-        registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
-                            sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID,
-                            starterExpires: starter.expires, starterInvite: inviteID)
+        if registry?.addShared(name: invite.name, host: invite.host, slug: invite.app, membershipID: membershipID,
+                               sharedBy: store[membershipID]?.ownerName ?? invite.owner, dataStoreID: starter.storeID,
+                               starterExpires: starter.expires, starterInvite: inviteID) == nil {
+            CopyStore.shared.remove(starter.storeID)
+        }
     }
 
     private func fail(_ inviteID: String, in membershipID: String, _ error: JoinError, node: MembershipNode) async {
@@ -601,7 +683,7 @@ final class GuestManager: ObservableObject {
     /// (docs/protocol.md), each try with a new session from the node, which may have been
     /// replaced meanwhile. The budget is kept on a clock that stops while the phone sleeps,
     /// and a try always follows a wait, so a suspension by itself doesn't fail the claim.
-    private func claim(_ invite: InviteLink, at hosts: [String], through node: MembershipNode, waited: Int?) async -> Claim.Step {
+    private func claim(_ invite: InviteLink, at hosts: [String], through node: MembershipNode, waited: Int?, name: String?) async -> Claim.Step {
         let clock = SuspendingClock()
         let deadline = clock.now.advanced(by: Claim.budget)
         var attempt = 0
@@ -610,9 +692,10 @@ final class GuestManager: ObservableObject {
                 let timeout = Claim.tryTimeout(left: clock.now.duration(to: deadline)) / .seconds(1)
                 guard let session = node.makeSession(timeout: timeout, resource: timeout) else { break }
                 defer { session.invalidateAndCancel() }
-                guard let (data, response) = try? await session.cappedData(for: Claim.request(for: invite, at: host, waited: waited)),
+                guard let (data, response) = try? await session.cappedData(for: Claim.request(for: invite, at: host, waited: waited, name: name)),
                       let http = response as? HTTPURLResponse else { continue }
-                let step = Claim.interpret(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data)
+                let step = Claim.interpret(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data,
+                                           group: invite.isGroup)
                 if step != .retry { return step }
                 log.info("claim answered \(http.statusCode), trying again")
                 break

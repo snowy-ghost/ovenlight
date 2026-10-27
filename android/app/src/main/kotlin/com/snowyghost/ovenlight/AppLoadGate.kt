@@ -194,6 +194,14 @@ object ConnectionCopy {
         val who = if (to.isEmpty()) "$owner invited you." else "$owner invited you as $to."
         return "$who $app runs on $owner’s computer. You don’t need an account."
     }
+
+    /** A group invite. The connector names a phone new to the owner's network as typed; one already there joins as its person. */
+    fun groupJoinDetail(owner: String, app: String) =
+        "$owner shared $app with a group. Type your name so $owner knows who joined. $app runs on $owner’s computer. You don’t need an account."
+    const val yourName = "Your name"
+    const val nameTakenTitle = "Choose another name"
+    fun nameTaken(name: String) = "Someone already joined as $name. Try another name, like adding a last initial."
+    const val chooseName = "Choose a name"
     fun appAddress(host: String) = "Address: $host"
     fun privateServer(server: String, owner: String) =
         "This invite uses $server, a connection server $owner chose. Join only if you know this invite came from $owner."
@@ -203,6 +211,9 @@ object ConnectionCopy {
     /** An invite whose computer can't be reached yet, opened as the copy it left. */
     fun starterReady(owner: String, app: String) = "You can open a copy of $app now. Ovenlight finishes joining once $owner’s computer is back."
     fun joined(app: String) = "$app is ready"
+
+    /** Under "Echo Board is ready": who shared it, and who the connector says this phone is, so a phone filed under someone else's name shows it. */
+    fun joinedDetail(owner: String, name: String?) = "It’s with your apps now, shared by $owner." + (name?.let { " You joined as $it." } ?: "")
     const val noLongerSharedTitle = "No longer shared with you"
     fun noLongerShared(apps: List<String>, owner: String): String {
         val them = if (apps.size == 1) "it and everything it" else "them and everything they"

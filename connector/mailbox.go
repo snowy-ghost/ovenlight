@@ -65,6 +65,11 @@ var (
 	buildWait    = time.Minute
 )
 
+// maxStarterDepth is how many builds a starter takes at most in a round, each asking for
+// what the last one's answers named: the start page, its script, the data the script
+// loads, and one to see nothing more is named. Once the paths settle, a round takes one.
+const maxStarterDepth = 4
+
 // mailboxState is the loop's.
 type mailboxState struct {
 	ledger *mailbox.Ledger
@@ -551,18 +556,50 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 			return
 		}
 	}
-	var paths []copies.Request
+	// The person invited is asked only for the owner's paths without a query that the
+	// app's answers to them lead to (see starterPaths): asking for the rest as them would
+	// tell the app the owner's searches and uploads under their name. The start page
+	// first, then what it names, and so on, starting from the paths the last build
+	// reached.
 	used, opened := n.copies.Requests(owner)
+	var offered []copies.Request
 	for _, req := range used {
 		if !strings.Contains(req.Path, "?") {
-			paths = append(paths, copies.Request{Path: req.Path, Accept: req.Accept, Seen: req.Seen, Answered: req.Answered, Opened: req.Opened})
+			offered = append(offered, copies.Request{Path: req.Path, Accept: req.Accept, Seen: req.Seen, Answered: req.Answered, Opened: req.Opened})
 		}
 	}
-	n.copies.SetRequests(j.userID, paths, opened)
+	asked := map[string]bool{"/": true}
+	last, _ := n.copies.Requests(j.userID)
+	for _, req := range last {
+		asked[req.Path] = true
+	}
 	c := caller{Role: RoleGuest, Guest: &Guest{Person: j.inv.Person, Name: j.inv.To, App: n.App().Slug}}
-	ctx, cancel := context.WithTimeout(ctx, buildWait)
-	defer cancel()
-	j.man, j.err = n.copies.Build(ctx, j.userID, j.host, n.whoami(c), n.replayAs(c))
+	for range maxStarterDepth {
+		n.copies.SetRequests(j.userID, slices.DeleteFunc(slices.Clone(offered), func(req copies.Request) bool { return !asked[req.Path] }), opened)
+		ctx, cancel := context.WithTimeout(ctx, buildWait)
+		j.man, j.err = n.copies.Build(ctx, j.userID, j.host, n.whoami(c), n.replayAs(c))
+		cancel()
+		if j.err != nil {
+			return
+		}
+		_, leads := starterPaths(j)
+		grew := false
+		for _, req := range offered {
+			if !asked[req.Path] && leads(req.Path) {
+				asked[req.Path], grew = true, true
+			}
+		}
+		// What no answer leads to any more isn't asked for next time.
+		for path := range asked {
+			if path != "/" && !leads(path) {
+				delete(asked, path)
+			}
+		}
+		if !grew {
+			n.copies.SetRequests(j.userID, slices.DeleteFunc(slices.Clone(offered), func(req copies.Request) bool { return !asked[req.Path] }), opened)
+			return
+		}
+	}
 }
 
 // decide turns an app's builds into what the mailbox should hold. A person the app
@@ -764,10 +801,14 @@ func (r *boxRound) bodiesSize(app string, targets []*boxTarget) int64 {
 }
 
 // starter is a built starter copy: the start page, where it redirects, and the owner's
-// paths without a query that aren't pages and answer the person invited exactly as they
-// answer the owner. The owner's searches and personal pages never reach someone invited,
-// nor the path of any page the owner opened, since an app may answer every path with its
-// one page. One without its start page goes.
+// paths without a query that aren't pages, answer the person invited exactly as they
+// answer the owner, and are named in a body the starter keeps (the start page, or a
+// script or data it names, and so on). A path that answers everyone alike may still be
+// the owner's own, such as a search in a path segment or an upload's unguessable URL, so
+// only one the app's own answers to the person invited lead to goes. The owner's
+// searches and personal pages never reach someone invited, nor the path of any page the
+// owner opened, since an app may answer every path with its one page. One without its
+// start page goes.
 func (r *boxRound) starter(j *job) *boxTarget {
 	signer, err := r.d.pilot.signer()
 	if j.man == nil || err != nil {
@@ -775,26 +816,81 @@ func (r *boxRound) starter(j *job) *boxTarget {
 	}
 	hash, _ := hex.DecodeString(j.inv.KeyHash) // starterKey checked it
 	_, key := seal.Starter([32]byte(hash), j.host)
-	start := map[string]bool{"/": true}
-	for _, e := range j.man.Entries {
-		if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
-			start[u.Path] = true
-		}
-	}
+	keep, _ := starterPaths(j)
 	same := *j.man
-	same.Entries = slices.DeleteFunc(slices.Clone(j.man.Entries), func(e copies.Entry) bool {
-		return !start[e.Path] && (isPage(e) || !slices.ContainsFunc(j.owner.Entries, func(o copies.Entry) bool {
-			return o.Path == e.Path && o.Status == e.Status && o.Body == e.Body && maps.Equal(o.Headers, e.Headers)
-		}))
-	})
+	same.Entries = slices.DeleteFunc(slices.Clone(j.man.Entries), func(e copies.Entry) bool { return !keep[e.Path] })
 	if !slices.ContainsFunc(same.Entries, func(e copies.Entry) bool { return e.Path == "/" }) {
 		return nil
 	}
 	expires := j.inv.Expires.Add(claimGrace).UTC()
 	return &boxTarget{key: j.key, app: j.n.App().Slug, expires: expires,
-		man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: j.host, Made: j.man.Made, Expires: &expires, Whoami: j.man.Whoami,
+		man: mailbox.Manifest{Version: 1, Kind: mailbox.KindStarter, Host: j.host, Made: j.man.Made, Expires: &expires, Invite: j.inv.ID, Whoami: j.man.Whoami,
 			Entries: r.entries(&same, j.n.copies, j.userID)},
 		seal: func(plain []byte) ([]byte, error) { return seal.SealStarter(key, signer, plain) }}
+}
+
+// starterPaths are the paths of a starter's built copy it keeps: the start page, where it
+// redirects, and, taken from there, each answer that isn't a page, answers the person
+// invited exactly as it answers the owner, and is named in a body already kept. leads
+// reports whether a path is the start page's redirect or named in a kept body, whatever
+// it answers.
+func starterPaths(j *job) (keep map[string]bool, leads func(path string) bool) {
+	keep = map[string]bool{"/": true}
+	for _, e := range j.man.Entries {
+		if u, err := url.Parse(e.Headers["Location"]); e.Path == "/" && err == nil && u.Path != "" {
+			keep[u.Path] = true
+		}
+	}
+	start := maps.Clone(keep)
+	var bodies []string
+	read := func(e copies.Entry) {
+		if file, ok := j.n.copies.Body(j.userID, e.Body); ok {
+			if body, err := os.ReadFile(file); err == nil {
+				bodies = append(bodies, string(body))
+			}
+		}
+	}
+	for _, e := range j.man.Entries {
+		if start[e.Path] {
+			read(e)
+		}
+	}
+	leads = func(path string) bool {
+		return start[path] || slices.ContainsFunc(bodies, func(body string) bool { return namesPath(body, path) })
+	}
+	for grew := true; grew; {
+		grew = false
+		for _, e := range j.man.Entries {
+			if keep[e.Path] || isPage(e) || !leads(e.Path) || j.owner == nil || !slices.ContainsFunc(j.owner.Entries, func(o copies.Entry) bool {
+				return o.Path == e.Path && o.Status == e.Status && o.Body == e.Body && maps.Equal(o.Headers, e.Headers)
+			}) {
+				continue
+			}
+			keep[e.Path], grew = true, true
+			read(e)
+		}
+	}
+	return keep, leads
+}
+
+// namesPath reports whether body names path whole, as in src="/app.js" or
+// fetch('/data.json?x=1'), and not as part of a longer path.
+func namesPath(body, path string) bool {
+	pathByte := func(c byte) bool {
+		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-._~%/+", c) >= 0
+	}
+	for i := 0; ; {
+		at := strings.Index(body[i:], path)
+		if at < 0 {
+			return false
+		}
+		at += i
+		end := at + len(path)
+		if (at == 0 || !pathByte(body[at-1])) && (end == len(body) || !pathByte(body[end])) {
+			return true
+		}
+		i = at + 1
+	}
 }
 
 // isPage is an answer a browser shows as a page, or may: HTML, or of no declared type.

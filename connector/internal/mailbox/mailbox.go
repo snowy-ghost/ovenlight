@@ -40,7 +40,11 @@ type Manifest struct {
 	Seq  int64     `json:"seq"`
 	Made time.Time `json:"made"`
 	// Expires is a starter's: the invite's expiry, claim grace included.
-	Expires *time.Time      `json:"expires,omitempty"`
+	Expires *time.Time `json:"expires,omitempty"`
+	// Invite is a starter's: the ID of the invite it was made for, which the phone checks
+	// against the link's invite, so a starter sealed again under another invite's key
+	// opens nowhere.
+	Invite  string          `json:"invite,omitempty"`
 	Whoami  json.RawMessage `json:"whoami"`
 	Entries []Entry         `json:"entries"`
 }

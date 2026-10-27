@@ -56,6 +56,16 @@ func TestVectorsForThePhone(t *testing.T) {
 			Object     string `json:"object"`
 			// Forged is the same manifest signed by another key: the phone refuses it.
 			Forged string `json:"forged"`
+			// Invite is the link's invite, which the manifest's invite must be.
+			Invite string `json:"invite"`
+			// Resealed is the starter, signature and all, sealed again under the key of
+			// another invite to the app (its auth key AuthKey2, its ID Invite2): it opens and
+			// its signature checks with Key2, but it names Invite, so the phone that
+			// followed Invite2's link refuses it.
+			AuthKey2 string `json:"authKey2"`
+			Invite2  string `json:"invite2"`
+			Key2     string `json:"key2"`
+			Resealed string `json:"resealed"`
 		} `json:"starter"`
 	}
 	b64 := base64.StdEncoding
@@ -102,7 +112,7 @@ func TestVectorsForThePhone(t *testing.T) {
 		keyHash := sha256.Sum256([]byte(authKey))
 		name, key := seal.Starter(keyHash, host)
 		expires := made.Add(7*24*time.Hour + time.Hour)
-		starter := Manifest{Version: 1, Kind: KindStarter, Host: host, Seq: 1761244380000, Made: made, Expires: &expires,
+		starter := Manifest{Version: 1, Kind: KindStarter, Host: host, Seq: 1761244380000, Made: made, Expires: &expires, Invite: "a1b2c3d4e5",
 			Whoami:  json.RawMessage(`{"role":"guest","user":"Sam","userId":"guest:5ac9f2d1e0","app":"chores","appName":"Chores","owner":"Riley"}`),
 			Entries: []Entry{entry}}
 		plain, _ := json.Marshal(starter)
@@ -111,6 +121,11 @@ func TestVectorsForThePhone(t *testing.T) {
 		s := &f.Starter
 		s.AuthKey, s.KeyHash, s.Host, s.SigningKey = authKey, hex.EncodeToString(keyHash[:]), host, SigningKeyText(signer.Public().(ed25519.PublicKey))
 		s.Name, s.Key, s.Plain, s.Object, s.Forged = name, b64.EncodeToString(key), string(plain), b64.EncodeToString(object), b64.EncodeToString(forged)
+		s.Invite, s.AuthKey2, s.Invite2 = starter.Invite, "tskey-auth-kTEST2CNTRL-AnotherInviteOnlyForTheMailboxVectors", "f6a7b8c9d0"
+		_, key2 := seal.Starter(sha256.Sum256([]byte(s.AuthKey2)), host)
+		signed, _ := seal.OpenBody(key, object)
+		resealed, _ := seal.SealBody(key2, signed)
+		s.Key2, s.Resealed = b64.EncodeToString(key2), b64.EncodeToString(resealed)
 
 		var data bytes.Buffer
 		enc := json.NewEncoder(&data)
@@ -164,6 +179,15 @@ func TestVectorsForThePhone(t *testing.T) {
 	}
 	if _, err := seal.OpenStarter(key, signer.Public().(ed25519.PublicKey), decode(s.Forged)); err != seal.ErrOpen {
 		t.Errorf("the forged starter: %v", err)
+	}
+	var man Manifest
+	if json.Unmarshal([]byte(s.Plain), &man) != nil || man.Invite != s.Invite || s.Invite == "" {
+		t.Errorf("the starter names invite %q, the vectors %q", man.Invite, s.Invite)
+	}
+	_, key2 := seal.Starter(sha256.Sum256([]byte(s.AuthKey2)), s.Host)
+	got, err := seal.OpenStarter(key2, signer.Public().(ed25519.PublicKey), decode(s.Resealed))
+	if err != nil || s.Key2 != b64.EncodeToString(key2) || json.Unmarshal(got, &man) != nil || man.Invite == s.Invite2 {
+		t.Errorf("the resealed starter: %v, naming %q", err, man.Invite)
 	}
 }
 
