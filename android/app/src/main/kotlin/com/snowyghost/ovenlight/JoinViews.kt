@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -72,6 +73,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -147,7 +149,12 @@ data class JoinState(
     val icon: (WebApp) -> Bitmap? = { null },
     /** The phone has a camera to scan an invite code with. */
     val canScan: Boolean = false,
-    val accept: (InviteLink) -> Unit = {},
+    /** Accepts an invite, with the name typed for a group invite. */
+    val accept: (InviteLink, String?) -> Unit = { _, _ -> },
+    /** Sends a group invite's claim again with another name, after the one typed was taken. */
+    val rename: (InviteLink, String) -> Unit = { _, _ -> },
+    /** What this phone is called in the invite's network ([GuestManager.knownName]). */
+    val knownName: (InviteLink) -> String? = { null },
     val retry: (InviteLink) -> Unit = {},
     /** Stop joining: withdraws from the invite, then calls its second argument. */
     val cancel: (InviteLink, () -> Unit) -> Unit = { _, done -> done() },
@@ -177,7 +184,9 @@ fun JoinFlowView(model: AppModel, request: JoinRequest, onClose: () -> Unit) {
             icon = { IconDecoder.load(registry.iconFile(it)) },
             canScan = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) },
             // The join goes on in the model's scope when the screen closes; the launcher shows it.
-            accept = { scope.launch { guests.accept(it) } },
+            accept = { invite, name -> scope.launch { guests.accept(invite, name) } },
+            rename = { invite, name -> scope.launch { guests.rename(invite.invite, name) } },
+            knownName = guests::knownName,
             retry = { scope.launch { guests.retry(it.invite) } },
             cancel = { invite, done ->
                 scope.launch {
@@ -342,7 +351,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     // Any app can send the link, so while the question asks, an overlay can't tap Join. Only
     // where Android hides overlays (12 and up): below that the guard would drop every tap under a
     // screen-dimming app, as on the lock screen.
-    if (phase == null && Build.VERSION.SDK_INT >= 31) GuardedFromOverlays()
+    if ((phase == null || phase is JoinPhase.NameTaken) && Build.VERSION.SDK_INT >= 31) GuardedFromOverlays()
     val preflight = state.preflight(invite)
     // The invited app once it's on this phone, joined now or before. Its icon can't be fetched
     // until joining gives this phone access to its computer; adding the app fetches it, so the
@@ -353,6 +362,19 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     // The app this invite's starter copy added, which opens while the claim waits for the computer.
     val starter = state.apps.firstOrNull { it.starterInvite == invite.invite }
     val image = added?.let { rememberIcon(it, state.iconRevisions[it.id] ?: 0, state.icon) }
+    // The name typed for a group invite, which starts as the one this phone has with its owner.
+    val name = rememberSaveable(invite.invite, saver = TextFieldState.Saver) {
+        TextFieldState(if (invite.isGroup) state.knownName(invite).orEmpty() else "")
+    }
+    val typed = InviteLink.guestName(name.text.toString())
+    val join = {
+        when {
+            invite.isGroup && typed == null -> Unit
+            phase is JoinPhase.NameTaken && typed != null -> state.rename(invite, typed)
+            else -> state.accept(invite, if (invite.isGroup) typed else null)
+        }
+    }
+    val asksName = invite.isGroup && (phase is JoinPhase.NameTaken || (phase == null && preflight !is Preflight.AlreadyAdded && preflight != Preflight.OwnApp))
     val haptics = LocalHapticFeedback.current
     // Only for a change while the screen shows, not for how the join already stood.
     var felt by remember { mutableStateOf(phase) }
@@ -415,7 +437,11 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                         when {
                             phase is JoinPhase.Joined || (phase == null && preflight is Preflight.AlreadyAdded) -> {
                                 title(ConnectionCopy.joined(invite.name))
-                                detail(stringResource(R.string.join_added, invite.owner))
+                                detail(ConnectionCopy.joinedDetail(invite.owner, state.knownName(invite)))
+                            }
+                            phase is JoinPhase.NameTaken -> {
+                                title(ConnectionCopy.nameTakenTitle)
+                                detail(ConnectionCopy.nameTaken(phase.name))
                             }
                             phase is JoinPhase.Failed -> {
                                 title(phase.error.title(invite.owner, invite.name))
@@ -439,11 +465,25 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                             else -> {
                                 title(ConnectionCopy.joinTitle(invite.owner, invite.name))
                                 // The address reads as code to a friend; TalkBack still says it.
-                                val text = ConnectionCopy.joinDetail(invite.owner, invite.name, invite.to)
+                                val text = if (invite.isGroup) {
+                                    ConnectionCopy.groupJoinDetail(invite.owner, invite.name)
+                                } else {
+                                    ConnectionCopy.joinDetail(invite.owner, invite.name, invite.to)
+                                }
                                 val spoken = "$text ${ConnectionCopy.appAddress(invite.host)}"
                                 detail(text, Modifier.semantics { contentDescription = spoken })
                             }
                         }
+                    }
+                    if (asksName) {
+                        OutlinedTextField(
+                            name,
+                            label = { Text(ConnectionCopy.yourName) },
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, autoCorrectEnabled = false, imeAction = ImeAction.Go),
+                            onKeyboardAction = { join() },
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                        )
                     }
                     if (warns) {
                         Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -458,7 +498,9 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
             }
             Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 @Composable
-                fun primary(label: String, action: () -> Unit) = Button(onClick = action, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                fun primary(label: String, enabled: Boolean = true, action: () -> Unit) = Button(
+                    onClick = action, enabled = enabled, modifier = Modifier.fillMaxWidth().height(56.dp),
+                ) {
                     Text(label, style = MaterialTheme.typography.titleMedium)
                 }
 
@@ -468,7 +510,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     phase == null && preflight is Preflight.AlreadyAdded -> {
                         primary(open) { state.open(preflight.app) }
                         // A new invite after the owner removed the app must reach its connector.
-                        TextButton(onClick = { state.accept(invite) }) { Text(stringResource(R.string.join_again)) }
+                        TextButton(onClick = { state.accept(invite, if (invite.isGroup) state.knownName(invite) else null) }) { Text(stringResource(R.string.join_again)) }
                     }
                     phase is JoinPhase.Failed && phase.error.isRetryable -> {
                         if (starter != null) {
@@ -481,10 +523,16 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                             Text(stringResource(R.string.join_stop))
                         }
                     }
-                    phase is JoinPhase.Failed || (phase == null && preflight == Preflight.OwnApp) -> primary(stringResource(R.string.join_done), close)
+                    phase is JoinPhase.NameTaken -> {
+                        primary(stringResource(R.string.join_join), enabled = typed != null, action = join)
+                        TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                            Text(stringResource(R.string.join_stop))
+                        }
+                    }
+                    phase is JoinPhase.Failed || (phase == null && preflight == Preflight.OwnApp) -> primary(stringResource(R.string.join_done), action = close)
                     phase != null -> if (starter != null) primary(open) { state.open(starter) }
                     else -> {
-                        primary(stringResource(R.string.join_join)) { state.accept(invite) }
+                        primary(stringResource(R.string.join_join), enabled = !invite.isGroup || typed != null, action = join)
                         TextButton(onClick = close) { Text(stringResource(R.string.not_now)) }
                     }
                 }
@@ -657,7 +705,8 @@ fun PendingInvitesBanner(invites: List<InviteLink>, phases: Map<String, JoinPhas
     Column(modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (invite in invites.distinctBy { it.invite }) {
             key(invite.invite) {
-                val failed = (phases[invite.invite] as? JoinPhase.Failed)?.error
+                val phase = phases[invite.invite]
+                val failed = (phase as? JoinPhase.Failed)?.error
                 val app = remember(invite.invite) { WebApp(name = invite.name, startURL = invite.appURL) }
                 Surface(onClick = { open(invite) }, shape = RoundedCornerShape(16.dp), color = cardColor, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -665,11 +714,15 @@ fun PendingInvitesBanner(invites: List<InviteLink>, phases: Map<String, JoinPhas
                         Column(Modifier.weight(1f)) {
                             Text(invite.name, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
                             Text(
-                                failed?.title(invite.owner, invite.name) ?: ConnectionCopy.joining(invite.owner, invite.name),
+                                when {
+                                    failed != null -> failed.title(invite.owner, invite.name)
+                                    phase is JoinPhase.NameTaken -> ConnectionCopy.nameTakenTitle
+                                    else -> ConnectionCopy.joining(invite.owner, invite.name)
+                                },
                                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                             )
                         }
-                        if (failed != null) {
+                        if (failed != null || phase is JoinPhase.NameTaken) {
                             Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = colors.tertiary)
                         } else {
                             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)

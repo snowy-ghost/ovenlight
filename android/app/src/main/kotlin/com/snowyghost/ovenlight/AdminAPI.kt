@@ -86,14 +86,24 @@ data class AdminApp(
 
 data class AdminInvite(
     val id: String,
+    /** Whom it's for, or a group invite's label ("Family chat"). */
     val to: String,
-    /** Who the invite admits; see [AdminGuest.person]. */
+    /**
+     * Who the invite admits; see [AdminGuest.person]. Empty for a group invite, which belongs to
+     * no one: each who joins becomes their own person.
+     */
     val person: String,
     val app: String,
     val state: String,
     val expires: Instant,
     /** Made with `ovenlight share --review` for Apple's App Review. */
     val review: Boolean? = null,
+    /** One link for several phones ([places]), of which [joined] have joined. */
+    val group: Boolean = false,
+    val joined: Long = 0,
+    val places: Long = 0,
+    /** Why the connector canceled a group link itself, which lists until the link would have expired. */
+    val canceledWhy: String? = null,
 ) {
     /**
      * When it expires, as people say it: "in 7 days", "tomorrow". Days rather than weeks, or a
@@ -115,6 +125,10 @@ data class AdminInvite(
                 to = fields.string("to") ?: "",
                 person = fields.string("person") ?: "",
                 review = fields.boolean("review"),
+                group = fields.boolean("group") ?: false,
+                joined = fields.int("joined") ?: 0,
+                places = fields.int("places") ?: 0,
+                canceledWhy = fields.string("canceledWhy")?.let(AdminAPI::connectorText),
             )
         }
     }
@@ -133,6 +147,8 @@ data class AdminGuest(
      * start of the day the connector names, on this phone's calendar.
      */
     val lastOpened: Instant? = null,
+    /** The invite the device joined with. */
+    val inviteId: String? = null,
 ) {
     val id: String get() = "$deviceId/$app"
     val isActive: Boolean get() = removedAt == null
@@ -147,6 +163,7 @@ data class AdminGuest(
                 name = fields.string("name") ?: "",
                 removedAt = fields.date("removedAt"),
                 lastOpened = fields.string("lastOpened")?.let { AdminAPI.parseDay(it) },
+                inviteId = fields.string("inviteId"),
             )
         }
     }
@@ -374,11 +391,27 @@ data class AdminTaggedDevices(val apps: Long, val guests: Long, val tailnet: Lon
 data class AdminGuestList(
     val guests: List<AdminGuest> = emptyList(),
     val invites: List<AdminInvite> = emptyList(),
+    /** Group links, apart from people's invites: open ones, and those the connector canceled. */
+    val groupInvites: List<AdminInvite> = emptyList(),
     /** When the connector began noting when guests open apps; null from one that doesn't. */
     val openedSince: Instant? = null,
     /** As of the connector's last sync with the tailnet. */
     val taggedDevices: AdminTaggedDevices? = null,
+    /**
+     * What the connector can do that older ones can't: "group" invites, and "move" a device to
+     * another person. An older connector lists nothing, and is offered neither.
+     */
+    val can: Set<String> = emptySet(),
 ) {
+    val offersGroupInvites: Boolean get() = "group" in can
+    val offersMove: Boolean get() = "move" in can
+
+    /** The open group links these guests joined through, which removing them leaves open. */
+    fun openGroups(of: List<AdminGuest>): List<AdminRevokeResult.Group> {
+        val used = of.mapNotNull { it.inviteId }.toSet()
+        return groupInvites.filter { it.state == AdminInvite.sent && it.id in used }.map { AdminRevokeResult.Group(it.id, it.to) }
+    }
+
     fun hasOpenInvites(person: String, review: Boolean = false): Boolean =
         invites.any { it.person == person && it.state == AdminInvite.sent && (!review || it.review == true) }
 
@@ -387,6 +420,7 @@ data class AdminGuestList(
             AdminGuestList(
                 guests = fields.each("guests", AdminGuest.decoder),
                 invites = fields.each("invites", AdminInvite.decoder),
+                groupInvites = fields.each("groupInvites", AdminInvite.decoder),
                 openedSince = fields.date("openedSince"),
                 taggedDevices = fields["taggedDevices"]?.let {
                     try {
@@ -395,6 +429,7 @@ data class AdminGuestList(
                         null
                     }
                 },
+                can = fields.each("can", String.serializer()).toSet(),
             )
         }
     }
@@ -422,7 +457,45 @@ data class AdminShareResult(
     }
 }
 
-data class AdminRevokeResult(val removed: List<AdminGuest>, val errors: List<String>? = null) {
+/** Where a guest device goes: someone new, by the name the owner types, or someone already shared with, by their person ID. */
+sealed class AdminMoveTarget {
+    data class New(val name: String) : AdminMoveTarget()
+    data class Person(val id: String) : AdminMoveTarget()
+
+    val body: Map<String, String>
+        get() = when (this) {
+            is New -> mapOf("to" to name)
+            is Person -> mapOf("person" to id)
+        }
+}
+
+/** A device moved, with its guest records under their new person. */
+data class AdminMoveResult(val from: String, val to: String, val person: String, val guests: List<AdminGuest>) {
+    companion object {
+        val decoder = ObjectDecoder("AdminMoveResult") { fields ->
+            AdminMoveResult(
+                person = fields.requiredString("person"),
+                from = fields.string("from") ?: "",
+                to = fields.string("to") ?: "",
+                guests = fields.each("guests", AdminGuest.decoder),
+            )
+        }
+    }
+}
+
+data class AdminRevokeResult(
+    val removed: List<AdminGuest>,
+    val errors: List<String>? = null,
+    /** The group links still open that removed devices joined through. */
+    val openGroups: List<Group> = emptyList(),
+) {
+    /** A group link, by its invite ID and label. */
+    data class Group(val id: String, val label: String) {
+        companion object {
+            val decoder = ObjectDecoder("AdminRevokeResult.Group") { fields -> Group(fields.requiredString("id"), fields.requiredString("label")) }
+        }
+    }
+
     companion object {
         val decoder = ObjectDecoder("AdminRevokeResult") { fields ->
             AdminRevokeResult(
@@ -434,6 +507,7 @@ data class AdminRevokeResult(val removed: List<AdminGuest>, val errors: List<Str
                         null
                     }
                 },
+                openGroups = fields.each("openGroups", Group.decoder),
             )
         }
     }
@@ -558,6 +632,7 @@ enum class ConnectorError(val code: String) {
     OwnerOnly("owner_only"),
     NotFound("not_found"),
     BadRequest("bad_request"),
+    NameTaken("name_taken"),
     RateLimited("rate_limited"),
     TooLarge("too_large"),
     Unavailable("unavailable"),
@@ -657,6 +732,9 @@ class AdminClient(val host: String, private val session: Send) {
     /** An invite for someone already shared with: another app, or another device. */
     suspend fun createInvite(person: GuestPerson, app: String): AdminShareResult = send("POST", "/v1/invites", mapOf("person" to person.id, "app" to app), ::shareResult)
 
+    /** One link for a group chat: each who joins types their name and becomes their own person. */
+    suspend fun createGroupInvite(label: String, app: String): AdminShareResult = send("POST", "/v1/invites", mapOf("group" to label, "app" to app), ::shareResult)
+
     suspend fun cancelInvite(id: String): AdminInvite = send("DELETE", AdminAPI.path("/v1/invites/", id)) { AdminAPI.decode(AdminInvite.decoder, it) }
 
     /** Removes a person from one app, every device of theirs. */
@@ -664,6 +742,10 @@ class AdminClient(val host: String, private val session: Send) {
 
     /** Removes a person from every app: all their devices, and their unused invites. */
     suspend fun removePerson(id: String): AdminRevokeResult = revoke(AdminAPI.path("/v1/guests/", id) + "?by=person")
+
+    /** Puts a device, with every app it has, under another person. */
+    suspend fun moveDevice(id: String, to: AdminMoveTarget): AdminMoveResult =
+        send("POST", AdminAPI.path("/v1/guests/", id) + "/move", to.body) { AdminAPI.decode(AdminMoveResult.decoder, it) }
 
     /** Removes one device from every app. */
     suspend fun removeDevice(id: String): AdminRevokeResult = revoke(AdminAPI.path("/v1/guests/", id))
