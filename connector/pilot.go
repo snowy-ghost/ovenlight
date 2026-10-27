@@ -1034,15 +1034,8 @@ func (d *daemon) awaitHeartbeatStop() {
 
 // ownerDevices is the owner's phones that take the sleep alert, from any app here.
 func (d *daemon) ownerDevices() []push.Registration {
-	cfg := d.config()
-	owners := map[string]string{}
-	for _, n := range d.snapshot() {
-		owners[n.App().Slug] = n.ownerLogin()
-	}
-	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool {
-		app, ok := cfg.Find(reg.App)
-		return !ok || !d.stillReaches(reg, app, owners[reg.App])
-	})
+	reaches := d.reachesApp(d.config())
+	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) })
 }
 
 // publishedNames is the names of up to max published apps, for the sleep alert, and how
