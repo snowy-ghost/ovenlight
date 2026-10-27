@@ -1973,6 +1973,11 @@ func TestPilotCounts(t *testing.T) {
 	if got := again.view([]string{"coach"}); got[0].Missing != 0 || len(got[0].Waits) != 0 {
 		t.Errorf("a week on: %+v", got)
 	}
+	// Nor kept: each device's misses go with them.
+	again.flush()
+	if back := openCounts(d.stateDir, clock.now); len(back.days) != 0 {
+		t.Errorf("kept a week on: %+v", back.days)
+	}
 }
 
 func claimWaited(t *testing.T, d *daemon, who Identity, key string, waited int64) {
