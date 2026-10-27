@@ -134,7 +134,7 @@ class GuestManager(
     fun preflight(invite: InviteLink): Preflight {
         val status = nodes.owner.status.value
         val ownerSuffix = if (nodes.ownerEnabled.value && status?.account != null) status.tailnet?.magicDNSSuffix else null
-        return Preflight.of(invite, ownerSuffix, registry.apps, store::get)
+        return Preflight.of(invite, ownerSuffix, registry.apps, store.membership(invite)?.id, store::get)
     }
 
     /** What this phone is called in the invite's network ([Claim.knownName]). */
@@ -149,8 +149,8 @@ class GuestManager(
      * typed for a group invite, kept with the claim until it lands.
      */
     suspend fun accept(invite: InviteLink, name: String? = null) {
-        if (preflight(invite) == Preflight.OwnApp) {
-            setPhase(invite.invite, JoinPhase.Failed(JoinError.OwnApp))
+        (preflight(invite) as? Preflight.Refused)?.let {
+            setPhase(invite.invite, JoinPhase.Failed(it.error))
             return
         }
         // Claimed again even for an app already here: after the owner removed it, a new
@@ -332,8 +332,9 @@ class GuestManager(
         when (outcome) {
             is Claim.Step.Claimed -> {
                 val names = outcome.response.names(invite)
-                // A starter app for the host, whichever invite opened it, is the one returned, its storage kept.
+                // A starter app for the host, whichever invite opened it, is the one returned.
                 val app = registry.addShared(names.appName, invite.host, names.app, membershipID, names.owner)
+                    ?: return fail(inviteID, membershipID, JoinError.WrongNetwork, node)
                 store.update(membershipID) { it.claimed(invite, names.owner, outcome.response.name) }
                 log("claimed ${invite.host}")
                 setPhase(inviteID, JoinPhase.Joined(app.id))
@@ -374,7 +375,7 @@ class GuestManager(
         registry.addShared(
             invite.name, invite.host, invite.app, membershipID, store[membershipID]?.ownerName ?: invite.owner,
             dataStoreID = starter.storeID, starterExpires = starter.expires, starterInvite = inviteID,
-        )
+        ) ?: starters.removeCopy(starter.storeID)
     }
 
     private suspend fun fail(inviteID: String, membershipID: String, error: JoinError, node: MembershipNode) {

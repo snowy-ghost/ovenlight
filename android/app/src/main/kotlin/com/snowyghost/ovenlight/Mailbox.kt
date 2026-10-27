@@ -35,10 +35,13 @@ import okhttp3.Request
 /**
  * What a mailbox manifest adds to a copy's ([CopyManifest]): its kind (`copy`, `removed` for
  * access ended, `off` for no copy kept for this person, or `starter`), the app's host, the
- * sequence number that stops rollback, a starter's expiry, and where each body is sealed. The
- * formats are the connector's (connector/seal), whose vectors android/core's tests open.
+ * sequence number that stops rollback, a starter's expiry and invite (the ID of the invite it
+ * was made for), and where each body is sealed. The formats are the connector's
+ * (connector/seal), whose vectors android/core's tests open.
  */
-class MailboxManifest(val kind: String, val host: String, val seq: Long, val made: Instant, val expires: Instant?, val entries: List<Entry>) {
+class MailboxManifest(
+    val kind: String, val host: String, val seq: Long, val made: Instant, val expires: Instant?, val invite: String?, val entries: List<Entry>,
+) {
     class Entry(val body: String, val chunk: String, val key: String) {
         companion object {
             val decoder = ObjectDecoder("MailboxManifest.Entry") { Entry(it.requiredString("body"), it.requiredString("chunk"), it.requiredString("key")) }
@@ -55,6 +58,7 @@ class MailboxManifest(val kind: String, val host: String, val seq: Long, val mad
             if (json.requiredInt("version") != CopyManifest.VERSION.toLong()) return null
             MailboxManifest(
                 json.requiredString("kind"), json.requiredString("host"), json.requiredInt("seq"), json.requiredDate("made"), json.date("expires"),
+                json.string("invite"),
                 EachDecoded.decode(json.getValue("entries"), Entry.decoder).elements,
             )
         }.getOrNull()
@@ -277,7 +281,7 @@ class Mailbox(
         val sealed = get("v1/box/s/$name", MAX_OBJECT)?.takeIf { it.status == 200 }?.body ?: return null
         val plain = runCatching { sealing.openStarter(key, signingKey, sealed) }.getOrNull() ?: return null
         val manifest = MailboxManifest.decode(plain)
-        if (manifest?.kind != "starter" || Discovery.normalizedHost(manifest.host) != Discovery.normalizedHost(invite.host)) return null
+        if (manifest == null || !isStarter(manifest, invite)) return null
         val expires = manifest.expires?.takeIf { it.isAfter(now) } ?: return null
         val copy = CopyManifest.decode(plain)?.takeIf { it.entry(KeepWarm.target(invite.appURL)) != null } ?: return null
         // Aged from when its computer made it, as a mailbox copy is, so a relay serving an old one can't
@@ -381,6 +385,15 @@ class Mailbox(
 
         /** Whether a request header can carry [text] as it is: OkHttp takes tab and printable ASCII only. */
         fun isHeaderValue(text: String): Boolean = text.isNotEmpty() && text.all { it == '\t' || it in ' '..'~' }
+
+        /**
+         * Whether a signed manifest is this invite's starter. The signing key signs every invite's
+         * for every host, and anyone holding two links to one app could seal one's starter again
+         * under the other's key: only the invite it names tells them apart (docs/protocol.md).
+         */
+        fun isStarter(manifest: MailboxManifest, invite: InviteLink): Boolean =
+            manifest.kind == "starter" && Discovery.normalizedHost(manifest.host) == Discovery.normalizedHost(invite.host) &&
+                manifest.invite == invite.invite
 
         /** An object's name: 16 bytes in unpadded base64url. */
         fun isName(text: String): Boolean = text.length == 22 && text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }

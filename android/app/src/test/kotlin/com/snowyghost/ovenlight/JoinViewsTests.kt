@@ -289,7 +289,7 @@ class JoinViewsTests {
         show()
         inEveryLook(JoinError.UsedOnAnotherDevice.title("Riley", "Echo Board"), "Done")
         composeRule.onNodeWithText("Try again").assertDoesNotExist()
-        state = JoinState(preflight = { Preflight.OwnApp })
+        state = JoinState(preflight = { Preflight.Refused(JoinError.OwnApp) })
         inEveryLook(JoinError.OwnApp.title("Riley", "Echo Board"), JoinError.OwnApp.message("Riley", "Echo Board"), "Done")
         tap("Done")
         assertEquals(1, closed)

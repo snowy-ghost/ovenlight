@@ -374,7 +374,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
             else -> state.accept(invite, if (invite.isGroup) typed else null)
         }
     }
-    val asksName = invite.isGroup && (phase is JoinPhase.NameTaken || (phase == null && preflight !is Preflight.AlreadyAdded && preflight != Preflight.OwnApp))
+    val asksName = invite.isGroup && (phase is JoinPhase.NameTaken || (phase == null && preflight !is Preflight.AlreadyAdded && preflight !is Preflight.Refused))
     val haptics = LocalHapticFeedback.current
     // Only for a change while the screen shows, not for how the join already stood.
     var felt by remember { mutableStateOf(phase) }
@@ -390,7 +390,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     }
 
     // Joining a computer that isn't Tailscale's says so, right above Join.
-    val warns = phase == null && preflight !is Preflight.AlreadyAdded && preflight != Preflight.OwnApp && !invite.usesTailscaleControl
+    val warns = phase == null && preflight !is Preflight.AlreadyAdded && preflight !is Preflight.Refused && !invite.usesTailscaleControl
     val scroll = rememberScrollState()
     // When it all doesn't fit, it sits scrolled to the end, so the warning shows beside Join,
     // again after anything changes its height (a rotation, the font size).
@@ -458,9 +458,9 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                                 detail(ConnectionCopy.joiningDetail)
                                 CircularProgressIndicator(Modifier.padding(top = 6.dp))
                             }
-                            preflight == Preflight.OwnApp -> {
-                                title(JoinError.OwnApp.title(invite.owner, invite.name))
-                                detail(JoinError.OwnApp.message(invite.owner, invite.name))
+                            preflight is Preflight.Refused -> {
+                                title(preflight.error.title(invite.owner, invite.name))
+                                detail(preflight.error.message(invite.owner, invite.name))
                             }
                             else -> {
                                 title(ConnectionCopy.joinTitle(invite.owner, invite.name))
@@ -529,7 +529,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                             Text(stringResource(R.string.join_stop))
                         }
                     }
-                    phase is JoinPhase.Failed || (phase == null && preflight == Preflight.OwnApp) -> primary(stringResource(R.string.join_done), action = close)
+                    phase is JoinPhase.Failed || (phase == null && preflight is Preflight.Refused) -> primary(stringResource(R.string.join_done), action = close)
                     phase != null -> if (starter != null) primary(open) { state.open(starter) }
                     else -> {
                         primary(stringResource(R.string.join_join), enabled = !invite.isGroup || typed != null, action = join)

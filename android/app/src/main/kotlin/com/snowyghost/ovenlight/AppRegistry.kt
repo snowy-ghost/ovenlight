@@ -134,14 +134,16 @@ class AppRegistry(
      * [starterExpires], from the starter copy in [dataStoreID] that invite [starterInvite] opened
      * while its claim waits. An app already listed for that host in that membership is returned
      * with its storage kept. A starter listed there, whichever of the host's invites opened it,
-     * becomes the claimed app: it takes the claim's names in place of the link's and stops being a
-     * starter. Every app of the membership takes the owner's name as this claim gave it, the same
-     * one its membership keeps.
+     * becomes the claimed app: it takes the claim's names in place of the link's, stops being a
+     * starter and starts in a fresh data store, since the starter's page came through a link anyone
+     * could have relayed. Every app of the membership takes the owner's name as this claim gave it,
+     * the same one its membership keeps. A host another membership holds is refused: null.
      */
     fun addShared(
         name: String, host: String, slug: String, membershipID: String, sharedBy: String, dataStoreID: UUID? = null,
         starterExpires: Instant? = null, starterInvite: String? = null,
-    ): WebApp {
+    ): WebApp? {
+        if (isShared(apps, host, outside = membershipID)) return null
         val normalized = Discovery.normalizedHost(host)
         if (apps.any { it.membershipID == membershipID && it.sharedBy != sharedBy }) {
             apps = apps.map { if (it.membershipID == membershipID) it.copy(sharedBy = sharedBy) else it }
@@ -149,11 +151,15 @@ class AppRegistry(
         }
         apps.firstOrNull { it.membershipID == membershipID && Discovery.normalizedHost(it.host) == normalized }?.let { listed ->
             if (!listed.isStarter || starterExpires != null) return listed
+            webData.discard(listed.id)
+            DownloadShelf.drop(listed.id)
             update(listed.id) {
                 it.copy(
                     name = if (it.hasDefaultName) name else it.name, manifestName = name, slug = slug, starterExpires = null, starterInvite = null,
+                    dataStoreID = UUID.randomUUID(),
                 )
             }
+            scope.launch { withContext(NonCancellable) { removeDataStore(listed.dataStoreID) } }
             return apps.first { it.id == listed.id }
         }
         val app = WebApp(
@@ -165,6 +171,14 @@ class AppRegistry(
         save()
         scope.launch { refreshMetadata(app.id) }
         return app
+    }
+
+    companion object {
+        /** Whether a membership other than [outside] (any, when null) holds [host] among [apps]. */
+        fun isShared(apps: List<WebApp>, host: String, outside: String?): Boolean {
+            val normalized = Discovery.normalizedHost(host)
+            return apps.any { it.membershipID != null && it.membershipID != outside && Discovery.normalizedHost(it.host) == normalized }
+        }
     }
 
     /**

@@ -27,10 +27,11 @@ class GuestManagerRulesTests {
         val m = Membership(invite(), id = "m1")
         val shared = WebApp(name = "Echo", startURL = URI("https://Echo-Board.taildef456.ts.net./"), membershipID = "m1")
         val lookup = { id: String -> if (id == "m1") m else null }
-        assertEquals(Preflight.OwnApp, Preflight.of(invite(), "taildef456.ts.net", listOf(shared), lookup))
-        assertEquals("the owner's network is another one", Preflight.AlreadyAdded(shared), Preflight.of(invite(), "tail0000.ts.net", listOf(shared), lookup))
-        assertEquals(Preflight.Ready, Preflight.of(invite("notes.taildef456.ts.net"), null, listOf(shared), lookup))
-        assertEquals("an app whose membership is gone", Preflight.Ready, Preflight.of(invite(), null, listOf(shared)) { null })
+        assertEquals(Preflight.Refused(JoinError.OwnApp), Preflight.of(invite(), "taildef456.ts.net", listOf(shared), "m1", lookup))
+        assertEquals("the owner's network is another one", Preflight.AlreadyAdded(shared), Preflight.of(invite(), "tail0000.ts.net", listOf(shared), "m1", lookup))
+        assertEquals(Preflight.Ready, Preflight.of(invite("notes.taildef456.ts.net"), null, listOf(shared), "m1", lookup))
+        assertEquals("another membership's address", Preflight.Refused(JoinError.WrongNetwork), Preflight.of(invite(), null, listOf(shared), "m2", lookup))
+        assertEquals("before any membership", Preflight.Refused(JoinError.WrongNetwork), Preflight.of(invite(), null, listOf(shared), null) { null })
     }
 
     @Test

@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -235,10 +236,29 @@ class GuestManagerTests {
         )
         s.nodes.enableOwner()
         advanceTimeBy(1_500)
-        assertEquals(Preflight.OwnApp, s.guests.preflight(echoInvite))
+        assertEquals(Preflight.Refused(JoinError.OwnApp), s.guests.preflight(echoInvite))
         s.guests.accept(echoInvite)
         assertEquals(JoinPhase.Failed(JoinError.OwnApp), s.guests.phases.value[echoInvite.invite])
         assertTrue(s.nodes.memberships.memberships.isEmpty())
+    }
+
+    /** A link naming the address of another owner's app on this phone is refused before joining: one host belongs to one membership. */
+    @Test
+    fun testAnInviteForAnotherOwnersAddressIsRefused() = runTest {
+        val s = setup()
+        val held = s.registry.addShared("Echo Board", echoInvite.host, "echo-board", UUID.randomUUID().toString(), "Kim")!!
+        assertEquals(Preflight.Refused(JoinError.WrongNetwork), s.guests.preflight(echoInvite))
+        s.guests.accept(echoInvite)
+        assertEquals(JoinPhase.Failed(JoinError.WrongNetwork), s.guests.phases.value[echoInvite.invite])
+        assertNull("no membership waits on it", s.guests.membershipID(echoInvite.invite))
+        assertTrue(s.clients.requests.isEmpty())
+        assertEquals(
+            "It didn’t lead to Riley’s Echo Board, so Ovenlight added nothing. Ask Riley for a new one.",
+            JoinError.WrongNetwork.message("Riley", "Echo Board"),
+        )
+        s.guests.cancel(echoInvite.invite)
+        s.registry.remove(held.id)
+        assertEquals(Preflight.Ready, s.guests.preflight(echoInvite))
     }
 
     @Test
@@ -543,7 +563,7 @@ class GuestManagerTests {
 
     /**
      * A claim that gives up for the network opens the invite's starter copy, as an app of its own
-     * that keeps its storage when the claim lands. Until then its computer says this phone isn't
+     * that starts in a fresh data store when the claim lands. Until then its computer says this phone isn't
      * invited, and the app stays while the claim goes on.
      */
     @Test
@@ -568,7 +588,8 @@ class GuestManagerTests {
         advanceTimeBy(5_000)
         val app = s.registry.apps.single()
         assertEquals("the claim went on in its place", JoinPhase.Joined(app.id), s.guests.phases.value[signedInvite.invite])
-        assertEquals(listOf(starter.id, storeID), listOf(app.id, app.dataStoreID))
+        assertEquals(starter.id, app.id)
+        assertNotEquals(storeID, app.dataStoreID)
         assertFalse(app.isStarter)
         assertEquals("Echo", app.name)
         assertTrue(starters.removed.isEmpty())
@@ -614,15 +635,14 @@ class GuestManagerTests {
         assertEquals(storeID, s.guests.starterApp(first.invite)?.dataStoreID)
 
         // The second invite's claim lands, as its join adds it.
-        val app = s.registry.addShared("Echo Board", first.host, "echo-board", membershipID, "Riley")
-        assertEquals(storeID, app.dataStoreID)
+        val app = s.registry.addShared("Echo Board", first.host, "echo-board", membershipID, "Riley")!!
         assertNull(s.guests.starterApp(first.invite))
         s.guests.resumePending()
-        assertFalse("the first invite's expiry took the app's copy", storeID in starters.removed)
+        assertFalse("the first invite's expiry took the app's copy", app.dataStoreID in starters.removed)
         assertNotNull("the first invite went before its withdrawal", s.guests.membershipID(first.invite))
         s.guests.cancel(first.invite)
         assertTrue("withdrawing the first invite took the app", s.registry.apps.any { it.id == app.id })
-        assertFalse(storeID in starters.removed)
+        assertFalse(app.dataStoreID in starters.removed)
         s.guests.leave(membershipID)
     }
 
@@ -635,7 +655,7 @@ class GuestManagerTests {
         val starter = s.registry.addShared(
             "Echo Board", signedInvite.host, "echo-board", membershipID, "Riley", dataStoreID = UUID.randomUUID(),
             starterExpires = Instant.now().plusSeconds(3600), starterInvite = signedInvite.invite,
-        )
+        )!!
         s.guests.remove(starter)
         assertNull("its claim still waits, to open the starter again", s.guests.membershipID(signedInvite.invite))
         s.guests.resumePending()
