@@ -278,8 +278,10 @@ struct CopyStore: Sendable {
     /// it must be built for the person this iPhone is at its computer (`person(of:)`), once one
     /// is known: the first copy names them. One from the computer (`direct`) is its current
     /// build, and replaces the one here; one from the mailbox mustn't be older than it
-    /// (`holdsNewer`). Bodies it doesn't name then go.
-    func commit(manifest raw: Data, fetched: Date, for storeID: UUID, direct: Bool = true) throws {
+    /// (`holdsNewer`). With none yet, it names them unless `names` is false, as for a starter:
+    /// its claim may settle to the person this iPhone already is, which the first whoami says.
+    /// Bodies it doesn't name then go.
+    func commit(manifest raw: Data, fetched: Date, for storeID: UUID, direct: Bool = true, names: Bool = true) throws {
         let person = self.person(of: storeID)
         guard let manifest = CopyManifest.decode(raw),
               manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }),
@@ -294,7 +296,7 @@ struct CopyStore: Sendable {
             .write(to: madeFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person)) }
         // Never over a whoami written meanwhile.
-        if person == nil, let id = manifest.person { see(id, for: storeID, options: .withoutOverwriting) }
+        if names, person == nil, let id = manifest.person { see(id, for: storeID, options: .withoutOverwriting) }
         let named = Set(manifest.entries.map(\.body))
         let folder = directory(for: storeID)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
@@ -322,8 +324,9 @@ struct CopyStore: Sendable {
     /// move from one made after a move back, and a direct one could have been made before a
     /// move its whoami since told of. Only that person's copies come in or open. Kept outside
     /// the copies, readable as `made` is, so a removal of the copy keeps it, until the store goes.
+    /// An empty file, the first copy's create-only write cut short, is none.
     func person(of storeID: UUID) -> String? {
-        try? String(contentsOf: people.appendingPathComponent(storeID.uuidString), encoding: .utf8)
+        (try? String(contentsOf: people.appendingPathComponent(storeID.uuidString), encoding: .utf8)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The store's computer takes this iPhone for `person` now, as its whoami says (see
@@ -339,6 +342,11 @@ struct CopyStore: Sendable {
         try? Data(person.utf8).write(to: folder.appendingPathComponent(storeID.uuidString),
                                      options: options.union(.completeFileProtectionUntilFirstUserAuthentication))
         return before != nil
+    }
+
+    /// Deletes whom the store's computer took this iPhone for, as its app goes (`person(of:)`).
+    func removePerson(of storeID: UUID) {
+        try? FileManager.default.removeItem(at: people.appendingPathComponent(storeID.uuidString))
     }
 
     /// Deletes the copies of stores no app uses any more, and whom their computers took this

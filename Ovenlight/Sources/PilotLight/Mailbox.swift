@@ -314,13 +314,16 @@ struct Mailbox: Sendable {
         let slot = target.slot
         switch manifest.kind {
         case "removed", "off":
-            if manifest.seq == last, record?.store == nil { return .unchanged }
+            // A `removed` already taken answers again while the app is still shared here, as when
+            // Ovenlight was killed before ending access: ending it twice is harmless.
+            if manifest.seq == last, record?.store == nil { return manifest.kind == "removed" ? .removed : .unchanged }
             // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
             // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
             if manifest.kind == "off", let made = store.made(of: target.storeID), made > manifest.made { return .refused }
             store.remove(target.storeID)
             removeStaged(target.storeID)
-            ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)
+            // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
+            ledger.set(.init(seq: manifest.seq, etag: manifest.kind == "removed" ? nil : etag, store: nil), for: slot)
             return manifest.kind == "removed" ? .removed : .off
         case "copy":
             guard let fetch else { return .refused }
@@ -449,7 +452,7 @@ struct Mailbox: Sendable {
         // one can't stretch it, and due for a fresh copy at once, so the first live load brings
         // the guest's own.
         guard await bring(copy, sealed: manifest.sealedBodies, into: storeID, fetch: fetchBody),
-              (try? store.commit(manifest: plain, fetched: min(now - KeepWarm.refreshInterval, copy.made), for: storeID)) != nil else {
+              (try? store.commit(manifest: plain, fetched: min(now - KeepWarm.refreshInterval, copy.made), for: storeID, names: false)) != nil else {
             store.remove(storeID)
             return nil
         }

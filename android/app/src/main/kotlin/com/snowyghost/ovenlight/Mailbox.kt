@@ -220,13 +220,16 @@ class Mailbox(
         val storeID = target.storeID.toString()
         when (manifest.kind) {
             "removed", "off" -> {
-                if (manifest.seq == last && record?.store == null) return Outcome.Unchanged
+                // A `removed` already taken answers again while the app is still shared here, as when
+                // Ovenlight was killed before ending access: ending it twice is harmless.
+                if (manifest.seq == last && record?.store == null) return if (manifest.kind == "removed") Outcome.Removed else Outcome.Unchanged
                 // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
                 // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
                 if (manifest.kind == "off" && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
                 store.remove(target.storeID)
                 removeStaged(target.storeID)
-                ledger.set(MailboxLedger.Record(manifest.seq, etag), slot)
+                // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
+                ledger.set(MailboxLedger.Record(manifest.seq, etag.takeIf { manifest.kind != "removed" }), slot)
                 return if (manifest.kind == "removed") Outcome.Removed else Outcome.Off
             }
             "copy" -> {
@@ -300,7 +303,7 @@ class Mailbox(
         val storeID = UUID.randomUUID()
         // And due for a fresh copy at once, so the first live load brings the guest's own.
         val fetched = minOf(now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds), copy.made)
-        if (!bring(copy, manifest.sealedBodies, storeID, ::fetchBody) || runCatching { store.commit(plain, fetched, storeID) }.isFailure) {
+        if (!bring(copy, manifest.sealedBodies, storeID, ::fetchBody) || runCatching { store.commit(plain, fetched, storeID, names = false) }.isFailure) {
             store.remove(storeID)
             return null
         }

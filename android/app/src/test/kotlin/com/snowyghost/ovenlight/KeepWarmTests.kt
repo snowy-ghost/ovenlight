@@ -249,6 +249,23 @@ class KeepWarmTests {
     }
 
     /**
+     * The first copy's create-only write isn't atomic: a phone killed right after it can come back
+     * with an empty record, which is none, not a person no copy is built for.
+     */
+    @Test
+    fun testAnEmptyRecordCountsAsNone() {
+        val store = temporaryStore()
+        val id = saveCopy(recipeBox, store)
+        File(store.root.parentFile, "people/${id.toString().uppercase()}").writeBytes(ByteArray(0))
+        assertNull(store.person(id))
+        assertNotNull("the copy opens", store.copy(id))
+        val later = "2026-10-11T15:00:00Z"
+        store.commit(manifest(recipeBox, made = later), Instant.now(), id, direct = false)
+        assertEquals("a copy for its person is taken", AdminAPI.parseDate(later), store.copy(id)?.manifest?.made)
+        assertNull("the record stays empty until a whoami says", store.person(id))
+    }
+
+    /**
      * A store made since launch outlives the sweep, which can run while a starter copy is filled
      * and before its app names the store; the sweep at the next launch takes it.
      */
@@ -754,7 +771,38 @@ class KeepWarmTests {
         CopyStore.shared = shared
     }
 
+    /**
+     * The record of whom an app's computer takes the phone for outlives its copy's removal, and
+     * goes with the app's data store at once, not at the next launch's sweep.
+     */
+    @Test
+    fun testLeavingAnAppDeletesItsPersonRecord() = runTest {
+        val id = saveCopy(recipeBox, shared)
+        val folder = Files.createTempDirectory("leaving").toFile().also(roots::add)
+        val mailbox = Mailbox("https://relay.test/", { FetchResponse(404) }, shared, MailboxLedger(File(folder, "mailbox.json")), File(folder, "staged"), FakeSealing())
+        shared.remove(id)
+        assertEquals("the copy's removal keeps the record", "guest:p-sam", shared.person(id))
+        WebProfiles(ApplicationProvider.getApplicationContext(), discard = {}, mailbox = mailbox, forgetPush = {}).delete(id)
+        assertNull("the record outlived the app's data store", shared.person(id))
+    }
+
     private val sessionApp get() = WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)
+
+    /**
+     * An app opened as Ovenlight starts, before it has read the copies it saved earlier (see
+     * [CopyStore.warm]), as from a link while the phone is offline: opening counts no miss for
+     * the copy it finds, and the owner hears of none.
+     */
+    @Test
+    fun testOpeningFindsACopyNotReadYet() = runTest {
+        val app = sessionApp
+        // Saved by an earlier launch.
+        saveCopy(recipeBox, CopyStore(shared.root, sharedSeal), app.dataStoreID)
+        assertNull("read already", shared.stamp(app.dataStoreID))
+        val session = KeepWarmSession(app, { null }, this)
+        assertNull("taken for no copy", session.miss(Instant.parse("2026-10-11T16:00:00Z")))
+        assertNotNull("not read for the tiles", shared.stamp(app.dataStoreID))
+    }
 
     /** From the moment the copy starts to open, no new copy is fetched under it. */
     @Test
@@ -1070,6 +1118,32 @@ class KeepWarmTests {
         assertNull("Sam's copy stayed on screen", phone.router.openApp.value)
         assertFalse("the pool kept the page", page.isOpen)
         assertFalse("the page kept Sam's copy", shared.exists(id))
+    }
+
+    /**
+     * A starter's copy, as an invite's mailbox copy comes, on screen in a page: its claim may
+     * settle to the person this phone already is, so the first whoami, from the page gate as the
+     * app goes live, may name someone other than the starter's person. It sets the record without
+     * the drop that closes the page: nothing has been taken for anyone before.
+     */
+    @Test
+    fun testAStarterLeavesThePersonToTheFirstWhoami() = runTest {
+        val phone = samsPhone(withCopy = false)
+        val id = phone.app.dataStoreID
+        for (answer in recipeBox) shared.writeBody(answer.body.toByteArray(), sha(answer.body), id)
+        shared.commit(manifest(recipeBox), Instant.now().minusSeconds(60), id, names = false)
+        assertNull("the starter named a person", shared.person(id))
+        val page = KeepWarmSession(phone.app, { null }, this).also { phone.page = it }
+        assertNotNull("the starter opens as any copy does", page.open(phone.app.name))
+        phone.router.open(phone.app)
+        phone.copy = appDown
+        phone.person = "guest:p-annie"
+        assertEquals(Reach.Reached, phone.nodes.node(phone.app)!!.canReach(phone.app))
+        assertEquals("the first whoami's person", "guest:p-annie", shared.person(id))
+        assertFalse("the whoami dropped the copy", phone.asked())
+        assertNotNull("the whoami closed the starter's page", phone.router.openApp.value)
+        assertTrue("the whoami closed the pool's page", page.isOpen)
+        assertTrue("the whoami took the copy", shared.exists(id))
     }
 
     /**

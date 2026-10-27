@@ -1070,11 +1070,18 @@ func (r *boxRound) lost(missing map[string]bool) map[string]bool {
 	return out
 }
 
-// stillReaches is whether a copy's phone still reaches the app as the copy's person, just
-// before its manifest goes or its wake does: the builds and bodies may have taken minutes.
+// stillReaches is whether a copy's phone still reaches the app as the copy's person, or a
+// starter's invite is still open to the person it was built as, just before its manifest
+// goes or its wake does: the builds and bodies may have taken minutes.
 func (r *boxRound) stillReaches(t *boxTarget) bool {
-	if t.job == nil || t.job.inv != nil {
+	if t.job == nil {
 		return true
+	}
+	if t.job.inv != nil {
+		r.d.sh.mu.Lock()
+		defer r.d.sh.mu.Unlock()
+		inv := r.d.sh.st.invite(t.job.inv.ID)
+		return inv != nil && inv.open() && Guest{Person: inv.Person}.UserID() == t.as
 	}
 	app, ok := r.cfg.Find(t.app)
 	owner := t.job.n.ownerLogin()
