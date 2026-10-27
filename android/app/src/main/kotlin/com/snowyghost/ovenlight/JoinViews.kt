@@ -509,7 +509,8 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     phase is JoinPhase.Joined -> primary(open) { added?.let(state.open) ?: close() }
                     phase == null && preflight is Preflight.AlreadyAdded -> {
                         primary(open) { state.open(preflight.app) }
-                        // A new invite after the owner removed the app must reach its connector.
+                        // A new invite after the owner removed the app must reach its connector. A
+                        // group link names the person, as this phone's claim answered or whoami says.
                         TextButton(onClick = { state.accept(invite, if (invite.isGroup) state.knownName(invite) else null) }) { Text(stringResource(R.string.join_again)) }
                     }
                     phase is JoinPhase.Failed && phase.error.isRetryable -> {

@@ -311,7 +311,10 @@ private struct JoinInviteView: View {
             case (nil, .alreadyAdded(let app)):
                 primary("Open \(invite.name)") { open(app.id) }
                 // A new invite after the owner removed the app must reach its connector.
-                Button { Task { await guests.accept(invite) } } label: { Text("Join Again").minimumHitArea() }
+                // A group link names the person, as this phone's claim answered or whoami says.
+                Button { Task { await guests.accept(invite, name: invite.isGroup ? guests.knownName(for: invite) : nil) } } label: {
+                    Text("Join Again").minimumHitArea()
+                }
             case (.failed(let error), _) where error.isRetryable:
                 // A starter copy opens while the claim waits for the computer.
                 if let starter = guests.starterApp(for: invite.invite) {

@@ -170,8 +170,20 @@ object SharingCopy {
     }
     fun moveTitle(device: String) = "Who uses $device?"
     fun moveReason(device: String, to: String) = "Move $device to $to"
-    fun moveFooter(device: String, from: String) =
-        "$device moves with all its apps. Apps see the new person from now on. What was done in an app as $from stays with $from."
+
+    /**
+     * The move sheet's footer, for moving [deviceID] from [person] to [target] (null for someone
+     * new). The connector keeps the person when their only device ever, removed records included,
+     * moves to someone new: a rename, so the apps keep what it did.
+     */
+    fun moveFooter(device: String, deviceID: String, person: GuestPerson, target: GuestPerson?, list: AdminGuestList): String {
+        val only = list.guests.filter { it.person == person.id }.map { it.deviceId }.toSet() == setOf(deviceID)
+        return when {
+            only && target == null -> "$device moves with all its apps. Apps see the new name from now on, and keep what was done on this device."
+            only -> "$device moves with all its apps. Apps see ${target!!.name} from now on. What was done in an app on this device stays behind."
+            else -> "$device moves with all its apps. Apps see the new person from now on. What was done in an app as ${person.name} stays with ${person.name}."
+        }
+    }
 
     /** "Oct 14", as iOS's abbreviated month and day. */
     private val monthDay = DateTimeFormatter.ofPattern("MMM d", Locale.US)

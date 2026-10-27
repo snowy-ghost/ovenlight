@@ -103,7 +103,7 @@ class GuestManagerTests {
         assertTrue(membership.joined)
         assertEquals("the invite stops waiting", emptyList<PendingClaim>(), membership.pendingClaims)
         assertEquals("Riley Chen", membership.ownerName)
-        assertEquals("Sam Lee", membership.guestName)
+        assertEquals("an invite's `to` names no one, and the claim answered no name", "", membership.guestName)
         assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value[echoInvite.invite])
 
         val claim = s.clients.requests.first { it.url.toString() == claimURL }
@@ -372,30 +372,51 @@ class GuestManagerTests {
     }
 
     /**
-     * Android only: a phone whose membership holds no app (its invite waits for a computer
-     * that's asleep) joins a group link as a new device would, with the link's key, since its
-     * node can't reach the group's app; the invites it waited on go with the old device.
+     * Kim waits on Riley's invite for her when she opens his group link: her claim stays first,
+     * and the group's waits behind it rather than registering the phone again. The name field
+     * starts empty: an invite's `to` names no one until its claim lands. Withdrawing hers lets
+     * the group's go on, registering the phone with the group's key as a node with no app.
      */
     @Test
-    fun testAGroupLinkJoinsAsANewDeviceWhereTheMembershipHoldsNoApp() = runTest {
+    fun testAGroupLinkWaitsBehindAClaimThatWaits() = runTest {
         val s = setup()
         s.clients.anyStatus = guestRunning
-        var asleep = true
-        s.clients.respond = { request -> if (request.url.toString() == claimURL && !asleep) answer(200, """{"name":"Annie"}""") else null }
-        s.guests.accept(echoInvite)
-        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[echoInvite.invite])
-        val waiting = s.nodes.memberships.memberships.single()
-        assertTrue(waiting.joined)
+        val notesClaimURL = "https://notes.taildef456.ts.net/__ovenlight/claim"
+        s.clients.respond = { request -> if (request.url.toString() == notesClaimURL) answer(200, """{"name":"Kim"}""") else null }
+        val personal = echoInvite.copy(to = "Kim")
+        val group = groupInvite.copy(app = "notes", host = "notes.taildef456.ts.net", name = "Notes")
+        s.guests.accept(personal)
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[personal.invite])
+        assertNull("the name field starts empty", s.guests.knownName(group))
         val first = s.clients.nodes.last()
 
-        asleep = false
-        s.guests.accept(groupInvite, name = "Annie")
-        assertTrue("the old device logs out", first.loggedOut)
-        val membership = s.nodes.memberships.memberships.single()
-        assertEquals("the same membership", waiting.id, membership.id)
-        assertNull("the invite it waited on goes with it", s.guests.phases.value[echoInvite.invite])
-        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[groupInvite.invite])
-        assertEquals("Annie", membership.guestName)
+        s.guests.accept(group, name = "Kim")
+        advanceTimeBy(60_000)
+        assertEquals("it waits, kept for later", JoinPhase.Failed(JoinError.Network), s.guests.phases.value[group.invite])
+        assertEquals("hers went first", JoinPhase.Failed(JoinError.Network), s.guests.phases.value[personal.invite])
+        val membershipID = s.guests.membershipID(personal.invite)!!
+        assertEquals(listOf(personal.invite, group.invite), s.nodes.memberships[membershipID]?.pendingClaims?.map { it.invite.invite })
+        assertFalse("the phone isn't registered again", first.loggedOut)
+        assertTrue(s.clients.requests.none { it.url.toString() == notesClaimURL })
+
+        s.guests.cancel(personal.invite)
+        advanceTimeBy(60_000)
+        assertTrue("now the only claim, it registers the phone with the group's key", first.loggedOut)
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[group.invite])
+        assertEquals(membershipID, s.registry.apps.single().membershipID)
+        assertEquals("Kim", s.guests.knownName(group))
+    }
+
+    /** A look takes the name whoami gives this phone's person, so a move's rename reaches "You joined as" and the next group link's name field. */
+    @Test
+    fun testALookTakesThePersonsNameNow() = runTest {
+        val s = setup(online = { false })
+        s.guests.accept(echoInvite)
+        val membershipID = s.guests.membershipID(echoInvite.invite)!!
+        assertNull(s.guests.knownName(echoInvite))
+        s.nodes.guestNode(membershipID)!!.onGuestName("Annie")
+        assertEquals("Annie", s.guests.knownName(echoInvite))
+        assertEquals("Annie", MembershipStore(File(folder, "Ovenlight"))[membershipID]?.guestName)
     }
 
     /** With no network, a join says so at once rather than after the wait, keeps the invite, and goes on once there is one. */
@@ -510,7 +531,6 @@ class GuestManagerTests {
         assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value[echoInvite.invite])
         val membership = s.nodes.memberships.memberships.single()
         assertEquals(membership.id, app.membershipID)
-        assertEquals("Sam Lee", membership.guestName)
         assertEquals(emptyList<PendingClaim>(), membership.pendingClaims)
     }
 

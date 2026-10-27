@@ -476,7 +476,7 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
                         lineLimits = TextFieldLineLimits.SingleLine,
                         isError = problem != null,
                         // A failed move is announced: the connector's words, such as a name already taken.
-                        supportingText = { if (problem != null) FieldWarning(problem) else Text(SharingCopy.moveFooter(device, person.name)) },
+                        supportingText = { if (problem != null) FieldWarning(problem) else Text(SharingCopy.moveFooter(device, moving.deviceID, person, chosen, machine.guests)) },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
                         onKeyboardAction = { move() },
                         modifier = Modifier.fillMaxWidth(),

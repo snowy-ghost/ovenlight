@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import java.io.File
 import java.net.URI
 import java.time.Instant
 import kotlinx.serialization.json.JsonArray
@@ -163,12 +164,15 @@ class GuestCleanupTests {
 
     /**
      * Every group link asks a name, starting with the one this phone has with its owner: the
-     * connector uses it only for a phone with no person there.
+     * connector uses it only for a phone with no person there. An invite's `to` names no one
+     * until its claim lands.
      */
     @Test
     fun testAGroupLinkAlwaysAsksANameStartingWithTheOneThisPhoneHas() {
         var m = membership("m1")
         val group = InviteLink(control = m.controlURL, key = "k", owner = "Riley", app = "notes", invite = "g", host = notes, name = "Notes", to = "", group = true)
+        assertNull("invited as Sam, not claimed yet", Claim.knownName(group, listOf(m)))
+        m = m.copy(guestName = "Sam")
         assertEquals("Sam", Claim.knownName(group, listOf(m)))
         m = m.copy(guestName = "")
         assertNull(Claim.knownName(group, listOf(m)))
@@ -178,19 +182,49 @@ class GuestCleanupTests {
         assertEquals("\"Annie\"", body["name"].toString())
     }
 
-    /** A node that joined but holds no app can't reach a group's app, so the group link registers it again with its own key. */
+    /**
+     * A node that joined but holds no app and waits on no other claim can't reach a group's app,
+     * so the group link registers it again with its own key, as its join starts.
+     */
     @Test
-    fun testAGroupLinkRegistersAgainANodeThatHoldsNoApp() {
-        val m = membership("m1", claiming = listOf(echo))
-        val group = InviteLink(control = m.controlURL, key = "kg", owner = "Riley", app = "notes", invite = "g", host = notes, name = "Notes", to = "", group = true)
-        assertTrue(Claim.registersAgain(group, m, emptyList()))
+    fun testAGroupLinkRegistersAgainOnlyANodeWithNoAppAndNoOtherClaim() {
+        val group = InviteLink(control = URI("https://c.example"), key = "kg", owner = "Riley", app = "notes", invite = "g", host = notes, name = "Notes", to = "", group = true)
+        val m = membership("m1").copy(pendingClaims = listOf(PendingClaim(group, Instant.now())))
+        assertTrue(Claim.registersAgain("g", m, emptyList()))
         val starter = app(echo, "m1").copy(starterExpires = Instant.now().plusSeconds(3600))
-        assertTrue("a starter copy isn't a claimed app", Claim.registersAgain(group, m, listOf(starter)))
-        assertFalse("it joins as its person", Claim.registersAgain(group, m, listOf(app(echo, "m1"))))
-        assertFalse("not registered yet", Claim.registersAgain(group, membership("m1", joined = false), emptyList()))
-        val waiting = m.copy(pendingClaims = m.pendingClaims + PendingClaim(group, Instant.now()))
-        assertFalse("this link registered it", Claim.registersAgain(group, waiting, emptyList()))
-        assertFalse(Claim.registersAgain(group.copy(group = null), m, emptyList()))
+        assertTrue("a starter copy isn't a claimed app", Claim.registersAgain("g", m, listOf(starter)))
+        assertFalse("it joins as its person", Claim.registersAgain("g", m, listOf(app(echo, "m1"))))
+        assertFalse("not registered yet", Claim.registersAgain("g", m.copy(joined = false), emptyList()))
+        val registered = m.copy(pendingClaims = listOf(PendingClaim(group, Instant.now(), registeredNode = true)))
+        assertFalse("this link registered it", Claim.registersAgain("g", registered, emptyList()))
+        val behind = membership("m1", claiming = listOf(echo)).let { it.copy(pendingClaims = it.pendingClaims + PendingClaim(group, Instant.now())) }
+        assertFalse("another claim waits", Claim.registersAgain("g", behind, emptyList()))
+        assertFalse(Claim.registersAgain("g", m.copy(pendingClaims = listOf(PendingClaim(group.copy(group = null), Instant.now()))), emptyList()))
+    }
+
+    /**
+     * A group invite's claim waits for the claims accepted before it, so one waiting for its
+     * computer is never dropped: the group's goes once it lands, through the app it adds.
+     */
+    @Test
+    fun testAGroupClaimWaitsForTheClaimsBeforeIt() {
+        val head = membership("m1", claiming = listOf(echo)).pendingClaims.single()
+        val group = InviteLink(control = URI("https://c.example"), key = "kg", owner = "Riley", app = "notes", invite = "g", host = notes, name = "Notes", to = "", group = true)
+        val m = membership("m1").copy(pendingClaims = listOf(head, PendingClaim(group, Instant.now())))
+        assertTrue(Claim.waits("g", m))
+        assertFalse("the claim before it goes first", Claim.waits("i0", m))
+        assertFalse("nothing before it now", Claim.waits("g", m.copy(pendingClaims = m.pendingClaims.drop(1))))
+        assertFalse("a person's invite doesn't wait", Claim.waits("g", m.copy(pendingClaims = listOf(head, PendingClaim(group.copy(group = null), Instant.now())))))
+        assertFalse(Claim.waits("g", null))
+    }
+
+    /** whoami says who this phone's person is now, as after a move renames them. */
+    @Test
+    fun testWhoamiSaysWhoThePhoneIsNow() {
+        val wire = File(System.getProperty("ovenlight.wireDir")!!)
+        assertEquals("Sam", GuestProbe.user(File(wire, "whoami-guest.json").readBytes()))
+        assertNull("the owner's", GuestProbe.user(File(wire, "whoami-owner.json").readBytes()))
+        assertNull(GuestProbe.user("""{"role":"guest","user":" "}""".toByteArray()))
     }
 
     @Test
@@ -206,8 +240,14 @@ class GuestCleanupTests {
         val full = """{"error":"this invite was already used by another device","code":"used_elsewhere"}""".toByteArray()
         assertEquals(Claim.Step.Failed(JoinError.GroupFull), Claim.interpret(403, body = full, group = true))
         assertEquals("a person's invite keeps its words", Claim.Step.Failed(JoinError.UsedOnAnotherDevice), Claim.interpret(403, body = full))
-        assertEquals("This group invite is full", JoinError.GroupFull.title("Riley", "Notes"))
+        assertEquals("This group invite is full or has ended", JoinError.GroupFull.title("Riley", "Notes"))
         assertEquals("Ask Riley for an invite of your own.", JoinError.GroupFull.message("Riley", "Notes"))
+        // The connector deletes a group's key at its last place, so registering with it fails.
+        for (error in listOf(JoinError.KeyRefused, JoinError.Expired, JoinError.KeyUsed)) {
+            assertEquals(JoinError.GroupFull, error.registering(group = true))
+            assertEquals("a person's invite keeps its words", error, error.registering(group = false))
+        }
+        assertEquals(JoinError.Network, JoinError.Network.registering(group = true))
         assertFalse("a full group is final", JoinError.GroupFull.isRetryable)
     }
 

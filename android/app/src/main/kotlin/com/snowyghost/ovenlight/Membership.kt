@@ -51,7 +51,10 @@ data class Membership(
     val controlURL: URI,
     /** The part of the app names after the first label; with the control URL it tells one owner's network from another. */
     val networkDomain: String,
-    /** What the owner called this person, as the latest invite said. */
+    /**
+     * This phone's person's name in the owner's network, as a claim answered or whoami says now.
+     * Never an invite's `to`: a claim that hasn't landed names no one yet.
+     */
     val guestName: String,
     val created: Instant,
     /**
@@ -66,7 +69,7 @@ data class Membership(
 ) {
     constructor(invite: InviteLink, id: String = UUID.randomUUID().toString().uppercase(), created: Instant = savedNow()) : this(
         id = id, ownerName = invite.owner, controlURL = invite.control, networkDomain = invite.networkDomain,
-        guestName = invite.to, created = created, joined = false, pendingClaims = emptyList(), hostName = randomHostName(),
+        guestName = "", created = created, joined = false, pendingClaims = emptyList(), hostName = randomHostName(),
     )
 
     fun matches(invite: InviteLink): Boolean =

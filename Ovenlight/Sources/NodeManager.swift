@@ -251,6 +251,8 @@ final class MembershipNode: ObservableObject {
     var onNotInvited: (Set<String>) -> Void = { _ in }
     /// For a guest: the names the app hosts that answered give their apps now.
     var onAppNames: ([String: String]) -> Void = { _ in }
+    /// For a guest: the name the app hosts that answered call this phone's person now.
+    var onGuestName: (String) -> Void = { _ in }
     /// For a guest: the backend has needed a login for a few polls in a row.
     var onLoginLost: () -> Void = {}
     /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`).
@@ -601,6 +603,7 @@ final class MembershipNode: ObservableObject {
             let guest = await GuestProbe.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer)
             if !guest.notInvited.isEmpty { onNotInvited(guest.notInvited) }
             if !guest.appNames.isEmpty { onAppNames(guest.appNames) }
+            if let user = guest.user { onGuestName(user) }
             outcome = guest.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -823,26 +826,29 @@ enum GuestProbe {
         var notInvited: Set<String> = []
         /// The app's name as each host that admitted the guest gives it now.
         var appNames: [String: String] = [:]
+        /// What a host that admitted the guest calls its person now.
+        var user: String?
     }
 
     /// `firstAnswer` as in `Discovery.probe`.
     static func probe(hosts: [String], session: URLSession?, firstAnswer: @MainActor () -> Void) async -> Outcome {
         guard let session, !hosts.isEmpty else { return Outcome() }
-        return await withTaskGroup(of: (String, Reach, String?).self) { group in
+        return await withTaskGroup(of: (String, Reach, String?, String?).self) { group in
             for host in hosts {
                 group.addTask {
                     let answer = await whoami(host: host, session: session)
-                    return (host, answer.reach, answer.appName)
+                    return (host, answer.reach, answer.appName, answer.user)
                 }
             }
             var outcome = Outcome()
-            for await (host, reach, appName) in group {
+            for await (host, reach, appName, user) in group {
                 let answered = reach != .unreachable
                 if answered, !outcome.base.reachable { await firstAnswer() }
                 outcome.base.reachable = outcome.base.reachable || answered
                 outcome.base.answered[host] = answered
                 if reach == .notInvited { outcome.notInvited.insert(host) }
                 if let appName { outcome.appNames[host] = appName }
+                if let user { outcome.user = user }
             }
             return outcome
         }
@@ -865,19 +871,29 @@ enum GuestProbe {
         status.peers.contains(where: \.online)
     }
 
-    /// The answer, and the app's name when the connector admitted the guest: it says it as
-    /// its claim does, so a tile can follow a rename.
-    static func whoami(host: String, session: URLSession) async -> (reach: Reach, appName: String?) {
+    /// The answer, and the app's name and the person's when the connector admitted the
+    /// guest: it says the app's as its claim does, so a tile can follow a rename, and the
+    /// person's as it is now, after a move.
+    static func whoami(host: String, session: URLSession) async -> (reach: Reach, appName: String?, user: String?) {
         guard let url = URL(string: "https://\(host)/__ovenlight/whoami"),
               let (data, response) = try? await session.cappedData(from: url),
-              let http = response as? HTTPURLResponse else { return (.unreachable, nil) }
-        let name = http.statusCode == 200 ? appName(from: data) : nil
-        return (classify(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data), name)
+              let http = response as? HTTPURLResponse else { return (.unreachable, nil, nil) }
+        let admitted = http.statusCode == 200
+        return (classify(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data),
+                admitted ? appName(from: data) : nil, admitted ? user(from: data) : nil)
     }
 
     /// whoami's `appName`, cleaned like a claim's.
     static func appName(from body: Data) -> String? {
         InviteLink.label((try? JSONDecoder().decode(ClaimResponse.self, from: body))?.appName)
+    }
+
+    private struct Whoami: Decodable { var role: String?; var user: String? }
+
+    /// A guest's whoami `user`, cleaned like a claim's name.
+    static func user(from body: Data) -> String? {
+        guard let answer = try? JSONDecoder().decode(Whoami.self, from: body), answer.role == "guest" else { return nil }
+        return InviteLink.label(answer.user)
     }
 
     /// 403 `not_invited` ends the share for an unclaimed or removed guest; any other answer,
