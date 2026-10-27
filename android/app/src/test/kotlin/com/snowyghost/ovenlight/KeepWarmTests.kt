@@ -1018,8 +1018,12 @@ class KeepWarmTests {
         assertNull("the failed fetch left Sam's copy", shared.stamp(id))
         assertFalse(shared.exists(id))
         assertThrows("Sam's copy came back", IllegalArgumentException::class.java) { saveCopy(recipeBox, shared, id) }
+        while (phone.asks.tryReceive().isSuccess) continue
         phone.person = "guest:p-sam"
         phone.nodes.rediscover()
+        // The move back's drop, whose removal would otherwise take the bodies from under the copy saved here.
+        assertTrue("moved back, the look asked for no copy of Sam's", phone.asked())
+        KeepWarmSession.fetches[id]?.join()
         saveCopy(recipeBox, shared, id)
         assertEquals("moved back, Sam's copy stayed out", "guest:p-sam", shared.stamp(id)?.person)
     }
