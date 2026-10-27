@@ -3673,6 +3673,35 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("an hour after the ledger saved again and the connector started again, Sam's slot holds no removed record (%d registrations)", len(s.d.pilot.reg.All()))
 		}
 	}})
+	// A move whose round stops at the ledger, which the round before couldn't save, goes
+	// within mailboxRetry of saving working again: Eugene's copy doesn't wait for the
+	// backstop to leave the phone Annie now holds.
+	cases = append(cases, scenario{"40 a move after the ledger failed to save", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		eugene := s.guest("coach", "Eugene", samDev)
+		s.d.sh.mu.Lock()
+		s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+		s.d.sh.mu.Unlock()
+		phone := s.phone("coach", samDev, "Eugene", "e5", true)
+		s.round(0)
+		saves := s.unsavable()
+		s.write("coach")
+		s.live(mailboxAfterWrite)
+		if _, err := s.d.moveDevice("nSam", guestRef{To: "Annie"}); err != nil {
+			t.Fatal(err)
+		}
+		s.live(10 * time.Minute)
+		saves()
+		s.live(mailboxRetry)
+		switch man := s.manifest(phone); {
+		case man.Kind == mailbox.KindRemoved:
+			t.Errorf("the phone moved to Annie was told it was removed")
+		case man.Kind == mailbox.KindCopy && strings.Contains(s.start(phone), "Eugene"):
+			t.Errorf("%v after the ledger saved again, the phone moved to Annie holds Eugene's copy", mailboxRetry)
+		}
+		phone.name = "Annie"
+		s.send("coach", samDev, http.MethodGet, "/", "")
+	}})
 	for _, name := range []string{"Sam", "Samuel"} {
 		// With app.js's name another connector's, every copy naming it goes within minutes,
 		// not only the first to try it, Sam's, the smaller upload, or Alex's, smaller than

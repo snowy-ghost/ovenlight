@@ -46,9 +46,9 @@ const (
 	// mailboxRefresh is how old a copy sent unchanged may get before it's sent again,
 	// so a phone doesn't count a current copy as old.
 	mailboxRefresh = 12 * time.Hour
-	// mailboxRetry is the wait before trying again what a round couldn't do: reach the
-	// relay, doubled at each round in a row it doesn't answer in full, up to
-	// mailboxRetryMax, upload a body it didn't answer, doubled likewise at each try,
+	// mailboxRetry is the wait before trying again what a round couldn't do: save the
+	// ledger, reach the relay, doubled at each round in a row it doesn't answer in full,
+	// up to mailboxRetryMax, upload a body it didn't answer, doubled likewise at each try,
 	// upload an object whose name the relay held busy or that the round had no time left
 	// for, or, within the hour after a write, a poke or a registration, build or upload an
 	// app's copies.
@@ -409,7 +409,10 @@ func (d *daemon) mailboxRound() {
 			}
 		}
 	}); err != nil {
+		// The save goes again in mailboxRetry, since nothing else may bring a round before
+		// the backstop, and no round asks the relay anything until it works.
 		log.Printf("Pilot Light: the mailbox's ledger: %v", err)
+		box.dueBy(now.Add(mailboxRetry))
 		return
 	}
 	r := &boxRound{d: d, now: now, proof: proof, pokes: pokes, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
