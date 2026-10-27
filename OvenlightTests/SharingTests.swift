@@ -602,6 +602,27 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(GuestProbe.user(from: Data(#"{"role":"guest","user":" "}"#.utf8)))
     }
 
+    /// A look's whoami gives, host by host, the ID of the person each computer takes this phone
+    /// for, which a move changes: only a guest's, only an admitted one's, and never an empty one.
+    @MainActor
+    func testWhoamiGivesEachHostsPersonID() async throws {
+        let wire = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("connector/testdata/wire")
+        WhoamiProtocol.answers = [
+            "coach.tailabc123.ts.net": (200, try Data(contentsOf: wire.appendingPathComponent("whoami-guest.json"))),
+            "recipes.tailabc123.ts.net": (200, Data(#"{"role":"guest","user":"Sam","userId":"guest:p-sam"}"#.utf8)),
+            "own.tailabc123.ts.net": (200, try Data(contentsOf: wire.appendingPathComponent("whoami-owner.json"))),
+            "blank.tailabc123.ts.net": (200, Data(#"{"role":"guest","user":"Sam","userId":""}"#.utf8)),
+            "gone.tailabc123.ts.net": (403, Data(#"{"role":"guest","userId":"guest:p-sam","code":"not_invited"}"#.utf8)),
+        ]
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [WhoamiProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let outcome = await GuestProbe.probe(hosts: Array(WhoamiProtocol.answers.keys), session: session) {}
+        XCTAssertEqual(outcome.userIDs, ["coach.tailabc123.ts.net": "guest:7c2e91a4d0", "recipes.tailabc123.ts.net": "guest:p-sam"])
+    }
+
     func testAClaimSaysWhoThePhoneJoinedAs() {
         let ok = Data(#"{"name":"Annie","userId":"guest:7","app":"echo-board","appName":"Echo Board","owner":"Riley"}"#.utf8)
         guard case .claimed(let response) = Claim.interpret(status: 200, body: ok) else { return XCTFail("claimed") }
@@ -2001,4 +2022,22 @@ final class DialogAnswerTests: XCTestCase {
         }
         await fulfillment(of: [fellBack], timeout: 1)
     }
+}
+
+/// Answers each host's whoami as `answers` says, by host.
+private final class WhoamiProtocol: URLProtocol {
+    static var answers: [String: (status: Int, body: Data)] = [:]
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let answer = url.host.flatMap({ Self.answers[$0] }) else { return }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: nil)!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: answer.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
