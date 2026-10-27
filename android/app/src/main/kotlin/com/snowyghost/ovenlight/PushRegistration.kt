@@ -162,8 +162,10 @@ class PushRegistration(
                         replied(host, outcome.push, outcome.notifies)
                     }
                     is Outcome.Refused -> log("$host refused the registration with ${outcome.status}")
-                    // A connector without Pilot Light, or not reached: asked again at the next look.
-                    Outcome.Unsupported, null -> {}
+                    // A connector without Pilot Light: asked again at the next look.
+                    Outcome.Unsupported -> if (host in notifying) notifying = notifying - host
+                    // Not reached: asked again at the next look.
+                    null -> {}
                 }
             } finally {
                 sending -= host

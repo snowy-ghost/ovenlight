@@ -23,6 +23,7 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -358,6 +359,15 @@ class MailboxTests {
         assertEquals(List(2) { "/v1/box/m/${sealing.slotName(sealing.publicKey(keys.key(host, owner = true, create = false)!!))}" }, relayStub.seen.map { it.url.encodedPath })
         push.replied(host, push = false, notifies = false)
         assertNull("its Pilot Light ended", refresh(push).fetch(app))
+        assertEquals(2, relayStub.seen.size)
+
+        // A connector from before Pilot Light answers its route with a 404 `not_found`.
+        push.replied(host, push = false, notifies = true)
+        val answered = CompletableDeferred<Unit>()
+        val notFound = FetchResponse(404, """{"error":"404 page not found","code":"not_found"}""".toByteArray(), mapOf("Ovenlight-Error" to "not_found"))
+        PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress()).registerIfDue(app) { { notFound.also { answered.complete(Unit) } } }
+        answered.await()
+        assertNull("a computer without Pilot Light at all", refresh(push).fetch(app))
         assertEquals(2, relayStub.seen.size)
 
         push.replied(host, push = false, notifies = true)
