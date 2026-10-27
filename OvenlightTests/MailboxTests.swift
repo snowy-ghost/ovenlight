@@ -282,6 +282,8 @@ final class MailboxFetchTests: XCTestCase {
         await guests.cancel(invite.invite)
         XCTAssertFalse(guests.isClaiming(app))
         let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        // Its computer has Pilot Light, as its connector answered.
+        PushRegistration.shared.answered(.registered(notifies: true), for: host, body: Data(), misses: nil)
         func record(_ kind: String, seq: Int, made: String = "2026-10-23T18:31:00Z",
                     to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
             let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": kind, "host": host, "seq": seq,
@@ -322,6 +324,33 @@ final class MailboxFetchTests: XCTestCase {
         let unlocked = await mailbox.finishStaged(target, now: now)
         XCTAssertEqual(unlocked, .updated)
         XCTAssertEqual(bodyText(), vectors.body.plain)
+        XCTAssertFalse(mailbox.hasStaged(target))
+    }
+
+    /// A revocation, by wake or fetched, takes what was staged for the copy too: it would
+    /// otherwise wait as ciphertext for good.
+    func testARevocationTakesWhatWasStaged() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        let removed = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
+        XCTAssertEqual(removed, .removed)
+        XCTAssertFalse(mailbox.hasStaged(target), "by wake")
+        try setUpWithError()
+        let restaged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(restaged, .staged)
+        try serve("off", etag: "\"2\"")
+        let off = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(off, .off)
+        XCTAssertFalse(mailbox.hasStaged(target), "fetched")
+    }
+
+    /// What was staged for a store no app uses goes with the sweep of copies.
+    func testStagedCopiesOfStoresGoneAreSwept() async throws {
+        let staged = await mailbox.refresh(target, unlocked: false, now: now)
+        XCTAssertEqual(staged, .staged)
+        mailbox.sweepStaged(keeping: [storeID])
+        XCTAssertTrue(mailbox.hasStaged(target))
+        mailbox.sweepStaged(keeping: [])
         XCTAssertFalse(mailbox.hasStaged(target))
     }
 
@@ -549,6 +578,20 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(body, ["to": ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]], "sealed": sealed, "proof": "apple:jws"])
     }
 
+    /// The test's key goes at launch once this iPhone holds no Pilot Light purchase, and
+    /// every app's key stays.
+    @MainActor
+    func testTheTestsKeyGoesWithoutAPurchase() throws {
+        try XCTSkipIf(PilotLightStore.shared.transaction != nil, "this run holds a purchase")
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        for (keyHost, owner) in [(PushKeys.selfHost, false), (host, true)] {
+            XCTAssertNotNil(PushKeys.key(for: keyHost, owner: owner, create: true))
+        }
+        PilotLightStore.shared.sweepTestKey()
+        XCTAssertEqual(PushKeys.all().map(\.host), [host])
+    }
+
     /// Every released connector before Pilot Light answers its route with a 404 `not_found`.
     func testAConnectorWithoutPilotLightIsTooOld() async throws {
         StubProtocol.answers = ["/v1/pilot-light": (404, ["Ovenlight-Error": "not_found"], Data(#"{"error":"404 page not found","code":"not_found"}"#.utf8))]
@@ -577,6 +620,8 @@ final class PilotLightActivationTests: XCTestCase {
         }
         let computers = ["a.ts.net": try status(active: true, proof: "play:token"), "b.ts.net": try status(active: false),
                          "c.ts.net": try status(active: false, refused: true), "d.ts.net": .tooOld]
+        XCTAssertEqual(computers.compactMapValues { if case .status(let status) = $0 { status.refused } else { nil } },
+                       ["a.ts.net": false, "b.ts.net": false, "c.ts.net": true], "the relay turned c's purchase down")
         let handed = try XCTUnwrap(PilotLightStore.handOffs(own: nil, computers: computers, sent: [:]))
         XCTAssertEqual(handed.proof, "play:token")
         XCTAssertEqual(handed.hosts, ["b.ts.net", "c.ts.net"])
@@ -647,6 +692,33 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(store.remembered, [:])
         XCTAssertTrue(store.computers.isEmpty)
         XCTAssertNil(UserDefaults.standard.object(forKey: "pilotLightOn"))
+    }
+
+    /// A launch prewarmed before the first unlock reads no defaults, so the computers
+    /// remembered are read again at the next refresh, and what's kept goes into what's saved,
+    /// never over it: else an owner covered elsewhere would be offered a second subscription.
+    @MainActor
+    func testRememberedComputersOutlastALaunchBeforeTheFirstUnlock() async throws {
+        let store = PilotLightStore.shared
+        store.ownerForgotten()
+        // Covered, the launcher would ask for notifications that interrupt, and iOS's question
+        // would stay over every later run's pages.
+        let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey)
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        defer {
+            store.ownerForgotten()
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+        }
+        let until = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded()) + 30 * 86_400
+        // What the disk holds, which the launch read as nothing.
+        UserDefaults.standard.set(["a.ts.net": until.timeIntervalSince1970], forKey: "pilotLightOn")
+        store.remember()
+        XCTAssertEqual(store.remembered, ["a.ts.net": until], "kept, not written over")
+        store.ownerForgotten()
+        UserDefaults.standard.set(["a.ts.net": until.timeIntervalSince1970], forKey: "pilotLightOn")
+        await store.refresh()
+        XCTAssertEqual(store.remembered, ["a.ts.net": until], "read again")
+        if store.transaction == nil { XCTAssertEqual(store.coverage, .elsewhere) }
     }
 
     /// A subscription in Apple's billing grace period is past its expiry but still this

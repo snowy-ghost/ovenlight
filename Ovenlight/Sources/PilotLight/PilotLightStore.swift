@@ -33,7 +33,8 @@ final class PilotLightStore: ObservableObject {
     /// Each computer whose Pilot Light was on when it last answered, by admin host, with the
     /// expiry the relay gave it, or the time it answered when the relay gave none. Kept across
     /// launches, never with its purchase: one that doesn't answer still covers the owner, until
-    /// that time and the relay's grace pass.
+    /// that time and the relay's grace pass. Read again at each refresh while empty, since a
+    /// launch prewarmed before the first unlock reads no defaults.
     @Published private(set) var remembered: [String: Date] = PilotLightStore.saved() {
         didSet { coverageChanged() }
     }
@@ -100,11 +101,12 @@ final class PilotLightStore: ObservableObject {
         return kept
     }
 
-    private func remember() {
-        let kept = Self.remembering(remembered, computers: computers, owners: NodeManager.shared.ownersHosts, now: .now)
-        guard kept != remembered else { return }
-        remembered = kept
-        UserDefaults.standard.set(kept.mapValues(\.timeIntervalSince1970), forKey: Self.rememberedKey)
+    /// Into what's saved, as just read, so a launch that read nothing doesn't write over it.
+    func remember() {
+        let saved = Self.saved()
+        let kept = Self.remembering(saved, computers: computers, owners: NodeManager.shared.ownersHosts, now: .now)
+        if kept != remembered { remembered = kept }
+        if kept != saved { UserDefaults.standard.set(kept.mapValues(\.timeIntervalSince1970), forKey: Self.rememberedKey) }
     }
 
     /// Stop Using My Own Computers and Sign Out: none of the owner's computers is remembered.
@@ -157,11 +159,21 @@ final class PilotLightStore: ObservableObject {
                 await self?.refresh()
             }
         }
-        Task { await refresh() }
+        Task {
+            await refresh()
+            sweepTestKey()
+        }
+    }
+
+    /// The key only the test after a purchase is sealed to (`PilotLightTest`) goes once this
+    /// iPhone holds no purchase.
+    func sweepTestKey() {
+        if transaction == nil { PushKeys.delete(host: PushKeys.selfHost) }
     }
 
     /// Reads the purchase that covers now, and sends it on.
     func refresh() async {
+        if remembered.isEmpty { remembered = Self.saved() }
         var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID),
@@ -365,6 +377,8 @@ enum PilotLightTest {
 struct PilotLightStatus: Decodable, Equatable {
     /// It holds a purchase the relay takes.
     var active: Bool
+    /// The relay turned down the purchase it holds, the last time it was asked.
+    var refused: Bool
     /// That purchase, which this iPhone hands to the owner's computers that have none,
     /// whatever store sold it. Anyone holding it could send as the owner: never logged or shown.
     var proof: String?
@@ -414,12 +428,13 @@ struct PilotLightStatus: Decodable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         active = (try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? false
+        refused = (try? c.decodeIfPresent(Bool.self, forKey: .refused)) ?? false
         proof = (try? c.decodeIfPresent(String.self, forKey: .proof)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
         expires = (try? c.decodeIfPresent(Date.self, forKey: .expires)).flatMap { $0 }
     }
 
-    private enum CodingKeys: String, CodingKey { case active, proof, apps, expires }
+    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires }
 }
 
 /// Settings, Pilot Light: Apple's subscription store, with prices, terms and restore, under

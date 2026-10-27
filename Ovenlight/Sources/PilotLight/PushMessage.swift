@@ -49,10 +49,16 @@ enum PushSeal {
     static let encapsulatedKeySize = 32
 
     static func open(_ sealed: String, with key: Curve25519.KeyAgreement.PrivateKey) throws -> PushMessage {
-        guard let raw = Data(base64Encoded: sealed), raw.count > encapsulatedKeySize else { throw CryptoKitError.incorrectParameterSize }
-        var recipient = try HPKE.Recipient(privateKey: key, ciphersuite: suite, info: info,
-                                           encapsulatedKey: raw.prefix(encapsulatedKeySize))
-        return try JSONDecoder().decode(PushMessage.self, from: recipient.open(raw.dropFirst(encapsulatedKeySize)))
+        guard let raw = Data(base64Encoded: sealed) else { throw CryptoKitError.incorrectParameterSize }
+        return try JSONDecoder().decode(PushMessage.self, from: open(raw, with: key, info: info))
+    }
+
+    /// What a connector sealed in this suite for `info`: the encapsulated key, then the
+    /// ciphertext. The mailbox's manifests are sealed so too.
+    static func open(_ sealed: Data, with key: Curve25519.KeyAgreement.PrivateKey, info: Data) throws -> Data {
+        guard sealed.count > encapsulatedKeySize else { throw CryptoKitError.incorrectParameterSize }
+        var recipient = try HPKE.Recipient(privateKey: key, ciphersuite: suite, info: info, encapsulatedKey: sealed.prefix(encapsulatedKeySize))
+        return try recipient.open(sealed.dropFirst(encapsulatedKeySize))
     }
 }
 
@@ -177,10 +183,11 @@ enum PushRendering {
 enum PushCopy {
     static func unreachableTitle(_ computer: String) -> String { "\(computer) can’t be reached" }
 
-    /// The connector names three apps at most and counts the rest (`more`).
+    /// The connector names three apps at most and counts the rest (`more`), taken as 999 at
+    /// most: a count near `Int.max` would overflow, and end the extension.
     static func unreachableBody(apps: [String], more: Int) -> String {
         let named = Array(apps.prefix(3))
-        let others = more + apps.count - named.count
+        let others = min(max(more, 0), 999) + apps.count - named.count
         guard !named.isEmpty else { return "It may be asleep or offline. Your apps on it aren’t live until it’s back." }
         let list = (others > 0 ? named + ["\(others) more"] : named).formatted(.list(type: .and))
         return "It may be asleep or offline. \(list) \(named.count + others == 1 ? "isn’t" : "aren’t") live until it’s back."

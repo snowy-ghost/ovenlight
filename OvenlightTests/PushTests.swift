@@ -90,6 +90,8 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(try alert(["A", "B", "C", "D", "E"]).body, "It may be asleep or offline. A, B, C, and 2 more aren’t live until it’s back.")
         XCTAssertEqual(try alert(["A"], more: 1).body, "It may be asleep or offline. A and 1 more aren’t live until it’s back.")
         XCTAssertEqual(try alert([]).body, "It may be asleep or offline. Your apps on it aren’t live until it’s back.")
+        XCTAssertEqual(try alert(["A"], more: .max).body, "It may be asleep or offline. A and 999 more aren’t live until it’s back.",
+                       "a count that would overflow")
 
         let old = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(old, now: sealedAt.addingTimeInterval(31 * 60), seenBefore: false)).quiet,
@@ -121,11 +123,13 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(tap.path, "/today")
         XCTAssertEqual(shown.interruptionLevel, .active)
         XCTAssertNotNil(shown.sound)
+        XCTAssertEqual(PushRegistration.presentation(of: shown), [.banner, .list, .sound], "while Ovenlight is open")
 
         let again = PushRendering.content(for: delivered, keys: keys, seen: seen, now: now.addingTimeInterval(5))
         XCTAssertEqual(again.title, "Bins tonight")
         XCTAssertEqual(again.interruptionLevel, .passive, "the same message again comes quietly")
         XCTAssertNil(again.sound)
+        XCTAssertEqual(PushRegistration.presentation(of: again), [.list], "with no banner while Ovenlight is open")
 
         // Without the key, or with a message it can't open, Apple's generic text stays, and
         // comes quietly: anyone holding the token could send it.
@@ -135,6 +139,7 @@ final class PushMessageTests: XCTestCase {
             XCTAssertEqual(kept.body, "New notification")
             XCTAssertEqual(kept.interruptionLevel, .passive)
             XCTAssertNil(kept.sound)
+            XCTAssertEqual(PushRegistration.presentation(of: kept), [.list])
             XCTAssertTrue(kept.userInfo.isEmpty)
         }
     }
@@ -223,12 +228,73 @@ final class PushRegistrationTests: XCTestCase {
     func testPostingReadsTheConnectorsAnswer() async throws {
         let body = PushRegistration.body(key: "k", token: "ab12", alerts: true, sleep: true)
         let notFound = try JSONSerialization.data(withJSONObject: ["error": "404 page not found", "code": "not_found"])
-        for (answer, want) in [((200, Data("{}".utf8)), PushRegistration.Outcome.registered),
+        for (answer, want) in [((200, Data("{}".utf8)), PushRegistration.Outcome.registered(notifies: false)),
+                               ((200, Data(#"{"notifies":true,"push":false}"#.utf8)), .registered(notifies: true)),
                                ((404, notFound), .unsupported), ((404, Data()), .refused(404)), ((400, Data()), .refused(400))] {
             StubProtocol.answers = ["/__ovenlight/push": (answer.0, ["Content-Type": "application/json"], answer.1)]
             let outcome = await PushRegistration.post(body, to: "chores.example.ts.net", session: StubProtocol.session())
             XCTAssertEqual(outcome, want, "answered \(answer.0)")
         }
+    }
+
+    /// The relay's mailbox is asked for an app only while its connector's last answer to a
+    /// registration said its computer has Pilot Light, remembered across launches: else the
+    /// relay would see, for every app, when its computer is down. Removing the app forgets it.
+    func testTheMailboxIsAskedOnlyForAComputerWithPilotLight() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://pilot.tailabc123.ts.net/")!, discovered: true)
+        let shared = PushRegistration.shared
+        let body = try XCTUnwrap(shared.due(app)?.body)
+        defer {
+            shared.answered(.unsupported, for: app.host, body: body, misses: nil)
+            shared.cameToFront()
+        }
+        XCTAssertNil(MailboxRefresh.target(for: app), "its computer not heard from")
+        for (outcome, asked) in [(.registered(notifies: true), true), (nil, true), (.refused(500), true), (.registered(notifies: false), false),
+                                 (.registered(notifies: true), true), (.unsupported, false)] as [(PushRegistration.Outcome?, Bool)] {
+            shared.answered(outcome, for: app.host, body: body, misses: nil)
+            XCTAssertEqual(MailboxRefresh.target(for: app) != nil, asked, String(describing: outcome))
+        }
+
+        let registration = PushRegistration(defaults: defaults)
+        for host in [app.host.uppercased(), "gone.tailabc123.ts.net"] {
+            registration.answered(.registered(notifies: true), for: host, body: body, misses: nil)
+        }
+        XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [app.host, "gone.tailabc123.ts.net"], "across launches")
+        registration.sweep(keeping: [app], memberships: [])
+        XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [app.host], "an app gone at launch")
+        registration.forget(app)
+        XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [], "the app removed")
+
+        // A launch prewarmed before the first unlock reads no defaults: the memory is read when
+        // it counts, and an answer goes into what's saved.
+        defaults.set(["saved.tailabc123.ts.net"], forKey: PushRegistration.notifiesKey)
+        XCTAssertTrue(registration.hasPilotLight("saved.tailabc123.ts.net"))
+        registration.answered(.registered(notifies: true), for: app.host, body: body, misses: nil)
+        XCTAssertEqual(Set(defaults.stringArray(forKey: PushRegistration.notifiesKey) ?? []), ["saved.tailabc123.ts.net", app.host])
+    }
+
+    /// A registration goes again each time Ovenlight comes to the front, so its answer follows
+    /// a purchase or a lapse on the computer. The connector rewrites none that hasn't changed.
+    func testARegistrationGoesAgainAtEachReturnToTheFront() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let registration = PushRegistration(defaults: defaults)
+        let body = try XCTUnwrap(registration.due(app)?.body)
+        registration.answered(.registered(notifies: false), for: app.host, body: body, misses: nil)
+        XCTAssertNil(registration.due(app), "taken")
+        registration.cameToFront()
+        XCTAssertEqual(registration.due(app)?.body, body)
+        // The apps muted, as saved: a launch prewarmed before the first unlock couldn't read them.
+        defaults.set([app.host], forKey: PushRegistration.offKey)
+        registration.cameToFront()
+        XCTAssertFalse(registration.isOn(app))
     }
 
     func testEachAppGetsAKeyOfItsOwn() throws {
@@ -324,6 +390,26 @@ final class PilotLightProductsTests: XCTestCase {
             let trial = try XCTUnwrap(subscription["introductoryOffer"] as? [String: Any])
             XCTAssertEqual(trial["paymentMode"] as? String, "free")
             XCTAssertEqual(trial["subscriptionPeriod"] as? String, "P1M")
+        }
+    }
+}
+
+/// The privacy manifest says what App Store Connect's App Privacy answers say: the device ID
+/// and diagnostics TailscaleKit sends Tailscale, and the purchase Pilot Light's relay checks,
+/// each linked to the person, for App Functionality, and none for tracking.
+final class PrivacyManifestTests: XCTestCase {
+    func testThePrivacyManifestDeclaresWhatLeavesThePhone() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Ovenlight/Resources/PrivacyInfo.xcprivacy")
+        let manifest = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any])
+        XCTAssertEqual(manifest["NSPrivacyTracking"] as? Bool, false)
+        let collected = try XCTUnwrap(manifest["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        XCTAssertEqual(Set(collected.compactMap { $0["NSPrivacyCollectedDataType"] as? String }),
+                       ["NSPrivacyCollectedDataTypeDeviceID", "NSPrivacyCollectedDataTypeOtherDiagnosticData", "NSPrivacyCollectedDataTypePurchaseHistory"])
+        for type in collected {
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypeLinked"] as? Bool, true)
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypeTracking"] as? Bool, false)
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypePurposes"] as? [String], ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
         }
     }
 }

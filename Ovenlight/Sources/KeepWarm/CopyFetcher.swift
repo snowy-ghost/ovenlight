@@ -32,11 +32,22 @@ enum CopyFetcher {
         guard http.statusCode == 200, let manifest = CopyManifest.decode(data), manifest.entry(for: start) != nil else { return .failed }
         // Each body once, read up to the size its manifest gives it.
         let sizes = Dictionary(manifest.entries.map { ($0.body, $0.size) }, uniquingKeysWith: max)
-        var missing = sizes.filter { !store.hasBody($0.key, in: storeID) }.makeIterator()
-        let complete = await withTaskGroup(of: Bool.self) { group in
+        let complete = await fetchBodies(sizes.filter { !store.hasBody($0.key, in: storeID) }) { hash, size in
+            await fetchBody(hash, size: size, host: host, storeID: storeID, session: session, store: store)
+        }
+        // Cancelled: the store is going, and nothing may bring its copy back.
+        guard complete, !Task.isCancelled, (try? store.commit(manifest: data, fetched: now, for: storeID)) != nil else { return .failed }
+        return .updated
+    }
+
+    /// Fetches each of a copy's bodies, `parallel` at a time, and starts no more once one
+    /// fails. True when every one was fetched. The mailbox's bodies come so too.
+    static func fetchBodies(_ bodies: [String: Int], _ fetch: @escaping @Sendable (_ hash: String, _ size: Int) async -> Bool) async -> Bool {
+        var missing = bodies.makeIterator()
+        return await withTaskGroup(of: Bool.self) { group in
             func next() -> Bool {
                 guard let (hash, size) = missing.next() else { return false }
-                group.addTask { await fetchBody(hash, size: size, host: host, storeID: storeID, session: session, store: store) }
+                group.addTask { await fetch(hash, size) }
                 return true
             }
             for _ in 0..<parallel where !next() { break }
@@ -47,9 +58,6 @@ enum CopyFetcher {
             }
             return complete
         }
-        // Cancelled: the store is going, and nothing may bring its copy back.
-        guard complete, !Task.isCancelled, (try? store.commit(manifest: data, fetched: now, for: storeID)) != nil else { return .failed }
-        return .updated
     }
 
     private static func fetchBody(_ hash: String, size: Int, host: String, storeID: UUID, session: URLSession,

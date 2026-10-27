@@ -19,6 +19,11 @@ final class PushRegistration: NSObject, ObservableObject {
     @Published private(set) var token: String?
     /// The hosts whose notifications this iPhone turned off.
     @Published private(set) var off: Set<String>
+    /// The hosts whose connector last answered a registration with `notifies`: their computer
+    /// has Pilot Light, which alone leaves copies in the mailbox, so only theirs is asked for
+    /// (`MailboxRefresh`). Kept across launches, and read each time, since a launch prewarmed
+    /// before the first unlock reads no defaults.
+    var notifies: Set<String> { Set(defaults.stringArray(forKey: Self.notifiesKey) ?? []) }
     /// Notifications turned off for Ovenlight in iOS Settings: every app registers as off,
     /// so connectors send nothing that would only be dropped.
     private var denied = false
@@ -35,13 +40,15 @@ final class PushRegistration: NSObject, ObservableObject {
     nonisolated static let sandbox = false
     #endif
     static let offKey = "pilotLight.off"
+    static let notifiesKey = "pilotLight.notifies"
     static let pendingKey = "pilotLight.pendingOff"
     /// How long a removal waits for its computer before giving up on it.
     static let pendingFor: TimeInterval = 30 * 24 * 3600
 
     private let defaults: UserDefaults
-    /// What each connector took this launch. Each launch sends every registration once
-    /// more, so a connector that lost them, or was updated to take them, gets them; a
+    /// What each connector took since Ovenlight last came to the front. Each return sends
+    /// every registration once more, so a connector that lost them, or was updated to take
+    /// them, gets them, and its answer says whether Pilot Light started or lapsed there; a
     /// connector doesn't rewrite one that hasn't changed.
     private var sent: [String: Data] = [:]
     private var sending: Set<String> = []
@@ -125,6 +132,17 @@ final class PushRegistration: NSObject, ObservableObject {
 
     func isOn(_ app: WebApp) -> Bool { !off.contains(PushKeys.normalized(app.host)) }
 
+    /// Whether the app's computer has Pilot Light, as its connector last answered.
+    func hasPilotLight(_ host: String) -> Bool { notifies.contains(PushKeys.normalized(host)) }
+
+    /// Ovenlight came to the front: each registration goes again at the next look, with the
+    /// apps muted as saved, which a launch prewarmed before the first unlock couldn't read.
+    func cameToFront() {
+        sent = [:]
+        let saved = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
+        if saved != off { off = saved }
+    }
+
     /// The app's menu: turns its notifications on or off for this iPhone, and tells its
     /// connector now if it can, else the next time it answers.
     func setOn(_ on: Bool, for app: WebApp) {
@@ -154,6 +172,7 @@ final class PushRegistration: NSObject, ObservableObject {
         }
         // A host can have misses and no key left.
         CopyMisses(defaults: defaults).forget { !hosts.contains($0) }
+        remember(notifies: notifies.intersection(hosts))
     }
 
     /// `telling`: its connector has this iPhone's registration, which goes through the
@@ -164,6 +183,7 @@ final class PushRegistration: NSObject, ObservableObject {
         // An app added at the host later starts with none of these.
         CopyMisses(defaults: defaults).forget { $0 == host }
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
+        remember(notifies: notifies.subtracting([host]))
         let key = PushKeys.all().first { $0.host == host }?.key
         defer { PushKeys.delete(host: host) }
         guard telling, let key else { return }
@@ -216,24 +236,40 @@ final class PushRegistration: NSObject, ObservableObject {
             let outcome = await Self.post(misses.map { Self.body(body, misses: $0) } ?? body, to: host, session: session)
             session.finishTasksAndInvalidate()
             sending.remove(host)
-            switch outcome {
-            case .registered:
-                sent[host] = body
-                if let misses { CopyMisses(defaults: defaults).clear(misses, for: host) }
-                // A switch flipped while this was on its way goes now.
-                registerIfDue(app, node: node)
-            case .refused(let status):
-                log.info("notifications: \(host, privacy: .public) refused the registration with \(status)")
-            case .unsupported, nil:
-                // A connector without Pilot Light, or not reached: asked again at the next look.
-                break
-            }
+            answered(outcome, for: host, body: body, misses: misses)
+            // A switch flipped while this was on its way goes now.
+            if case .registered = outcome { registerIfDue(app, node: node) }
         }
     }
 
+    /// Takes a registration's answer: a 200 counts it, and the misses it carried, as sent,
+    /// and an answer from the connector says whether its computer has Pilot Light.
+    func answered(_ outcome: Outcome?, for host: String, body: Data, misses: CopyMisses.Counts?) {
+        let host = PushKeys.normalized(host)
+        switch outcome {
+        case .registered(let on):
+            sent[host] = body
+            if let misses { CopyMisses(defaults: defaults).clear(misses, for: host) }
+            remember(notifies: on ? notifies.union([host]) : notifies.subtracting([host]))
+        case .unsupported:
+            // A connector without Pilot Light: asked again at the next look.
+            remember(notifies: notifies.subtracting([host]))
+        case .refused(let status):
+            log.info("notifications: \(host, privacy: .public) refused the registration with \(status)")
+        case nil:
+            // Not reached: asked again at the next look.
+            break
+        }
+    }
+
+    /// `hosts` is what's saved, as just read, with a change.
+    private func remember(notifies hosts: Set<String>) {
+        if hosts != notifies { defaults.set(hosts.sorted(), forKey: Self.notifiesKey) }
+    }
+
     /// The registration the app's connector is owed, and the copies missed since the last
-    /// one, which ride along and are counted once. Due once each launch and again whenever it
-    /// changes, as when iOS gives a token. Nil while none is due.
+    /// one, which ride along and are counted once. Due each time Ovenlight comes to the front and
+    /// again whenever it changes, as when iOS gives a token. Nil while none is due.
     func due(_ app: WebApp) -> (body: Data, misses: CopyMisses.Counts?)? {
         let host = PushKeys.normalized(app.host)
         guard !sending.contains(host), pending[host] == nil,
@@ -244,7 +280,8 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     enum Outcome: Equatable {
-        case registered
+        /// `notifies`: the computer has Pilot Light.
+        case registered(notifies: Bool)
         case unsupported
         case refused(Int)
     }
@@ -259,7 +296,7 @@ final class PushRegistration: NSObject, ObservableObject {
         guard let (data, response) = try? await session.cappedData(for: request),
               let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
         switch status {
-        case 200: return .registered
+        case 200: return .registered(notifies: ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["notifies"] as? Bool ?? false)
         case 404 where ConnectorError(response, body: data) == .notFound: return .unsupported
         default: return .refused(status)
         }
@@ -360,7 +397,13 @@ struct CopyMisses {
 }
 
 extension PushRegistration: UNUserNotificationCenterDelegate {
-    /// Shown while Ovenlight is open, as on the Lock Screen.
+    /// Shown while Ovenlight is open, as on the Lock Screen: one the extension made quiet (a
+    /// message shown before, one too old to be news, or one it couldn't open) goes only to
+    /// Notification Center, with no banner or sound.
+    nonisolated static func presentation(of content: UNNotificationContent) -> UNNotificationPresentationOptions {
+        content.interruptionLevel == .passive ? [.list] : [.banner, .list, .sound]
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions {
         #if DEBUG
@@ -380,7 +423,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
             }
         }
         #endif
-        return [.banner, .list, .sound]
+        return Self.presentation(of: notification.request.content)
     }
 
     /// A tap on an app's notification opens the app at its page, once Ovenlight is unlocked.

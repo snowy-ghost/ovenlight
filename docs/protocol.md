@@ -240,21 +240,21 @@ computer has Pilot Light, so the app can send this phone notifications, and the 
 ask for permission to show them. `push` is `true` when it has, and the registration as
 sent gets alerts (`alerts`, or `sleep` from the owner while the computer's sleep alert is
 on) or wakes (`wakes`, for an app that keeps this person's copies in the mailbox), so its
-address would be used now. A phone remembers `notifies` for each app, and asks the relay's
-mailbox for the app's copy only while its computer's last answer said `true`. An Android
-phone starts Firebase only once an answer says `push`, which the iPhone ignores. A change
-after the answer (Pilot Light starting or lapsing, the sleep alert, the app's Keep Warm)
-reaches the phone at its next registration, which comes at each launch and each return to
-the front.
+address would be used now. An Android phone starts Firebase only once an answer says
+`push`, which the iPhone ignores. Each phone remembers, across launches, which apps'
+computers last answered `notifies: true`, and asks the relay's mailbox only for those apps'
+copies. A change after the answer (Pilot Light starting or lapsing, the sleep alert, the
+app's Keep Warm) reaches the phone at its next registration, which comes each time
+Ovenlight comes to the front.
 
 `{"key": "...", "remove": true}` is for an app removed from Ovenlight, which deletes its
 key there: the connector forgets the calling device's registration for the app, and the
 same person's with that key. It answers `{}`. Both answer 400 `bad_request` for a
 malformed body, key (one nothing can be sealed for included) or `to`, and 405
 `bad_request` for a method other than POST. Ovenlight registers when the app's computer
-answers, once each launch and each return to the front, and again whenever it changes (a
-new address, key or switch), at once when the person turns the app's notifications on or
-off in its menu, and sends `remove: true` when they remove the app, at each look until the
+answers, once each time Ovenlight comes to the front and again whenever it changes (a new
+address, key or switch), at once when the person turns the app's notifications on or off
+in its menu, and sends `remove: true` when they remove the app, at each look until the
 connector takes it, for 30 days at most. The connector keeps one registration for each app and device, and for each
 app and person's key, since one phone can reach it as two tailnet devices. Two phones keep
 two, with or without an address. It forgets one once the device no longer reaches the app
