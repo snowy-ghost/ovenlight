@@ -586,6 +586,8 @@ final class PilotLightActivationTests: XCTestCase {
         }
         let computers = ["a.ts.net": try status(active: true, proof: "play:token"), "b.ts.net": try status(active: false),
                          "c.ts.net": try status(active: false, refused: true), "d.ts.net": .tooOld]
+        XCTAssertEqual(computers.compactMapValues { if case .status(let status) = $0 { status.refused } else { nil } },
+                       ["a.ts.net": false, "b.ts.net": false, "c.ts.net": true], "the relay turned c's purchase down")
         let handed = try XCTUnwrap(PilotLightStore.handOffs(own: nil, computers: computers, sent: [:]))
         XCTAssertEqual(handed.proof, "play:token")
         XCTAssertEqual(handed.hosts, ["b.ts.net", "c.ts.net"])

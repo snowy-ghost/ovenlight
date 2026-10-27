@@ -374,6 +374,8 @@ enum PilotLightTest {
 struct PilotLightStatus: Decodable, Equatable {
     /// It holds a purchase the relay takes.
     var active: Bool
+    /// The relay turned down the purchase it holds, the last time it was asked.
+    var refused: Bool
     /// That purchase, which this iPhone hands to the owner's computers that have none,
     /// whatever store sold it. Anyone holding it could send as the owner: never logged or shown.
     var proof: String?
@@ -423,12 +425,13 @@ struct PilotLightStatus: Decodable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         active = (try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? false
+        refused = (try? c.decodeIfPresent(Bool.self, forKey: .refused)) ?? false
         proof = (try? c.decodeIfPresent(String.self, forKey: .proof)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
         expires = (try? c.decodeIfPresent(Date.self, forKey: .expires)).flatMap { $0 }
     }
 
-    private enum CodingKeys: String, CodingKey { case active, proof, apps, expires }
+    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires }
 }
 
 /// Settings, Pilot Light: Apple's subscription store, with prices, terms and restore, under
