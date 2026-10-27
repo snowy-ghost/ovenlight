@@ -8,7 +8,6 @@ import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
@@ -18,8 +17,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -304,20 +301,7 @@ class Mailbox(
     private suspend fun bring(copy: CopyManifest, sealed: Map<String, MailboxManifest.Entry>, storeID: UUID, fetch: BodyFetch): Boolean {
         val sizes = copy.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
         if (!sizes.keys.all { it in sealed || store.hasBody(it, storeID) }) return false
-        val missing = sizes.filterKeys { !store.hasBody(it, storeID) }.entries.iterator()
-        val next = Mutex()
-        val complete = AtomicBoolean(true)
-        coroutineScope {
-            repeat(PARALLEL) {
-                launch {
-                    while (complete.get()) {
-                        val (hash, size) = next.withLock { if (missing.hasNext()) missing.next() else null } ?: break
-                        if (!bringBody(hash, size, sealed.getValue(hash), storeID, fetch)) complete.set(false)
-                    }
-                }
-            }
-        }
-        return complete.get()
+        return CopyFetcher.eachBody(sizes.filterKeys { !store.hasBody(it, storeID) }) { hash, size -> bringBody(hash, size, sealed.getValue(hash), storeID, fetch) }
     }
 
     private suspend fun bringBody(hash: String, size: Long, entry: MailboxManifest.Entry, storeID: UUID, fetch: BodyFetch): Boolean {
@@ -374,7 +358,6 @@ class Mailbox(
     companion object {
         /** A manifest or starter, as the relay takes them. */
         const val MAX_OBJECT = 1L shl 20
-        const val PARALLEL = 4
 
         /** A body object's nonce and tag, around its ciphertext. */
         const val OVERHEAD = 12 + 16
