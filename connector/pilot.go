@@ -479,13 +479,18 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	// The app was removed from Ovenlight on this phone, which deleted its key: nothing
 	// sealed for that key, the sleep alert included, would open.
 	if body.Remove {
-		if err := p.reg.Remove(slug, c.DeviceID, body.Key, c.userID()); err != nil {
+		removed, err := p.reg.Remove(slug, c.DeviceID, body.Key, c.userID())
+		if err != nil {
 			n.logf("notifications: forgetting a device: %v", err)
 			writeError(w, http.StatusInternalServerError, codeInternal, "the connector couldn't record that; try again in a moment")
 			return
 		}
-		p.pokeHeartbeat()
-		p.pokeMailbox()
+		if removed {
+			if c.Role == RoleOwner {
+				p.pokeHeartbeat()
+			}
+			p.registered()
+		}
 		writeJSON(w, http.StatusOK, struct{}{})
 		return
 	}
@@ -512,7 +517,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 		if reg.Owner {
 			p.pokeHeartbeat()
 		}
-		p.pokeMailbox()
+		p.registered()
 	}
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)

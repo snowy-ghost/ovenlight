@@ -560,6 +560,59 @@ func TestTurningOffReachesTheRegistrationByKey(t *testing.T) {
 	}
 }
 
+// A removal that forgets nothing, which any guest can send in a loop, brings no mailbox
+// round and no check-in, and the registrations that change something share the round a
+// minute after the first.
+func TestRegistrationPokes(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	n, p := d.nodes["coach"], d.pilot
+	sam := samDevAfterClaim(t, d)
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	d.mailboxRound()
+	backstop := clock.now().Add(mailboxBackstop)
+	poked := func() (beat, box bool) {
+		select {
+		case <-p.poke:
+			beat = true
+		default:
+		}
+		select {
+		case <-p.box.poke:
+			box = true
+		default:
+		}
+		return p.dirty.Swap(false) || beat, box
+	}
+	poked()
+	remove := func(who Identity, dv device) {
+		t.Helper()
+		if rec := register(n, who, fmt.Sprintf(`{"key": %q, "remove": true}`, dv.key)); rec.Code != 200 {
+			t.Fatalf("removal: %d %s", rec.Code, rec.Body)
+		}
+	}
+	for range 50 {
+		remove(sam, newDevice(t, "b2"))
+	}
+	if beat, box := poked(); beat || box || !p.box.nextRound().Equal(backstop) {
+		t.Fatalf("no-op removals: check-in %v, round %v, next round %v", beat, box, p.box.nextRound())
+	}
+
+	tablet := newDevice(t, "b2")
+	register(n, sam, tablet.body(true))
+	first := clock.now()
+	clock.add(30 * time.Second)
+	register(n, sam, tablet.body(false))
+	clock.add(10 * time.Second)
+	remove(sam, tablet)
+	if beat, box := poked(); beat || box || !p.box.nextRound().Equal(first.Add(mailboxAfterWrite)) || len(p.reg.All()) != 1 {
+		t.Fatalf("a guest's changes: check-in %v, round %v, next round %v, %d registrations", beat, box, p.box.nextRound(), len(p.reg.All()))
+	}
+	remove(ownerID, newDevice(t, "a1"))
+	if beat, _ := poked(); !beat || len(p.reg.All()) != 0 {
+		t.Fatalf("the owner's removal: check-in %v, %d registrations", beat, len(p.reg.All()))
+	}
+}
+
 func TestPilotLightAdminRoutes(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
 	n := d.nodes["coach"]

@@ -120,6 +120,20 @@ func (p *pilot) resend(device string) {
 	p.pokeMailbox()
 }
 
+// registered asks for a round mailboxAfterWrite from now, unless one is due sooner, after
+// a phone's registration changed: a burst of them, as from a phone that keeps changing its
+// own, shares one round.
+func (p *pilot) registered() {
+	if p == nil || p.box == nil {
+		return
+	}
+	now := p.now()
+	p.box.mu.Lock()
+	p.box.poked = now
+	p.box.mu.Unlock()
+	p.box.dueBy(now.Round(0).Add(mailboxAfterWrite))
+}
+
 // pokeMailboxSoon asks for a round mailboxAfterWrite from now, after a write through the
 // app, unless one is due sooner: a burst's writes share the round mailboxAfterWrite after
 // its first, which brings another once the app has been quiet as long (see early).
