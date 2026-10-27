@@ -575,11 +575,21 @@ class AppPage(
 
     /**
      * Opens a page of the app, as a notification's tap asks: at once over a live page, or as the
-     * first live load when none has loaded, or when the live app takes over from a copy.
+     * first load when none has loaded. Over a copy, the copy shows the page when it holds it,
+     * and the live app picks up there, unless the person moves on from there.
      */
     fun open(url: String) {
         firstPage = url
-        if (loaded.value && copyMade.value == null) loadStart()
+        if (!loaded.value) return
+        if (copyMade.value == null) return loadStart()
+        val keepWarm = keepWarm ?: return
+        // Moving on is measured from the tap, not from where the copy first opened.
+        if (keepWarm.holds(url)) {
+            copyLanding = null
+            scope.launch { loadAnew(url) }
+        } else {
+            copyLanding = view.url
+        }
     }
 
     /** Home, from a page elsewhere: the start page, the copy's when the copy shows. */
@@ -728,7 +738,7 @@ class AppPage(
         }
         error.value = null
         advance(AppLoadGate.Event.ShowCopy)
-        if (!loaded.value && clearing == null) loadInCopy(listOf(landing, view.url, returnTo), keepWarm)
+        if (!loaded.value && clearing == null) loadInCopy(listOf(landing ?: firstPage, view.url, returnTo), keepWarm)
         return true
     }
 
@@ -767,9 +777,11 @@ class AppPage(
             copyLooksForLive = lookingForLive
             error.value = null
             advance(AppLoadGate.Event.ShowCopy)
-            val page = loadInCopy(listOf(landing, returnTo), keepWarm)
-            // Opened where a link was going, the live app picks up there too.
-            if (page == landing) returnTo = landing
+            // A link the copy opens for, else a notification's page.
+            val opensAt = landing ?: firstPage
+            val page = loadInCopy(listOf(opensAt, returnTo), keepWarm)
+            // Opened where it was going, the live app picks up there too.
+            if (page == opensAt) returnTo = opensAt
             return true
         } finally {
             copyOpening = null
@@ -808,7 +820,10 @@ class AppPage(
             if (copyMade.value == null || destroyed) return false
             // The empty page's address stands for the page it replaced, fragment and all.
             val current = view.url.takeIf { it != clearingPage } ?: before
-            returnTo = pageAfterCopy(replaced = returnTo, landing = copyLanding, current = current, held = keepWarm::holds) ?: app.startURL.toString()
+            // A notification's page comes before the one the copy replaced.
+            returnTo = pageAfterCopy(replaced = firstPage ?: returnTo, landing = copyLanding, current = current, held = keepWarm::holds)
+                ?: app.startURL.toString()
+            firstPage = null
             looking?.cancel()
             keepWarm.close()
             Core.setRoute(routeKey, node.id)

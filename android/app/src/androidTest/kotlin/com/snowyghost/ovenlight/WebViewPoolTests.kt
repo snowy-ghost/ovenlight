@@ -150,10 +150,10 @@ class WebViewPoolTests {
      * Recipe Box, on the owner's laptop, with a copy on the phone. Its store is listed, as the
      * launch's sweep of stores no app uses would take the copy, and the test's end removes it.
      */
-    private fun recipes(): WebApp {
+    private fun recipes(copy: List<Answer> = recipeBox): WebApp {
         val listed = onMain { OvenlightApp.model.registry.add(URI("https://laptop.tailabc123.ts.net/")) }
         return WebApp(name = "Recipe Box", startURL = listed.startURL, discovered = true, id = listed.id, dataStoreID = listed.dataStoreID).also {
-            saveCopy(recipeBox, CopyStore.shared, it.dataStoreID)
+            saveCopy(copy, CopyStore.shared, it.dataStoreID)
             apps += it
         }
     }
@@ -424,6 +424,41 @@ class WebViewPoolTests {
         waitFor("the live app at the first look", 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
         Thread.sleep(1_000)
         assertEquals("reached the computer", emptyList<String>(), reached.toList())
+    }
+
+    /**
+     * A notification's page opens in the copy that stands in for its sleeping computer when the
+     * copy holds it, tapped before the app opened or over the copy on screen, and the live app
+     * picks up there, as on iPhone.
+     */
+    @Test
+    fun testANotificationsPageOpensInTheCopyAndThenLive() {
+        val app = recipes(recipeBox + Answer("/plans", headers = mapOf("Content-Type" to "text/html; charset=utf-8"), body = "<h1>Plans</h1>"))
+        val plans = "${app.startURL}plans"
+        for (tappedFirst in listOf(true, false)) {
+            val reachable = AtomicBoolean(false)
+            // Listed offline, so the copy shows at once.
+            val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+            onMain {
+                if (tappedFirst) page.open(plans)
+                pool.onScreen = app.id
+            }
+            waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+            if (!tappedFirst) {
+                assertEquals(app.startURL.toString(), onMain { page.view.url })
+                onMain { page.open(plans) }
+                waitFor("the page, in the copy") { onMain { page.view.url == plans && page.hasLoadedOnce.value } }
+            }
+            assertEquals("tapped first: $tappedFirst", plans, onMain { page.view.url })
+            reachable.set(true)
+            onMain { page.reload() }
+            waitFor("the live app") { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+            assertEquals("live, tapped first: $tappedFirst", plans, onMain { page.view.url })
+            onMain {
+                pool.onScreen = null
+                pool.discard(app.id)
+            }
+        }
     }
 
     /**
