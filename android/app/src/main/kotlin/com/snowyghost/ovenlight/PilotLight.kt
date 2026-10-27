@@ -315,7 +315,9 @@ class PilotLightStore(
     /** Each computer's admin host, the proof it took this launch, and when (see [forward]). */
     private val sent = mutableMapOf<String, Pair<String, Long>>()
     private var lastLook: Long? = null
-    private var restoredThisLaunch = false
+
+    /** When a look last asked Play, for a computer that lacks a purchase (see [look]). */
+    private var lookRestored: Long? = null
 
     /** The token of this phone's Play purchase, saved so it can be handed on without asking Play. */
     private var token: String?
@@ -492,9 +494,9 @@ class PilotLightStore(
     /**
      * Each of the owner's computers' Pilot Light, then what each lacks: the purchase this phone
      * holds, or one another computer holds. While a computer has none the relay takes, a phone
-     * that bought on Play here asks Play once a launch, in case the purchase changed (a
-     * resubscribe in the Play Store, or a payment that came through, say). The computers are
-     * asked all at once.
+     * that bought on Play here asks Play at most every four hours, in case the purchase changed
+     * (a resubscribe in the Play Store, which Play refunds unless it's acknowledged within 3
+     * days, or a payment that came through, say). The computers are asked all at once.
      */
     suspend fun look(apps: List<WebApp>) {
         lastLook = now()
@@ -516,8 +518,8 @@ class PilotLightStore(
         }
         setComputers(found)
         forward()
-        if (boughtHere && lacking().isNotEmpty() && !restoredThisLaunch) {
-            restoredThisLaunch = true
+        if (boughtHere && lacking().isNotEmpty() && lookRestored?.let { now() - it < RESTORE_EVERY } != true) {
+            lookRestored = now()
             restore()
         }
     }
@@ -618,6 +620,7 @@ class PilotLightStore(
         private fun isOn(computer: PilotLightComputer) = (computer as? PilotLightComputer.Status)?.status?.active == true
         private const val LOOK_EVERY = 60_000L
         private const val HAND_AGAIN_EVERY = 3_600_000L
+        private const val RESTORE_EVERY = 4 * 3_600_000L
 
         /** What covers the owner: a purchase on this phone's Play account, or one a computer holds that the relay takes, bought through another store. */
         fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>): Coverage = when {

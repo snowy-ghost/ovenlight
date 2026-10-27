@@ -574,7 +574,7 @@ class PilotLightTests {
     /**
      * Rule 6: Play's billing starts when the person opens Pilot Light or restores, or at a
      * launch only when this phone ever bought on Play and one of the owner's computers lacks a
-     * purchase the relay takes, and then once a launch. A phone that never bought on Play never
+     * purchase the relay takes, and then at most every four hours. A phone that never bought on Play never
      * starts it.
      */
     @Test
@@ -595,7 +595,7 @@ class PilotLightTests {
         assertEquals(1, billing!!.restores)
         clock += 61_000
         launch.computersAnswered(emptyList())
-        assertEquals("once a launch", 1, billing!!.restores)
+        assertEquals("not again within hours", 1, billing!!.restores)
         clock += 10_000
         launch.computersAnswered(emptyList())
         assertEquals("a look waits a minute", 1, billing!!.restores)
@@ -641,6 +641,36 @@ class PilotLightTests {
         assertEquals("a return alone asks nothing", 0, billingsMade)
         store(computers).computersAnswered(emptyList())
         assertEquals(listOf("t2" to true), billing!!.acknowledged)
+        assertEquals("a.ts.net" to "play:t2", computers.puts.last())
+    }
+
+    /**
+     * A resubscribe made in the Play Store hours after the lapse, with Ovenlight's process
+     * running all along, is found at a look within four hours, handed on and acknowledged, so
+     * Play doesn't refund it after 3 days.
+     */
+    @Test
+    fun testAResubscribeLaterInTheSameProcessIsAcknowledged() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        // It lapses: the relay refuses the purchase, and Play has none.
+        computers.statuses["a.ts.net"] = PilotLightStatus(refused = true, proof = "play:t1")
+        computers.refusedProofs += "play:t1"
+        owned = emptyList()
+        clock += 61_000
+        store.computersAnswered(emptyList())
+        val restores = billing!!.restores
+        // Hours later, a new token Play waits to hear was taken.
+        owned = listOf(purchase("t2"))
+        clock += 3 * 3_600_000
+        store.computersAnswered(emptyList())
+        assertEquals("not within four hours", restores, billing!!.restores)
+        clock += 3_600_000
+        store.computersAnswered(emptyList())
+        assertEquals(listOf("t1" to true, "t2" to true), billing!!.acknowledged)
         assertEquals("a.ts.net" to "play:t2", computers.puts.last())
     }
 
