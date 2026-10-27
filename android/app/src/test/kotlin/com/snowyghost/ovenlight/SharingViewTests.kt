@@ -522,6 +522,42 @@ class SharingViewTests {
         composeRule.onNodeWithText("Who uses Kim’s device?").assertDoesNotExist()
     }
 
+    /**
+     * The move's answer shows even when the refresh after it takes the person off the list, as
+     * when their only device went to someone already shared with: the sheet keeps the machine and
+     * the person as they were when it opened. An answer with no errors closes it.
+     */
+    @Test
+    fun testAMoveThatDropsThePersonStillShowsWhatWentWrong() {
+        val machines = MutableStateFlow(listOf(groupMachine))
+        val moved = groupMachine.copy(
+            guests = groupMachine.guests.copy(guests = groupMachine.guests.guests.map { if (it.person == "p2") it.copy(person = "p1", name = "Sam") else it }),
+        )
+        var drops = false
+        show(state(flow = machines).copy(refresh = { if (drops) machines.value = listOf(moved) }), SharingPage.Person(machine.id, "p2"))
+        answer = { FetchResponse(200, """{"from":"Kim","to":"Sam","person":"p1","guests":[]}""".toByteArray()) }
+        text(SharingCopy.thisIsSomeoneElse).performClick()
+        inDialog("Sam").performClick()
+        inDialog("Move").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Who uses Kim’s device?").assertDoesNotExist()
+
+        drops = true
+        answer = { FetchResponse(200, """{"from":"Kim","to":"Sam","person":"p1","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}""".toByteArray()) }
+        text(SharingCopy.thisIsSomeoneElse).performClick()
+        inDialog("Sam").performClick()
+        inDialog("Move").performClick()
+        composeRule.waitForIdle()
+        assertEquals("the refresh took Kim off the list", listOf(moved), machines.value)
+        inDialog("Who uses Kim’s device?").assertIsDisplayed()
+        inDialog("moved, but saving that failed; run ovenlight doctor").assertIsDisplayed()
+        inDialog("Done").assertIsDisplayed()
+        composeRule.onNodeWithText("Not shared anymore").assertDoesNotExist()
+        inDialog("Done").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Who uses Kim’s device?").assertDoesNotExist()
+    }
+
     /** The screen opens where its place says, as after the lock took it apart. */
     @Test
     fun testTheScreenComesBackToItsPage() {
