@@ -315,9 +315,9 @@ struct Mailbox: Sendable {
         switch manifest.kind {
         case "removed", "off":
             if manifest.seq == last, record?.store == nil { return .unchanged }
-            // As between copies, the later `made` stands: a direct copy never moves the
-            // `seq` floor, so a genuine old revocation could otherwise end a later invite.
-            if let made = store.made(of: target.storeID), made > manifest.made { return .refused }
+            // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
+            // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
+            if manifest.kind == "off", let made = store.made(of: target.storeID), made > manifest.made { return .refused }
             store.remove(target.storeID)
             removeStaged(target.storeID)
             ledger.set(.init(seq: manifest.seq, etag: etag, store: nil), for: slot)
@@ -336,10 +336,8 @@ struct Mailbox: Sendable {
             // A copy this old would be deleted here, so the relay can't serve it again in
             // place of a newer one: a live app's connector sends a newly made one every 12 hours.
             guard now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return .refused }
-            // Built for someone other than the person the computer last took this iPhone for, as
-            // one made before a move, or after a move back: nothing tells them apart, so neither
-            // stays, nor the copy here (`CopyStore.person(of:)`). The ledger stays as it was, so
-            // the object comes in once a look takes the iPhone for its person.
+            // Only the copies of the person the computer last took this iPhone for come in, and
+            // another's takes the copy here with it (`CopyStore.person(of:)`). The ledger stays.
             if let person = store.person(of: target.storeID), person != copy.person {
                 store.remove(target.storeID)
                 removeStaged(target.storeID)
@@ -349,7 +347,7 @@ struct Mailbox: Sendable {
                 return await stage(sealed, etag: etag, copy: copy, sealedBodies: manifest.sealedBodies, for: target) ? .staged : .failed
             }
             // The later of this copy and the same person's here, direct or not, stays.
-            if store.holdsNewer(than: copy, in: target.storeID, now: now) {
+            if store.holdsNewer(than: copy, in: target.storeID) {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged
             }

@@ -111,8 +111,6 @@ final class KeepWarmSession {
     /// The stores whose fetch hasn't asked yet, each true when a look started it (see
     /// `refreshIfDue`).
     private static var waits: [UUID: Bool] = [:]
-    /// The stores whose copy went with a move, each due at its next call (see `dropCopy`).
-    private static var moved: Set<UUID> = []
     /// Whether Ovenlight is in the background, where no fetch waits (see `setAway`).
     private static var away = false
     /// How many sessions show or open each store's copy, which no new copy may replace
@@ -235,15 +233,13 @@ final class KeepWarmSession {
     /// page that loads itself again every few seconds still gets its fetch 10 seconds after
     /// its first load. A look's try never stands for a page's: one that found no copy, as for
     /// a guest who hasn't opened the app since Keep Warm covered guests, would otherwise keep
-    /// the copy this load makes from the phone for ten minutes. A store whose copy went with a
-    /// move is due however recent both are (`dropCopy`).
+    /// the copy this load makes from the phone for ten minutes. A move makes the new person's
+    /// due at once (`dropCopy`).
     static func refreshIfDue(app: WebApp, makeSession: @escaping @MainActor () -> URLSession?, now: Date = .now, afterLook: Bool = false) {
         let id = app.dataStoreID
         guard !away, showing[id] == nil else { return }
-        if !moved.contains(id) {
-            if let last = asked[id], isRecent(last.at, now: now), afterLook || !last.byLook { return }
-            if let stamp = CopyStore.shared.stamp(for: id, now: now), isRecent(stamp.fetched, now: now) { return }
-        }
+        if let last = asked[id], isRecent(last.at, now: now), afterLook || !last.byLook { return }
+        if let stamp = CopyStore.shared.stamp(for: id, now: now), isRecent(stamp.fetched, now: now) { return }
         if let under = fetches[id] {
             guard !afterLook, waits[id] == true else { return }
             // It hasn't asked, so it hasn't counted as a try.
@@ -279,31 +275,27 @@ final class KeepWarmSession {
     private static func fetchSession(for id: UUID, byLook: Bool, _ makeSession: @MainActor () -> URLSession?) -> URLSession? {
         guard !Task.isCancelled, let session = makeSession() else { return nil }
         waits.removeValue(forKey: id)
-        moved.remove(id)
         asked[id] = (.now, byLook)
         return session
     }
 
-    /// Deletes `app`'s copy when it was built for anyone but the person its computer takes this
-    /// iPhone for (`CopyStore.person(of:)`), as after a move, then brings the new person's through
-    /// `makeSession`, however recent the last try. A copy that names no one counts as someone
-    /// else's. A rename keeps the ID, and the copy. The pages that show the copy, on screen or
-    /// kept by the pool, close first through `close`, as when access to the app ends
-    /// (`GuestManager.closePages`). True when it takes the store's fetch over.
-    static func dropCopy(of app: WebApp, close: () -> Void, makeSession: @escaping @MainActor () -> URLSession?) -> Bool {
+    /// As the person `app`'s computer takes this iPhone for changes (`CopyStore.person(of:)`), as
+    /// after a move: deletes the copy unless it is that person's, and brings theirs through
+    /// `makeSession` at once, however recent the last try, copy or not. The pages that show the
+    /// copy, on screen or kept by the pool, close first through `close`, as when access to the
+    /// app ends (`GuestManager.closePages`).
+    static func dropCopy(of app: WebApp, close: () -> Void, makeSession: @escaping @MainActor () -> URLSession?) {
         let id = app.dataStoreID
-        guard let stamp = CopyStore.shared.stamp(for: id), let person = CopyStore.shared.person(of: id), stamp.person != person else { return false }
         if showing[id] != nil { close() }
         Task {
             // A fetch under way could bring the old copy back.
             await stopFetching(id)
-            // A page still opening it as it closed counts until its open ends: the next look tries again.
+            // A page still opening it as it closed counts until its open ends: `refreshCopies` drops it.
             guard showing[id] == nil else { return }
-            CopyStore.shared.remove(id)
-            moved.insert(id)
+            if CopyStore.shared.stamp(for: id)?.person != CopyStore.shared.person(of: id) { CopyStore.shared.remove(id) }
+            asked[id] = nil
             refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
         }
-        return true
     }
 
     /// Runs another fetch of a store's copy (the mailbox's) as one of these: never while a

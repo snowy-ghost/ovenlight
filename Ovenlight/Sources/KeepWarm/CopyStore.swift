@@ -146,8 +146,8 @@ struct CopyStore: Sendable {
     private var people: URL { root.deletingLastPathComponent().appendingPathComponent("people", isDirectory: true) }
 
     /// When the store's copy was made, or when it came if that's sooner, kept beside it and
-    /// readable while the iPhone is locked, after its first unlock, where the copy isn't: a
-    /// revocation or a copy made before it is stale. A copy can't have been made after it
+    /// readable while the iPhone is locked, after its first unlock, where the copy isn't: an
+    /// `off` or a mailbox copy made before it is stale. A copy can't have been made after it
     /// came, so one from a computer whose clock ran ahead holds back nothing made since.
     func made(of storeID: UUID) -> Date? {
         (try? String(contentsOf: madeFile(storeID), encoding: .utf8)).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
@@ -283,7 +283,7 @@ struct CopyStore: Sendable {
         let person = self.person(of: storeID)
         guard let manifest = CopyManifest.decode(raw),
               manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }),
-              person.map({ $0 == manifest.person }) ?? true, direct || !holdsNewer(than: manifest, in: storeID, now: fetched)
+              person.map({ $0 == manifest.person }) ?? true, direct || !holdsNewer(than: manifest, in: storeID)
         else { throw CocoaError(.fileWriteUnknown) }
         let stamp = ISO8601DateFormatter().string(from: fetched)
         let file = Data(#"{"fetched":"\#(stamp)","manifest":"#.utf8) + raw + Data("}".utf8)
@@ -293,7 +293,8 @@ struct CopyStore: Sendable {
         try? Data(String(min(manifest.made, fetched).timeIntervalSince1970).utf8)
             .write(to: madeFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person)) }
-        if person == nil, let id = manifest.person { see(id, for: storeID) }
+        // Never over a whoami written meanwhile.
+        if person == nil, let id = manifest.person { see(id, for: storeID, options: .withoutOverwriting) }
         let named = Set(manifest.entries.map(\.body))
         let folder = directory(for: storeID)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
@@ -303,10 +304,11 @@ struct CopyStore: Sendable {
     }
 
     /// Whether the store holds a copy a mailbox copy mustn't replace: the same person's, made
-    /// after it (`made(of:)`), from the computer or the mailbox.
-    func holdsNewer(than copy: CopyManifest, in storeID: UUID, now: Date = .now) -> Bool {
-        guard let here = self.copy(for: storeID, now: now), here.manifest.person == copy.person else { return false }
-        return (made(of: storeID) ?? here.manifest.made) > copy.made
+    /// after it, or after it came if that's sooner, as `made(of:)` keeps it, from the computer or
+    /// the mailbox. From its stamp: one not read yet holds nothing back.
+    func holdsNewer(than copy: CopyManifest, in storeID: UUID) -> Bool {
+        guard case .copy(let here) = stamps.withLock({ $0[storeID] }), here.person == copy.person else { return false }
+        return min(here.made, here.fetched) > copy.made
     }
 
     func remove(_ storeID: UUID) {
@@ -315,27 +317,27 @@ struct CopyStore: Sendable {
     }
 
     /// The ID of the person the store's computer last took this iPhone for, or nil before any
-    /// said: the last answer from the computer itself, its whoami at a look or a copy fetched
-    /// from it (`see`), or the first copy that came. A mailbox copy never changes it, since
-    /// without the computer's clock nothing tells one made before a move from one made after a
-    /// move back. Only that person's copies come in or open. Kept outside the copies, readable
-    /// as `made` is, so a removal of the copy keeps it, until the store goes.
+    /// said: its last whoami (`see`), or before any, the first copy that came. No copy changes
+    /// it after that: without the computer's clock nothing tells a mailbox copy made before a
+    /// move from one made after a move back, and a direct one could have been made before a
+    /// move its whoami since told of. Only that person's copies come in or open. Kept outside
+    /// the copies, readable as `made` is, so a removal of the copy keeps it, until the store goes.
     func person(of storeID: UUID) -> String? {
         try? String(contentsOf: people.appendingPathComponent(storeID.uuidString), encoding: .utf8)
     }
 
-    /// The store's computer takes this iPhone for `person` now, as its whoami or a copy fetched
-    /// from it says (see `person(of:)`). True when it took it for someone else before, as after
-    /// a move: the copy here is theirs.
+    /// The store's computer takes this iPhone for `person` now, as its whoami says (see
+    /// `person(of:)`). True when it took it for someone else before, as after a move: the copy
+    /// here is theirs.
     @discardableResult
-    func see(_ person: String, for storeID: UUID) -> Bool {
+    func see(_ person: String, for storeID: UUID, options: Data.WritingOptions = .atomic) -> Bool {
         let before = self.person(of: storeID)
         guard before != person else { return false }
         var folder = people
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         folder.excludeFromBackup()
         try? Data(person.utf8).write(to: folder.appendingPathComponent(storeID.uuidString),
-                                     options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                                     options: options.union(.completeFileProtectionUntilFirstUserAuthentication))
         return before != nil
     }
 
