@@ -353,15 +353,17 @@ Where the device goes depends on whether it is the only device its person has ev
   device takes the other person's ID, or a new one for someone new, and the old person's
   Keep Warm copies and recorded requests for the apps the device held are deleted, since
   they were made on it. Its feedback and notification registration move with it, and the
-  next mailbox round, whatever the pace, replaces the copy it holds with its new person's,
-  or wipes it while they have none.
+  next mailbox round, whatever the pace, replaces the copy it holds with its new
+  person's, or wipes it while theirs can't be built, is too large for the mailbox or the
+  relay doesn't take it.
 
 When the device was its person's only one, the old name's open invites go to a fresh
 person ID under the old name, no longer listing the device, so that person is still
-invited, and the next mailbox round builds their starter copies again as that person. A
-move to someone the owner took off an app the device holds is refused: invite them to it
-again first. A move ends the device's open connections, whose requests carry the old
-name.
+invited, and the next mailbox round builds their starter copies again as that person. The
+starters built as the old person leave the mailbox in that round, whether or not the new
+ones go. A move to someone the owner took off an app the device holds is refused: invite
+them to it again first. A move ends the device's open connections, whose requests carry
+the old name.
 
 `POST /v1/invites` answers `{"invite": {...}, "link", "appLink", "appName", "owner",
 "devices", "tagErrors", "message"}`: `link` is the universal link (an App Link on
