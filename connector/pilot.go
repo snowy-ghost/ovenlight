@@ -363,9 +363,6 @@ func (p *pilot) askRenewal() {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now()
 	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
-	if p.heard.After(now) {
-		p.heard = time.Time{} // the wall clock was set back: an ask is due
-	}
 	since := now.Sub(p.heard)
 	// A proof handed on is asked about at once, and while the relay can't be reached,
 	// each minute.

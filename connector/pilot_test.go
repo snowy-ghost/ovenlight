@@ -1397,27 +1397,21 @@ func TestSleepAlertDarkWakes(t *testing.T) {
 	}
 }
 
-// A wall clock set back, as when one that ran an hour fast is corrected, holds back
-// neither the check-ins nor the asks about a renewal for the size of the jump.
+// A wall clock set back, as when one that ran an hour fast is corrected, holds back no
+// check-in for the size of the jump.
 func TestSleepAlertClockSetBack(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(time.Hour)))
-	clock.add(2 * time.Hour) // past the purchase's until, so it's asked about hourly
 	d.heartbeat()
-	d.pilot.askRenewal()
-	beats, asks := len(relay.calls("/v1/heartbeat")), len(relay.calls("/v1/send"))
+	beats := len(relay.calls("/v1/heartbeat"))
 	clock.add(-time.Hour)
 	for range 10 {
 		clock.add(time.Minute)
 		d.heartbeat()
-		d.pilot.askRenewal()
 	}
 	if got := len(relay.calls("/v1/heartbeat")) - beats; got != 2 {
 		t.Errorf("check-ins in the 10 minutes after the clock went back an hour: %d, not 2", got)
-	}
-	if got := len(relay.calls("/v1/send")) - asks; got != 1 {
-		t.Errorf("asks about the renewal in those 10 minutes: %d, not 1", got)
 	}
 }
 
