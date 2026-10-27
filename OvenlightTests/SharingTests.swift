@@ -218,10 +218,10 @@ final class MembershipTests: XCTestCase {
         XCTAssertNotEqual(Membership(invite: invite()).hostName, membership.hostName, "each membership its own name")
         XCTAssertEqual(reopened[membership.id]?.joined, true)
         XCTAssertEqual(reopened[membership.id]?.pendingClaims.first?.invite.key, "tskey-inv1")
-        XCTAssertEqual(reopened.membership(for: invite("notes.taildef456.ts.net", id: "inv2"))?.id, membership.id,
-                       "another app of the same owner reuses the node")
-        XCTAssertNil(reopened.membership(for: invite("echo.tail0000.ts.net")), "another network")
-        XCTAssertNil(reopened.membership(for: invite(control: "https://headscale.example.com")), "another control server")
+        let saved = try XCTUnwrap(reopened[membership.id])
+        XCTAssertTrue(saved.matches(invite("notes.taildef456.ts.net", id: "inv2")), "another app of the same owner reuses the node")
+        XCTAssertFalse(saved.matches(invite("echo.tail0000.ts.net")), "another network")
+        XCTAssertFalse(saved.matches(invite(control: "https://headscale.example.com")), "another control server")
         reopened.delete(membership.id)
         XCTAssertEqual(MembershipStore(directory: dir).memberships, [])
     }

@@ -128,8 +128,6 @@ final class MembershipStore: ObservableObject {
 
     subscript(id: String) -> Membership? { memberships.first { $0.id == id } }
 
-    func membership(for invite: InviteLink) -> Membership? { memberships.first { $0.matches(invite) } }
-
     func upsert(_ membership: Membership) {
         if let index = memberships.firstIndex(where: { $0.id == membership.id }) {
             memberships[index] = membership
