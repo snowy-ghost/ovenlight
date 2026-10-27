@@ -81,7 +81,7 @@ func wireFixture(t *testing.T) *daemon {
 	lee := invite("f6a7b8c9d0", "Lee", "5d6e7f8091", wireT0.Add(-2*day), inviteTTL)
 	lee.State, lee.ClaimedBy, lee.ClaimedAt, lee.KeyID = inviteClaimed, "nLeePhone", &claimed, ""
 	group := invite("a7b8c9d0e1", "Family chat", "", wireT0.Add(3*day), groupInviteTTL)
-	group.Group, group.Reusable, group.Joined = true, true, 1
+	group.Group, group.Reusable = true, true
 	leaked := invite("b8c9d0e1f2", "Book club", "", wireT0.Add(2*day), groupInviteTTL)
 	leaked.Group, leaked.Reusable, leaked.State, leaked.KeyID = true, true, inviteCanceled, ""
 	leaked.CanceledWhy = "11 guest devices for coach joined your tailnet after the link was made and never claimed it, more than the 10 places it had left: the link may have reached people outside the group"
@@ -144,7 +144,6 @@ func TestWireFiles(t *testing.T) {
 	share.Message = inviteMessage(&share)
 	got["invite-created"] = encoded(share.view())
 	group := d.sh.st.Groups[0]
-	group.Joined = 0
 	link = InviteLink{Control: defaultControl, Key: "tskey-auth-kExample2CNTRL-ExampleSecretNotReal", Owner: "Alex", App: "coach",
 		Invite: group.ID, Host: "coach.tail1.ts.net", Name: "Interview Coach", Group: true}
 	share = shareResult{Invite: group, Link: link.String(), AppLink: link.AppLink(), AppName: "Interview Coach", Owner: "Alex"}
@@ -181,6 +180,12 @@ func TestWireFiles(t *testing.T) {
 
 	// Last, as it changes the records: Sam's iPad is Annie's.
 	got["guest-moved"] = adminCall(n, "POST", "/v1/guests/nSamPad/move", `{"to": "annie", "existing": true}`)
+	var moved moveView
+	if err := json.Unmarshal(got["guest-moved"].Body.Bytes(), &moved); err != nil {
+		t.Fatal(err)
+	}
+	moved.Errors = []string{"moved, but tagging device nSamPad tag:ovenlight-guest-coach failed (retried every few minutes): tailscale api: POST /api/v2/device/nSamPad/tags: 500 Internal Server Error"}
+	got["guest-moved-with-errors"] = encoded(moved)
 
 	for name, rec := range wireErrors(t) {
 		got[name] = rec
