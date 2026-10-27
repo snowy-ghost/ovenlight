@@ -146,14 +146,15 @@ same as one a current person goes by, the owner's Tailscale display name (or log
 without one) or the name invites show for the owner, or a device, invite or person ID
 here is 409 `name_taken`, so the phone asks for another. A device gets 3 of those on a
 group invite; after that, its claims on it are 403 `not_invited`. The invite as a whole
-gives 30, 3 for each place; after that, a taken name is 403 `not_invited` from any
-device, while a free name still joins. So a link can't be used to ask which names are
-taken (the counts are kept in memory, so a restart allows a few more). Names are compared
-composed (Unicode NFC), without case, without invisible characters (Unicode Cf such as a
-zero-width space, variation selectors and the other default-ignorable code points, such
-as the Hangul fillers), with every run of spaces as one and trimmed; the name is kept as
-typed. Nothing checks names that only look alike, so apps tell the owner by
-`Ovenlight-Role`, never by name ([app-contract.md](app-contract.md#identity-headers)).
+gives 30, 3 for each place; after that, every claim from a device of no one is 403
+`not_invited`, whatever its `name`, while a device that already belongs to a person still
+joins as them. So a link answers which names are taken at most 30 times (the counts are
+kept in memory, so a restart starts them again). Names are compared composed (Unicode
+NFC), without case, without invisible characters (Unicode Cf such as a zero-width space,
+variation selectors and the other default-ignorable code points, such as the Hangul
+fillers), with every run of spaces as one and trimmed; the name is kept as typed. Nothing
+checks names that only look alike, so apps tell the owner by `Ovenlight-Role`, never by
+name ([app-contract.md](app-contract.md#identity-headers)).
 
 Claiming again from the same device is harmless. A review or group invite admits up to
 10 devices, and every other invite one.

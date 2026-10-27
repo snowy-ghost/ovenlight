@@ -517,13 +517,15 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 	// Each name_taken answer tells the caller a name is taken here, so a device gets
 	// maxNameTaken of them on a group invite, and is then refused it. Whoever holds the
 	// link can bring up new devices, so the link gives maxNameTaken per place in all, and
-	// past that answers a taken name not_invited.
+	// then takes no one new, whatever the name: only a device that already has a person
+	// still joins, as them, which tells no name.
 	asked, link := [2]string{was.ID, caller.DeviceID}, [2]string{was.ID, ""}
 	var inv *Invite
 	var g *Guest
 	var fresh bool
 	var err error
-	if was.Group && d.sh.nameTaken[asked] >= maxNameTaken {
+	if was.Group && (d.sh.nameTaken[asked] >= maxNameTaken ||
+		d.sh.nameTaken[link] >= maxNameTaken*groupInviteDevices && d.sh.st.personOfDevice(caller.DeviceID) == "") {
 		err = errNotInvited
 	} else {
 		guests := len(d.sh.st.Guests)
@@ -533,9 +535,7 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 				d.sh.nameTaken = map[[2]string]int{}
 			}
 			d.sh.nameTaken[asked]++
-			if d.sh.nameTaken[link]++; d.sh.nameTaken[link] > maxNameTaken*groupInviteDevices {
-				err = errNotInvited
-			}
+			d.sh.nameTaken[link]++
 		}
 		if err == nil && fresh {
 			if err = d.sh.saveLocked(); err != nil {

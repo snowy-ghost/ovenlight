@@ -2369,11 +2369,15 @@ func TestGroupInvite(t *testing.T) {
 		link.Key, "annie", d.cfg.Apps[0]); code != http.StatusConflict {
 		t.Errorf("Kai: %d %v", code, out)
 	}
-	// New devices can't ask past the link's own bound: then a taken name is refused as
-	// not invited, while a free name still joins.
+	// Past the link's own bound it takes no one new, under a taken name or a free one,
+	// while someone it already shares with still joins as themselves, which tells no name.
 	d.sh.mu.Lock()
 	left := maxNameTaken*groupInviteDevices - d.sh.nameTaken[[2]string{id, ""}]
+	d.sh.st.Guests = append(d.sh.st.Guests, Guest{DeviceID: "nNoor", Person: "p-noor", Name: "Noor", App: "notes", DeviceName: "noor-iphone", InviteID: "i9", ClaimedAt: t0})
 	d.sh.mu.Unlock()
+	f.Mu.Lock()
+	f.Devices = append(f.Devices, tsapi.Device{ID: "10", NodeID: "nNoor", Tags: []string{policy.GuestTag("notes")}, Authorized: true})
+	f.Mu.Unlock()
 	probe := func(i int, name string) (int, map[string]string) {
 		return claimAs(t, d, Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: fmt.Sprint("nProbe", i), DeviceName: "probe"},
 			link.Key, name, d.cfg.Apps[0])
@@ -2383,12 +2387,20 @@ func TestGroupInvite(t *testing.T) {
 			t.Fatalf("probe %d of %d: %d %v", i, left, code, out)
 		}
 	}
-	if code, out := probe(left, "annie"); code != http.StatusForbidden || out["code"] != codeNotInvited {
-		t.Errorf("past the link's bound: %d %v", code, out)
+	for i, name := range []string{"annie", "Zed"} {
+		if code, out := probe(left+i, name); code != http.StatusForbidden || out["code"] != codeNotInvited {
+			t.Errorf("%q past the link's bound: %d %v", name, code, out)
+		}
 	}
-	if code, out := probe(left+1, "Noor"); code != 200 {
-		t.Errorf("a free name past the link's bound: %d %v", code, out)
+	if code, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{policy.GuestTag("notes")}, DeviceID: "nNoor", DeviceName: "noor-iphone"},
+		link.Key, "Zed", notes); code != 200 || out["name"] != "Noor" || out["userId"] != "guest:p-noor" {
+		t.Errorf("Noor past the link's bound: %d %v", code, out)
 	}
+	waitFor(t, func() bool {
+		f.Mu.Lock()
+		defer f.Mu.Unlock()
+		return reflect.DeepEqual(f.Devices[1].Tags, []string{guestTag, policy.GuestTag("notes")})
+	}, "Noor's phone to be tagged for coach")
 
 	// Taking Sam off coach says the link he came through is still open, and he can't use
 	// it to come back.
