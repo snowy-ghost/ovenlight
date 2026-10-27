@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -38,7 +39,7 @@ func (r *Relay) Put(ctx context.Context, proof, connector, kind, name string, da
 	case BoxStarter:
 		header.Set("Ovenlight-Expires", strconv.FormatInt(expires.UnixMilli(), 10))
 	}
-	return r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, proof, data, header, nil)
+	return r.do(ctx, http.MethodPut, "/v1/box/"+kind+"/"+name, proof, data, header, nil, maxAnswer)
 }
 
 // Index sends the connector's full list of objects, as kind/name. The relay deletes this
@@ -50,7 +51,12 @@ func (r *Relay) Index(ctx context.Context, proof, connector string, names []stri
 	var reply struct {
 		Missing []string `json:"missing"`
 	}
-	err := r.post(ctx, "/v1/box/index", proof, map[string]any{"connector": connector, "names": names}, &reply)
+	body := map[string]any{"connector": connector, "names": names, "proof": proof}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	err = r.do(ctx, http.MethodPost, "/v1/box/index", proof, data, http.Header{"Content-Type": {"application/json"}}, &reply, maxIndexAnswer)
 	return reply.Missing, err
 }
 

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -567,5 +568,27 @@ func TestMailboxRelayCalls(t *testing.T) {
 	}
 	if _, err := r.Wake(ctx, "apple:jws", "conn", []Device{{To: *apns("01")}}); !errors.As(err, &e) || e.RetryAfter != time.Minute {
 		t.Fatalf("Wake = %v", err)
+	}
+}
+
+// An index answer's missing names can pass 1 MiB: a connector's first index, or its first
+// after a lapse, names every object, and the relay lacks them all.
+func TestALargeIndexAnswer(t *testing.T) {
+	names := make([]string, 60_000) // 27 bytes each in JSON, over 1.5 MiB
+	for i := range names {
+		names[i] = fmt.Sprintf("c/%022d", i)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Names []string `json:"names"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		json.NewEncoder(w).Encode(map[string]any{"missing": body.Names, "used": 0, "quota": 1 << 30})
+	}))
+	defer srv.Close()
+	r := &Relay{Base: srv.URL}
+	missing, err := r.Index(context.Background(), "apple:jws", "conn", names)
+	if err != nil || len(missing) != len(names) {
+		t.Fatalf("Index = %d names, %v", len(missing), err)
 	}
 }

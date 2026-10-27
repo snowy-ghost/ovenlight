@@ -157,8 +157,13 @@ func (r *Relay) post(ctx context.Context, path, proof string, body map[string]an
 	if err != nil {
 		return err
 	}
-	return r.do(ctx, http.MethodPost, path, proof, data, http.Header{"Content-Type": {"application/json"}}, reply)
+	return r.do(ctx, http.MethodPost, path, proof, data, http.Header{"Content-Type": {"application/json"}}, reply, maxAnswer)
 }
+
+// maxAnswer is the most of an answer from the relay the connector reads, but for the
+// index's, whose missing names are as many as the up to 4 MiB of names it sends:
+// maxIndexAnswer.
+const maxAnswer, maxIndexAnswer = 1 << 20, 8 << 20
 
 // requestTimeout is how long a request to the relay may take: 20 seconds, plus what its
 // body needs at 32 KiB a second, so an 8 MiB body has over four minutes on a slow uplink.
@@ -166,9 +171,9 @@ func requestTimeout(size int) time.Duration {
 	return 20*time.Second + time.Duration(size)*time.Second/(32<<10)
 }
 
-// do sends one request carrying proof, hands Answered what the answer says of it, and
-// Done how it ended.
-func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any) (err error) {
+// do sends one request carrying proof, reads up to max of the answer, hands Answered what
+// it says of the proof, and Done how it ended.
+func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any, max int64) (err error) {
 	if r.Done != nil {
 		defer func() { r.Done(proof, err) }()
 	}
@@ -194,7 +199,7 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		return err
 	}
 	defer resp.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, max))
 	if err != nil {
 		return err
 	}
