@@ -55,7 +55,7 @@ data class PilotLightStatus(
         val old: Int = 0,
         /** Openings that found no copy because the app keeps none for that person. */
         val copiesOff: Int = 0,
-        /** The mailbox skips the app: its copies pass 64 MiB. */
+        /** The mailbox skips the app: its copies pass 64 MiB or would fill the mailbox past its 155,000 files. */
         val tooLarge: Boolean = false,
     ) {
         @Serializable

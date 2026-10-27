@@ -412,7 +412,7 @@ struct PilotLightStatus: Decodable, Equatable {
         var old: Int
         /// Openings that found no copy because the app keeps none for that person.
         var copiesOff: Int
-        /// The mailbox skips the app: its copies pass 64 MiB.
+        /// The mailbox skips the app: its copies pass 64 MiB or would fill the mailbox past its 155,000 files.
         var tooLarge: Bool
 
         struct Wait: Decodable, Equatable {
