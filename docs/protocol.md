@@ -354,10 +354,12 @@ Where the device goes depends on whether it is the only device its person has ev
 - **Otherwise** (the only one, to someone already shared with, or one of several): the
   device takes the other person's ID, or a new one for someone new, and the old person's
   Keep Warm copies and recorded requests for the apps the device held are deleted, since
-  they were made on it. Its feedback and notification registration move with it, and the
-  next mailbox round, whatever the pace, replaces the copy it holds with its new
-  person's, or wipes it while theirs can't be built, is too large for the mailbox or the
-  relay doesn't take it.
+  they were made on it. Its feedback and notification registration move with it. With
+  Pilot Light the next mailbox round, whatever the pace, replaces the copy it holds with
+  its new person's, or wipes it while theirs can't be built, is too large for the mailbox
+  or the relay doesn't take it. Either way, once the phone learns its new name from
+  `whoami` it fetches its copies again at once, and the connector answers with the new
+  person's copy or `not_found`, which deletes the old one.
 
 When the device was its person's only one, the old name's open invites go to a fresh
 person ID under the old name, no longer listing the device, so that person is still

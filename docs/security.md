@@ -289,8 +289,9 @@ someone you already share with, it takes their ID. Either way the old name's ope
 invites go to a new person under that name, so they still reach whoever they were for
 and not this phone, and their starter copies are built again for that person. Whenever
 the phone takes another person's ID, its feedback moves with it, its notification
-registrations follow it, so the old person's notifications stop reaching it, the next
-mailbox round replaces the copies it held as the old person, whatever the pace, and the
+registrations follow it, so the old person's notifications stop reaching it, the copies
+it held as the old person are replaced by the next mailbox round with Pilot Light (whatever
+the pace), or else as soon as the phone next reaches this computer, and the
 old person's Keep Warm copies and recorded paths for its apps are deleted from this
 computer. Its tags follow the new person's open invites. What it did inside an app as the
 old person stays in that app's own data, which Ovenlight can't reach. A phone can't be
