@@ -769,6 +769,7 @@ class MailboxTests {
         val opened = mailbox.openStarter(claim(invite), now)!!
         assertEquals(Instant.parse("2026-10-30T19:30:00Z"), opened.expires)
         assertEquals(listOf("/"), store.copy(opened.storeID, now)?.manifest?.entries?.map { it.path })
+        assertNull("the starter's invite doesn't name the person: the first whoami does", store.person(opened.storeID))
         assertFalse("due at once, so the first live load brings the guest's own", KeepWarmSession.recent(store.stamp(opened.storeID, now)!!.fetched, now))
         assertNull("past its expiry", mailbox.openStarter(claim(invite), opened.expires.plusSeconds(1)))
         assertNull("a link without a signing key", mailbox.openStarter(claim(invite.copy(sign = null)), now))

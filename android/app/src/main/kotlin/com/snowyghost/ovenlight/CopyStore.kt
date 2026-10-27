@@ -428,10 +428,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here, and it
      * must be built for the person this phone is at its computer ([person]), once one is known:
      * the first copy names them. One from the computer ([direct]) is its current build, and
-     * replaces the one here; one from the mailbox mustn't be older than it ([holdsNewer]).
-     * Bodies it doesn't name then go.
+     * replaces the one here; one from the mailbox mustn't be older than it ([holdsNewer]). With none
+     * yet, it names them unless [names] is false, as for a starter: its claim may settle to the
+     * person this phone already is, which the first whoami says. Bodies it doesn't name then go.
      */
-    fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID, direct: Boolean = true) {
+    fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID, direct: Boolean = true, names: Boolean = true) {
         val decoded = CopyManifest.decode(manifest)
         val file = """{"fetched":"${CopyManifest.formatDate(fetched)}","manifest":""".toByteArray() + manifest + "}".toByteArray()
         val sealedFile = sealed(file, storeID, COPY_FILE)
@@ -448,7 +449,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             runCatching { write(File(directory(storeID), MADE_FILE), minOf(decoded.made, fetched).toString().toByteArray()) }
             know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS), decoded.person)))
             // Never over a whoami written meanwhile.
-            if (person == null) decoded.person?.let { id ->
+            if (names && person == null) decoded.person?.let { id ->
                 people.mkdirs()
                 runCatching { Files.write(personFile(storeID).toPath(), id.toByteArray(), StandardOpenOption.CREATE_NEW) }
             }

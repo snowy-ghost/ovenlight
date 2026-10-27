@@ -300,7 +300,7 @@ class Mailbox(
         val storeID = UUID.randomUUID()
         // And due for a fresh copy at once, so the first live load brings the guest's own.
         val fetched = minOf(now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds), copy.made)
-        if (!bring(copy, manifest.sealedBodies, storeID, ::fetchBody) || runCatching { store.commit(plain, fetched, storeID) }.isFailure) {
+        if (!bring(copy, manifest.sealedBodies, storeID, ::fetchBody) || runCatching { store.commit(plain, fetched, storeID, names = false) }.isFailure) {
             store.remove(storeID)
             return null
         }

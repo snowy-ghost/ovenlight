@@ -1090,6 +1090,32 @@ class KeepWarmTests {
     }
 
     /**
+     * A starter's copy, as an invite's mailbox copy comes, on screen in a page: its claim may
+     * settle to the person this phone already is, so the first whoami, from the page gate as the
+     * app goes live, may name someone other than the starter's person. It sets the record without
+     * the drop that closes the page: nothing has been taken for anyone before.
+     */
+    @Test
+    fun testAStarterLeavesThePersonToTheFirstWhoami() = runTest {
+        val phone = samsPhone(withCopy = false)
+        val id = phone.app.dataStoreID
+        for (answer in recipeBox) shared.writeBody(answer.body.toByteArray(), sha(answer.body), id)
+        shared.commit(manifest(recipeBox), Instant.now().minusSeconds(60), id, names = false)
+        assertNull("the starter named a person", shared.person(id))
+        val page = KeepWarmSession(phone.app, { null }, this).also { phone.page = it }
+        assertNotNull("the starter opens as any copy does", page.open(phone.app.name))
+        phone.router.open(phone.app)
+        phone.copy = appDown
+        phone.person = "guest:p-annie"
+        assertEquals(Reach.Reached, phone.nodes.node(phone.app)!!.canReach(phone.app))
+        assertEquals("the first whoami's person", "guest:p-annie", shared.person(id))
+        assertFalse("the whoami dropped the copy", phone.asked())
+        assertNotNull("the whoami closed the starter's page", phone.router.openApp.value)
+        assertTrue("the whoami closed the pool's page", page.isOpen)
+        assertTrue("the whoami took the copy", shared.exists(id))
+    }
+
+    /**
      * The same when the page gate's whoami finds the move, as the retry under the copy asks: it
      * takes the phone for Annie and closes Sam's copy, with no look.
      */
