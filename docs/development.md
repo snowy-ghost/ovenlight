@@ -599,8 +599,10 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   (`AppLinks` in `Support.swift`) and Acknowledgements, the licenses
   `scripts/build-tailscalekit.sh` puts in the framework.
 - **Leaving.** Settings, Shared with You, Leave (or Leave in a shared app's menu) removes
-  that owner's apps and data and logs the node out. An open app closes without loading
-  again. The owner's connector still lists the guest until the owner removes them.
+  that owner's apps and data. The node logs out once each app's connector has taken its
+  `remove: true` registration, or after 30 days, and until then holds nothing and shows
+  nowhere ([protocol.md](protocol.md#post-__ovenlightpush)). An open app closes without
+  loading again. The owner's connector still lists the guest until the owner removes them.
 
 ### Owners
 

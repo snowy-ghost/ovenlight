@@ -21,7 +21,7 @@ struct LauncherView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let welcome = registry.apps.isEmpty && !node.ownerEnabled && node.memberships.memberships.isEmpty
+        let welcome = registry.apps.isEmpty && !node.ownerEnabled && GuestManager.shared.shownMemberships.isEmpty
         VStack(spacing: 0) {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
                        lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {

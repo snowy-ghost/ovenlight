@@ -11,7 +11,7 @@ struct SharedSettingsSections: View {
     @State private var leaving: Membership?
 
     var body: some View {
-        let memberships = node.memberships.memberships
+        let memberships = guests.shownMemberships
         if !memberships.isEmpty {
             Section {
                 ForEach(memberships) { membership in

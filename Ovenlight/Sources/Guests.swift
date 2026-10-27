@@ -416,6 +416,13 @@ final class GuestManager: ObservableObject {
         return .ready
     }
 
+    /// The memberships Ovenlight shows: each with an app or an invite waiting. One kept only
+    /// to tell its computers to forget this iPhone (see `collectOrphans`) shows nowhere.
+    var shownMemberships: [Membership] {
+        let orphans = Set(GuestCleanup.orphans(store.memberships, apps: registry?.apps ?? []))
+        return store.memberships.filter { !orphans.contains($0.id) }
+    }
+
     func knownName(for invite: InviteLink) -> String? { Claim.knownName(for: invite, in: store.memberships) }
 
     func membershipID(for inviteID: String) -> String? {
@@ -790,7 +797,8 @@ final class GuestManager: ObservableObject {
         }
     }
 
-    /// Leaves someone's network on purpose: removes their apps and data, logs out. Its
+    /// Leaves someone's network on purpose: removes their apps and data, and logs out once
+    /// their computers have been told to forget this iPhone (see `collectOrphans`). Its
     /// invites still waiting are withdrawn, as Cancel withdraws one.
     func leave(_ membershipID: String) async {
         for claim in store[membershipID]?.pendingClaims ?? [] { phases[claim.invite.invite] = nil }
@@ -798,7 +806,7 @@ final class GuestManager: ObservableObject {
         for app in (registry?.apps ?? []) where app.membershipID == membershipID {
             await registry?.remove(app.id)
         }
-        await nodes.removeGuest(membershipID)
+        if !PushRegistration.shared.owes(through: membershipID) { await nodes.removeGuest(membershipID) }
         await collectOrphans()
     }
 
@@ -812,7 +820,10 @@ final class GuestManager: ObservableObject {
         }
     }
 
-    /// Memberships left with no app and no invite waiting log out and delete their state.
+    /// Memberships left with no app and no invite waiting log out and delete their state. One
+    /// that still owes a computer a removal (`PushRegistration.retryPending`) stays until it's
+    /// delivered or given up on, and meanwhile holds nothing and shows nowhere. Logged out at
+    /// once, it could never tell that computer to forget this iPhone.
     func collectOrphans() async {
         // With either list unread, or an entry of one, what it names would look orphaned.
         guard let registry, registry.readInFull, store.readInFull else { return }
@@ -826,7 +837,7 @@ final class GuestManager: ObservableObject {
         for (invite, phase) in phases {
             if case .joined(let id) = phase, !apps.contains(where: { $0.id == id }) { phases[invite] = nil }
         }
-        for id in GuestCleanup.orphans(store.memberships, apps: apps) {
+        for id in GuestCleanup.orphans(store.memberships, apps: apps) where !PushRegistration.shared.owes(through: id) {
             log.notice("\(id, privacy: .public): no apps left, leaving")
             await nodes.removeGuest(id)
         }

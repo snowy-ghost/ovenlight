@@ -464,6 +464,62 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(misses.counts(for: kept.host), CopyMisses.Counts(none: 1))
     }
 
+    /// Leaving tells the app's connector to forget this iPhone even with its computer
+    /// asleep: the membership's node stays, holding nothing and shown nowhere, until a look
+    /// delivers the removal or 30 days pass, and then logs out.
+    func testALeaveStillTellsTheConnector() async throws {
+        let guests = GuestManager.shared, nodes = NodeManager.shared, registration = PushRegistration.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let saved = UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
+        defer { UserDefaults.standard.set(saved, forKey: PushRegistration.pendingKey) }
+        let host = "chores.tailabc123.ts.net"
+        var left: [String] = []
+        func joinAndLeave() async throws -> String {
+            let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
+                                    invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
+            await guests.accept(invite)
+            let id = try XCTUnwrap(guests.membershipID(for: invite.invite))
+            left.append(id)
+            XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: id, sharedBy: "Riley"))
+            XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
+            await guests.leave(id)
+            XCTAssertNotNil(nodes.guestNode(id), "its node logged out before the connector was told")
+            XCTAssertTrue(registration.owes(through: id))
+            XCTAssertFalse(registry.apps.contains { $0.membershipID == id })
+            XCTAssertNil(PushKeys.key(for: host, owner: false, create: false), "the kept node opens nothing")
+            XCTAssertFalse(guests.shownMemberships.contains { $0.id == id }, "the owner left still shows")
+            return id
+        }
+
+        // The computer is asleep as the guest leaves, and at the next look.
+        let id = try await joinAndLeave()
+        registration.retryPending()
+        XCTAssertTrue(registration.owes(through: id), "the removal was dropped")
+        XCTAssertNotNil(nodes.guestNode(id))
+        // A later look reaches it, and the connector takes the removal: the node logs out.
+        registration.removalAnswered(.registered(notifies: false), for: host)
+        XCTAssertFalse(registration.owes(through: id))
+        for _ in 0..<50 where nodes.guestNode(id) != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(nodes.guestNode(id), "the node stayed once the connector took the removal")
+        XCTAssertNil(nodes.memberships[id])
+
+        // A computer asleep for 30 days: the removal is given up on, and the node logs out.
+        let later = try await joinAndLeave()
+        var owed = try XCTUnwrap(UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
+            .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) })
+        owed[host]?.since = .now - PushRegistration.pendingFor - 60
+        UserDefaults.standard.set(try JSONEncoder().encode(owed), forKey: PushRegistration.pendingKey)
+        registration.retryPending()
+        XCTAssertFalse(registration.owes(through: later))
+        for _ in 0..<50 where nodes.guestNode(later) != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(nodes.guestNode(later), "the node stayed past 30 days")
+        for id in left { await nodes.removeGuest(id) }
+    }
+
     func testANotificationsPageStaysOnItsApp() throws {
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!)
         XCTAssertEqual(Router.page("/today?x=1#y", of: app)?.absoluteString, "https://chores.example.ts.net/today?x=1#y")

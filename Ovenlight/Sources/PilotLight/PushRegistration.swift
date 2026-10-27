@@ -209,8 +209,9 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// Sends each removal still owed, through the node that reaches its computer. One is
     /// done once the connector answers, but for its own failure (5xx), and given up on
-    /// after 30 days, or when its share has ended, since the owner's connector then forgot
-    /// this iPhone with it.
+    /// after 30 days, or once its guest node is gone (the owner removed this iPhone), since
+    /// the owner's connector then forgot this iPhone with it. A guest's node stays until
+    /// then, even after Leave (see `GuestManager.collectOrphans`).
     func retryPending() {
         let nodes = NodeManager.shared
         for (host, owed) in pending where !sending.contains(host) {
@@ -225,20 +226,32 @@ final class PushRegistration: NSObject, ObservableObject {
                 let outcome = await Self.post(owed.body, to: host, session: session)
                 session.finishTasksAndInvalidate()
                 sending.remove(host)
-                switch outcome {
-                case nil, .refused(500...):
-                    break
-                default:
-                    drop(host)
-                }
+                removalAnswered(outcome, for: host)
             }
         }
     }
 
+    /// Takes a removal's answer: any but the connector's own failure (5xx) is the last.
+    func removalAnswered(_ outcome: Outcome?, for host: String) {
+        switch outcome {
+        case nil, .refused(500...):
+            break
+        default:
+            drop(PushKeys.normalized(host))
+        }
+    }
+
+    /// Whether a removal is still owed through this guest membership, whose node then stays.
+    func owes(through membershipID: String) -> Bool {
+        pending.values.contains { $0.membershipID == membershipID }
+    }
+
+    /// A removal done or given up on: a guest membership kept only to send it goes now.
     private func drop(_ host: String) {
         var all = pending
-        all[host] = nil
+        let owed = all.removeValue(forKey: host)
         pending = all
+        if owed?.membershipID != nil { Task { await GuestManager.shared.collectOrphans() } }
     }
 
     /// Sends this iPhone's registration to the app's connector, when due.

@@ -267,7 +267,9 @@ malformed body, key (one nothing can be sealed for included) or `to`, and 405
 answers, once each time Ovenlight comes to the front and again whenever it changes (a new
 address, key or switch), at once when the person turns the app's notifications on or off
 in its menu, and sends `remove: true` when they remove the app, at each look until the
-connector takes it, for 30 days at most. The connector keeps one registration for each app and device, and for each
+connector takes it, for 30 days at most. For a guest, the phone keeps its device on the
+owner's tailnet logged in until then, even after Leave. That device holds nothing else and
+logs out once no removal is owed through it. The connector keeps one registration for each app and device, and for each
 app and person's key, since one phone can reach it as two tailnet devices. Two phones keep
 two, with or without an address. It forgets one once the device no longer reaches the app
 (as once its sync with the tailnet finds the device deleted) or the push service no
