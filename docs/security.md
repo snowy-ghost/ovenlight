@@ -424,9 +424,10 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
 (Apple's, or on Android, Google's Firebase Cloud Messaging). Neither can read them.
 
 - **Sealed on the computer.** Each phone makes a key pair for each app and keeps the
-  private keys on that phone only: an iPhone in its Keychain for this device only, an
-  Android phone in Ovenlight's own storage, sealed with an Android Keystore key and left
-  out of backups. It gives each app's connector only that app's public key, over the
+  private keys on that phone only: an iPhone in its Keychain for this device only (under
+  a hash of the app's host, since Keychain items outlive the app), an Android phone in
+  Ovenlight's own storage, sealed with an Android Keystore key and left out of backups.
+  It gives each app's connector only that app's public key, over the
   tailnet. The connector seals each message for each device
   with HPKE (RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305),
   and only that device's key for that app opens it. A phone shows a message only as the

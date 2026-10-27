@@ -131,10 +131,10 @@ enum PushRendering {
         for appKey in keys {
             guard let message = try? PushSeal.open(sealed, with: appKey.key) else { continue }
             switch message.kind {
-            case "app": return message.host.map(PushKeys.normalized) == appKey.host ? message : nil
+            case "app": return message.host.map(PushKeys.account) == appKey.account ? message : nil
             case "down": return appKey.owner ? message : nil
             // Only this iPhone seals to its own key.
-            case "test": return appKey.host == PushKeys.selfHost ? message : nil
+            case "test": return appKey.account == PushKeys.account(PushKeys.selfHost) ? message : nil
             default: return message
             }
         }

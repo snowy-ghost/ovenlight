@@ -692,13 +692,13 @@ final class PilotLightActivationTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let sealed = try PilotLightTest.seal(PilotLightTest.message(id: "AAECAwQFBgcICQoLDA0ODw", now: now), to: own.publicKey)
         XCTAssertLessThanOrEqual(sealed.count, 3000, "within the relay's limit")
-        let message = try XCTUnwrap(PushRendering.open(sealed, keys: [PushKeys.AppKey(host: PushKeys.selfHost, owner: false, key: own)]))
+        let message = try XCTUnwrap(PushRendering.open(sealed, keys: [PushKeys.AppKey(account: PushKeys.account(PushKeys.selfHost), owner: false, key: own)]))
         XCTAssertEqual(message.kind, "test")
         let shown = try XCTUnwrap(PushPresentation.of(message, now: now, seenBefore: false))
         XCTAssertEqual(shown.title, PilotLightCopy.testTitle)
         XCTAssertFalse(shown.quiet)
         let byApp = try PilotLightTest.seal(PilotLightTest.message(now: now), to: app.publicKey)
-        XCTAssertNil(PushRendering.open(byApp, keys: [PushKeys.AppKey(host: host, owner: true, key: app)]), "a test sealed to an app's key")
+        XCTAssertNil(PushRendering.open(byApp, keys: [PushKeys.AppKey(account: PushKeys.account(host), owner: true, key: app)]), "a test sealed to an app's key")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: PilotLightTest.body(proof: "apple:jws", token: "ab12", sealed: sealed)) as? NSDictionary)
         XCTAssertEqual(body, ["to": ["apns": ["token": "ab12", "sandbox": PushRegistration.sandbox]], "sealed": sealed, "proof": "apple:jws"])
     }
@@ -714,7 +714,7 @@ final class PilotLightActivationTests: XCTestCase {
             XCTAssertNotNil(PushKeys.key(for: keyHost, owner: owner, create: true))
         }
         PilotLightStore.shared.sweepTestKey()
-        XCTAssertEqual(PushKeys.all().map(\.host), [host])
+        XCTAssertEqual(PushKeys.all().map(\.account), [PushKeys.account(host)])
     }
 
     /// Every released connector before Pilot Light answers its route with a 404 `not_found`.

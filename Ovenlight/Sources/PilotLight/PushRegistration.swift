@@ -163,12 +163,20 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// Forgets, as `forget` does, each key whose app is gone: a build before 1.1 removes an
     /// app without either, and its connector's notifications would go on opening as the app.
-    /// A guest's key is told through the membership of its network, if one is left.
+    /// A key names no host (PushKeys), so its connector is told only when it's a computer
+    /// remembered as having Pilot Light (`notifies`), the only kind with this iPhone's token
+    /// or copies in the mailbox. A guest's key is told through the membership of its
+    /// network, if one is left.
     func sweep(keeping apps: [WebApp], memberships: [Membership]) {
         let hosts = Set(apps.map { PushKeys.normalized($0.host) })
-        for key in PushKeys.all() where key.host != PushKeys.selfHost && !hosts.contains(key.host) {
-            let membership = memberships.first { $0.networkDomain == InviteLink.networkDomain(of: key.host) }
-            forget(host: key.host, telling: key.owner || membership != nil, through: key.owner ? nil : membership?.id)
+        let kept = Set(hosts.union([PushKeys.selfHost]).map(PushKeys.account))
+        for key in PushKeys.all() where !kept.contains(key.account) {
+            guard let host = notifies.first(where: { PushKeys.account($0) == key.account }) else {
+                PushKeys.delete(account: key.account)
+                continue
+            }
+            let membership = memberships.first { $0.networkDomain == InviteLink.networkDomain(of: host) }
+            forget(host: host, telling: key.owner || membership != nil, through: key.owner ? nil : membership?.id)
         }
         // A host can have misses and no key left.
         CopyMisses(defaults: defaults).forget { !hosts.contains($0) }
@@ -184,7 +192,7 @@ final class PushRegistration: NSObject, ObservableObject {
         CopyMisses(defaults: defaults).forget { $0 == host }
         if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
         remember(notifies: notifies.subtracting([host]))
-        let key = PushKeys.all().first { $0.host == host }?.key
+        let key = PushKeys.all().first { $0.account == PushKeys.account(host) }?.key
         defer { PushKeys.delete(host: host) }
         guard telling, let key else { return }
         var all = pending

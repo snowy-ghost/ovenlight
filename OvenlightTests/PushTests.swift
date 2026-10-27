@@ -111,7 +111,7 @@ final class PushMessageTests: XCTestCase {
         delivered.userInfo = ["s": vectors.vectors[0].sealed, "aps": ["mutable-content": 1]]
         let now = Date(timeIntervalSince1970: 1_760_300_060)
 
-        let keys = [PushKeys.AppKey(host: "chores.tailabc123.ts.net", owner: true, key: key)]
+        let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
         let shown = PushRendering.content(for: delivered, keys: keys, seen: seen, now: now)
         XCTAssertEqual(shown.title, "Bins tonight")
         XCTAssertEqual(shown.subtitle, "Chores")
@@ -148,7 +148,7 @@ final class PushMessageTests: XCTestCase {
     /// nothing, with or without a sealed message, and the sleep alert opens no app.
     func testATapOpensOnlyWhatAKeyOpens() throws {
         let vectors = try PushVectors.load()
-        let keys = [PushKeys.AppKey(host: "chores.tailabc123.ts.net", owner: true, key: try vectors.key())]
+        let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: try vectors.key())]
         let plain: [AnyHashable: Any] = ["host": "chores.tailabc123.ts.net", "path": "/delete?id=1"]
         XCTAssertNil(PushRendering.target(of: plain, keys: keys))
         XCTAssertNil(PushRendering.target(of: plain.merging(["s": "AAAA"]) { $1 }, keys: keys))
@@ -167,13 +167,13 @@ final class PushMessageTests: XCTestCase {
         let vectors = try PushVectors.load()
         let key = try vectors.key()
         let app = vectors.vectors[0].sealed, down = vectors.vectors[1].sealed
-        func keys(_ host: String, owner: Bool) -> [PushKeys.AppKey] { [PushKeys.AppKey(host: host, owner: owner, key: key)] }
+        func keys(_ host: String, owner: Bool) -> [PushKeys.AppKey] { [PushKeys.AppKey(account: PushKeys.account(host), owner: owner, key: key)] }
         XCTAssertEqual(PushRendering.open(app, keys: keys("chores.tailabc123.ts.net", owner: false))?.title, "Bins tonight")
         XCTAssertNil(PushRendering.open(app, keys: keys("bank.tailother.ts.net", owner: true)), "another app’s key")
         XCTAssertEqual(PushRendering.open(down, keys: keys("chores.tailabc123.ts.net", owner: true))?.kind, "down")
         XCTAssertNil(PushRendering.open(down, keys: keys("chores.tailabc123.ts.net", owner: false)), "a shared app’s computer sends no sleep alert")
         // Of several keys, the one that opens the message decides.
-        let others = [PushKeys.AppKey(host: "bank.tailother.ts.net", owner: true, key: Curve25519.KeyAgreement.PrivateKey())]
+        let others = [PushKeys.AppKey(account: PushKeys.account("bank.tailother.ts.net"), owner: true, key: Curve25519.KeyAgreement.PrivateKey())]
         XCTAssertEqual(PushRendering.open(app, keys: others + keys("chores.tailabc123.ts.net", owner: false))?.host, "chores.tailabc123.ts.net")
     }
 
@@ -223,6 +223,37 @@ final class PushRegistrationTests: XCTestCase {
         let due = try XCTUnwrap(registration.due(app)?.body)
         let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: true, create: false))
         XCTAssertEqual(due, PushRegistration.body(key: PushKeys.publicKey(of: key), token: nil, alerts: true, sleep: true))
+    }
+
+    /// An app's key is kept under the SHA-256 of its host, so the keys left in the Keychain once
+    /// Ovenlight is deleted name no app. One under a plain host, as a build before kept it, goes
+    /// at the launch's sweep, even for an app still here.
+    func testPushKeysAreStoredUnderAHashOfTheHost() throws {
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        func accounts() -> [String] {
+            var lookup: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: PushKeys.service,
+                                         kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
+            if let group = PushKeys.accessGroup { lookup[kSecAttrAccessGroup as String] = group }
+            var items: CFTypeRef?
+            SecItemCopyMatching(lookup as CFDictionary, &items)
+            return ((items as? [[String: Any]]) ?? []).compactMap { $0[kSecAttrAccount as String] as? String }
+        }
+        let chores = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
+        let guide = WebApp(name: "Guide", startURL: URL(string: "https://guide.example.ts.net/")!, discovered: true)
+        XCTAssertNotNil(PushKeys.key(for: "Chores.Example.ts.net.", owner: true, create: true))
+        let hash = SHA256.hash(data: Data("chores.example.ts.net".utf8)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(accounts(), [hash])
+
+        var plain: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: PushKeys.service,
+                                    kSecAttrAccount as String: guide.host, kSecValueData as String: Curve25519.KeyAgreement.PrivateKey().rawRepresentation,
+                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        if let group = PushKeys.accessGroup { plain[kSecAttrAccessGroup as String] = group }
+        XCTAssertEqual(SecItemAdd(plain as CFDictionary, nil), errSecSuccess)
+        PushRegistration(defaults: defaults).sweep(keeping: [chores, guide], memberships: [])
+        XCTAssertEqual(accounts(), [hash])
     }
 
     /// The push address goes only to a computer whose last answer said it has Pilot Light: it's
@@ -343,31 +374,33 @@ final class PushRegistrationTests: XCTestCase {
         let guide = try XCTUnwrap(PushKeys.key(for: "guide.other.ts.net", owner: false, create: true))
         XCTAssertNotEqual(guide.rawRepresentation, chores.rawRepresentation)
         XCTAssertEqual(Data(base64Encoded: PushKeys.publicKey(of: chores))?.count, 32)
-        let all = PushKeys.all().sorted { $0.host < $1.host }
-        XCTAssertEqual(all.map(\.host), ["chores.example.ts.net", "guide.other.ts.net"])
-        XCTAssertEqual(all.map(\.owner), [true, false])
+        let owners = Dictionary(uniqueKeysWithValues: PushKeys.all().map { ($0.account, $0.owner) })
+        XCTAssertEqual(owners, [PushKeys.account("chores.example.ts.net"): true, PushKeys.account("guide.other.ts.net"): false])
         PushKeys.delete(host: "chores.example.ts.net")
-        XCTAssertEqual(PushKeys.all().map(\.host), ["guide.other.ts.net"])
+        XCTAssertEqual(PushKeys.all().map(\.account), [PushKeys.account("guide.other.ts.net")])
         XCTAssertNotNil(PushKeys.accessGroup, "the group the extension shares")
     }
 
     /// Keys of apps a build before 1.1 removed go at launch, and the owner's connector is
-    /// told to forget this iPhone.
+    /// told to forget this iPhone when its computer is remembered as having Pilot Light: a
+    /// key names no host, and only such a computer has anything of this iPhone's to stop.
     func testTheKeysOfAppsGoneAreSwept() throws {
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
-        for (host, owner) in [("chores.example.ts.net", true), ("gone.example.ts.net", true), ("guide.other.ts.net", false),
-                              (PushKeys.selfHost, false)] {
+        for (host, owner) in [("chores.example.ts.net", true), ("gone.example.ts.net", true), ("quiet.example.ts.net", true),
+                              ("guide.other.ts.net", false), (PushKeys.selfHost, false)] {
             XCTAssertNotNil(PushKeys.key(for: host, owner: owner, create: true))
         }
+        defaults.set(["gone.example.ts.net", "guide.other.ts.net"], forKey: PushRegistration.notifiesKey)
         let gone = try XCTUnwrap(PushKeys.key(for: "gone.example.ts.net", owner: true, create: false))
         let kept = WebApp(name: "Chores", startURL: URL(string: "https://Chores.Example.ts.net./")!)
         PushRegistration(defaults: defaults).sweep(keeping: [kept], memberships: [])
-        XCTAssertEqual(Set(PushKeys.all().map(\.host)), ["chores.example.ts.net", PushKeys.selfHost])
+        XCTAssertEqual(Set(PushKeys.all().map(\.account)), Set(["chores.example.ts.net", PushKeys.selfHost].map(PushKeys.account)))
         let owed = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey).flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
-        XCTAssertEqual(Array(owed.keys), ["gone.example.ts.net"], "a guest's network that's gone forgot this iPhone with it")
+        XCTAssertEqual(Array(owed.keys), ["gone.example.ts.net"],
+                       "a guest's network that's gone forgot this iPhone with it, and a computer without Pilot Light has nothing to stop")
         let removal = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey)
             .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0)["gone.example.ts.net"]?.body })
         XCTAssertEqual(removal, PushRegistration.removal(key: PushKeys.publicKey(of: gone)), "by the key the app had")

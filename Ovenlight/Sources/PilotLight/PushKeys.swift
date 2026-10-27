@@ -11,7 +11,8 @@ import Security
 ///
 /// The keys live in the Keychain, in a group the notification extension shares, readable
 /// after the first unlock and on this device only: no backup brings them to another
-/// iPhone, which makes and registers its own.
+/// iPhone, which makes and registers its own. Each is kept under a hash of its app's host
+/// (`account`), since Keychain items outlive Ovenlight, so those it leaves name no app.
 enum PushKeys {
     static let service = "com.snowyghost.ovenlight.push"
     /// The label of an owner's app's key: its connector's sleep alert opens with it.
@@ -20,9 +21,9 @@ enum PushKeys {
     /// app's host has a single label.
     static let selfHost = "self"
 
-    /// One app's key, as the extension reads them.
+    /// One app's key, as the extension reads them, under its host's `account`.
     struct AppKey {
-        var host: String
+        var account: String
         var owner: Bool
         var key: Curve25519.KeyAgreement.PrivateKey
     }
@@ -40,23 +41,28 @@ enum PushKeys {
         return host
     }
 
+    /// The Keychain account of a host's key: the SHA-256 of the normalized host, in hex.
+    static func account(_ host: String) -> String {
+        SHA256.hash(data: Data(normalized(host).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     /// The app's key, which the app makes and keeps on first use (`create`).
     static func key(for host: String, owner: Bool, create: Bool) -> Curve25519.KeyAgreement.PrivateKey? {
-        let host = normalized(host)
-        if let found = all().first(where: { $0.host == host }) {
-            if found.owner != owner { relabel(host, owner: owner) }
+        let account = Self.account(host)
+        if let found = all().first(where: { $0.account == account }) {
+            if found.owner != owner { relabel(account, owner: owner) }
             return found.key
         }
         guard create else { return nil }
         let key = Curve25519.KeyAgreement.PrivateKey()
-        var item = query(host)
+        var item = query(account)
         item[kSecValueData as String] = key.rawRepresentation
         item[kSecAttrLabel as String] = owner ? ownerLabel : ""
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess || status == errSecDuplicateItem else { return nil }
         // Whichever key the Keychain holds wins, should two adds race.
-        return all().first(where: { $0.host == host })?.key
+        return all().first(where: { $0.account == account })?.key
     }
 
     /// Every app's key, for the extension to try.
@@ -68,9 +74,9 @@ enum PushKeys {
         var items: CFTypeRef?
         guard SecItemCopyMatching(lookup as CFDictionary, &items) == errSecSuccess, let found = items as? [[String: Any]] else { return [] }
         return found.compactMap { item in
-            guard let host = item[kSecAttrAccount as String] as? String, let data = item[kSecValueData as String] as? Data,
+            guard let account = item[kSecAttrAccount as String] as? String, let data = item[kSecValueData as String] as? Data,
                   let key = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data) else { return nil }
-            return AppKey(host: host, owner: item[kSecAttrLabel as String] as? String == ownerLabel, key: key)
+            return AppKey(account: account, owner: item[kSecAttrLabel as String] as? String == ownerLabel, key: key)
         }
     }
 
@@ -80,7 +86,10 @@ enum PushKeys {
     }
 
     /// An app removed from Ovenlight: what its connector still sends no longer opens.
-    static func delete(host: String) { SecItemDelete(query(normalized(host)) as CFDictionary) }
+    static func delete(host: String) { delete(account: account(host)) }
+
+    /// A key by its account, as the launch's sweep finds one whose app is gone.
+    static func delete(account: String) { SecItemDelete(query(account) as CFDictionary) }
 
     #if DEBUG
     /// Tests start without keys.
@@ -91,13 +100,13 @@ enum PushKeys {
     }
     #endif
 
-    private static func relabel(_ host: String, owner: Bool) {
-        SecItemUpdate(query(host) as CFDictionary, [kSecAttrLabel as String: owner ? ownerLabel : ""] as CFDictionary)
+    private static func relabel(_ account: String, owner: Bool) {
+        SecItemUpdate(query(account) as CFDictionary, [kSecAttrLabel as String: owner ? ownerLabel : ""] as CFDictionary)
     }
 
-    private static func query(_ host: String) -> [String: Any] {
+    private static func query(_ account: String) -> [String: Any] {
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                    kSecAttrAccount as String: host]
+                                    kSecAttrAccount as String: account]
         if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
         return query
     }
