@@ -1910,6 +1910,28 @@ final class KeepWarmSessionTests: XCTestCase {
         return router
     }
 
+    /// A page still opening Sam's copy as the move's drop runs, which the pages closing didn't
+    /// reach, holds the drop off until its open ends: the next look, finding Sam's copy for
+    /// Annie, drops it then and asks for hers.
+    func testAPageStillOpeningPutsTheDropOffToTheNextLook() async throws {
+        let (app, node, look) = try samsPhone()
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let page = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opened = await page.open(appName: app.name)
+        XCTAssertNotNil(opened)
+        look("guest:p-annie")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(CopyStore.shared.exists(app.dataStoreID), "the drop took Sam's copy from under the page")
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the drop asked under the page")
+        page.close()
+        look("guest:p-annie")
+        for _ in 0..<50 where CopyStore.shared.exists(app.dataStoreID) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the next look left Sam's copy")
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the next look asked for no copy of Annie's")
+    }
+
     /// A look that takes this phone for someone other than the person its copy was built for,
     /// as after a move, before anything drops the copy, as when a launch's look answers before
     /// the copy's stamp is read: opening the app shows no copy of the person's before. One built
