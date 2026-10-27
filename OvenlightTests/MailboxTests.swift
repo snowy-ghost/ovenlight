@@ -271,6 +271,29 @@ final class MailboxFetchTests: XCTestCase {
         }
     }
 
+    /// A `removed` taken but not acted on, as when Ovenlight was killed after saving the ledger
+    /// and before ending access, answers `removed` again at the next fetch, so access ends then
+    /// (`MailboxRefresh.handle`, for an app still shared here), and the ask isn't one its ETag
+    /// would have the relay answer 304. An `off` taken stays taken.
+    func testARemovedTakenBeforeAKillEndsAccessAtTheNextFetch() async throws {
+        try serve("removed", etag: "\"2\"")
+        let taken = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(taken, .removed)
+        StubProtocol.seen = []
+        let again = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(again, .removed, "the next fetch left the app shared")
+        XCTAssertNil(StubProtocol.seen.last?.value(forHTTPHeaderField: "If-None-Match"), "the relay would answer a conditional ask 304")
+        let wake = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
+        XCTAssertEqual(wake, .removed, "a wake's record left the app shared")
+
+        try setUpWithError()
+        try serve("off", etag: "\"2\"")
+        let off = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(off, .off)
+        let offAgain = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(offAgain, .unchanged)
+    }
+
     /// An older manifest is refused, even once the copy it would replace is gone: the
     /// highest `seq` is kept outside the copy folder.
     func testRollbackIsRefusedEvenAfterAWipe() async throws {
@@ -862,6 +885,7 @@ final class MailboxFetchTests: XCTestCase {
         let opened = try await XCTUnwrapAsync(await mailbox.openStarter(for: claim(), now: now))
         XCTAssertEqual(opened.expires, AdminAPI.parseDate("2026-10-30T19:30:00Z"))
         XCTAssertEqual(store.copy(for: opened.storeID, now: now)?.manifest.entries.map(\.path), ["/"])
+        XCTAssertNil(store.person(of: opened.storeID), "the starter's invite doesn't name the person: the first whoami does")
         let expired = await mailbox.openStarter(for: claim(), now: opened.expires + 1)
         XCTAssertNil(expired, "past its expiry")
         invite.sign = nil

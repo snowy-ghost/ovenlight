@@ -258,6 +258,8 @@ final class AppRegistry: ObservableObject {
         // for it: a fetch under way ends first.
         await KeepWarmSession.stopFetching(id)
         CopyStore.shared.remove(id)
+        // Its record goes with the app, though the copy's own removal keeps it.
+        CopyStore.shared.removePerson(of: id)
         Mailbox.shared.removeStaged(id)
         _ = WKWebsiteDataStore.default()
         await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
