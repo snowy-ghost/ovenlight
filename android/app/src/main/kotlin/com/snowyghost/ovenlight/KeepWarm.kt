@@ -258,9 +258,6 @@ class KeepWarmSession(
         /** The fetches that haven't asked yet, each true when a look started it (see [refreshIfDue]). */
         private val waits = mutableMapOf<Job, Boolean>()
 
-        /** The stores whose copy went with a move, each due at its next call (see [dropCopy]). */
-        private val moved = mutableSetOf<UUID>()
-
         /** Whether Ovenlight is away by AppLifecycle's leaving rules: no fetch waits then (see [setAway]). */
         private var away = false
 
@@ -306,15 +303,13 @@ class KeepWarmSession(
          * gets its fetch 10 seconds after its first load. A look's try never stands for a page's:
          * one that found no copy, as for a guest who hasn't opened the app since Keep Warm covered
          * guests, would otherwise keep the copy this load makes from the phone for ten minutes. A
-         * store whose copy went with a move is due however recent both are ([dropCopy]).
+         * move makes the new person's due at once ([dropCopy]).
          */
         fun refreshIfDue(app: WebApp, makeSession: () -> Send?, scope: CoroutineScope, now: Instant = Instant.now(), afterLook: Boolean = false) {
             val id = app.dataStoreID
             if (away || showing[id] != null || going.containsKey(id)) return
-            if (id !in moved) {
-                if (asked[id]?.let { recent(it.at, now) && (afterLook || !it.byLook) } == true) return
-                if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
-            }
+            if (asked[id]?.let { recent(it.at, now) && (afterLook || !it.byLook) } == true) return
+            if (CopyStore.shared.stamp(id, now)?.let { recent(it.fetched, now) } == true) return
             fetches[id]?.let { under ->
                 if (afterLook || waits[under] != true) return
                 // It hasn't asked, so it hasn't counted as a try.
@@ -329,7 +324,6 @@ class KeepWarmSession(
                     // A session through the node as it is once the wait is over, and the try counts from here.
                     val send = makeSession() ?: return@launch
                     waits -= job
-                    moved -= id
                     asked[id] = Ask(Instant.now(), afterLook)
                     val outcome = withContext(Dispatchers.IO) { CopyFetcher.refresh(host, start, id, send, CopyStore.shared) }
                     OvenlightLog.i("$host: copy ${outcome.name.lowercase().replace("updated", "fetched")}")
@@ -344,18 +338,14 @@ class KeepWarmSession(
         }
 
         /**
-         * Deletes [app]'s copy when it was built for anyone but the person its computer takes this
-         * phone for (CopyStore.person), as after a move, then brings the new person's through
-         * [makeSession], however recent the last try. A copy that names no one counts as someone
-         * else's. A rename keeps the ID, and the copy. The pages that show the copy, on screen or
-         * kept by the pool, close first through [close], as when access to the app ends
-         * (GuestManager.closePages). True when it takes the store's fetch over.
+         * As the person [app]'s computer takes this phone for changes (CopyStore.person), as after
+         * a move: deletes the copy unless it is that person's, and brings theirs through
+         * [makeSession] at once, however recent the last try, copy or not. The pages that show the
+         * copy, on screen or kept by the pool, close first through [close], as when access to the
+         * app ends (GuestManager.closePages).
          */
-        fun dropCopy(app: WebApp, close: () -> Unit, makeSession: () -> Send?, scope: CoroutineScope): Boolean {
+        fun dropCopy(app: WebApp, close: () -> Unit, makeSession: () -> Send?, scope: CoroutineScope) {
             val id = app.dataStoreID
-            val stamp = CopyStore.shared.stamp(id) ?: return false
-            val person = CopyStore.shared.person(id) ?: return false
-            if (stamp.person == person) return false
             if (showing[id] != null) close()
             scope.launch {
                 // What a closed page's copy may still send goes first (see drop).
@@ -363,16 +353,15 @@ class KeepWarmSession(
                 var dropped = false
                 // A fetch under way could bring the old copy back.
                 removing(id) {
-                    // A page still opening it as it closed counts until its open ends: the next look tries again.
+                    // A page still opening it as it closed counts until its open ends: refreshCopies drops it.
                     if (showing[id] != null) return@removing
-                    withContext(Dispatchers.IO) { CopyStore.shared.remove(id) }
+                    withContext(Dispatchers.IO) { CopyStore.shared.run { if (stamp(id)?.person != person(id)) remove(id) } }
                     dropped = true
                 }
                 if (!dropped) return@launch
-                moved += id
+                asked -= id
                 refreshIfDue(app, makeSession, scope, afterLook = true)
             }
-            return true
         }
 
         /**
