@@ -756,7 +756,7 @@ func sealable(regs []push.Registration) []keyed {
 // counts the alerts the relay's 10-phone line held back, and says where the message went.
 func (p *pilot) settle(slug string, regs []push.Registration, results []push.Result) notified {
 	var out notified
-	gone := []string{}
+	var gone []push.Address
 	for i, res := range results {
 		switch res.Status {
 		case push.StatusSent:
@@ -764,7 +764,7 @@ func (p *pilot) settle(slug string, regs []push.Registration, results []push.Res
 		case push.StatusPhoneLimit:
 			out.PhoneLimit++
 		case push.StatusGone:
-			gone = append(gone, regs[i].To.ID())
+			gone = append(gone, *regs[i].To)
 		}
 	}
 	p.counts.phoneLimit(slug, out.PhoneLimit)

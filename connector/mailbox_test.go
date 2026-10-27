@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -3483,6 +3484,45 @@ func TestMailboxScenarios(t *testing.T) {
 			c.run(t, s)
 			if !t.Failed() {
 				s.converged()
+			}
+		})
+	}
+}
+
+// A gone answer forgets only the registrations at the address the push went to: a guest
+// who registers the owner's token in the other APNs environment, whose pushes APNs turns
+// down, has her own registration forgotten, by a notification's answer or a wake's, and
+// the owner's stay.
+func TestGoneForgetsOnlyTheAddressSentTo(t *testing.T) {
+	for _, answer := range []string{"a notification", "a wake"} {
+		t.Run(answer, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			alex := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			s.relay.mu.Lock()
+			s.relay.issued = map[string]bool{alex.token: true}
+			s.relay.mu.Unlock()
+			s.guest("coach", "Eve", samDev)
+			eve := newDevice(t, "e5")
+			posing := fmt.Sprintf(`{"key": %q, "to": {"apns": {"token": %q, "sandbox": false}}, "alerts": true, "wakes": true}`, eve.key, alex.token)
+			if rec := s.send("coach", samDev, http.MethodPost, pushPath, posing); rec.Code != 200 {
+				t.Fatalf("Eve's registration: %d %s", rec.Code, rec.Body)
+			}
+			if answer == "a notification" {
+				if sent, err := s.d.notify(context.Background(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 1 {
+					t.Fatalf("the notification: %+v, %v", sent, err)
+				}
+			} else {
+				// Her first copy's wake is the round's only one.
+				s.send("coach", samDev, http.MethodGet, "/", "")
+				from := s.requests()
+				if s.round(mailboxPace); len(s.wakesOf(alex, from)) != 1 {
+					t.Fatalf("wakes to the token: %v", s.wakesOf(alex, from))
+				}
+			}
+			regs := s.d.pilot.reg.All()
+			if !slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == alex.key }) || slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == eve.key }) {
+				t.Errorf("after %s to Eve's registration came back gone: %+v", answer, regs)
 			}
 		})
 	}

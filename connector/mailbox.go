@@ -1725,11 +1725,11 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 		return
 	}
 	results, err := p.relay.Wake(ctx, proof, conn, devices)
-	var gone []string
+	var gone []push.Address
 	done := map[string]string{} // owed wakes that went or never will, by slot, with their record
 	for i, res := range results {
 		if res.Status == push.StatusGone {
-			gone = append(gone, devices[i].To.ID())
+			gone = append(gone, devices[i].To)
 		}
 		switch {
 		case owed[i] == "":

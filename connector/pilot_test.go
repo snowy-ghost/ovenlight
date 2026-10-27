@@ -51,6 +51,9 @@ type fakeRelay struct {
 	refusePut func(name string, object []byte) *push.Error
 	// room, when set, is the bytes the box has left: a body larger is refused over_quota.
 	room int
+	// issued, when set for an APNs token, is whether it was issued for the sandbox: a push
+	// to it through the other environment comes back gone, as APNs answers BadDeviceToken.
+	issued map[string]bool
 	// until is when each proof's purchase counts, which every answer under it adds, and
 	// replaced the newer proof the relay holds for a proof, which answers under it add.
 	until    map[string]time.Time
@@ -67,6 +70,10 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 	f := &fakeRelay{results: map[string]push.Result{}, sleepRefused: map[string]bool{}, box: map[string][]byte{}, seqs: map[string]int64{},
 		until: map[string]time.Time{}, replaced: map[string]string{}}
 	result := func(m any) push.Result {
+		apns, _ := m.(map[string]any)["to"].(map[string]any)["apns"].(map[string]any)
+		if sandbox, ok := f.issued[tokenOf(m)]; ok && apns["sandbox"] != sandbox {
+			return push.Result{Status: push.StatusGone}
+		}
 		if res, ok := f.results[tokenOf(m)]; ok {
 			return res
 		}
