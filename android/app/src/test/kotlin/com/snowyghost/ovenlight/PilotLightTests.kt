@@ -2,9 +2,13 @@ package com.snowyghost.ovenlight
 
 import android.app.Activity
 import java.io.File
+import java.net.URI
 import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -109,13 +113,18 @@ class PilotLightTests {
     private var wall = Instant.ofEpochSecond(1_800_000_000)
     private var managesOpened = 0
 
-    private fun TestScope.store(computers: FakeComputers, preferences: KeyValueStore = this@PilotLightTests.preferences, keys: PushKeys? = null) = PilotLightStore(
+    private fun TestScope.store(
+        computers: FakeComputers,
+        preferences: KeyValueStore = this@PilotLightTests.preferences,
+        keys: PushKeys? = null,
+        turnedOn: () -> Unit = { registeredAgain++ },
+    ) = PilotLightStore(
         preferences, computers,
         makeBilling = { updated ->
             billingsMade++
             FakeBilling(preferences, { owned }, updated).also { billing = it }
         },
-        scope = this, sendTest = { tests += it; testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = { registeredAgain++ }, openManage = { managesOpened++ }, now = { clock }, clock = { wall },
+        scope = this, sendTest = { tests += it; testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, now = { clock }, clock = { wall },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -169,6 +178,35 @@ class PilotLightTests {
         assertEquals(listOf("play:t1", "play:t1"), tests)
         store(computers).addressArrived()
         assertEquals("sent", 2, tests.size)
+    }
+
+    /**
+     * Once this phone's own purchase turns a computer's Pilot Light on, every app registers again,
+     * a guest's too, as the app wires the store to PushRegistration.registerAgain.
+     */
+    @Test
+    fun testAPurchaseOnThisPhoneRegistersEveryAppAgain() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val push = PushRegistration(PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing), MemoryStore(), nodes, backgroundScope, FakeNotices(), FakeAddress())
+        val apps = listOf(
+            WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true),
+            WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley"),
+        )
+        val posted = Channel<String>(Channel.UNLIMITED)
+        val send: Send = { request -> posted.send(request.url.host); FetchResponse(200, "{}".toByteArray()) }
+        for (app in apps) {
+            push.registerIfDue(app) { send }
+            assertEquals(app.host, posted.receive())
+        }
+        assertEquals("each sent", listOf(null, null), apps.map(push::due))
+        val store = store(FakeComputers("a.ts.net" to off), turnedOn = push::registerAgain)
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("each due again", listOf(true, true), apps.map { push.due(it) != null })
     }
 
     /**
@@ -700,6 +738,31 @@ class PilotLightTests {
         store(computers).computersAnswered(emptyList())
         assertEquals("a launch's look", 1, billing!!.restores)
         assertEquals(3, computers.puts.size)
+    }
+
+    /**
+     * Android only: a restore Play didn't answer, its billing out of reach say, isn't an answer
+     * without the purchase, so Play's next answer having it doesn't hand a refused proof again
+     * within the hour.
+     */
+    @Test
+    fun testARestoreThatGotNoAnswerHandsARefusedProofOnce() = runTest {
+        preferences.putString(PilotLightStore.TOKEN_KEY, "t1")
+        preferences.putString(PilotLightStore.ACKNOWLEDGED_KEY, "t1")
+        preferences.putBoolean(PilotLightStore.BOUGHT_KEY, true)
+        preferences.putBoolean(PilotLightStore.BOUGHT_HERE_KEY, true)
+        owned = null
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "play:t1"))
+        computers.refusedProofs += "play:t1"
+        val store = store(computers)
+        store.computersAnswered(emptyList())
+        assertEquals("Play asked, no answer", 1, billing!!.restores)
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+        owned = listOf(purchase("t1", acknowledged = true))
+        clock += 61_000
+        store.opened(emptyList())
+        assertEquals(2, billing!!.restores)
+        assertEquals("not handed again within the hour", 1, computers.puts.size)
     }
 
     /**

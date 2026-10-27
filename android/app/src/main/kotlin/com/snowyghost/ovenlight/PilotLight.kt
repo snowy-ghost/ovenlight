@@ -321,6 +321,9 @@ class PilotLightStore(
     /** When Play was last asked for this account's subscription, so a look asks only every four hours (see [look]). */
     private var lastRestore: Long? = null
 
+    /** Play's last answer this launch had no purchase of ours: one in its next is handed at once (see [take]). */
+    private var leftOut = false
+
     /** The token of this phone's Play purchase, saved so it can be handed on without asking Play. */
     private var token: String?
         get() = preferences.getString(TOKEN_KEY)
@@ -391,13 +394,9 @@ class PilotLightStore(
 
     /** Asks Play for this account's subscription, as Restore Purchases does, and hands it on. */
     suspend fun restore(): Boolean {
-        val lapsed = lastRestore != null && mutablePurchase.value == null
         lastRestore = now()
         val purchases = billing().purchases() ?: return false
         take(purchases)
-        // One back from an account hold or a pause keeps its token: a computer that refused it
-        // hears of it again now. One Play still had is handed at most hourly (see [forward]).
-        if (lapsed && mutablePurchase.value != null) sent.clear()
         forward()
         return true
     }
@@ -463,6 +462,11 @@ class PilotLightStore(
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
         mutablePurchase.value = bought
+        // One back from an account hold or a pause keeps its token: a computer that refused it
+        // hears of it again now. One Play had at its last answer goes at most hourly (see
+        // [forward]), and a restore Play didn't answer changes neither.
+        if (bought != null && leftOut) sent.clear()
+        leftOut = bought == null
         // A launch asks Play only while it holds one of ours: a payment that comes through
         // while Ovenlight is closed is found then, and once the subscription ends, or the phone
         // is on another Play account, no launch starts billing.
