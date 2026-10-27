@@ -2499,6 +2499,46 @@ func TestMailboxScenarios(t *testing.T) {
 		s.refuseFor(nil)
 		s.live(time.Hour)
 	}})
+	// A removal made during a round that then finds the mailbox full goes at once too.
+	cases = append(cases, scenario{"36 a removal during a round that finds the mailbox full", func(t *testing.T, s *scene) {
+		s.addApp("zeta")
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("zeta", ownerID, "Alex", "f6", true)
+		sam, lee := s.guest("coach", "Sam", samDev), s.guest("coach", "Lee", leeDev)
+		tablet, phone := s.phone("coach", samDev, "Sam", "b2", true), s.phone("coach", leeDev, "Lee", "d4", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		s.refuseFor(func(path string) *push.Error {
+			if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+			}
+			return nil
+		})
+		// The owner frees room: Sam's removal, then Lee's as its round uploads the first body.
+		s.relay.mu.Lock()
+		s.relay.putHook = func(name string) {
+			if strings.HasPrefix(name, push.BoxBody+"/") {
+				s.relay.mu.Lock()
+				s.relay.putHook = nil
+				s.relay.mu.Unlock()
+				s.remove(lee)
+			}
+		}
+		s.relay.mu.Unlock()
+		// Zeta's start page counts two writes, so it isn't coach's body.
+		s.write("coach")
+		s.write("zeta")
+		s.write("zeta")
+		s.remove(sam)
+		tablet.want, phone.want = mailbox.KindRemoved, mailbox.KindRemoved
+		s.tick(0)
+		if s.tick(0); s.manifest(phone).Kind != mailbox.KindRemoved {
+			t.Errorf("the round after, Lee's slot: %+v", s.manifest(phone))
+		}
+		s.refuseFor(nil)
+		s.live(time.Hour)
+	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")

@@ -96,6 +96,7 @@ type mailboxState struct {
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
 	poked    time.Time              // the last poke
+	pokes    int                    // pokeMailbox's calls (see failed)
 	resend   map[string]bool        // slots the next round sends whatever their pace (see resend)
 	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID, and a copy's by device too ("device:" ID)
 	copied   map[string]time.Time   // the copies sent within the pace, by app and device (see rekeyed)
@@ -123,6 +124,7 @@ func (p *pilot) pokeMailbox() {
 	}
 	p.box.mu.Lock()
 	p.box.poked, p.box.quiet = p.now(), time.Time{}
+	p.box.pokes++
 	if p.box.holdCode == push.CodeOverQuota {
 		p.box.hold = time.Time{}
 	}
@@ -335,6 +337,7 @@ type boxRound struct {
 	d       *daemon
 	now     time.Time
 	proof   string
+	pokes   int // the mailbox's pokes as the round began
 	rec     mailbox.Record
 	sources map[string]bodySource // by SHA-256
 	targets []*boxTarget
@@ -358,6 +361,7 @@ func (d *daemon) mailboxRound() {
 	if !held {
 		box.due = now.Add(mailboxBackstop)
 	}
+	pokes := box.pokes
 	box.mu.Unlock()
 	d.mu.Lock()
 	cfg, loaded := d.cfg, d.loaded
@@ -393,7 +397,7 @@ func (d *daemon) mailboxRound() {
 		log.Printf("Pilot Light: the mailbox's ledger: %v", err)
 		return
 	}
-	r := &boxRound{d: d, now: now, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
+	r := &boxRound{d: d, now: now, proof: proof, pokes: pokes, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
 	decided := r.plan(ctx)
 	if ctx.Err() != nil {
 		return
@@ -1483,7 +1487,10 @@ func (r *boxRound) retryWake(to push.Address) time.Time {
 // failed backs the loop off after the relay refused this computer or couldn't be
 // reached: a 402 for an hour (and none goes while the purchase stays refused, see
 // pilot.hold), a rate limit for its Retry-After, another refusal for an hour, and no
-// answer (or a 5xx) as a round the relay didn't answer in full (see unanswered).
+// answer (or a 5xx) as a round the relay didn't answer in full (see unanswered). A full
+// box poked since the round began holds nothing, as a poke after it ends the hold (see
+// pokeMailbox): the poke's round goes, and the first object that didn't fit waits its own
+// hour (see refuse).
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box
 	var e *push.Error
@@ -1505,7 +1512,7 @@ func (r *boxRound) failed(what string, err error) {
 	}
 	box.mu.Lock()
 	box.silent = 0
-	if hold {
+	if hold && !(e.Code == push.CodeOverQuota && box.pokes != r.pokes) {
 		box.hold, box.holdCode, box.holdFor = r.now.Add(wait), refusalCode(e), under
 	}
 	box.mu.Unlock()
