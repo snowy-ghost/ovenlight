@@ -57,7 +57,7 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	d := &daemon{configPath: configPath, stateDir: state, sh: sh, nodes: map[string]*appNode{}, exits: make(chan string, 1),
 		cfg: Config{Owner: "alex@example.com", OwnerLabel: "Alex"}}
 	// Cleanups run last first, so a claim's key deletion ends before the folder goes.
-	t.Cleanup(d.claimWork.Wait)
+	t.Cleanup(d.background.Wait)
 	addApp(d, App{Name: "Interview Coach", Slug: "coach", Port: 4317, Shareable: true})
 	limiter = &feedbackLimiter{sent: map[string][]time.Time{}}
 	return d, f
