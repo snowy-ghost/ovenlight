@@ -860,9 +860,13 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	reaches := d.reachesApp(cfg)
 	keep := func(reg push.Registration) bool { return reaches(reg) && (inTailnet == nil || inTailnet(reg)) }
 	// The mailbox learns of each first, so a round that finds the registration gone also
-	// finds its revocation.
+	// finds its revocation. Until it has, the registrations stay, and so do their slots,
+	// for the next sweep to hand over.
 	gone := slices.DeleteFunc(d.pilot.reg.All(), keep)
-	d.pilot.revokeCopies(gone)
+	if err := d.pilot.revokeCopies(gone); err != nil {
+		log.Printf("Pilot Light: recording the mailbox copies to revoke: %v", err)
+		return
+	}
 	err := d.pilot.reg.Keep(keep)
 	if err != nil {
 		log.Printf("notifications: forgetting devices that no longer reach their apps: %v", err)

@@ -46,9 +46,9 @@ const (
 	// mailboxRefresh is how old a copy sent unchanged may get before it's sent again,
 	// so a phone doesn't count a current copy as old.
 	mailboxRefresh = 12 * time.Hour
-	// mailboxRetry is the wait before trying again what a round couldn't do: reach the
-	// relay, doubled at each round in a row it doesn't answer in full, up to
-	// mailboxRetryMax, upload a body it didn't answer, doubled likewise at each try,
+	// mailboxRetry is the wait before trying again what a round couldn't do: save the
+	// ledger, reach the relay, doubled at each round in a row it doesn't answer in full,
+	// up to mailboxRetryMax, upload a body it didn't answer, doubled likewise at each try,
 	// upload an object whose name the relay held busy or that the round had no time left
 	// for, or, within the hour after a write, a poke or a registration, build or upload an
 	// app's copies.
@@ -409,7 +409,10 @@ func (d *daemon) mailboxRound() {
 			}
 		}
 	}); err != nil {
+		// The save goes again in mailboxRetry, since nothing else may bring a round before
+		// the backstop, and no round asks the relay anything until it works.
 		log.Printf("Pilot Light: the mailbox's ledger: %v", err)
+		box.dueBy(now.Add(mailboxRetry))
 		return
 	}
 	r := &boxRound{d: d, now: now, proof: proof, pokes: pokes, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
@@ -1924,16 +1927,15 @@ func (d *daemon) memberCaller(n *appNode, userID string) (caller, bool) {
 
 // revokeCopies hands the registrations sweepPush is about to drop to the mailbox, which
 // seals each device's removed record from them.
-func (p *pilot) revokeCopies(regs []push.Registration) {
+func (p *pilot) revokeCopies(regs []push.Registration) error {
 	if p == nil || p.box == nil || len(regs) == 0 {
-		return
+		return nil
 	}
 	var revs []mailbox.Revocation
 	for _, reg := range regs {
 		revs = append(revs, mailbox.Revocation{App: reg.App, Kind: mailbox.KindRemoved, Key: reg.Key, To: reg.To, Wakes: reg.Wakes, UserID: reg.UserID})
 	}
-	if err := p.box.ledger.Revoke(revs...); err != nil {
-		log.Printf("Pilot Light: recording the mailbox copies to revoke: %v", err)
-	}
+	err := p.box.ledger.Revoke(revs...)
 	p.pokeMailbox()
+	return err
 }

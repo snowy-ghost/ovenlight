@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -740,6 +742,27 @@ func (s *scene) requests() int {
 	s.relay.mu.Lock()
 	defer s.relay.mu.Unlock()
 	return len(s.relay.requests)
+}
+
+// unsavable keeps the ledger from saving, as a full disk or a scanner holding the file
+// does, until the call it returns puts the file back as last saved.
+func (s *scene) unsavable() (saves func()) {
+	s.t.Helper()
+	path := filepath.Join(s.d.stateDir, "mailbox.json")
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	os.Remove(path)
+	if err := os.MkdirAll(filepath.Join(path, "x"), 0o700); err != nil {
+		s.t.Fatal(err)
+	}
+	return func() {
+		os.RemoveAll(path)
+		if err := os.WriteFile(path, saved, 0o600); err != nil {
+			s.t.Fatal(err)
+		}
+	}
 }
 
 // nodeDown takes the node's tailnet name away, as while it's down, and returns it.
@@ -3625,6 +3648,97 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 		}})
 	}
+	// Sam, removed while the ledger can't be saved, keeps his registration, and so his
+	// slot, until his revocation is recorded: once saving works, the next sweep hands it
+	// over, here the one the connector makes as it starts again, and his removed record
+	// goes.
+	cases = append(cases, scenario{"40 a removal while the ledger can't be saved", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		sam := s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		saves := s.unsavable()
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		s.live(10 * time.Minute)
+		saves()
+		box, err := openMailbox(s.d.stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.d.pilot.box = box
+		s.d.sweepPush(nil)
+		if s.live(time.Hour); s.relay.object(slotOf(t, tablet.device)) == nil || s.manifest(tablet).Kind != mailbox.KindRemoved {
+			t.Errorf("an hour after the ledger saved again and the connector started again, Sam's slot holds no removed record (%d registrations)", len(s.d.pilot.reg.All()))
+		}
+	}})
+	// A move whose round stops at the ledger, which the round before couldn't save, goes
+	// within mailboxRetry of saving working again: Eugene's copy doesn't wait for the
+	// backstop to leave the phone Annie now holds.
+	cases = append(cases, scenario{"40 a move after the ledger failed to save", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		eugene := s.guest("coach", "Eugene", samDev)
+		s.d.sh.mu.Lock()
+		s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+		s.d.sh.mu.Unlock()
+		phone := s.phone("coach", samDev, "Eugene", "e5", true)
+		s.round(0)
+		saves := s.unsavable()
+		s.write("coach")
+		s.live(mailboxAfterWrite)
+		if _, err := s.d.moveDevice("nSam", guestRef{To: "Annie"}); err != nil {
+			t.Fatal(err)
+		}
+		s.live(10 * time.Minute)
+		saves()
+		s.live(mailboxRetry)
+		switch man := s.manifest(phone); {
+		case man.Kind == mailbox.KindRemoved:
+			t.Errorf("the phone moved to Annie was told it was removed")
+		case man.Kind == mailbox.KindCopy && strings.Contains(s.start(phone), "Eugene"):
+			t.Errorf("%v after the ledger saved again, the phone moved to Annie holds Eugene's copy", mailboxRetry)
+		}
+		phone.name = "Annie"
+		s.send("coach", samDev, http.MethodGet, "/", "")
+	}})
+	// What a round sent stays in the ledger though its settle can't save it, for the next
+	// edit to save: once saving works, the next round, brought by another app's write,
+	// lists the bodies the write's copy names, and the relay keeps them. A removal made
+	// while saving fails goes within mailboxRetry of saving working, with no sweep to hand
+	// it over again.
+	cases = append(cases, scenario{"40 a round whose ledger can't be saved", func(t *testing.T, s *scene) {
+		s.addApp("zeta")
+		s.keepWarm("coach", keepWarmEveryone)
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.phone("zeta", ownerID, "Alex", "f6", true)
+		sam := s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		s.live(2 * time.Hour)
+		saves := s.unsavable()
+		s.write("coach")
+		if s.live(mailboxAfterWrite); !s.current(owner) {
+			t.Fatal("the write's copy didn't go")
+		}
+		s.clock.add(time.Minute)
+		saves()
+		s.write("zeta")
+		s.live(mailboxAfterWrite)
+		for _, e := range s.manifest(owner).Entries {
+			if s.relay.object(push.BoxBody+"/"+e.Chunk) == nil {
+				t.Errorf("the round after the ledger saved again deleted the body of %s, which Alex's copy names", e.Path)
+			}
+		}
+		saves = s.unsavable()
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		s.live(10 * time.Minute)
+		saves()
+		if s.live(mailboxRetry); s.manifest(tablet).Kind != mailbox.KindRemoved {
+			t.Errorf("%v after the ledger saved again, Sam's slot: %+v", mailboxRetry, s.manifest(tablet))
+		}
+	}})
 	for _, name := range []string{"Sam", "Samuel"} {
 		// With app.js's name another connector's, every copy naming it goes within minutes,
 		// not only the first to try it, Sam's, the smaller upload, or Alex's, smaller than
