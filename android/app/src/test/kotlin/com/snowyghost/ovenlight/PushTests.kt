@@ -66,14 +66,16 @@ internal class FakeNotices : Notices {
 
 /**
  * Firebase as a test sets it: never contacted, counting each start and deletion, and giving
- * installation IDs ([fid]). [deletes]: whether a deletion goes through.
+ * installation IDs ([fid]). [gives]: whether a start gives its address in time. [deletes]:
+ * whether a deletion goes through.
  */
 internal class FakeAddress(override val available: Boolean = true) : PushAddress {
     var started = 0
     var deleted = 0
+    var gives = true
     var deletes = true
 
-    override suspend fun register(): String? = if (available) fid(++started) else null
+    override suspend fun register(): String? = if (available) fid(++started).takeIf { gives } else null
 
     override suspend fun delete(): Boolean {
         deleted++
@@ -305,6 +307,40 @@ class PushTests {
         without.replied(chores.host, push = true)
         assertEquals("no project settings, no Firebase", 0, unavailable.started)
         assertNull(without.fcmAddress)
+    }
+
+    /**
+     * Android only: an address Firebase hands over after its start stopped waiting is taken while
+     * a connector still wants one, and a start that gave none is tried again at the next look,
+     * until one comes. No address is taken while none is wanted.
+     */
+    @Test
+    fun testALateAddressIsTakenAndAStartTriedAgain() = runTest {
+        val host = "chores.example.ts.net"
+        val late = FakeAddress().apply { gives = false }
+        val push = registration(MemoryStore(), late)
+        var addresses = 0
+        push.onAddress = { addresses++ }
+        push.replied(host, push = true)
+        assertNull(push.fcmAddress)
+        push.addressChanged(FakeAddress.fid(1))
+        assertEquals("taken late", FakeAddress.fid(1), push.fcmAddress)
+        assertEquals(1, addresses)
+
+        val failing = FakeAddress().apply { gives = false }
+        val again = registration(MemoryStore(), failing)
+        again.replied(host, push = true)
+        again.registerAll(emptyList())
+        assertEquals("tried again at the next look", 2, failing.started)
+        failing.gives = true
+        again.registerAll(emptyList())
+        assertEquals(FakeAddress.fid(3), again.fcmAddress)
+        again.registerAll(emptyList())
+        assertEquals("and not once it has one", 3, failing.started)
+
+        val unwanted = registration(MemoryStore())
+        unwanted.addressChanged(FakeAddress.fid(5))
+        assertNull("none wanted", unwanted.fcmAddress)
     }
 
     /**

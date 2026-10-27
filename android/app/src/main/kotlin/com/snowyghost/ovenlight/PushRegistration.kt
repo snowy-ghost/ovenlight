@@ -90,10 +90,14 @@ class PushRegistration(
     /** Firebase is starting or stopping. */
     private var changingAddress = false
 
-    /** Registers each app whose computer answered its node's last look, when due, and sends each removal still owed. */
+    /**
+     * Registers each app whose computer answered its node's last look, when due, and sends each
+     * removal still owed. A start of Firebase that gave no address is tried again first.
+     */
     fun registerAll(apps: List<WebApp>) {
         this.apps = apps
         makeChannels(apps)
+        followWanted()
         retryPending()
         for (app in apps) {
             if (!app.hasConnector) continue
@@ -202,10 +206,15 @@ class PushRegistration(
         if (notifies) onNotifies()
     }
 
-    /** Firebase gave a new address: every app registers again with it. */
+    /**
+     * Firebase gave a new address, or the one a start stopped waiting for while a connector
+     * still wants one: every app registers again with it.
+     */
     fun addressChanged(new: String) {
-        if (fcmAddress == null || fcmAddress == new) return
+        if (fcmAddress == new) return
+        if (fcmAddress == null && (changingAddress || wanted.isEmpty() || !address.available)) return
         fcmAddress = new
+        deleteOwed = false
         registerAgain()
         onAddress()
     }
@@ -235,8 +244,9 @@ class PushRegistration(
 
     /**
      * Starts Firebase when a connector has something to send and there's no address yet, and
-     * deletes Firebase's registration when none has. A start that gives no address waits for
-     * the next reply, and a deletion Google doesn't confirm is owed (see [retryDelete]).
+     * deletes Firebase's registration when none has. A start that gives no address in time
+     * takes the one Firebase hands over later ([addressChanged]), or is tried again at the next
+     * look or reply, and a deletion Google doesn't confirm is owed (see [retryDelete]).
      */
     private fun followWanted() {
         if (changingAddress) return
