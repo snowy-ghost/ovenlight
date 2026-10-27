@@ -1,0 +1,20 @@
+{
+  "invite": {
+    "id": "a7b8c9d0e1",
+    "to": "Family chat",
+    "person": "",
+    "app": "coach",
+    "state": "sent",
+    "requestedBy": "ovenlight",
+    "created": "2026-10-01T12:04:05.123456789-07:00",
+    "expires": "2026-10-04T12:04:05.123456789-07:00",
+    "group": true,
+    "joined": 0,
+    "places": 10
+  },
+  "link": "https://ovenlight.app/join#app=coach\u0026control=https%3A%2F%2Fcontrolplane.tailscale.com\u0026group=1\u0026host=coach.tail1.ts.net\u0026invite=a7b8c9d0e1\u0026key=tskey-auth-kExample2CNTRL-ExampleSecretNotReal\u0026name=Interview+Coach\u0026owner=Alex\u0026v=2",
+  "appLink": "ovenlight://join?app=coach\u0026control=https%3A%2F%2Fcontrolplane.tailscale.com\u0026group=1\u0026host=coach.tail1.ts.net\u0026invite=a7b8c9d0e1\u0026key=tskey-auth-kExample2CNTRL-ExampleSecretNotReal\u0026name=Interview+Coach\u0026owner=Alex\u0026v=2",
+  "appName": "Interview Coach",
+  "owner": "Alex",
+  "message": "I'm sharing Interview Coach with you all in Ovenlight, an app for your phone. Open this link on your phone within 3 days and type your name to join. It works for up to 10 phones: https://ovenlight.app/join#app=coach\u0026control=https%3A%2F%2Fcontrolplane.tailscale.com\u0026group=1\u0026host=coach.tail1.ts.net\u0026invite=a7b8c9d0e1\u0026key=tskey-auth-kExample2CNTRL-ExampleSecretNotReal\u0026name=Interview+Coach\u0026owner=Alex\u0026v=2"
+}

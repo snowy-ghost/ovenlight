@@ -49,23 +49,32 @@ func textError(w http.ResponseWriter, status int, code, msg string) {
 }
 
 type inviteView struct {
-	ID          string     `json:"id"`
-	To          string     `json:"to"`
-	Person      string     `json:"person"`
-	App         string     `json:"app"`
-	State       string     `json:"state"`
-	RequestedBy string     `json:"requestedBy"`
-	Created     time.Time  `json:"created"`
-	Expires     time.Time  `json:"expires"`
-	Review      bool       `json:"review,omitempty"`
-	ClaimedBy   string     `json:"claimedBy,omitempty"`
-	ClaimedAt   *time.Time `json:"claimedAt,omitempty"`
+	ID          string    `json:"id"`
+	To          string    `json:"to"`
+	Person      string    `json:"person"`
+	App         string    `json:"app"`
+	State       string    `json:"state"`
+	RequestedBy string    `json:"requestedBy"`
+	Created     time.Time `json:"created"`
+	Expires     time.Time `json:"expires"`
+	Review      bool      `json:"review,omitempty"`
+	// Group marks an invite for a group chat: To is the owner's label for it and Person is
+	// empty. Joined is how many devices joined with it, of Places.
+	Group     bool       `json:"group,omitempty"`
+	Joined    *int       `json:"joined,omitempty"`
+	Places    int        `json:"places,omitempty"`
+	ClaimedBy string     `json:"claimedBy,omitempty"`
+	ClaimedAt *time.Time `json:"claimedAt,omitempty"`
 }
 
 func (inv Invite) view() inviteView {
-	return inviteView{ID: inv.ID, To: inv.To, Person: inv.Person, App: inv.App, State: inv.State, RequestedBy: inv.RequestedBy,
+	v := inviteView{ID: inv.ID, To: inv.To, Person: inv.Person, App: inv.App, State: inv.State, RequestedBy: inv.RequestedBy,
 		Created: inv.Created, Expires: inv.Expires, Review: inv.Review,
 		ClaimedBy: inv.ClaimedBy, ClaimedAt: inv.ClaimedAt}
+	if inv.Group {
+		v.Group, v.Joined, v.Places = true, &inv.Joined, inv.places()
+	}
+	return v
 }
 
 type guestView struct {
@@ -101,6 +110,9 @@ type deviceView struct {
 }
 
 type guestListView struct {
+	// Can lists what this connector does beyond the first release's sharing, for the owner's
+	// phone to offer only then: "group" invites and "move" (a guest device to another person).
+	Can         []string       `json:"can"`
 	Guests      []guestView    `json:"guests"`
 	Invites     []inviteView   `json:"invites"` // waiting for the guest
 	Unclaimed   []deviceView   `json:"unclaimed"`
@@ -119,6 +131,19 @@ type shareView struct {
 	Devices   []string   `json:"devices,omitempty"`
 	TagErrors []string   `json:"tagErrors,omitempty"`
 	Message   string     `json:"message,omitempty"` // what the owner sends: inviteMessage
+}
+
+// moveView answers POST /v1/guests/{deviceId}/move: the names the device had and has,
+// the new person's ID, and its records, now theirs.
+type moveView struct {
+	From   string      `json:"from"`
+	To     string      `json:"to"`
+	Person string      `json:"person"`
+	Guests []guestView `json:"guests"`
+}
+
+func (r moveResult) view() moveView {
+	return moveView{From: r.From, To: r.To, Person: r.Person, Guests: views(r.Guests, Guest.view)}
 }
 
 type revokeView struct {
@@ -186,7 +211,7 @@ func deviceViewOf(d tsapi.Device) deviceView {
 }
 
 func (l guestList) view() guestListView {
-	return guestListView{Guests: views(l.Guests, Guest.view), Invites: views(l.Invites, Invite.view),
+	return guestListView{Can: []string{"group", "move"}, Guests: views(l.Guests, Guest.view), Invites: views(l.Invites, Invite.view),
 		Unclaimed: views(l.Unclaimed, deviceViewOf), OpenedSince: l.OpenedSince, Tagged: l.Tagged, LastSync: l.LastSync, SyncError: l.SyncError}
 }
 

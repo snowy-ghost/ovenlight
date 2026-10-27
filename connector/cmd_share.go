@@ -102,6 +102,7 @@ func cmdShare(args []string) error {
 	person := fs.String("person", "", "the invite is for someone you already share with, by person ID (see `ovenlight guests`)")
 	cancelID := fs.String("cancel", "", "withdraw an unused invite, by its ID")
 	review := fs.Bool("review", false, "an invite for an app store's review: valid 90 days, on up to 10 devices")
+	group := fs.String("group", "", "a link for a group chat, labeled as you call the group: valid 3 days, for up to 10 phones, each joining as whoever types their name")
 	pos, err := parseArgs(fs, args, 1)
 	if err != nil {
 		return err
@@ -116,16 +117,19 @@ func cmdShare(args []string) error {
 			return daemonRequired(p, err)
 		}
 		fmt.Printf("Canceled invite %s for %s%s.\n", reply.Invite.ID, reply.Invite.To, keyFate(*reply.Invite))
+		if reply.Invite.Group && reply.Invite.Joined > 0 {
+			fmt.Printf("The %d who joined with it keep the app; to remove them too: ovenlight revoke %s\n", reply.Invite.Joined, reply.Invite.ID)
+		}
 		return nil
 	}
 
-	if len(pos) != 1 || *person != "" && (*to != "" || *existing) {
-		return errors.New(`usage: ovenlight share <slug> (--to "Name" [--existing] | --person <id>) [--review]`)
+	if len(pos) != 1 || *person != "" && (*to != "" || *existing) || *group != "" && (*to != "" || *existing || *person != "" || *review) {
+		return errors.New(`usage: ovenlight share <slug> (--to "Name" [--existing] | --person <id>) [--review], or ovenlight share <slug> --group "Label"`)
 	}
 	if err := requireTerminal("share"); err != nil {
 		return err
 	}
-	reply, err := callDaemonWith(p.state, controlRequest{Cmd: "share", Slug: pos[0], guestRef: guestRef{To: *to, Person: *person, Existing: *existing}, Review: *review}, time.Minute)
+	reply, err := callDaemonWith(p.state, controlRequest{Cmd: "share", Slug: pos[0], guestRef: guestRef{To: *to, Person: *person, Existing: *existing}, Review: *review, Group: *group}, time.Minute)
 	if err != nil {
 		return daemonRequired(p, err)
 	}
@@ -185,7 +189,13 @@ func printInvite(res *shareResult) {
 		return
 	}
 	inv := res.Invite
-	fmt.Printf("Invite %s: %s can open %s. Single use, expires %s.\n", inv.ID, inv.To, res.AppName, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
+	if inv.Group {
+		fmt.Printf("Group invite %s (%s): up to %d phones can open %s, each as whoever types their name. Expires %s.\n", inv.ID, inv.To,
+			inv.places(), res.AppName, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
+		fmt.Printf("To stop more people joining: ovenlight share --cancel %s (those who joined keep the app).\n", inv.ID)
+	} else {
+		fmt.Printf("Invite %s: %s can open %s. Single use, expires %s.\n", inv.ID, inv.To, res.AppName, inv.Expires.Local().Format("Mon 2 Jan 15:04"))
+	}
 	if len(res.Devices) > 0 {
 		fmt.Printf("%s already has %s in your tailnet for another of your apps; it can reach %s now, and adds it when the link is opened there.\n",
 			inv.To, strings.Join(res.Devices, ", "), res.AppName)
@@ -199,7 +209,11 @@ func printInvite(res *shareResult) {
 			fmt.Printf("(no QR code: %v)\n", err)
 		}
 	}
-	fmt.Printf("\nLink (it's a credential until it's used, so send it privately):\n  %s\n", res.Link)
+	if inv.Group {
+		fmt.Printf("\nLink (anyone who sees it can join until it's full, expires or you cancel it, so send it only to the group):\n  %s\n", res.Link)
+	} else {
+		fmt.Printf("\nLink (it's a credential until it's used, so send it privately):\n  %s\n", res.Link)
+	}
 	fmt.Println(joinPageHint)
 	fmt.Printf("\nTo send:\n  %s\n", inviteMessage(res))
 }
@@ -213,6 +227,10 @@ const joinPageHint = "If the link opens a web page instead of Ovenlight, tap Ope
 func inviteMessage(res *shareResult) string {
 	// The owner sends this from their own phone or computer, so it speaks as them: a
 	// third-person template next to a long link reads like phishing.
+	if res.Invite.Group {
+		return fmt.Sprintf("I'm sharing %s with you all in Ovenlight, an app for your phone. Open this link on your phone within %s and type your name to join. It works for up to %d phones: %s",
+			res.AppName, humanDuration(res.Invite.lifetime()), res.Invite.places(), res.Link)
+	}
 	return fmt.Sprintf("I'm sharing %s with you in Ovenlight, an app for your phone. Open this link on your phone within %s to join: %s",
 		res.AppName, humanDuration(res.Invite.lifetime()), res.Link)
 }
@@ -222,8 +240,18 @@ func cmdGuests(args []string) error {
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	all := fs.Bool("all", false, "include removed guests")
 	sync := fs.Bool("sync", false, "check the tailnet's device list first instead of waiting for the next sync")
+	move := fs.String("move", "", "put a guest device, with every app it holds, under another person, by device ID: someone new (--to), or someone you share with (--to with --existing, or --person)")
+	to := fs.String("to", "", "with --move, who the device's user is")
+	existing := fs.Bool("existing", false, "with --move, --to names someone you already share with")
+	person := fs.String("person", "", "with --move, someone you already share with, by person ID")
 	if _, err := parseArgs(fs, args, 0); err != nil {
 		return err
+	}
+	if *move != "" || *to != "" || *existing || *person != "" {
+		if *move == "" || (*to == "") == (*person == "") || *existing && *person != "" {
+			return errors.New(`usage: ovenlight guests --move <device ID> (--to "Name" [--existing] | --person <ID>)`)
+		}
+		return moveGuestDevice(p, *move, guestRef{To: *to, Person: *person, Existing: *existing})
 	}
 	if *sync {
 		reply, err := callDaemonWith(p.state, controlRequest{Cmd: "sync"}, time.Minute)
@@ -276,10 +304,13 @@ func cmdGuests(args []string) error {
 		fmt.Fprintln(w, "INVITE\tFOR\tPERSON\tAPP\tSTATE\tEXPIRES\tASKED BY")
 		for _, inv := range list.Invites {
 			state := inv.State
-			if inv.Review {
+			switch {
+			case inv.Review:
 				state += " (review)"
+			case inv.Group:
+				state += fmt.Sprintf(" (group, %d of %d joined)", inv.Joined, inv.places())
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", inv.ID, inv.To, inv.Person, inv.App, state, inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", inv.ID, inv.To, orDash(inv.Person), inv.App, state, inv.Expires.Local().Format("2 Jan 15:04"), inv.RequestedBy)
 		}
 		w.Flush()
 	}
@@ -296,6 +327,31 @@ func cmdGuests(args []string) error {
 	if list.SyncError != "" {
 		fmt.Printf("\nNot synced with the tailnet: %s\n", list.SyncError)
 	}
+	return nil
+}
+
+// moveGuestDevice puts a guest device under another person and says so, naming its apps.
+func moveGuestDevice(p *paths, device string, ref guestRef) error {
+	if err := requireTerminal("guests --move"); err != nil {
+		return err
+	}
+	reply, err := callDaemonWith(p.state, controlRequest{Cmd: "guests-move", ID: device, guestRef: ref}, time.Minute)
+	if err != nil {
+		return daemonRequired(p, err)
+	}
+	res := reply.Moved
+	cfg, _ := LoadConfig(p.config)
+	var apps []string
+	for _, g := range res.Guests {
+		name := g.App
+		if cfg != nil {
+			if app, ok := cfg.Find(g.App); ok {
+				name = app.Name
+			}
+		}
+		apps = append(apps, name)
+	}
+	fmt.Printf("Moved %s (%s) from %s to %s: %s\n", orDash(res.Guests[0].DeviceName), device, res.From, res.To, strings.Join(apps, ", "))
 	return nil
 }
 

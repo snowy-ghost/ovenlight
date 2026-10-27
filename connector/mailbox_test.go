@@ -1780,6 +1780,48 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("sent %d times in 45 minutes: %v", len(w.at), w.at)
 			}
 		}},
+		{"20 a phone moved to someone else", func(t *testing.T, s *scene) {
+			// Annie's phone took Eugene's invite, so it holds Eugene's copy until the owner
+			// moves it to Annie. Within the pace, the next round replaces it, nothing is
+			// revoked, and Eugene's notifications no longer reach it.
+			s.keepWarm("coach", keepWarmEveryone)
+			eugene := s.guest("coach", "Eugene", samDev)
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			s.round(0)
+			if !s.current(phone) {
+				t.Fatalf("before the move: %q", s.start(phone))
+			}
+			res, err := s.d.moveDevice("nSam", guestRef{To: "Annie"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.round(time.Minute)
+			if man := s.manifest(phone); man.Kind == mailbox.KindRemoved || man.Kind == mailbox.KindCopy && s.start(phone) == s.greeting("coach", "Eugene") {
+				t.Errorf("a minute after the move, the phone's slot is %s, %q", man.Kind, s.start(phone))
+			}
+			if regs := s.d.pilot.reg.All(); len(regs) != 1 || regs[0].UserID != "guest:"+res.Person {
+				t.Errorf("registrations after the move: %+v", regs)
+			}
+			for who, want := range map[string]int{"guest:" + eugene: 0, "guest:" + res.Person: 1} {
+				if sent, err := s.d.notify(t.Context(), "coach", []string{who}, false, "Hi", "", "/"); err != nil || sent.Devices != want {
+					t.Errorf("a notification for %s went to %d phones: %v", who, sent.Devices, err)
+				}
+			}
+			// Annie opens the app as herself, and her copy follows.
+			phone.name = "Annie"
+			s.send("coach", samDev, http.MethodGet, "/", "")
+		}},
+		{"20 a group invite has no starter", func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			if _, err := s.d.createGroupInvite("Family chat", "coach", "terminal"); err != nil {
+				t.Fatal(err)
+			}
+			s.round(0)
+			if got := s.relay.objects(push.BoxStarter); len(got) != 0 {
+				t.Errorf("starters: %v", got)
+			}
+		}},
 	}...)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

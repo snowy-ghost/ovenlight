@@ -59,9 +59,9 @@ func encoded(v any) *httptest.ResponseRecorder {
 }
 
 // wireFixture is a daemon whose records hold, as stored (key hashes and all), a guest
-// with two devices (one opened the app, one not yet), a removed guest, an open and a
-// review invite, an unclaimed device, feedback with and without a screenshot, and the
-// tailnet's tagged devices.
+// with two devices (one opened the app, one not yet), a removed guest, an open, a review
+// and a group invite, a guest who joined with the group's, an unclaimed device, feedback
+// with and without a screenshot, and the tailnet's tagged devices.
 func wireFixture(t *testing.T) *daemon {
 	d, _ := wireDaemon(t)
 	day := 24 * time.Hour
@@ -79,14 +79,18 @@ func wireFixture(t *testing.T) *daemon {
 	review.RequestedBy, review.Review = "terminal", true
 	lee := invite("f6a7b8c9d0", "Lee", "5d6e7f8091", wireT0.Add(-2*day), inviteTTL)
 	lee.State, lee.ClaimedBy, lee.ClaimedAt, lee.KeyID = inviteClaimed, "nLeePhone", &claimed, ""
+	group := invite("a7b8c9d0e1", "Family chat", "", wireT0.Add(3*day), groupInviteTTL)
+	group.Group, group.Reusable, group.Joined = true, true, 1
 	d.sh.st = sharingState{
-		Invites: []Invite{samPhone, kim, review, lee},
+		Invites: []Invite{samPhone, kim, review, lee, group},
 		Guests: []Guest{
 			{DeviceID: "nSamPhone", Person: "7c2e91a4d0", Name: "Sam", App: "coach", DeviceName: "sam-iphone", InviteID: samPhone.ID, ClaimedAt: claimed,
 				LastOpened: "2026-09-29"},
 			{DeviceID: "nSamPad", Person: "7c2e91a4d0", Name: "Sam", App: "coach", DeviceName: "sam-ipad", InviteID: "b2c3d4e5f6", ClaimedAt: wireT0},
 			{DeviceID: "nLeePhone", Person: "5d6e7f8091", Name: "Lee", App: "coach", DeviceName: "lee-iphone", InviteID: lee.ID, ClaimedAt: claimed,
 				RemovedAt: &removed, RemovedWhy: "removed by the owner", DeviceGone: true},
+			{DeviceID: "nAnniePhone", Person: "8e9f0a1b2c", Name: "Annie", App: "coach", DeviceName: "annie-pixel", InviteID: group.ID,
+				ClaimedAt: wireT0.Add(3*day + time.Hour)},
 		},
 		Feedback: []Feedback{
 			{ID: "e1f2a3b4c5", At: wireT0, App: "coach", From: "Alex", Role: "owner", UserID: "alex@example.com", Device: "alex-iphone",
@@ -133,6 +137,13 @@ func TestWireFiles(t *testing.T) {
 	share := shareResult{Invite: kim, Link: link.String(), AppLink: link.AppLink(), AppName: "Interview Coach", Owner: "Alex"}
 	share.Message = inviteMessage(&share)
 	got["invite-created"] = encoded(share.view())
+	group := d.sh.st.Invites[4]
+	group.Joined = 0
+	link = InviteLink{Control: defaultControl, Key: "tskey-auth-kExample2CNTRL-ExampleSecretNotReal", Owner: "Alex", App: "coach",
+		Invite: group.ID, Host: "coach.tail1.ts.net", Name: "Interview Coach", Group: true}
+	share = shareResult{Invite: group, Link: link.String(), AppLink: link.AppLink(), AppName: "Interview Coach", Owner: "Alex"}
+	share.Message = inviteMessage(&share)
+	got["invite-created-group"] = encoded(share.view())
 	at := wireT0.Add(4 * 24 * time.Hour)
 	removed := slices.Clone(d.sh.st.Guests[:2])
 	for i := range removed {
@@ -161,6 +172,9 @@ func TestWireFiles(t *testing.T) {
 			{Slug: "coach", Refused: 2, PhoneLimit: 5, Waits: []claimWait{{Name: "Sam", Seconds: 5400, At: wireT0.UTC().Truncate(time.Second)}}, Missing: 1, Old: 3},
 			{Slug: "chores", Waits: []claimWait{}, CopiesOff: 4},
 		}}, "play:example-purchase-token"})
+
+	// Last, as it changes the records: Sam's iPad is Annie's.
+	got["guest-moved"] = adminCall(n, "POST", "/v1/guests/nSamPad/move", `{"to": "annie", "existing": true}`)
 
 	for name, rec := range wireErrors(t) {
 		got[name] = rec
@@ -402,10 +416,11 @@ func TestWireDropsStorageFields(t *testing.T) {
 	invite := func(at string) []string { return []string{at + "keyId", at + "keyHash", at + "devices"} }
 	device := func(at string) []string { return []string{at + "user", at + "addresses"} }
 	for name, fields := range map[string][]string{
-		"guests":          slices.Concat(invite("invites[]."), device("unclaimed[].")),
-		"invite-created":  invite("invite."), // its own devices are the person's, by name
-		"invite-canceled": invite(""),
-		"guest-removed":   invite("canceledInvites[]."),
+		"guests":               slices.Concat(invite("invites[]."), device("unclaimed[].")),
+		"invite-created":       invite("invite."), // its own devices are the person's, by name
+		"invite-created-group": invite("invite."),
+		"invite-canceled":      invite(""),
+		"guest-removed":        invite("canceledInvites[]."),
 	} {
 		data, err := os.ReadFile(filepath.Join("testdata", "wire", name+".json"))
 		if err != nil {

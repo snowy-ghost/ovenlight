@@ -44,13 +44,20 @@ func (n *appNode) adminHandler() http.Handler {
 	mux.HandleFunc("POST /v1/invites", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			guestRef
-			App string `json:"app"`
+			App   string `json:"app"`
+			Group string `json:"group"` // a group invite's label
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil {
-			writeError(w, http.StatusBadRequest, codeBadRequest, `send {"to": "Name", "app": "slug"} or {"person": "id", "app": "slug"}`)
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil || body.Group != "" && body.guestRef != (guestRef{}) {
+			writeError(w, http.StatusBadRequest, codeBadRequest, `send {"to": "Name", "app": "slug"}, {"person": "id", "app": "slug"} or {"group": "Label", "app": "slug"}`)
 			return
 		}
-		res, err := d.createInvite(body.guestRef, body.App, "ovenlight", false)
+		var res shareResult
+		var err error
+		if body.Group != "" {
+			res, err = d.createGroupInvite(body.Group, body.App, "ovenlight")
+		} else {
+			res, err = d.createInvite(body.guestRef, body.App, "ovenlight", false)
+		}
 		if err != nil {
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
 			return
@@ -79,6 +86,22 @@ func (n *appNode) adminHandler() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, res.view())
+	})
+	mux.HandleFunc("POST /v1/guests/{deviceId}/move", func(w http.ResponseWriter, r *http.Request) {
+		var ref guestRef
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&ref); err != nil {
+			writeError(w, http.StatusBadRequest, codeBadRequest, `send {"to": "Name"}, {"to": "Name", "existing": true} or {"person": "id"}`)
+			return
+		}
+		res, err := d.moveDevice(r.PathValue("deviceId"), ref)
+		switch {
+		case errors.Is(err, errNoGuestDevice):
+			writeError(w, http.StatusNotFound, codeNotFound, err.Error())
+		case err != nil:
+			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
+		default:
+			writeJSON(w, http.StatusOK, res.view())
+		}
 	})
 	mux.HandleFunc("GET /v1/feedback", func(w http.ResponseWriter, r *http.Request) {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))

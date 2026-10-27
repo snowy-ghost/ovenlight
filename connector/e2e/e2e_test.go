@@ -2,7 +2,8 @@
 
 // End-to-end test of sharing against a local Headscale: a shareable app node, an
 // invite, a guest device that joins with the key and claims it, the admin port closed
-// to guests, feedback, revoke and sync with the device list. Headscale has no
+// to guests, feedback, revoke, sync with the device list, and a group invite whose
+// guest is then moved to another person. Headscale has no
 // Tailscale-compatible API, so the daemon's --dev-headscale adapter stands in for keys
 // and devices; the Tailscale API paths are covered by the unit tests against the fake API.
 //
@@ -745,6 +746,47 @@ func TestSharingEndToEnd(t *testing.T) {
 	if code, _, err := kim.do("GET", appURL+"/", "", nil); err == nil && code == 200 {
 		t.Fatal("a guest whose device was deleted still gets in")
 	}
+
+	// 7b. A group invite from the owner's phone: Lee's phone joins with it under the name
+	// typed there, then the owner moves the phone to someone else, and the app sees them.
+	out = owner.must(t, "POST", adminURL+"/v1/invites", `{"group":"Family chat","app":"echo"}`, map[string]string{"X-Ovenlight-Request": "1"}, 200)
+	json.Unmarshal([]byte(out), &shared)
+	if !strings.Contains(shared.Link, "group=1") || !strings.Contains(shared.Link, "v=2") {
+		t.Fatalf("group invite: %s", out)
+	}
+	groupKey := keyFromLink(t, shared.Link)
+	lee, err := r.join("lee-iphone", groupKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := lee.must(t, "POST", appURL+"/__ovenlight/claim", fmt.Sprintf(`{"key":%q}`, groupKey), nil, 400); !strings.Contains(out, `"code":"bad_request"`) {
+		t.Fatalf("group claim without a name: %s", out)
+	}
+	if out := lee.must(t, "POST", appURL+"/__ovenlight/claim", fmt.Sprintf(`{"key":%q,"name":"Lee"}`, groupKey), nil, 200); !strings.Contains(out, `"name":"Lee"`) {
+		t.Fatalf("group claim: %s", out)
+	}
+	leeID := headersOf(t, lee.must(t, "GET", appURL+"/page", "", nil, 200)).Get("Ovenlight-User-Id")
+	var list struct {
+		Guests []struct {
+			DeviceID string `json:"deviceId"`
+			Name     string `json:"name"`
+		} `json:"guests"`
+	}
+	json.Unmarshal([]byte(r.svOK("guests", "--json")), &list)
+	leeDevice := ""
+	for _, g := range list.Guests {
+		if g.Name == "Lee" {
+			leeDevice = g.DeviceID
+		}
+	}
+	out, err = r.sv(true, "", "guests", "--move", leeDevice, "--to", "Lee Park")
+	if err != nil || !strings.Contains(out, "from Lee to Lee Park: Echo") {
+		t.Fatalf("guests --move: %v\n%s", err, out)
+	}
+	if id := headersOf(t, lee.must(t, "GET", appURL+"/page", "", nil, 200)).Get("Ovenlight-User-Id"); id == leeID || !strings.HasPrefix(id, "guest:") {
+		t.Fatalf("after the move the app sees %s, before %s", id, leeID)
+	}
+	t.Log("group invite: joined under a typed name, then moved to another person")
 
 	// 8. Doctor sees a tagged node and the admin API.
 	out, _ = r.sv(false, "", "doctor", "--json")

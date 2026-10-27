@@ -77,6 +77,7 @@ type mailboxState struct {
 	refused  map[string]refusal     // by object
 	wrote    map[string]time.Time   // each app's last write through it
 	poked    time.Time              // the last poke
+	resend   map[string]bool        // slots the next round sends whatever their pace (see resend)
 	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID
 }
 
@@ -85,7 +86,8 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{}}, nil
+	return &mailboxState{ledger: l, poke: make(chan struct{}, 1), tooLarge: map[string]bool{}, refused: map[string]refusal{}, wrote: map[string]time.Time{}, asked: map[string][]time.Time{}, tried: map[string]time.Time{},
+		resend: map[string]bool{}}, nil
 }
 
 // pokeMailbox asks for a round now: something a copy depends on changed.
@@ -100,6 +102,22 @@ func (p *pilot) pokeMailbox() {
 	case p.box.poke <- struct{}{}:
 	default:
 	}
+}
+
+// resend has the next round send the device's copies whatever their pace, for a phone
+// moved to another person (moveDevice): it keeps nothing of the old person's for long.
+func (p *pilot) resend(device string) {
+	if p == nil || p.box == nil {
+		return
+	}
+	p.box.mu.Lock()
+	for _, reg := range sealable(p.reg.All()) {
+		if reg.Device == device {
+			p.box.resend[slotKey(reg)] = true
+		}
+	}
+	p.box.mu.Unlock()
+	p.pokeMailbox()
 }
 
 // pokeMailboxSoon asks for a round mailboxAfterWrite from now, after a write through the
@@ -259,7 +277,19 @@ func (d *daemon) mailboxRound() {
 	}()
 	ctx, cancel := context.WithTimeout(live, roundTimeout)
 	defer cancel()
-	if err := box.ledger.Edit(func(r *mailbox.Record) { settlePending(r, now) }); err != nil {
+	box.mu.Lock()
+	resend := box.resend
+	box.resend = map[string]bool{}
+	box.mu.Unlock()
+	if err := box.ledger.Edit(func(r *mailbox.Record) {
+		settlePending(r, now)
+		for key := range resend {
+			if slot, ok := r.Slots[key]; ok && slot.Device == nil {
+				slot.Sent, slot.Early = time.Time{}, false
+				r.Slots[key] = slot
+			}
+		}
+	}); err != nil {
 		log.Printf("Pilot Light: the mailbox's ledger: %v", err)
 		return
 	}
@@ -383,7 +413,8 @@ func (r *boxRound) plan(round context.Context) (decided map[string]bool) {
 		if app.Shareable && app.KeepWarm != keepWarmOff {
 			d.sh.mu.Lock()
 			for _, inv := range d.sh.st.Invites {
-				if key := starterKey(inv, host); inv.App == app.Slug && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) && key != "" && !r.paced(key) {
+				// A group invite is no one's, so it has no starter: one would be built as no one.
+				if key := starterKey(inv, host); inv.App == app.Slug && inv.open() && !inv.Group && r.now.Before(inv.Expires.Add(claimGrace)) && key != "" && !r.paced(key) {
 					jobs = append(jobs, &job{n: n, host: host, key: key, userID: starterMember(inv.ID), inv: &inv})
 				}
 			}
