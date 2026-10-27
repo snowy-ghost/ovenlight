@@ -339,8 +339,8 @@ struct Mailbox: Sendable {
             if !unlocked {
                 return await stage(sealed, etag: etag, copy: copy, sealedBodies: manifest.sealedBodies, for: target) ? .staged : .failed
             }
-            // The later of this copy and the same person's here, direct or not, stays, and none
-            // comes for a person a move took the copy from.
+            // The later of this copy and the same person's here, direct or not, stays, and no copy
+            // made before a move's look comes for the person the move took the copy from.
             if store.holdsBack(copy, in: target.storeID, now: now) {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged

@@ -115,6 +115,9 @@ final class KeepWarmSession {
     private static var moved: Set<UUID> = []
     /// Whether Ovenlight is in the background, where no fetch waits (see `setAway`).
     private static var away = false
+    /// How many times Ovenlight has come back to the front (see `setAway`): a look's person IDs
+    /// count only until the next (`MembershipNode.personIDs`).
+    private(set) static var returns = 0
     /// How many sessions show or open each store's copy, which no new copy may replace
     /// under them. A view the pool drops and the one that replaces it can both count.
     private(set) static var showing: [UUID: Int] = [:]
@@ -286,14 +289,15 @@ final class KeepWarmSession {
     }
 
     /// Deletes `app`'s copy when it was built for anyone but `person`, the ID the look's
-    /// whoami gave this phone's person, as after a move, then brings the new person's through
-    /// `makeSession`, however recent the last try. Gone first, the old copy can't open while
-    /// the app is down, nor hold back the new person's, and none of the old person's comes back
-    /// (`CopyStore.drop`). A copy that names no one counts as someone else's. A rename keeps
-    /// the ID, and the copy. The pages that show the copy, on screen or kept by the pool, close
-    /// first through `close`, as when access to the app ends (`GuestManager.closePages`). True
-    /// when it takes the store's fetch over.
-    static func dropCopy(of app: WebApp, unlessFor person: String, close: () -> Void,
+    /// whoami gave this phone's person at `lookedAt` by its computer's clock, as after a move,
+    /// then brings the new person's through `makeSession`, however recent the last try. Gone
+    /// first, the old copy can't open while the app is down, nor hold back the new person's,
+    /// and none of the old person's made before the look comes back (`CopyStore.drop`). A copy
+    /// that names no one counts as someone else's. A rename keeps the ID, and the copy. The
+    /// pages that show the copy, on screen or kept by the pool, close first through `close`, as
+    /// when access to the app ends (`GuestManager.closePages`). True when it takes the store's
+    /// fetch over.
+    static func dropCopy(of app: WebApp, unlessFor person: String, lookedAt: Date?, close: () -> Void,
                          makeSession: @escaping @MainActor () -> URLSession?) -> Bool {
         let id = app.dataStoreID
         guard let stamp = CopyStore.shared.stamp(for: id), stamp.person != person else { return false }
@@ -303,7 +307,7 @@ final class KeepWarmSession {
             await stopFetching(id)
             // A page still opening it as it closed counts until its open ends: the next look tries again.
             guard showing[id] == nil else { return }
-            CopyStore.shared.drop(id, person: stamp.person)
+            CopyStore.shared.drop(id, person: stamp.person, lookedAt: lookedAt)
             moved.insert(id)
             refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
         }
@@ -335,8 +339,10 @@ final class KeepWarmSession {
     /// Ovenlight went to the background (true) or is coming back (false). Going ends every
     /// fetch that hasn't asked yet, and none starts until Ovenlight is back: a wait counts
     /// only time in front, and a fetch that hasn't asked never counted as a try. The return's
-    /// look and the page back on screen start their own. One that has asked runs on.
+    /// look and the page back on screen start their own. One that has asked runs on. Coming
+    /// back ends what the looks before said of whom this phone is for (`returns`).
     static func setAway(_ away: Bool) {
+        if self.away, !away { returns += 1 }
         self.away = away
         guard away else { return }
         for id in waits.keys { fetches.removeValue(forKey: id)?.cancel() }

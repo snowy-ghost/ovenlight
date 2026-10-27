@@ -242,8 +242,14 @@ final class MembershipNode: ObservableObject {
     /// machine is offline aren't probed, so they are missing here.
     @Published private(set) var answers: [String: Bool]?
     /// For a guest: the ID of the person each app host that admitted it in the last look takes
-    /// this phone for (see `NodeManager.refreshCopies`).
-    private(set) var personIDs: [String: String] = [:]
+    /// this phone for (see `NodeManager.refreshCopies`). Only a look since Ovenlight last came to
+    /// the front counts (`KeepWarmSession.setAway`): one from before says nothing of a move while
+    /// it was away, nor of the copy the mailbox brought meanwhile.
+    var personIDs: [String: String] { look.returns == KeepWarmSession.returns ? look.personIDs : [:] }
+    /// When each of those hosts answered, by its computer's clock (see `CopyStore.drop`).
+    var lookedAt: [String: Date] { look.returns == KeepWarmSession.returns ? look.lookedAt : [:] }
+    /// The last look's `personIDs` and `lookedAt`, and the `KeepWarmSession.returns` it began after.
+    private var look: (personIDs: [String: String], lookedAt: [String: Date], returns: Int) = ([:], [:], 0)
     /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
     /// no saved login, since tsnet ignores the key once its state holds one.
     private(set) var registeredWith: String?
@@ -603,11 +609,12 @@ final class MembershipNode: ObservableObject {
         if isOwner {
             outcome = await Discovery.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer)
         } else {
+            let returns = KeepWarmSession.returns
             let guest = await GuestProbe.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer)
             if !guest.notInvited.isEmpty { onNotInvited(guest.notInvited) }
             if !guest.appNames.isEmpty { onAppNames(guest.appNames) }
             if let user = guest.user { onGuestName(user) }
-            personIDs = guest.userIDs
+            look = (guest.userIDs, guest.answeredAt, returns)
             outcome = guest.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -690,13 +697,14 @@ final class MembershipNode: ObservableObject {
     }
 
     #if DEBUG
-    /// For tests: as if the node were up, checking apps through `session`, with `answers`
-    /// and `personIDs` from its last look. Its other sessions go nowhere.
-    func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil, persons: [String: String] = [:]) {
+    /// For tests: as if the node were up, checking apps through `session`, with `answers`,
+    /// `personIDs` and `lookedAt` from its last look. Its other sessions go nowhere.
+    func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil, persons: [String: String] = [:],
+                 lookedAt: [String: Date] = [:]) {
         cachedSession = session
         proxy = Self.closedProxy
         self.answers = answers
-        personIDs = persons
+        look = (persons, lookedAt, KeepWarmSession.returns)
         state = .ready
     }
     #endif
@@ -835,20 +843,22 @@ enum GuestProbe {
         var user: String?
         /// The ID of the person each host that admitted the guest takes it for now.
         var userIDs: [String: String] = [:]
+        /// When each host that admitted the guest answered, by its computer's clock.
+        var answeredAt: [String: Date] = [:]
     }
 
     /// `firstAnswer` as in `Discovery.probe`.
     static func probe(hosts: [String], session: URLSession?, firstAnswer: @MainActor () -> Void) async -> Outcome {
         guard let session, !hosts.isEmpty else { return Outcome() }
-        return await withTaskGroup(of: (String, Reach, String?, String?, String?).self) { group in
+        return await withTaskGroup(of: (String, Reach, String?, String?, String?, Date?).self) { group in
             for host in hosts {
                 group.addTask {
                     let answer = await whoami(host: host, session: session)
-                    return (host, answer.reach, answer.appName, answer.user, answer.userID)
+                    return (host, answer.reach, answer.appName, answer.user, answer.userID, answer.answeredAt)
                 }
             }
             var outcome = Outcome()
-            for await (host, reach, appName, user, userID) in group {
+            for await (host, reach, appName, user, userID, answeredAt) in group {
                 let answered = reach != .unreachable
                 if answered, !outcome.base.reachable { await firstAnswer() }
                 outcome.base.reachable = outcome.base.reachable || answered
@@ -857,6 +867,7 @@ enum GuestProbe {
                 if let appName { outcome.appNames[host] = appName }
                 if let user { outcome.user = user }
                 if let userID { outcome.userIDs[host] = userID }
+                if let answeredAt { outcome.answeredAt[host] = answeredAt }
             }
             return outcome
         }
@@ -881,15 +892,28 @@ enum GuestProbe {
 
     /// The answer, and the app's name and the person's, with their ID, when the connector
     /// admitted the guest: it says the app's as its claim does, so a tile can follow a rename,
-    /// and the person's as it is now, after a move.
-    static func whoami(host: String, session: URLSession) async -> (reach: Reach, appName: String?, user: String?, userID: String?) {
+    /// and the person's as it is now, after a move. With them, when it answered by its
+    /// computer's clock (the answer's `Date`), which a copy's `made` compares with (see
+    /// `CopyStore.drop`).
+    static func whoami(host: String, session: URLSession) async
+        -> (reach: Reach, appName: String?, user: String?, userID: String?, answeredAt: Date?) {
         guard let url = URL(string: "https://\(host)/__ovenlight/whoami"),
               let (data, response) = try? await session.cappedData(from: url),
-              let http = response as? HTTPURLResponse else { return (.unreachable, nil, nil, nil) }
+              let http = response as? HTTPURLResponse else { return (.unreachable, nil, nil, nil, nil) }
         let admitted = http.statusCode == 200
         return (classify(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data),
-                admitted ? appName(from: data) : nil, admitted ? user(from: data) : nil, admitted ? userID(from: data) : nil)
+                admitted ? appName(from: data) : nil, admitted ? user(from: data) : nil, admitted ? userID(from: data) : nil,
+                admitted ? http.value(forHTTPHeaderField: "Date").flatMap { httpDate.date(from: $0) } : nil)
     }
+
+    /// An HTTP `Date`, as Go's server writes one.
+    private static let httpDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter
+    }()
 
     /// whoami's `appName`, cleaned like a claim's.
     static func appName(from body: Data) -> String? {
@@ -1262,8 +1286,8 @@ final class NodeManager: ObservableObject {
             let makeSession: @MainActor () -> URLSession? = { [weak self] in
                 self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession()
             }
-            if let person, KeepWarmSession.dropCopy(of: app, unlessFor: person, close: { GuestManager.shared.closePages(of: [app]) },
-                                                    makeSession: makeSession) { continue }
+            if let person, KeepWarmSession.dropCopy(of: app, unlessFor: person, lookedAt: node.lookedAt[host],
+                                                    close: { GuestManager.shared.closePages(of: [app]) }, makeSession: makeSession) { continue }
             KeepWarmSession.refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
         }
     }
