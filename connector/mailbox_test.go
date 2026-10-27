@@ -960,7 +960,6 @@ func TestMailboxScenarios(t *testing.T) {
 	}{
 		{"429 per IP", "/v1/box/index", &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: time.Minute}, time.Minute},
 		{"429 daily cap", "", &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}, 10 * time.Hour},
-		{"403 over_quota", "", &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}, time.Hour},
 		{"403 too_many_connectors", "/v1/box/index", &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}, time.Hour},
 		{"503", "", &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}, 0},
 		{"unreachable", "/v1/box/index", errCut, 0},
@@ -2285,6 +2284,42 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 		if s.live(2 * mailboxAfterWrite); !s.current(owner) {
 			t.Error("coach's last write didn't land")
+		}
+	}})
+	// The relay checks its quota object by object: one past it waits as a refused one does
+	// and the rest go, but a second in the round means the box is full, which holds the
+	// mailbox an hour, and then both go again.
+	cases = append(cases, scenario{"30 objects past the quota", func(t *testing.T, s *scene) {
+		s.addApp("zeta")
+		coach, zeta := s.phone("coach", ownerID, "Alex", "a1", true), s.phone("zeta", ownerID, "Alex", "f6", true)
+		s.round(0)
+		over := func(slots ...string) {
+			s.refuseFor(func(path string) *push.Error {
+				if slices.Contains(slots, strings.TrimPrefix(path, "/v1/box/")) {
+					return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+				}
+				return nil
+			})
+		}
+		over(slotOf(t, coach.device))
+		s.write("coach")
+		s.write("zeta")
+		s.live(time.Hour)
+		if until, _ := s.d.pilot.box.held(s.clock.now()); s.current(coach) || !s.current(zeta) || s.putsTo(slotOf(t, coach.device)) != 2 || !until.IsZero() {
+			t.Fatalf("an hour with coach's copy past the quota: coach's current %v, sent %d times; zeta's current %v; held until %v",
+				s.current(coach), s.putsTo(slotOf(t, coach.device))-1, s.current(zeta), until)
+		}
+		over(slotOf(t, coach.device), slotOf(t, zeta.device))
+		s.write("coach")
+		s.write("zeta")
+		s.live(mailboxAfterWrite)
+		if until, code := s.d.pilot.box.held(s.clock.now()); !until.Equal(s.clock.now().Add(time.Hour)) || code != push.CodeOverQuota {
+			t.Errorf("after a second object past the quota, held until %v for %q", until, code)
+		}
+		s.refuseFor(nil)
+		s.live(time.Hour)
+		if !s.current(coach) || !s.current(zeta) {
+			t.Errorf("after the hold: coach's current %v, zeta's %v", s.current(coach), s.current(zeta))
 		}
 	}})
 	for _, c := range cases {

@@ -1009,8 +1009,10 @@ type sentSlot struct {
 
 // send uploads, revocations first, each manifest and starter that changed, that the
 // relay lacks or that is due for a refresh, each after the bodies it names that the
-// relay lacks. The relay's refusal of one object skips only the objects it is or names.
-// It returns what landed.
+// relay lacks. The relay's refusal of one object skips only the objects it is or names,
+// and so does the round's first over_quota, since the relay checks its quota object by
+// object and a smaller one may still fit: a second means the box is full, and ends the
+// round. It returns what landed.
 func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[string]bool) (sent []sentSlot) {
 	p := r.d.pilot
 	uploaded := map[string]bool{}
@@ -1044,6 +1046,8 @@ func (r *boxRound) send(ctx context.Context, proof, conn string, missing map[str
 	refused := map[string]bool{} // bodies, by hash
 	cut := map[string]bool{}     // bodies that didn't go this round, by hash
 	unanswered := false          // whether a body got no answer
+	full := ""                   // the object the round's first over_quota refused, a body by hash
+	var over []*boxTarget        // the targets it holds back, refused as the round ends but for a second
 targets:
 	for _, t := range append(revocations, due...) {
 		// Its bodies first, so no manifest lands naming one the relay lacks.
@@ -1051,6 +1055,10 @@ targets:
 			chunk := r.rec.Bodies[h]
 			if refused[h] {
 				p.box.refuse(t, r.now)
+				continue targets
+			}
+			if h == full {
+				over = append(over, t)
 				continue targets
 			}
 			if cut[h] {
@@ -1067,6 +1075,10 @@ targets:
 				log.Printf("[%s] Pilot Light: the mailbox refused a body of a copy: %v", t.app, err)
 				refused[h] = true
 				p.box.refuse(t, r.now)
+				continue targets
+			case isOverQuota(err) && full == "":
+				log.Printf("[%s] Pilot Light: the mailbox has no room for a body of a copy: %v", t.app, err)
+				full, over = h, append(over, t)
 				continue targets
 			case errors.Is(err, os.ErrNotExist), isStale(err):
 				r.retry(t.app) // gone from disk since the build, or a lost race
@@ -1136,6 +1148,9 @@ targets:
 			// gives: the clock overtakes it in time.
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
 			p.box.refuse(t, r.now)
+		case isOverQuota(err) && full == "":
+			log.Printf("[%s] Pilot Light: the mailbox has no room for a copy: %v", t.app, err)
+			full, over = t.key, append(over, t)
 		case isBusy(err):
 			log.Printf("[%s] Pilot Light: uploading a copy: %v", t.app, err) // as a body's
 			p.box.dueBy(r.now.Add(mailboxRetry))
@@ -1143,6 +1158,9 @@ targets:
 			r.failed("uploading a copy", err)
 			return sent
 		}
+	}
+	for _, t := range over {
+		p.box.refuse(t, r.now)
 	}
 	if unanswered {
 		p.box.unanswered(r.now)
@@ -1167,6 +1185,11 @@ func objectRefused(err error) bool {
 func isBusy(err error) bool {
 	var e *push.Error
 	return errors.As(err, &e) && e.Code == push.CodeBusy
+}
+
+func isOverQuota(err error) bool {
+	var e *push.Error
+	return errors.As(err, &e) && e.Code == push.CodeOverQuota
 }
 
 func isStale(err error) bool {
