@@ -74,6 +74,13 @@ private fun answer(status: Int, json: String, code: String? = null) =
 
 private fun bodyOf(request: Request) = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
 
+/**
+ * An admitted guest's answer to each look, null for any other request. A guest node whose looks
+ * go unanswered restarts after a few (GuestSilence), which a test waiting on another thread,
+ * as the push keys are read on one, lets virtual time reach.
+ */
+private fun admitted(request: Request) = if (request.url.encodedPath == "/__ovenlight/whoami") answer(200, "{}") else null
+
 // Android only: iOS doesn't unit test its managers, and the plan asks for the join and claim flow.
 @OptIn(ExperimentalCoroutinesApi::class)
 class GuestManagerTests {
@@ -599,7 +606,7 @@ class GuestManagerTests {
                     // Notes' computer is asleep.
                     if (request.url.host == notesInvite.host) null else answer(200, """{"notifies":true}""")
                 }
-                else -> null
+                else -> admitted(request)
             }
         }
         s.guests.accept(echoInvite)
@@ -652,7 +659,7 @@ class GuestManagerTests {
                     posted.trySend(through to bodyOf(request))
                     if (asleep || through == "node-$deleted") null else answer(200, "{}")
                 }
-                else -> null
+                else -> admitted(request)
             }
         }
 
