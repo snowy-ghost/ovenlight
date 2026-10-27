@@ -740,10 +740,11 @@ class KeepWarmTests {
     // One app's session
 
     private lateinit var shared: CopyStore
+    private val sharedSeal = KeySeal.random()
 
     @Before
     fun setUp() {
-        shared = temporaryStore()
+        shared = temporaryStore(sharedSeal)
         CopyStore.shared = shared
     }
 
@@ -910,6 +911,10 @@ class KeepWarmTests {
     /** Sam's phone, as [samsPhone] makes it. */
     private class SamsPhone(val nodes: NodeManager) {
         lateinit var app: WebApp
+        val router = Router()
+
+        /** The copy in the app's page, if a test opens one, which closes as its page goes (AppPage.destroy). */
+        @Volatile var page: KeepWarmSession? = null
 
         /** The name and ID its computer's whoami gives this phone's person. */
         @Volatile var user = "Sam"
@@ -933,9 +938,9 @@ class KeepWarmTests {
             clients, MemoryStore(), MembershipStore(ovenlight), File(folder, "tailscale"),
             backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
         )
-        val registry = offlineRegistry(ovenlight)
-        val guests = GuestManager(nodes, registry, Router(), backgroundScope, { testScheduler.currentTime }, {})
         val phone = SamsPhone(nodes)
+        val registry = offlineRegistry(ovenlight, discarding = { if (it == phone.app.id) phone.page?.drop() })
+        val guests = GuestManager(nodes, registry, phone.router, backgroundScope, { testScheduler.currentTime }, {})
         clients.anyStatus = status("Running", peers = """"k1":{"HostName":"recipes","DNSName":"$appHost.","OS":"linux","Online":true,"UserID":1}""")
         clients.respond = { request ->
             when (val path = request.url.encodedPath) {
@@ -959,6 +964,7 @@ class KeepWarmTests {
         nodes.pollingPaused = true
         saveCopy(recipeBox, shared, phone.app.dataStoreID, fetched = Instant.now().minusSeconds(60))
         nodes.appsForCopies = { registry.apps }
+        nodes.openApp = { phone.router.openOrOpening }
         return phone
     }
 
@@ -992,21 +998,112 @@ class KeepWarmTests {
      * A move while the app on the computer is down: the look whose whoami gives this phone another
      * person's ID deletes the copy built for the person before, though its fetch of the new
      * person's then gets the 503 such a computer answers. Annie's openings then find no copy of
-     * Sam's to show.
+     * Sam's to show, and none of Sam's comes in until a look takes the phone for Sam again.
      */
     @Test
     fun testAMovedPhoneDropsTheOldPersonsCopyWhenTheAppIsDown() = runTest {
         val phone = samsPhone()
         val id = phone.app.dataStoreID
-        phone.copy = mapOf(
-            "/__ovenlight/copy" to FetchResponse(503, """{"error":"The app didn't answer.","code":"unavailable"}""".toByteArray(), mapOf("Ovenlight-Error" to "unavailable")),
-        )
+        phone.copy = appDown
         phone.person = "guest:p-annie"
         phone.nodes.rediscover()
         assertTrue("the look asked for no copy of Annie's", phone.asked())
         KeepWarmSession.fetches[id]?.join()
         assertNull("the failed fetch left Sam's copy", shared.stamp(id))
         assertFalse(shared.exists(id))
+        assertThrows("Sam's copy came back", IllegalArgumentException::class.java) { saveCopy(recipeBox, shared, id) }
+        phone.person = "guest:p-sam"
+        phone.nodes.rediscover()
+        saveCopy(recipeBox, shared, id)
+        assertEquals("moved back, Sam's copy stayed out", "guest:p-sam", shared.stamp(id)?.person)
+    }
+
+    /** What the computer answers a copy fetch while the app on it is down. */
+    private val appDown = mapOf(
+        "/__ovenlight/copy" to FetchResponse(503, """{"error":"The app didn't answer.","code":"unavailable"}""".toByteArray(), mapOf("Ovenlight-Error" to "unavailable")),
+    )
+
+    /**
+     * A move while the app on the computer is down, after Annie opened it, so Sam's copy showed,
+     * and switched away: the look that finds Annie closes the page the pool kept, as access ending
+     * closes an app's, drops Sam's copy and asks for hers.
+     */
+    @Test
+    fun testAMovedPhoneDropsTheOldPersonsCopyAPageShows() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        val page = KeepWarmSession(phone.app, { null }, this).also { phone.page = it }
+        assertNotNull(page.open(phone.app.name))
+        phone.copy = appDown
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertTrue("the look asked for no copy of Annie's", phone.asked())
+        assertFalse("the pool kept the page", page.isOpen)
+        assertFalse("the page kept Sam's copy", shared.exists(id))
+    }
+
+    /**
+     * The same with the app on screen as Annie comes back to Ovenlight: the look closes it, as
+     * access ending does, rather than leave Sam's copy in front of her.
+     */
+    @Test
+    fun testAMovedPhoneClosesTheOldPersonsCopyOnScreen() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        val page = KeepWarmSession(phone.app, { null }, this).also { phone.page = it }
+        assertNotNull(page.open(phone.app.name))
+        phone.router.open(phone.app)
+        phone.copy = appDown
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertTrue("the look asked for no copy of Annie's", phone.asked())
+        assertNull("Sam's copy stayed on screen", phone.router.openApp.value)
+        assertFalse("the pool kept the page", page.isOpen)
+        assertFalse("the page kept Sam's copy", shared.exists(id))
+    }
+
+    /**
+     * A look that takes this phone for someone other than the person its copy was built for, as
+     * after a move, before anything drops the copy, as when a launch's look answers before the
+     * copy's stamp is read: opening the app shows no copy of the person's before. One built for
+     * the person the look gave opens.
+     */
+    @Test
+    fun testACopyBuiltForAnotherPersonDoesntOpen() = runTest {
+        val phone = samsPhone()
+        // The looks bring no copy.
+        phone.nodes.appsForCopies = { emptyList() }
+        val node = phone.nodes.node(phone.app)
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertNull("Sam's copy opened for Annie", KeepWarmSession.create(phone.app, node, this)?.open(phone.app.name))
+        phone.person = "guest:p-sam"
+        phone.nodes.rediscover()
+        val session = KeepWarmSession.create(phone.app, node, this)
+        assertNotNull("Sam's copy didn't open for him", session?.open(phone.app.name))
+        session?.close()
+    }
+
+    /**
+     * Android only: a launch's look that answers before the copies' stamps are read skips the
+     * store, as one with no copy. Once the read finds Sam's copy, it goes as the look that took
+     * the phone for Annie asked, without waiting for the next return to the front.
+     */
+    @Test
+    fun testALookBeforeTheStampsAreReadStillDropsTheOldPersonsCopy() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        // A launch: the copy is on disk, its stamp not read yet.
+        CopyStore.shared = CopyStore(shared.root, sharedSeal)
+        phone.copy = appDown
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertFalse("a look asked before the stamps were read", phone.asked())
+        assertTrue(CopyStore.shared.exists(id))
+        phone.nodes.didBecomeActive()
+        assertTrue("the read found Sam's copy, and nothing asked for Annie's", phone.asked())
+        KeepWarmSession.fetches[id]?.join()
+        assertFalse("Sam's copy stayed", CopyStore.shared.exists(id))
     }
 
     /**

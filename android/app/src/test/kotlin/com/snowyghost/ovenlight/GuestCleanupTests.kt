@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import java.io.File
 import java.net.URI
 import java.time.Instant
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -225,6 +226,24 @@ class GuestCleanupTests {
         assertEquals("Sam", GuestProbe.user(File(wire, "whoami-guest.json").readBytes()))
         assertNull("the owner's", GuestProbe.user(File(wire, "whoami-owner.json").readBytes()))
         assertNull(GuestProbe.user("""{"role":"guest","user":" "}""".toByteArray()))
+    }
+
+    /**
+     * A look's whoami gives, host by host, the ID of the person each computer takes this phone
+     * for, which a move changes: only a guest's, only an admitted one's, and never an empty one.
+     */
+    @Test
+    fun testWhoamiGivesEachHostsPersonID() = runTest {
+        val wire = File(System.getProperty("ovenlight.wireDir")!!)
+        val answers = mapOf(
+            "coach.tailabc123.ts.net" to FetchResponse(200, File(wire, "whoami-guest.json").readBytes()),
+            "recipes.tailabc123.ts.net" to FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray()),
+            "own.tailabc123.ts.net" to FetchResponse(200, File(wire, "whoami-owner.json").readBytes()),
+            "blank.tailabc123.ts.net" to FetchResponse(200, """{"role":"guest","user":"Sam","userId":""}""".toByteArray()),
+            "gone.tailabc123.ts.net" to FetchResponse(403, """{"role":"guest","userId":"guest:p-sam","code":"not_invited"}""".toByteArray()),
+        )
+        val outcome = GuestProbe.probe(answers.keys.toList(), { answers[it.host] })
+        assertEquals(mapOf("coach.tailabc123.ts.net" to "guest:7c2e91a4d0", "recipes.tailabc123.ts.net" to "guest:p-sam"), outcome.userIDs)
     }
 
     @Test

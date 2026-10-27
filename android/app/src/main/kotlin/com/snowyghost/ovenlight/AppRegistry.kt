@@ -210,6 +210,9 @@ class AppRegistry(
         save()
     }
 
+    /** Closes the app's web view, if it has one, keeping its data. */
+    fun discard(id: UUID) = webData.discard(id)
+
     /**
      * Removes the app and deletes everything it stored (cookies, storage, caches, and files
      * waiting to be saved). Discovery won't add one of the owner's own apps back.

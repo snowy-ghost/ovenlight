@@ -129,6 +129,8 @@ class KeepWarmSession(
     /** A session through the app's node for the copy, null while the node is down. */
     private val makeSession: () -> Send?,
     private val scope: CoroutineScope,
+    /** The ID of the person the last look took this phone for at the app's computer, when known: no copy built for anyone else opens. */
+    private val person: () -> String? = { null },
 ) {
     /** The copy open at the app's address, which the page's interceptor answers from. */
     @Volatile
@@ -141,8 +143,9 @@ class KeepWarmSession(
 
     /**
      * Opens the copy at the app's address, and returns when the copy was made, or null when
-     * there's none to show: no copy, one without the app's start page, or one the page on
-     * screen didn't make way for. The copy's own words name the app [appName], as it's named
+     * there's none to show: no copy, one without the app's start page, one built for someone
+     * other than [person], as after a move the copy's drop hasn't caught up with, or one the page
+     * on screen didn't make way for. The copy's own words name the app [appName], as it's named
      * now. [clear] makes way (AppPage.clearPage), with the copy read and not yet answering.
      * [refused] runs for each change the copy turns down, off the main thread. One open at a
      * time: the page's own open runs once for every call meanwhile (AppPage.showCopy).
@@ -168,7 +171,7 @@ class KeepWarmSession(
         stopFetching(id)
         // Read off the main thread: a manifest can run to megabytes.
         val copy = withContext(Dispatchers.IO) { CopyStore.shared.copy(id) }
-        if (copy?.manifest?.entry(app.copyStartTarget) == null) {
+        if (copy?.manifest?.entry(app.copyStartTarget) == null || person()?.let { it != copy.manifest.person } == true) {
             stopShowing(id)
             return null
         }
@@ -274,7 +277,7 @@ class KeepWarmSession(
 
         /** A session for an app Keep Warm can serve, or null, as for one loaded without a node. */
         fun create(app: WebApp, node: MembershipNode?, scope: CoroutineScope): KeepWarmSession? =
-            if (node == null || !KeepWarm.isAvailable(app)) null else KeepWarmSession(app, node::copySession, scope)
+            if (node == null || !KeepWarm.isAvailable(app)) null else KeepWarmSession(app, node::copySession, scope) { node.personIDs[Discovery.normalizedHost(app.host)] }
 
         /**
          * Runs [route], which sends a store's address to its computer, once no dropped view of
@@ -345,20 +348,26 @@ class KeepWarmSession(
          * Deletes [app]'s copy when it was built for anyone but [person], the ID the look's whoami
          * gave this phone's person, as after a move, then brings the new person's through
          * [makeSession], however recent the last try. Gone first, the old copy can't open while the
-         * app is down, nor hold back the new person's. A copy that names no one counts as someone
-         * else's. A rename keeps the ID, and the copy. True when it takes the store's fetch over.
-         * Never under a page that shows the copy: the next look tries again.
+         * app is down, nor hold back the new person's, and none of the old person's comes back
+         * ([CopyStore.drop]). A copy that names no one counts as someone else's. A rename keeps
+         * the ID, and the copy. The pages that show the copy, on screen or kept by the pool, close
+         * first through [close], as when access to the app ends (GuestManager.closePages). True
+         * when it takes the store's fetch over.
          */
-        fun dropCopy(app: WebApp, person: String, makeSession: () -> Send?, scope: CoroutineScope): Boolean {
+        fun dropCopy(app: WebApp, person: String, close: () -> Unit, makeSession: () -> Send?, scope: CoroutineScope): Boolean {
             val id = app.dataStoreID
             val stamp = CopyStore.shared.stamp(id) ?: return false
-            if (stamp.person == person || showing[id] != null) return false
+            if (stamp.person == person) return false
+            if (showing[id] != null) close()
             scope.launch {
+                // What a closed page's copy may still send goes first (see drop).
+                untilLive(id)
                 var dropped = false
                 // A fetch under way could bring the old copy back.
                 removing(id) {
+                    // A page still opening it as it closed counts until its open ends: the next look tries again.
                     if (showing[id] != null) return@removing
-                    withContext(Dispatchers.IO) { CopyStore.shared.remove(id) }
+                    withContext(Dispatchers.IO) { CopyStore.shared.drop(id, stamp.person) }
                     dropped = true
                 }
                 if (!dropped) return@launch

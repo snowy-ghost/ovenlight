@@ -712,6 +712,9 @@ class NodeManager(
     /** The owner's node is forgotten: the apps found on the owner's computers go too (the app model sets this). */
     var onOwnerForgotten: suspend () -> Unit = {}
 
+    /** Closes apps' pages, as access ending does (GuestManager.closePages, which sets this). */
+    var closePages: (List<WebApp>) -> Unit = {}
+
     val owner: MembershipNode = node(Membership.ownerID) {
         MembershipNode.Settings(controlURL = ownerControlURL, authKey = debugAuthKey, hostName = hostName)
     }
@@ -838,6 +841,12 @@ class NodeManager(
 
     /** Brings every node up: on return to the foreground, and at launch. */
     suspend fun didBecomeActive() = coroutineScope {
+        // Read as the nodes start, for their first look, and again for a copy a launch while the
+        // phone was locked couldn't read. A look that answered before the read brings its copy.
+        scope.launch {
+            withContext(io) { CopyStore.shared.warm() }
+            refreshCopies()
+        }
         if (mutableOwnerEnabled.value) launch { owner.start() }
         for (node in mutableGuests.value.values) launch { node.start() }
     }
@@ -930,16 +939,20 @@ class NodeManager(
      * have a copy: the first comes from opening one. None if the app is the [openApp] as the
      * wait ends: its page's own fetch follows its load, and so holds what this visit asked for. A
      * guest's copy built for anyone but the person its computer's whoami gave in the look goes
-     * first, as after a move ([KeepWarmSession.dropCopy]).
+     * first, as after a move ([KeepWarmSession.dropCopy]), and copies built for that person come
+     * in again ([CopyStore.admit]).
      */
     fun refreshCopies() {
         for (app in appsForCopies()) {
-            if (!KeepWarm.isAvailable(app) || CopyStore.shared.stamp(app.dataStoreID) == null) continue
+            if (!KeepWarm.isAvailable(app)) continue
             val node = node(app) ?: continue
             val host = Discovery.normalizedHost(app.host)
             if (node.state.value != NodeState.Ready || node.answers.value?.get(host) != true) continue
+            val person = node.personIDs[host]
+            if (person != null) CopyStore.shared.admit(person, app.dataStoreID)
+            if (CopyStore.shared.stamp(app.dataStoreID) == null) continue
             val makeSession: () -> Send? = { if (openApp()?.dataStoreID == app.dataStoreID) null else node.copySession() }
-            if (node.personIDs[host]?.let { KeepWarmSession.dropCopy(app, it, makeSession, scope) } == true) continue
+            if (person != null && KeepWarmSession.dropCopy(app, person, { closePages(listOf(app)) }, makeSession, scope)) continue
             KeepWarmSession.refreshIfDue(app, makeSession, scope, afterLook = true)
         }
     }

@@ -427,8 +427,6 @@ class AppModel(context: Context) {
 
     /** Ovenlight came to the front (see [AppLifecycle]). */
     private suspend fun didBecomeActive(context: Context) {
-        // At launch, then each time: the launcher's copy stamps, and copies too old go.
-        scope.launch(Dispatchers.IO) { CopyStore.shared.warm() }
         // Apart, so the networks don't wait on it.
         scope.launch { mailbox.finishStaged() }
         // Again after a browser update ended the connection, which no state change follows.

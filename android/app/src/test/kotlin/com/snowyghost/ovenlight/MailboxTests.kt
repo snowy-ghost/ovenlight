@@ -571,6 +571,48 @@ class MailboxTests {
         assertEquals(MailboxVectors.person, store.stamp(storeID, now)?.person)
     }
 
+    /**
+     * After a move drops the copy built for the person before ([CopyStore.drop]), none of theirs
+     * comes in, though the relay still holds the one this phone took and, with the copy gone,
+     * neither its ETag nor its seq stops it: not from the mailbox, after a relaunch too, nor from
+     * the computer. A look that takes the phone for them again lets theirs in.
+     */
+    @Test
+    fun testADroppedPersonsCopiesStayOut() = runTest {
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        store.drop(storeID, MailboxVectors.person)
+        mailbox.refresh(target, unlocked = true, now)
+        assertFalse("the mailbox brought the copy back", store.exists(storeID))
+        store = CopyStore(store.root, seal)
+        mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
+        mailbox.refresh(target, unlocked = true, now)
+        assertFalse("the mailbox brought the copy back after a relaunch", store.exists(storeID))
+        assertThrows("the computer brought it back", IllegalArgumentException::class.java) { commitDirect(made = "2026-10-24T07:00:00Z", into = storeID) }
+        store.admit(MailboxVectors.person, storeID)
+        assertEquals("taken for them again, the phone kept theirs out", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+    }
+
+    /**
+     * Android only: the phone locks as the mailbox's copy comes, after the check that it was
+     * unlocked, so the copy here, made later, can't be opened to say whose it is. The mailbox's
+     * copy waits for a later try, with nothing taken down, and once the phone is unlocked the
+     * copy here counts again, for its tile and the next look.
+     */
+    @Test
+    fun testACopyHereNotReadableYetLeavesTheMailboxCopyForLater() = runTest {
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID, person = "guest:p-sam")
+        // As a wake before Ovenlight has come to the front, whose store has read no stamps.
+        store = CopyStore(store.root, seal)
+        mailbox = Mailbox(relay, relayStub.send, store, MailboxLedger(File(root, "mailbox.json")), File(root, "staged"), sealing)
+        seal.refusing = true
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(target, unlocked = true, now))
+        assertNull("the mailbox's copy was taken down as seen", MailboxLedger(File(root, "mailbox.json")).read()?.get(target.slot))
+        seal.refusing = false
+        store.warm(now)
+        assertEquals("the copy here counted as none", "guest:p-sam", store.stamp(storeID, now)?.person)
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+    }
+
     /** A revocation made before the copy here, as a relay could replay to a guest invited again whose copies since came direct, is refused by fetch and by wake. */
     @Test
     fun testARevocationOlderThanTheCopyHereIsRefused() = runTest {

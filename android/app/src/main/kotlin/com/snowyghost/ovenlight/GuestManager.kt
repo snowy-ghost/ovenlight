@@ -66,6 +66,7 @@ class GuestManager(
 
     init {
         nodes.configureGuest = ::wire
+        nodes.closePages = ::closePages
     }
 
     private fun setPhase(inviteID: String, phase: JoinPhase?) {
@@ -496,6 +497,15 @@ class GuestManager(
         }
     }
 
+    /**
+     * Closes the apps' pages, one on screen first: as access to them ends, and as a move makes the
+     * copy one shows another person's (KeepWarmSession.dropCopy).
+     */
+    fun closePages(apps: List<WebApp>) {
+        router.openApp.value?.let { open -> if (apps.any { it.id == open.id }) router.openApp.value = null }
+        for (app in apps) registry.discard(app.id)
+    }
+
     /** Takes apps away whose owner stopped sharing them: closes them, wipes their data, and says so once. */
     fun accessEnded(apps: List<WebApp>) {
         // Until its claim lands, an invite's computer says this phone isn't invited: the claim goes on instead.
@@ -504,7 +514,7 @@ class GuestManager(
         val notice = Notice.accessEnded(ending, registry.apps) ?: return
         val ended = ending.filter { app -> registry.apps.any { it.id == app.id } }
         log("access ended for ${ended.joinToString(", ") { it.host }}")
-        router.openApp.value?.let { open -> if (ended.any { it.id == open.id }) router.openApp.value = null }
+        closePages(ended)
         scope.launch {
             for (app in ended) registry.remove(app.id)
             collectOrphans()

@@ -245,10 +245,16 @@ class Mailbox(
                 // place of a newer one: a live app's connector sends a newly made one every 12 hours.
                 if (java.time.Duration.between(copy.made, now).toMillis() >= CopyStore.maxAge.inWholeMilliseconds) return Outcome.Refused
                 if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
-                // The later of this copy and the same person's here, direct or not, stays.
-                if (store.holdsNewer(copy, target.storeID)) {
-                    ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
-                    return Outcome.Unchanged
+                // The later of this copy and the same person's here, direct or not, stays, and none
+                // comes for a person a move took the copy from. One that can't tell whose the copy
+                // here is, as when the phone locked since it was checked, waits for the next try.
+                when (store.holdsBack(copy, target.storeID)) {
+                    true -> {
+                        ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
+                        return Outcome.Unchanged
+                    }
+                    null -> return Outcome.Failed
+                    false -> {}
                 }
                 // Aged from when its computer made it, not when it came: a copy the relay withheld
                 // or replays lasts no longer than one fetched from the computer that day would.
