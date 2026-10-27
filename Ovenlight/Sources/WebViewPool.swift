@@ -749,12 +749,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func openCopy(lookingForLive: Bool, landing: URL?) async -> Bool {
         defer { copyOpening = nil }
         guard let keepWarm else { return false }
+        let hasCopy = await keepWarm.hasCopy
         if !missCounted, let miss = keepWarm.miss() {
             missCounted = true
             CopyMisses(defaults: .standard).note(miss, for: app.host)
         }
         // An app with no copy goes on to Can't Reach at once, with no rules to compile.
-        guard await keepWarm.hasCopy else { return false }
+        guard hasCopy else { return false }
         // Without its rules no copy shows: the page could reach past it.
         guard let rules = await CopyContentRules.list(for: app.host), let leaving = await CopyContentRules.leaving.value,
               let dropped = await CopyContentRules.dropped.value, !stopped,

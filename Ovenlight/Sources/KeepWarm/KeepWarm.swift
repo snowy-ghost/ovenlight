@@ -198,12 +198,11 @@ final class KeepWarmSession {
     }
 
     /// What the owner hears of an opening where the copy would step in: none to show, or
-    /// one older than a day (section 3 of the counts, `CopyMisses`).
+    /// one older than a day (section 3 of the counts, `CopyMisses`). From the copy's stamp,
+    /// which `hasCopy` reads first: no copy is kept without the start page.
     func miss(now: Date = .now) -> CopyMisses.Kind? {
-        guard let copy = CopyStore.shared.copy(for: app.dataStoreID, now: now), copy.manifest.entry(for: app.copyStartTarget) != nil else {
-            return .none
-        }
-        return now.timeIntervalSince(copy.manifest.made) > CopyMisses.oldAfter ? .old : nil
+        guard let stamp = CopyStore.shared.stamp(for: app.dataStoreID, now: now) else { return .none }
+        return now.timeIntervalSince(stamp.made) > CopyMisses.oldAfter ? .old : nil
     }
 
     /// Whether the copy on screen holds `url`'s page, so it can open there.
