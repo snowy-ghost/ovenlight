@@ -86,6 +86,7 @@ type mailboxState struct {
 	due      time.Time     // the next round, at the latest, on the wall clock
 	hold     time.Time     // no round before this: the relay asked for a pause or refused the connector
 	holdCode string        // the relay's code for the hold (see refusalCode)
+	holdFor  string        // the proof the relay refused, for a hold from a refusal (see holdsLocked)
 	seen     time.Time     // the wall clock as last read (see setBack)
 	silent   time.Duration // the wait after the last round, while rounds in a row got no full answer (see unanswered)
 	quiet    time.Time     // no round before this, the end of that wait, but for a poke (see pokeMailbox)
@@ -230,15 +231,22 @@ func (b *mailboxState) dueBy(at time.Time) {
 	}
 }
 
-// held is until when no round goes, as the relay asked or refused this computer, and the
-// relay's code for it, or nothing while none is held.
-func (b *mailboxState) held(now time.Time) (until time.Time, code string) {
+// held is until when no round goes under proof, as the relay asked or refused this
+// computer, and the relay's code for it, or nothing while none is held.
+func (b *mailboxState) held(now time.Time, proof string) (until time.Time, code string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if now.Before(b.hold) {
+	if b.holdsLocked(now, proof) {
 		return b.hold, b.holdCode
 	}
 	return time.Time{}, ""
+}
+
+// holdsLocked is whether the hold keeps a round under proof back. One from a refusal
+// holds back only the proof the relay refused, so under a newer one, as an answer or a
+// phone hands on, a round goes at once. b.mu is held.
+func (b *mailboxState) holdsLocked(now time.Time, proof string) bool {
+	return now.Before(b.hold) && (b.holdFor == "" || b.holdFor == proof)
 }
 
 // tooLargeApps is the apps the last round left out.
@@ -318,6 +326,7 @@ type bodySource struct {
 type boxRound struct {
 	d       *daemon
 	now     time.Time
+	proof   string
 	rec     mailbox.Record
 	sources map[string]bodySource // by SHA-256
 	targets []*boxTarget
@@ -337,7 +346,7 @@ func (d *daemon) mailboxRound() {
 	proof, refused := p.current()
 	box.mu.Lock()
 	box.setBack(now)
-	held := now.Before(box.hold) || now.Before(box.quiet) || refused // the round the failure set stays due
+	held := box.holdsLocked(now, proof) || now.Before(box.quiet) || refused // the round the failure set stays due
 	if !held {
 		box.due = now.Add(mailboxBackstop)
 	}
@@ -376,7 +385,7 @@ func (d *daemon) mailboxRound() {
 		log.Printf("Pilot Light: the mailbox's ledger: %v", err)
 		return
 	}
-	r := &boxRound{d: d, now: now, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
+	r := &boxRound{d: d, now: now, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, kept: map[string]bool{}, tooLarge: map[string]bool{}}
 	decided := r.plan(ctx)
 	if ctx.Err() != nil {
 		return
@@ -1454,7 +1463,7 @@ func (r *boxRound) retryWake(to push.Address) time.Time {
 func (r *boxRound) failed(what string, err error) {
 	box := r.d.pilot.box
 	var e *push.Error
-	wait, hold, silent := mailboxRetry, false, false
+	wait, hold, silent, under := mailboxRetry, false, false, ""
 	switch {
 	case !errors.As(err, &e) || e.Status >= 500:
 		silent = true
@@ -1463,7 +1472,7 @@ func (r *boxRound) failed(what string, err error) {
 	case e.Status == http.StatusTooManyRequests:
 		wait, hold = max(e.RetryAfter, time.Minute), true
 	default:
-		wait, hold = time.Hour, true
+		wait, hold, under = time.Hour, true, r.proof
 	}
 	log.Printf("Pilot Light: %s: %v", what, err)
 	if silent {
@@ -1473,7 +1482,7 @@ func (r *boxRound) failed(what string, err error) {
 	box.mu.Lock()
 	box.silent = 0
 	if hold {
-		box.hold, box.holdCode = r.now.Add(wait), refusalCode(e)
+		box.hold, box.holdCode, box.holdFor = r.now.Add(wait), refusalCode(e), under
 	}
 	box.mu.Unlock()
 	box.dueBy(r.now.Add(wait))

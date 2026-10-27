@@ -254,8 +254,9 @@ func (p *pilot) view() pilotView {
 	if at := p.lastRefusalAt; !at.IsZero() {
 		v.LastRefusal, v.LastRefusalAt = p.lastRefusal, &at
 	}
+	proof := p.st.Proof
 	p.mu.Unlock()
-	if until, code := p.box.held(p.now()); !until.IsZero() {
+	if until, code := p.box.held(p.now(), proof); !until.IsZero() {
 		v.MailboxHeldUntil, v.MailboxHeldFor = &until, code
 	}
 	seen := map[string]bool{}

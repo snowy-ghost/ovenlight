@@ -2312,21 +2312,47 @@ func TestMailboxScenarios(t *testing.T) {
 		s.write("coach")
 		s.write("zeta")
 		s.live(time.Hour)
-		if until, _ := s.d.pilot.box.held(s.clock.now()); s.current(coach) || !s.current(zeta) || s.putsTo(slotOf(t, coach.device)) != 2 || !until.IsZero() {
+		if held := s.d.pilot.view().MailboxHeldUntil; s.current(coach) || !s.current(zeta) || s.putsTo(slotOf(t, coach.device)) != 2 || held != nil {
 			t.Fatalf("an hour with coach's copy past the quota: coach's current %v, sent %d times; zeta's current %v; held until %v",
-				s.current(coach), s.putsTo(slotOf(t, coach.device))-1, s.current(zeta), until)
+				s.current(coach), s.putsTo(slotOf(t, coach.device))-1, s.current(zeta), held)
 		}
 		over(slotOf(t, coach.device), slotOf(t, zeta.device))
 		s.write("coach")
 		s.write("zeta")
 		s.live(mailboxAfterWrite)
-		if until, code := s.d.pilot.box.held(s.clock.now()); !until.Equal(s.clock.now().Add(time.Hour)) || code != push.CodeOverQuota {
-			t.Errorf("after a second object past the quota, held until %v for %q", until, code)
+		if v := s.d.pilot.view(); v.MailboxHeldUntil == nil || !v.MailboxHeldUntil.Equal(s.clock.now().Add(time.Hour)) || v.MailboxHeldFor != push.CodeOverQuota {
+			t.Errorf("after a second object past the quota, held until %v for %q", v.MailboxHeldUntil, v.MailboxHeldFor)
 		}
 		s.refuseFor(nil)
 		s.live(time.Hour)
 		if !s.current(coach) || !s.current(zeta) {
 			t.Errorf("after the hold: coach's current %v, zeta's %v", s.current(coach), s.current(zeta))
+		}
+	}})
+	// A refusal of this computer holds the mailbox back only under the proof the relay
+	// refused: under a newer one an answer hands on, a round goes at once.
+	cases = append(cases, scenario{"31 a refusal, then a new proof", func(t *testing.T, s *scene) {
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		s.refuseFor(func(path string) *push.Error {
+			if path == "/v1/box/index" {
+				return &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}
+			}
+			return nil
+		})
+		s.write("coach")
+		s.live(mailboxAfterWrite)
+		if s.d.pilot.view().MailboxHeldUntil == nil {
+			t.Fatal("no hold after the relay refused the computer")
+		}
+		s.refuseFor(nil)
+		old, _ := s.d.pilot.current()
+		s.d.pilot.answered(old, signedTransaction(monthly, wireT0.Add(60*24*time.Hour)), time.Time{})
+		if held := s.d.pilot.view().MailboxHeldUntil; held != nil {
+			t.Errorf("under the new proof, held until %v", held)
+		}
+		if s.tick(0); !s.current(owner) {
+			t.Error("the write didn't land under the new proof")
 		}
 	}})
 	for _, c := range cases {
