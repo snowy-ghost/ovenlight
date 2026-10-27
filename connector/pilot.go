@@ -793,6 +793,16 @@ func (d *daemon) sweepPush() {
 	if !loaded {
 		return
 	}
+	// A guest's phone moved to another person (moveDevice) keeps its registrations, as that
+	// person, so it isn't told it was removed.
+	if err := d.pilot.reg.Rename(func(reg push.Registration) string {
+		if g := d.sh.guestFor(reg.Device, reg.App); !reg.Owner && g != nil {
+			return g.UserID()
+		}
+		return reg.UserID
+	}); err != nil {
+		log.Printf("notifications: renaming the registrations of moved devices: %v", err)
+	}
 	keep := d.reachesApp(cfg)
 	// The mailbox learns of each first, so a round that finds the registration gone also
 	// finds its revocation.

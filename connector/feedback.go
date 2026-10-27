@@ -215,7 +215,7 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 		return
 	}
 	fb := Feedback{ID: newID(), At: time.Now(), App: app.Slug, From: c.displayName(), Role: string(c.Role), UserID: c.userID(),
-		Device: c.DeviceName, PageURL: stripControl(req.PageURL, false), Note: note}
+		Device: c.DeviceName, DeviceID: c.DeviceID, PageURL: stripControl(req.PageURL, false), Note: note}
 	if img != nil {
 		dir := feedbackDir(d.stateDir)
 		fb.Screenshot, fb.ScreenshotBytes = fb.ID+".png", len(img)

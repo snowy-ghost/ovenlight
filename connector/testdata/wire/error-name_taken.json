@@ -1,0 +1,4 @@
+{
+  "error": "someone here is already called \"sam\"; join under another name",
+  "code": "name_taken"
+}

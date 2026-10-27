@@ -179,6 +179,22 @@ func (r *Registry) Keep(keep func(Registration) bool) error {
 	return r.save(regs)
 }
 
+// Rename gives each registration the user ID userID returns for it.
+func (r *Registry) Rename(userID func(Registration) string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	regs, changed := slices.Clone(r.regs), false
+	for i := range regs {
+		if id := userID(regs[i]); id != regs[i].UserID {
+			regs[i].UserID, changed = id, true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return r.save(regs)
+}
+
 // For is the app's registrations that match.
 func (r *Registry) For(app string, match func(Registration) bool) []Registration {
 	r.mu.Lock()
