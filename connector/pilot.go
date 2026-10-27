@@ -526,8 +526,8 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	// The app was removed from Ovenlight on this phone, which deleted its key: nothing
 	// sealed for that key, the sleep alert included, would open. A change the registry
 	// can't save is made all the same (see push.Registry), a registration's too, so what
-	// follows from it goes, but the answer is 500 until it's saved: the phone sends the
-	// removal again until then.
+	// follows from it goes, though the answer is 500. A removal's stays 500 until it's
+	// saved, so the phone sends it again until then.
 	if body.Remove {
 		removed, err := p.reg.Remove(slug, c.DeviceID, body.Key, c.userID())
 		if removed {
