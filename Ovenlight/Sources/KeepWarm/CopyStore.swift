@@ -125,9 +125,10 @@ struct CopyStore: Sendable {
         directory(for: storeID).appendingPathComponent("made")
     }
 
-    /// When the store's copy was made, kept beside it and readable while the iPhone is
-    /// locked, after its first unlock, where the copy isn't: a revocation made before the
-    /// copy here is stale.
+    /// When the store's copy was made, or when it came if that's sooner, kept beside it and
+    /// readable while the iPhone is locked, after its first unlock, where the copy isn't: a
+    /// revocation or a copy made before it is stale. A copy can't have been made after it
+    /// came, so one from a computer whose clock ran ahead holds back nothing made since.
     func made(of storeID: UUID) -> Date? {
         (try? String(contentsOf: madeFile(storeID), encoding: .utf8)).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
     }
@@ -252,18 +253,19 @@ struct CopyStore: Sendable {
     }
 
     /// Makes `manifest` the store's copy, fetched at `fetched`: its bodies must all be
-    /// here, and it mustn't be older than the copy it replaces, which may have come from the
-    /// computer or the mailbox. Bodies it doesn't name then go.
+    /// here, and it mustn't be older than the copy it replaces (`made(of:)`), which may have
+    /// come from the computer or the mailbox. Bodies it doesn't name then go.
     func commit(manifest raw: Data, fetched: Date, for storeID: UUID) throws {
         guard let manifest = CopyManifest.decode(raw),
               manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }),
-              copy(for: storeID, now: fetched).map({ $0.manifest.made <= manifest.made }) ?? true else { throw CocoaError(.fileWriteUnknown) }
+              copy(for: storeID, now: fetched).map({ (made(of: storeID) ?? $0.manifest.made) <= manifest.made }) ?? true
+        else { throw CocoaError(.fileWriteUnknown) }
         let stamp = ISO8601DateFormatter().string(from: fetched)
         let file = Data(#"{"fetched":"\#(stamp)","manifest":"#.utf8) + raw + Data("}".utf8)
         try prepare(storeID)
         try file.write(to: copyFile(storeID), options: [.atomic, .completeFileProtection])
         // After the copy, so a write cut short leaves it older, never newer, than the copy.
-        try? Data(String(manifest.made.timeIntervalSince1970).utf8)
+        try? Data(String(min(manifest.made, fetched).timeIntervalSince1970).utf8)
             .write(to: madeFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched)) }
         let named = Set(manifest.entries.map(\.body))

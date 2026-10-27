@@ -340,7 +340,7 @@ struct Mailbox: Sendable {
                 return await stage(sealed, etag: etag, copy: copy, sealedBodies: manifest.sealedBodies, for: target) ? .staged : .failed
             }
             // The later of this copy and the one here, direct or not, stays.
-            if let here = store.copy(for: target.storeID, now: now), here.manifest.made > copy.made {
+            if let here = store.copy(for: target.storeID, now: now), (store.made(of: target.storeID) ?? here.manifest.made) > copy.made {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged
             }

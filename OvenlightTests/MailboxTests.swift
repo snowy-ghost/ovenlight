@@ -469,15 +469,54 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(bodyText(), vectors.body.plain)
     }
 
-    /// A copy brought from the computer, made at `made`.
-    private func commitDirect(made: String, into storeID: UUID) throws {
+    /// A copy made while its computer's clock ran ahead counts as made when it came: copies
+    /// made after that, direct or from the mailbox, replace it, and one made before it came
+    /// still doesn't.
+    func testACopyFromAheadOfThePhonesClockHoldsBackNoLaterCopy() async throws {
+        let came = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:00:00Z"))
+        try commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
+        XCTAssertThrowsError(try commitDirect(made: "2026-10-23T17:59:00Z", into: storeID, fetched: came + 120), "made before it came")
+        try commitDirect(made: "2026-10-23T18:10:00Z", into: storeID, fetched: came + 660)
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T18:10:00Z"))
+
+        try setUpWithError()
+        try commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated, "the mailbox's, made at 18:30")
+        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"))
+    }
+
+    /// A revocation made after a copy from ahead of the phone's clock came applies, by fetch
+    /// and by wake, and one made before it came is still refused.
+    func testARevocationAfterACopyFromAheadOfThePhonesClockApplies() async throws {
+        let came = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:00:00Z"))
+        try commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
+        try serve("removed")
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .removed, "made at 18:31")
+        XCTAssertNil(store.copy(for: storeID, now: now))
+
+        try setUpWithError()
+        try commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
+        let woken = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
+        XCTAssertEqual(woken, .removed)
+
+        try setUpWithError()
+        try commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came + 3600)
+        let stale = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
+        XCTAssertEqual(stale, .refused, "made before the copy came")
+        XCTAssertEqual(bodyText(), vectors.body.plain)
+    }
+
+    /// A copy brought from the computer, made at `made`, which came at `fetched` (`now` unless given).
+    private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil) throws {
         let body = Data(vectors.body.plain.utf8)
         try store.writeBody(body, hash: vectors.body.sha256, in: storeID)
         let manifest = try JSONSerialization.data(withJSONObject: [
             "version": 1, "made": made,
             "entries": [["path": "/", "status": 200, "headers": [:], "body": vectors.body.sha256, "size": body.count]],
         ])
-        try store.commit(manifest: manifest, fetched: now, for: storeID)
+        try store.commit(manifest: manifest, fetched: fetched ?? now, for: storeID)
     }
 
     /// An invite's starter copy opens in a store of its own, only when the link's key signed it.
