@@ -16,7 +16,8 @@ struct Membership: Codable, Identifiable, Equatable {
     /// The part of the app names after the first label; with the control URL it tells
     /// one owner's network from another.
     var networkDomain: String
-    /// What the owner called this person, as the latest invite said.
+    /// This phone's person's name in the owner's network, as a claim answered or whoami says
+    /// now. Never an invite's `to`: a claim that hasn't landed names no one yet.
     var guestName: String
     var created: Date
     /// The node registered with an invite key at least once. From then on it restarts
@@ -33,7 +34,7 @@ struct Membership: Codable, Identifiable, Equatable {
         ownerName = invite.owner
         controlURL = invite.control
         networkDomain = invite.networkDomain
-        guestName = invite.to
+        guestName = ""
         self.created = created
         joined = false
         pendingClaims = []
