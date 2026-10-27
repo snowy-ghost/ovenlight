@@ -508,6 +508,36 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(bodyText(), vectors.body.plain)
     }
 
+    /// A claim of an app already here gives it a fresh push key, which its next registration
+    /// carries, and keeps its data: a record sealed to the old key, as a wake held back since
+    /// the owner removed the person, or a relay's replay, brings it, opens nowhere.
+    @MainActor
+    func testAClaimOfAnAppAlreadyHereMakesAFreshPushKey() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: "m1", sharedBy: "Riley"))
+        defer { PushKeys.delete(host: host) }
+        let old = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        try commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID)
+
+        let claimed = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: "m1", sharedBy: "Riley"))
+        XCTAssertEqual(claimed.dataStoreID, app.dataStoreID)
+        let body = try XCTUnwrap(PushRegistration(defaults: defaults).due(claimed)?.body)
+        let fresh = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: false))
+        XCTAssertNotEqual(fresh.rawRepresentation, old.rawRepresentation)
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["key"] as? String, PushKeys.publicKey(of: fresh))
+        let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": "removed", "host": host, "seq": 1,
+                                                                "made": "2026-10-23T18:31:00Z", "entries": []])
+        var sender = try HPKE.Sender(recipientKey: old.publicKey, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
+        let record = sender.encapsulatedKey + (try sender.seal(plain))
+        let revoked = await mailbox.revoke(record, for: try XCTUnwrap(MailboxRefresh.target(for: claimed)), now: now)
+        XCTAssertEqual(revoked, .failed, "sealed to the old key")
+        XCTAssertNotNil(store.copy(for: claimed.dataStoreID, now: now))
+    }
+
     /// A copy brought from the computer, made at `made`, which came at `fetched` (`now` unless given).
     private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil) throws {
         let body = Data(vectors.body.plain.utf8)

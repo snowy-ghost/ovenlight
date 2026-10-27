@@ -117,7 +117,9 @@ final class AppRegistry: ObservableObject {
     /// Adds an app someone shared, once its invite is claimed, or, as a starter opening until
     /// `starterExpires`, from the starter copy in `dataStoreID` that invite `starterInvite`
     /// opened while its claim waits. An app already listed for that host in that membership is
-    /// returned with its storage kept. A starter listed there, whichever of the host's invites
+    /// returned with its storage kept, and a claim of it gives it a fresh push key: a record
+    /// sealed to the old one, from before the owner removed this person and invited them back,
+    /// then opens nowhere. A starter listed there, whichever of the host's invites
     /// opened it, becomes the claimed app: it takes the claim's names in place of the link's,
     /// stops being a starter, and starts in a fresh data store, since whoever relayed the link
     /// could have signed the starter. Every app of the membership takes the owner's name as
@@ -145,6 +147,9 @@ final class AppRegistry: ObservableObject {
                 apps[index].dataStoreID = UUID()
                 save()
                 Task { await Self.removeDataStore(starterStore) }
+            } else if starterExpires == nil {
+                // The registration after the claim takes the new key to the connector.
+                PushKeys.delete(host: host)
             }
             return apps[index]
         }

@@ -533,7 +533,9 @@ one someone shared, when its host is a `ts.net` name:
   The owner is asked for full authorization after buying Pilot Light.
 - **The keys:** one for each app, made on first use and kept in the Keychain in a group
   the notification extension shares, readable after the first unlock, on this device only.
-  Each app's connector gets only that app's public key, and removing the app deletes it.
+  Each app's connector gets only that app's public key, and removing the app deletes it. A
+  claim of an app already on the phone, as after the owner removed the person and invited
+  them back, replaces its key, so nothing sealed to the old one opens.
 - **Opening:** the notification extension tries each app's key. It shows an app's message,
   under the app's name and grouped by its host, only when the key that opened it is that
   host's, and a sleep alert only when that key is one of the owner's own apps'. So a
