@@ -908,6 +908,60 @@ class KeepWarmTests {
     }
 
     /**
+     * A move without Pilot Light: the look whose whoami names this phone's person anew brings the
+     * new person's copy at once, though the copy here came a minute ago. A look that names the
+     * same person leaves a copy that recent alone, and so does the look after the move's fetch has
+     * asked.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAMovedPhoneFetchesItsNewPersonsCopyAtOnce() = runTest {
+        val clients = FakeClients()
+        val folder = Files.createTempDirectory("nodes").toFile().also(roots::add)
+        val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
+        val nodes = NodeManager(
+            clients, MemoryStore(), MembershipStore(ovenlight), File(folder, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        val registry = offlineRegistry(ovenlight)
+        val guests = GuestManager(nodes, registry, Router(), backgroundScope, { testScheduler.currentTime }, {})
+        var user = "Kim"
+        clients.anyStatus = status("Running", peers = """"k1":{"HostName":"recipes","DNSName":"$appHost.","OS":"linux","Online":true,"UserID":1}""")
+        clients.respond = { request ->
+            when (request.url.encodedPath) {
+                "/__ovenlight/claim" -> FetchResponse(200, """{"name":"Kim"}""".toByteArray())
+                "/__ovenlight/whoami" -> FetchResponse(200, """{"role":"guest","user":"$user"}""".toByteArray())
+                else -> null
+            }
+        }
+        guests.accept(
+            InviteLink.parse(
+                URI(
+                    "ovenlight://join?app=recipes&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=$appHost&invite=9d8c7b6a5f" +
+                        "&key=" + "tskey-auth-" + "kGuest1-NotReal" + "&name=Recipe+Box&owner=Riley&to=Kim&v=1",
+                ),
+                allowLocalHTTP = false,
+            ),
+        )
+        advanceTimeBy(5_000)
+        val app = registry.apps.single()
+        nodes.pollingPaused = true
+        saveCopy(recipeBox, shared, app.dataStoreID, fetched = Instant.now().minusSeconds(60))
+        nodes.appsForCopies = { registry.apps }
+        nodes.rediscover()
+        assertNull("a look that named the same person fetched a copy a minute old", KeepWarmSession.fetches[app.dataStoreID])
+        user = "Annie"
+        nodes.rediscover()
+        assertNotNull("the look that named Annie left her Kim's copy", KeepWarmSession.fetches[app.dataStoreID])
+        advanceTimeBy(KeepWarm.settle.inWholeMilliseconds + 1)
+        // It asks off the test's thread.
+        KeepWarmSession.fetches[app.dataStoreID]?.join()
+        assertEquals(1, clients.copySessions)
+        nodes.rediscover()
+        assertNull("the move's fetch asked, and the next look fetched again", KeepWarmSession.fetches[app.dataStoreID])
+    }
+
+    /**
      * A look's fetch that asked and found no copy, as a guest's does before their first opening
      * since Keep Warm covered guests, doesn't stand for the page's: the app opened just after
      * still fetches once its page has settled, since its load is what makes the copy. A look's
