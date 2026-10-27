@@ -76,6 +76,8 @@ class GuestManager(
             }
         }
         node.onAppNames = { names -> registry.renameShared(id, names) }
+        // Moving the phone to another person renames it there.
+        node.onGuestName = { name -> if (store[id]?.let { it.guestName != name } == true) store.update(id) { it.copy(guestName = name) } }
         // The connector can't say "not invited" through a path that's gone: the owner stopped
         // sharing an app with a guest who keeps another (see GuestProbe.absentHosts).
         node.onPeersGone = { hosts ->
@@ -119,13 +121,15 @@ class GuestManager(
         }
     }
 
-    private fun resume(inviteID: String, membershipID: String) {
-        if (inviteID in inFlight) return
+    /** Whether it started the join again. */
+    private fun resume(inviteID: String, membershipID: String): Boolean {
+        if (inviteID in inFlight) return false
         val phase = mutablePhases.value[inviteID]
-        if (phase is JoinPhase.Failed && !phase.error.isRetryable) return
+        if (phase is JoinPhase.Failed && !phase.error.isRetryable) return false
         // A taken name is sent again only once another is typed (rename).
-        if (phase is JoinPhase.NameTaken) return
+        if (phase is JoinPhase.NameTaken) return false
         scope.launch { run(inviteID, membershipID) }
+        return true
     }
 
     // Joining
@@ -156,21 +160,24 @@ class GuestManager(
         // Claimed again even for an app already here: after the owner removed it, a new
         // invite must reach the connector (an old link just fails quietly). An existing
         // membership keeps its names until this invite's claim succeeds.
-        var membership = store.membership(invite) ?: Membership(invite)
-        if (Claim.registersAgain(invite, membership, registry.apps)) {
-            // Registered again with the group's key, its node is a new device: the invites it
-            // waits on lose theirs, as at leave.
-            log("${membership.id}: no app yet, registering again for group invite ${invite.invite}")
-            for (claim in membership.pendingClaims) {
-                setPhase(claim.invite.invite, null)
-                starterApp(claim.invite.invite)?.let { registry.remove(it.id) }
-            }
-            nodes.guestNode(membership.id)?.logOutAndForget()
-            membership = membership.copy(joined = false, pendingClaims = emptyList())
-        }
-        membership = membership.awaiting(invite, wallClock(), name)
+        val membership = (store.membership(invite) ?: Membership(invite)).awaiting(invite, wallClock(), name)
         store.upsert(membership)
-        run(invite.invite, membership.id)
+        start(invite.invite, membership.id)
+    }
+
+    /**
+     * Runs the join, or, for a group invite's claim waiting for those before it ([Claim.waits]),
+     * starts those: it follows them (see [run]).
+     */
+    private suspend fun start(inviteID: String, membershipID: String) {
+        val membership = store[membershipID]
+        if (Claim.waits(inviteID, membership)) {
+            setPhase(inviteID, JoinPhase.Joining)
+            val ahead = membership!!.pendingClaims.takeWhile { it.invite.invite != inviteID }
+            val started = ahead.filter { resume(it.invite.invite, membershipID) }
+            if (started.isNotEmpty() || ahead.any { it.invite.invite in inFlight }) return
+        }
+        run(inviteID, membershipID)
     }
 
     /** Sends a group invite's claim again with another name, after the one typed was taken. */
@@ -184,7 +191,7 @@ class GuestManager(
     /** Try Again after a network failure. */
     suspend fun retry(inviteID: String) {
         val id = membershipID(inviteID) ?: return
-        run(inviteID, id)
+        start(inviteID, id)
     }
 
     /**
@@ -201,6 +208,11 @@ class GuestManager(
         starter?.let { registry.remove(it.id) }
         collectOrphans()
         if (store[id] != null && GuestCleanup.isRegistering(membership, inviteID)) nodes.guestNode(id)?.stop()
+        // A group claim that waited for this one goes on.
+        val next = membership.pendingClaims.getOrNull(1)
+        if (membership.pendingClaims.first().invite.invite == inviteID && next != null && Claim.waits(next.invite.invite, membership) && store[id] != null) {
+            resume(next.invite.invite, id)
+        }
     }
 
     /**
@@ -248,6 +260,12 @@ class GuestManager(
         } finally {
             inFlight.remove(inviteID)
         }
+        // The group claims that waited for this one go on, or say why they still wait.
+        val membership = store[membershipID]
+        if (membership == null || Claim.waits(inviteID, membership)) return@withContext
+        for (claim in membership.pendingClaims) {
+            if (claim.invite.isGroup && claim.invite.invite != inviteID) resume(claim.invite.invite, membershipID)
+        }
     }
 
     private suspend fun inOrder(membershipID: String, work: suspend () -> Unit) {
@@ -262,6 +280,18 @@ class GuestManager(
     }
 
     private suspend fun join(inviteID: String, membershipID: String) {
+        nodes.guestNode(membershipID)?.let { node ->
+            if (Claim.waits(inviteID, store[membershipID])) {
+                log("invite $inviteID waits for the claims before it")
+                return fail(inviteID, membershipID, JoinError.Network, node)
+            }
+        }
+        store[membershipID]?.takeIf { Claim.registersAgain(inviteID, it, registry.apps) }?.let {
+            // Registered again with the group's key, its node is a new device.
+            log("$membershipID: no app and no other claim, registering again for group invite $inviteID")
+            nodes.guestNode(membershipID)?.logOutAndForget()
+            store.update(membershipID) { it.copy(joined = false) }
+        }
         val invite = pendingInvite(inviteID, membershipID)
         val node = nodes.guestNode(membershipID)
         if (invite == null || node == null) {
@@ -296,7 +326,7 @@ class GuestManager(
             setPhase(inviteID, null) // canceled by the person
             return
         }
-        if (up != null) return fail(inviteID, membershipID, up, node)
+        if (up != null) return fail(inviteID, membershipID, up.registering(group = invite.isGroup), node)
         // The key must have put the node in the network the invite names; a link that pairs
         // someone's app with another network's key would otherwise claim there.
         val suffix = node.magicDNSSuffix()
