@@ -520,6 +520,45 @@ final class PushRegistrationTests: XCTestCase {
         for id in left { await nodes.removeGuest(id) }
     }
 
+    /// Invited again after leaving, while the removal is still owed: the phone joins as a new
+    /// one, never through the membership kept to send the removal, which finishes it from its
+    /// own node. Nothing of the old one names the new join.
+    func testAnInviteAfterLeavingJoinsAsANewPhone() async throws {
+        let guests = GuestManager.shared, nodes = NodeManager.shared, registration = PushRegistration.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let saved = UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
+        defer { UserDefaults.standard.set(saved, forKey: PushRegistration.pendingKey) }
+        let host = "chores.tailabc123.ts.net"
+        func invite(group: Bool = false) -> InviteLink {
+            InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
+                       invite: UUID().uuidString, host: host, name: "Chores", to: group ? "" : "Sam", group: group ? true : nil)
+        }
+        let first = invite()
+        await guests.accept(first)
+        let left = try XCTUnwrap(guests.membershipID(for: first.invite))
+        XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: left, sharedBy: "Riley"))
+        XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true))
+        nodes.memberships.update(left) { $0.guestName = "Sam" }
+        await guests.leave(left)
+        XCTAssertTrue(registration.owes(through: left))
+
+        let again = invite(group: true)
+        XCTAssertNil(guests.knownName(for: again), "the name field starts empty")
+        XCTAssertEqual(guests.preflight(again), .ready)
+        await guests.accept(again, name: "Sam")
+        let joined = try XCTUnwrap(guests.membershipID(for: again.invite))
+        XCTAssertNotEqual(joined, left, "it joined through the membership kept to send the removal")
+        XCTAssertTrue(registration.owes(through: left), "the removal still goes from its own node")
+        XCTAssertNotNil(nodes.guestNode(left))
+        await guests.cancel(again.invite)
+        await nodes.removeGuest(joined)
+        await nodes.removeGuest(left)
+    }
+
     func testANotificationsPageStaysOnItsApp() throws {
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!)
         XCTAssertEqual(Router.page("/today?x=1#y", of: app)?.absoluteString, "https://chores.example.ts.net/today?x=1#y")

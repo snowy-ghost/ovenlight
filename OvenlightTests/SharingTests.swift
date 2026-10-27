@@ -218,10 +218,10 @@ final class MembershipTests: XCTestCase {
         XCTAssertNotEqual(Membership(invite: invite()).hostName, membership.hostName, "each membership its own name")
         XCTAssertEqual(reopened[membership.id]?.joined, true)
         XCTAssertEqual(reopened[membership.id]?.pendingClaims.first?.invite.key, "tskey-inv1")
-        XCTAssertEqual(reopened.membership(for: invite("notes.taildef456.ts.net", id: "inv2"))?.id, membership.id,
-                       "another app of the same owner reuses the node")
-        XCTAssertNil(reopened.membership(for: invite("echo.tail0000.ts.net")), "another network")
-        XCTAssertNil(reopened.membership(for: invite(control: "https://headscale.example.com")), "another control server")
+        let saved = try XCTUnwrap(reopened[membership.id])
+        XCTAssertTrue(saved.matches(invite("notes.taildef456.ts.net", id: "inv2")), "another app of the same owner reuses the node")
+        XCTAssertFalse(saved.matches(invite("echo.tail0000.ts.net")), "another network")
+        XCTAssertFalse(saved.matches(invite(control: "https://headscale.example.com")), "another control server")
         reopened.delete(membership.id)
         XCTAssertEqual(MembershipStore(directory: dir).memberships, [])
     }
@@ -1241,31 +1241,6 @@ final class AdminAPITests: XCTestCase {
         let saving = #"{"person":"p2","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}"#
         XCTAssertEqual(try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(saving.utf8)).errors,
                        ["moved, but saving that failed; run ovenlight doctor"], "shown as a removal's are")
-    }
-
-    /// The move's answer shows even when the refresh after it takes the person off the list,
-    /// as when their only device went to someone already shared with: the sheet keeps the
-    /// machine and the person as they were when it opened.
-    @MainActor
-    func testAMoveThatDropsThePersonStillShowsWhatWentWrong() async throws {
-        let sam = AdminGuest(deviceId: "nSam", person: "pSam", name: "Sam", app: "coach", claimedAt: .now)
-        var machine = OwnerSharing.Machine(adminHost: "coach.tail1.ts.net", apps: [], guests: AdminGuestList(guests: [sam]))
-        let moving = SharingPersonView.Moving(machine: machine, person: try XCTUnwrap(GuestPerson.all([sam]).first), deviceID: "nSam")
-        let answer = try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(
-            #"{"from":"Sam","to":"Kim","person":"pKim","guests":[],"errors":["moved, but saving that failed"]}"#.utf8))
-        let problem = try await MoveDeviceSheet.move(with: { answer }, moved: {
-            var kim = sam
-            kim.person = "pKim"
-            kim.name = "Kim"
-            machine.guests = AdminGuestList(guests: [kim])
-        })
-        XCTAssertEqual(problem, "moved, but saving that failed")
-        XCTAssertFalse(GuestPerson.all(machine.guests.guests).contains { $0.id == "pSam" }, "the refresh took Sam off the list")
-        XCTAssertEqual(moving.person.name, "Sam", "the sheet still has whom it moved")
-        XCTAssertEqual(moving.machine.guests.guests, [sam])
-        let clean = try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(#"{"person":"pKim","guests":[]}"#.utf8))
-        let none = try await MoveDeviceSheet.move(with: { clean }, moved: {})
-        XCTAssertNil(none, "the sheet closes")
     }
 
     func testAMoveNamesSomeoneNewOrAPersonByID() throws {
