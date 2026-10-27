@@ -64,6 +64,40 @@ struct ProblemLabel: View {
     }
 }
 
+/// The words for group invites and moving a device, on the owner's sharing screens.
+enum SharingCopy {
+    static let inviteGroup = "Invite a Group"
+    static let groupName = "Group name"
+    static let groupNamePrompt = "Family chat"
+    static let groupFooter = "One link for up to 10 phones, for 3 days. Each person types their name as they join. Anyone with the link can join, so share it only in a chat you trust."
+    static func groupPlaces(_ places: Int) -> String { "For up to \(places) phones." }
+    static func groupResult(appName: String) -> String {
+        "Anyone with the link can join without your approval and reaches only \(appName). Share it only in a chat you trust."
+    }
+
+    /// An open invite's row: whom it's for, then what it is and when it expires.
+    static func inviteTitle(_ invite: AdminInvite) -> String { invite.group ? invite.to : "For \(invite.to)" }
+    static func inviteDetail(_ invite: AdminInvite, now: Date = .now) -> String {
+        let kind = invite.group ? "Group, \(invite.joined) of \(invite.places) joined" : invite.review == true ? "Review invite" : "Unused"
+        return "\(kind), expires \(invite.expiresIn(now: now))"
+    }
+
+    static let thisIsSomeoneElse = "This Is Someone Else…"
+    static let someoneElse = "Someone Else"
+    static let someoneYouShareWith = "Someone You Share With"
+    static let someoneNew = "Someone New"
+    static let move = "Move"
+    /// A guest device as the owner knows it: whose it is, and when it joined when they have
+    /// several. Its name in the network is random, and would say nothing.
+    static func device(of person: String, joined: Date?, titled: Bool = false) -> String {
+        let device = "\(person)’s \(titled ? "Device" : "device")"
+        return joined.map { "\(device) from \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? device
+    }
+    static func moveTitle(_ device: String) -> String { "Who Uses \(device)?" }
+    static func moveFooter(_ device: String, from person: String) -> String {
+        "\(device) moves with all its apps. Apps see the new person from now on. What was done in an app as \(person) stays with \(person)."
+    }
+}
 
 /// The owner's controls for their connectors: apps and who they're shared with, and
 /// feedback. Admin credentials never leave the machines; Ovenlight asks each connector
@@ -294,15 +328,10 @@ struct SharingAppView: View {
                     if !invites.isEmpty {
                         Section {
                             ForEach(invites) { invite in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("For \(invite.to)")
-                                    Text("\(invite.review == true ? "Review invite" : "Unused"), expires \(invite.expiresIn())")
-                                        .font(.caption).foregroundStyle(Color.secondaryText)
-                                }
-                                .accessibilityElement(children: .combine)
-                                .swipeActions {
-                                    Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
-                                }
+                                GuestPersonRow(name: SharingCopy.inviteTitle(invite), detail: SharingCopy.inviteDetail(invite))
+                                    .swipeActions {
+                                        Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
+                                    }
                             }
                         } header: {
                             Text("Open Invites")
@@ -405,12 +434,14 @@ struct InviteComposer: View {
     @EnvironmentObject private var registry: AppRegistry
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var groupName = ""
     @State private var working = false
     @State private var error: String?
     @State private var result: AdminShareResult?
     @FocusState private var focused: Bool
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var groupLabel: String { groupName.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var people: [GuestPerson] { GuestPerson.everyone(in: machine.guests) }
     private var choices: [GuestPerson] { GuestPerson.invitable(in: machine.guests) }
@@ -458,6 +489,13 @@ struct InviteComposer: View {
                                 Text("Someone You’ve Shared With")
                             } footer: {
                                 Text("Choose someone here and your apps see them as one person, on every device.")
+                            }
+                            .ovenlightRows()
+                        }
+                        if machine.guests.offersGroupInvites {
+                            Section {
+                                NavigationLink { groupForm } label: { Label(SharingCopy.inviteGroup, systemImage: "person.3") }
+                                    .disabled(working)
                             }
                             .ovenlightRows()
                         }
@@ -510,6 +548,33 @@ struct InviteComposer: View {
         }
     }
 
+    private var groupForm: some View {
+        Form {
+            Section {
+                TextField(SharingCopy.groupName, text: $groupName, prompt: Text(SharingCopy.groupNamePrompt))
+                    // A field with a prompt passes neither its title nor a name to VoiceOver.
+                    .accessibilityLabel(SharingCopy.groupName)
+                    .submitLabel(.done)
+                    .onSubmit { Task { await create(group: true) } }
+            } footer: {
+                footer(SharingCopy.groupFooter)
+            }
+            .ovenlightRows()
+        }
+        .ovenlightGroupedBackground()
+        .navigationTitle(SharingCopy.inviteGroup)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                if working {
+                    ProgressView()
+                } else {
+                    Button("Create") { Task { await create(group: true) } }
+                        .disabled(groupLabel.isEmpty || groupLabel.count > 64)
+                }
+            }
+        }
+    }
+
     @ViewBuilder private func footer(_ text: String) -> some View {
         if let error {
             Label(error, systemImage: "exclamationmark.triangle.fill").labelStyle(.warning)
@@ -518,11 +583,12 @@ struct InviteComposer: View {
         }
     }
 
-    /// Invites someone new by name, or, given a person, someone already shared with.
-    private func create(_ person: GuestPerson? = nil) async {
+    /// Invites someone new by name, or, given a person, someone already shared with, or a
+    /// group by its label.
+    private func create(_ person: GuestPerson? = nil, group: Bool = false) async {
         error = nil
-        let who = person?.name ?? trimmed
-        guard !who.isEmpty, person != nil || namesake == nil, !working else { return }
+        let who = group ? groupLabel : person?.name ?? trimmed
+        guard !who.isEmpty, who.count <= 64, group || person != nil || namesake == nil, !working else { return }
         // Not even Face ID while the phone's own connection is down: nothing could reach the
         // computer. One that is up, retrying the computers that didn't answer, may reach it.
         guard NodeManager.shared.owner.state == .ready || NodeManager.shared.owner.state.isRetrying else {
@@ -539,7 +605,9 @@ struct InviteComposer: View {
         }
         defer { client.session.finishTasksAndInvalidate() }
         do {
-            let shared = if let person {
+            let shared = if group {
+                try await client.createGroupInvite(groupLabel, app: app.slug)
+            } else if let person {
                 try await client.createInvite(person: person.id, app: app.slug)
             } else {
                 try await client.createInvite(to: trimmed, app: app.slug)
@@ -572,7 +640,7 @@ struct InviteResultView: View {
                         Text("Invite for \(invite.to)")
                             .font(.display(.title2))
                             .accessibilityAddTraits(.isHeader)
-                        Text("Works once. Expires \(invite.expiresIn()), at \(invite.expires.formatted(date: .omitted, time: .shortened)).")
+                        Text("\(invite.group ? SharingCopy.groupPlaces(invite.places) : "Works once.") Expires \(invite.expiresIn()), at \(invite.expires.formatted(date: .omitted, time: .shortened)).")
                             .font(.subheadline)
                             .foregroundStyle(Color.secondaryText)
                     }
@@ -618,7 +686,8 @@ struct InviteResultView: View {
                         .controlSize(.large)
                         .sensoryFeedback(.success, trigger: copied)
                     }
-                    Text("\(invite.to) can join without your approval and reaches only \(appName). Until it’s used, the link works like a key, so send it privately.")
+                    Text(invite.group ? SharingCopy.groupResult(appName: appName)
+                         : "\(invite.to) can join without your approval and reaches only \(appName). Until it’s used, the link works like a key, so send it privately.")
                         .font(.footnote)
                         .foregroundStyle(Color.secondaryText)
                         .multilineTextAlignment(.center)

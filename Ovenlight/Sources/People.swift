@@ -201,8 +201,16 @@ struct SharingPersonView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var sharing = OwnerSharing.shared
     @State private var removing: Removal?
+    @State private var moving: Moving?
     @State private var working = false
     @State private var error: String?
+
+    /// A device "This Is Someone Else" moves, and when it joined when they have several.
+    struct Moving: Identifiable {
+        var deviceID: String
+        var joined: Date?
+        var id: String { deviceID }
+    }
 
     enum Removal: Equatable {
         case app(AdminApp)
@@ -238,13 +246,26 @@ struct SharingPersonView: View {
                 .ovenlightRows()
                 let devices = Dictionary(grouping: person.guests, by: \.deviceId).values
                     .sorted { $0.map(\.claimedAt).min()! < $1.map(\.claimedAt).min()! }
+                let moves = machine.guests.offersMove
                 if devices.count > 1 {
                     Section {
                         ForEach(devices, id: \.first!.deviceId) { guests in
-                            GuestPersonRow(name: "Joined \(guests.map(\.claimedAt).min()!.formatted(date: .abbreviated, time: .omitted))",
+                            let joined = guests.map(\.claimedAt).min()!
+                            GuestPersonRow(name: "Joined \(joined.formatted(date: .abbreviated, time: .omitted))",
                                            detail: GuestActivity(guests, since: since).caption)
                                 .swipeActions {
                                     Button("Remove", role: .destructive) { removing = .device(guests[0].deviceId) }
+                                    if moves {
+                                        Button(SharingCopy.someoneElse) { moving = Moving(deviceID: guests[0].deviceId, joined: joined) }
+                                            .tint(.accentColor)
+                                    }
+                                }
+                                .contextMenu {
+                                    if moves {
+                                        Button(SharingCopy.thisIsSomeoneElse, systemImage: "person.crop.circle.badge.questionmark") {
+                                            moving = Moving(deviceID: guests[0].deviceId, joined: joined)
+                                        }
+                                    }
                                 }
                         }
                     } header: {
@@ -258,6 +279,9 @@ struct SharingPersonView: View {
                     if working {
                         HStack { Spacer(); ProgressView(); Spacer() }
                     } else {
+                        if moves, devices.count == 1, let device = devices.first?.first?.deviceId {
+                            Button(SharingCopy.thisIsSomeoneElse) { moving = Moving(deviceID: device) }
+                        }
                         Button("Remove \(person.name)", role: .destructive) { removing = .everything }
                     }
                 }
@@ -274,6 +298,14 @@ struct SharingPersonView: View {
         .announcing(error)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await sharing.refresh(apps: registry.apps) }
+        // A person whose only device moved is gone from the list: back to it.
+        .sheet(item: $moving, onDismiss: { if person == nil, error == nil { dismiss() } }) { moving in
+            if let machine, let person {
+                MoveDeviceSheet(machine: machine, person: person, deviceID: moving.deviceID, joined: moving.joined) {
+                    await sharing.refresh(apps: registry.apps)
+                }
+            }
+        }
         .alert(removalTitle, isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
@@ -334,5 +366,110 @@ struct SharingPersonView: View {
         working = false
         // Gone from every app: back to the list, unless there's a problem to read here.
         if self.person == nil, error == nil { dismiss() }
+    }
+}
+
+/// "This Is Someone Else": a guest device, with every app it has, goes to someone the owner
+/// shares with or someone new, as when an invite meant for one person was opened by another.
+struct MoveDeviceSheet: View {
+    /// As it was when the sheet opened.
+    let machine: OwnerSharing.Machine
+    let person: GuestPerson
+    let deviceID: String
+    /// When the device joined, to tell it from the person's others.
+    var joined: Date?
+    let moved: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var chosen: GuestPerson?
+    @State private var name = ""
+    @State private var working = false
+    @State private var error: String?
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var choices: [GuestPerson] { GuestPerson.invitable(in: machine.guests).filter { $0.id != person.id } }
+
+    private var target: AdminMoveTarget? {
+        if let chosen { return .person(chosen.id) }
+        return trimmed.isEmpty || trimmed.count > 64 ? nil : .new(trimmed)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !choices.isEmpty {
+                    Section(SharingCopy.someoneYouShareWith) {
+                        ForEach(choices) { choice in
+                            Button {
+                                chosen = choice
+                                name = ""
+                            } label: {
+                                LabeledContent(choice.name) {
+                                    if chosen?.id == choice.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                                }
+                            }
+                            .tint(.primary)
+                            .accessibilityAddTraits(chosen?.id == choice.id ? .isSelected : [])
+                        }
+                    }
+                    .ovenlightRows()
+                }
+                Section {
+                    TextField("Their name, like Sam", text: $name)
+                        // Once a name is typed, VoiceOver would read only the name.
+                        .accessibilityLabel("Name")
+                        .textContentType(.name)
+                        .submitLabel(.done)
+                        .onChange(of: name) { if !name.isEmpty { chosen = nil } }
+                        .onSubmit { Task { await move() } }
+                } header: {
+                    Text(SharingCopy.someoneNew)
+                } footer: {
+                    if let error {
+                        ProblemLabel(error)
+                    } else {
+                        Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), from: person.name))
+                    }
+                }
+                .ovenlightRows()
+            }
+            .ovenlightGroupedBackground()
+            .navigationTitle(SharingCopy.moveTitle(SharingCopy.device(of: person.name, joined: joined, titled: true)))
+            .announcing(error)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if working {
+                        ProgressView()
+                    } else {
+                        Button(SharingCopy.move) { Task { await move() } }
+                            .disabled(target == nil)
+                    }
+                }
+            }
+        }
+        .holdingLinks(working)
+    }
+
+    private func move() async {
+        guard let target, !working else { return }
+        error = nil
+        // From the first tap, so a second one during Face ID can't move it twice.
+        working = true
+        defer { working = false }
+        guard await OwnerAuth.confirm("Move \(SharingCopy.device(of: person.name, joined: joined)) to \(chosen?.name ?? trimmed)") else { return }
+        guard let client = OwnerSharing.shared.client(for: machine) else {
+            error = AdminError.unreachable.message
+            return
+        }
+        defer { client.session.finishTasksAndInvalidate() }
+        do {
+            _ = try await client.moveDevice(deviceID, to: target)
+            await moved()
+            dismiss()
+        } catch {
+            self.error = AdminError.message(for: error)
+        }
     }
 }
