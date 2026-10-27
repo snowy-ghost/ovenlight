@@ -1332,6 +1332,49 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	}
 }
 
+// After a sleep long enough for its alert, the computer's short wakes in its sleep (a
+// Mac's Power Nap) arm no other: the next check-in waits until it has been awake
+// wakeQuiet. A wake before the alert went checks in at once, so none follows it.
+func TestSleepAlertDarkWakes(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	beats := func() int { return len(relay.calls("/v1/heartbeat")) }
+	// awake runs the heartbeat loop for span, a tick each 30 seconds.
+	awake := func(span time.Duration) {
+		for end := clock.now().Add(span); clock.now().Before(end); {
+			clock.add(30 * time.Second)
+			d.pilot.noteAwake()
+			d.heartbeat()
+		}
+	}
+	awake(time.Minute)
+	if beats() != 1 {
+		t.Fatalf("check-ins on starting: %d", beats())
+	}
+	clock.add(8 * time.Minute)
+	awake(30 * time.Second)
+	if beats() != 2 {
+		t.Fatalf("check-ins on waking from a sleep shorter than the relay waits: %d", beats()-1)
+	}
+	for range 8 {
+		clock.add(time.Hour)
+		awake(2 * time.Minute)
+	}
+	if beats() != 2 {
+		t.Errorf("check-ins in the night's short wakes: %d", beats()-2)
+	}
+	clock.add(time.Hour)
+	awake(wakeQuiet)
+	if beats() != 2 {
+		t.Errorf("check-ins within %v of waking: %d", wakeQuiet, beats()-2)
+	}
+	awake(time.Minute)
+	if beats() != 3 || d.pilot.st.Watched != d.pilot.st.Proof {
+		t.Errorf("check-ins once awake %v: %d, watched %v", wakeQuiet, beats()-2, d.pilot.st.Watched != "")
+	}
+}
+
 // A wall clock set back, as when one that ran an hour fast is corrected, holds back
 // neither the check-ins nor the asks about a renewal for the size of the jump.
 func TestSleepAlertClockSetBack(t *testing.T) {

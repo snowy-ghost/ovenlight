@@ -43,6 +43,11 @@ const (
 	// heartbeatEvery is how often the connector checks in with the relay while the
 	// sleep alert is on. The relay sends the alert after two missed check-ins.
 	heartbeatEvery = 5 * time.Minute
+	// wakeQuiet is how long the computer is awake after a sleep before a check-in arms
+	// the sleep alert again, once the relay's watch from before it has sent its alert. A
+	// Mac's short wakes in its sleep (Power Nap, maintenance) end sooner, so after one
+	// sleep's alert they bring no other.
+	wakeQuiet = 10 * time.Minute
 )
 
 const codeNotSubscribed = "not_subscribed"
@@ -89,6 +94,10 @@ type pilot struct {
 	tokens    map[string]string // notify token -> slug, for the apps the connector runs, new each run
 	notifyURL string
 	lastBeat  time.Time // the last check-in tried, on the wall clock
+	took      time.Time // the last check-in the relay took that watches
+	// ran is when the heartbeat loop last ran, and awake since when the computer has been
+	// awake, as ran shows it: zero while it has been since the connector started.
+	ran, awake time.Time
 	// refused is a purchase the relay turned down (403 or 402, say): asked again only
 	// hourly, or once it changes or the owner's devices do.
 	refused string
@@ -826,9 +835,10 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 
 // heartbeatLoop keeps the relay watching for the sleep alert while Pilot Light covers
 // it, the alert is on and an owner's device takes it. It checks every 30 seconds on the
-// wall clock, so after the computer wakes it checks in within half a minute. As the
-// connector stops, the loop sends the stop itself, after any check-in under way, so none
-// can land after it and arm the alarm again.
+// wall clock, so after the computer wakes it checks in within half a minute, or once
+// awake wakeQuiet if the watch sent its alert meanwhile. As the connector stops, the loop
+// sends the stop itself, after any check-in under way, so none can land after it and arm
+// the alarm again.
 func (d *daemon) heartbeatLoop() {
 	p := d.pilot
 	p.mu.Lock()
@@ -838,6 +848,7 @@ func (d *daemon) heartbeatLoop() {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for {
+		p.noteAwake()
 		d.heartbeat()
 		p.askRenewal() // after the check-in, whose answer may have said it renewed
 		select {
@@ -850,12 +861,27 @@ func (d *daemon) heartbeatLoop() {
 	}
 }
 
+// noteAwake notes that the heartbeat loop runs now. A run more than 3 minutes after the
+// last, or before it, means the computer slept (or its clock moved) in between, and has
+// been awake only since. Go's timers stop while the computer sleeps, so only the wall
+// clock shows a sleep.
+func (p *pilot) noteAwake() {
+	now := p.now().Round(0)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if gap := now.Sub(p.ran); !p.ran.IsZero() && (gap > 3*time.Minute || gap < 0) {
+		p.awake = now
+	}
+	p.ran = now
+}
+
 func (d *daemon) heartbeat() {
 	p := d.pilot
 	proof, held := p.current()
 	usable := proof != "" && !held
 	p.mu.Lock()
 	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
+	took, awake := p.took, p.awake
 	p.mu.Unlock()
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
 	if last.After(now) {
@@ -866,6 +892,9 @@ func (d *daemon) heartbeat() {
 	want := usable && !alertsOff && len(owners) > 0
 	line := lineKey(proof, owners)
 	dirty := p.dirty.Load()
+	// armed is whether the relay's watch has yet to send its alert, which it does two
+	// check-ins and a minute after the last it took.
+	armed := watched != "" && now.Sub(took) < 2*p.every+time.Minute
 	switch {
 	case !want && watched == "":
 		// Nothing to check in, so no answer will say the line holds any phone back.
@@ -875,6 +904,8 @@ func (d *daemon) heartbeat() {
 		return
 	case since < time.Minute:
 		return // the relay takes one check-in a minute
+	case want && !armed && now.Sub(awake) < wakeQuiet:
+		return // a short wake in a sleep whose alert went arms no other
 	case want && proof == refused && !dirty && since < time.Hour:
 		return // asked again hourly: a place can free up, as when another connector stops
 	case want && line == full && !dirty && since < time.Hour:
@@ -948,7 +979,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		}
 		st.Watched = ""
 		if watching {
-			st.Watched = proof
+			st.Watched, p.took = proof, now
 		}
 	case refusedForGood(err):
 		var e *push.Error
