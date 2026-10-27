@@ -1609,7 +1609,7 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A copy fetched, or a try asked, while the phone's clock ran ahead, and the clock set
     /// right since: a new copy is due, as a time ahead of now counts as long ago, rather than
-    /// waiting for the clock to catch up.
+    /// waiting for the clock to catch up. The mailbox is asked by the same rule.
     func testACopyFetchedAheadOfTheClockIsDue() async throws {
         let fetched = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
         let asked = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!, discovered: true)
@@ -1628,6 +1628,14 @@ final class KeepWarmSessionTests: XCTestCase {
         KeepWarmSession.refreshIfDue(app: asked, makeSession: { nil }, now: .now.addingTimeInterval(-24 * 3600))
         XCTAssertNotNil(KeepWarmSession.fetches[asked.dataStoreID], "a try a day ahead counts as recent")
         for app in [fetched, asked] { await KeepWarmSession.stopFetching(app.dataStoreID) }
+
+        // Neither app's computer has Pilot Light, so nothing is asked of the relay.
+        let now = Date.now
+        MailboxRefresh.fetchIfDue(fetched, now: now)
+        XCTAssertEqual(MailboxRefresh.asked[fetched.dataStoreID], now, "the mailbox, for a copy fetched a day ahead")
+        MailboxRefresh.fetchIfDue(asked, now: now + 24 * 3600)
+        MailboxRefresh.fetchIfDue(asked, now: now)
+        XCTAssertEqual(MailboxRefresh.asked[asked.dataStoreID], now, "the mailbox, asked a day ahead")
     }
 
     /// From the moment a copy starts opening, no new copy is fetched under it.

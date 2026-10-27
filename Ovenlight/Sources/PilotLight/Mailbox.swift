@@ -523,7 +523,7 @@ enum MailboxRefresh {
     static var apps: () -> [WebApp] = { [] }
     /// When each store last asked the mailbox, this launch: a 304 or a 404 leaves its copy's
     /// time as it was.
-    private static var asked: [UUID: Date] = [:]
+    private(set) static var asked: [UUID: Date] = [:]
     private static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "mailbox")
 
     /// Only apps that keep Keep Warm copies, whose computer last said it has Pilot Light, once
@@ -545,8 +545,8 @@ enum MailboxRefresh {
     /// Asks for the app's copy unless the one here, or the last ask, came in the last ten minutes.
     static func fetchIfDue(_ app: WebApp, now: Date = .now) {
         let id = app.dataStoreID
-        if let last = asked[id], now.timeIntervalSince(last) < KeepWarm.refreshInterval { return }
-        if let stamp = CopyStore.shared.stamp(for: id, now: now), now.timeIntervalSince(stamp.fetched) < KeepWarm.refreshInterval { return }
+        if let last = asked[id], KeepWarmSession.isRecent(last, now: now) { return }
+        if let stamp = CopyStore.shared.stamp(for: id, now: now), KeepWarmSession.isRecent(stamp.fetched, now: now) { return }
         asked[id] = now
         // Nil when another fetch held the store: nothing was asked.
         Task { if await fetch(app) == nil, asked[id] == now { asked[id] = nil } }

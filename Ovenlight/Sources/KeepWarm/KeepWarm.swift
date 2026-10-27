@@ -260,8 +260,9 @@ final class KeepWarmSession {
     }
 
     /// Whether `time` was less than `KeepWarm.refreshInterval` ago. A time ahead of now, from
-    /// a clock set back since, wasn't: a new copy would wait for the clock to catch up.
-    private static func isRecent(_ time: Date, now: Date) -> Bool {
+    /// a clock set back since, wasn't: a new copy would wait for the clock to catch up. The
+    /// mailbox's asks go by it too (`MailboxRefresh.fetchIfDue`).
+    static func isRecent(_ time: Date, now: Date) -> Bool {
         (0..<KeepWarm.refreshInterval).contains(now.timeIntervalSince(time))
     }
 
