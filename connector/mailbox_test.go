@@ -3883,6 +3883,55 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 		s.phones = append(s.phones, &phone{device: dv, app: "coach", name: "Alex"})
 	}})
+	// A lost phone of Alex's, deleted from the tailnet while the mailbox's ledger can't be
+	// saved, takes no notification, sleep alert or copy from the guest sync that finds it
+	// gone, though its registration stays, on disk too, until its revocation is saved, so a
+	// restart can't lose that. Once saving works, the next sweep forgets it, and its
+	// removed record goes.
+	cases = append(cases, scenario{"42 a lost phone deleted while the ledger can't be saved", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		owner := s.phone("coach", ownerID, "Alex", "a1", true)
+		lost := s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPixel"}, "Alex", "b2", true)
+		s.round(0)
+		s.live(time.Hour)
+		saves := s.unsavable("mailbox.json")
+		slot := slotOf(t, lost.device)
+		puts := s.putsTo(slot)
+		inTailnet := func(reg push.Registration) bool { return reg.Device != "nPixel" }
+		for range 3 { // three guest syncs, each finding the phone gone from the tailnet
+			s.d.sweepPush(inTailnet)
+			s.live(3 * time.Minute)
+		}
+		if sent, err := s.d.notify(context.Background(), "coach", nil, true, "Hi", "", ""); err != nil || sent.Devices != 1 {
+			t.Errorf("a notification went to %d phones: %v", sent.Devices, err)
+		}
+		from := s.requests()
+		s.d.heartbeat()
+		down := map[string]bool{}
+		s.relay.mu.Lock()
+		for _, c := range s.relay.requests[from:] {
+			if c.Path == "/v1/heartbeat" {
+				for _, dv := range c.Body["down"].([]any) {
+					down[tokenOf(dv)] = true
+				}
+			}
+		}
+		s.relay.mu.Unlock()
+		if !down[owner.token] || down[lost.token] {
+			t.Errorf("the sleep alert went to Alex's phone %v, the lost one %v", down[owner.token], down[lost.token])
+		}
+		if s.putsTo(slot) > puts && s.manifest(lost).Kind != mailbox.KindRemoved {
+			t.Errorf("the lost phone was sent a copy after it was found gone")
+		}
+		if again, err := push.OpenRegistry(filepath.Join(s.d.stateDir, "push.json")); err != nil || len(again.All()) != 2 {
+			t.Errorf("the lost phone's registration went from push.json before its revocation was saved: %v", err)
+		}
+		saves()
+		if s.d.sweepPush(inTailnet); len(s.d.pilot.reg.All()) != 1 {
+			t.Errorf("once saving works, the next sweep keeps the lost phone's registration")
+		}
+		lost.want = mailbox.KindRemoved
+	}})
 	for _, name := range []string{"Sam", "Samuel"} {
 		// With app.js's name another connector's, every copy naming it goes within minutes,
 		// not only the first to try it, Sam's, the smaller upload, or Alex's, smaller than

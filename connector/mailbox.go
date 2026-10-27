@@ -1928,7 +1928,7 @@ func (d *daemon) memberCaller(n *appNode, userID string) (caller, bool) {
 }
 
 // revokeCopies hands the registrations sweepPush is about to drop to the mailbox, which
-// seals each device's removed record from them.
+// seals each device's removed record from them. It reports whether the ledger saved them.
 func (p *pilot) revokeCopies(regs []push.Registration) error {
 	if p == nil || p.box == nil || len(regs) == 0 {
 		return nil
@@ -1937,7 +1937,5 @@ func (p *pilot) revokeCopies(regs []push.Registration) error {
 	for _, reg := range regs {
 		revs = append(revs, mailbox.Revocation{App: reg.App, Kind: mailbox.KindRemoved, Key: reg.Key, To: reg.To, Wakes: reg.Wakes, UserID: reg.UserID})
 	}
-	err := p.box.ledger.Revoke(revs...)
-	p.pokeMailbox()
-	return err
+	return p.box.ledger.Revoke(revs...)
 }

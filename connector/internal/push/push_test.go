@@ -316,6 +316,37 @@ func TestRegistryKeepsWhatItCantSave(t *testing.T) {
 	}
 }
 
+// A held registration takes no push and stays until Forget, and one that replaces it
+// isn't held.
+func TestRegistryHolds(t *testing.T) {
+	r, err := OpenRegistry(filepath.Join(t.TempDir(), "push.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pixel := Registration{App: "chores", Device: "pixel", UserID: "me", Owner: true, To: apns("01"), Key: "k1", Sleep: true}
+	r.Set(pixel)
+	r.Set(Registration{App: "chores", Device: "phone", UserID: "me", Owner: true, To: apns("02"), Key: "k2", Sleep: true})
+	gone := func(reg Registration) bool { return reg.Device != "pixel" }
+	if held, fresh := r.Hold(gone); len(held) != 1 || len(fresh) != 1 {
+		t.Fatalf("held %+v, fresh %+v", held, fresh)
+	}
+	if held, fresh := r.Hold(func(Registration) bool { return true }); len(held) != 1 || len(fresh) != 0 {
+		t.Fatalf("held again %+v, fresh %+v", held, fresh)
+	}
+	if len(r.For("chores", func(Registration) bool { return true })) != 1 || len(r.Owners()) != 1 || len(r.All()) != 2 {
+		t.Fatalf("a held registration: For %+v, Owners %+v", r.For("chores", func(Registration) bool { return true }), r.Owners())
+	}
+	pixel.Alerts = true
+	r.Set(pixel)
+	if len(r.Owners()) != 2 {
+		t.Fatalf("a registration replacing a held one is held")
+	}
+	r.Hold(gone)
+	if err := r.Forget(); err != nil || len(r.All()) != 1 || r.All()[0].Device != "phone" {
+		t.Fatalf("forgetting: %v %+v", err, r.All())
+	}
+}
+
 // The sleep alert goes to each of the owner's phones whose registration says so, by its
 // own switch, whatever its app's alerts.
 func TestOwnersBySleep(t *testing.T) {
