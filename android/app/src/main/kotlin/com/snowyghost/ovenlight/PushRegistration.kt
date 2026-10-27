@@ -104,6 +104,9 @@ class PushRegistration(
     /** Firebase is starting or stopping. */
     private var changingAddress = false
 
+    /** A removal owed through a guest membership's node went, or was given up on (see [owes]). */
+    var onRemovalSettled: () -> Unit = {}
+
     /**
      * Registers each app whose computer answered its node's last look, when due, and sends each
      * removal still owed. A start of Firebase that gave no address, or a deletion Google didn't
@@ -337,8 +340,16 @@ class PushRegistration(
     suspend fun forget(app: WebApp, apps: List<WebApp>) {
         val host = Discovery.normalizedHost(app.host)
         if (apps.any { Discovery.normalizedHost(it.host) == host }) return
-        val key = withContext(Dispatchers.IO) { keys.all().firstOrNull { it.host == host }?.key }
-        forget(host, key, telling = app.hasConnector, through = app.membershipID)
+        val through = app.membershipID
+        // Owed from the moment the app leaves the list, though the removal's body waits for its key.
+        through?.let { forgetting = forgetting + it }
+        try {
+            val key = withContext(Dispatchers.IO) { keys.all().firstOrNull { it.host == host }?.key }
+            forget(host, key, telling = app.hasConnector, through = through)
+        } finally {
+            through?.let { forgetting = forgetting - it }
+        }
+        if (through != null && !owes(through)) onRemovalSettled()
     }
 
     /**
@@ -400,15 +411,16 @@ class PushRegistration(
 
     /**
      * Sends each removal still owed, through the node that reaches its computer. One is done once
-     * the connector answers, but for its own failure (5xx), and given up on after 30 days, or when
-     * its share has ended, since the owner's connector then forgot this phone with it.
+     * the connector answers, but for its own failure (5xx), and given up on after 30 days, or once
+     * its membership has gone, as when the owner removed this phone and their connector forgot it
+     * with it. A membership left keeps its node until then (GuestManager.collectOrphans).
      */
     fun retryPending() {
         for ((host, owed) in pending) {
             if (host in sending) continue
             val node = if (owed.membershipID == null) nodes.owner else nodes.guestNode(owed.membershipID)
             if (node == null || now().toEpochMilli() - owed.since >= PENDING_FOR.inWholeMilliseconds) {
-                pending = pending - host
+                settle(host)
                 continue
             }
             if (node.state.value != NodeState.Ready) continue
@@ -420,9 +432,21 @@ class PushRegistration(
                 } finally {
                     sending -= host
                 }
-                if (outcome != null && (outcome !is Outcome.Refused || outcome.status < 500)) pending = pending - host
+                if (outcome != null && (outcome !is Outcome.Refused || outcome.status < 500)) settle(host)
             }
         }
+    }
+
+    /** Guest memberships an app's removal is being made through (see [forget]). */
+    private var forgetting = listOf<String>()
+
+    /** Whether a removal is still owed through a guest membership's node, which keeps it. */
+    fun owes(membershipID: String): Boolean = membershipID in forgetting || pending.values.any { it.membershipID == membershipID }
+
+    private fun settle(host: String) {
+        val through = pending[host]?.membershipID
+        pending = pending - host
+        if (through != null) onRemovalSettled()
     }
 
     sealed interface Outcome {

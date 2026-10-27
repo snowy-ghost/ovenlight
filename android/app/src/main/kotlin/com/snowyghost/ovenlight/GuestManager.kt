@@ -42,6 +42,8 @@ class GuestManager(
     private val wallClock: () -> Instant = ::savedNow,
     /** A claim landed for an app already here: its push key is made anew (PushRegistration.renew). */
     private val renewPushKey: suspend (WebApp) -> Unit = {},
+    /** A removal is still owed through a membership's node (PushRegistration.owes). */
+    private val owesRemoval: (String) -> Boolean = { false },
 ) {
     private val mutablePhases = MutableStateFlow<Map<String, JoinPhase>>(emptyMap())
 
@@ -508,25 +510,35 @@ class GuestManager(
     }
 
     /**
-     * Leaves someone's network on purpose: removes their apps and data, and logs out. Its
-     * waiting invites' phases go too, so the same invite opened again asks to join (as one whose
-     * app is gone does, see JoinInvite).
+     * Leaves someone's network on purpose: removes their apps and data, and logs out, once each
+     * app's connector has been told (see [collectOrphans]). Its waiting invites' phases go too, so
+     * the same invite opened again asks to join (as one whose app is gone does, see JoinInvite).
      */
     suspend fun leave(membershipID: String) = withContext(NonCancellable) {
         val invites = store[membershipID]?.pendingClaims.orEmpty().map { it.invite.invite }.toSet()
         mutablePhases.value -= invites
         store.update(membershipID) { it.copy(pendingClaims = emptyList()) }
         for (app in registry.apps.filter { it.membershipID == membershipID }) registry.remove(app.id)
-        nodes.removeGuest(membershipID)
+        if (owesRemoval(membershipID)) store.update(membershipID) { it.copy(leaving = true) } else nodes.removeGuest(membershipID)
     }
 
-    /** Memberships left with no app and no invite waiting log out and delete their state. */
+    /**
+     * Memberships left with no app and no invite waiting log out and delete their state. One
+     * whose node still owes a connector word that its apps went leaves every screen, but its
+     * node stays, logged in, until that word goes or is given up on: a connector never told
+     * would go on sealing copies and sending notifications to this phone.
+     */
     suspend fun collectOrphans() {
+        for (membership in store.leaving) if (!owesRemoval(membership.id)) nodes.removeGuest(membership.id)
         // With either list unread, or an entry of one, what it names would look orphaned.
         if (!registry.readInFull || !store.readInFull) return
         // A shared app whose membership is gone can't be reached or checked any more.
         for (app in GuestCleanup.stranded(registry.apps, store::get)) registry.remove(app.id)
         for (id in GuestCleanup.orphans(store.memberships, registry.apps)) {
+            if (owesRemoval(id)) {
+                store.update(id) { it.copy(leaving = true) }
+                continue
+            }
             log("$id: no apps left, leaving")
             nodes.removeGuest(id)
         }
