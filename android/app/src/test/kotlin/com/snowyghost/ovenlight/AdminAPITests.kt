@@ -78,11 +78,16 @@ class AdminAPITests {
                     assertEquals(result.invite.id, link.invite)
                     assertEquals(link, InviteLink.parse(URI(string(data, "appLink")!!), allowLocalHTTP = false))
                 }
-                name == "guest-moved" -> {
+                name == "guest-moved" || name == "guest-moved-with-errors" -> {
                     val result = AdminAPI.decode(AdminMoveResult.decoder, data)
                     assertEquals(count(data, "guests"), result.guests.size)
                     assertTrue(result.guests.all { it.person == result.person })
                     assertEquals(count(data, "errors"), result.errors?.size ?: 0)
+                    if (name == "guest-moved-with-errors") {
+                        assertTrue("the retag that failed", result.errors!!.single().startsWith("moved, but tagging device nSamPad"))
+                    } else {
+                        assertNull(result.errors)
+                    }
                 }
                 name == "invite-canceled" -> AdminAPI.decode(AdminInvite.decoder, data)
                 name == "invite-created" -> {
