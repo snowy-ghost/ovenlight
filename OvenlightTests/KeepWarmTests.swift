@@ -214,6 +214,7 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertNil(store.stamp(for: gone))
         XCTAssertNotNil(store.copy(for: kept))
         XCTAssertNil(store.copy(for: gone))
+        XCTAssertNil(store.person(of: gone), "whom its computer took the phone for outlived the store")
         store.remove(kept)
         XCTAssertNil(store.copy(for: kept))
     }
@@ -1911,6 +1912,47 @@ final class KeepWarmSessionTests: XCTestCase {
         let opened = await session.open(appName: app.name)
         XCTAssertNotNil(opened, "Sam's copy didn't open for him")
         session.close()
+    }
+
+    /// A move the live page's own fetch finds first, after a look that took the phone for Sam:
+    /// the copy the computer gives is Annie's, and it stays and opens, through every pass that
+    /// brings the copies without a look since, as after a warm or a return from a picker.
+    func testACopyTheComputerGaveOutlastsAnEarlierLook() async throws {
+        let (app, node, look) = try samsPhone()
+        look("guest:p-sam")
+        StubProtocol.answers = ["/__ovenlight/copy": (200, [:], try manifest(recipeBox, made: "2026-10-11T14:00:00Z", person: "guest:p-annie"))]
+        for answer in recipeBox { StubProtocol.answers["/__ovenlight/copy/" + sha(Data(answer.body.utf8))] = (200, [:], Data(answer.body.utf8)) }
+        let fetched = await CopyFetcher.refresh(host: app.host, start: app.copyStartTarget, storeID: app.dataStoreID, session: StubProtocol.session())
+        XCTAssertEqual(fetched, .updated, "the page's fetch brought no copy of Annie's")
+        NodeManager.shared.refreshCopies()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(CopyStore.shared.stamp(for: app.dataStoreID)?.person, "guest:p-annie", "a pass after the look before dropped Annie's copy")
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opened = await session.open(appName: app.name)
+        XCTAssertNotNil(opened, "Annie's copy didn't open")
+        session.close()
+    }
+
+    /// A look's own whoami answers, through the node: one with Annie's ID takes the phone for
+    /// her and drops Sam's copy. A look whose answers name no one, as one cut short or from a
+    /// 1.0.x connector, changes nothing, though it ends after hers, so Sam's copy still stays
+    /// out.
+    func testALooksWhoamiDecidesWhoseCopyStays() async throws {
+        let (app, node, _) = try samsPhone()
+        node.pretend(readyWith: StubProtocol.session(), answering: [Discovery.normalizedHost(app.host): true])
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data(#"{"role":"guest","user":"Annie","userId":"guest:p-annie"}"#.utf8))]
+        await node.rediscover()
+        XCTAssertEqual(CopyStore.shared.person(of: app.dataStoreID), "guest:p-annie")
+        for _ in 0..<50 where CopyStore.shared.exists(app.dataStoreID) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "Annie's look left Sam's copy")
+        await KeepWarmSession.stopFetching(app.dataStoreID)
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data(#"{"role":"guest","user":"Annie"}"#.utf8))]
+        await node.rediscover()
+        XCTAssertEqual(CopyStore.shared.person(of: app.dataStoreID), "guest:p-annie", "a look that named no one changed the person")
+        XCTAssertThrowsError(try saveCopy(recipeBox, in: .shared, id: app.dataStoreID), "Sam's copy came in")
     }
 
     /// Ovenlight going to the background ends every fetch still in its wait, and starts none
