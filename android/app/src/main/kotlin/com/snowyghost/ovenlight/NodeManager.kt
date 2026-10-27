@@ -25,6 +25,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import okhttp3.Request
 
 /**
@@ -291,6 +292,9 @@ class MembershipNode(
     /** For a guest: each app's name as its connector gives it in a probe, by host. */
     var onAppNames: (Map<String, String>) -> Unit = {}
 
+    /** For a guest: the name the app hosts that answered call this phone's person now. */
+    var onGuestName: (String) -> Unit = {}
+
     /** For a guest: the backend has needed a login for a few polls in a row. */
     var onLoginLost: () -> Unit = {}
 
@@ -554,6 +558,7 @@ class MembershipNode(
             GuestProbe.probe(hosts, fetch(), firstAnswer).also {
                 if (it.notInvited.isNotEmpty()) onNotInvited(it.notInvited)
                 if (it.appNames.isNotEmpty()) onAppNames(it.appNames)
+                it.user?.let(onGuestName)
             }.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -984,6 +989,8 @@ object GuestProbe {
         val notInvited: Set<String> = emptySet(),
         /** Each admitted app's name as its connector gives it now, by host. */
         val appNames: Map<String, String> = emptyMap(),
+        /** What a host that admitted the guest calls its person now. */
+        val user: String? = null,
     )
 
     /** [firstAnswer] as in [Discovery.probeEach]. */
@@ -992,8 +999,12 @@ object GuestProbe {
         val responses = Discovery.probeEach(hosts, firstAnswer) { host -> whoamiResponse(host, fetch) }
         val reaches = responses.mapValues { it.value?.let(::classify) }
         val answered = reaches.mapValues { it.value != null }
-        val names = responses.mapNotNull { (host, response) -> response?.takeIf { it.status == 200 }?.let { appName(it.body) }?.let { host to it } }.toMap()
-        return Outcome(Discovery.Outcome(reachable = answered.containsValue(true), answered = answered), reaches.filterValues { it == Reach.NotInvited }.keys, names)
+        val admitted = responses.mapNotNull { (host, response) -> response?.takeIf { it.status == 200 }?.let { host to it.body } }
+        val names = admitted.mapNotNull { (host, body) -> appName(body)?.let { host to it } }.toMap()
+        return Outcome(
+            Discovery.Outcome(reachable = answered.containsValue(true), answered = answered), reaches.filterValues { it == Reach.NotInvited }.keys, names,
+            admitted.firstNotNullOfOrNull { user(it.second) },
+        )
     }
 
     /**
@@ -1024,6 +1035,14 @@ object GuestProbe {
     /** The app's name in an admitted guest's whoami answer, cleaned as an invite's names are. */
     fun appName(body: ByteArray): String? = try {
         InviteLink.label(ovenlightJSON.decodeFromString(ClaimResponse.serializer(), strictUTF8(body)).appName)
+    } catch (_: Exception) {
+        null
+    }
+
+    /** A guest's whoami `user`, the person's name as it is now (after a move), cleaned as a claim's name is. */
+    fun user(body: ByteArray): String? = try {
+        val answer = ovenlightJSON.parseToJsonElement(strictUTF8(body)).jsonObject
+        if (answer.string("role") == "guest") InviteLink.label(answer.string("user")) else null
     } catch (_: Exception) {
         null
     }

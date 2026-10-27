@@ -475,7 +475,8 @@ struct MoveDeviceSheet: View {
                     if let error {
                         ProblemLabel(error)
                     } else {
-                        Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), from: person.name))
+                        Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), deviceID: deviceID, of: person,
+                                                    to: chosen, in: machine.guests))
                     }
                 }
                 .ovenlightRows()

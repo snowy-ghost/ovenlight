@@ -74,7 +74,7 @@ text with the header only.
 | `not_invited` | a guest device with no claim on this app, or a claim with an unknown, expired, canceled or removed invite |
 | `used_elsewhere` | the invite was already used by another device (a review or group invite, by 10) |
 | `other_person` | the device belongs to another guest |
-| `name_taken` | a group invite claimed under a name someone here already goes by |
+| `name_taken` | a group invite claimed under a name taken here (see `POST /__ovenlight/claim`) |
 | `owner_only` | the admin API refused someone other than the owner; on port 443, a caller who is neither the owner nor a guest of this app |
 | `unknown_caller` | the node doesn't know the calling device yet; worth another try |
 | `not_found` | no such route, invite, guest, guest device or screenshot, or a guest name that matches several people |
@@ -139,11 +139,16 @@ brings back someone the owner removed. A device the owner took off the app is re
 as for any invite. A device of no one becomes a new person called `name`, the name its
 user typed. It must be 1 to 64 characters with no control characters and none of the
 characters that change the direction of text (U+202A to U+202E, U+2066 to U+2069), or the
-claim is 400 `bad_request`; every name the owner types follows the same rule. A name a
-current person or the owner already goes by is 409 `name_taken`, compared without case
-and without format characters (Unicode Cf, such as a zero-width space), so the phone asks
-for another. Nothing checks names that only look alike, so apps tell the owner by
-`Ovenlight-Role`, never by name ([app-contract.md](app-contract.md#identity-headers)).
+claim is 400 `bad_request`, and so is a name with `=?`, which apps would read as an
+encoded name; every name the owner types follows the same rules. A name that reads the
+same as one a current person goes by, the owner's Tailscale display name or the name
+invites show for the owner, or a device, invite or person ID here is 409 `name_taken`, so the phone asks for another.
+Names are compared composed (Unicode NFC), without case, without invisible characters
+(Unicode Cf such as a zero-width space, variation selectors and the other
+default-ignorable code points, such as the Hangul fillers), with every run of spaces as
+one and trimmed; the name is kept as typed. Nothing checks names that only look alike, so
+apps tell the owner by `Ovenlight-Role`, never by name
+([app-contract.md](app-contract.md#identity-headers)).
 
 Claiming again from the same device is harmless. A review or group invite admits up to
 10 devices, and every other invite one.
@@ -155,7 +160,7 @@ Claiming again from the same device is harmless. A review or group invite admits
 | 403 | `not_invited` | not invited | unknown, expired, canceled or removed, or claimed through an app the device doesn't hold |
 | 403 | `used_elsewhere` | this invite was already used by another device | |
 | 403 | `other_person` | not invited: this device already belongs to another guest | the invite is for someone else |
-| 409 | `name_taken` | someone here is already called "Annie"; join under another name | a group invite claimed under a name a current person or the owner goes by |
+| 409 | `name_taken` | "Annie" is taken here; join under another name | a group invite claimed under a name taken as above |
 | 405 | `bad_request` | POST only | not a POST |
 | 500 | `internal` | the connector couldn't record the claim; try again in a moment | always this text, whatever failed |
 
@@ -307,8 +312,8 @@ CORS preflight the API never grants.
 | `POST /v1/invites` | `{"to": "Sam", "app": "<slug>"}` for someone new; for someone already shared with, `{"person": "<ID>", "app": "<slug>"}`, or `{"to": "Sam", "existing": true, "app": "<slug>"}` by name; `{"group": "Family chat", "app": "<slug>"}` for a group invite, labeled as the owner calls the group (1 to 64 characters, no control characters), with none of the others |
 | `DELETE /v1/invites/{id}` | cancel an open invite: an unused one, or a review or group invite with places left (devices that claimed it keep the app) |
 | `GET /v1/guests` | `can` (what this connector does beyond the first release's sharing, which the phone offers only when listed: `group` invites and `move`), `guests` (removed ones too, with `removedAt`; `lastOpened`, the day the device last opened the app, as `2026-10-13` on the computer's calendar, from `openedSince` on), `invites` (open invites to one person each), `unclaimed`, `openedSince`, `taggedDevices` (`apps`, `guests` and every tagged device in the tailnet, `tailnet`, as of `lastSync`), `lastSync`, `syncError`, `groupInvites` (below); `ovenlight guests --json` prints the same |
-| `POST /v1/guests/{deviceId}/move` | puts a guest device, with every app it holds, under another person: someone new, `{"to": "Annie"}`, whose name must be free, or someone already shared with, `{"to": "Annie", "existing": true}` or `{"person": "<ID>"}`. Answers `{"from", "to", "person", "guests"}`: the old and new names, the person ID the device now has and its records. See [Moving a phone](#moving-a-phone). 404 `not_found` for a device with no current app, 400 `bad_request` for a move to the device's own person, a name taken or unknown, or a device that joined through a review invite |
-| `DELETE /v1/guests/{ref}` | a device ID removes that one device; an invite ID removes the devices that claimed it (several, for a review or group invite) and cancels the invite if it is still open; a person ID or name removes every device and open invite of that person. `?app=<slug>` limits it to one app; `?by=person` reads `ref` only as a person ID. The answer's `openGroups`, present when any, lists as `{"id", "label"}` each group invite still open that a removed device joined through: the person can't come back with it, but anyone else holding the link still can, so the phone offers to cancel it too (`ovenlight guests --remove` prints `ovenlight share --cancel <id>`) |
+| `POST /v1/guests/{deviceId}/move` | puts a guest device, with every app it holds, under another person: someone new, `{"to": "Annie"}`, whose name must be free, or someone already shared with, `{"to": "Annie", "existing": true}` or `{"person": "<ID>"}`. Answers `{"from", "to", "person", "guests"}`: the old and new names, the person ID the device now has and its records, with `errors` too when the move was made but something after it failed (saving it, or the device's tags in the tailnet), each a sentence to show. See [Moving a phone](#moving-a-phone). 404 `not_found` for a device with no current app, 400 `bad_request` for a move to the device's own person, a name taken or unknown, someone the owner took off an app the device holds (naming the apps), or a device that joined through a review invite |
+| `DELETE /v1/guests/{ref}` | a device ID removes that one device; an invite ID removes the devices that claimed it (several, for a review or group invite) and cancels the invite if it is still open; a person ID or name removes every device and open invite of that person. `?app=<slug>` limits it to one app; `?by=person` reads `ref` only as a person ID. The answer's `openGroups`, present when any, lists as `{"id", "label"}` each group invite still open that a removed device joined through: the person can't come back with it on a phone still in the tailnet, but on any other phone, as anyone else holding the link, they still can, so the phone offers to cancel it too (`ovenlight guests --remove` prints `ovenlight share --cancel <id>`) |
 | `GET /v1/feedback` | the inbox, newest first; `?app=<slug>`, `?limit=<n>`. `ovenlight feedback --json`, the MCP server's `feedback_list` and `status --json` (`sharing.latestFeedback`) use the same view |
 | `GET /v1/feedback/{id}/screenshot` | the PNG |
 | `GET /v1/pilot-light` | `active` (a purchase is stored and the relay didn't turn it down at its last answer. Only the relay ends it: past `expires` it stays `true` while the relay asks the store whether it renewed, which the connector has it do once `expires` passes, or at once while there's no `expires`, and hourly after until an answer gives a later one, and a 402 from the relay turns it `false`), `refused` (present and `true` when the relay turned the stored purchase down, the last time it was asked: the connector then asks the relay nothing under it until one of the owner's phones hands a proof on), `expires` (when the stored purchase stops counting, as Pilot Light's relay last answered, for any store; left out before its first answer), `alerts` (this computer's sleep alert), `devices` (devices registered for any app's notifications or copies), `sleepPhoneLimit` (how many of the owner's phones the sleep alert can't reach, past the relay's 10 phones, as of the last check-in; present when any), `sleepWatchedElsewhere` (present and `true` while the relay answers the check-ins 403 `not_yours`: another purchase is watching this computer, so it takes none under this one, and the connector asks again hourly), `checkedIn` (when the relay last took a check-in that watches this computer for the sleep alert, since the connector started; present while the alert is on and once one is taken), `lastRefusal` and `lastRefusalAt` (the relay's last refusal of any request from this computer since the connector started, by its code (up to 40 lowercase letters and underscores), or its HTTP status for an answer with no such code, and when: `too_many_connectors` is a computer past its purchase's 10, whose every request the relay refuses while `active` stays `true`) and `mailboxHeldUntil` and `mailboxHeldFor` (while the mailbox sends nothing because the relay asked for a pause or refused this computer: until when, and the relay's code). `proof` is the stored proof as kept, there for the owner's phones to hand on to another of the owner's computers that lacks one: it's a bearer credential, so it appears here and nowhere else, never in `ovenlight status`, `ovenlight pilot-light` (`--json` included), the logs or the MCP server. `apps` has each app's counts over the last 7 days: `slug`, `refused` (notifications not sent for want of Pilot Light), `phoneLimit` (notifications the relay held back: phones past the 10 a computer may send alerts to in 30 days), `waits` (claims that waited for this computer: `name`, `seconds`, `at`), `missing` and `old` (openings that found no copy, or an old one, while this computer couldn't be reached), `copiesOff` (openings that found none because Keep Warm keeps no copy for that person) and `tooLarge` (present and `true` for an app whose copies pass 64 MiB, which the mailbox leaves out) |
@@ -334,15 +339,19 @@ Where the device goes depends on whether it is the only device its person has ev
 - **The only one, to someone new:** the person is renamed. The person ID stays, and so does
   everything keyed by it: feedback, the phone's notification registration and its Keep
   Warm copy.
-- **The only one, to someone already shared with:** the device takes that person's ID.
-- **One of several:** the device takes the new person's ID, or a new one, and the old
-  person's Keep Warm copies and recorded requests for the apps the device held are
-  deleted, since they were made on it. Its feedback and notification registration move
-  with it, and the copy it holds is replaced with one for its new person.
+- **Otherwise** (the only one, to someone already shared with, or one of several): the
+  device takes the other person's ID, or a new one for someone new, and the old person's
+  Keep Warm copies and recorded requests for the apps the device held are deleted, since
+  they were made on it. Its feedback and notification registration move with it, and the
+  next mailbox round, whatever the pace, replaces the copy it holds with its new person's,
+  or wipes it while they have none.
 
-In the first two cases, the old name's open invites go to a fresh person ID under the old
-name, no longer listing the device, so that person is still invited. A move ends the
-device's open connections, whose requests carry the old name.
+When the device was its person's only one, the old name's open invites go to a fresh
+person ID under the old name, no longer listing the device, so that person is still
+invited, and the next mailbox round builds their starter copies again as that person. A
+move to someone the owner took off an app the device holds is refused: invite them to it
+again first. A move ends the device's open connections, whose requests carry the old
+name.
 
 `POST /v1/invites` answers `{"invite": {...}, "link", "appLink", "appName", "owner",
 "devices", "tagErrors", "message"}`: `link` is the universal link (an App Link on
@@ -452,11 +461,11 @@ connector tags the device, then adds the app as any claim does. With no other ho
 reachable, it claims at the invite's host as before. Accepted invites are saved until
 claimed, so a relaunch finishes an interrupted join.
 
-A group link (`v=2`) asks "Your name" on a phone with no membership in that tailnet and
-won't join without one. The name rides with the pending join to the claim's `name`,
-through a resumed join too. A phone already in that tailnet asks nothing and joins as its
-person, claiming through another app as above, since a group invite tags no device ahead
-of its claim.
+A group link (`v=2`) asks "Your name" on every phone and won't join without one. The name
+rides with the pending join to the claim's `name`, through a resumed join too, and the
+connector uses it only for a device that belongs to no one: a device that already belongs
+to a person joins as that person. A phone already in that tailnet claims through another
+app as above, since a group invite tags no device ahead of its claim.
 
 ## Keep Warm, on the phone
 

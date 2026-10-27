@@ -85,7 +85,8 @@ class GuestManagerRulesTests {
         assertEquals(listOf("i1"), claimed.pendingClaims.map { it.invite.invite })
         assertEquals("Riley Q", claimed.ownerName)
         assertEquals("an invite without a name keeps the guest's", "Sam", claimed.guestName)
-        assertEquals("Lee", waiting.claimed(invite(id = "i0", to = "Lee"), owner = "Riley").guestName)
+        assertEquals("an invite's `to` names no one", "Sam", waiting.claimed(invite(id = "i0", to = "Lee"), owner = "Riley").guestName)
+        assertEquals("the claim's answer does", "Lee", waiting.claimed(invite(id = "i0"), owner = "Riley", name = "Lee").guestName)
     }
 
     @Test

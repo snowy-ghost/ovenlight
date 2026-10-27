@@ -187,6 +187,28 @@ class GuestActivityTests {
         assertEquals("Anyone with the link for Team can still join.", SharingCopy.openLinks(listOf("Team")))
     }
 
+    /** The move sheet's footer says what goes with the device: the connector keeps the person when their only device ever, removed records included, moves to someone new. */
+    @Test
+    fun testTheMoveFooterSaysWhatGoesWithTheDevice() {
+        val phone = guest("nPhone", claimed = daysAgo(3.0))
+        val notes = guest("nPhone", app = "notes", claimed = daysAgo(2.0)).copy(removedAt = daysAgo(1.0))
+        val kim = GuestPerson("pKim", "Kim", emptyList())
+        fun footer(list: List<AdminGuest>, target: GuestPerson?) =
+            SharingCopy.moveFooter("Sam’s device", "nPhone", GuestPerson.all(list)[0], target, AdminGuestList(guests = list))
+        assertEquals(
+            "Sam’s device moves with all its apps. Apps see the new name from now on, and keep what was done on this device.",
+            footer(listOf(phone, notes), null),
+        )
+        assertEquals(
+            "Sam’s device moves with all its apps. Apps see Kim from now on. What was done in an app on this device stays behind.",
+            footer(listOf(phone), kim),
+        )
+        val gone = guest("nOldPhone", claimed = daysAgo(30.0)).copy(removedAt = daysAgo(20.0))
+        val other = "Sam’s device moves with all its apps. Apps see the new person from now on. What was done in an app as Sam stays with Sam."
+        assertEquals("a removed device counts", other, footer(listOf(phone, gone), null))
+        assertEquals(other, footer(listOf(phone, guest("nPad", claimed = daysAgo(5.0))), kim))
+    }
+
     @Test
     fun testPeopleWhoOpenedAppsMostRecentlyComeFirst() {
         val since = daysAgo(30.0)

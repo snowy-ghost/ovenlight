@@ -522,11 +522,14 @@ final class GuestCleanupTests: XCTestCase {
     }
 
     /// Every group link asks a name, starting with the one this phone has with its owner:
-    /// the connector uses it only for a phone with no person there.
+    /// the connector uses it only for a phone with no person there. An invite's `to` names
+    /// no one until its claim lands.
     func testAGroupLinkAlwaysAsksANameStartingWithTheOneThisPhoneHas() {
         var m = membership("m1")
         let group = InviteLink(control: m.controlURL, key: "k", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
                                to: "", group: true)
+        XCTAssertNil(Claim.knownName(for: group, in: [m]), "invited as Sam, not claimed yet")
+        m.guestName = "Sam"
         XCTAssertEqual(Claim.knownName(for: group, in: [m]), "Sam")
         m.guestName = ""
         XCTAssertNil(Claim.knownName(for: group, in: [m]))
@@ -535,24 +538,58 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual((try? JSONSerialization.jsonObject(with: named.httpBody ?? Data()) as? [String: Any])?["name"] as? String, "Annie")
     }
 
-    /// A node that joined but holds no app can't reach a group's app, so the group link
-    /// registers it again with its own key.
-    func testAGroupLinkRegistersAgainANodeThatHoldsNoApp() {
-        let m = membership("m1", claiming: [echo])
+    /// A node that joined but holds no app and waits on no other claim can't reach a group's
+    /// app, so the group link registers it again with its own key, as its join starts.
+    func testAGroupLinkRegistersAgainOnlyANodeWithNoAppAndNoOtherClaim() {
+        var m = membership("m1")
         let group = InviteLink(control: m.controlURL, key: "kg", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
                                to: "", group: true)
-        XCTAssertTrue(Claim.registersAgain(for: group, membership: m, apps: []))
+        m.pendingClaims = [PendingClaim(invite: group, accepted: .now)]
+        XCTAssertTrue(Claim.registersAgain("g", membership: m, apps: []))
         var starter = app(echo, in: "m1")
         starter.starterExpires = .distantFuture
-        XCTAssertTrue(Claim.registersAgain(for: group, membership: m, apps: [starter]), "a starter copy isn't a claimed app")
-        XCTAssertFalse(Claim.registersAgain(for: group, membership: m, apps: [app(echo, in: "m1")]), "it joins as its person")
-        XCTAssertFalse(Claim.registersAgain(for: group, membership: membership("m1", joined: false), apps: []), "not registered yet")
-        var waiting = m
-        waiting.pendingClaims.append(PendingClaim(invite: group, accepted: .now))
-        XCTAssertFalse(Claim.registersAgain(for: group, membership: waiting, apps: []), "this link registered it")
+        XCTAssertTrue(Claim.registersAgain("g", membership: m, apps: [starter]), "a starter copy isn't a claimed app")
+        XCTAssertFalse(Claim.registersAgain("g", membership: m, apps: [app(echo, in: "m1")]), "it joins as its person")
+        var unjoined = m
+        unjoined.joined = false
+        XCTAssertFalse(Claim.registersAgain("g", membership: unjoined, apps: []), "not registered yet")
+        var registered = m
+        registered.pendingClaims[0].registeredNode = true
+        XCTAssertFalse(Claim.registersAgain("g", membership: registered, apps: []), "this link registered it")
+        var behind = membership("m1", claiming: [echo])
+        behind.pendingClaims.append(PendingClaim(invite: group, accepted: .now))
+        XCTAssertFalse(Claim.registersAgain("g", membership: behind, apps: []), "another claim waits")
         var person = group
         person.group = nil
-        XCTAssertFalse(Claim.registersAgain(for: person, membership: m, apps: []))
+        m.pendingClaims = [PendingClaim(invite: person, accepted: .now)]
+        XCTAssertFalse(Claim.registersAgain("g", membership: m, apps: []))
+    }
+
+    /// A group invite's claim waits for the claims accepted before it, so one waiting for its
+    /// computer is never dropped: the group's goes once it lands, through the app it adds.
+    func testAGroupClaimWaitsForTheClaimsBeforeIt() {
+        var m = membership("m1", claiming: [echo])
+        let group = InviteLink(control: m.controlURL, key: "kg", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
+                               to: "", group: true)
+        m.pendingClaims.append(PendingClaim(invite: group, accepted: .now))
+        XCTAssertTrue(Claim.waits("g", in: m))
+        XCTAssertFalse(Claim.waits("i0", in: m), "the claim before it goes first")
+        m.pendingClaims.removeFirst()
+        XCTAssertFalse(Claim.waits("g", in: m), "nothing before it now")
+        var person = group
+        person.group = nil
+        m.pendingClaims = [membership("m1", claiming: [echo]).pendingClaims[0], PendingClaim(invite: person, accepted: .now)]
+        XCTAssertFalse(Claim.waits("g", in: m), "a person's invite doesn't wait")
+        XCTAssertFalse(Claim.waits("g", in: nil))
+    }
+
+    /// whoami says who this phone's person is now, as after a move renames them.
+    func testWhoamiSaysWhoThePhoneIsNow() throws {
+        let wire = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("connector/testdata/wire")
+        XCTAssertEqual(GuestProbe.user(from: try Data(contentsOf: wire.appendingPathComponent("whoami-guest.json"))), "Sam")
+        XCTAssertNil(GuestProbe.user(from: try Data(contentsOf: wire.appendingPathComponent("whoami-owner.json"))), "the owner's")
+        XCTAssertNil(GuestProbe.user(from: Data(#"{"role":"guest","user":" "}"#.utf8)))
     }
 
     func testAClaimSaysWhoThePhoneJoinedAs() {
@@ -592,8 +629,14 @@ final class GuestCleanupTests: XCTestCase {
         let full = Data(#"{"error":"this invite was already used by another device","code":"used_elsewhere"}"#.utf8)
         XCTAssertEqual(Claim.interpret(status: 403, body: full, group: true), .failed(.groupFull))
         XCTAssertEqual(Claim.interpret(status: 403, body: full), .failed(.usedOnAnotherDevice), "a person's invite keeps its words")
-        XCTAssertEqual(JoinError.groupFull.title(owner: "Riley", app: "Notes"), "This Group Invite Is Full")
+        XCTAssertEqual(JoinError.groupFull.title(owner: "Riley", app: "Notes"), "This Group Invite Is Full or Has Ended")
         XCTAssertEqual(JoinError.groupFull.message(owner: "Riley", app: "Notes"), "Ask Riley for an invite of your own.")
+        // The connector deletes a group's key at its last place, so registering with it fails.
+        for error in [JoinError.keyRefused, .expired, .keyUsed] {
+            XCTAssertEqual(error.registering(group: true), .groupFull)
+            XCTAssertEqual(error.registering(group: false), error, "a person's invite keeps its words")
+        }
+        XCTAssertEqual(JoinError.network.registering(group: true), .network)
     }
 
     /// The name goes with the pending join, saved, so a join resumed after Ovenlight was
@@ -610,6 +653,55 @@ final class GuestCleanupTests: XCTestCase {
         let saved = try XCTUnwrap(MembershipStore()[membershipID]?.pendingClaims.first { $0.invite.invite == invite.invite })
         XCTAssertEqual(saved.name, "Annie")
         XCTAssertTrue(saved.invite.isGroup)
+        await guests.cancel(invite.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    /// Kim waits on Riley's invite for her when she opens his group link: her claim stays
+    /// first, and the group's waits behind it rather than registering the phone again. The
+    /// name field starts empty: an invite's `to` names no one until its claim lands.
+    @MainActor
+    func testAGroupLinkWaitsBehindAClaimThatWaits() async throws {
+        let guests = GuestManager.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let control = URL(string: "http://127.0.0.1:9")!
+        let personal = InviteLink(control: control, key: "tskey-1", owner: "Riley", app: "echo-board", invite: UUID().uuidString,
+                                  host: echo, name: "Echo Board", to: "Kim")
+        let group = InviteLink(control: control, key: "tskey-g", owner: "Riley", app: "notes", invite: UUID().uuidString,
+                               host: notes, name: "Notes", to: "", group: true)
+        await guests.accept(personal)
+        XCTAssertEqual(guests.phases[personal.invite], .failed(.network))
+        XCTAssertNil(guests.knownName(for: group), "the name field starts empty")
+        await guests.accept(group, name: "Kim")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: personal.invite))
+        for _ in 0..<50 where guests.phases[group.invite] != .failed(.network) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(guests.phases[group.invite], .failed(.network), "it waits, kept for later")
+        XCTAssertEqual(guests.phases[personal.invite], .failed(.network), "hers went first")
+        XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.map(\.invite.invite), [personal.invite, group.invite])
+        // Withdrawing hers lets the group's go on.
+        await guests.cancel(personal.invite)
+        XCTAssertEqual(guests.membershipID(for: group.invite), membershipID)
+        XCTAssertFalse(Claim.waits(group.invite, in: MembershipStore()[membershipID]))
+        await guests.cancel(group.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    /// A look takes the name whoami gives this phone's person, so a move's rename reaches
+    /// "You joined as" and the next group link's name field.
+    @MainActor
+    func testALookTakesThePersonsNameNow() async throws {
+        let guests = GuestManager.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Eugene")
+        await guests.accept(invite)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let node = try XCTUnwrap(NodeManager.shared.guestNode(membershipID))
+        node.onGuestName("Annie")
+        XCTAssertEqual(guests.knownName(for: invite), "Annie")
+        XCTAssertEqual(MembershipStore()[membershipID]?.guestName, "Annie")
         await guests.cancel(invite.invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
@@ -1688,6 +1780,28 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: false).offer, [team], "only what wasn't offered")
         XCTAssertEqual(SharingCopy.removeAndStop(2), "Remove and Stop the Links")
         XCTAssertEqual(SharingCopy.openLinks(["Team"]), "Anyone with the link for Team can still join.")
+    }
+
+    /// The move sheet's footer says what goes with the device: the connector keeps the person
+    /// when their only device ever, removed records included, moves to someone new.
+    func testTheMoveFooterSaysWhatGoesWithTheDevice() {
+        let phone = guest("nPhone", claimed: daysAgo(3))
+        var notes = guest("nPhone", app: "notes", claimed: daysAgo(2))
+        notes.removedAt = daysAgo(1)
+        let kim = GuestPerson(id: "pKim", name: "Kim", guests: [])
+        func footer(_ list: [AdminGuest], to target: GuestPerson?) -> String {
+            SharingCopy.moveFooter("Sam’s device", deviceID: "nPhone", of: GuestPerson.all(list)[0], to: target,
+                                   in: AdminGuestList(guests: list))
+        }
+        XCTAssertEqual(footer([phone, notes], to: nil),
+                       "Sam’s device moves with all its apps. Apps see the new name from now on, and keep what was done on this device.")
+        XCTAssertEqual(footer([phone], to: kim),
+                       "Sam’s device moves with all its apps. Apps see Kim from now on. What was done in an app on this device stays behind.")
+        var gone = guest("nOldPhone", claimed: daysAgo(30))
+        gone.removedAt = daysAgo(20)
+        let other = "Sam’s device moves with all its apps. Apps see the new person from now on. What was done in an app as Sam stays with Sam."
+        XCTAssertEqual(footer([phone, gone], to: nil), other, "a removed device counts")
+        XCTAssertEqual(footer([phone, guest("nPad", claimed: daysAgo(5))], to: kim), other)
     }
 
     func testPeopleWhoOpenedAppsMostRecentlyComeFirst() {

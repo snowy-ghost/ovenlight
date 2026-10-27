@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/base64"
 	"mime"
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 )
@@ -110,11 +112,33 @@ func applyIdentity(h http.Header, c caller) {
 
 // headerValue keeps plain ASCII as is and RFC 2047-encodes anything else, as
 // `tailscale serve` does, so a display name like "Zoë" can't produce an invalid header.
+// ASCII that holds "=?" is encoded too, as B-encoded words built here (mime's encoders
+// leave ASCII as it is): apps decode encoded words, so a name typed as one would reach
+// them as whatever it encodes, past every check on names.
 func headerValue(s string) string {
+	if strings.Contains(s, "=?") {
+		return bEncoded(s)
+	}
 	for _, r := range s {
 		if r < 0x20 || r > 0x7e {
 			return mime.QEncoding.Encode("utf-8", s)
 		}
 	}
 	return s
+}
+
+// bEncoded is s as B-encoded words of at most 75 characters each, split between
+// characters, separated by spaces, which decoders drop between encoded words.
+func bEncoded(s string) string {
+	const maxBytes = 45 // 60 characters of base64, 72 with "=?utf-8?b?" and "?="
+	var words []string
+	for len(s) > 0 {
+		n := min(len(s), maxBytes)
+		for n < len(s) && n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		words = append(words, "=?utf-8?b?"+base64.StdEncoding.EncodeToString([]byte(s[:n]))+"?=")
+		s = s[n:]
+	}
+	return strings.Join(words, " ")
 }

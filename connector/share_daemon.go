@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
@@ -216,6 +217,11 @@ func validGuestName(name string) (string, error) {
 	if len([]rune(name)) > 64 {
 		return "", errors.New("the name is longer than 64 characters")
 	}
+	// Apps decode RFC 2047 encoded words in names, so one typed as a name could reach them
+	// as any other name, or as characters refused here.
+	if strings.Contains(name, "=?") {
+		return "", errors.New(`the name has "=?", which apps would read as an encoded name`)
+	}
 	for _, r := range name {
 		if unicode.IsControl(r) {
 			return "", errors.New("the name has control characters")
@@ -281,7 +287,7 @@ func (st *sharingState) resolvePerson(ref guestRef) (person, name string, err er
 	case !ref.Existing && len(named) == 0:
 		return newID(), name, nil
 	case !ref.Existing:
-		return "", "", errNameTaken{name: people[named[0]]}
+		return "", "", st.nameTakenBy(name)
 	case len(named) == 1:
 		return named[0], people[named[0]], nil
 	case len(named) == 0:
@@ -365,9 +371,10 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	} else {
 		inv.Devices = d.sh.st.otherDevicesOf(inv.Person, inv.App)
 		if d.sh.st.nameTaken(inv) {
+			err := d.sh.st.nameTakenBy(inv.To)
 			d.sh.mu.Unlock()
 			api.DeleteKey(ctx, key.ID)
-			return shareResult{}, errNameTaken{name: inv.To}
+			return shareResult{}, err
 		}
 		d.sh.st.Invites = append(d.sh.st.Invites, inv)
 	}
@@ -573,6 +580,20 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		Owner: cfg.OwnerLabel})
 }
 
+// noteOwnerName keeps the display name apps are shown for the owner (Ovenlight-User), so
+// no one joining with a group invite takes it, whatever the owner's label says.
+func (d *daemon) noteOwnerName(name string) {
+	d.sh.mu.Lock()
+	defer d.sh.mu.Unlock()
+	if name == "" || d.sh.st.OwnerName == name {
+		return
+	}
+	d.sh.st.OwnerName = name
+	if err := d.sh.saveLocked(); err != nil {
+		log.Printf("noting the owner's name: %v", err)
+	}
+}
+
 // ---------- guests ----------
 
 type guestList struct {
@@ -710,10 +731,11 @@ func (d *daemon) revoke(ref, app string, byPerson bool) (revokeResult, error) {
 // moveResult is a guest device moved to another person: the names it had and has, the
 // new person's ID, and its records as they are now.
 type moveResult struct {
-	From   string  `json:"from"`
-	To     string  `json:"to"`
-	Person string  `json:"person"`
-	Guests []Guest `json:"guests"`
+	From   string   `json:"from"`
+	To     string   `json:"to"`
+	Person string   `json:"person"`
+	Guests []Guest  `json:"guests"`
+	Errors []string `json:"errors,omitempty"` // what went wrong after the move, as revoke's
 }
 
 // moveDevice puts a guest device under another person (see sharingState.moveDevice), then
@@ -721,7 +743,8 @@ type moveResult struct {
 // under the new name. When it takes another person ID, the old person's Keep Warm copy of
 // each of its apps goes, holding what the device opened, to be rebuilt at their next
 // open; its phone's registrations follow (sweepPush), and the mailbox replaces what it
-// held as the old person.
+// held as the old person. The old name's invites given a fresh person lose the starters
+// built as the old one, and the next round builds them again.
 func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 	d.sh.mu.Lock()
 	m, err := d.sh.st.moveDevice(deviceID, ref)
@@ -731,33 +754,47 @@ func (d *daemon) moveDevice(deviceID string, ref guestRef) (moveResult, error) {
 	}
 	saveErr := d.sh.saveLocked()
 	d.sh.mu.Unlock()
-	if saveErr != nil {
-		log.Printf("moving guest device %s: saving: %v; a restart before the next successful save would undo it", deviceID, saveErr)
-	}
 	g := m.Guests[0]
 	res := moveResult{From: m.FromName, To: g.Name, Person: g.Person, Guests: m.Guests}
+	if saveErr != nil {
+		res.Errors = append(res.Errors, "moved, but saving that failed; a restart before the next successful save would undo it: "+saveErr.Error())
+	}
 	log.Printf("moved guest device %s (%s) from %s to %s", g.DeviceName, deviceID, res.From, res.To)
+	// Each app's store is reached by its folder, so a node that's down or being replaced
+	// doesn't keep the old copy.
 	old := Guest{Person: m.FromPerson}.UserID()
 	for _, g := range m.Guests {
 		if n := d.node(g.App); n != nil {
 			n.dropGuest(deviceID)
-			if m.rekeyed() {
-				n.copies.Keep(func(userID string) bool { return userID != old })
-			}
+		}
+		if m.rekeyed() {
+			copies.Open(copiesDir(d.stateDir, g.App)).Keep(func(userID string) bool { return userID != old })
 		}
 	}
+	var starters []string
+	for _, inv := range m.Rekeyed {
+		copies.Open(copiesDir(d.stateDir, inv.App)).Keep(func(userID string) bool { return userID != starterMember(inv.ID) })
+		if n := d.node(inv.App); n != nil {
+			starters = append(starters, starterKey(inv, n.DNSName()))
+		}
+	}
+	d.pilot.resendSlots(starters...)
 	if m.rekeyed() {
 		d.sweepCopies()
 		d.sweepPush(nil)
 		d.pilot.resend(deviceID)
 	}
-	if api, err := d.api(); err == nil {
-		ctx, cancel := apiContext()
-		defer cancel()
-		_, _, errs := d.retag(ctx, api, []string{deviceID})
-		for _, e := range errs {
-			log.Printf("moving guest device %s: %s", deviceID, e)
-		}
+	api, err := d.api()
+	if err != nil {
+		res.Errors = append(res.Errors, "moved, but can't change the device in the tailnet: "+err.Error())
+		return res, nil
+	}
+	ctx, cancel := apiContext()
+	defer cancel()
+	_, _, errs := d.retag(ctx, api, []string{deviceID})
+	for _, e := range errs {
+		log.Printf("moving guest device %s: %s", deviceID, e)
+		res.Errors = append(res.Errors, "moved, but "+e)
 	}
 	return res, nil
 }

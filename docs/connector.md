@@ -497,7 +497,8 @@ It prints a link, a QR code and a message to send. The other sharing commands:
   works on up to 10 phones for 3 days. Each person types their name as they join and
   becomes their own guest, under a name no one here goes by yet; a phone that already
   holds another of your apps joins as the person it belongs to, and someone you removed
-  from the app can't join again with it. Anyone who sees the link can join until it's
+  from the app can't join again with it on a phone still in your tailnet (on any other,
+  they can join as someone new). Anyone who sees the link can join until it's
   full, so cancel it once everyone's in. If more strangers' phones join your tailnet with
   it than it has places left, the connector cancels it for you
   ([security.md](security.md#invites)).

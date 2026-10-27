@@ -42,12 +42,18 @@ enum class JoinError {
      */
     WrongNetwork,
 
-    /** A group invite's places are all taken. */
+    /** A group invite's places are all taken, or it ended. */
     GroupFull,
     ;
 
     /** Kept for Try Again: nothing says the invite itself is bad. */
     val isRetryable: Boolean get() = this == Network
+
+    /**
+     * As registering with a group link's key fails: the connector deletes the key once its last
+     * place is taken, so a refused, used or expired one means the group is full or ended.
+     */
+    fun registering(group: Boolean): JoinError = if (group && this in setOf(KeyRefused, Expired, KeyUsed)) GroupFull else this
 
     fun title(owner: String, app: String): String = when (this) {
         KeyUsed -> "This invite was already used"
@@ -60,7 +66,7 @@ enum class JoinError {
         Canceled -> "Joining canceled"
         OwnApp -> "$app is already yours"
         WrongNetwork -> "This invite leads somewhere else"
-        GroupFull -> "This group invite is full"
+        GroupFull -> "This group invite is full or has ended"
     }
 
     fun message(owner: String, app: String): String = when (this) {
@@ -202,20 +208,34 @@ object Claim {
     }
 
     /**
-     * What this phone is called in the invite's network, as its last claim there answered: what a
-     * group invite's name field starts with, and who "You joined as" names.
+     * What this phone is called in the invite's network, as its last claim there answered or a
+     * look's whoami says now: what a group invite's name field starts with, and who "You joined
+     * as" names.
      */
     fun knownName(invite: InviteLink, memberships: List<Membership>): String? =
         memberships.firstOrNull { it.matches(invite) }?.guestName?.takeIf { it.isNotEmpty() }
 
     /**
-     * Whether a group invite registers the membership's node again, with its own key: a node that
-     * joined but holds no app (its claims are waiting or failed) can't reach the group's app. One
-     * this invite registered keeps its login.
+     * Whether a group invite's claim waits for one accepted before it in its membership: it goes
+     * once that one lands, through the app this phone then holds, or once it ends. A claim waiting
+     * for the computer is never dropped for a group link.
      */
-    fun registersAgain(invite: InviteLink, membership: Membership, apps: List<WebApp>): Boolean =
-        invite.isGroup && membership.joined && membership.pendingClaims.none { it.invite.invite == invite.invite } &&
+    fun waits(inviteID: String, membership: Membership?): Boolean {
+        val claims = membership?.pendingClaims ?: return false
+        val index = claims.indexOfFirst { it.invite.invite == inviteID }
+        return index > 0 && claims[index].invite.isGroup
+    }
+
+    /**
+     * Whether a group invite's claim registers the membership's node again, with the group's key,
+     * as its join starts: a node that joined but holds no app and waits on no other claim can't
+     * reach the group's app. One this invite registered keeps its login.
+     */
+    fun registersAgain(inviteID: String, membership: Membership, apps: List<WebApp>): Boolean {
+        val claim = membership.pendingClaims.singleOrNull()?.takeIf { it.invite.invite == inviteID } ?: return false
+        return claim.invite.isGroup && membership.joined && claim.registeredNode != true &&
             apps.none { it.membershipID == membership.id && !it.isStarter }
+    }
 
     /**
      * The whole seconds since the invite was accepted, up to 8 days, from a minute up: a claim
@@ -367,11 +387,11 @@ fun Membership.puttingFirst(inviteID: String): Membership {
 
 /**
  * The membership once [invite]'s claim succeeded: the invite stops waiting and the owner's
- * name is the one the claim gave; the guest's name is the one the claim answered ([name]), else
- * the invite's, and changes only when one of them names one (`GuestManager.join` on iOS).
+ * name is the one the claim gave; the guest's name changes only when the claim answered one
+ * ([name]), never to the invite's `to` (`GuestManager.join` on iOS).
  */
 fun Membership.claimed(invite: InviteLink, owner: String, name: String? = null): Membership = copy(
     pendingClaims = pendingClaims.filter { it.invite.invite != invite.invite },
     ownerName = owner,
-    guestName = InviteLink.label(name) ?: invite.to.ifEmpty { guestName },
+    guestName = InviteLink.label(name) ?: guestName,
 )

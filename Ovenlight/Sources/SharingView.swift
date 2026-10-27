@@ -104,8 +104,20 @@ enum SharingCopy {
         return joined.map { "\(device) from \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? device
     }
     static func moveTitle(_ device: String) -> String { "Who Uses \(device)?" }
-    static func moveFooter(_ device: String, from person: String) -> String {
-        "\(device) moves with all its apps. Apps see the new person from now on. What was done in an app as \(person) stays with \(person)."
+    /// The move sheet's footer, for moving `deviceID` from `person` to `target` (nil for
+    /// someone new). The connector keeps the person when their only device ever, removed
+    /// records included, moves to someone new: a rename, so the apps keep what it did.
+    static func moveFooter(_ device: String, deviceID: String, of person: GuestPerson, to target: GuestPerson?,
+                           in list: AdminGuestList) -> String {
+        let only = Set(list.guests.filter { $0.person == person.id }.map(\.deviceId)) == [deviceID]
+        switch (only, target) {
+        case (true, nil):
+            return "\(device) moves with all its apps. Apps see the new name from now on, and keep what was done on this device."
+        case (true, let target?):
+            return "\(device) moves with all its apps. Apps see \(target.name) from now on. What was done in an app on this device stays behind."
+        case (false, _):
+            return "\(device) moves with all its apps. Apps see the new person from now on. What was done in an app as \(person.name) stays with \(person.name)."
+        }
     }
 }
 

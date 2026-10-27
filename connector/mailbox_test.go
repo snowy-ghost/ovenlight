@@ -498,7 +498,13 @@ func (s *scene) guest(slug, name string, dev Identity) string {
 // invite opens an invite to the app for name, whose starter copy it follows.
 func (s *scene) invite(slug, name string) *starter {
 	s.t.Helper()
-	res, err := s.d.createInvite(guestRef{To: name}, slug, "terminal", false)
+	return s.inviteFor(slug, guestRef{To: name}, name)
+}
+
+// inviteFor opens an invite to the app for ref, called name, whose starter copy it follows.
+func (s *scene) inviteFor(slug string, ref guestRef, name string) *starter {
+	s.t.Helper()
+	res, err := s.d.createInvite(ref, slug, "terminal", false)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -1961,6 +1967,69 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			phone.name = "Annie"
 			s.send("coach", samDev, http.MethodGet, "/", "")
+		}},
+		{"20 starters after moving a person's only phone", func(t *testing.T, s *scene) {
+			// Eugene's only phone is Annie's. His Add a Device invite's starter is built as
+			// his person ID, so once a move gives the invite a fresh person, the next round
+			// builds it again as them, from nothing, whatever the pace, for a rename and for
+			// a move to someone existing alike.
+			getAs(s.d.nodes["coach"], ownerID, "/")
+			s.guest("coach", "Kim", kimDev)
+			for _, to := range []guestRef{{To: "Annie"}, {To: "Kim", Existing: true}} {
+				dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nPhone" + to.To, DeviceName: to.To + "-phone"}
+				eugene := s.guest("coach", "Eugene "+to.To, dev)
+				more := s.inviteFor("coach", guestRef{Person: eugene}, "Eugene "+to.To)
+				s.round(0)
+				userID := func() string {
+					var who struct{ UserID string }
+					json.Unmarshal(s.starterOf(more).Whoami, &who)
+					return who.UserID
+				}
+				if got := userID(); got != "guest:"+eugene {
+					t.Fatalf("before the move to %+v the starter is %s's", to, got)
+				}
+				if _, err := s.d.moveDevice(dev.DeviceID, to); err != nil {
+					t.Fatal(err)
+				}
+				// What the starter's last build reached as Eugene goes with it.
+				if rs, _ := s.d.nodes["coach"].copies.Requests(starterMember(more.invite.ID)); len(rs) != 0 {
+					t.Errorf("after the move to %+v the starter keeps %v", to, rs)
+				}
+				s.d.sh.mu.Lock()
+				fresh := s.d.sh.st.invite(more.invite.ID).Person
+				s.d.sh.mu.Unlock()
+				s.round(time.Minute)
+				if got := userID(); got != "guest:"+fresh || fresh == eugene {
+					t.Errorf("after the move to %+v the starter is %s's, the invite %s's", to, got, fresh)
+				}
+				more.gone = true
+				s.d.cancelInvite(more.invite.ID)
+				s.round(time.Minute)
+			}
+		}},
+		{"20 a phone moved to someone existing", func(t *testing.T, s *scene) {
+			// One of Eugene's phones goes to Kim, who has opened the app: within the pace it
+			// holds Kim's copy, and Eugene's copy, made from its paths, is gone.
+			s.keepWarm("coach", keepWarmEveryone)
+			eugene := s.guest("coach", "Eugene", samDev)
+			s.d.sh.mu.Lock()
+			s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: "nEugene", Person: eugene, Name: "Eugene", App: "coach"})
+			s.d.sh.mu.Unlock()
+			kim := s.guest("coach", "Kim", kimDev)
+			s.send("coach", kimDev, http.MethodGet, "/", "")
+			phone := s.phone("coach", samDev, "Eugene", "e5", true)
+			s.round(0)
+			if _, err := s.d.moveDevice("nSam", guestRef{Person: kim}); err != nil {
+				t.Fatal(err)
+			}
+			if rs, _ := s.d.nodes["coach"].copies.Requests("guest:" + eugene); len(rs) != 0 {
+				t.Errorf("Eugene's copy stayed: %v", rs)
+			}
+			s.round(time.Minute)
+			if got := s.start(phone); got != s.greeting("coach", "Kim") {
+				t.Errorf("a minute after the move, the phone holds %q", got)
+			}
+			phone.name = "Kim"
 		}},
 		{"20 a group invite has no starter", func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)

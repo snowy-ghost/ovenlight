@@ -364,6 +364,9 @@ func moveGuestDevice(p *paths, device string, ref guestRef) error {
 		apps = append(apps, name)
 	}
 	fmt.Printf("Moved %s (%s) from %s to %s: %s\n", orDash(res.Guests[0].DeviceName), device, res.From, res.To, strings.Join(apps, ", "))
+	for _, e := range res.Errors {
+		fmt.Println("  " + e)
+	}
 	return nil
 }
 

@@ -91,6 +91,9 @@ func (n *appNode) decide(c *caller) {
 	if c.Role != RoleGuest {
 		c.Guest = nil
 	}
+	if c.Role == RoleOwner && n.host != nil {
+		n.host.noteOwnerName(c.Name)
+	}
 }
 
 // checkRequest refuses, before asking who is calling, a Host that isn't this node's
