@@ -64,13 +64,14 @@ const (
 	CodeOverQuota         = "over_quota"
 	CodeNotYours          = "not_yours"
 	CodeTooLarge          = "too_large"
+	CodeBusy              = "busy"
 )
 
 // Error is the relay's refusal.
 type Error struct {
 	Status     int
 	Code       string
-	Message    string
+	Message    string // the connector's own, for a refusal Hold answers in the relay's place
 	RetryAfter time.Duration
 }
 
@@ -204,16 +205,18 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
+		// What the relay says reaches the owner's agent, in status and in what notify
+		// answers, so it's taken only as the connector knows it: a code of lowercase words,
+		// none of the relay's own text, and a Retry-After of a day at most, its longest limit.
 		e := &Error{Status: resp.StatusCode}
 		var fields struct {
-			Error string `json:"error"`
-			Code  string `json:"code"`
+			Code string `json:"code"`
 		}
-		if json.Unmarshal(answer, &fields) == nil {
-			e.Code, e.Message = fields.Code, fields.Error
+		if json.Unmarshal(answer, &fields) == nil && len(fields.Code) <= 40 && strings.Trim(fields.Code, "abcdefghijklmnopqrstuvwxyz_") == "" {
+			e.Code = fields.Code
 		}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
-			e.RetryAfter = time.Duration(s) * time.Second
+			e.RetryAfter = time.Duration(min(s, 24*60*60)) * time.Second
 		}
 		return e
 	}

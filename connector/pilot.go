@@ -363,9 +363,6 @@ func (p *pilot) askRenewal() {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now()
 	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
-	if p.heard.After(now) {
-		p.heard = time.Time{} // the wall clock was set back: an ask is due
-	}
 	since := now.Sub(p.heard)
 	// A proof handed on is asked about at once, and while the relay can't be reached,
 	// each minute.
@@ -486,7 +483,8 @@ func (p *pilot) pokeHeartbeat() {
 // get an alert (its own, or the owner's sleep alert while it's on) or a wake, so an
 // address would be used now. An Android phone starts Firebase only once one says push. A
 // change after it (Pilot Light starting or lapsing, the sleep alert, the app's Keep Warm)
-// reaches the phone at its next registration, which comes at each start of Ovenlight.
+// reaches the phone at its next registration, which comes at each launch of Ovenlight and
+// each time it comes back to the front, on either phone.
 func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	if n.host == nil || n.host.pilot == nil {
 		writeError(w, http.StatusNotFound, codeNotFound, "404 page not found")
