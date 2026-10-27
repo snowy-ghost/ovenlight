@@ -136,6 +136,24 @@ class KeepWarmTests {
         assertFalse("a body no entry names", store.hasBody(sha("left over"), id))
     }
 
+    /**
+     * A commit never puts a copy made earlier in place of the one here, which may have come from
+     * the computer or the mailbox: after a computer's clock ran ahead and was set right, the
+     * copy made while it was ahead stays until a later one comes.
+     */
+    @Test
+    fun testACopyOlderThanTheOneHereIsntCommitted() {
+        val store = temporaryStore()
+        val id = UUID.randomUUID()
+        for (answer in recipeBox) store.writeBody(answer.body.toByteArray(), sha(answer.body), id)
+        store.commit(manifest(recipeBox, made = "2026-10-11T15:00:00Z"), Instant.now(), id)
+        assertThrows("made earlier", IllegalArgumentException::class.java) { store.commit(manifest(recipeBox, made = "2026-10-11T14:00:00Z"), Instant.now(), id) }
+        assertEquals(AdminAPI.parseDate("2026-10-11T15:00:00Z"), store.copy(id)?.manifest?.made)
+        store.commit(manifest(recipeBox, made = "2026-10-11T15:00:00Z"), Instant.now(), id)
+        store.commit(manifest(recipeBox, made = "2026-10-11T16:00:00Z"), Instant.now(), id)
+        assertEquals("a later one", AdminAPI.parseDate("2026-10-11T16:00:00Z"), store.copy(id)?.manifest?.made)
+    }
+
     @Test
     fun testOldCopiesGo() {
         val store = temporaryStore()
