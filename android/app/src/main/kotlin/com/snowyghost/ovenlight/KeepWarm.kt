@@ -266,6 +266,13 @@ class KeepWarmSession(
         private var away = false
 
         /**
+         * How many times Ovenlight has come back from away (see [setAway]): a look's person IDs
+         * count only until the next (MembershipNode.personIDs).
+         */
+        var returns = 0
+            private set
+
+        /**
          * How many sessions show or open each store's copy, which no new copy may replace under
          * them. A view the pool drops and the one that replaces it can both count.
          */
@@ -346,15 +353,16 @@ class KeepWarmSession(
 
         /**
          * Deletes [app]'s copy when it was built for anyone but [person], the ID the look's whoami
-         * gave this phone's person, as after a move, then brings the new person's through
-         * [makeSession], however recent the last try. Gone first, the old copy can't open while the
-         * app is down, nor hold back the new person's, and none of the old person's comes back
-         * ([CopyStore.drop]). A copy that names no one counts as someone else's. A rename keeps
-         * the ID, and the copy. The pages that show the copy, on screen or kept by the pool, close
-         * first through [close], as when access to the app ends (GuestManager.closePages). True
-         * when it takes the store's fetch over.
+         * gave this phone's person at [lookedAt] by its computer's clock, as after a move, then
+         * brings the new person's through [makeSession], however recent the last try. Gone first,
+         * the old copy can't open while the app is down, nor hold back the new person's, and none
+         * of the old person's made before the look comes back ([CopyStore.drop]). A copy that
+         * names no one counts as someone else's. A rename keeps the ID, and the copy. The pages
+         * that show the copy, on screen or kept by the pool, close first through [close], as when
+         * access to the app ends (GuestManager.closePages). True when it takes the store's fetch
+         * over.
          */
-        fun dropCopy(app: WebApp, person: String, close: () -> Unit, makeSession: () -> Send?, scope: CoroutineScope): Boolean {
+        fun dropCopy(app: WebApp, person: String, lookedAt: Instant?, close: () -> Unit, makeSession: () -> Send?, scope: CoroutineScope): Boolean {
             val id = app.dataStoreID
             val stamp = CopyStore.shared.stamp(id) ?: return false
             if (stamp.person == person) return false
@@ -367,7 +375,7 @@ class KeepWarmSession(
                 removing(id) {
                     // A page still opening it as it closed counts until its open ends: the next look tries again.
                     if (showing[id] != null) return@removing
-                    withContext(Dispatchers.IO) { CopyStore.shared.drop(id, stamp.person) }
+                    withContext(Dispatchers.IO) { CopyStore.shared.drop(id, stamp.person, lookedAt) }
                     dropped = true
                 }
                 if (!dropped) return@launch
@@ -432,9 +440,11 @@ class KeepWarmSession(
          * Ovenlight left (true) or came back (false). Leaving ends every fetch that hasn't asked
          * yet, and none starts until Ovenlight is back: a wait counts only time in front, and a
          * fetch that hasn't asked never counted as a try. The return's look and the page back on
-         * screen start their own. One that has asked runs on.
+         * screen start their own. One that has asked runs on. Coming back ends what the looks
+         * before said of whom this phone is for ([returns]).
          */
         fun setAway(away: Boolean) {
+            if (this.away && !away) returns++
             this.away = away
             if (!away) return
             val stopped = waits.keys.toSet()
