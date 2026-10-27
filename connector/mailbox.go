@@ -677,6 +677,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		failed := j.man == nil && !errors.Is(j.err, copies.ErrNoCopy)
 		if failed {
 			r.retry(app)
+			r.retryFirst(j)
 		}
 		if j.inv != nil {
 			if failed && !r.moved(j.as, j.key) {
@@ -788,6 +789,23 @@ func (r *boxRound) retry(slug string) {
 	box.mu.Unlock()
 	if r.now.Sub(wrote) < time.Hour || r.now.Sub(poked) < time.Hour {
 		box.dueBy(r.now.Add(mailboxRetry))
+	}
+}
+
+// retryFirst brings a round in mailboxRetryMax when the failed job has a slot never sent,
+// a new phone's first copy or a new invite's starter, however long ago a write, a poke or
+// a registration was (see retry), so it goes soon after an app down for long answers
+// again, with no write to bring it.
+func (r *boxRound) retryFirst(j *job) {
+	var keys []string
+	if j.inv != nil {
+		keys = append(keys, j.key)
+	}
+	for _, reg := range j.regs {
+		keys = append(keys, slotKey(reg))
+	}
+	if slices.ContainsFunc(keys, func(key string) bool { _, ok := r.rec.Slots[key]; return !ok }) {
+		r.d.pilot.box.dueBy(r.now.Add(mailboxRetryMax))
 	}
 }
 

@@ -3119,6 +3119,25 @@ func TestMailboxScenarios(t *testing.T) {
 		s.refuseFor(nil)
 		s.live(time.Hour)
 	}})
+	// A new phone's first copy and a new invite's starter whose builds fail for over an hour
+	// go within mailboxRetryMax of the app answering again, though nobody writes to it.
+	cases = append(cases, scenario{"33 builds that fail for over an hour as a phone and an invite are added", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		a := s.apps["coach"]
+		a.down.Store(true)
+		s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		lee := s.invite("coach", "Lee")
+		s.live(90 * time.Minute)
+		a.down.Store(false)
+		s.live(mailboxRetryMax)
+		if s.relay.object(slotOf(t, tablet.device)) == nil || s.starterOf(lee) == nil {
+			t.Errorf("%v after the app came back: Sam's first copy %v, Lee's starter %v", mailboxRetryMax, s.relay.object(slotOf(t, tablet.device)) != nil, s.starterOf(lee) != nil)
+		}
+	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")
