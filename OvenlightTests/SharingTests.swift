@@ -1782,6 +1782,28 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(SharingCopy.openLinks(["Team"]), "Anyone with the link for Team can still join.")
     }
 
+    /// The move sheet's footer says what goes with the device: the connector keeps the person
+    /// when their only device ever, removed records included, moves to someone new.
+    func testTheMoveFooterSaysWhatGoesWithTheDevice() {
+        let phone = guest("nPhone", claimed: daysAgo(3))
+        var notes = guest("nPhone", app: "notes", claimed: daysAgo(2))
+        notes.removedAt = daysAgo(1)
+        let kim = GuestPerson(id: "pKim", name: "Kim", guests: [])
+        func footer(_ list: [AdminGuest], to target: GuestPerson?) -> String {
+            SharingCopy.moveFooter("Sam’s device", deviceID: "nPhone", of: GuestPerson.all(list)[0], to: target,
+                                   in: AdminGuestList(guests: list))
+        }
+        XCTAssertEqual(footer([phone, notes], to: nil),
+                       "Sam’s device moves with all its apps. Apps see the new name from now on, and keep what was done on this device.")
+        XCTAssertEqual(footer([phone], to: kim),
+                       "Sam’s device moves with all its apps. Apps see Kim from now on. What was done in an app on this device stays behind.")
+        var gone = guest("nOldPhone", claimed: daysAgo(30))
+        gone.removedAt = daysAgo(20)
+        let other = "Sam’s device moves with all its apps. Apps see the new person from now on. What was done in an app as Sam stays with Sam."
+        XCTAssertEqual(footer([phone, gone], to: nil), other, "a removed device counts")
+        XCTAssertEqual(footer([phone, guest("nPad", claimed: daysAgo(5))], to: kim), other)
+    }
+
     func testPeopleWhoOpenedAppsMostRecentlyComeFirst() {
         let since = daysAgo(30)
         let list = AdminGuestList(guests: [
