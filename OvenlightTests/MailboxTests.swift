@@ -588,6 +588,28 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, try vectors.person())
     }
 
+    /// After a move drops the copy built for the person before (`CopyStore.drop`), none of
+    /// theirs comes in, though the relay still holds the one this iPhone took and, with the copy
+    /// gone, neither its ETag nor its seq stops it: not from the mailbox, after a relaunch too,
+    /// nor from the computer. A look that takes the iPhone for them again lets theirs in.
+    func testADroppedPersonsCopiesStayOut() async throws {
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        store.drop(storeID, person: try vectors.person())
+        _ = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertFalse(store.exists(storeID), "the mailbox brought the copy back")
+        let root = store.root.deletingLastPathComponent()
+        store = CopyStore(root: store.root)
+        mailbox = Mailbox(relay: relay, session: StubProtocol.session(), store: store,
+                          ledger: MailboxLedger(file: root.appendingPathComponent("mailbox.json")), staging: root.appendingPathComponent("staged"))
+        _ = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertFalse(store.exists(storeID), "the mailbox brought the copy back after a relaunch")
+        XCTAssertThrowsError(try commitDirect(made: "2026-10-24T07:00:00Z", into: storeID), "the computer brought it back")
+        store.admit(try vectors.person(), in: storeID)
+        let back = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(back, .updated, "taken for them again, the iPhone kept theirs out")
+    }
+
     /// A copy brought from the computer, made at `made`, which came at `fetched` (`now` unless
     /// given), built for `person` (the mailbox copy's unless given).
     private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil, person: String? = nil) throws {
