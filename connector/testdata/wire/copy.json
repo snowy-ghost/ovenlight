@@ -16,8 +16,8 @@
       "headers": {
         "Content-Type": "text/html; charset=utf-8"
       },
-      "body": "1e267b4461bf9d589fd3ba3a56b764b27f9d5be71fb29ab06eb26a31a5be8a72",
-      "size": 20
+      "body": "fea8c3f7307039f70d778dc1e63c4864fbb72b3ba631207a26f8f0abfb657f7e",
+      "size": 51
     },
     {
       "path": "/app.js",
@@ -25,8 +25,8 @@
       "headers": {
         "Content-Type": "text/javascript"
       },
-      "body": "0c89bb5894ba64a0d87b9a852cfcbe87824523d068979426602e7b9addc56f4d",
-      "size": 7
+      "body": "27925eec0f064c0a1bcbe730e566db19d1088755dfe770f7746c24c57d74a7a0",
+      "size": 31
     }
   ]
 }
