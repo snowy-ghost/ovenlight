@@ -353,7 +353,8 @@ class MailboxTests {
     /**
      * The mailbox is asked for an app's copy, at a look, on a wake or as the app gives up on its
      * computer, only while that computer's last answer to a registration said it has Pilot Light
-     * (`notifies`), remembered across launches and forgotten with the app. A computer without
+     * (`notifies`), remembered across launches and through an answer that never came or failed,
+     * and forgotten with the app, or at launch for one gone. A computer without
      * it keeps nothing there, and each ask would tell the relay this phone's address and when
      * its computer is down.
      */
@@ -379,10 +380,17 @@ class MailboxTests {
         push.replied(host, push = false, notifies = true)
         assertNotNull(refresh(push).fetch(app))
         assertNotNull("and at the next launch", refresh(registration()).fetch(app))
-        assertEquals(List(2) { "/v1/box/m/${sealing.slotName(sealing.publicKey(keys.key(host, owner = true, create = false)!!))}" }, relayStub.seen.map { it.url.encodedPath })
+        // No answer, or the connector's own failure, says nothing of its Pilot Light.
+        for (answer in listOf(null, FetchResponse(500))) {
+            val answered = CompletableDeferred<Unit>()
+            PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress()).registerIfDue(app) { { answer.also { answered.complete(Unit) } } }
+            answered.await()
+            assertNotNull(answer?.status?.toString() ?: "no answer", refresh(push).fetch(app))
+        }
+        assertEquals(List(4) { "/v1/box/m/${sealing.slotName(sealing.publicKey(keys.key(host, owner = true, create = false)!!))}" }, relayStub.seen.map { it.url.encodedPath })
         push.replied(host, push = false, notifies = false)
         assertNull("its Pilot Light ended", refresh(push).fetch(app))
-        assertEquals(2, relayStub.seen.size)
+        assertEquals(4, relayStub.seen.size)
 
         // A connector from before Pilot Light answers its route with a 404 `not_found`.
         push.replied(host, push = false, notifies = true)
@@ -391,9 +399,13 @@ class MailboxTests {
         PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress()).registerIfDue(app) { { notFound.also { answered.complete(Unit) } } }
         answered.await()
         assertNull("a computer without Pilot Light at all", refresh(push).fetch(app))
-        assertEquals(2, relayStub.seen.size)
+        assertEquals(4, relayStub.seen.size)
 
-        push.replied(host, push = false, notifies = true)
+        push.replied(host.uppercase(), push = false, notifies = true)
+        push.replied("gone.tailabc123.ts.net", push = false, notifies = true)
+        push.sweep(keeping = listOf(app), memberships = emptyList())
+        assertTrue(registration().hasPilotLight(host))
+        assertFalse("an app gone at launch", registration().hasPilotLight("gone.tailabc123.ts.net"))
         push.forget(app, apps = emptyList())
         assertFalse("forgotten with the app", registration().hasPilotLight(host))
     }
