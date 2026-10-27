@@ -2392,6 +2392,25 @@ func TestMailboxScenarios(t *testing.T) {
 			s.refuseFor(nil)
 		}})
 	}
+	// A build that fails as a phone registers or an invite opens goes again within
+	// mailboxRetry, however long ago the app was last written to.
+	cases = append(cases, scenario{"33 builds that fail as a phone and an invite are added", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		s.round(0)
+		s.clock.add(2 * time.Hour)
+		a := s.apps["coach"]
+		a.down.Store(true)
+		s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		lee := s.invite("coach", "Lee")
+		s.live(2 * time.Minute)
+		a.down.Store(false)
+		s.live(mailboxRetry)
+		if s.relay.object(slotOf(t, tablet.device)) == nil || !s.current(tablet) || !s.starterCurrent(lee) {
+			t.Errorf("%v after the app came back: Sam's first copy %v, Lee's starter %v", mailboxRetry, s.relay.object(slotOf(t, tablet.device)) != nil, s.starterOf(lee) != nil)
+		}
+	}})
 	// A body that gets no answer waits on its own: another app's writes go within a minute.
 	cases = append(cases, scenario{"34 writes through another app while a body gets no answer", func(t *testing.T, s *scene) {
 		s.addApp("zeta")

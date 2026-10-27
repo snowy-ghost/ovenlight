@@ -49,7 +49,8 @@ const (
 	// relay, doubled at each round in a row it doesn't answer in full, up to
 	// mailboxRetryMax, upload a body it didn't answer, doubled likewise at each try,
 	// upload an object whose name the relay held busy or that the round had no time left
-	// for, or, within the hour after a write, build or upload an app's copies.
+	// for, or, within the hour after a write, a poke or a registration, build or upload an
+	// app's copies.
 	mailboxRetry = 5 * time.Minute
 	// mailboxRetryMax is the longest wait after rounds, or tries of a body, the relay
 	// didn't answer, so what waits it out, as a new phone's first copy, goes soon after a
@@ -650,7 +651,7 @@ func (r *boxRound) build(ctx context.Context, j *job) {
 // decide turns an app's builds into what the mailbox should hold. A person the app
 // refuses their start page gets the off record on each device, as a direct copy's 404
 // wipes it, and a starter it refuses goes. Every other failure, and every job the round
-// didn't get to, keeps what was last sent, and brings a retry after a write.
+// didn't get to, keeps what was last sent, and brings a retry (see retry).
 func (r *boxRound) decide(app string, jobs []*job) {
 	var objs []*boxTarget
 	for _, j := range jobs {
@@ -696,14 +697,15 @@ func (r *boxRound) decide(app string, jobs []*job) {
 func slotKey(reg keyed) string { return push.BoxManifest + "/" + seal.SlotName(reg.key) }
 
 // retry brings a round in mailboxRetry when this one left some of the app's copies
-// undone within the hour after a write through it, so the write needn't wait for the
+// undone within the hour after a write through it, a poke or a registration, so what it
+// asked for, as a new phone's first copy or a new invite's starter, needn't wait for the
 // backstop, and an app that stays down brings no more.
 func (r *boxRound) retry(slug string) {
 	box := r.d.pilot.box
 	box.mu.Lock()
-	wrote := box.wrote[slug]
+	wrote, poked := box.wrote[slug], box.poked
 	box.mu.Unlock()
-	if r.now.Sub(wrote) < time.Hour {
+	if r.now.Sub(wrote) < time.Hour || r.now.Sub(poked) < time.Hour {
 		box.dueBy(r.now.Add(mailboxRetry))
 	}
 }
