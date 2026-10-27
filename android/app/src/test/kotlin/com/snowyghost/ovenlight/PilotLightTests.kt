@@ -703,6 +703,31 @@ class PilotLightTests {
     }
 
     /**
+     * Android only: a restore Play didn't answer, its billing out of reach say, isn't an answer
+     * without the purchase, so Play's next answer having it doesn't hand a refused proof again
+     * within the hour.
+     */
+    @Test
+    fun testARestoreThatGotNoAnswerHandsARefusedProofOnce() = runTest {
+        preferences.putString(PilotLightStore.TOKEN_KEY, "t1")
+        preferences.putString(PilotLightStore.ACKNOWLEDGED_KEY, "t1")
+        preferences.putBoolean(PilotLightStore.BOUGHT_KEY, true)
+        preferences.putBoolean(PilotLightStore.BOUGHT_HERE_KEY, true)
+        owned = null
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "play:t1"))
+        computers.refusedProofs += "play:t1"
+        val store = store(computers)
+        store.computersAnswered(emptyList())
+        assertEquals("Play asked, no answer", 1, billing!!.restores)
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+        owned = listOf(purchase("t1", acknowledged = true))
+        clock += 61_000
+        store.opened(emptyList())
+        assertEquals(2, billing!!.restores)
+        assertEquals("not handed again within the hour", 1, computers.puts.size)
+    }
+
+    /**
      * Opening Pilot Light offers nothing until Play and every computer have been read, so an
      * owner a computer's purchase covers isn't offered a second subscription meanwhile.
      */
