@@ -61,7 +61,8 @@ type appCounts struct {
 	Missing    int         `json:"missing"`
 	Old        int         `json:"old"`
 	CopiesOff  int         `json:"copiesOff"`
-	// TooLarge is an app the mailbox leaves out, its bodies past maxBoxApp.
+	// TooLarge is an app the mailbox leaves out, its bodies past maxBoxApp or its objects
+	// past maxBoxObjects (see fit).
 	TooLarge bool `json:"tooLarge,omitempty"`
 }
 

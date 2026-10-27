@@ -115,6 +115,12 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			}
 			json.NewEncoder(w).Encode(reply)
 		case "/v1/box/index":
+			// The relay reads at most 4 MiB of names, as many as the objects it holds.
+			if len(body["names"].([]any)) > maxBoxObjects {
+				w.WriteHeader(http.StatusBadRequest)
+				w.Write([]byte(`{"error": "The body is too large.", "code": "bad_request"}`))
+				return
+			}
 			missing := []string{}
 			listed := map[string]bool{}
 			for _, name := range body["names"].([]any) {
