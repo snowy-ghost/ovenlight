@@ -557,6 +557,42 @@ class GuestManagerTests {
     }
 
     /**
+     * Invited again after leaving, while the removal is still owed: the phone joins as a new one,
+     * never through the membership kept to send the removal, which finishes it from its own node.
+     * Nothing of the old one names the new join (PushRegistrationTests in PushTests.swift).
+     */
+    @Test
+    fun testAnInviteAfterLeavingJoinsAsANewPhone() = runTest {
+        val keys = PushKeys(File(folder, "push-keys.json"), KeySeal.random(), FakeSealing())
+        lateinit var push: PushRegistration
+        lateinit var s: Setup
+        s = setup(forgetPush = { push.forget(it, s.registry.apps) }, owesRemoval = { push.owes(it) })
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress())
+        s.clients.anyStatus = guestRunning
+        // The computer takes claims but is asleep to the removal.
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
+        s.guests.accept(echoInvite)
+        val app = s.registry.apps.single()
+        keys.key(app.host, owner = false, create = true)
+        val left = s.nodes.memberships.memberships.single().id
+        s.nodes.memberships.update(left) { it.copy(guestName = "Sam") }
+        s.guests.leave(left)
+        runCurrent()
+        assertTrue(push.owes(left))
+
+        val again = groupInvite.copy(invite = "9e8d7c6b5a")
+        assertNull("the name field starts empty", s.guests.knownName(again))
+        assertEquals(Preflight.Ready, s.guests.preflight(again))
+        s.guests.accept(again, name = "Sam")
+        assertEquals(JoinPhase.Joined(s.registry.apps.single().id), s.guests.phases.value[again.invite])
+        val joined = s.nodes.memberships.memberships.single().id
+        assertNotEquals("it joined through the membership kept to send the removal", left, joined)
+        assertTrue("the removal still goes from its own node", push.owes(left))
+        assertNotNull(s.nodes.guestNode(left))
+        assertFalse("the kept node isn't logged out", s.clients.nodes.first().loggedOut)
+    }
+
+    /**
      * After Leave the same invite asks to join again: one still waiting forgets how its join
      * went, and one that joined points at an app that's gone, which the join screen asks again
      * for (testJoiningThenOpeningTheApp). Then it joins again.
