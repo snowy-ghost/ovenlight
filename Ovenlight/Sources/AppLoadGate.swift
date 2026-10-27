@@ -163,6 +163,11 @@ enum ConnectionCopy {
         let who = guest.isEmpty ? "\(owner) invited you." : "\(owner) invited you as \(guest)."
         return "\(who) \(app) runs on \(owner)’s computer. You don’t need an account."
     }
+    /// A group invite, to a phone new to the owner's network, which joins as the name typed.
+    static func groupJoinDetail(owner: String, app: String) -> String {
+        "\(owner) shared \(app) with a group. Type your name so \(owner) knows who joined. \(app) runs on \(owner)’s computer. You don’t need an account."
+    }
+    static let yourName = "Your name"
     static func appAddress(_ host: String) -> String { "Address: \(host)" }
     static func privateServer(_ server: String, owner: String) -> String {
         "This invite uses \(server), a connection server \(owner) chose. Join only if you know this invite came from \(owner)."

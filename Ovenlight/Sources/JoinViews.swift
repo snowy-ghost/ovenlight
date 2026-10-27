@@ -155,6 +155,8 @@ private struct JoinInviteView: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var node: NodeManager
     @ObservedObject private var guests = GuestManager.shared
+    /// The name typed for a group invite (`GuestManager.asksName`).
+    @State private var name = ""
 
     private var preview: WebApp {
         WebApp(name: invite.name, startURL: invite.appURL)
@@ -254,9 +256,23 @@ private struct JoinInviteView: View {
                 detail(JoinError.ownApp.message(owner: invite.owner, app: invite.name))
             case (nil, .ready):
                 title(ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name))
+                let asksName = guests.asksName(invite)
                 // The address reads as code to a friend; VoiceOver still offers it.
-                detail(ConnectionCopy.joinDetail(owner: invite.owner, app: invite.name, to: invite.to))
+                detail(asksName ? ConnectionCopy.groupJoinDetail(owner: invite.owner, app: invite.name)
+                       : ConnectionCopy.joinDetail(owner: invite.owner, app: invite.name, to: invite.to))
                     .accessibilityHint(ConnectionCopy.appAddress(invite.host))
+                if asksName {
+                    TextField(ConnectionCopy.yourName, text: $name)
+                        // Once a name is typed, VoiceOver would read only the name.
+                        .accessibilityLabel(ConnectionCopy.yourName)
+                        .textContentType(.name)
+                        .submitLabel(.join)
+                        .onSubmit(join)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(Color.groupedRow, in: Capsule())
+                        .padding(.top, 10)
+                }
                 if !invite.usesTailscaleControl {
                     Label(ConnectionCopy.privateServer(invite.control.host ?? "", owner: invite.owner),
                           systemImage: "exclamationmark.triangle.fill")
@@ -303,7 +319,8 @@ private struct JoinInviteView: View {
                     primary("Open \(invite.name)") { open(starter.id) }
                 }
             case (nil, .ready):
-                primary("Join") { Task { await guests.accept(invite) } }
+                primary("Join", action: join)
+                    .disabled(guests.asksName(invite) && InviteLink.guestName(name) == nil)
                 Button(action: close) { Text("Not Now").minimumHitArea() }
             }
         }
@@ -316,6 +333,12 @@ private struct JoinInviteView: View {
         .buttonStyle(.ovenlightProminent)
         .buttonBorderShape(.capsule)
         .controlSize(.large)
+    }
+
+    private func join() {
+        let asksName = guests.asksName(invite), typed = InviteLink.guestName(name)
+        guard !asksName || typed != nil else { return }
+        Task { await guests.accept(invite, name: asksName ? typed : nil) }
     }
 
     private func open(_ id: UUID) {

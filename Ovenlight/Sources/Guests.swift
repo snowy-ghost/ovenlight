@@ -174,14 +174,24 @@ enum Claim {
     }
 
     /// `waited` tells the owner how long the person waited for the computer (`waited(since:)`).
-    static func request(for invite: InviteLink, at host: String, waited: Int? = nil) -> URLRequest {
+    /// `name` is the one typed for a group invite: the connector names a new person by it.
+    static func request(for invite: InviteLink, at host: String, waited: Int? = nil, name: String? = nil) -> URLRequest {
         var request = URLRequest(url: URL(string: "https://\(host)\(path)")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = ["key": invite.key]
         if let waited { body["waited"] = waited }
+        if let name { body["name"] = name }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
         return request
+    }
+
+    /// Whether joining with a group invite asks the person's name: unless this iPhone already
+    /// has an app in the invite's network, where it joins as the person it is there.
+    static func asksName(for invite: InviteLink, memberships: [Membership], apps: [WebApp]) -> Bool {
+        guard invite.isGroup else { return false }
+        guard let id = memberships.first(where: { $0.matches(invite) })?.id else { return true }
+        return !apps.contains { $0.membershipID == id && !$0.isStarter }
     }
 
     /// The whole seconds since the invite was accepted, up to 8 days, from a minute up: a
@@ -345,13 +355,18 @@ final class GuestManager: ObservableObject {
         return .ready
     }
 
+    func asksName(_ invite: InviteLink) -> Bool {
+        Claim.asksName(for: invite, memberships: store.memberships, apps: registry?.apps ?? [])
+    }
+
     func membershipID(for inviteID: String) -> String? {
         store.memberships.first { $0.pendingClaims.contains { $0.invite.invite == inviteID } }?.id
     }
 
     /// Joins the owner's network with the invite's key (or reuses the node already there
-    /// for this owner), claims the invite at the app's connector, and adds the app.
-    func accept(_ invite: InviteLink) async {
+    /// for this owner), claims the invite at the app's connector, and adds the app. `name` is
+    /// the one typed for a group invite (`asksName`), kept with the claim until it lands.
+    func accept(_ invite: InviteLink, name: String? = nil) async {
         switch preflight(invite) {
         case .ownApp:
             phases[invite.invite] = .failed(.ownApp)
@@ -364,7 +379,7 @@ final class GuestManager: ObservableObject {
         // An existing membership keeps its names until this invite's claim succeeds.
         var membership = store.membership(for: invite) ?? Membership(invite: invite)
         if !membership.pendingClaims.contains(where: { $0.invite.invite == invite.invite }) {
-            membership.pendingClaims.append(PendingClaim(invite: invite, accepted: .now))
+            membership.pendingClaims.append(PendingClaim(invite: invite, accepted: .now, name: name))
         }
         store.upsert(membership)
         await run(invite.invite, in: membership.id)
@@ -504,8 +519,9 @@ final class GuestManager: ObservableObject {
         // A computer listed offline won't answer the claim soon: its starter copy, if it
         // left one, opens meanwhile.
         if node.isListedOffline(invite.host) { await openStarter(inviteID, in: membershipID) }
-        let accepted = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }?.accepted ?? .now
-        let outcome = await claim(invite, at: hosts, through: node, waited: Claim.waited(since: accepted))
+        let pending = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }
+        let outcome = await claim(invite, at: hosts, through: node, waited: Claim.waited(since: pending?.accepted ?? .now),
+                                  name: pending?.name)
         // After a claim through another app, the app can open once its host joins the peers.
         if case .claimed = outcome, hosts.first != invite.host {
             await Claim.waitForHost(invite.host) { await node.currentStatus() }
@@ -601,7 +617,7 @@ final class GuestManager: ObservableObject {
     /// (docs/protocol.md), each try with a new session from the node, which may have been
     /// replaced meanwhile. The budget is kept on a clock that stops while the phone sleeps,
     /// and a try always follows a wait, so a suspension by itself doesn't fail the claim.
-    private func claim(_ invite: InviteLink, at hosts: [String], through node: MembershipNode, waited: Int?) async -> Claim.Step {
+    private func claim(_ invite: InviteLink, at hosts: [String], through node: MembershipNode, waited: Int?, name: String?) async -> Claim.Step {
         let clock = SuspendingClock()
         let deadline = clock.now.advanced(by: Claim.budget)
         var attempt = 0
@@ -610,7 +626,7 @@ final class GuestManager: ObservableObject {
                 let timeout = Claim.tryTimeout(left: clock.now.duration(to: deadline)) / .seconds(1)
                 guard let session = node.makeSession(timeout: timeout, resource: timeout) else { break }
                 defer { session.invalidateAndCancel() }
-                guard let (data, response) = try? await session.cappedData(for: Claim.request(for: invite, at: host, waited: waited)),
+                guard let (data, response) = try? await session.cappedData(for: Claim.request(for: invite, at: host, waited: waited, name: name)),
                       let http = response as? HTTPURLResponse else { continue }
                 let step = Claim.interpret(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data)
                 if step != .retry { return step }

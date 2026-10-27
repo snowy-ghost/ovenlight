@@ -10,6 +10,9 @@ private let connectorLink = "ovenlight://join?app=echo-board&control=https%3A%2F
 /// The same invite as the universal link the connector sends: the fields in the fragment.
 private let universalLink = connectorLink.replacingOccurrences(of: "ovenlight://join?", with: "https://ovenlight.app/join#")
 
+/// A group invite: version 2, no `to`, and `group=1`.
+private let groupLink = connectorLink.replacingOccurrences(of: "&to=Sam+Lee&v=1", with: "&group=1&v=2")
+
 final class InviteLinkTests: XCTestCase {
     private func parse(_ text: String, local: Bool = false) throws -> InviteLink {
         try InviteLink.parse(URL(string: text)!, allowLocalHTTP: local)
@@ -147,6 +150,31 @@ final class InviteLinkTests: XCTestCase {
             XCTAssertEqual(Claim.landing(of: link, suffix: nil, registeredNow: registered), .unknown, "a node that couldn't say retries")
             XCTAssertEqual(Claim.landing(of: link, suffix: "", registeredNow: registered), .unknown)
         }
+    }
+
+    func testReadsAGroupLinkInBothForms() throws {
+        let link = try parse(groupLink)
+        XCTAssertTrue(link.isGroup)
+        XCTAssertEqual(link.to, "", "a group invite is for no one in particular")
+        XCTAssertEqual(link.invite, "3f9a1c2b7e")
+        XCTAssertEqual(try parse(groupLink.replacingOccurrences(of: "ovenlight://join?", with: "https://ovenlight.app/join#")), link)
+        XCTAssertFalse(try parse(connectorLink).isGroup)
+    }
+
+    func testVersion2IsReadOnlyAsAGroup() {
+        XCTAssertEqual(error(groupLink.replacingOccurrences(of: "group=1&", with: "")), .unsupportedVersion)
+        XCTAssertEqual(error(groupLink.replacingOccurrences(of: "group=1", with: "group=0")), .unsupportedVersion)
+        XCTAssertEqual(error(groupLink.replacingOccurrences(of: "v=2", with: "v=3")), .unsupportedVersion)
+        XCTAssertFalse((try? parse(connectorLink.replacingOccurrences(of: "&v=1", with: "&group=1&v=1")))?.isGroup ?? true,
+                       "version 1 is never a group")
+    }
+
+    func testATypedNameIsCleanedAndCountedAsTheConnectorCounts() {
+        XCTAssertEqual(InviteLink.guestName("  An\u{7}nie \n"), "Annie")
+        XCTAssertNil(InviteLink.guestName(" \n "))
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+        let name = InviteLink.guestName(String(repeating: family, count: 20))
+        XCTAssertEqual(name?.unicodeScalars.count, 60, "at most 64 scalars, never part of a character")
     }
 
     func testParseErrorsHaveNeutralMessages() {
@@ -463,6 +491,52 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(request.url?.absoluteString, "https://\(echo)/__ovenlight/claim")
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: request.httpBody!), ["key": "tskey-1"])
+    }
+
+    func testAGroupClaimSendsTheTypedName() throws {
+        let invite = InviteLink(control: URL(string: "https://c.example")!, key: "tskey-1", owner: "R", app: "a", invite: "i",
+                                host: echo, name: "E", to: "", group: true)
+        let named = Claim.request(for: invite, at: echo, waited: 5400, name: "Annie")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(named.httpBody)) as? NSDictionary,
+                       ["key": "tskey-1", "waited": 5400, "name": "Annie"])
+        let unnamed = Claim.request(for: invite, at: echo)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(unnamed.httpBody)) as? NSDictionary, ["key": "tskey-1"])
+    }
+
+    /// A phone with an app in the owner's network joins a group as the person it is there; any
+    /// other is a new person, named as they type.
+    func testAGroupLinkAsksANameOnlyOfAPhoneNewToItsNetwork() {
+        let m = membership("m1")
+        let group = InviteLink(control: m.controlURL, key: "k", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
+                               to: "", group: true)
+        XCTAssertTrue(Claim.asksName(for: group, memberships: [], apps: []))
+        XCTAssertTrue(Claim.asksName(for: group, memberships: [m], apps: []), "a membership with nothing claimed yet")
+        var starter = app(echo, in: "m1")
+        starter.starterExpires = .distantFuture
+        XCTAssertTrue(Claim.asksName(for: group, memberships: [m], apps: [starter]), "a starter copy isn't a claim")
+        XCTAssertFalse(Claim.asksName(for: group, memberships: [m], apps: [app(echo, in: "m1")]))
+        XCTAssertTrue(Claim.asksName(for: group, memberships: [m], apps: [app(echo, in: nil)]), "the owner's own app")
+        var person = group
+        person.group = nil
+        XCTAssertFalse(Claim.asksName(for: person, memberships: [], apps: []), "a person's invite names them")
+    }
+
+    /// The name goes with the pending join, saved, so a join resumed after Ovenlight was
+    /// closed still sends it.
+    @MainActor
+    func testATypedNameRidesWithAJoinThatResumes() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "", group: true)
+        let guests = GuestManager.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(invite, name: "Annie")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "kept for Try Again")
+        let saved = try XCTUnwrap(MembershipStore()[membershipID]?.pendingClaims.first { $0.invite.invite == invite.invite })
+        XCTAssertEqual(saved.name, "Annie")
+        XCTAssertTrue(saved.invite.isGroup)
+        await guests.cancel(invite.invite)
+        await NodeManager.shared.removeGuest(membershipID)
     }
 
     /// A join that fails for good with its screen closed loses its launcher row with the

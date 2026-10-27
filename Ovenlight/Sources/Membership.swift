@@ -78,6 +78,8 @@ struct PendingClaim: Codable, Equatable {
     /// This invite's key registered the node, so the owner's network took the link: only
     /// then may its starter copy open (`Mailbox.openStarter`).
     var registeredNode: Bool?
+    /// The name typed for a group invite, which its claim sends.
+    var name: String?
 }
 
 /// The guest memberships, saved as JSON in Application Support, protected until the first

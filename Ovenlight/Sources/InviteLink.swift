@@ -5,7 +5,8 @@ import Network
 /// universal link, `https://ovenlight.app/join#v=1&control=&key=&owner=&app=&invite=&host=&name=&to=&sign=`,
 /// or the same fields as `ovenlight://join?...`. The fields ride in the universal link's
 /// fragment, which never reaches the website. The key is a single-use credential until
-/// Ovenlight has joined with it.
+/// Ovenlight has joined with it. A group invite is `v=2` with `group=1` and no `to`: one link
+/// for several people, each naming themself as they join.
 struct InviteLink: Codable, Equatable, Hashable {
     /// The owner's control server, where Ovenlight's guest node registers.
     var control: URL
@@ -26,8 +27,11 @@ struct InviteLink: Codable, Equatable, Hashable {
     /// The connector's Ed25519 public key, in unpadded base64url, which signs the invite's
     /// starter copy (`Mailbox.openStarter`). A link without it gets none.
     var sign: String?
+    /// A group invite. Nil for a person's, and in what builds before group invites saved.
+    var group: Bool?
 
     static let version = "1"
+    static let groupVersion = "2"
     static let maxLabel = 64
 
     enum ParseError: Error, Equatable {
@@ -39,6 +43,8 @@ struct InviteLink: Codable, Equatable, Hashable {
     }
 
     var appURL: URL { URL(string: "https://\(host)/")! }
+
+    var isGroup: Bool { group == true }
 
     /// The owner's network, as the part of the app's name after its first label. Two
     /// invites with the same control server and domain come from the same owner.
@@ -122,7 +128,9 @@ struct InviteLink: Codable, Equatable, Hashable {
             return text
         }
         // The connector writes v last, so a link cut short loses it first: incomplete, not newer.
-        guard try required("v") == version else { throw .unsupportedVersion }
+        let v = try required("v")
+        let group = v == groupVersion && value("group") == "1"
+        guard v == version || group else { throw .unsupportedVersion }
 
         let controlText = try required("control")
         guard let control = URL(string: controlText), let controlHost = control.host, !controlHost.isEmpty,
@@ -149,7 +157,8 @@ struct InviteLink: Codable, Equatable, Hashable {
         // A key that isn't one only costs the starter copy.
         let sign = value("sign").flatMap { MailboxSeal.decodeBase64URL($0)?.count == 32 && !$0.contains("=") ? $0 : nil }
         return InviteLink(control: control, key: key, owner: label(value("owner")) ?? "Someone", app: app, invite: invite,
-                          host: host, name: label(value("name")) ?? app, to: label(value("to")) ?? "", sign: sign)
+                          host: host, name: label(value("name")) ?? app, to: group ? "" : label(value("to")) ?? "", sign: sign,
+                          group: group ? true : nil)
     }
 
     /// Finds an invite in pasted text, for example the whole message the owner sent.
@@ -167,6 +176,14 @@ struct InviteLink: Codable, Equatable, Hashable {
         let visible = text.unicodeScalars.lazy.filter { !isHidden($0) }.prefix(maxLabel * 16)
         let cleaned = String(String.UnicodeScalarView(visible)).trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? nil : String(cleaned.prefix(maxLabel))
+    }
+
+    /// The name someone types to join with a group invite, as the connector takes it: a label
+    /// of at most 64 scalars, which is what the connector counts.
+    static func guestName(_ text: String) -> String? {
+        guard var name = label(text) else { return nil }
+        while name.unicodeScalars.count > maxLabel { name.removeLast() }
+        return label(name)
     }
 
     /// Control and invisible format characters, bidi overrides among them, which can make a
