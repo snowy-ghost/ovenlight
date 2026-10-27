@@ -2668,6 +2668,20 @@ final class StarterCopyTests: XCTestCase {
                                           sharedBy: "Riley")?.dataStoreID, claimed.dataStoreID, "a claim again keeps the app's store")
     }
 
+    /// The record of whom an app's computer takes the phone for outlives its copy's removal, and
+    /// goes with the app's data store at once, not at the next launch's sweep.
+    func testLeavingAnAppDeletesItsPersonRecord() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let app = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: "m1", sharedBy: "Riley"))
+        let storeID = try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        CopyStore.shared.remove(storeID)
+        XCTAssertEqual(CopyStore.shared.person(of: storeID), "guest:p-sam", "the copy's removal keeps the record")
+        await registry.remove(app.id)
+        XCTAssertNil(CopyStore.shared.person(of: storeID), "the record outlived the app's data store")
+    }
+
     /// Removing a starter app withdraws its invite, so its claim can't open it again.
     func testRemovingAStarterWithdrawsItsInvite() async throws {
         let guests = GuestManager.shared

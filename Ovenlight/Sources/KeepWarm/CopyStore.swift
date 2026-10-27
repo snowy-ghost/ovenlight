@@ -344,6 +344,11 @@ struct CopyStore: Sendable {
         return before != nil
     }
 
+    /// Deletes whom the store's computer took this iPhone for, as its app goes (`person(of:)`).
+    func removePerson(of storeID: UUID) {
+        try? FileManager.default.removeItem(at: people.appendingPathComponent(storeID.uuidString))
+    }
+
     /// Deletes the copies of stores no app uses any more, and whom their computers took this
     /// iPhone for, but for stores made since launch.
     func sweep(keeping storeIDs: Set<UUID>) {
