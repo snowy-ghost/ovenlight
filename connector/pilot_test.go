@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1728,6 +1729,19 @@ func TestPilotRelayLines(t *testing.T) {
 	} {
 		if got := pilotRelayLines(c.v, now); !slices.Equal(got, c.want) {
 			t.Errorf("%s: pilotRelayLines = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A refusal the connector has no words for says what the relay answered.
+func TestRelayRefusalFallback(t *testing.T) {
+	for e, want := range map[*push.Error]string{
+		{Status: 503, Code: "busy"}: "Pilot Light's relay answered 503 busy",
+		{Status: 502}:               "Pilot Light's relay answered 502",
+	} {
+		var ne *notifyError
+		if !errors.As(relayRefusal(e), &ne) || ne.Error() != want {
+			t.Errorf("relayRefusal(%+v) = %v, want %q", e, relayRefusal(e), want)
 		}
 	}
 }
