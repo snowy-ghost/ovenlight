@@ -328,10 +328,11 @@ final class GuestManager: ObservableObject {
             }
         }
         node.onAppNames = { [weak self] names in self?.registry?.takeSharedNames(names, in: id) }
-        // Moving the phone to another person renames it there.
+        // Moving the phone to another person renames it there, and its copies were the person's before.
         node.onGuestName = { [weak self] name in
             guard let self, store[id]?.guestName != name else { return }
             store.update(id) { $0.guestName = name }
+            KeepWarmSession.personChanged((registry?.apps ?? []).filter { $0.membershipID == id }.map(\.dataStoreID))
         }
         // The connector can't say "not invited" through a path that's gone: the owner
         // stopped sharing an app with a guest who keeps another (see `GuestProbe.absentHosts`).

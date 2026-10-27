@@ -1756,6 +1756,42 @@ final class KeepWarmSessionTests: XCTestCase {
         await KeepWarmSession.stopFetching(app.dataStoreID)
     }
 
+    /// A move without Pilot Light: the look whose whoami names this phone's person anew brings
+    /// the new person's copy at once, though the copy here came a minute ago. A look that names
+    /// the same person leaves a copy that recent alone, and so does the look after the move's
+    /// fetch has asked.
+    func testAMovedPhoneFetchesItsNewPersonsCopyAtOnce() async throws {
+        let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
+        let nodes = NodeManager.shared
+        let invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-1", owner: "Riley",
+                                app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Kim")
+        var membership = Membership(invite: invite)
+        membership.guestName = "Kim"
+        nodes.memberships.upsert(membership)
+        addTeardownBlock { @MainActor in await GuestManager.shared.leave(membership.id) }
+        let node = try XCTUnwrap(nodes.guests[membership.id])
+        let app = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membership.id,
+                                                   sharedBy: "Riley"))
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-60))
+        addTeardownBlock { CopyStore.shared.remove(app.dataStoreID) }
+        let (apps, openApp) = (nodes.appsForCopies, nodes.openApp)
+        defer { (nodes.appsForCopies, nodes.openApp) = (apps, openApp) }
+        nodes.appsForCopies = { [app] }
+        nodes.openApp = { nil }
+        // The look finds the computer. A fetch through its node would go nowhere, and count.
+        node.pretend(readyWith: StubProtocol.session(), answering: [Discovery.normalizedHost(app.host): true])
+        // A look takes the name from whoami before its answers bring the copies (`MembershipNode.probe`).
+        node.onGuestName("Kim")
+        nodes.refreshCopies()
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a look that named the same person fetched a copy a minute old")
+        node.onGuestName("Annie")
+        nodes.refreshCopies()
+        let fetch = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID], "the look that named Annie left her Kim's copy")
+        await fetch.value
+        nodes.refreshCopies()
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the move's fetch asked, and the next look fetched again")
+    }
+
     /// Ovenlight going to the background ends every fetch still in its wait, and starts none
     /// until it's back: a wait counts only time in front, and one that hasn't asked never
     /// counted as a try, so the return's look and the page back on screen each start their
