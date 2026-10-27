@@ -155,7 +155,9 @@ a:hover { text-decoration-thickness: 2px; }
 }
 .brand img { width: 1.75rem; height: 1.75rem; border-radius: 0.45rem; }
 .brand-name { font-family: var(--serif); font-weight: 600; font-size: 1.1875rem; letter-spacing: -0.01em; }
-.brand-by { color: var(--ink-soft); font-size: var(--step--1); }
+.brand-row { display: inline-flex; align-items: center; gap: 0.6rem; flex-shrink: 0; }
+.brand-by { color: var(--ink-soft); font-size: var(--step--1); text-decoration: none; }
+.brand-by:hover { color: var(--ink); text-decoration: underline; }
 /* Hidden on every iPhone (up to 440 px wide), where it would wrap beside the nav. */
 @media (max-width: 29em) { .brand-by { display: none; } }
 
@@ -194,6 +196,7 @@ a:hover { text-decoration-thickness: 2px; }
   padding-block: 2rem 2.5rem;
 }
 .site-footer nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; }
+.site-footer .made-by { margin: 0; }
 /* Apple asks for its credit line once on a site that shows the App Store badge. */
 .site-footer .credits { flex-basis: 100%; margin: 0; }
 .site-footer a { color: var(--ink-soft); text-decoration: none; }
@@ -289,18 +292,20 @@ a:hover { text-decoration-thickness: 2px; }
 .store img.play { width: 12.125rem; }
 .store-note { margin-top: 0.85rem; color: var(--ink-soft); font-size: var(--step--1); }
 
-.hero-shot {
-  position: relative;
+/* The launch clip: dark in either theme, since it plays in the oven's own light. Its
+   controls let a visitor pause it, since the page runs no script. */
+.hero-clip {
+  max-width: 60rem;
   margin: clamp(3rem, 7vw, 4.5rem) auto 0;
-  width: min(76vw, 21rem);
-  height: min(118vw, 31rem);
+  border-radius: 0.875rem;
   overflow: hidden;
+  background: #0d0907;
+  box-shadow:
+    0 0 0 1px var(--bezel-ring),
+    0 2.5rem 4rem -1.5rem rgba(var(--shadow), 0.35),
+    0 0.75rem 1.5rem -0.75rem rgba(var(--shadow), 0.25);
 }
-.hero-shot .phone { --w: min(76vw, 21rem); }
-@media (min-width: 64em) {
-  .hero-shot { width: 23.5rem; height: 29.5rem; }
-  .hero-shot .phone { --w: 23.5rem; }
-}
+.hero-clip video { display: block; width: 100%; height: auto; }
 
 /* A drawn iPhone around a raw screenshot. --w is the outer width. */
 
@@ -545,6 +550,23 @@ a:hover { text-decoration-thickness: 2px; }
 .need svg { width: 2rem; height: 2rem; flex: none; color: var(--ember); }
 .needs-more { margin-top: 1.5rem; color: var(--ink-soft); }
 
+/* Where your apps run: three cards, laptop to rented server */
+
+.rungs { display: grid; gap: 1rem; margin-top: 2.25rem; }
+@media (min-width: 52em) { .rungs { grid-template-columns: repeat(3, 1fr); } }
+.rung {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.rung h3 { font-size: var(--step-1); }
+.rung p { color: var(--ink); }
+.rung a { margin-top: auto; padding-top: 0.4rem; }
+
 /* Closing call to action */
 
 .closing {
@@ -724,9 +746,16 @@ a:hover { text-decoration-thickness: 2px; }
 @media (min-width: 48em) { .prose pre { padding: 1rem 1.25rem; font-size: 0.875rem; } }
 .prose pre code { padding: 0; border: 0; border-radius: 0; background: none; font-size: inherit; overflow-wrap: normal; }
 
-/* docs.js wraps each code block to give it a Copy button. */
-.code { position: relative; }
-.code pre { margin: 0; padding-right: 4.5rem; }
+/* docs.js wraps each code block to give it a Copy button. The wrap takes over the box and
+   keeps the button in a gutter of its own, so a long line scrolls beside it, never under it. */
+.code {
+  position: relative;
+  padding-right: 4.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--paper);
+}
+.code pre { margin: 0; border: 0; border-radius: inherit; background: none; }
 .code button {
   position: absolute;
   top: 0.45rem;
@@ -751,11 +780,12 @@ a:hover { text-decoration-thickness: 2px; }
   vertical-align: top;
 }
 .prose :is(th, td):first-child { min-width: 8rem; padding-left: 0; }
+/* On a phone, narrower cells let three columns fit; a wider table scrolls. */
+@media (max-width: 47.99em) { .prose :is(th, td), .prose :is(th, td):first-child { min-width: 7rem; } }
 .prose th { color: var(--ink); font-weight: 600; }
-/* Code in a table stays whole in the first column, which names the row, and on a phone,
-   where the table scrolls instead; elsewhere it wraps to fit. */
+/* Code in a table stays whole in the first column, which names the row; elsewhere it wraps
+   to fit. */
 .prose td:first-child code { overflow-wrap: normal; }
-@media (max-width: 47.99em) { .prose td code { overflow-wrap: normal; } }
 
 /* The docs index */
 
@@ -785,3 +815,24 @@ a:hover { text-decoration-thickness: 2px; }
 /* The whole card is the link. */
 .doc-list h2 a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .doc-list p { margin-top: 0.4rem; color: var(--ink-soft); font-size: 0.9375rem; }
+.doc-start { margin-bottom: 2rem; text-align: center; }
+.doc-start ul {
+  list-style: none;
+  margin: 0.85rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+.doc-start li a {
+  display: inline-block;
+  padding: 0.4rem 0.95rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  text-decoration: none;
+}
+.doc-start li a:hover { border-color: var(--ember); }

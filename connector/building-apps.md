@@ -1,7 +1,7 @@
 # Building apps for Ovenlight
 
 Ovenlight opens web apps that run on the person's own computer, full screen on their
-phone (an iPhone or an Android phone), behind its lock. The connector (`ovenlight`) puts
+phone (iPhone or Android), behind its lock. The connector (`ovenlight`) puts
 each app on its own HTTPS address in the person's Tailscale network (their tailnet) and
 tells the app who is calling. An app can be shared with friends and family, who get that
 one app and nothing else.
@@ -33,8 +33,31 @@ Ovenlight already does them, or they break inside it.
 
 The right size is one process and one data file: SQLite (built into Python, and
 `node:sqlite` in Node 24) or a JSON file written whole to a temporary file and renamed
-into place. Keep the data file next to the server, outside the folder of public files,
-and not in `/tmp`.
+into place. Keep the data file, and anything else people add such as uploads, in a
+`data` folder at the top of the app's folder, as the starter does: outside the folder of
+public files, and not in `/tmp`. A new version sent to an always-on computer leaves
+`data` alone and copies the rest over the server's copy.
+
+## What doesn't work
+
+- **Web Push and the Notification API.** Neither works in Ovenlight: an app notifies
+  through the connector instead ([below](#notifications)).
+- **Popups and `window.opener`.** `window.open` and `target="_blank"` to the app's own
+  address load in the same view; any other site opens in a browser on top of Ovenlight.
+- **Service workers.** Ovenlight doesn't run them. While the computer is away, Ovenlight
+  shows its own read-only copy instead ([below](#when-the-computer-is-away)).
+- **WebRTC and WebTransport.** They aren't available: their traffic would go around
+  Ovenlight's connection to the computer, so Ovenlight removes them from pages (Android's
+  WebView refuses WebTransport itself). Don't build calls or peer-to-peer features.
+- **Location.** Ovenlight doesn't ask the phone for location, so `navigator.geolocation`
+  always fails with a permission error.
+- **Speech recognition and barcode detection.** On Android, `SpeechRecognition` and
+  `BarcodeDetector` aren't available.
+
+The microphone and camera work. The phone asks once whether Ovenlight may use them. The
+owner's own apps then get the microphone without a second prompt, while for the camera,
+and in shared apps, the person is asked first. Nothing gets either while Ovenlight is
+locked.
 
 ## Serve plain HTTP on 127.0.0.1
 
@@ -81,16 +104,16 @@ iterate on the phone, set Vite's `root` to a folder holding only the pages and
 
 **Django.** Set `DEBUG = False` in anything published, or guests see full debug pages,
 settings included. Remove `admin/` from `urls.py` (or allow it only when
-`Ovenlight-Role` is `owner`). A small middleware sets `request.caller` by the rules of the
-starter's `caller()` (below). Keep `CommonMiddleware`: its `ALLOWED_HOSTS` check answers
-a foreign `Host` with 400.
+`Ovenlight-Role` is `owner`). A small middleware sets `request.caller` with the Python
+`caller()` below. Keep `CommonMiddleware`: its `ALLOWED_HOSTS` check answers a foreign
+`Host` with 400.
 
-`GET /` must answer with a page, or a redirect to one, that loads even without identity
-headers, since the connector reads it (and the web manifest) to find the app's icon and
-color. And a GET must never change anything: a link on another site can send one.
-Read each request's body in full, or close the connection: the connector asks the app
-to close the connection after a request with a body, but a server that ignores that can
-take an unread body for a request of its own, with forged identity headers.
+`GET /` must answer with a page, or a redirect to one, that loads without identity
+headers: the connector reads it and the web manifest for the app's icon and color. A GET
+must never change anything, since a link on another site can send one. Read each
+request's body in full, or close the connection. The connector asks the app to close it
+after a request with a body, but a server that ignores that can take an unread body for a
+new request, with forged identity headers.
 
 ## Keep it running
 
@@ -249,9 +272,42 @@ function caller(req) {
 ```
 
 Copy `decodeWords` from the starter's `server.js`
-(`ovenlight new "Scratch" --dir <a scratch folder>` writes one) to decode RFC 2047. In
-Python, `str(email.header.make_header(email.header.decode_header(value)))` does the same;
-in Go, `new(mime.WordDecoder).DecodeHeader(value)`.
+(`ovenlight new "Scratch" --dir <a scratch folder>` writes one) to decode RFC 2047. In Go,
+`new(mime.WordDecoder).DecodeHeader(value)` does the same.
+
+In Python, the same `caller` takes `request.headers` in Flask, FastAPI and Django, since
+all three ignore case in header names:
+
+```python
+import email.header
+import getpass
+import re
+
+def decode_words(value):
+    return str(email.header.make_header(email.header.decode_header(value)))
+
+def caller(headers):
+    host = re.sub(r":\d+$", "", headers.get("Host", ""))
+    local = host in ("127.0.0.1", "localhost")
+    if not local and not host.endswith(".ts.net"):
+        return None
+    user_id = headers.get("Ovenlight-User-Id")
+    if user_id:
+        return {
+            "id": decode_words(user_id),
+            "name": decode_words(headers.get("Ovenlight-User") or user_id),
+            "owner": headers.get("Ovenlight-Role") == "owner",
+        }
+    site = headers.get("Sec-Fetch-Site")
+    origin = headers.get("Origin")
+    if site:
+        own_page = site in ("same-origin", "none")
+    else:
+        own_page = not origin or origin == "http://" + headers.get("Host", "")
+    if local and own_page:
+        return {"id": "local", "name": getpass.getuser(), "owner": True}
+    return None
+```
 
 To test as a guest, send the headers yourself, to a path that reads who is calling. These
 examples use 4317, the Recipes app's port from above:
@@ -375,29 +431,9 @@ only to adjust presentation: anyone can send that string.
 
 **Android's page script.** On Android, Ovenlight adds a small script to every frame,
 before the page's own. It hides service workers, WebRTC, and the speech and barcode APIs
-listed below, and wraps `getUserMedia`, `URL.createObjectURL` and clicks on
-`<a download>`, so it can stop streams and save files. Don't replace those yourself.
-
-## What doesn't work
-
-- **Web Push and the Notification API.** Neither works in Ovenlight: an app notifies
-  through the connector instead ([below](#notifications)).
-- **Popups and `window.opener`.** `window.open` and `target="_blank"` to the app's own
-  address load in the same view; any other site opens in a browser on top of Ovenlight.
-- **Service workers.** Ovenlight doesn't run them. While the computer is away, Ovenlight
-  shows its own read-only copy instead ([below](#when-the-computer-is-away)).
-- **WebRTC and WebTransport.** They aren't available: their traffic would go around
-  Ovenlight's connection to the computer, so Ovenlight removes them from pages (Android's
-  WebView refuses WebTransport itself). Don't build calls or peer-to-peer features.
-- **Location.** Ovenlight doesn't ask the phone for location, so `navigator.geolocation`
-  always fails with a permission error.
-- **Speech recognition and barcode detection.** On Android, `SpeechRecognition` and
-  `BarcodeDetector` aren't available.
-
-The microphone and camera work. The phone asks once whether Ovenlight may use them. The
-owner's own apps then get the microphone without a second prompt, while for the camera,
-and in shared apps, the person is asked first. Nothing gets either while Ovenlight is
-locked.
+listed in [What doesn't work](#what-doesnt-work), and wraps `getUserMedia`,
+`URL.createObjectURL` and clicks on `<a download>`, so it can stop streams and save files.
+Don't replace those yourself.
 
 ## When the computer is away
 
@@ -475,8 +511,11 @@ and `--path`, or `--everyone`.
    tailnet itself.
 2. With a shell:
    `ovenlight publish --port <n> --name "<Name>" --run '<command>' --dir <project>`.
-   With only MCP: `publish`, then ask the person to stop their own running copy, if
-   any, and run `ovenlight publish --slug <slug> --run '<command>'` from the app's folder. A
+   With only MCP: `publish`, then give the person the line its result's note gives, with
+   the app's folder and start command filled in, to run in a terminal once they've
+   stopped their own running copy, if any:
+   `ovenlight publish --slug <slug> --dir '<folder>' --run '<command>'`. Until then,
+   nothing keeps the app running or starts it after a restart. A
    new app first needs the person to open its login link (see below), unless an API token
    is stored and an earlier app has logged in.
    The app then appears in Ovenlight on its own, unless the person removed it before;
@@ -511,14 +550,16 @@ tap. Don't work around them. Doctor marks the checks only the person can fix wit
   the admin console (Machines). A token lasts at most 90 days; when
   `ovenlight auth status --check` or doctor says it no longer works, the person stores a
   new one.
+- **Give the app its start command** after a publish through MCP: they run the filled-in
+  line from The loop, step 2, in a terminal.
 - **Allow a protected folder** when a Mac asks (see Keep it running); after Don't
   Allow, it's in System Settings > Privacy & Security > Files and Folders.
 - **Connect the phone.** Install Ovenlight from the App Store or Google Play, choose Use My
   Own Computers, then Connect, and sign in with the same Tailscale account. If the tailnet
   has device approval on, approve the phone in the admin console (Machines).
-- **Change a shared app.** Once an app is shareable, only the person can change its
-  port, command or folder, or unpublish it, in a terminal. Give them the command the
-  error prints.
-- **Share.** You can't share an app or let anyone in. With the API token stored, the
-  person runs `ovenlight publish --slug <slug> --shareable` in a terminal and types `yes`,
-  then touches and holds the app in Ovenlight and chooses Share.
+- **Change a shared app.** Once an app is shareable, the person changes its port,
+  command or folder, or unpublishes it, in a terminal. Give them the command the error
+  prints.
+- **Share.** Ovenlight gives you no tool to share an app or let anyone in. With the API
+  token stored, the person runs `ovenlight publish --slug <slug> --shareable` in their own
+  terminal and types `yes`, then touches and holds the app in Ovenlight and chooses Share.

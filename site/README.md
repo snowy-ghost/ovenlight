@@ -16,10 +16,19 @@ goes nowhere, and CI runs it on every push. `docs.js` adds the Copy buttons on c
 
 The home, support, privacy and docs pages share `style.css`; the join page keeps its styles
 inline, since its Content-Security-Policy loads nothing but `join.js` and same-origin
-images. Screenshots in `images/` come in WebP with a JPEG fallback, at 480 and 960 px wide. The link
+images. Screenshots in `images/` come in WebP with a JPEG fallback, at 480 and 960 px wide.
+The repo's README uses the 480 px JPEGs, and `launcher-480.jpg` and `join-house-guide-480.jpg`
+(with their dark versions) are there for it alone.
+The launch clip's video goes through a small Worker, `scripts/siteworker`, which answers
+range requests: static assets serve a file whole, and Safari needs ranges to play a video. The link
 preview images, `og.jpg` for the site and `og-invite.jpg` for the join page's invite links,
 are written by `design/og/generate.py`, and the icons, `icon.svg` and `icon-180.png`, by
 `design/icon/generate.py`.
+
+`install.sh` and `install.ps1` are the connector's one-line installers
+(`curl -fsSL https://ovenlight.app/install.sh | sh`, `irm https://ovenlight.app/install.ps1 | iex`),
+served as plain text by `_headers`. They carry the release keys, which
+`connector/keys_test.go` keeps equal to `docs/allowed_signers`.
 
 `.well-known/apple-app-site-association` makes invite links open the app. iOS
 accepts it only when it is served directly, with no redirect, as
@@ -28,6 +37,9 @@ accepts it only when it is served directly, with no redirect, as
 Play's app signing key only (Play Console, Test and release, App integrity), never the upload
 key, which a sideloaded build could carry. Android 14 and earlier read it only when the app is
 installed or updated.
+
+`.well-known/security.txt` points security reports at SECURITY.md (RFC 9116). Its `Expires`
+date stays under a year away: `scripts/sitedocs` fails a month before it, so move it then.
 
 ## Deploying
 

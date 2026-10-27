@@ -15,7 +15,8 @@
   icon, and the site's `icon.svg` and `icon-180.png`.
 - `.claude-plugin/marketplace.json`, `plugins/ovenlight/`: the Claude Code plugin (the MCP
   server and a skill that points to `ovenlight guide`). Check it with
-  `claude plugin validate .`.
+  `claude plugin validate .`. Raise `version` in its `plugin.json` with every change to
+  the plugin: Claude Code keeps people on their cached copy until it changes.
 - `design/og/generate.py`: writes the link preview images, `site/og.jpg` for the site and
   `site/og-invite.jpg` for invite links.
 
@@ -228,6 +229,20 @@ Uploads go to the R2 bucket behind `https://downloads.ovenlight.app`, through `w
   `secure` updates without the two-day wait, and `doctor` fails on it, so raise `secure`
   with any release that fixes a security problem.
 
+Once a release is promoted, publish its GitHub Release, which is what people watching the
+repository's releases hear about:
+
+```sh
+gh release create connector-v1.2.0 --verify-tag --title "Connector 1.2.0" --notes-file notes.md
+```
+
+The notes say what changed for owners since the last Release, a security fix first, and
+point a connector that doesn't update itself to the [install command](connector.md#install).
+The archives stay on downloads.ovenlight.app alone, so the Release attaches none. A phone
+app version gets a Release once it's live in its store: tag the commit its build came from
+with `git tag -s`, as `ios-v1.2.0` or `android-v1.2.0`, and push the tag. Give its What's
+New as the notes, and add `--latest=false`, so the connector's stays the latest.
+
 #### The first updater release
 
 The first release that updates itself, 1.1.0 here, goes out once, with 1.1.1 after it:
@@ -281,6 +296,10 @@ from then on plus the old key that signs R, as `sign-connector.sh` requires.
 `allowed_signers` until the release after R+1 is promoted, since a pull back to a release
 it signed puts that release's files in `latest/` again, and 1.0.x's docs check those with
 master's `allowed_signers`. `publish-connector.sh --pull` says when one has to come back.
+The one-line installers, `site/install.sh` and `site/install.ps1`, check `latest.json` with
+the keys they list, which a test keeps equal to `allowed_signers`: deploy the site from R's
+commit before an index signed with a new key goes up, and again whenever a key leaves
+`allowed_signers`.
 
 `TestReleaseKeySignatures` wants one test signature in `connector/testdata/update/` for
 each key in `release_keys`. R adds one for each new key, as the next free
@@ -546,11 +565,11 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   at large text sizes). Long-press an icon for its menu, or empty space (or More, Edit
   Apps) to edit: icons jiggle, show a remove badge and drag to a new place among
   those on screen. VoiceOver gets Move Before and Move After actions on each icon. An app
-  that arrived on its own (shared with this iPhone, or discovered on your machines) has a
+  that arrived on its own (shared with this iPhone, or discovered on your computers) has a
   blue dot before its name until it's first opened (`WebApp.isNew`, saved in
   `apps.json`). Lock and More (Add App, Edit Apps, Join with Invite, People & Sharing
   for an owner, Settings) sit in the top corners.
-- **Apps** come from discovery: the owner's online machines serving `ovenlight.json`
+- **Apps** come from discovery: the owner's online devices serving `ovenlight.json`
   show up in the launcher, and Ovenlight looks again each time it comes to the front.
   Add App also takes an address, but only one on the owner's own tailnet (`AppAddress`,
   with `Routing.isOnOwnersTailnet`). Before the owner has signed in it says to sign in
@@ -610,8 +629,8 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   `publish --shareable` on its computer) and People (guests, open invites, that app's
   feedback). A guest's long-press menu has Report a Problem and Leave instead.
 - **People & Sharing** (More menu) talks to each connector's admin API on port 8443
-  through the owner's own node, and asks the owner's online machines at once (after the
-  first answer, one app node per machine). It lists each app with whether it's online
+  through the owner's own node, and asks the owner's online devices at once (after the
+  first answer, one app node per computer). It lists each app with whether it's online
   and shareable, its guests (one row per person with a count of their devices and when
   they last opened it; swipe to add a device or remove them), open invites (swipe to
   cancel) and the feedback inbox with screenshots. People lists everyone across apps, those
@@ -678,16 +697,19 @@ To build and sign your own copy, change to your own:
   `AppLinks.privacyPolicy`;
 - to release the connector, the Developer ID identity (`IDENTITY`) and the Artifact
   Signing profile (`WIN_ENDPOINT`, `WIN_PROFILE`) in `scripts/release-connector.sh`, the
-  bucket and site in `scripts/publish-connector.sh`, and `releaseBase`, `installDocs` and
+  bucket and site in `scripts/publish-connector.sh`, the download host, doc links and
+  contact address in the site's `install.sh` and `install.ps1` (and the signing profile's
+  EKU `install.ps1` checks), and `releaseBase`, `installDocs` and
   `olderDocs` in `connector/update.go`. A fork signs with release keys of its own: list
-  them in `connector/release_keys`, which every build trusts, and in `docs/allowed_signers`
-  (a test and the signing script check it lists each one), put their public halves in
+  them in `connector/release_keys`, which every build trusts, in `docs/allowed_signers`
+  (a test and the signing script check it lists each one), and in the site's `install.sh`
+  and `install.ps1` (a test checks they list the same keys), put their public halves in
   `~/.ssh/ovenlight-release-keys/` on the computer that signs, and change `HANDLE`, the
   `mini` host and the site `fetchlive` reads in `scripts/sign-connector.sh`, `minirelease`
   and `minisync` in `scripts/connector-release-lib.sh`, and the `team@snowyghost.com`
-  principal, which `sign-connector.sh`, `publish-connector.sh` and connector.md verify
-  `SHA256SUMS.sig` and `latest.json.sig` with, and `connector/keys_test.go` wants in
-  `allowed_signers`.
+  principal, which `sign-connector.sh`, `publish-connector.sh`, connector.md and the
+  site's installers verify `SHA256SUMS.sig` and `latest.json.sig` with, and
+  `connector/keys_test.go` wants in `allowed_signers` and the installers.
 
 ### Invite links
 

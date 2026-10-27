@@ -11,17 +11,31 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
 1. **Read the guide before building or changing anything.** Call the `guide` tool of the
    `ovenlight` MCP server, or run `ovenlight guide`. It matches the installed connector.
    Follow it over anything here.
-2. **If the connector isn't installed** (the MCP tools don't answer, and there's no
+2. **If the person sends apps to an always-on computer** (their notes or instructions name
+   one, such as `oven`, reached with `ssh`), build on this computer and publish there, not
+   here: read the guide with `ssh <user>@oven '~/.local/bin/ovenlight guide'` (quoted, so
+   `~` is the server's), start a new app there with
+   `ssh <user>@oven '~/.local/bin/ovenlight new "<App Name>" --dir ~/apps'` and copy it
+   here, and send each app the way their note says (on Windows, where Git Bash has no
+   rsync, in the tar forms it points to), never copying over the server's data. Keep
+   everything people add, the database included, in the app's top-level `data` folder,
+   which the copy leaves out. The connector's commands run there as
+   `~/.local/bin/ovenlight` inside single quotes, over `ssh`. If an ssh command hangs, or
+   prints that Tailscale SSH requires an additional check, give the person the link it
+   printed (or ask them to run `ssh <user>@oven true` in their own terminal and open its
+   link), then try again.
+3. **If the connector isn't installed** (the MCP tools don't answer, and there's no
    `~/Library/Application Support/ovenlight/bin/ovenlight` on a Mac,
    `%LOCALAPPDATA%\ovenlight\bin\ovenlight.exe` on Windows, or
    `~/.local/state/ovenlight/bin/ovenlight` on Linux, with `$XDG_STATE_HOME` in place of
    `~/.local/state` when that's set), tell the person what Ovenlight needs, in plain
-   words: a computer that stays on and awake (a laptop with its lid open), a Tailscale
-   account, the Ovenlight app on their phone, and the connector, a free download.
+   words: a computer that stays on and awake (a laptop needs one setting to stay awake
+   with its lid closed), a Tailscale account, the Ovenlight app on their phone, and the
+   connector. The people they share with only install Ovenlight on their phone.
    https://ovenlight.app/support#own-computer has the steps. Then wait for them; don't
    look for workarounds. If it is installed but not running, the person starts it with
    the command `ovenlight status` gives. Don't run `ovenlight run` yourself.
-3. **Use the tools for the loop**: publish, restart the app after changing the server,
+4. **Use the tools for the loop**: publish, restart the app after changing the server,
    check it, read its logs, and read the feedback the person sends from their phone. The
    command that keeps the app running is set only in a terminal: with a shell, publish
    with `ovenlight publish --port <n> --name "<Name>" --run '<command>' --dir <folder>`
@@ -31,14 +45,17 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    person to stop their own copy and run the `--slug` command from the app's folder. A
    new app starts from `ovenlight new "<App Name>" --dir ~/src`, also in a shell. If you
    can't edit files (only the MCP tools work), tell the person to build the app with a
-   coding agent that can, Claude Code for example, and publish it from there.
-4. **You can't share an app.** When the person wants to share, tell them the steps from
+   coding agent that can, Claude Code for example, and publish it from there. When you
+   give the person an app's address, tell them it opens in Ovenlight on their phone, and
+   in a browser only on a device running the Tailscale app signed in to their own
+   Tailscale account.
+5. **You can't share an app.** When the person wants to share, tell them the steps from
    the guide and let them do it.
-5. **The connector updates itself.** When `status` shows a failed update, tell the
+6. **The connector updates itself.** When `status` shows a failed update, tell the
    person what failed, in plain words. With updates on, it tries again the next night, and
    a release waiting its turn needs nothing from either of you. When `doctor`'s `update`
-   check gives a fix, pass it on. For a release to install by hand, offer the verified
-   steps, never a bare download: those at
+   check gives a fix, pass it on. For a release to install by hand, give the person the
+   link to the verified steps, never a bare download: those at
    https://github.com/snowy-ghost/ovenlight/blob/master/docs/connector.md#check-a-download-first
    for the latest, including one an older connector's `doctor` names with a download
    link, and those at

@@ -26,7 +26,7 @@ request without identity headers as the owner, if at all, only with a `127.0.0.1
 `localhost` `Host` and from the app's own pages or from no page at all
 (`Sec-Fetch-Site` of `same-origin` or `none`, or, without it, no `Origin` or the app's
 own).
-[building-apps.md](building-apps.md#who-is-calling) has an example.
+[building-apps.md](building-apps.md#who-is-calling) has the code, in Node and Python.
 
 ### Read each request body
 
@@ -49,19 +49,27 @@ viewport, the icon and the color.
 
 ### Make GET change nothing
 
-The connector refuses most requests another website makes on a visitor's behalf (see
-[Cross-site requests](#cross-site-requests)), but a plain link from another site still
-reaches the app as a top-level GET or HEAD navigation. So a GET or HEAD must never
-change state: no "delete on GET", no one-click actions behind a link. Keep Warm also
-repeats a person's GET requests, as that person, each time it makes their copy
-([Keep Warm copies](#keep-warm-copies)). With Pilot Light it also makes copies on the
-mailbox's own schedule, and asks for a person invited, as that person, before they join,
-so an app that records a visit on a GET checks for `Ovenlight-Copy: 1` first.
+A GET or HEAD must never change state: no "delete on GET", no one-click actions behind a
+link. The connector refuses most requests other websites make
+([Cross-site requests](#cross-site-requests)), but a plain link from another site still
+reaches the app as a top-level navigation. Keep Warm also repeats a person's GET requests,
+as that person, each time it makes their copy ([Keep Warm copies](#keep-warm-copies)).
+With Pilot Light it also makes copies on the mailbox's own schedule, and asks for a person
+invited, as that person, before they join, so an app that records a visit on a GET checks
+for `Ovenlight-Copy: 1` first.
 
 ### Key user data by Ovenlight-User-Id
 
 Use `Ovenlight-User-Id` as the key for anything that belongs to a person. It is stable
 for the owner and for every device of one guest. The other headers are labels.
+
+### Keep what people add in the data folder
+
+Keep everything people add, the database and uploads included, in a `data` folder at the
+top of the app's folder, as the starter does. Sending a new version to an always-on
+computer copies everything else over the server's copy
+([always-on.md](always-on.md#send-an-app)), so a database kept beside the code is
+replaced by the laptop's.
 
 ## May rely on
 
@@ -79,6 +87,10 @@ the calling device. Only the owner and invited guests reach the app; everyone el
 | `Ovenlight-User` | the owner's display name, or login | the name the owner gave them when inviting, or the name they typed joining with a group invite (a label) |
 | `Tailscale-User-Login` | the owner's login | not sent |
 | `Tailscale-User-Name` | the owner's display name | not sent |
+
+The owner's headers mean the request came from a device signed in to Tailscale as the
+owner, not that the owner is the one at its keyboard. Anything running on that device,
+its containers included, gets them too.
 
 Values that aren't plain ASCII are RFC 2047 encoded, as `tailscale serve` does, and so is
 any value with `=?` in it, so decoding a value always gives back the name as it is.
@@ -126,7 +138,7 @@ The connector answers these itself:
 ## Discovery: name, icon and color
 
 Ovenlight finds the owner's published apps by fetching `/.well-known/ovenlight.json`
-from each of the owner's online machines. The connector builds that answer from the
+from each of the owner's online devices. The connector builds that answer from the
 app's home page (`/`) and its web manifest:
 
 - **Name and slug** come from `ovenlight publish`.
@@ -160,26 +172,25 @@ None of this is required: an app without it is still listed, by name.
   `<a download>` link works in the app's own frames too, but not in a frame from another
   host. In a frame, an attachment or a type WebKit can't show loads as WebKit would, never
   raising the share sheet. Downloads come only from the app's own host, and are refused
-  while Ovenlight is locked. Past three share sheets in a row, Ovenlight asks before the
-  next, and the person can stop the page's dialogs, which refuses its downloads too until
-  the app is reloaded or opened again.
+  while Ovenlight is locked.
 - **No service workers.** WebKit runs service workers in an app like Ovenlight only on
-  domains it lists when it's built, and an owner's tailnet can't be known in advance.
-  While the app's computer can't be reached, Ovenlight shows its Keep Warm copy instead,
-  if it has one ([Keep Warm copies](#keep-warm-copies)).
-- **Microphone**: the owner's own apps (discovered, or on one of the owner's machines),
-  on their own origin, get it without a second prompt (iOS still asks once). The
-  camera, shared apps and any other app get Ovenlight's own question. Past three
-  questions and dialogs in a row, the person can stop the page's dialogs, which refuses
-  its camera and microphone too until the app is reloaded or opened again. While
-  Ovenlight is locked, no page gets either, and locking stops any stream already
-  running.
+  domains it lists when it's built, and an owner's tailnet can't be known in advance. While
+  the app's computer can't be reached, Ovenlight shows its Keep Warm copy instead, if it has
+  one ([Keep Warm copies](#keep-warm-copies)).
+- **Microphone**: the owner's own apps (discovered, or on one of the owner's devices), on
+  their own origin, get it without a second prompt (iOS still asks once). The camera,
+  shared apps and any other app get Ovenlight's own question. While Ovenlight is locked,
+  no page gets either, and locking stops any stream already running.
 - **Other websites**: a main-frame navigation to any other host opens in a Safari sheet,
   not in the app's view. `window.open` and `target=_blank` to the app's own host load in
   the same view; no second window opens. So sign-in flows that redirect through another
-  site, or rely on a popup and `window.opener`, don't return to the app. Past three Safari
-  sheets in a row, Ovenlight asks before the next, and the person can stop the page's
-  dialogs, which stops these too until the app is reloaded or opened again.
+  site, or rely on a popup and `window.opener`, don't return to the app.
+- **Dialogs in a row**: the page's alerts, confirms and prompts count together with what
+  it raises of Ovenlight's own (a camera or microphone question, a share sheet, a Safari
+  sheet), each within a second of the last one closing. Past three in a row, Ovenlight
+  offers to stop the page's dialogs. Once stopped, the page gets no more dialogs,
+  downloads, camera, microphone or Safari sheets until the app is reloaded or opened
+  again.
 - **Navigations**: a page's own (reloads, redirects, links it clicks itself) are capped at
   200 in 10 seconds, and refused past that until the 10 seconds are up, so a redirect loop
   stops instead of freezing the app. Back and the app menu's Reload always go.
@@ -214,6 +225,7 @@ None of this is required: an app without it is still listed, by name.
   browser. A form's POST to another site is already sent by the time Ovenlight sees it:
   the view goes back, and the address opens in the browser.
 - **Navigations**: capped as on iPhone.
+- **Dialogs in a row**: as on iPhone.
 - **Other apps**: as on iPhone, with `tel:` the only scheme that opens without the
   question, since the dialer waits for the person to call. `intent:` links are stripped of
   their component, selector, flags and any extra that names an address, and never reach

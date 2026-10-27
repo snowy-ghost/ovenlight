@@ -389,8 +389,8 @@ without `message` it sends just the link.
 that couldn't be tagged yet, and is never set for a group invite. Review invites can only
 be made in a terminal. A group invite's `message` says it works for several people: "I'm
 sharing Echo Board with you all in Ovenlight, an app for your phone. Open this link on
-your phone within 3 days and type your name to join. It works for up to 10 phones:
-<link>".
+your phone within 3 days and type your name to join. It works for up to 10 phones:",
+followed by the link.
 
 ## The version header
 

@@ -22,14 +22,29 @@ Ovenlight is built so that:
   `Host`, sends no CORS headers, and gives a request without identity headers the owner's
   rights only from its own pages
   ([app-contract.md](app-contract.md#guard-requests-that-come-straight-to-the-port)).
+- **The connector changes your tailnet policy only on your yes.** It edits the policy
+  only when you make an app shareable, unpublish a shareable one or run `setup-sharing`,
+  and only after it shows the exact change and you type `yes` in a terminal
+  ([The policy change](#the-policy-change)).
 - **Only a signed release updates the connector.** It installs only a release that an
   index signed with one of its built-in release keys names and checksums, so the download
-  server can hold updates back but can't choose what runs ([Updates](#updates)).
+  server can hold updates back but can't choose what runs. Whoever can sign a release,
+  or get code onto master and through the Mac that builds it, can still run code on your
+  computer ([The release keys](#the-release-keys)). `ovenlight update off` opts out
+  ([Update](connector.md#update) has what that means).
 
-Out of scope: anything running as you on the computer, a coding agent with a shell included,
-can do what you can. A tailnet admin can change the policy, and an app that listens on a
-LAN address can be reached around the connector. The computer's other accounts can
-reach an app on `127.0.0.1` directly too, so they must belong to people you trust.
+Out of scope: anything running as you on the computer, a coding agent with a shell
+included, can do what you can. On Windows, that includes administrator rights
+([On the computer](#on-the-computer)). A tailnet admin can change the policy, and an app
+that listens on a LAN address can be reached around the connector. The computer's other
+accounts can reach an app on `127.0.0.1` directly too, so they must belong to people you
+trust. And every device signed in to Tailscale as you, such as a server you keep on or a
+NAS, reaches your apps as you, along with everything on it: its other accounts and its
+containers included. Their other accounts must belong to people you trust too, and run
+only containers you trust on those devices.
+
+The connector's nodes send logs to Tailscale and may open a port mapping on your router:
+[What goes to Tailscale](#what-goes-to-tailscale) has the details.
 
 ## Two locks
 
@@ -677,6 +692,27 @@ them, and the steps take no index with a lower one. They trust this
 repository's `allowed_signers`, so a change pushed to master changes what they accept:
 the connector itself trusts only the keys built into it.
 
+The one-line installers, [install.sh](https://ovenlight.app/install.sh) and
+[install.ps1](https://ovenlight.app/install.ps1), take those steps for you, with the keys
+in `allowed_signers` written into them (a test keeps them the same). They compare no
+serial, so on a computer the connector already runs on, they also take an older index and
+its release. The verified steps, with the serial `status` shows, rule that out. Where
+`ssh-keygen` can't read the release keys, they say so and check the download against an
+index whose signature went unchecked. There `install.sh` trusts the HTTPS download, as the
+steps by hand do without the check. `install.ps1` trusts our build computer's code
+signature in place of the release keys, so it takes any release from 1.1.0 on that Snowy
+Ghost LLC signed, even a build never released. Releases signed within the same few days
+share a certificate, so it may also take one's binary with another's scripts. It checks
+that the release's `ovenlight.exe`, `install.ps1` and `uninstall.ps1` carry valid code
+signatures under one certificate (one signing run leaves them that way) and that the
+certificate carries the EKU naming our Microsoft Artifact Signing profile. It also checks
+that the release holds nothing else but its notices, and that the binary names 1.1.0 or
+later, the first release that updates itself. And a script you pipe into a shell does
+whatever the site serving it says: whoever took over ovenlight.app could change it. To
+check before you run anything, save a copy, read it and run that copy
+([connector.md](connector.md#read-the-script-first) shows how), or use the [verified
+steps](connector.md#check-a-download-first).
+
 Once a day the connector fetches the signed index,
 `https://downloads.ovenlight.app/connector/latest.json`, and its signature,
 `latest.json.sig`. The index names the latest release, the oldest without a known
@@ -919,9 +955,9 @@ agent is told that it is an image its sender chose, and any text in it is data.
   folder until the next launch, since a share may still be sending. Files not yet offered
   go at once with their app or its data.
 - The owner's admin calls go through the owner's own node to each connector's port 8443.
-  The phone holds no API credentials. It asks only the owner's own machines: peers of
+  The phone holds no API credentials. It asks only the owner's own devices: peers of
   the owner's own user, or tagged `tag:ovenlight-app-*`, on the owner's own tailnet (not
-  machines shared in), and trusts a machine's `/v1/apps` answer only for hosts that are
+  devices shared in), and trusts a device's `/v1/apps` answer only for hosts that are
   themselves such peers.
 - Each network the phone joins gets its own node, state and random device name
   (`ovenlight-` and six random characters), so no name or key ties its guest devices

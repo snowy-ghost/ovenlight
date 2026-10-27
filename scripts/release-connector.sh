@@ -19,9 +19,11 @@
 # <secure> is the oldest version without a known security problem: doctor fails on any
 # older one, and computers below it update without waiting. <reinstallBelow> is the oldest
 # version that may update to this one by binary alone, so a release that changes what the
-# install scripts install raises it. Neither is ever lowered. <reinstallBelow> defaults to
-# the highest reinstallBelow of the releases below it in ~/Sync/ovenlight/releases, so it
-# carries forward. The first release names its own.
+# install scripts install raises it, and the site's install.ps1, which refuses any release
+# below 1.1.0 when it can't check the index's signature, then needs the new floor too.
+# Neither is ever lowered. <reinstallBelow> defaults to the highest reinstallBelow of the
+# releases below it in ~/Sync/ovenlight/releases, so it carries forward. The first release
+# names its own.
 #
 # It builds with the Go version on connector/go.mod's go line, as CI does, and only a
 # clean HEAD on origin/master, checking that each binary carries that commit (go1.26
@@ -44,6 +46,7 @@ set -euo pipefail
 IDENTITY="Developer ID Application: Snowy Ghost LLC (A84T8TANK8)"
 LABEL=com.snowyghost.ovenlight.connector
 # Azure Artifact Signing: the account's regional endpoint, and <account>/<certificate profile>.
+# The site's install.ps1 trusts the profile's own EKU: a new profile needs it there too.
 WIN_ENDPOINT=eus.codesigning.azure.net
 WIN_PROFILE=snowyghost/ovenlight
 # Go's own minimum. cgo compiles and links with clang, which would otherwise target the
@@ -234,6 +237,8 @@ for os in linux windows; do
       cp "$conn/systemd/ovenlight.service" "$dir/systemd/"
       pack "$tmp/$os-$arch" "ovenlight-connector-linux-$arch.tar.gz"
     else
+      # The site's install.ps1 lists what a Windows release holds, these and the files pack
+      # and notices add: a new file goes there too.
       cp "$conn/install.ps1" "$conn/uninstall.ps1" "$dir/"
       # Smart App Control refuses an unsigned binary, and an App Control policy that
       # enforces scripts runs an unsigned script in Constrained Language Mode. The

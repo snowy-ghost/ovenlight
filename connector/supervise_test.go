@@ -703,12 +703,33 @@ func TestMCPCannotSetACommand(t *testing.T) {
 	res := out.(*publishResult)
 	exe, _ := os.Executable() // not the ovenlight on PATH, so the note names it in full
 	if !strings.Contains(res.Note, shellQuote(exe)+" publish --config "+shellQuote(p.config)+" --state "+shellQuote(p.state)+" --slug notes --dir '<folder>' --run '<command>'") ||
+		!strings.Contains(res.Note, "give the person the filled-in line as a step only they can do") ||
 		!strings.Contains(res.Note, "No connector is running for --config") {
 		t.Errorf("note = %q", res.Note)
 	}
 	// Nothing listens, and this server runs no commands: starting it is the person's.
 	if c := findCheck(t, res.Problems, "port-listening"); c.Actor != actorPerson || !strings.Contains(c.Fix, "command in note") {
 		t.Errorf("port-listening = %+v", c)
+	}
+}
+
+func TestMCPPublishSaysWhereTheAddressOpens(t *testing.T) {
+	serving := &publishResult{State: "serving", URL: "https://notes.example.ts.net"}
+	if note := addressNote(serving); !strings.Contains(note, "opens in Ovenlight on their phone") || !strings.Contains(note, "only on a device running the Tailscale app") {
+		t.Errorf("a new app: %q", note)
+	}
+	serving.Replaced = true
+	if note := addressNote(serving); strings.Contains(note, "Ovenlight on their phone") || !strings.Contains(note, "only on a device running the Tailscale app") {
+		t.Errorf("a republished app: %q", note)
+	}
+	// Until the address works, there is nothing to pass on.
+	for _, res := range []*publishResult{
+		{State: "needs-approval"},
+		{State: "serving", Problems: []Check{{ID: "certificate"}}},
+	} {
+		if note := addressNote(res); note != "" {
+			t.Errorf("%+v: %q", res, note)
+		}
 	}
 }
 
@@ -1177,6 +1198,56 @@ func TestServiceCommandsMatchDocs(t *testing.T) {
 		for _, cmd := range []string{c.start, c.restart} {
 			if !strings.Contains(string(doc), "`"+cmd+"`") {
 				t.Errorf("%s: docs/connector.md doesn't give %s", goos, cmd)
+			}
+		}
+	}
+}
+
+// docs/connector.md's Commands has every command and flag in usage, and its table of MCP
+// tools has every tool and argument, so neither falls behind the connector.
+func TestCommandsAndToolsMatchDocs(t *testing.T) {
+	src, err := os.ReadFile("../docs/connector.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(src)
+	_, commands, _ := strings.Cut(doc, "\n## Commands\n")
+	commands, _, _ = strings.Cut(commands, "\n## ")
+	for _, line := range strings.Split(usage, "\n") {
+		syntax, ok := strings.CutPrefix(line, "  ovenlight ")
+		if !ok {
+			continue
+		}
+		syntax, _, _ = strings.Cut(syntax, "   ") // the line's description
+		words := strings.Fields(syntax)
+		name := words[0]
+		if len(words) > 1 && (name == "auth" || name == "update") {
+			name += " " + strings.Split(words[1], "|")[0]
+		}
+		if !strings.Contains(commands, "`ovenlight "+name) {
+			t.Errorf("Commands in docs/connector.md has no ovenlight %s", name)
+		}
+		for _, flag := range regexp.MustCompile(`--?[a-z][a-z-]*`).FindAllString(syntax, -1) {
+			if !regexp.MustCompile(regexp.QuoteMeta(flag) + `([^a-z-]|$)`).MatchString(commands) {
+				t.Errorf("Commands in docs/connector.md has no %s for ovenlight %s", flag, name)
+			}
+		}
+	}
+	args := map[string]string{} // each table row's Arguments cell, by its first cell
+	for _, line := range strings.Split(doc, "\n") {
+		if cells := strings.Split(line, " | "); len(cells) == 3 && strings.HasPrefix(cells[0], "| `") {
+			args[strings.Trim(cells[0], "| `")] = cells[1]
+		}
+	}
+	for _, tool := range mcpTools {
+		cell, ok := args[tool.Name]
+		if !ok {
+			t.Errorf("the MCP tools in docs/connector.md have no %s", tool.Name)
+			continue
+		}
+		for arg := range tool.InputSchema["properties"].(map[string]any) {
+			if !strings.Contains(cell, "`"+arg+"`") {
+				t.Errorf("the MCP tools in docs/connector.md have no %s argument for %s", arg, tool.Name)
 			}
 		}
 	}

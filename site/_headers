@@ -10,6 +10,10 @@
 /.well-known/apple-app-site-association
   Content-Type: application/json
 
+# RFC 9116 asks for the charset, which Cloudflare leaves off text/plain.
+/.well-known/security.txt
+  Content-Type: text/plain; charset=utf-8
+
 # The invite, key included, rides in the join page's fragment. The same policy
 # as the page's own meta tag: only join.js runs (named by URL, since 'self' would
 # also allow scripts Cloudflare injects from /cdn-cgi/), and nothing may be
@@ -20,9 +24,9 @@
 
 # The home, support and privacy pages run no script and fetch nothing from elsewhere,
 # so nothing injected into them (Cloudflare's analytics beacon, say) can run either:
-# the site promises no analytics or tracking.
+# the site promises no analytics or tracking. The home page also plays the launch clip.
 /
-  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
 /support
   Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
 /privacy
@@ -34,6 +38,13 @@
 # The rule also matches docs.js and the Markdown copies, where the policy does nothing.
 /docs*
   Content-Security-Policy: default-src 'none'; script-src https://ovenlight.app/docs.js; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+
+# The one-line installers, as text: a browser shows them to read first, and PowerShell's
+# irm hands iex a string.
+/install.sh
+  Content-Type: text/plain; charset=utf-8
+/install.ps1
+  Content-Type: text/plain; charset=utf-8
 
 # Each doc's Markdown, beside its page, for coding agents.
 /docs/*.md

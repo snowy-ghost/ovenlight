@@ -1,6 +1,7 @@
 // Command sitedocs renders the Markdown docs in docs/ as pages of ovenlight.app, and is
 // their link checker: it fails on any relative link or #anchor in them that doesn't
-// resolve. wrangler.jsonc runs it before each deploy, and CI on each push.
+// resolve. wrangler.jsonc runs it before each deploy, and CI on each push. It also fails a
+// month before site/.well-known/security.txt expires.
 //
 // Run it from this directory. It writes site/docs.html, site/docs/ with each doc's page
 // and its Markdown, and site/sitemap.xml, all of which git ignores.
@@ -17,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/yuin/goldmark"
@@ -33,13 +35,26 @@ const (
 
 // The docs, in the order the index lists them, each with its line there.
 var docs = []struct{ name, summary string }{
-	{"connector", "Installing and updating the connector, publishing and sharing apps, moving to a new computer and uninstalling."},
+	{"connector", "Installing and updating the connector, publishing apps, connecting a coding agent, sharing apps, moving to a new computer, uninstalling, troubleshooting and every command."},
+	{"always-on", "Your own server for your apps: at home (a Mac mini, a Raspberry Pi or a spare PC) or rented in the cloud."},
+	{"apps-you-run", "Apps you already self-host, such as Grafana or Home Assistant, behind Ovenlight, and when guests can sign in by header."},
 	{"building-apps", "Building an app that works and feels native in Ovenlight, for coding agents and people."},
 	{"app-contract", "What an app behind Ovenlight must do and may rely on."},
 	{"security", "The threat model, the tailnet policy change, logging and privacy."},
 	{"protocol", "How Ovenlight and the connector talk."},
 	{"development", "Building the iPhone and Android apps, tests, local development, shipping and forking."},
 }
+
+// The index's shortcuts to sections of the docs, checked like the docs' own links.
+var shortcuts = []shortcut{
+	{"Connect a coding agent", "connector", "connect-a-coding-agent"},
+	{"Share an app", "connector", "share-an-app"},
+	{"Who is calling", "building-apps", "who-is-calling"},
+	{"Commands", "connector", "commands"},
+	{"Troubleshooting", "connector", "troubleshooting"},
+}
+
+type shortcut struct{ Text, Doc, Heading string }
 
 var md = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
@@ -65,6 +80,9 @@ func main() {
 }
 
 func run() error {
+	if err := checkSecurityTxt(time.Now()); err != nil {
+		return err
+	}
 	byName := map[string]*doc{}
 	var all []*doc
 	for _, d := range docs {
@@ -103,6 +121,11 @@ func run() error {
 	for _, p := range all {
 		problems = append(problems, p.links(byName)...)
 	}
+	for _, s := range shortcuts {
+		if d := byName[s.Doc]; d == nil || !d.ids[s.Heading] {
+			problems = append(problems, fmt.Sprintf("scripts/sitedocs/main.go: the index's shortcut to %s#%s goes nowhere", s.Doc, s.Heading))
+		}
+	}
 	if len(problems) > 0 {
 		for _, s := range problems {
 			fmt.Fprintln(os.Stderr, s)
@@ -126,7 +149,7 @@ func run() error {
 		// need a script the pages don't allow.
 		body := strings.NewReplacer("<table>", `<div class="table"><table>`, "</table>", "</table></div>").Replace(b.String())
 		p.Body = template.HTML("<!--email_off-->\n" + body + "<!--/email_off-->")
-		if err := write(filepath.Join(out, p.Name+".html"), page{p.Title + " · Ovenlight docs", p.Summary, "/docs/" + p.Name, p, nil}); err != nil {
+		if err := write(filepath.Join(out, p.Name+".html"), page{p.Title + " · Ovenlight docs", p.Summary, "/docs/" + p.Name, p, nil, nil}); err != nil {
 			return err
 		}
 		if err := os.WriteFile(filepath.Join(out, p.Name+".md"), []byte(strings.NewReplacer(p.mdFixes...).Replace(string(p.src))), 0o644); err != nil {
@@ -136,7 +159,7 @@ func run() error {
 	if err := write(filepath.Join(root, "site", "docs.html"), page{
 		"Documentation · Ovenlight",
 		"How the Ovenlight connector works, how to build apps for it, and how Ovenlight keeps them private.",
-		"/docs", nil, all,
+		"/docs", nil, all, shortcuts,
 	}); err != nil {
 		return err
 	}
@@ -152,6 +175,28 @@ func run() error {
 	}
 	sitemap.WriteString("</urlset>\n")
 	return os.WriteFile(filepath.Join(root, "site", "sitemap.xml"), []byte(sitemap.String()), 0o644)
+}
+
+// checkSecurityTxt fails within 30 days of security.txt's Expires, so a deploy or CI's weekly
+// run asks for a new date before the file goes stale. RFC 9116 wants it under a year away.
+func checkSecurityTxt(now time.Time) error {
+	src, err := os.ReadFile(filepath.Join(root, "site", ".well-known", "security.txt"))
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(string(src), "\n") {
+		if v, ok := strings.CutPrefix(line, "Expires: "); ok {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return fmt.Errorf("security.txt: %w", err)
+			}
+			if t.Sub(now) < 30*24*time.Hour {
+				return fmt.Errorf("site/.well-known/security.txt expires at %s: move Expires to under a year from now", v)
+			}
+			return nil
+		}
+	}
+	return errors.New("site/.well-known/security.txt has no Expires line")
 }
 
 // setIDs gives each heading the ID GitHub gives it, so that links into the docs work the
@@ -339,6 +384,7 @@ type page struct {
 	Title, Description, Path string
 	Doc                      *doc
 	Docs                     []*doc
+	Shortcuts                []shortcut
 }
 
 func write(file string, p page) error {
