@@ -47,8 +47,6 @@ object CopyFetcher {
         }
         val manifest = CopyManifest.decode(answer.body)
         if (answer.status != 200 || manifest?.entry(start) == null) return Outcome.Failed
-        // The computer takes this phone for the copy's person now: a copy here of anyone else's goes.
-        if (manifest.person?.let { store.see(it, storeID) } == true) store.remove(storeID)
         // Each body once, read up to the size its manifest gives it.
         val missing = manifest.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
             .filterKeys { !store.hasBody(it, storeID) }

@@ -17,6 +17,7 @@ import java.time.format.FormatStyle
 import java.util.UUID
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.Dispatchers
@@ -143,8 +144,7 @@ class KeepWarmTests {
     /**
      * A commit from the mailbox never puts a copy made earlier in place of the one here, which may
      * have come from the computer or the mailbox: after a computer's clock ran ahead and was set
-     * right, the copy made while it was ahead stays until a later one comes. One from the
-     * computer, its current build, always does.
+     * right, the copy made while it was ahead stays until a later one comes.
      */
     @Test
     fun testACopyOlderThanTheOneHereIsntCommitted() {
@@ -159,8 +159,6 @@ class KeepWarmTests {
         store.commit(manifest(recipeBox, made = "2026-10-11T15:00:00Z"), Instant.now(), id, direct = false)
         store.commit(manifest(recipeBox, made = "2026-10-11T16:00:00Z"), Instant.now(), id, direct = false)
         assertEquals("a later one", AdminAPI.parseDate("2026-10-11T16:00:00Z"), store.copy(id)?.manifest?.made)
-        store.commit(manifest(recipeBox, made = "2026-10-11T14:00:00Z"), Instant.now(), id)
-        assertEquals("the computer's own", AdminAPI.parseDate("2026-10-11T14:00:00Z"), store.copy(id)?.manifest?.made)
     }
 
     @Test
@@ -244,8 +242,10 @@ class KeepWarmTests {
         assertNotNull(store.copy(kept))
         assertNull(store.copy(gone))
         assertNull("whom its computer took the phone for outlived the store", store.person(gone))
+        assertEquals("whom its computer took the phone for, read again", "guest:p-sam", store.person(kept))
         store.remove(kept)
         assertNull(store.copy(kept))
+        assertEquals("whom its computer took the phone for went with the copy", "guest:p-sam", store.person(kept))
     }
 
     /**
@@ -934,9 +934,9 @@ class KeepWarmTests {
         suspend fun asked(): Boolean = withContext(Dispatchers.Default) { withTimeoutOrNull(1_000) { asks.receive() } } != null
     }
 
-    /** Sam's phone, joined to an app shared with him, whose copy came a minute ago. */
+    /** Sam's phone, joined to an app shared with him, whose copy came a minute ago, unless not [withCopy]. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun TestScope.samsPhone(): SamsPhone {
+    private suspend fun TestScope.samsPhone(withCopy: Boolean = true): SamsPhone {
         val clients = FakeClients()
         val folder = Files.createTempDirectory("nodes").toFile().also(roots::add)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
@@ -968,7 +968,7 @@ class KeepWarmTests {
         advanceTimeBy(5_000)
         phone.app = registry.apps.single()
         nodes.pollingPaused = true
-        saveCopy(recipeBox, shared, phone.app.dataStoreID, fetched = Instant.now().minusSeconds(60))
+        if (withCopy) saveCopy(recipeBox, shared, phone.app.dataStoreID, fetched = Instant.now().minusSeconds(60))
         nodes.appsForCopies = { registry.apps }
         nodes.openApp = { phone.router.openOrOpening }
         return phone
@@ -1018,8 +1018,12 @@ class KeepWarmTests {
         assertNull("the failed fetch left Sam's copy", shared.stamp(id))
         assertFalse(shared.exists(id))
         assertThrows("Sam's copy came back", IllegalArgumentException::class.java) { saveCopy(recipeBox, shared, id) }
+        while (phone.asks.tryReceive().isSuccess) continue
         phone.person = "guest:p-sam"
         phone.nodes.rediscover()
+        // The move back's drop, whose removal would otherwise take the bodies from under the copy saved here.
+        assertTrue("moved back, the look asked for no copy of Sam's", phone.asked())
+        KeepWarmSession.fetches[id]?.join()
         saveCopy(recipeBox, shared, id)
         assertEquals("moved back, Sam's copy stayed out", "guest:p-sam", shared.stamp(id)?.person)
     }
@@ -1069,6 +1073,49 @@ class KeepWarmTests {
     }
 
     /**
+     * The same when the page gate's whoami finds the move, as the retry under the copy asks: it
+     * takes the phone for Annie and closes Sam's copy, with no look.
+     */
+    @Test
+    fun testTheGatesWhoamiClosesTheOldPersonsCopyOnScreen() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        val page = KeepWarmSession(phone.app, { null }, this).also { phone.page = it }
+        assertNotNull(page.open(phone.app.name))
+        phone.router.open(phone.app)
+        phone.copy = appDown
+        phone.person = "guest:p-annie"
+        assertEquals(Reach.Reached, phone.nodes.node(phone.app)!!.canReach(phone.app))
+        assertEquals("the gate's whoami kept the phone Sam's", "guest:p-annie", CopyStore.shared.person(id))
+        assertTrue("the gate asked for no copy of Annie's", phone.asked())
+        assertNull("Sam's copy stayed on screen", phone.router.openApp.value)
+        assertFalse("the pool kept the page", page.isOpen)
+        assertFalse("the page kept Sam's copy", shared.exists(id))
+    }
+
+    /**
+     * A page still opening Sam's copy as the move's drop runs, which the pages closing didn't
+     * reach, holds the drop off until its open ends: the next look, finding Sam's copy for Annie,
+     * drops it then and asks for hers.
+     */
+    @Test
+    fun testAPageStillOpeningPutsTheDropOffToTheNextLook() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        val page = KeepWarmSession(phone.app, { null }, this)
+        assertNotNull(page.open(phone.app.name))
+        phone.copy = appDown
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertFalse("the drop asked under the page", phone.asked())
+        assertTrue("the drop took Sam's copy from under the page", shared.exists(id))
+        page.close()
+        phone.nodes.rediscover()
+        assertTrue("the next look asked for no copy of Annie's", phone.asked())
+        assertFalse("the next look left Sam's copy", shared.exists(id))
+    }
+
+    /**
      * A look that takes this phone for someone other than the person its copy was built for, as
      * after a move, before anything drops the copy, as when a launch's look answers before the
      * copy's stamp is read: opening the app shows no copy of the person's before. One built for
@@ -1077,70 +1124,35 @@ class KeepWarmTests {
     @Test
     fun testACopyBuiltForAnotherPersonDoesntOpen() = runTest {
         val phone = samsPhone()
-        // The looks bring no copy.
-        phone.nodes.appsForCopies = { emptyList() }
         val node = phone.nodes.node(phone.app)
-        phone.person = "guest:p-annie"
-        phone.nodes.rediscover()
+        CopyStore.shared.see("guest:p-annie", phone.app.dataStoreID)
         assertNull("Sam's copy opened for Annie", KeepWarmSession.create(phone.app, node, this)?.open(phone.app.name))
-        phone.person = "guest:p-sam"
-        phone.nodes.rediscover()
+        CopyStore.shared.see("guest:p-sam", phone.app.dataStoreID)
         val session = KeepWarmSession.create(phone.app, node, this)
         assertNotNull("Sam's copy didn't open for him", session?.open(phone.app.name))
         session?.close()
     }
 
     /**
-     * A move the live page's own fetch finds first, after a look that took the phone for Sam: the
-     * copy the computer gives is Annie's, and it stays and opens, through every pass that brings
-     * the copies without a look since, as the read of the stamps after a return from a picker.
-     */
-    @Test
-    fun testACopyTheComputerGaveOutlastsAnEarlierLook() = runTest {
-        val phone = samsPhone()
-        val id = phone.app.dataStoreID
-        val node = phone.nodes.node(phone.app)
-        phone.nodes.rediscover()
-        assertFalse("the look fetched a copy a minute old", phone.asked())
-        phone.copy = mapOf("/__ovenlight/copy" to FetchResponse(200, manifest(recipeBox, made = "2026-10-11T14:00:00Z", person = "guest:p-annie"))) +
-            recipeBox.associate { "/__ovenlight/copy/" + sha(it.body) to FetchResponse(200, it.body.toByteArray()) }
-        phone.person = "guest:p-annie"
-        val fetched = CopyFetcher.refresh(phone.app.host, phone.app.copyStartTarget, id, node!!.copySession()!!, CopyStore.shared)
-        assertEquals("the page's fetch brought no copy of Annie's", CopyFetcher.Outcome.Updated, fetched)
-        phone.nodes.didBecomeActive()
-        KeepWarmSession.fetches[id]?.join()
-        assertEquals("a pass after the look before dropped Annie's copy", "guest:p-annie", CopyStore.shared.stamp(id)?.person)
-        val session = KeepWarmSession.create(phone.app, node, this)
-        assertNotNull("Annie's copy didn't open", session?.open(phone.app.name))
-        session?.close()
-    }
-
-    /**
-     * A look's own whoami answers, through the node: one with Annie's ID takes the phone for her
-     * and drops Sam's copy. A look whose answers name no one, as one cut short or from a 1.0.x
-     * connector, changes nothing, though it ends after hers, so Sam's copy still stays out.
+     * A look's own whoami answers, through the node: one with Annie's ID takes the phone for her.
+     * A look whose answers name no one, as one cut short or from a 1.0.x connector, changes
+     * nothing, though it ends after hers.
      */
     @Test
     fun testALooksWhoamiDecidesWhoseCopyStays() = runTest {
         val phone = samsPhone()
         val id = phone.app.dataStoreID
-        phone.copy = appDown
         phone.person = "guest:p-annie"
         phone.nodes.rediscover()
         assertEquals("guest:p-annie", CopyStore.shared.person(id))
-        assertTrue("the look asked for no copy of Annie's", phone.asked())
-        KeepWarmSession.fetches[id]?.join()
-        assertFalse("Annie's look left Sam's copy", CopyStore.shared.exists(id))
         phone.person = null
         phone.nodes.rediscover()
         assertEquals("a look that named no one changed the person", "guest:p-annie", CopyStore.shared.person(id))
-        assertThrows("Sam's copy came in", IllegalArgumentException::class.java) { saveCopy(recipeBox, shared, id) }
     }
 
     /**
-     * Android only: a launch's look that answers before the copies' stamps are read skips the
-     * store, as one with no copy. Once the read finds Sam's copy, it goes as the look that took
-     * the phone for Annie asked, without waiting for the next return to the front.
+     * Android only: a launch's look that answers before the copies' stamps are read drops Sam's
+     * copy all the same, as a copy not read yet counts as someone else's, and asks for Annie's.
      */
     @Test
     fun testALookBeforeTheStampsAreReadStillDropsTheOldPersonsCopy() = runTest {
@@ -1151,12 +1163,162 @@ class KeepWarmTests {
         phone.copy = appDown
         phone.person = "guest:p-annie"
         phone.nodes.rediscover()
-        assertFalse("a look asked before the stamps were read", phone.asked())
-        assertTrue(CopyStore.shared.exists(id))
-        phone.nodes.didBecomeActive()
-        assertTrue("the read found Sam's copy, and nothing asked for Annie's", phone.asked())
-        KeepWarmSession.fetches[id]?.join()
+        assertTrue("the look asked for no copy of Annie's", phone.asked())
         assertFalse("Sam's copy stayed", CopyStore.shared.exists(id))
+    }
+
+    /**
+     * A move the mailbox finds first, as while Ovenlight is away: it refuses Annie's copy and
+     * takes Sam's with it. The look that then takes the phone for her, with no copy here to tell
+     * of the move, asks for her copy at once, and the fetch brings it.
+     */
+    @Test
+    fun testALookAfterTheMailboxWipedTheCopyBringsTheNewPersons() = runTest {
+        val phone = samsPhone()
+        val id = phone.app.dataStoreID
+        val box = Box(phone.app)
+        box.serveCopy("2026-10-23T19:00:00Z", 1761244200001, "guest:p-annie")
+        assertEquals(Mailbox.Outcome.Refused, box.mailbox.refresh(box.target, unlocked = true))
+        assertFalse(CopyStore.shared.exists(id))
+        phone.copy = mapOf("/__ovenlight/copy" to FetchResponse(200, manifest(recipeBox, person = "guest:p-annie"))) +
+            recipeBox.associate { "/__ovenlight/copy/" + sha(it.body) to FetchResponse(200, it.body.toByteArray()) }
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertEquals("guest:p-annie", CopyStore.shared.person(id))
+        assertTrue("the look asked for no copy of Annie's", phone.asked())
+        // It fetches off the test's thread.
+        KeepWarmSession.fetches[id]?.join()
+        assertEquals("guest:p-annie", CopyStore.shared.copy(id)?.manifest?.person)
+    }
+
+    /**
+     * Any order of what this phone hears of whom it is (the whoamis of looks and openings, copies
+     * from the computer and its 404s, mailbox copies and `off`s, relaunches) through moves and
+     * moves back keeps the person's promises after every step, through the app's own node and
+     * store: only the person the computer last named, or with none yet the first copy's, has a
+     * copy here that opens ([CopyStore.person]), which a relaunch or a removal keeps; a mailbox
+     * copy for them comes in, and one for anyone else not yet taken leaves no copy here; and once
+     * the drop a change starts has run, no one else's copy is here and a fetch has asked for
+     * theirs. A whoami drops nothing until the main thread is free, as at the next step that
+     * waits on anything, so another person's copy is here meanwhile.
+     */
+    @Test
+    fun testAnyOrderOfWhatThePhoneHearsKeepsItsPerson() = runTest {
+        val people = listOf("guest:p-sam", "guest:p-annie")
+        for (seed in 1L..3L) {
+            setUp()
+            val phone = samsPhone(withCopy = false)
+            val app = phone.app
+            val id = app.dataStoreID
+            val node = phone.nodes.node(app)!!
+            val box = Box(app)
+            val random = Random(seed)
+            var who = people[0]
+            // Whom the join's own whoamis took the phone for, if they asked.
+            var expected = CopyStore.shared.person(id)
+            var dropping = false
+            var clock = AdminAPI.parseDate("2026-10-23T18:30:00Z")!!
+            // The relay's object for this phone: Sam's copy, until a round.
+            var slotPerson: String? = people[0]
+            var slotSeq = 1761244200000
+            box.serveCopy(clock.toString(), slotSeq, people[0])
+            var taken = 0L
+            for (step in 0 until 150) {
+                clock = clock.plusSeconds(60)
+                val context = "seed $seed, step $step"
+                val move = random.nextInt(9)
+                // A drop runs once the main thread is free, before the work of any step that waits.
+                if (move >= 2) {
+                    if (dropping) {
+                        assertTrue("$context: the person changed, and no fetch asked for theirs", phone.asked())
+                        dropping = false
+                    }
+                    // No fetch under way, so the next ask is a drop's.
+                    while (true) (KeepWarmSession.fetches[id] ?: break).run { cancel(); join() }
+                    while (phone.asks.tryReceive().isSuccess) continue
+                }
+                when (move) {
+                    0 -> who = people[1 - people.indexOf(who)]
+                    1 -> {
+                        // The connector's round: the off record or the person's copy, under a higher seq.
+                        slotPerson = if (random.nextBoolean()) null else who
+                        slotSeq++
+                        val person = slotPerson
+                        if (person != null) box.serveCopy(clock.toString(), slotSeq, person) else box.serveOff(clock.toString(), slotSeq)
+                    }
+                    2, 3 -> {
+                        phone.person = who
+                        dropping = expected?.let { it != who } ?: false
+                        if (move == 2) phone.nodes.rediscover() else node.canReach(app)
+                        expected = who
+                    }
+                    // Nothing but the drop.
+                    4 -> Unit
+                    5 -> {
+                        val outcome = box.direct(clock.toString(), clock, who)
+                        assertEquals(context, if (expected == null || expected == who) CopyFetcher.Outcome.Updated else CopyFetcher.Outcome.Failed, outcome)
+                        if (expected == null) expected = who
+                    }
+                    6 -> {
+                        box.answers["/__ovenlight/copy"] = FetchResponse(404, """{"code":"not_found"}""".toByteArray())
+                        CopyFetcher.refresh(app.host, "/", id, box.send, CopyStore.shared, clock)
+                        assertFalse(context, CopyStore.shared.exists(id))
+                    }
+                    7 -> {
+                        val record = expected
+                        val outcome = box.mailbox.refresh(box.target, unlocked = true, clock)
+                        if (outcome in setOf(Mailbox.Outcome.Updated, Mailbox.Outcome.Off, Mailbox.Outcome.Unchanged)) taken = slotSeq
+                        if (outcome == Mailbox.Outcome.Updated && record == null) expected = slotPerson
+                        if (slotPerson != null && (record == null || slotPerson == record)) {
+                            assertTrue("$context: a copy for the phone's person didn't come in", outcome in setOf(Mailbox.Outcome.Updated, Mailbox.Outcome.Unchanged))
+                        } else if (slotPerson != null && slotSeq > taken) {
+                            assertEquals(context, Mailbox.Outcome.Refused, outcome)
+                            assertFalse("$context: a copy stayed though the mailbox brought another person's", CopyStore.shared.exists(id))
+                        }
+                    }
+                    else -> {
+                        // Ovenlight starting again, and coming to the front.
+                        CopyStore.shared = CopyStore(shared.root, sharedSeal).also { it.warm(clock) }
+                        box.mailbox = box.open()
+                    }
+                }
+                assertEquals("$context: the phone's person", expected, CopyStore.shared.person(id))
+                CopyStore.shared.copy(id, clock)?.let { assertEquals("$context: a copy opens for someone else", expected, it.manifest.person) }
+                if (!dropping) CopyStore.shared.stamp(id, clock)?.let { assertEquals("$context: a copy here for someone else, its drop run", expected, it.person) }
+            }
+        }
+    }
+
+    /** Pilot Light's mailbox for [app], over the app's own store ([CopyStore.shared]), and the answers to it and to copy fetches, by path. */
+    private inner class Box(private val app: WebApp) {
+        private val sealing = FakeSealing()
+        private val key = sealing.newPushKey()
+        private val dir = Files.createTempDirectory("box").toFile().also(roots::add)
+        val target = Mailbox.Target(app.host, app.dataStoreID, "/", key, sealing.slotName(sealing.publicKey(key)))
+        val answers = mutableMapOf("/v1/box/c/${MailboxVectors.CHUNK}" to FetchResponse(200, MailboxVectors.bodySealed))
+        val send: Send = { answers[it.url.encodedPath] }
+        var mailbox = open()
+
+        /** As Ovenlight starts again: the mailbox reads what's on disk, over the store as it is now. */
+        fun open() = Mailbox("https://relay.test/", send, CopyStore.shared, MailboxLedger(File(dir, "mailbox.json")), File(dir, "staged"), sealing)
+
+        /** Serves the vectors' copy as the app's computer would make it at [made], under [seq], built for [person]. */
+        fun serveCopy(made: String, seq: Long, person: String) = serve(remade("copy", made, seq, person, app.host), seq)
+
+        /** Serves an `off` record made at [made], under [seq]. */
+        fun serveOff(made: String, seq: Long) = serve(remade("off", made, seq, host = app.host), seq)
+
+        private fun serve(plain: ByteArray, seq: Long) {
+            answers["/v1/box/m/${target.slot}"] = FetchResponse(200, sealing.seal(plain, key), mapOf("ETag" to "\"$seq\""))
+        }
+
+        /** A copy brought from the computer (CopyFetcher), made at [made], which came at [at], built for [person]. */
+        suspend fun direct(made: String, at: Instant, person: String): CopyFetcher.Outcome {
+            val body = MailboxVectors.bodyPlain
+            answers["/__ovenlight/copy"] = FetchResponse(200, manifest(listOf(Answer("/", body = body)), made = made, person = person))
+            answers["/__ovenlight/copy/${MailboxVectors.bodySHA256}"] = FetchResponse(200, body.toByteArray())
+            return CopyFetcher.refresh(app.host, "/", app.dataStoreID, send, CopyStore.shared, at)
+        }
     }
 
     /**

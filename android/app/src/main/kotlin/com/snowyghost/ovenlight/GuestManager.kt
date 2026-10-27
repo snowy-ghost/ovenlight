@@ -84,10 +84,10 @@ class GuestManager(
         node.onAppNames = { names -> registry.renameShared(id, names) }
         // Moving the phone to another person renames it there.
         node.onGuestName = { name -> if (store[id]?.let { it.guestName != name } == true) store.update(id) { it.copy(guestName = name) } }
-        // As a look's answers come in: whom each app's computer takes this phone for (CopyStore.person).
+        // As each whoami answers: whom each app's computer takes this phone for (CopyStore.person), whose copy a change brings.
         node.onPersonID = { host, person ->
             for (app in registry.apps) {
-                if (app.membershipID == id && Discovery.normalizedHost(app.host) == host) CopyStore.shared.see(person, app.dataStoreID)
+                if (app.membershipID == id && Discovery.normalizedHost(app.host) == host && CopyStore.shared.see(person, app.dataStoreID)) scope.launch { nodes.dropCopy(app) }
             }
         }
         // The connector can't say "not invited" through a path that's gone: the owner stopped

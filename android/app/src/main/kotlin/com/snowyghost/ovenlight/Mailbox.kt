@@ -221,9 +221,9 @@ class Mailbox(
         when (manifest.kind) {
             "removed", "off" -> {
                 if (manifest.seq == last && record?.store == null) return Outcome.Unchanged
-                // As between copies, the later `made` stands: a direct copy never moves the
-                // `seq` floor, so a genuine old revocation could otherwise end a later invite.
-                if (store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
+                // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
+                // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
+                if (manifest.kind == "off" && store.made(target.storeID)?.isAfter(manifest.made) == true) return Outcome.Refused
                 store.remove(target.storeID)
                 removeStaged(target.storeID)
                 ledger.set(MailboxLedger.Record(manifest.seq, etag), slot)
@@ -244,10 +244,8 @@ class Mailbox(
                 // A copy this old would be deleted here, so the relay can't serve it again in
                 // place of a newer one: a live app's connector sends a newly made one every 12 hours.
                 if (java.time.Duration.between(copy.made, now).toMillis() >= CopyStore.maxAge.inWholeMilliseconds) return Outcome.Refused
-                // Built for someone other than the person the computer last took this phone for, as
-                // one made before a move, or after a move back: nothing tells them apart, so neither
-                // stays, nor the copy here (CopyStore.person). The ledger stays as it was, so the
-                // object comes in once a look takes the phone for its person.
+                // Only the copies of the person the computer last took this phone for come in, and
+                // another's takes the copy here with it (CopyStore.person). The ledger stays.
                 if (store.person(target.storeID)?.let { it != copy.person } == true) {
                     store.remove(target.storeID)
                     removeStaged(target.storeID)

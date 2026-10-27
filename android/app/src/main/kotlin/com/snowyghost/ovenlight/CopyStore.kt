@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.GeneralSecurityException
 import java.security.InvalidKeyException
 import java.security.KeyStore
@@ -291,8 +292,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * When the store's copy was made, or came if that's earlier, kept beside it unsealed and so
-     * readable while the phone is locked, where the copy isn't: a copy or revocation made before
-     * the copy here is stale (see [commit] and Mailbox).
+     * readable while the phone is locked, where the copy isn't: a mailbox copy or an `off` made
+     * before the copy here is stale (see [holdsNewer] and Mailbox).
      */
     fun made(storeID: UUID): Instant? = runCatching { Instant.parse(File(directory(storeID), MADE_FILE).readText()) }.getOrNull()
 
@@ -340,7 +341,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             discard(storeID, opened.sealed)
             return null
         }
-        know(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person)))
+        // For a copy warm couldn't read yet: a commit or removal meanwhile knows better.
+        if (stamps.putIfAbsent(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person))) == null) mutableStamped.update { it + 1 }
         if (person(storeID)?.let { it != manifest.person } == true) return null
         return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), fetched, directory(storeID), seal)
     }
@@ -442,10 +444,14 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             write(copyFile(storeID), sealedFile)
             // After the copy, so a write cut short leaves it older, never newer, than the copy. No
             // later than it came: one made while its computer's clock ran ahead would otherwise
-            // hold back every later copy and revocation until real time caught up.
+            // hold back every later copy and `off` until real time caught up.
             runCatching { write(File(directory(storeID), MADE_FILE), minOf(decoded.made, fetched).toString().toByteArray()) }
             know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS), decoded.person)))
-            if (person == null) decoded.person?.let { see(it, storeID) }
+            // Never over a whoami written meanwhile.
+            if (person == null) decoded.person?.let { id ->
+                people.mkdirs()
+                runCatching { Files.write(personFile(storeID).toPath(), id.toByteArray(), StandardOpenOption.CREATE_NEW) }
+            }
             val named = decoded.entries.map { it.body }.toSet() + COPY_FILE + MADE_FILE
             directory(storeID).listFiles()?.filter { it.name !in named }?.forEach { it.delete() }
         }
@@ -453,12 +459,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * Whether the store holds a copy a mailbox copy mustn't replace: the same person's, made after
-     * it ([made]), from the computer or the mailbox. One whose person isn't known yet, as while
-     * the phone is locked, is the person's this phone is at its computer, as every copy here is
-     * ([person]).
+     * it, or after it came if that's sooner, as [made] keeps it, from the computer or the mailbox.
+     * From its stamp: one not read yet holds nothing back.
      */
     fun holdsNewer(copy: CopyManifest, storeID: UUID): Boolean =
-        made(storeID)?.isAfter(copy.made) == true && (stamps[storeID] as? Known.Copy)?.stamp?.person.let { it == null || it == copy.person }
+        (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { it.person == copy.person }?.let { minOf(it.made, it.fetched).isAfter(copy.made) } == true
 
     fun remove(storeID: UUID) = locked(storeID) {
         directory(storeID).deleteRecursively()
@@ -467,25 +472,26 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * The ID of the person the store's computer last took this phone for, or null before any said:
-     * the last answer from the computer itself, its whoami at a look or a copy fetched from it
-     * ([see]), or the first copy that came. A mailbox copy never changes it, since without the
-     * computer's clock nothing tells one made before a move from one made after a move back. Only
-     * that person's copies come in or open. Kept outside the copies, unsealed as `made` is, so a
-     * removal of the copy keeps it, until the store goes.
+     * its last whoami ([see]), or before any, the first copy that came. No copy changes it after
+     * that: without the computer's clock nothing tells a mailbox copy made before a move from one
+     * made after a move back, and a direct one could have been made before a move its whoami since
+     * told of. Only that person's copies come in or open. Kept outside the copies, unsealed as
+     * `made` is, so a removal of the copy keeps it, until the store goes.
      */
-    fun person(storeID: UUID): String? = runCatching { File(people, storeID.toString().uppercase()).readText() }.getOrNull()
+    fun person(storeID: UUID): String? = runCatching { personFile(storeID).readText() }.getOrNull()
 
     /**
-     * The store's computer takes this phone for [person] now, as its whoami or a copy fetched from
-     * it says (see [person]). True when it took it for someone else before, as after a move: the
-     * copy here is theirs.
+     * The store's computer takes this phone for [person] now, as its whoami says (see [person]).
+     * True when it took it for someone else before, as after a move: the copy here is theirs.
      */
     fun see(person: String, storeID: UUID): Boolean {
         val before = person(storeID)
         if (before == person) return false
-        runCatching { write(File(people, storeID.toString().uppercase()), person.toByteArray()) }
+        runCatching { write(personFile(storeID), person.toByteArray()) }
         return before != null
     }
+
+    private fun personFile(storeID: UUID) = File(people, storeID.toString().uppercase())
 
     /** Notes a store as made since launch, before its folder is. */
     private fun making(storeID: UUID) {
