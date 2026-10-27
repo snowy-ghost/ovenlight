@@ -163,11 +163,17 @@ enum ConnectionCopy {
         let who = guest.isEmpty ? "\(owner) invited you." : "\(owner) invited you as \(guest)."
         return "\(who) \(app) runs on \(owner)’s computer. You don’t need an account."
     }
-    /// A group invite, to a phone new to the owner's network, which joins as the name typed.
+    /// A group invite. The connector names a phone new to the owner's network as typed; one
+    /// already there joins as its person.
     static func groupJoinDetail(owner: String, app: String) -> String {
         "\(owner) shared \(app) with a group. Type your name so \(owner) knows who joined. \(app) runs on \(owner)’s computer. You don’t need an account."
     }
     static let yourName = "Your name"
+    static let nameTakenTitle = "Choose Another Name"
+    static func nameTaken(_ name: String) -> String {
+        "Someone already joined as \(name). Try another name, like adding a last initial."
+    }
+    static let chooseName = "Choose a Name"
     static func appAddress(_ host: String) -> String { "Address: \(host)" }
     static func privateServer(_ server: String, owner: String) -> String {
         "This invite uses \(server), a connection server \(owner) chose. Join only if you know this invite came from \(owner)."
@@ -179,6 +185,11 @@ enum ConnectionCopy {
         "You can open a copy of \(app) now. Ovenlight finishes joining once \(owner)’s computer is back."
     }
     static func joined(_ app: String) -> String { "\(app) Is Ready" }
+    /// Under "Echo Board Is Ready": who shared it, and who the connector says this phone is,
+    /// so a phone filed under someone else's name shows it.
+    static func joinedDetail(owner: String, as name: String?) -> String {
+        "It’s with your apps now, shared by \(owner)." + (name.map { " You joined as \($0)." } ?? "")
+    }
     static let noLongerSharedTitle = "No Longer Shared with You"
     static func noLongerShared(apps: [String], owner: String) -> String {
         let names = ListFormatter.localizedString(byJoining: apps)

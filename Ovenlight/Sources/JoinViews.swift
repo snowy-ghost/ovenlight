@@ -155,7 +155,7 @@ private struct JoinInviteView: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var node: NodeManager
     @ObservedObject private var guests = GuestManager.shared
-    /// The name typed for a group invite (`GuestManager.asksName`).
+    /// The name typed for a group invite, which starts as the one this phone has with its owner.
     @State private var name = ""
 
     private var preview: WebApp {
@@ -179,7 +179,10 @@ private struct JoinInviteView: View {
             ScrollView { layout(for: phase) }
         }
         .animation(.easeInOut(duration: 0.25), value: phase)
-        .onAppear { guests.shownJoins.insert(invite.invite) }
+        .onAppear {
+            guests.shownJoins.insert(invite.invite)
+            if name.isEmpty, invite.isGroup { name = guests.knownName(for: invite) ?? "" }
+        }
         .onDisappear { guests.shownJoins.remove(invite.invite) }
         .announcing(announcement(for: phase))
         .sensoryFeedback(trigger: phase) { _, new in
@@ -197,6 +200,7 @@ private struct JoinInviteView: View {
         case .joining, .claiming: ConnectionCopy.joining(owner: invite.owner, app: invite.name)
         case .joined: ConnectionCopy.joined(invite.name)
         case .failed(let error): "\(error.title(owner: invite.owner, app: invite.name)). \(error.message(owner: invite.owner, app: invite.name))"
+        case .nameTaken(let taken): ConnectionCopy.nameTaken(taken)
         case nil: nil
         }
     }
@@ -240,7 +244,11 @@ private struct JoinInviteView: View {
             switch (phase, guests.preflight(invite)) {
             case (.joined, _), (nil, .alreadyAdded):
                 title(ConnectionCopy.joined(invite.name))
-                detail("It’s with your apps now, shared by \(invite.owner).")
+                detail(ConnectionCopy.joinedDetail(owner: invite.owner, as: guests.knownName(for: invite)))
+            case (.nameTaken(let taken), _):
+                title(ConnectionCopy.nameTakenTitle)
+                detail(ConnectionCopy.nameTaken(taken))
+                nameField
             case (.failed(let error), _) where error.isRetryable && guests.starterApp(for: invite.invite) != nil:
                 title(error.title(owner: invite.owner, app: invite.name))
                 detail(ConnectionCopy.starterReady(owner: invite.owner, app: invite.name))
@@ -256,23 +264,11 @@ private struct JoinInviteView: View {
                 detail(JoinError.ownApp.message(owner: invite.owner, app: invite.name))
             case (nil, .ready):
                 title(ConnectionCopy.joinTitle(owner: invite.owner, app: invite.name))
-                let asksName = guests.asksName(invite)
                 // The address reads as code to a friend; VoiceOver still offers it.
-                detail(asksName ? ConnectionCopy.groupJoinDetail(owner: invite.owner, app: invite.name)
+                detail(invite.isGroup ? ConnectionCopy.groupJoinDetail(owner: invite.owner, app: invite.name)
                        : ConnectionCopy.joinDetail(owner: invite.owner, app: invite.name, to: invite.to))
                     .accessibilityHint(ConnectionCopy.appAddress(invite.host))
-                if asksName {
-                    TextField(ConnectionCopy.yourName, text: $name)
-                        // Once a name is typed, VoiceOver would read only the name.
-                        .accessibilityLabel(ConnectionCopy.yourName)
-                        .textContentType(.name)
-                        .submitLabel(.join)
-                        .onSubmit(join)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .background(Color.groupedRow, in: Capsule())
-                        .padding(.top, 10)
-                }
+                if invite.isGroup { nameField }
                 if !invite.usesTailscaleControl {
                     Label(ConnectionCopy.privateServer(invite.control.host ?? "", owner: invite.owner),
                           systemImage: "exclamationmark.triangle.fill")
@@ -283,6 +279,19 @@ private struct JoinInviteView: View {
             }
         }
         .multilineTextAlignment(.center)
+    }
+
+    private var nameField: some View {
+        TextField(ConnectionCopy.yourName, text: $name)
+            // Once a name is typed, VoiceOver would read only the name.
+            .accessibilityLabel(ConnectionCopy.yourName)
+            .textContentType(.name)
+            .submitLabel(.join)
+            .onSubmit(join)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Color.groupedRow, in: Capsule())
+            .padding(.top, 10)
     }
 
     private func title(_ text: String) -> some View {
@@ -318,9 +327,13 @@ private struct JoinInviteView: View {
                 if let starter = guests.starterApp(for: invite.invite) {
                     primary("Open \(invite.name)") { open(starter.id) }
                 }
+            case (.nameTaken, _):
+                primary("Join", action: join)
+                    .disabled(InviteLink.guestName(name) == nil)
+                Button(role: .destructive) { Task { await guests.cancel(invite.invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
             case (nil, .ready):
                 primary("Join", action: join)
-                    .disabled(guests.asksName(invite) && InviteLink.guestName(name) == nil)
+                    .disabled(invite.isGroup && InviteLink.guestName(name) == nil)
                 Button(action: close) { Text("Not Now").minimumHitArea() }
             }
         }
@@ -336,9 +349,13 @@ private struct JoinInviteView: View {
     }
 
     private func join() {
-        let asksName = guests.asksName(invite), typed = InviteLink.guestName(name)
-        guard !asksName || typed != nil else { return }
-        Task { await guests.accept(invite, name: asksName ? typed : nil) }
+        let typed = InviteLink.guestName(name)
+        guard !invite.isGroup || typed != nil else { return }
+        if case .nameTaken = guests.phases[invite.invite], let typed {
+            Task { await guests.rename(invite.invite, to: typed) }
+        } else {
+            Task { await guests.accept(invite, name: invite.isGroup ? typed : nil) }
+        }
     }
 
     private func open(_ id: UUID) {
@@ -482,9 +499,10 @@ struct PendingInvitesBanner: View {
                 Text(status(invite)).font(.footnote).foregroundStyle(Color.secondaryText)
             }
             Spacer(minLength: 8)
-            if case .failed = guests.phases[invite.invite] {
+            switch guests.phases[invite.invite] {
+            case .failed, .nameTaken:
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-            } else {
+            default:
                 ProgressView()
             }
         }
@@ -497,6 +515,7 @@ struct PendingInvitesBanner: View {
     private func status(_ invite: InviteLink) -> String {
         switch guests.phases[invite.invite] {
         case .failed(let error): error.title(owner: invite.owner, app: invite.name)
+        case .nameTaken: ConnectionCopy.nameTakenTitle
         default: ConnectionCopy.joining(owner: invite.owner, app: invite.name)
         }
     }

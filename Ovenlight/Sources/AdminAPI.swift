@@ -473,6 +473,7 @@ enum ConnectorError: String {
     case ownerOnly = "owner_only"
     case notFound = "not_found"
     case badRequest = "bad_request"
+    case nameTaken = "name_taken"
     case rateLimited = "rate_limited"
     case tooLarge = "too_large"
     case unavailable

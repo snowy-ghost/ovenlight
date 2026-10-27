@@ -454,7 +454,7 @@ final class GuestCleanupTests: XCTestCase {
 
         let ok = Data(#"{"name":"Sam","userId":"guest:7","app":"echo-board","appName":"Echo Board","owner":"Riley"}"#.utf8)
         XCTAssertEqual(Claim.interpret(status: 200, body: ok),
-                       .claimed(ClaimResponse(app: "echo-board", appName: "Echo Board", owner: "Riley")))
+                       .claimed(ClaimResponse(app: "echo-board", appName: "Echo Board", owner: "Riley", name: "Sam")))
         XCTAssertEqual(Claim.interpret(status: 403, header: "unknown_caller", body: Data("Unknown caller.".utf8)), .retry,
                        "the connector hasn't seen the device yet")
         XCTAssertEqual(Claim.interpret(status: 500, body: refusal("internal")), .retry)
@@ -503,22 +503,79 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(try JSONSerialization.jsonObject(with: XCTUnwrap(unnamed.httpBody)) as? NSDictionary, ["key": "tskey-1"])
     }
 
-    /// A phone with an app in the owner's network joins a group as the person it is there; any
-    /// other is a new person, named as they type.
-    func testAGroupLinkAsksANameOnlyOfAPhoneNewToItsNetwork() {
-        let m = membership("m1")
+    /// Every group link asks a name, starting with the one this phone has with its owner:
+    /// the connector uses it only for a phone with no person there.
+    func testAGroupLinkAlwaysAsksANameStartingWithTheOneThisPhoneHas() {
+        var m = membership("m1")
         let group = InviteLink(control: m.controlURL, key: "k", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
                                to: "", group: true)
-        XCTAssertTrue(Claim.asksName(for: group, memberships: [], apps: []))
-        XCTAssertTrue(Claim.asksName(for: group, memberships: [m], apps: []), "a membership with nothing claimed yet")
+        XCTAssertEqual(Claim.knownName(for: group, in: [m]), "Sam")
+        m.guestName = ""
+        XCTAssertNil(Claim.knownName(for: group, in: [m]))
+        XCTAssertNil(Claim.knownName(for: group, in: []), "a phone new to the owner's network")
+        let named = Claim.request(for: group, at: notes, name: "Annie")
+        XCTAssertEqual((try? JSONSerialization.jsonObject(with: named.httpBody ?? Data()) as? [String: Any])?["name"] as? String, "Annie")
+    }
+
+    /// A node that joined but holds no app can't reach a group's app, so the group link
+    /// registers it again with its own key.
+    func testAGroupLinkRegistersAgainANodeThatHoldsNoApp() {
+        let m = membership("m1", claiming: [echo])
+        let group = InviteLink(control: m.controlURL, key: "kg", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
+                               to: "", group: true)
+        XCTAssertTrue(Claim.registersAgain(for: group, membership: m, apps: []))
         var starter = app(echo, in: "m1")
         starter.starterExpires = .distantFuture
-        XCTAssertTrue(Claim.asksName(for: group, memberships: [m], apps: [starter]), "a starter copy isn't a claim")
-        XCTAssertFalse(Claim.asksName(for: group, memberships: [m], apps: [app(echo, in: "m1")]))
-        XCTAssertTrue(Claim.asksName(for: group, memberships: [m], apps: [app(echo, in: nil)]), "the owner's own app")
+        XCTAssertTrue(Claim.registersAgain(for: group, membership: m, apps: [starter]), "a starter copy isn't a claimed app")
+        XCTAssertFalse(Claim.registersAgain(for: group, membership: m, apps: [app(echo, in: "m1")]), "it joins as its person")
+        XCTAssertFalse(Claim.registersAgain(for: group, membership: membership("m1", joined: false), apps: []), "not registered yet")
+        var waiting = m
+        waiting.pendingClaims.append(PendingClaim(invite: group, accepted: .now))
+        XCTAssertFalse(Claim.registersAgain(for: group, membership: waiting, apps: []), "this link registered it")
         var person = group
         person.group = nil
-        XCTAssertFalse(Claim.asksName(for: person, memberships: [], apps: []), "a person's invite names them")
+        XCTAssertFalse(Claim.registersAgain(for: person, membership: m, apps: []))
+    }
+
+    func testAClaimSaysWhoThePhoneJoinedAs() {
+        let ok = Data(#"{"name":"Annie","userId":"guest:7","app":"echo-board","appName":"Echo Board","owner":"Riley"}"#.utf8)
+        guard case .claimed(let response) = Claim.interpret(status: 200, body: ok) else { return XCTFail("claimed") }
+        XCTAssertEqual(response.name, "Annie")
+        XCTAssertEqual(ConnectionCopy.joinedDetail(owner: "Riley", as: "Annie"),
+                       "It’s with your apps now, shared by Riley. You joined as Annie.")
+        XCTAssertEqual(ConnectionCopy.joinedDetail(owner: "Riley", as: nil), "It’s with your apps now, shared by Riley.")
+    }
+
+    /// A taken name sends the person back to the name field, and the join waits for another,
+    /// sent from the same phone.
+    @MainActor
+    func testATakenNameAsksAgainAndKeepsTheJoinWaiting() async throws {
+        let taken = Data(#"{"error":"someone here is already called Annie","code":"name_taken"}"#.utf8)
+        XCTAssertEqual(Claim.interpret(status: 409, body: taken, group: true), .nameTaken)
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "", group: true)
+        let notice = try XCTUnwrap(GuestNotice.nameTaken("Annie", invite: invite, screenShown: false))
+        XCTAssertEqual(notice.message, "Someone already joined as Annie. Try another name, like adding a last initial.")
+        XCTAssertEqual(notice.invite, invite, "it brings back the name field")
+        XCTAssertNil(GuestNotice.nameTaken("Annie", invite: invite, screenShown: true))
+
+        let guests = GuestManager.shared
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(invite, name: "Annie")
+        await guests.rename(invite.invite, to: "Annie B")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite), "still waiting")
+        XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.first { $0.invite.invite == invite.invite }?.name, "Annie B")
+        await guests.cancel(invite.invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    func testAFullGroupSaysSo() {
+        let full = Data(#"{"error":"this invite was already used by another device","code":"used_elsewhere"}"#.utf8)
+        XCTAssertEqual(Claim.interpret(status: 403, body: full, group: true), .failed(.groupFull))
+        XCTAssertEqual(Claim.interpret(status: 403, body: full), .failed(.usedOnAnotherDevice), "a person's invite keeps its words")
+        XCTAssertEqual(JoinError.groupFull.title(owner: "Riley", app: "Notes"), "This Group Invite Is Full")
+        XCTAssertEqual(JoinError.groupFull.message(owner: "Riley", app: "Notes"), "Ask Riley for an invite of your own.")
     }
 
     /// The name goes with the pending join, saved, so a join resumed after Ovenlight was
