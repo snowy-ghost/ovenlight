@@ -352,11 +352,11 @@ final class GuestManager: ObservableObject {
             store.update(id) { $0.pendingClaims = [] }
             let apps = (registry?.apps ?? []).filter { $0.membershipID == id }
             Task {
-                if apps.isEmpty {
-                    await self.nodes.removeGuest(id)
-                } else {
-                    self.accessEnded(for: apps)
-                }
+                await self.accessEnded(for: apps)?.value
+                // Its connectors forgot this iPhone with the device: nothing owed through it
+                // can go, or needs to, so the node logs out now.
+                PushRegistration.shared.settle(through: id)
+                await self.nodes.removeGuest(id)
             }
         }
     }
@@ -772,8 +772,9 @@ final class GuestManager: ObservableObject {
     }
 
     /// Takes apps away whose owner stopped sharing them: closes them, wipes their data,
-    /// and says so once.
-    func accessEnded(for apps: [WebApp]) {
+    /// and says so once. The task that removes them, when there are any to remove.
+    @discardableResult
+    func accessEnded(for apps: [WebApp]) -> Task<Void, Never>? {
         // Until its claim lands, an invite's computer says this iPhone isn't invited: the
         // claim goes on instead.
         for app in apps where isClaiming(app) {
@@ -783,13 +784,13 @@ final class GuestManager: ObservableObject {
             resume(claim.invite.invite, in: id)
         }
         let apps = apps.filter { app in !isClaiming(app) && registry?.apps.contains { $0.id == app.id } == true }
-        guard let first = apps.first else { return }
+        guard let first = apps.first else { return nil }
         log.notice("access ended for \(apps.map(\.host).joined(separator: ", "), privacy: .public)")
         if let open = router?.openApp, apps.contains(where: { $0.id == open.id }) {
             router?.closeForGood()
         }
         let notice = GuestNotice.accessEnded(owner: first.sharedBy ?? "Its owner", apps: apps.map(\.name))
-        Task {
+        return Task {
             for app in apps { await registry?.remove(app.id) }
             await collectOrphans()
             // An alert can't present over the app's cover or a sheet.

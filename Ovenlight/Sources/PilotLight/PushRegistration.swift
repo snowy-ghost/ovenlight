@@ -202,42 +202,52 @@ final class PushRegistration: NSObject, ObservableObject {
         defer { PushKeys.delete(host: host) }
         guard telling, let key else { return }
         var all = pending
-        all[host] = Pending(body: Self.removal(key: PushKeys.publicKey(of: key)), membershipID: membershipID, since: .now)
+        all[Self.slot(host, through: membershipID)] = Pending(body: Self.removal(key: PushKeys.publicKey(of: key)),
+                                                              membershipID: membershipID, since: .now)
         pending = all
         retryPending()
     }
 
+    /// Where a removal waits: its host and the guest membership whose node it goes through,
+    /// or the host alone for the owner's node. Each node is a device of its own to the
+    /// connector, whose registration only a removal through that node forgets, so a removal
+    /// holds back only that node's registration at the host (`due`), and removals through
+    /// two memberships neither wait for nor replace each other.
+    nonisolated static func slot(_ host: String, through membershipID: String?) -> String {
+        membershipID.map { "\(host) \($0)" } ?? host
+    }
+
     /// Sends each removal still owed, through the node that reaches its computer. One is
     /// done once the connector answers, but for its own failure (5xx), and given up on
-    /// after 30 days, or once its guest node is gone (the owner removed this iPhone), since
-    /// the owner's connector then forgot this iPhone with it. A guest's node stays until
-    /// then, even after Leave (see `GuestManager.collectOrphans`).
+    /// after 30 days, or once its guest node is gone. A guest's node stays until then, even
+    /// after Leave (see `GuestManager.collectOrphans`), but not once the owner removed this
+    /// iPhone (`settle`).
     func retryPending() {
         let nodes = NodeManager.shared
-        for (host, owed) in pending where !sending.contains(host) {
+        for (slot, owed) in pending where !sending.contains(slot) {
             let node = owed.membershipID == nil ? nodes.owner : owed.membershipID.flatMap(nodes.guestNode)
             guard let node, Date.now.timeIntervalSince(owed.since) < Self.pendingFor else {
-                drop(host)
+                drop(slot)
                 continue
             }
             guard node.state == .ready, let session = node.makeSession(timeout: 20) else { continue }
-            sending.insert(host)
+            sending.insert(slot)
             Task {
-                let outcome = await Self.post(owed.body, to: host, session: session)
+                let outcome = await Self.post(owed.body, to: String(slot.prefix { $0 != " " }), session: session)
                 session.finishTasksAndInvalidate()
-                sending.remove(host)
-                removalAnswered(outcome, for: host)
+                sending.remove(slot)
+                removalAnswered(outcome, at: slot)
             }
         }
     }
 
     /// Takes a removal's answer: any but the connector's own failure (5xx) is the last.
-    func removalAnswered(_ outcome: Outcome?, for host: String) {
+    func removalAnswered(_ outcome: Outcome?, at slot: String) {
         switch outcome {
         case nil, .refused(500...):
             break
         default:
-            drop(PushKeys.normalized(host))
+            drop(slot)
         }
     }
 
@@ -246,23 +256,30 @@ final class PushRegistration: NSObject, ObservableObject {
         pending.values.contains { $0.membershipID == membershipID }
     }
 
+    /// The owner removed this iPhone from their network, and their connectors forgot its
+    /// registrations with the device: every removal owed through that membership, those
+    /// its apps' going just queued among them, is dropped unsent, so its node needn't stay.
+    func settle(through membershipID: String) {
+        pending = pending.filter { $0.value.membershipID != membershipID }
+    }
+
     /// A removal done or given up on: a guest membership kept only to send it goes now.
-    private func drop(_ host: String) {
+    private func drop(_ slot: String) {
         var all = pending
-        let owed = all.removeValue(forKey: host)
+        let owed = all.removeValue(forKey: slot)
         pending = all
         if owed?.membershipID != nil { Task { await GuestManager.shared.collectOrphans() } }
     }
 
     /// Sends this iPhone's registration to the app's connector, when due.
     func registerIfDue(_ app: WebApp, node: MembershipNode) {
-        let host = PushKeys.normalized(app.host)
+        let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
         guard let (body, misses) = due(app), let session = node.makeSession(timeout: 20) else { return }
-        sending.insert(host)
+        sending.insert(slot)
         Task {
             let outcome = await Self.post(misses.map { Self.body(body, misses: $0) } ?? body, to: host, session: session)
             session.finishTasksAndInvalidate()
-            sending.remove(host)
+            sending.remove(slot)
             answered(outcome, for: host, body: body, misses: misses)
             // A switch flipped while this was on its way goes now, and so does the token
             // once an answer says Pilot Light started, or its going once one says it lapsed.
@@ -301,8 +318,8 @@ final class PushRegistration: NSObject, ObservableObject {
     /// their computers keep could otherwise tie its apps together. Due each time Ovenlight comes
     /// to the front and again whenever it changes, as when iOS gives a token. Nil while none is due.
     func due(_ app: WebApp) -> (body: Data, misses: CopyMisses.Counts?)? {
-        let host = PushKeys.normalized(app.host)
-        guard !sending.contains(host), pending[host] == nil,
+        let host = PushKeys.normalized(app.host), slot = Self.slot(host, through: app.membershipID)
+        guard !sending.contains(slot), pending[slot] == nil,
               let key = PushKeys.key(for: host, owner: !app.isShared, create: true) else { return nil }
         let body = Self.body(key: PushKeys.publicKey(of: key), token: notifies.contains(host) ? token : nil,
                              alerts: !denied && !off.contains(host), sleep: !denied)
@@ -371,6 +388,7 @@ final class PushRegistration: NSObject, ObservableObject {
         var since: Date
     }
 
+    /// By `slot`.
     private var pending: [String: Pending] {
         get { defaults.data(forKey: Self.pendingKey).flatMap { try? JSONDecoder().decode([String: Pending].self, from: $0) } ?? [:] }
         set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.pendingKey) }
