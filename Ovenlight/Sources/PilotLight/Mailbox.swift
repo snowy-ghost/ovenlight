@@ -45,10 +45,7 @@ enum MailboxSeal {
 
     /// A manifest object: HPKE in push's suite, the encapsulated key and then the ciphertext.
     static func openManifest(_ sealed: Data, with key: Curve25519.KeyAgreement.PrivateKey) throws -> Data {
-        guard sealed.count > PushSeal.encapsulatedKeySize else { throw CryptoKitError.incorrectParameterSize }
-        var recipient = try HPKE.Recipient(privateKey: key, ciphersuite: PushSeal.suite, info: copyInfo,
-                                           encapsulatedKey: sealed.prefix(PushSeal.encapsulatedKeySize))
-        return try recipient.open(sealed.dropFirst(PushSeal.encapsulatedKeySize))
+        try PushSeal.open(sealed, with: key, info: copyInfo)
     }
 
     /// A body object: a 12-byte nonce, then AES-256-GCM under its entry's `key`, 32 bytes in
