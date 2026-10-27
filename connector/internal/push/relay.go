@@ -101,21 +101,28 @@ type Relay struct {
 // each, in order. It stops at the first batch the relay refuses. With none it sends one
 // empty batch, which asks the relay about the purchase alone.
 func (r *Relay) Send(ctx context.Context, proof, connector string, msgs []Outgoing) ([]Result, error) {
+	return batched(ctx, r, "/v1/send", proof, connector, "messages", msgs)
+}
+
+// batched posts items to path as field, MaxBatch at a time, and returns what became of
+// each, in order. It stops at the first batch the relay refuses. With none it sends one
+// empty batch.
+func batched[T any](ctx context.Context, r *Relay, path, proof, connector, field string, items []T) ([]Result, error) {
 	var results []Result
-	for start := 0; start == 0 || start < len(msgs); start += MaxBatch {
-		batch := msgs[start:min(start+MaxBatch, len(msgs))]
+	for start := 0; start == 0 || start < len(items); start += MaxBatch {
+		batch := items[start:min(start+MaxBatch, len(items))]
 		if batch == nil {
-			batch = []Outgoing{} // the relay takes a list, never null
+			batch = []T{} // the relay takes a list, never null
 		}
 		var reply struct {
 			Results []Result `json:"results"`
 		}
-		err := r.post(ctx, "/v1/send", proof, map[string]any{"connector": connector, "messages": batch}, &reply)
+		err := r.post(ctx, path, proof, map[string]any{"connector": connector, field: batch}, &reply)
 		if err != nil {
 			return results, err
 		}
 		if len(reply.Results) != len(batch) {
-			return results, fmt.Errorf("the relay answered %d results for %d messages", len(reply.Results), len(batch))
+			return results, fmt.Errorf("the relay answered %d results for %d %s", len(reply.Results), len(batch), field)
 		}
 		results = append(results, reply.Results...)
 	}

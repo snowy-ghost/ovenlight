@@ -2,7 +2,6 @@ package push
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -59,20 +58,8 @@ func (r *Relay) Index(ctx context.Context, proof, connector string, names []stri
 // checks its mailbox, and returns what became of each, in order: StatusSent, StatusGone,
 // StatusFailed or StatusPaced. It stops at the first batch the relay refuses.
 func (r *Relay) Wake(ctx context.Context, proof, connector string, devices []Device) ([]Result, error) {
-	var results []Result
-	for start := 0; start < len(devices); start += MaxBatch {
-		batch := devices[start:min(start+MaxBatch, len(devices))]
-		var reply struct {
-			Results []Result `json:"results"`
-		}
-		err := r.post(ctx, "/v1/wake", proof, map[string]any{"connector": connector, "devices": batch}, &reply)
-		if err != nil {
-			return results, err
-		}
-		if len(reply.Results) != len(batch) {
-			return results, fmt.Errorf("the relay answered %d results for %d devices", len(reply.Results), len(batch))
-		}
-		results = append(results, reply.Results...)
+	if len(devices) == 0 {
+		return nil, nil
 	}
-	return results, nil
+	return batched(ctx, r, "/v1/wake", proof, connector, "devices", devices)
 }
