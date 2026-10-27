@@ -335,7 +335,7 @@ final class MailboxFetchTests: XCTestCase {
         let off = await MailboxRefresh.revoke(try record("off", seq: 1, to: key.publicKey), mailbox: mailbox)
         XCTAssertEqual(off, .off)
         XCTAssertTrue(registry.apps.contains { $0.id == app.id }, "off takes only the copy")
-        try commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
         let stale = await MailboxRefresh.revoke(try record("removed", seq: 2, made: "2026-10-23T18:35:00Z", to: key.publicKey),
                                                 mailbox: mailbox)
         XCTAssertEqual(stale, .refused)
@@ -366,7 +366,7 @@ final class MailboxFetchTests: XCTestCase {
         }
         let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
         PushRegistration.shared.answered(.registered(notifies: false), for: host, body: Data(), misses: nil)
-        try commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
         let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": "removed", "host": host, "seq": 1,
                                                                 "made": "2026-10-23T18:45:00Z", "entries": []])
         var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
@@ -454,7 +454,7 @@ final class MailboxFetchTests: XCTestCase {
 
     /// The copy kept is whichever of the direct and mailbox copies was made later.
     func testAnOlderCopyDoesntReplaceANewerOne() async throws {
-        try commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
+        try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .unchanged)
         XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"))
@@ -494,7 +494,7 @@ final class MailboxFetchTests: XCTestCase {
     /// A revocation made before the copy here, as a relay could replay to a guest invited
     /// again whose copies since came direct, is refused by fetch and by wake.
     func testARevocationOlderThanTheCopyHereIsRefused() async throws {
-        try commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
+        try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
         try serve("removed")
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .refused)
@@ -503,18 +503,20 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(bodyText(), vectors.body.plain)
     }
 
-    /// A copy made while its computer's clock ran ahead counts as made when it came: copies
-    /// made after that, direct or from the mailbox, replace it, and one made before it came
-    /// still doesn't.
+    /// A copy made while its computer's clock ran ahead counts as made when it came: a mailbox
+    /// copy made after that replaces it, and one made before it came still doesn't. One from
+    /// the computer, its current build, always does.
     func testACopyFromAheadOfThePhonesClockHoldsBackNoLaterCopy() async throws {
         let came = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:00:00Z"))
-        try commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
-        XCTAssertThrowsError(try commitDirect(made: "2026-10-23T17:59:00Z", into: storeID, fetched: came + 120), "made before it came")
-        try commitDirect(made: "2026-10-23T18:10:00Z", into: storeID, fetched: came + 660)
-        XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T18:10:00Z"))
+        try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
+        try serveCopy(made: "2026-10-23T17:59:00Z", seq: 1761244200001, etag: "\"2\"")
+        let before = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(before, .unchanged, "made before it came")
+        let direct = try await commitDirect(made: "2026-10-23T17:58:00Z", into: storeID, fetched: came + 660)
+        XCTAssertEqual(direct, .updated)
 
         try setUpWithError()
-        try commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
+        try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated, "the mailbox's, made at 18:30")
         XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-23T18:30:00Z"))
@@ -524,19 +526,19 @@ final class MailboxFetchTests: XCTestCase {
     /// and by wake, and one made before it came is still refused.
     func testARevocationAfterACopyFromAheadOfThePhonesClockApplies() async throws {
         let came = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:00:00Z"))
-        try commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
+        try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
         try serve("removed")
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .removed, "made at 18:31")
         XCTAssertNil(store.copy(for: storeID, now: now))
 
         try setUpWithError()
-        try commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
+        try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came)
         let woken = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
         XCTAssertEqual(woken, .removed)
 
         try setUpWithError()
-        try commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came + 3600)
+        try await commitDirect(made: "2026-10-31T08:00:00Z", into: storeID, fetched: came + 3600)
         let stale = await mailbox.revoke(try vectors.sealed("removed"), for: target, now: now)
         XCTAssertEqual(stale, .refused, "made before the copy came")
         XCTAssertEqual(bodyText(), vectors.body.plain)
@@ -555,7 +557,7 @@ final class MailboxFetchTests: XCTestCase {
         let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: "m1", sharedBy: "Riley"))
         defer { PushKeys.delete(host: host) }
         let old = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
-        try commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID)
+        try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID)
 
         let claimed = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: "m1", sharedBy: "Riley"))
         XCTAssertEqual(claimed.dataStoreID, app.dataStoreID)
@@ -572,63 +574,81 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNotNil(store.copy(for: claimed.dataStoreID, now: now))
     }
 
-    /// After a move, a copy built for the phone's new person replaces the one here though
-    /// made before it, direct or from the mailbox: the connector may hand on the copy another
-    /// of that person's phones brought first. The same person's older copy is still refused.
+    /// After a move, a copy from the computer for the phone's new person replaces the one here
+    /// though made before it: the connector may hand on the copy another of that person's phones
+    /// brought first. So does the same person's older one, the computer's current build.
     func testACopyForAnotherPersonReplacesANewerOne() async throws {
-        try commitDirect(made: "2026-10-24T08:00:00Z", into: storeID, person: "guest:p-annie")
-        XCTAssertThrowsError(try commitDirect(made: "2026-10-24T07:00:00Z", into: storeID, person: "guest:p-annie"))
-        try commitDirect(made: "2026-10-24T07:00:00Z", into: storeID)
+        let annie = try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID, person: "guest:p-annie")
+        XCTAssertEqual(annie, .updated)
+        let older = try await commitDirect(made: "2026-10-24T07:00:00Z", into: storeID, person: "guest:p-annie")
+        XCTAssertEqual(older, .updated)
+        let sam = try await commitDirect(made: "2026-10-24T06:00:00Z", into: storeID)
+        XCTAssertEqual(sam, .updated)
         XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, try vectors.person())
-
-        try setUpWithError()
-        try commitDirect(made: "2026-10-24T08:00:00Z", into: storeID, person: "guest:p-annie")
-        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(fetched, .updated, "the mailbox's, made the day before")
-        XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, try vectors.person())
+        XCTAssertEqual(store.person(of: storeID), try vectors.person())
     }
 
-    /// After a move drops the copy built for the person before (`CopyStore.drop`), none of
-    /// theirs made before the look that dropped it comes in, though the relay still holds the
-    /// one this iPhone took and, with the copy gone, neither its ETag nor its seq stops it: not
-    /// from the mailbox, after a relaunch too, nor from the computer. A look that takes the
-    /// iPhone for them again lets theirs in.
+    /// After a look takes this iPhone for someone else and drops the copy built for the person
+    /// before, none of theirs comes in, though the relay still holds the one this iPhone took
+    /// and, with the copy gone, neither its ETag nor its seq stops it: not from the mailbox,
+    /// after a relaunch too, nor any commit. A look that takes the iPhone for them again lets
+    /// theirs in.
     func testADroppedPersonsCopiesStayOut() async throws {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
-        store.drop(storeID, person: try vectors.person(), lookedAt: now)
+        look("guest:p-annie")
         _ = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertFalse(store.exists(storeID), "the mailbox brought the copy back")
-        let root = store.root.deletingLastPathComponent()
-        store = CopyStore(root: store.root)
-        mailbox = Mailbox(relay: relay, session: StubProtocol.session(), store: store,
-                          ledger: MailboxLedger(file: root.appendingPathComponent("mailbox.json")), staging: root.appendingPathComponent("staged"))
+        relaunch()
         _ = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertFalse(store.exists(storeID), "the mailbox brought the copy back after a relaunch")
-        XCTAssertThrowsError(try commitDirect(made: "2026-10-24T07:00:00Z", into: storeID), "the computer brought it back")
-        store.admit(try vectors.person(), in: storeID)
+        let copy = try XCTUnwrap(vectors.manifests.first { $0.kind == "copy" })
+        try store.writeBody(Data(vectors.body.plain.utf8), hash: vectors.body.sha256, in: storeID)
+        XCTAssertThrowsError(try store.commit(manifest: Data(copy.plain.utf8), fetched: now, for: storeID), "a commit brought it back")
+        look(try vectors.person())
         let back = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(back, .updated, "taken for them again, the iPhone kept theirs out")
     }
 
     /// A move by mistake and back while the computer can't be reached: the look that took this
-    /// iPhone for Annie dropped Sam's copy and brought hers. Until the connector's next round
-    /// replaces it, the relay can still serve a copy of Sam's made before that look, as one this
-    /// iPhone never took, which stays out though Annie's copy is here. Sam's next copy, which the
-    /// connector made after the move back, replaces hers.
-    func testADroppedPersonsCopyMadeAfterTheLookComesIn() async throws {
+    /// iPhone for Annie dropped Sam's copy and brought hers. The relay can then serve Sam's copy
+    /// made before that look, until the connector's next round replaces it, or his next one,
+    /// made after the move back. Nothing tells them apart without the computer's clock, so
+    /// neither comes in, and Annie's goes too, lest it show to Sam. His comes in once a look
+    /// takes the iPhone for him again.
+    func testADroppedPersonsCopyComesInAtTheNextLook() async throws {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
-        store.drop(storeID, person: try vectors.person(), lookedAt: try XCTUnwrap(AdminAPI.parseDate("2026-10-23T19:00:00Z")))
-        try commitDirect(made: "2026-10-23T19:00:00Z", into: storeID, person: "guest:p-annie")
+        look("guest:p-annie")
+        try await commitDirect(made: "2026-10-23T19:00:00Z", into: storeID, person: "guest:p-annie")
         try serveCopy(made: "2026-10-23T18:45:00Z", seq: 1761244200001, etag: "\"2\"")
         let before = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(before, .unchanged)
-        XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, "guest:p-annie", "Sam's copy made before the look replaced Annie's")
+        XCTAssertEqual(before, .refused)
+        XCTAssertFalse(store.exists(storeID), "Sam's copy from before the move came in, or Annie's stayed")
+        try await commitDirect(made: "2026-10-23T19:10:00Z", into: storeID, person: "guest:p-annie")
         try serveCopy(made: "2026-10-23T19:30:00Z", seq: 1761244200002, etag: "\"3\"")
         let after = await mailbox.refresh(target, unlocked: true, now: now)
-        XCTAssertEqual(after, .updated, "Sam's copy made after the move back stayed out")
+        XCTAssertEqual(after, .refused)
+        XCTAssertFalse(store.exists(storeID), "Sam's copy from after the move back came in, or Annie's stayed")
+        look(try vectors.person())
+        let next = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(next, .updated)
         XCTAssertEqual(store.stamp(for: storeID, now: now)?.person, try vectors.person())
+    }
+
+    /// A look whose whoami takes this iPhone for `person`, in front, so after the stamps' read,
+    /// up to where it drops a copy built for anyone else (`KeepWarmSession.dropCopy`).
+    private func look(_ person: String) {
+        store.see(person, for: storeID)
+        if let stamp = store.readStamp(for: storeID, now: now), stamp.person != person { store.remove(storeID) }
+    }
+
+    /// Ovenlight starting again: the store and the mailbox read what's on disk.
+    private func relaunch() {
+        let root = store.root.deletingLastPathComponent()
+        store = CopyStore(root: store.root)
+        mailbox = Mailbox(relay: relay, session: StubProtocol.session(), store: store,
+                          ledger: MailboxLedger(file: root.appendingPathComponent("mailbox.json")), staging: root.appendingPathComponent("staged"))
     }
 
     /// Serves the vectors' copy as its computer would make it at `made`, under `seq`, sealed
@@ -643,16 +663,18 @@ final class MailboxFetchTests: XCTestCase {
         StubProtocol.answers["/v1/box/m/\(vectors.device.slot)"] = (200, ["ETag": etag], sealed)
     }
 
-    /// A copy brought from the computer, made at `made`, which came at `fetched` (`now` unless
-    /// given), built for `person` (the mailbox copy's unless given).
-    private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil, person: String? = nil) throws {
+    /// A copy brought from the computer (`CopyFetcher`), made at `made`, which came at `fetched`
+    /// (`now` unless given), built for `person` (the mailbox copy's unless given).
+    @discardableResult
+    private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil, person: String? = nil) async throws -> CopyFetcher.Outcome {
         let body = Data(vectors.body.plain.utf8)
-        try store.writeBody(body, hash: vectors.body.sha256, in: storeID)
         let manifest = try JSONSerialization.data(withJSONObject: [
             "version": 1, "made": made, "whoami": ["userId": try person ?? vectors.person()],
             "entries": [["path": "/", "status": 200, "headers": [:], "body": vectors.body.sha256, "size": body.count]],
         ])
-        try store.commit(manifest: manifest, fetched: fetched ?? now, for: storeID)
+        StubProtocol.answers["/__ovenlight/copy"] = (200, [:], manifest)
+        StubProtocol.answers["/__ovenlight/copy/\(vectors.body.sha256)"] = (200, [:], body)
+        return await CopyFetcher.refresh(host: host, start: "/", storeID: storeID, session: StubProtocol.session(), store: store, now: fetched ?? now)
     }
 
     /// An invite's starter copy opens in a store of its own, only when the link's key signed it.

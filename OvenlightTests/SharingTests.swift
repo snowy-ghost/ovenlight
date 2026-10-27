@@ -604,7 +604,6 @@ final class GuestCleanupTests: XCTestCase {
 
     /// A look's whoami gives, host by host, the ID of the person each computer takes this phone
     /// for, which a move changes: only a guest's, only an admitted one's, and never an empty one.
-    /// With it, when each admitted one answered, by its computer's clock.
     @MainActor
     func testWhoamiGivesEachHostsPersonID() async throws {
         let wire = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -616,15 +615,12 @@ final class GuestCleanupTests: XCTestCase {
             "blank.tailabc123.ts.net": (200, Data(#"{"role":"guest","user":"Sam","userId":""}"#.utf8)),
             "gone.tailabc123.ts.net": (403, Data(#"{"role":"guest","userId":"guest:p-sam","code":"not_invited"}"#.utf8)),
         ]
-        WhoamiProtocol.dates = ["recipes.tailabc123.ts.net": "Tue, 27 Oct 2026 14:12:16 GMT", "gone.tailabc123.ts.net": "Tue, 27 Oct 2026 14:12:17 GMT"]
-        defer { WhoamiProtocol.dates = [:] }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [WhoamiProtocol.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         let outcome = await GuestProbe.probe(hosts: Array(WhoamiProtocol.answers.keys), session: session) {}
         XCTAssertEqual(outcome.userIDs, ["coach.tailabc123.ts.net": "guest:7c2e91a4d0", "recipes.tailabc123.ts.net": "guest:p-sam"])
-        XCTAssertEqual(outcome.answeredAt, ["recipes.tailabc123.ts.net": try XCTUnwrap(AdminAPI.parseDate("2026-10-27T14:12:16Z"))])
     }
 
     func testAClaimSaysWhoThePhoneJoinedAs() {
@@ -2028,18 +2024,16 @@ final class DialogAnswerTests: XCTestCase {
     }
 }
 
-/// Answers each host's whoami as `answers` says, by host, dated as `dates` says.
+/// Answers each host's whoami as `answers` says, by host.
 private final class WhoamiProtocol: URLProtocol {
     static var answers: [String: (status: Int, body: Data)] = [:]
-    static var dates: [String: String] = [:]
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         guard let url = request.url, let answer = url.host.flatMap({ Self.answers[$0] }) else { return }
-        let headers = url.host.flatMap { Self.dates[$0] }.map { ["Date": $0] }
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: headers)!,
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: nil, headerFields: nil)!,
                             cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: answer.body)
         client?.urlProtocolDidFinishLoading(self)

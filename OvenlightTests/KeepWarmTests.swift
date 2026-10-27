@@ -10,11 +10,11 @@ private let appHost = "recipes.tailabc123.ts.net"
 
 private func sha(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
-/// A temporary copy store, deleted after the test.
+/// A temporary copy store, deleted after the test with whom its computers take the phone for, kept beside it.
 private func temporaryStore(_ test: XCTestCase) -> CopyStore {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("copies-\(UUID().uuidString)", isDirectory: true)
-    test.addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-    return CopyStore(root: root)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("copies-\(UUID().uuidString)", isDirectory: true)
+    test.addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    return CopyStore(root: folder.appendingPathComponent("copies", isDirectory: true))
 }
 
 private struct Answer {
@@ -34,15 +34,14 @@ private func manifest(_ answers: [Answer], made: String = "2026-10-11T14:02:07Z"
     return try JSONSerialization.data(withJSONObject: ["version": 1, "made": made, "whoami": whoami, "entries": entries])
 }
 
-/// Saves a copy of `answers` in `store`, built for `person`, as the fetcher would.
+/// Saves a copy of `answers` in `store`, as the fetcher would.
 @discardableResult
-private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(), fetched: Date = .now,
-                      person: String = "guest:p-sam") throws -> UUID {
+private func saveCopy(_ answers: [Answer], in store: CopyStore, id: UUID = UUID(), fetched: Date = .now) throws -> UUID {
     for answer in answers {
         let body = Data(answer.body.utf8)
         try store.writeBody(body, hash: sha(body), in: id)
     }
-    try store.commit(manifest: try manifest(answers, person: person), fetched: fetched, for: id)
+    try store.commit(manifest: try manifest(answers), fetched: fetched, for: id)
     return id
 }
 
@@ -1759,8 +1758,9 @@ final class KeepWarmSessionTests: XCTestCase {
     }
 
     /// Sam's phone, with the copy of an app shared with him fetched a minute ago. `look(id)`
-    /// is a look that finds the app's computer, whose whoami gives this phone's person as `id`,
-    /// up to where its answers bring the copies (`NodeManager.refreshCopies`).
+    /// is a look that finds the app's computer, whose whoami gives this phone's person as `id`
+    /// (`MembershipNode.onPersonIDs`), up to where its answers bring the copies
+    /// (`NodeManager.refreshCopies`).
     private func samsPhone() throws -> (app: WebApp, node: MembershipNode, look: (String) -> Void) {
         let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
         let nodes = NodeManager.shared
@@ -1783,7 +1783,8 @@ final class KeepWarmSessionTests: XCTestCase {
         let host = Discovery.normalizedHost(app.host)
         return (app, node, { id in
             // A fetch through the node goes nowhere, and counts.
-            node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: id])
+            node.pretend(readyWith: StubProtocol.session(), answering: [host: true])
+            node.onPersonIDs([host: id])
             nodes.refreshCopies()
         })
     }
@@ -1855,7 +1856,8 @@ final class KeepWarmSessionTests: XCTestCase {
         let host = Discovery.normalizedHost(app.host)
         return (app, webView, { id in
             // A fetch through the node goes nowhere, and counts.
-            node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: id])
+            node.pretend(readyWith: StubProtocol.session(), answering: [host: true])
+            CopyStore.shared.see(id, for: app.dataStoreID)
             nodes.refreshCopies()
         })
     }
@@ -1901,38 +1903,13 @@ final class KeepWarmSessionTests: XCTestCase {
         let started = await node.front.ensureRunning()
         XCTAssertTrue(started)
         defer { node.front.stop() }
-        let host = Discovery.normalizedHost(app.host)
         let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: "guest:p-annie"])
+        CopyStore.shared.see("guest:p-annie", for: app.dataStoreID)
         let refused = await session.open(appName: app.name)
         XCTAssertNil(refused, "Sam's copy opened for Annie")
-        node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: "guest:p-sam"])
+        CopyStore.shared.see("guest:p-sam", for: app.dataStoreID)
         let opened = await session.open(appName: app.name)
         XCTAssertNotNil(opened, "Sam's copy didn't open for him")
-        session.close()
-    }
-
-    /// A move while Ovenlight is away: the look before took the phone for Sam, and the mailbox
-    /// brought Annie's copy in place of his meanwhile. Back in front, before any look, as while
-    /// her computer can't be reached, her copy opens: a look from before Ovenlight came back
-    /// says nothing of a move while it was away.
-    func testAMoveWhileAwayLeavesTheNewPersonsCopyToOpen() async throws {
-        let app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
-        defer { CopyStore.shared.remove(app.dataStoreID) }
-        let node = MembershipNode(id: "keep-warm-session-test") { nil }
-        let started = await node.front.ensureRunning()
-        XCTAssertTrue(started)
-        defer { node.front.stop() }
-        let host = Discovery.normalizedHost(app.host)
-        node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: "guest:p-sam"])
-        KeepWarmSession.setAway(true)
-        do {
-            defer { KeepWarmSession.setAway(false) }
-            try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, person: "guest:p-annie")
-        }
-        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
-        let opened = await session.open(appName: app.name)
-        XCTAssertNotNil(opened, "Annie's copy didn't open")
         session.close()
     }
 
