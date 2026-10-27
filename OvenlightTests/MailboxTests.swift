@@ -282,8 +282,6 @@ final class MailboxFetchTests: XCTestCase {
         await guests.cancel(invite.invite)
         XCTAssertFalse(guests.isClaiming(app))
         let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
-        // Its computer has Pilot Light, as its connector answered.
-        PushRegistration.shared.answered(.registered(notifies: true), for: host, body: Data(), misses: nil)
         func record(_ kind: String, seq: Int, made: String = "2026-10-23T18:31:00Z",
                     to recipient: Curve25519.KeyAgreement.PublicKey) throws -> Data {
             let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": kind, "host": host, "seq": seq,
@@ -311,6 +309,30 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(PushKeys.key(for: host, owner: false, create: false), "and the app's key went with it")
         guests.notice = nil
         await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    /// A wake's revocation is taken whatever this iPhone remembers of its computer's Pilot
+    /// Light: a guest's iPhone that last registered before the owner bought it, and was
+    /// removed since, never registers again to hear otherwise, and would keep the copy.
+    @MainActor
+    func testAWakesRevocationIsTakenWithoutPilotLightRemembered() async throws {
+        var app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
+        app.membershipID = "m1"
+        let launcher = MailboxRefresh.apps
+        MailboxRefresh.apps = { [app] }
+        defer {
+            MailboxRefresh.apps = launcher
+            PushKeys.delete(host: host)
+        }
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        PushRegistration.shared.answered(.registered(notifies: false), for: host, body: Data(), misses: nil)
+        try commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
+        let plain = try JSONSerialization.data(withJSONObject: ["version": 1, "kind": "removed", "host": host, "seq": 1,
+                                                                "made": "2026-10-23T18:45:00Z", "entries": []])
+        var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: PushSeal.suite, info: MailboxSeal.copyInfo)
+        let removed = await MailboxRefresh.revoke(sender.encapsulatedKey + (try sender.seal(plain)), mailbox: mailbox)
+        XCTAssertEqual(removed, .removed)
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
     }
 
     /// While the iPhone is locked, the sealed objects wait, and the copy is committed once
