@@ -929,7 +929,7 @@ func TestMailboxScenarios(t *testing.T) {
 			tablet := s.phone("coach", phone, "Sam", "b2", true)
 			s.round(0)
 			// The removal's wake fails for a moment, so it's owed.
-			s.relay.setResult(tablet.token, push.Result{Status: push.StatusFailed, Reason: "Unreachable"})
+			s.relay.setResult(tablet.token, push.Result{Status: push.StatusFailed, Reason: "Unreachable", Passing: true})
 			if _, err := s.d.revoke(sam, "coach", true); err != nil {
 				t.Fatal(err)
 			}
@@ -1259,7 +1259,7 @@ func TestMailboxScenarios(t *testing.T) {
 				s.isRecord(tablet, got[len(got)-1])
 				switch len(at) {
 				case 1:
-					s.relay.setResult(tablet.token, push.Result{Status: push.StatusFailed, Reason: "HTTP 503"})
+					s.relay.setResult(tablet.token, push.Result{Status: push.StatusFailed, Reason: "TooManyProviderTokenUpdates", Passing: true})
 				case 2:
 					s.relay.setResult(tablet.token, push.Result{Status: push.StatusGone})
 				}
@@ -1277,10 +1277,11 @@ func TestMailboxScenarios(t *testing.T) {
 			dv.token = "cR_8x-Q2zF0aB1cD2eF3gH" // an installation ID
 			pixel := s.phoneWith("coach", samDev, "Sam", dv, `{"key": "`+dv.key+`", "to": {"fcm": {"fid": "`+dv.token+`"}}, "alerts": true, "wakes": true}`)
 			s.round(0)
-			// FCM fails each way it says may pass, then takes the wake.
+			// FCM fails each way the relay says may pass, a 429 and a 504 with no FCM code
+			// among them, then takes the wake.
 			from := s.requests()
-			reasons := []string{"UNAVAILABLE", "INTERNAL", "QUOTA_EXCEEDED"}
-			s.relay.setResult(dv.token, push.Result{Status: push.StatusFailed, Reason: reasons[0]})
+			reasons := []string{"UNAVAILABLE", "RESOURCE_EXHAUSTED", "HTTP 504"}
+			s.relay.setResult(dv.token, push.Result{Status: push.StatusFailed, Reason: reasons[0], Passing: true})
 			s.remove(sam)
 			pixel.want = mailbox.KindRemoved
 			seen := 0
@@ -1293,7 +1294,7 @@ func TestMailboxScenarios(t *testing.T) {
 				seen = len(got)
 				s.isRecord(pixel, got[seen-1])
 				if seen < len(reasons) {
-					s.relay.setResult(dv.token, push.Result{Status: push.StatusFailed, Reason: reasons[seen]})
+					s.relay.setResult(dv.token, push.Result{Status: push.StatusFailed, Reason: reasons[seen], Passing: true})
 				} else {
 					s.relay.setResult(dv.token, push.Result{Status: push.StatusSent})
 				}

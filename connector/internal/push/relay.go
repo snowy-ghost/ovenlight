@@ -26,10 +26,14 @@ type Outgoing struct {
 
 // Result is what became of one Outgoing: StatusSent, StatusGone (the push service no
 // longer takes the address, so its registrations go), StatusFailed, or for an alert
-// StatusPhoneLimit.
+// StatusPhoneLimit. A failed one has the push service's reason, and Passing, the relay's
+// word on whether it may go through if tried again: the service couldn't be reached or
+// answered 429 or 5xx, or FCM turned down the relay's access token, which the relay
+// signs again for the next send.
 type Result struct {
-	Status string `json:"status"`
-	Reason string `json:"reason,omitempty"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	Passing bool   `json:"passing,omitempty"`
 }
 
 const (
@@ -40,20 +44,6 @@ const (
 	// as many phones as it may in the last 30 days, and this one isn't among them.
 	StatusPhoneLimit = "phone_limit"
 )
-
-// Passing reports whether a failed result may go through if tried again: the push
-// service couldn't be reached, failed itself or asked for a pause, or FCM turned down the
-// relay's access token, which the relay signs again for the next send. The reasons are
-// APNs's and FCM's.
-func (res Result) Passing() bool {
-	switch res.Reason {
-	case "Unreachable", "TooManyRequests", "InternalServerError", "ServiceUnavailable", "Shutdown",
-		"UNAVAILABLE", "INTERNAL", "QUOTA_EXCEEDED", "UNAUTHENTICATED":
-		return true
-	}
-	code, ok := strings.CutPrefix(res.Reason, "HTTP ")
-	return ok && (code == "429" || strings.HasPrefix(code, "5"))
-}
 
 // Relay codes the connector acts on.
 const (

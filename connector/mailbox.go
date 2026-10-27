@@ -1502,7 +1502,7 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 			box.asked[devices[i].To.ID()] = []time.Time{r.now, r.now}
 			box.mu.Unlock()
 			box.dueBy(r.now.Add(time.Hour))
-		case res.Status == push.StatusFailed && res.Passing():
+		case res.Status == push.StatusFailed && res.Passing:
 			box.dueBy(r.retryWake(devices[i].To))
 		default:
 			done[owed[i]] = devices[i].Record
