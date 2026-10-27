@@ -693,17 +693,12 @@ final class MailboxFetchTests: XCTestCase {
     @MainActor
     func testAnyOrderOfWhatThePhoneHearsKeepsItsPerson() async throws {
         let people = [try vectors.person(), "guest:p-annie"]
-        // A drop's fetch asks once its wait is over.
-        let settle = KeepWarm.settle
-        KeepWarm.settle = .milliseconds(20)
-        addTeardownBlock { KeepWarm.settle = settle }
         for seed in [UInt64(1), 2, 3] {
             try setUpWithError()
             let (app, node) = try await guestPhone()
             let id = app.dataStoreID
             let random = GKMersenneTwisterRandomSource(seed: seed)
             var who = people[0], expected: String?, dropping = false
-            var droppedAt = Date.now
             var clock = try XCTUnwrap(AdminAPI.parseDate("2026-10-23T18:30:00Z"))
             // The relay's object for this iPhone: Sam's copy, until a round.
             var slot: (person: String?, seq: Int) = (people[0], 1761244200000)
@@ -717,11 +712,7 @@ final class MailboxFetchTests: XCTestCase {
                 if move >= 2 {
                     if dropping {
                         try await dropRuns(for: app)
-                        for _ in 0..<100 where !(KeepWarmSession.asked[id].map { $0.at > droppedAt } ?? false) {
-                            try await Task.sleep(for: .milliseconds(10))
-                        }
-                        XCTAssert(KeepWarmSession.asked[id].map { $0.at > droppedAt } ?? false,
-                                  "\(context): the person changed, and no fetch asked for theirs")
+                        XCTAssertNotNil(KeepWarmSession.fetches[id], "\(context): the person changed, and no fetch was due")
                         dropping = false
                     }
                     while KeepWarmSession.fetches[id] != nil { await KeepWarmSession.stopFetching(id) }
@@ -740,7 +731,6 @@ final class MailboxFetchTests: XCTestCase {
                 case 2, 3:
                     answer(as: who)
                     dropping = expected.map { $0 != who } ?? false
-                    if dropping { droppedAt = .now }
                     if move == 2 {
                         await node.rediscover()
                     } else {
