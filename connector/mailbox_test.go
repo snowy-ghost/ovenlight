@@ -3577,6 +3577,47 @@ func TestMailboxScenarios(t *testing.T) {
 			t.Errorf("%v after the app came back, the phone's slot is %s, %s", mailboxRetryMax, man.Kind, man.Whoami)
 		}
 	}})
+	for _, name := range []string{"Sam", "Samuel"} {
+		// With app.js's name another connector's, every copy naming it goes within minutes,
+		// not only the first to try it, Sam's, the smaller upload, or Alex's, smaller than
+		// Samuel's: the body goes under a new name at the next round.
+		cases = append(cases, scenario{"5 a body's name another connector holds, every copy naming it, " + name, func(t *testing.T, s *scene) {
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.phone("coach", Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}, "Alex", "b2", true)
+			s.guest("coach", name, samDev)
+			s.phone("coach", samDev, name, "c3", true)
+			s.send("coach", ownerID, http.MethodGet, "/app.js", "")
+			s.send("coach", samDev, http.MethodGet, "/app.js", "")
+			s.round(0)
+			s.clock.add(2 * time.Hour)
+			js := ""
+			for _, e := range s.manifest(owner).Entries {
+				if e.Path == "/app.js" {
+					js = push.BoxBody + "/" + e.Chunk
+				}
+			}
+			// As after the relay purged a lapsed mailbox, and a guest who learned the name
+			// took it.
+			s.relay.mu.Lock()
+			delete(s.relay.box, js)
+			s.relay.mu.Unlock()
+			s.refuseFor(func(path string) *push.Error {
+				if path == "/v1/box/"+js {
+					return &push.Error{Status: http.StatusForbidden, Code: push.CodeNotYours}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.live(mailboxAfterWrite + mailboxRetry)
+			for _, p := range s.phones {
+				if !s.current(p) {
+					t.Errorf("%v after the write, %s's copy (%s) isn't current", mailboxAfterWrite+mailboxRetry, p.name, p.token[:2])
+				}
+			}
+			s.refuseFor(nil)
+		}})
+	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")

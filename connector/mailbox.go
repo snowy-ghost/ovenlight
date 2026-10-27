@@ -1340,7 +1340,11 @@ targets:
 				continue
 			}
 			if p.box.waiting(t, name, h, r.now) {
-				p.box.holdBack(name, t)
+				// One whose name another connector took this round goes under a new name at
+				// the next, so the copy waits for that, not for the refusal.
+				if !slices.Contains(r.taken, h) {
+					p.box.holdBack(name, t)
+				}
 				continue targets
 			}
 			err := r.putBody(ctx, proof, conn, h, chunk)
