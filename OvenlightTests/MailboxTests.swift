@@ -1,4 +1,6 @@
 import CryptoKit
+import Network
+import os
 import StoreKitTest
 import UserNotifications
 import XCTest
@@ -139,6 +141,38 @@ final class MailboxSealTests: XCTestCase {
         XCTAssertFalse(RelayRedirects.follows(URL(string: "http://relay.test/v1/box/m/x"), relay: relay), "plain http")
         XCTAssertFalse(RelayRedirects.follows(URL(string: "https://elsewhere.test/v1/box/m/x"), relay: relay))
         XCTAssertFalse(RelayRedirects.follows(URL(string: "https://relay.test:8443/v1/box/m/x"), relay: relay))
+    }
+
+    /// Every iPhone's requests to the relay carry the same User-Agent and language, so they
+    /// say nothing of the build, iOS or the person's language.
+    func testTheRelaySessionSendsAFixedUserAgent() async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: parameters)
+        let queue = DispatchQueue(label: "relay-headers")
+        let head = OSAllocatedUnfairLock(initialState: "")
+        listener.newConnectionHandler = { connection in
+            Task {
+                defer { connection.cancel() }
+                try await connection.start(on: queue, timeout: 5)
+                var data = Data()
+                while data.range(of: Data("\r\n\r\n".utf8)) == nil { data.append(try await connection.receive(atMost: 4096)) }
+                head.withLock { $0 = String(decoding: data, as: UTF8.self) }
+                try await connection.send(Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
+            }
+        }
+        try await listener.start(on: queue) {}
+        defer { listener.cancel() }
+        let session = PilotLightRelay.session()
+        defer { session.invalidateAndCancel() }
+        _ = try? await session.data(from: XCTUnwrap(URL(string: "http://127.0.0.1:\(XCTUnwrap(listener.port).rawValue)/v1/box/m/x")))
+        var headers: [String: String] = [:]
+        for line in head.withLock({ $0 }).components(separatedBy: "\r\n").dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        XCTAssertEqual(headers["user-agent"], "Ovenlight")
+        XCTAssertEqual(headers["accept-language"], "en")
     }
 
     /// No copy can set a cookie, however it came: only the headers the connector copies stay.

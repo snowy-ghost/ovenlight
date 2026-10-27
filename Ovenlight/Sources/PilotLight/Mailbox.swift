@@ -473,15 +473,17 @@ enum PilotLightRelay {
     }
 
     /// An ephemeral session with no proxy and no cache, which follows a redirect only to the
-    /// relay itself over HTTPS. A request ends after 15 seconds with nothing arriving, never
-    /// for its size, so a full copy lands on a slow link. Background work keeps to iOS's
-    /// time by its own limit (`MailboxRefresh.backgroundLimit`).
+    /// relay itself over HTTPS. Every iPhone sends the same User-Agent and language, so its
+    /// requests name no build, iOS version or language. A request ends after 15 seconds with
+    /// nothing arriving, never for its size, so a full copy lands on a slow link. Background
+    /// work keeps to iOS's time by its own limit (`MailboxRefresh.backgroundLimit`).
     static func session() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         config.timeoutIntervalForRequest = 15
+        config.httpAdditionalHeaders = ["User-Agent": "Ovenlight", "Accept-Language": "en"]
         return URLSession(configuration: config, delegate: RelayRedirects(relay: url), delegateQueue: nil)
     }
 }
