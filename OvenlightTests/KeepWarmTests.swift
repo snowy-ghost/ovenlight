@@ -25,12 +25,12 @@ private struct Answer {
 }
 
 /// A manifest as the connector writes it, for `answers`.
-private func manifest(_ answers: [Answer], made: String = "2026-10-11T14:02:07Z") throws -> Data {
+private func manifest(_ answers: [Answer], made: String = "2026-10-11T14:02:07Z", person: String = "guest:p-sam") throws -> Data {
     let entries: [[String: Any]] = answers.map {
         let body = Data($0.body.utf8)
         return ["path": $0.path, "status": $0.status, "headers": $0.headers, "body": sha(body), "size": body.count]
     }
-    let whoami: [String: Any] = ["role": "guest", "user": "Sam", "userId": "guest:p-sam", "app": "recipes", "appName": "Recipe Box", "owner": "Riley"]
+    let whoami: [String: Any] = ["role": "guest", "user": "Sam", "userId": person, "app": "recipes", "appName": "Recipe Box", "owner": "Riley"]
     return try JSONSerialization.data(withJSONObject: ["version": 1, "made": made, "whoami": whoami, "entries": entries])
 }
 
@@ -119,7 +119,8 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertNil(store.stamp(for: id))
         let fetched = Date(timeIntervalSince1970: 1_791_727_400)
         try saveCopy(recipeBox, in: store, id: id, fetched: fetched)
-        XCTAssertEqual(store.stamp(for: id, now: fetched), CopyStore.Stamp(made: Date(timeIntervalSince1970: 1_791_727_327), fetched: fetched))
+        XCTAssertEqual(store.stamp(for: id, now: fetched),
+                       CopyStore.Stamp(made: Date(timeIntervalSince1970: 1_791_727_327), fetched: fetched, person: "guest:p-sam"))
         let launched = CopyStore(root: store.root)
         XCTAssertNil(launched.stamp(for: id, now: fetched), "nothing read before warm")
         let file = store.directory(for: id).appendingPathComponent("copy.json").path
@@ -145,7 +146,7 @@ final class CopyStoreTests: XCTestCase {
         let fetched = try XCTUnwrap(AdminAPI.parseDate("2026-10-11T14:05:00Z"))
         store.warm(now: fetched)
         XCTAssertEqual(store.stamp(for: id, now: fetched),
-                       CopyStore.Stamp(made: try XCTUnwrap(AdminAPI.parseDate("2026-10-11T14:02:07.5Z")), fetched: fetched))
+                       CopyStore.Stamp(made: try XCTUnwrap(AdminAPI.parseDate("2026-10-11T14:02:07.5Z")), fetched: fetched, person: nil))
         let later = CopyStore(root: store.root)
         later.warm(now: fetched + CopyStore.maxAge)
         XCTAssertNil(later.stamp(for: id, now: fetched + CopyStore.maxAge), "too old to show")
@@ -1756,17 +1757,16 @@ final class KeepWarmSessionTests: XCTestCase {
         await KeepWarmSession.stopFetching(app.dataStoreID)
     }
 
-    /// A move without Pilot Light: the look whose whoami names this phone's person anew brings
-    /// the new person's copy at once, though the copy here came a minute ago. A look that names
-    /// the same person leaves a copy that recent alone, and so does the look after the move's
-    /// fetch has asked.
-    func testAMovedPhoneFetchesItsNewPersonsCopyAtOnce() async throws {
+    /// Sam's phone, with the copy of an app shared with him fetched a minute ago. `look(id)`
+    /// is a look that finds the app's computer, whose whoami gives this phone's person as `id`,
+    /// up to where its answers bring the copies (`NodeManager.refreshCopies`).
+    private func samsPhone() throws -> (app: WebApp, node: MembershipNode, look: (String) -> Void) {
         let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
         let nodes = NodeManager.shared
         let invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-1", owner: "Riley",
-                                app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Kim")
+                                app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam")
         var membership = Membership(invite: invite)
-        membership.guestName = "Kim"
+        membership.guestName = "Sam"
         nodes.memberships.upsert(membership)
         addTeardownBlock { @MainActor in await GuestManager.shared.leave(membership.id) }
         let node = try XCTUnwrap(nodes.guests[membership.id])
@@ -1775,21 +1775,55 @@ final class KeepWarmSessionTests: XCTestCase {
         try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-60))
         addTeardownBlock { CopyStore.shared.remove(app.dataStoreID) }
         let (apps, openApp) = (nodes.appsForCopies, nodes.openApp)
-        defer { (nodes.appsForCopies, nodes.openApp) = (apps, openApp) }
+        addTeardownBlock { @MainActor in (nodes.appsForCopies, nodes.openApp) = (apps, openApp) }
         nodes.appsForCopies = { [app] }
         nodes.openApp = { nil }
-        // The look finds the computer. A fetch through its node would go nowhere, and count.
-        node.pretend(readyWith: StubProtocol.session(), answering: [Discovery.normalizedHost(app.host): true])
-        // A look takes the name from whoami before its answers bring the copies (`MembershipNode.probe`).
-        node.onGuestName("Kim")
-        nodes.refreshCopies()
-        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a look that named the same person fetched a copy a minute old")
-        node.onGuestName("Annie")
-        nodes.refreshCopies()
-        let fetch = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID], "the look that named Annie left her Kim's copy")
+        addTeardownBlock { @MainActor in await KeepWarmSession.stopFetching(app.dataStoreID) }
+        let host = Discovery.normalizedHost(app.host)
+        return (app, node, { id in
+            // A fetch through the node goes nowhere, and counts.
+            node.pretend(readyWith: StubProtocol.session(), answering: [host: true], persons: [host: id])
+            nodes.refreshCopies()
+        })
+    }
+
+    /// A move: the look whose whoami gives this phone another person's ID brings the new
+    /// person's copy at once, though the copy here came a minute ago, and though hers was made
+    /// before it, as when another of her phones fetched first. A rename keeps the person's ID
+    /// and the copy, and the look after her copy came leaves it alone.
+    func testAMovedPhoneFetchesItsNewPersonsCopyAtOnce() async throws {
+        let (app, node, look) = try samsPhone()
+        node.onGuestName("Sam Lee")
+        look("guest:p-sam")
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "a rename's look fetched a copy a minute old")
+        XCTAssertNotNil(CopyStore.shared.stamp(for: app.dataStoreID), "a rename's look took Sam's copy")
+        look("guest:p-annie")
+        for _ in 0..<50 where KeepWarmSession.fetches[app.dataStoreID] == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the look that found Annie fetched nothing")
+        XCTAssertNil(CopyStore.shared.stamp(for: app.dataStoreID), "Sam's copy stayed")
+        // Her page loads meanwhile, and its fetch, through her computer, brings her copy.
+        StubProtocol.answers = ["/__ovenlight/copy": (200, [:], try manifest(recipeBox, made: "2026-10-11T14:00:00Z", person: "guest:p-annie"))]
+        for answer in recipeBox { StubProtocol.answers["/__ovenlight/copy/" + sha(Data(answer.body.utf8))] = (200, [:], Data(answer.body.utf8)) }
+        KeepWarmSession.refreshIfDue(app: app) { StubProtocol.session() }
+        let fetch = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID])
         await fetch.value
-        nodes.refreshCopies()
-        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the move's fetch asked, and the next look fetched again")
+        XCTAssertEqual(CopyStore.shared.stamp(for: app.dataStoreID)?.person, "guest:p-annie", "Annie's copy, made before Sam's, was refused")
+        look("guest:p-annie")
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the look after her copy came fetched again")
+    }
+
+    /// A move while the app on the computer is down: the look whose whoami gives this phone
+    /// another person's ID deletes the copy built for the person before, though its fetch of
+    /// the new person's then fails, as one does at the 503 such a computer answers. Annie's
+    /// openings then find no copy of Sam's to show.
+    func testAMovedPhoneDropsTheOldPersonsCopyWhenTheAppIsDown() async throws {
+        let (app, _, look) = try samsPhone()
+        look("guest:p-annie")
+        for _ in 0..<50 where CopyStore.shared.exists(app.dataStoreID) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "Annie's look left Sam's copy")
+        let fetch = try XCTUnwrap(KeepWarmSession.fetches[app.dataStoreID], "the look asked for no copy of Annie's")
+        await fetch.value
+        XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the failed fetch brought a copy back")
     }
 
     /// Ovenlight going to the background ends every fetch still in its wait, and starts none

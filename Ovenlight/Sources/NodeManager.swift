@@ -241,6 +241,9 @@ final class MembershipNode: ObservableObject {
     /// Whether each host answered its last probe; nil until the first one. Hosts whose
     /// machine is offline aren't probed, so they are missing here.
     @Published private(set) var answers: [String: Bool]?
+    /// For a guest: the ID of the person each app host that admitted it in the last look takes
+    /// this phone for (see `NodeManager.refreshCopies`).
+    private(set) var personIDs: [String: String] = [:]
     /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
     /// no saved login, since tsnet ignores the key once its state holds one.
     private(set) var registeredWith: String?
@@ -604,6 +607,7 @@ final class MembershipNode: ObservableObject {
             if !guest.notInvited.isEmpty { onNotInvited(guest.notInvited) }
             if !guest.appNames.isEmpty { onAppNames(guest.appNames) }
             if let user = guest.user { onGuestName(user) }
+            personIDs = guest.userIDs
             outcome = guest.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -687,11 +691,12 @@ final class MembershipNode: ObservableObject {
 
     #if DEBUG
     /// For tests: as if the node were up, checking apps through `session`, with `answers`
-    /// from its last look. Its other sessions go nowhere.
-    func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil) {
+    /// and `personIDs` from its last look. Its other sessions go nowhere.
+    func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil, persons: [String: String] = [:]) {
         cachedSession = session
         proxy = Self.closedProxy
         self.answers = answers
+        personIDs = persons
         state = .ready
     }
     #endif
@@ -828,20 +833,22 @@ enum GuestProbe {
         var appNames: [String: String] = [:]
         /// What a host that admitted the guest calls its person now.
         var user: String?
+        /// The ID of the person each host that admitted the guest takes it for now.
+        var userIDs: [String: String] = [:]
     }
 
     /// `firstAnswer` as in `Discovery.probe`.
     static func probe(hosts: [String], session: URLSession?, firstAnswer: @MainActor () -> Void) async -> Outcome {
         guard let session, !hosts.isEmpty else { return Outcome() }
-        return await withTaskGroup(of: (String, Reach, String?, String?).self) { group in
+        return await withTaskGroup(of: (String, Reach, String?, String?, String?).self) { group in
             for host in hosts {
                 group.addTask {
                     let answer = await whoami(host: host, session: session)
-                    return (host, answer.reach, answer.appName, answer.user)
+                    return (host, answer.reach, answer.appName, answer.user, answer.userID)
                 }
             }
             var outcome = Outcome()
-            for await (host, reach, appName, user) in group {
+            for await (host, reach, appName, user, userID) in group {
                 let answered = reach != .unreachable
                 if answered, !outcome.base.reachable { await firstAnswer() }
                 outcome.base.reachable = outcome.base.reachable || answered
@@ -849,6 +856,7 @@ enum GuestProbe {
                 if reach == .notInvited { outcome.notInvited.insert(host) }
                 if let appName { outcome.appNames[host] = appName }
                 if let user { outcome.user = user }
+                if let userID { outcome.userIDs[host] = userID }
             }
             return outcome
         }
@@ -871,16 +879,16 @@ enum GuestProbe {
         status.peers.contains(where: \.online)
     }
 
-    /// The answer, and the app's name and the person's when the connector admitted the
-    /// guest: it says the app's as its claim does, so a tile can follow a rename, and the
-    /// person's as it is now, after a move.
-    static func whoami(host: String, session: URLSession) async -> (reach: Reach, appName: String?, user: String?) {
+    /// The answer, and the app's name and the person's, with their ID, when the connector
+    /// admitted the guest: it says the app's as its claim does, so a tile can follow a rename,
+    /// and the person's as it is now, after a move.
+    static func whoami(host: String, session: URLSession) async -> (reach: Reach, appName: String?, user: String?, userID: String?) {
         guard let url = URL(string: "https://\(host)/__ovenlight/whoami"),
               let (data, response) = try? await session.cappedData(from: url),
-              let http = response as? HTTPURLResponse else { return (.unreachable, nil, nil) }
+              let http = response as? HTTPURLResponse else { return (.unreachable, nil, nil, nil) }
         let admitted = http.statusCode == 200
         return (classify(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data),
-                admitted ? appName(from: data) : nil, admitted ? user(from: data) : nil)
+                admitted ? appName(from: data) : nil, admitted ? user(from: data) : nil, admitted ? userID(from: data) : nil)
     }
 
     /// whoami's `appName`, cleaned like a claim's.
@@ -889,11 +897,18 @@ enum GuestProbe {
     }
 
     private struct Whoami: Decodable { var role: String?; var user: String? }
+    private struct WhoamiID: Decodable { var role: String?; var userId: String? }
 
     /// A guest's whoami `user`, cleaned like a claim's name.
     static func user(from body: Data) -> String? {
         guard let answer = try? JSONDecoder().decode(Whoami.self, from: body), answer.role == "guest" else { return nil }
         return InviteLink.label(answer.user)
+    }
+
+    /// A guest's whoami `userId`, the person's ID, which a rename keeps and a move changes.
+    static func userID(from body: Data) -> String? {
+        guard let answer = try? JSONDecoder().decode(WhoamiID.self, from: body), answer.role == "guest" else { return nil }
+        return answer.userId.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// 403 `not_invited` ends the share for an unclaimed or removed guest; any other answer,
@@ -1233,14 +1248,18 @@ final class NodeManager: ObservableObject {
     /// app was. Each node's look runs as it starts and whenever Ovenlight comes to the
     /// front. Only apps that have a copy: the first comes from opening one. None for the app
     /// open or opening as the wait ends: its page brings its own as it loads and comes back on
-    /// screen, and a fetch then would take its turn and miss what it loads.
+    /// screen, and a fetch then would take its turn and miss what it loads. A guest's copy
+    /// built for anyone but the person its computer's whoami gave in the look goes first, as
+    /// after a move (`KeepWarmSession.dropCopy`).
     func refreshCopies() {
         for app in appsForCopies() where KeepWarm.isAvailable(for: app) && CopyStore.shared.stamp(for: app.dataStoreID) != nil {
-            guard let node = node(for: app), node.state == .ready,
-                  node.answers?[Discovery.normalizedHost(app.host)] == true else { continue }
-            KeepWarmSession.refreshIfDue(app: app, makeSession: { [weak self] in
+            let host = Discovery.normalizedHost(app.host)
+            guard let node = node(for: app), node.state == .ready, node.answers?[host] == true else { continue }
+            let makeSession: @MainActor () -> URLSession? = { [weak self] in
                 self?.openApp()?.dataStoreID == app.dataStoreID ? nil : node.copySession()
-            }, afterLook: true)
+            }
+            if let person = node.personIDs[host], KeepWarmSession.dropCopy(of: app, unlessFor: person, makeSession: makeSession) { continue }
+            KeepWarmSession.refreshIfDue(app: app, makeSession: makeSession, afterLook: true)
         }
     }
 
