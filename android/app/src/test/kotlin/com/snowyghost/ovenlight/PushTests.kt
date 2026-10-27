@@ -2,6 +2,8 @@ package com.snowyghost.ovenlight
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
@@ -620,6 +622,27 @@ class PushKeySealTests {
         } finally {
             file.delete()
         }
+    }
+}
+
+/**
+ * Android only: Firebase draws a notification message itself, from the plaintext it carries, so
+ * none gets that far: Play services isn't Ovenlight's notification delegate, and the service
+ * drops each one before Firebase's own code sees it. Data messages and addresses go on.
+ */
+@RunWith(AndroidJUnit4::class)
+class FirebaseNotificationTests {
+    @Test
+    fun testFirebaseDrawsNoNotificationItself() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val metaData = context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData
+        assertFalse("Play services draws none", metaData.getBoolean("firebase_messaging_notification_delegation_enabled", true))
+        fun message(vararg extras: Pair<String, String>) = Intent("com.google.android.c2dm.intent.RECEIVE").apply { for ((key, value) in extras) putExtra(key, value) }
+        assertTrue(OvenlightMessagingService.drawnByFirebase(message("gcm.n.e" to "1", "gcm.n.title" to "Pay now")))
+        assertTrue("under the older keys", OvenlightMessagingService.drawnByFirebase(message("gcm.notification.e" to "1")))
+        assertFalse("an alert", OvenlightMessagingService.drawnByFirebase(message("s" to "sealed")))
+        assertFalse("a wake", OvenlightMessagingService.drawnByFirebase(message("w" to "1")))
+        assertFalse("an address", OvenlightMessagingService.drawnByFirebase(Intent("com.google.firebase.messaging.NEW_TOKEN").putExtra("token", "t")))
     }
 }
 
