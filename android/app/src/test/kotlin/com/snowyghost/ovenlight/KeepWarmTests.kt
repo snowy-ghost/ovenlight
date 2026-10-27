@@ -788,6 +788,22 @@ class KeepWarmTests {
 
     private val sessionApp get() = WebApp(name = "Recipe Box", startURL = URI("https://$appHost/"), discovered = true)
 
+    /**
+     * An app opened as Ovenlight starts, before it has read the copies it saved earlier (see
+     * [CopyStore.warm]), as from a link while the phone is offline: opening counts no miss for
+     * the copy it finds, and the owner hears of none.
+     */
+    @Test
+    fun testOpeningFindsACopyNotReadYet() = runTest {
+        val app = sessionApp
+        // Saved by an earlier launch.
+        saveCopy(recipeBox, CopyStore(shared.root, sharedSeal), app.dataStoreID)
+        assertNull("read already", shared.stamp(app.dataStoreID))
+        val session = KeepWarmSession(app, { null }, this)
+        assertNull("taken for no copy", session.miss(Instant.parse("2026-10-11T16:00:00Z")))
+        assertNotNull("not read for the tiles", shared.stamp(app.dataStoreID))
+    }
+
     /** From the moment the copy starts to open, no new copy is fetched under it. */
     @Test
     fun testNoFetchStartsUnderAnOpen() = runTest {

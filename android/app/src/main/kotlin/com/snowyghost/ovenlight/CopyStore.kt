@@ -363,6 +363,19 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { young(it.fetched, now) }
 
     /**
+     * The same as [stamp], read from disk first when it isn't known yet, so a copy [warm] hasn't
+     * read never passes for none, as for an app opened before the launch's warm is done. Off the
+     * main thread.
+     */
+    fun readStamp(storeID: UUID, now: Instant = Instant.now()): Stamp? {
+        if (stamps[storeID] == null) {
+            // A commit or removal meanwhile knows better.
+            (read(storeID, now) as? Known.Copy)?.let { if (stamps.putIfAbsent(storeID, it) == null) mutableStamped.update { count -> count + 1 } }
+        }
+        return stamp(storeID, now)
+    }
+
+    /**
      * Reads the stamp of each store not read yet from disk, off the main thread, as Ovenlight
      * comes to the front, and deletes what is too old: a copy fetched more than [maxAge] ago, and
      * a store whose every file is older than that, such as the bodies of a fetch cut off before
