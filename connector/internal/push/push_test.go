@@ -255,12 +255,16 @@ func TestRegistryKeepsOnePerAppAndKey(t *testing.T) {
 	if got, rest := again.Owners(), again.For("chores", func(Registration) bool { return true }); len(got) != 0 || len(rest) != 2 {
 		t.Fatalf("after the address went: owners %+v, chores %+v", got, rest)
 	}
-	// A phone that removed the app, from either device: both go.
-	if err := again.Remove("chores", "kim-2", "k5", "guest:kim"); err != nil {
-		t.Fatal(err)
+	// A phone that removed the app, from either device: both go, and only that removal
+	// says it forgot any.
+	if removed, err := again.Remove("chores", "kim-2", "k5", "guest:kim"); err != nil || !removed {
+		t.Fatalf("removal: %v %v", removed, err)
 	}
 	if got := again.For("chores", func(Registration) bool { return true }); len(got) != 0 {
 		t.Fatalf("chores after the removal = %+v", got)
+	}
+	if removed, err := again.Remove("chores", "kim-2", "k5", "guest:kim"); err != nil || removed {
+		t.Fatalf("removal again: %v %v", removed, err)
 	}
 
 	os.WriteFile(path, []byte("{"), 0o600)
