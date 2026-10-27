@@ -234,9 +234,9 @@ class KeystoreSeal(
  * The copies on this phone, one per app's data store: a copy is part of what the app keeps
  * here, so it lives and dies with the store. Each is a folder named after the store, holding
  * `copy.json` (the manifest as fetched, and when) and its bodies by hash, each sealed by
- * [seal], and `made` (when the copy was made) and, after a move, `dropped` ([drop]), which
- * aren't. The folder is in noBackupFilesDir, out of backups and out of the cache Android
- * empties when it needs room.
+ * [seal], and `made` (when the copy was made), which isn't. The folder is in noBackupFilesDir,
+ * out of backups and out of the cache Android empties when it needs room. Beside it, `people`
+ * keeps whom each store's computer takes this phone for ([person]).
  */
 class CopyStore(val root: File, private val seal: CopySeal) {
     /** What [warm] read, by store, and what commits and removals since have said: all [stamp] reads. */
@@ -286,6 +286,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     private fun copyFile(storeID: UUID) = File(directory(storeID), COPY_FILE)
 
+    /** Outside every store's folder, so no removal of a copy takes it. */
+    private val people = File(root.parentFile, "people")
+
     /**
      * When the store's copy was made, or came if that's earlier, kept beside it unsealed and so
      * readable while the phone is locked, where the copy isn't: a copy or revocation made before
@@ -323,7 +326,10 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         if (runCatching { copyFile(storeID).readBytes() }.getOrNull()?.contentEquals(sealed) == true) remove(storeID)
     }
 
-    /** The store's copy, unless there's none or it's too old, which is then deleted. */
+    /**
+     * The store's copy, unless there's none, it's too old, which is then deleted, or it was built
+     * for someone other than the person this phone is at its computer ([person]).
+     */
     fun copy(storeID: UUID, now: Instant = Instant.now()): Copy? {
         val opened = opened(storeID) ?: return null
         val file = runCatching { Json.parseToJsonElement(opened.plain.decodeToString()).jsonObject }.getOrNull() ?: return null
@@ -335,6 +341,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             return null
         }
         know(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person)))
+        if (person(storeID)?.let { it != manifest.person } == true) return null
         return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), fetched, directory(storeID), seal)
     }
 
@@ -416,17 +423,21 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     }
 
     /**
-     * Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here, and
-     * the store mustn't hold it back ([holdsBack]). Bodies it doesn't name then go.
+     * Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here, and it
+     * must be built for the person this phone is at its computer ([person]), once one is known:
+     * the first copy names them. One from the computer ([direct]) is its current build, and
+     * replaces the one here; one from the mailbox mustn't be older than it ([holdsNewer]).
+     * Bodies it doesn't name then go.
      */
-    fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID) {
+    fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID, direct: Boolean = true) {
         val decoded = CopyManifest.decode(manifest)
         val file = """{"fetched":"${CopyManifest.formatDate(fetched)}","manifest":""".toByteArray() + manifest + "}".toByteArray()
         val sealedFile = sealed(file, storeID, COPY_FILE)
         locked(storeID) {
             require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
-            // The lock is never held while a file is opened.
-            require(holdsBack(decoded, storeID, read = false) == false) { "held back by the copy here, or by a move" }
+            val person = person(storeID)
+            require(person == null || person == decoded.person) { "another person's" }
+            require(direct || !holdsNewer(decoded, storeID)) { "older than the same person's copy here" }
             making(storeID)
             write(copyFile(storeID), sealedFile)
             // After the copy, so a write cut short leaves it older, never newer, than the copy. No
@@ -434,32 +445,20 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             // hold back every later copy and revocation until real time caught up.
             runCatching { write(File(directory(storeID), MADE_FILE), minOf(decoded.made, fetched).toString().toByteArray()) }
             know(storeID, Known.Copy(Stamp(decoded.made, fetched.truncatedTo(ChronoUnit.SECONDS), decoded.person)))
-            val named = decoded.entries.map { it.body }.toSet() + COPY_FILE + MADE_FILE + DROPPED_FILE
+            if (person == null) decoded.person?.let { see(it, storeID) }
+            val named = decoded.entries.map { it.body }.toSet() + COPY_FILE + MADE_FILE
             directory(storeID).listFiles()?.filter { it.name !in named }?.forEach { it.delete() }
         }
     }
 
     /**
-     * Whether the store holds [copy] back: one built for the person whose copy a move dropped,
-     * made no later than the look that dropped it ([drop]), or the same person's made before the
-     * copy here ([made]), from the computer or the mailbox. Another person's never holds it back:
-     * after a move, the connector may hand on the new person's copy made before it. Null when the
-     * copy here is the later but whose it is can't be told: one not readable yet, as while the
-     * phone is locked, and without [read], one [warm] hasn't read. With it, the copy file is read
-     * as [warm] reads it, so only before a copy's bodies are written: a bad one goes with its
-     * folder.
+     * Whether the store holds a copy a mailbox copy mustn't replace: the same person's, made after
+     * it ([made]), from the computer or the mailbox. One whose person isn't known yet, as while
+     * the phone is locked, is the person's this phone is at its computer, as every copy here is
+     * ([person]).
      */
-    fun holdsBack(copy: CopyManifest, storeID: UUID, read: Boolean = true): Boolean? {
-        val note = dropped(storeID)
-        if (note != null && note.person == copy.person.orEmpty() && note.lookedAt?.let { !copy.made.isAfter(it) } != false) return true
-        if (made(storeID)?.isAfter(copy.made) != true) return false
-        val held = stamps[storeID] ?: if (read) read(storeID, Instant.now())?.let { stamps.putIfAbsent(storeID, it) ?: it } else null
-        return when (held) {
-            is Known.Copy -> held.stamp.person == copy.person
-            Known.None -> true
-            null -> null
-        }
-    }
+    fun holdsNewer(copy: CopyManifest, storeID: UUID): Boolean =
+        made(storeID)?.isAfter(copy.made) == true && (stamps[storeID] as? Known.Copy)?.stamp?.person.let { it == null || it == copy.person }
 
     fun remove(storeID: UUID) = locked(storeID) {
         directory(storeID).deleteRecursively()
@@ -467,37 +466,25 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     }
 
     /**
-     * Deletes the store's copy, which a look found built for [person] (null for no one) when it
-     * takes this phone for someone else, as after a move (KeepWarmSession.dropCopy). Until a look
-     * takes the phone for them again ([admit]), no copy built for them comes in, from the computer
-     * or the mailbox, that was made no later than [lookedAt], when that look's whoami answered by
-     * its computer's clock, nor any when it didn't say. Until the connector replaces it, the
-     * relay can serve one made before the move, as the one this phone took, and with the copy
-     * gone neither its ETag nor its `seq` stops it. One made after the look was built since, as
-     * after a move back, since the move deleted the ones before. A copy's `made` is on the same
-     * clock, so the phone's doesn't count. The note is kept beside the copies, unsealed as `made`
-     * is, until the store goes or ages out.
+     * The ID of the person the store's computer last took this phone for, or null before any said:
+     * the last answer from the computer itself, its whoami at a look or a copy fetched from it
+     * ([see]), or the first copy that came. A mailbox copy never changes it, since without the
+     * computer's clock nothing tells one made before a move from one made after a move back. Only
+     * that person's copies come in or open. Kept outside the copies, unsealed as `made` is, so a
+     * removal of the copy keeps it, until the store goes.
      */
-    fun drop(storeID: UUID, person: String?, lookedAt: Instant?) = locked(storeID) {
-        remove(storeID)
-        making(storeID)
-        runCatching { write(File(directory(storeID), DROPPED_FILE), "${lookedAt ?: ""}\n${person.orEmpty()}".toByteArray()) }
-    }
-
-    /** A look took this phone for [person]: copies built for them come in again (see [drop]). */
-    fun admit(person: String, storeID: UUID) {
-        if (dropped(storeID)?.person == person) locked(storeID) { File(directory(storeID), DROPPED_FILE).delete() }
-    }
+    fun person(storeID: UUID): String? = runCatching { File(people, storeID.toString().uppercase()).readText() }.getOrNull()
 
     /**
-     * What [drop] noted: the person it keeps copies out for, empty for no one, and the look's time
-     * it keeps out those made no later than, null for all of them.
+     * The store's computer takes this phone for [person] now, as its whoami or a copy fetched from
+     * it says (see [person]). True when it took it for someone else before, as after a move: the
+     * copy here is theirs.
      */
-    private class Dropped(val person: String, val lookedAt: Instant?)
-
-    private fun dropped(storeID: UUID): Dropped? = runCatching { File(directory(storeID), DROPPED_FILE).readText() }.getOrNull()?.let { note ->
-        val time = note.substringBefore("\n", "")
-        Dropped(note.substringAfter("\n"), runCatching { Instant.parse(time) }.getOrNull())
+    fun see(person: String, storeID: UUID): Boolean {
+        val before = person(storeID)
+        if (before == person) return false
+        runCatching { write(File(people, storeID.toString().uppercase()), person.toByteArray()) }
+        return before != null
     }
 
     /** Notes a store as made since launch, before its folder is. */
@@ -505,9 +492,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         if (!directory(storeID).exists()) made.add(storeID)
     }
 
-    /** Deletes the copies of stores no app uses any more, but for stores made since launch. */
+    /** Deletes the copies of stores no app uses any more, and whom their computers took this phone for, but for stores made since launch. */
     fun sweep(keeping: Set<UUID>) {
-        root.listFiles()?.forEach { folder ->
+        listOf(root, people).flatMap { it.listFiles().orEmpty().asList() }.forEach { folder ->
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull()
             if (id == null) {
                 folder.deleteRecursively()
@@ -561,7 +548,6 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     companion object {
         private const val COPY_FILE = "copy.json"
         private const val MADE_FILE = "made"
-        private const val DROPPED_FILE = "dropped"
 
         /**
          * Replaces [file] whole: a reader sees the old file or the new one, and a fetch cut off leaves

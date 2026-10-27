@@ -3,7 +3,6 @@ package com.snowyghost.ovenlight
 import java.io.File
 import java.net.URI
 import java.time.Instant
-import java.time.format.DateTimeFormatter
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
 import kotlin.math.pow
@@ -297,20 +296,10 @@ class MembershipNode(
     var onGuestName: (String) -> Unit = {}
 
     /**
-     * For a guest: the ID of the person each app host that admitted it in the last look takes
-     * this phone for (see [NodeManager.refreshCopies]). Only a look since Ovenlight last came to
-     * the front counts (KeepWarmSession.setAway): one from before says nothing of a move while it
-     * was away, nor of the copy the mailbox brought meanwhile.
+     * For a guest: as each look's answers come in, an app host that admitted it and the ID of the
+     * person it takes this phone for now, which a move changes (see [CopyStore.person]).
      */
-    val personIDs: Map<String, String> get() = look.takeIf { it.returns == KeepWarmSession.returns }?.personIDs.orEmpty()
-
-    /** When each of those hosts answered, by its computer's clock (see [CopyStore.drop]). */
-    val lookedAt: Map<String, Instant> get() = look.takeIf { it.returns == KeepWarmSession.returns }?.lookedAt.orEmpty()
-
-    /** The last look's [personIDs] and [lookedAt], and the [KeepWarmSession.returns] it began after. */
-    private var look = Look()
-
-    private class Look(val personIDs: Map<String, String> = emptyMap(), val lookedAt: Map<String, Instant> = emptyMap(), val returns: Int = 0)
+    var onPersonID: (host: String, id: String) -> Unit = { _, _ -> }
 
     /** For a guest: the backend has needed a login for a few polls in a row. */
     var onLoginLost: () -> Unit = {}
@@ -572,12 +561,10 @@ class MembershipNode(
         val outcome = if (isOwner) {
             Discovery.probe(hosts, fetch(), firstAnswer)
         } else {
-            val returns = KeepWarmSession.returns
-            GuestProbe.probe(hosts, fetch(), firstAnswer).also {
+            GuestProbe.probe(hosts, fetch(), firstAnswer) { host, id -> onPersonID(host, id) }.also {
                 if (it.notInvited.isNotEmpty()) onNotInvited(it.notInvited)
                 if (it.appNames.isNotEmpty()) onAppNames(it.appNames)
                 it.user?.let(onGuestName)
-                look = Look(it.userIDs, it.answeredAt, returns)
             }.base
         }
         // An owner's laptop or TV without a connector never answers: only app hosts count.
@@ -949,21 +936,16 @@ class NodeManager(
      * fetch waits as a page's does, so the pages loading go first. Only apps that
      * have a copy: the first comes from opening one. None if the app is the [openApp] as the
      * wait ends: its page's own fetch follows its load, and so holds what this visit asked for. A
-     * guest's copy built for anyone but the person its computer's whoami gave in the look goes
-     * first, as after a move ([KeepWarmSession.dropCopy]), and copies built for that person come
-     * in again ([CopyStore.admit]).
+     * copy built for anyone but the person its computer takes this phone for goes first, as after
+     * a move ([KeepWarmSession.dropCopy]).
      */
     fun refreshCopies() {
         for (app in appsForCopies()) {
-            if (!KeepWarm.isAvailable(app)) continue
+            if (!KeepWarm.isAvailable(app) || CopyStore.shared.stamp(app.dataStoreID) == null) continue
             val node = node(app) ?: continue
-            val host = Discovery.normalizedHost(app.host)
-            if (node.state.value != NodeState.Ready || node.answers.value?.get(host) != true) continue
-            val person = node.personIDs[host]
-            if (person != null) CopyStore.shared.admit(person, app.dataStoreID)
-            if (CopyStore.shared.stamp(app.dataStoreID) == null) continue
+            if (node.state.value != NodeState.Ready || node.answers.value?.get(Discovery.normalizedHost(app.host)) != true) continue
             val makeSession: () -> Send? = { if (openApp()?.dataStoreID == app.dataStoreID) null else node.copySession() }
-            if (person != null && KeepWarmSession.dropCopy(app, person, node.lookedAt[host], { closePages(listOf(app)) }, makeSession, scope)) continue
+            if (KeepWarmSession.dropCopy(app, { closePages(listOf(app)) }, makeSession, scope)) continue
             KeepWarmSession.refreshIfDue(app, makeSession, scope, afterLook = true)
         }
     }
@@ -1028,33 +1010,26 @@ object GuestProbe {
         val appNames: Map<String, String> = emptyMap(),
         /** What a host that admitted the guest calls its person now. */
         val user: String? = null,
-        /** The ID of the person each host that admitted the guest takes it for now. */
-        val userIDs: Map<String, String> = emptyMap(),
-        /** When each host that admitted the guest answered, by its computer's clock. */
-        val answeredAt: Map<String, Instant> = emptyMap(),
     )
 
-    /** [firstAnswer] as in [Discovery.probeEach]. */
-    suspend fun probe(hosts: List<String>, fetch: Fetch?, firstAnswer: () -> Unit = {}): Outcome {
+    /**
+     * [firstAnswer] as in [Discovery.probeEach]. [person] hears, as each answer comes in, a host
+     * that admitted the guest and the ID of the person it takes the guest for now.
+     */
+    suspend fun probe(hosts: List<String>, fetch: Fetch?, firstAnswer: () -> Unit = {}, person: (host: String, id: String) -> Unit = { _, _ -> }): Outcome {
         if (fetch == null || hosts.isEmpty()) return Outcome()
-        val responses = Discovery.probeEach(hosts, firstAnswer) { host -> whoamiResponse(host, fetch) }
+        val responses = Discovery.probeEach(hosts, firstAnswer) { host ->
+            whoamiResponse(host, fetch)?.also { response -> if (response.status == 200) userID(response.body)?.let { person(host, it) } }
+        }
         val reaches = responses.mapValues { it.value?.let(::classify) }
         val answered = reaches.mapValues { it.value != null }
         val admitted = responses.mapNotNull { (host, response) -> response?.takeIf { it.status == 200 }?.let { host to it } }
         val names = admitted.mapNotNull { (host, response) -> appName(response.body)?.let { host to it } }.toMap()
         return Outcome(
             Discovery.Outcome(reachable = answered.containsValue(true), answered = answered), reaches.filterValues { it == Reach.NotInvited }.keys, names,
-            admitted.firstNotNullOfOrNull { user(it.second.body) }, admitted.mapNotNull { (host, response) -> userID(response.body)?.let { host to it } }.toMap(),
-            admitted.mapNotNull { (host, response) -> answeredAt(response)?.let { host to it } }.toMap(),
+            admitted.firstNotNullOfOrNull { user(it.second.body) },
         )
     }
-
-    /**
-     * When a computer answered, by its own clock: the answer's Date, as Go's server writes one,
-     * which a copy's `made` compares with (see [CopyStore.drop]).
-     */
-    private fun answeredAt(response: FetchResponse): Instant? =
-        response.header("Date")?.let { runCatching { Instant.from(DateTimeFormatter.RFC_1123_DATE_TIME.parse(it)) }.getOrNull() }
 
     /**
      * The app hosts worth probing: not those whose computer the network lists as offline, which

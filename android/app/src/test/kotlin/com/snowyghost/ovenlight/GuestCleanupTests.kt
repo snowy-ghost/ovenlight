@@ -231,23 +231,20 @@ class GuestCleanupTests {
     /**
      * A look's whoami gives, host by host, the ID of the person each computer takes this phone
      * for, which a move changes: only a guest's, only an admitted one's, and never an empty one.
-     * With it, when each admitted one answered, by its computer's clock.
      */
     @Test
     fun testWhoamiGivesEachHostsPersonID() = runTest {
         val wire = File(System.getProperty("ovenlight.wireDir")!!)
         val answers = mapOf(
             "coach.tailabc123.ts.net" to FetchResponse(200, File(wire, "whoami-guest.json").readBytes()),
-            "recipes.tailabc123.ts.net" to
-                FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray(), mapOf("Date" to "Tue, 27 Oct 2026 14:12:16 GMT")),
+            "recipes.tailabc123.ts.net" to FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray()),
             "own.tailabc123.ts.net" to FetchResponse(200, File(wire, "whoami-owner.json").readBytes()),
             "blank.tailabc123.ts.net" to FetchResponse(200, """{"role":"guest","user":"Sam","userId":""}""".toByteArray()),
-            "gone.tailabc123.ts.net" to
-                FetchResponse(403, """{"role":"guest","userId":"guest:p-sam","code":"not_invited"}""".toByteArray(), mapOf("Date" to "Tue, 27 Oct 2026 14:12:17 GMT")),
+            "gone.tailabc123.ts.net" to FetchResponse(403, """{"role":"guest","userId":"guest:p-sam","code":"not_invited"}""".toByteArray()),
         )
-        val outcome = GuestProbe.probe(answers.keys.toList(), { answers[it.host] })
-        assertEquals(mapOf("coach.tailabc123.ts.net" to "guest:7c2e91a4d0", "recipes.tailabc123.ts.net" to "guest:p-sam"), outcome.userIDs)
-        assertEquals(mapOf("recipes.tailabc123.ts.net" to AdminAPI.parseDate("2026-10-27T14:12:16Z")), outcome.answeredAt)
+        val ids = mutableMapOf<String, String>()
+        GuestProbe.probe(answers.keys.toList(), { answers[it.host] }) { host, id -> ids[host] = id }
+        assertEquals(mapOf("coach.tailabc123.ts.net" to "guest:7c2e91a4d0", "recipes.tailabc123.ts.net" to "guest:p-sam"), ids)
     }
 
     @Test
