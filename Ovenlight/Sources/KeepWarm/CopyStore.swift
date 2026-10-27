@@ -278,8 +278,10 @@ struct CopyStore: Sendable {
     /// it must be built for the person this iPhone is at its computer (`person(of:)`), once one
     /// is known: the first copy names them. One from the computer (`direct`) is its current
     /// build, and replaces the one here; one from the mailbox mustn't be older than it
-    /// (`holdsNewer`). Bodies it doesn't name then go.
-    func commit(manifest raw: Data, fetched: Date, for storeID: UUID, direct: Bool = true) throws {
+    /// (`holdsNewer`). With none yet, it names them unless `names` is false, as for a starter:
+    /// its claim may settle to the person this iPhone already is, which the first whoami says.
+    /// Bodies it doesn't name then go.
+    func commit(manifest raw: Data, fetched: Date, for storeID: UUID, direct: Bool = true, names: Bool = true) throws {
         let person = self.person(of: storeID)
         guard let manifest = CopyManifest.decode(raw),
               manifest.entries.allSatisfy({ hasBody($0.body, in: storeID) }),
@@ -294,7 +296,7 @@ struct CopyStore: Sendable {
             .write(to: madeFile(storeID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         stamps.withLock { $0[storeID] = .copy(Stamp(made: manifest.made, fetched: fetched, person: manifest.person)) }
         // Never over a whoami written meanwhile.
-        if person == nil, let id = manifest.person { see(id, for: storeID, options: .withoutOverwriting) }
+        if names, person == nil, let id = manifest.person { see(id, for: storeID, options: .withoutOverwriting) }
         let named = Set(manifest.entries.map(\.body))
         let folder = directory(for: storeID)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []

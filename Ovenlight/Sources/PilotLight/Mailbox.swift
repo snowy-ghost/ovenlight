@@ -449,7 +449,7 @@ struct Mailbox: Sendable {
         // one can't stretch it, and due for a fresh copy at once, so the first live load brings
         // the guest's own.
         guard await bring(copy, sealed: manifest.sealedBodies, into: storeID, fetch: fetchBody),
-              (try? store.commit(manifest: plain, fetched: min(now - KeepWarm.refreshInterval, copy.made), for: storeID)) != nil else {
+              (try? store.commit(manifest: plain, fetched: min(now - KeepWarm.refreshInterval, copy.made), for: storeID, names: false)) != nil else {
             store.remove(storeID)
             return nil
         }

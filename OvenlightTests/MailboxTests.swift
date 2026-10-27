@@ -862,6 +862,7 @@ final class MailboxFetchTests: XCTestCase {
         let opened = try await XCTUnwrapAsync(await mailbox.openStarter(for: claim(), now: now))
         XCTAssertEqual(opened.expires, AdminAPI.parseDate("2026-10-30T19:30:00Z"))
         XCTAssertEqual(store.copy(for: opened.storeID, now: now)?.manifest.entries.map(\.path), ["/"])
+        XCTAssertNil(store.person(of: opened.storeID), "the starter's invite doesn't name the person: the first whoami does")
         let expired = await mailbox.openStarter(for: claim(), now: opened.expires + 1)
         XCTAssertNil(expired, "past its expiry")
         invite.sign = nil

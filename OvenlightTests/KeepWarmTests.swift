@@ -1781,11 +1781,11 @@ final class KeepWarmSessionTests: XCTestCase {
         await KeepWarmSession.stopFetching(app.dataStoreID)
     }
 
-    /// Sam's phone, with the copy of an app shared with him fetched a minute ago. `look(id)`
-    /// is a look that finds the app's computer, whose whoami gives this phone's person as `id`
+    /// Sam's phone, with the copy of an app shared with him fetched a minute ago, unless not
+    /// `withCopy`. `look(id)` is a look that finds the app's computer, whose whoami gives this phone's person as `id`
     /// (`MembershipNode.onPersonID`), up to where its answers bring the copies
     /// (`NodeManager.refreshCopies`).
-    private func samsPhone() throws -> (app: WebApp, node: MembershipNode, look: (String) -> Void) {
+    private func samsPhone(withCopy: Bool = true) throws -> (app: WebApp, node: MembershipNode, look: (String) -> Void) {
         let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
         let nodes = NodeManager.shared
         let invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-1", owner: "Riley",
@@ -1797,7 +1797,7 @@ final class KeepWarmSessionTests: XCTestCase {
         let node = try XCTUnwrap(nodes.guests[membership.id])
         let app = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: appHost, slug: "recipes", membershipID: membership.id,
                                                    sharedBy: "Riley"))
-        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-60))
+        if withCopy { try saveCopy(recipeBox, in: .shared, id: app.dataStoreID, fetched: .now.addingTimeInterval(-60)) }
         addTeardownBlock { CopyStore.shared.remove(app.dataStoreID) }
         let (apps, openApp) = (nodes.appsForCopies, nodes.openApp)
         addTeardownBlock { @MainActor in (nodes.appsForCopies, nodes.openApp) = (apps, openApp) }
@@ -1857,10 +1857,18 @@ final class KeepWarmSessionTests: XCTestCase {
     }
 
     /// Sam's phone (`samsPhone`) with his copy in a page the pool keeps, as while the app on
-    /// his computer is down, which a look that finds the computer leaves.
-    private func samsCopyInAPage() async throws -> (app: WebApp, node: MembershipNode, webView: WKWebView, look: (String) -> Void) {
+    /// his computer is down, which a look that finds the computer leaves. With a `starter`, the
+    /// copy is an invite's, in a store whose person no whoami or copy has named yet.
+    private func samsCopyInAPage(starter: Bool = false) async throws -> (app: WebApp, node: MembershipNode, webView: WKWebView, look: (String) -> Void) {
         try await waitOutTheLaunchSweep()
-        let (app, node, look) = try samsPhone()
+        let (app, node, look) = try samsPhone(withCopy: !starter)
+        if starter {
+            for answer in recipeBox {
+                let body = Data(answer.body.utf8)
+                try CopyStore.shared.writeBody(body, hash: sha(body), in: app.dataStoreID)
+            }
+            try CopyStore.shared.commit(manifest: try manifest(recipeBox), fetched: .now.addingTimeInterval(-60), for: app.dataStoreID, names: false)
+        }
         try await sendToASilentComputer(node)
         let pool = WebViewPool.shared
         addTeardownBlock { @MainActor in pool.discard(app.id) }
@@ -1912,6 +1920,26 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the page kept Sam's copy")
         XCTAssertNil(webView.superview, "the pool kept the page")
         XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the gate asked for no copy of Annie's")
+    }
+
+    /// A starter's copy, as an invite's mailbox copy comes, on screen in a page: its claim may
+    /// settle to the person this phone already is, so the first whoami, from the page gate as the
+    /// app goes live, may name someone other than the starter's person. It sets the record
+    /// without the drop that closes the page: nothing has been taken for anyone before.
+    func testAStarterLeavesThePersonToTheFirstWhoami() async throws {
+        let (app, node, webView, _) = try await samsCopyInAPage(starter: true)
+        XCTAssertNil(CopyStore.shared.person(of: app.dataStoreID), "the starter named a person")
+        XCTAssertNotNil(CopyStore.shared.copy(for: app.dataStoreID), "the starter opens as any copy does")
+        let router = try onScreen(app)
+        node.pretend(readyWith: StubProtocol.session(), answering: [Discovery.normalizedHost(app.host): true])
+        StubProtocol.answers["/__ovenlight/whoami"] = (200, [:], Data(#"{"role":"guest","user":"Annie","userId":"guest:p-annie"}"#.utf8))
+        let reach = await node.canReach(app)
+        XCTAssertEqual(reach, .reached)
+        XCTAssertEqual(CopyStore.shared.person(of: app.dataStoreID), "guest:p-annie", "the first whoami's person")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotNil(router.openApp, "the whoami closed the starter's page")
+        XCTAssertNotNil(webView.superview, "the whoami closed the pool's page")
+        XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the whoami dropped the copy")
     }
 
     /// Opens `app` on a router of the test's own, as the one on screen.
