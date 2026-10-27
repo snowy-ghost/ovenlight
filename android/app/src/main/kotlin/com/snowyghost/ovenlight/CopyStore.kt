@@ -358,7 +358,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * a store whose every file is older than that, such as the bodies of a fetch cut off before
      * its commit, or a copy the key no longer opens. A copy that can't be read yet (from Android
      * 15 it opens only while the phone is unlocked, and below that from the first unlock after a
-     * restart) counts as none until the next commit, or until [copy] opens it. After an update
+     * restart) counts as none until it opens: at the next warm, a commit, or [copy]. After an update
      * that left an old key, every copy goes, as none opens again, and a new key takes its place,
      * as for a broken key ([sealed]). Only an OS update leaves one, and it restarts Ovenlight, so
      * that's looked for once per launch: each look asks Keystore.
@@ -378,7 +378,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         root.listFiles()?.forEach { folder ->
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull() ?: return@forEach
             // A commit or removal meanwhile knows better.
-            val known = stamps[id] ?: read(id, now).also { stamps.putIfAbsent(id, it) }
+            val known = stamps[id] ?: read(id, now)?.also { stamps.putIfAbsent(id, it) }
             // A fetch under way has new files, and its commit waits for the lock.
             locked(id) {
                 val aged = known is Known.Copy && !young(known.stamp.fetched, now) && stamps[id] == known
@@ -388,12 +388,13 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         mutableStamped.update { it + 1 }
     }
 
-    private fun read(storeID: UUID, now: Instant): Known {
-        val opened = opened(storeID)
-        val file = opened?.let { runCatching { stampJson.decodeFromString<StampFile>(it.plain.decodeToString()) }.getOrNull() }
+    /** The store's stamp as its copy file says, or null while the file can't be opened yet, as while the phone is locked. */
+    private fun read(storeID: UUID, now: Instant): Known? {
+        val opened = opened(storeID) ?: return if (exists(storeID)) null else Known.None
+        val file = runCatching { stampJson.decodeFromString<StampFile>(opened.plain.decodeToString()) }.getOrNull()
         val made = file?.manifest?.takeIf { it.version == CopyManifest.VERSION }?.made?.let(AdminAPI::parseDate)
         val fetched = file?.fetched?.let(AdminAPI::parseDate)
-        if (opened == null || made == null || fetched == null) return Known.None
+        if (made == null || fetched == null) return Known.None
         if (!young(fetched, now)) {
             discard(storeID, opened.sealed)
             return Known.None
@@ -425,7 +426,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         locked(storeID) {
             require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
             // The lock is never held while a file is opened.
-            require(!holdsNewer(decoded, storeID, read = false)) { "older than the same person's copy here" }
+            require(holdsNewer(decoded, storeID, read = false) == false) { "older than the same person's copy here" }
             making(storeID)
             write(copyFile(storeID), sealedFile)
             // After the copy, so a write cut short leaves it older, never newer, than the copy. No
@@ -441,15 +442,19 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     /**
      * Whether the store holds a copy [copy] mustn't replace: the same person's, made after it
      * ([made]), from the computer or the mailbox. Another person's never holds it back: after a
-     * move, the connector may hand on the new person's copy made before it. One whose person
-     * isn't known counts as the same person's: one not readable yet, as while the phone is
-     * locked, and without [read], one [warm] hasn't read. With it, the copy file is read as [warm]
-     * reads it, so only before a copy's bodies are written: a bad one goes with its folder.
+     * move, the connector may hand on the new person's copy made before it. Null when the copy
+     * here is the later but whose it is can't be told: one not readable yet, as while the phone
+     * is locked, and without [read], one [warm] hasn't read. With it, the copy file is read as
+     * [warm] reads it, so only before a copy's bodies are written: a bad one goes with its folder.
      */
-    fun holdsNewer(copy: CopyManifest, storeID: UUID, read: Boolean = true): Boolean {
+    fun holdsNewer(copy: CopyManifest, storeID: UUID, read: Boolean = true): Boolean? {
         if (made(storeID)?.isAfter(copy.made) != true) return false
-        val held = stamps[storeID] ?: if (read) read(storeID, Instant.now()).let { stamps.putIfAbsent(storeID, it) ?: it } else null
-        return (held as? Known.Copy)?.let { it.stamp.person == copy.person } ?: true
+        val held = stamps[storeID] ?: if (read) read(storeID, Instant.now())?.let { stamps.putIfAbsent(storeID, it) ?: it } else null
+        return when (held) {
+            is Known.Copy -> held.stamp.person == copy.person
+            Known.None -> true
+            null -> null
+        }
     }
 
     fun remove(storeID: UUID) = locked(storeID) {
