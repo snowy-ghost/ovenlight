@@ -341,7 +341,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             discard(storeID, opened.sealed)
             return null
         }
-        know(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person)))
+        // For a copy warm couldn't read yet: a commit or removal meanwhile knows better.
+        if (stamps.putIfAbsent(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person))) == null) mutableStamped.update { it + 1 }
         if (person(storeID)?.let { it != manifest.person } == true) return null
         return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), fetched, directory(storeID), seal)
     }
