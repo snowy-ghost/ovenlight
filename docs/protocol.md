@@ -272,7 +272,8 @@ address, key or switch), at once when the person turns the app's notifications o
 in its menu, and sends `remove: true` when they remove the app, at each look until the
 connector takes it, for 30 days at most. For a guest, the phone keeps its device on the
 owner's tailnet logged in until then, even after Leave. That device holds nothing else and
-logs out once no removal is owed through it. The connector keeps one registration for each app and device, and for each
+logs out once no removal is owed through it. One the owner removed owes none, since the
+connector forgot its registrations with it, and logs out at once. The connector keeps one registration for each app and device, and for each
 app and person's key, since one phone can reach it as two tailnet devices. Two phones keep
 two, with or without an address. It forgets one once the device no longer reaches the app
 (as once its sync with the tailnet finds the device deleted) or the push service no

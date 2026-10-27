@@ -501,7 +501,7 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertTrue(registration.owes(through: id), "the removal was dropped")
         XCTAssertNotNil(nodes.guestNode(id))
         // A later look reaches it, and the connector takes the removal: the node logs out.
-        registration.removalAnswered(.registered(notifies: false), for: host)
+        registration.removalAnswered(.registered(notifies: false), at: PushRegistration.slot(host, through: id))
         XCTAssertFalse(registration.owes(through: id))
         for _ in 0..<50 where nodes.guestNode(id) != nil { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertNil(nodes.guestNode(id), "the node stayed once the connector took the removal")
@@ -511,7 +511,7 @@ final class PushRegistrationTests: XCTestCase {
         let later = try await joinAndLeave()
         var owed = try XCTUnwrap(UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
             .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) })
-        owed[host]?.since = .now - PushRegistration.pendingFor - 60
+        owed[PushRegistration.slot(host, through: later)]?.since = .now - PushRegistration.pendingFor - 60
         UserDefaults.standard.set(try JSONEncoder().encode(owed), forKey: PushRegistration.pendingKey)
         registration.retryPending()
         XCTAssertFalse(registration.owes(through: later))
@@ -557,6 +557,78 @@ final class PushRegistrationTests: XCTestCase {
         await guests.cancel(again.invite)
         await nodes.removeGuest(joined)
         await nodes.removeGuest(left)
+    }
+
+    /// The owner removed this iPhone, and their connector forgot it with the device: the
+    /// removal its app's going owes is dropped unsent, and the node logs out at once, so a
+    /// new invite from that owner doesn't wait on a node that can never run.
+    func testADeviceTheOwnerRemovedOwesNothing() async throws {
+        let guests = GuestManager.shared, nodes = NodeManager.shared, registration = PushRegistration.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let saved = UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
+        defer { UserDefaults.standard.set(saved, forKey: PushRegistration.pendingKey) }
+        let host = "chores.tailabc123.ts.net"
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
+                                invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
+        await guests.accept(invite)
+        let id = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        addTeardownBlock { @MainActor in await nodes.removeGuest(id) }
+        XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: id, sharedBy: "Riley"))
+        XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
+        nodes.memberships.update(id) { $0.joined = true }
+
+        try XCTUnwrap(nodes.guestNode(id)).onLoginLost()
+        for _ in 0..<50 where nodes.guestNode(id) != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(registry.apps.contains { $0.membershipID == id }, "its app stayed")
+        XCTAssertFalse(registration.owes(through: id), "a removal is owed to a connector that forgot this device")
+        XCTAssertNil(nodes.guestNode(id), "its node waits to send a removal it never can")
+        XCTAssertNil(nodes.memberships[id])
+        guests.notice = nil
+    }
+
+    /// Each membership's node is a device of its own to the connector: a removal owed
+    /// through one, as after Leave with the computer asleep, holds back no registration of
+    /// the app the same computer shares through another, nor does that one's removal take
+    /// its place. Through the same node, a removal still goes first.
+    func testARemovalThroughAnotherMembershipHoldsNoRegistration() async throws {
+        let guests = GuestManager.shared, nodes = NodeManager.shared, registration = PushRegistration.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        PushKeys.deleteAll()
+        defer { PushKeys.deleteAll() }
+        let saved = UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
+        defer { UserDefaults.standard.set(saved, forKey: PushRegistration.pendingKey) }
+        let host = "chores.tailabc123.ts.net"
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
+                                invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
+        await guests.accept(invite)
+        let left = try XCTUnwrap(guests.membershipID(for: invite.invite))
+        let again = Membership(invite: invite)
+        addTeardownBlock { @MainActor in
+            await nodes.removeGuest(left)
+            await nodes.removeGuest(again.id)
+        }
+        XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: left, sharedBy: "Riley"))
+        XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
+        await guests.leave(left)
+        XCTAssertTrue(registration.owes(through: left))
+
+        // Invited again, into a membership of its own.
+        nodes.memberships.upsert(again)
+        let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: again.id, sharedBy: "Riley"))
+        XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true))
+        XCTAssertNotNil(registration.due(app), "held back by a removal another device owes")
+        await registry.remove(app.id)
+        XCTAssertTrue(registration.owes(through: again.id), "its own removal")
+        XCTAssertTrue(registration.owes(through: left), "the second removal took the first's place")
+        let back = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: again.id, sharedBy: "Riley"))
+        XCTAssertNil(registration.due(back), "a registration the removal still owed through its node would undo")
+        await registry.remove(back.id)
     }
 
     func testANotificationsPageStaysOnItsApp() throws {
