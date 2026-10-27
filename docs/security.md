@@ -291,7 +291,8 @@ and not this phone, and their starter copies are built again for that person. Wh
 the phone takes another person's ID, its feedback moves with it, its notification
 registrations follow it, so the old person's notifications stop reaching it, the copies
 it held as the old person are replaced by the next mailbox round with Pilot Light (whatever
-the pace), or else as soon as the phone next reaches this computer, and the
+the pace), and in any case the phone deletes them as soon as it next reaches this computer
+and learns it's someone else, even while the app can't make the new person's, and the
 old person's Keep Warm copies and recorded paths for its apps are deleted from this
 computer. Its tags follow the new person's open invites. What it did inside an app as the
 old person stays in that app's own data, which Ovenlight can't reach. A phone can't be
