@@ -626,8 +626,8 @@ final class AppRegistryTests: XCTestCase {
         await registry.mergeDiscovered([coach, recipes])
         await registry.remove(try XCTUnwrap(registry.apps.first { $0.name == "Recipe Box" }).id)
         let handAdded = registry.add(url: URL(string: "https://notes.tailabc123.ts.net/")!)
-        let shared = registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
-                                        membershipID: "m1", sharedBy: "Riley")
+        let shared = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
+                                                      membershipID: "m1", sharedBy: "Riley"))
         let found = try XCTUnwrap(registry.apps.first(where: \.discovered))
         let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: coach.host, .path: "/", .name: "session", .value: "1"]))
         await WKWebsiteDataStore(forIdentifier: found.dataStoreID).httpCookieStore.setCookie(cookie)

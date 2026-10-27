@@ -118,13 +118,16 @@ final class AppRegistry: ObservableObject {
     /// `starterExpires`, from the starter copy in `dataStoreID` that invite `starterInvite`
     /// opened while its claim waits. An app already listed for that host in that membership is
     /// returned with its storage kept. A starter listed there, whichever of the host's invites
-    /// opened it, becomes the claimed app: it takes the claim's names in place of the link's
-    /// and stops being a starter. Every app of the membership takes the owner's name as this
-    /// claim gave it, the same one its membership keeps.
+    /// opened it, becomes the claimed app: it takes the claim's names in place of the link's,
+    /// stops being a starter, and starts in a fresh data store, since whoever relayed the link
+    /// could have signed the starter. Every app of the membership takes the owner's name as
+    /// this claim gave it, the same one its membership keeps. Nil, adding nothing, for a host
+    /// another membership holds (see `isShared(_:outside:)`).
     @discardableResult
     func addShared(name: String, host: String, slug: String, membershipID: String, sharedBy: String, dataStoreID: UUID? = nil,
-                   starterExpires: Date? = nil, starterInvite: String? = nil) -> WebApp {
+                   starterExpires: Date? = nil, starterInvite: String? = nil) -> WebApp? {
         let host = Discovery.normalizedHost(host)
+        guard !isShared(host, outside: membershipID) else { return nil }
         let renamed = apps.indices.filter { apps[$0].membershipID == membershipID && apps[$0].sharedBy != sharedBy }
         for index in renamed { apps[index].sharedBy = sharedBy }
         if !renamed.isEmpty { save() }
@@ -135,7 +138,13 @@ final class AppRegistry: ObservableObject {
                 apps[index].slug = slug
                 apps[index].starterExpires = nil
                 apps[index].starterInvite = nil
+                // A starter is read-only, so nothing in its store is worth keeping.
+                let starterStore = apps[index].dataStoreID
+                WebViewPool.shared.discard(apps[index].id)
+                WebViewPool.shared.dropWaitingDownloads(of: apps[index].id)
+                apps[index].dataStoreID = UUID()
                 save()
+                Task { await Self.removeDataStore(starterStore) }
             }
             return apps[index]
         }
@@ -152,6 +161,13 @@ final class AppRegistry: ObservableObject {
         save()
         Task { await refreshMetadata(for: app.id) }
         return app
+    }
+
+    /// Whether an app of a membership other than `membershipID` (any, when nil) is at `host`.
+    /// One host belongs to one membership: push keys, slots and mailbox copies go by host.
+    func isShared(_ host: String, outside membershipID: String?) -> Bool {
+        let host = Discovery.normalizedHost(host)
+        return apps.contains { $0.membershipID != nil && $0.membershipID != membershipID && Discovery.normalizedHost($0.host) == host }
     }
 
     /// A shared app's tile takes the name its connector gives it now (by host), unless the

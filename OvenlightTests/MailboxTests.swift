@@ -36,6 +36,12 @@ struct MailboxVectors: Decodable {
         var plain: String
         var object: String
         var forged: String
+        var invite: String
+        var authKey2: String
+        var invite2: String
+        var key2: String
+        /// The starter sealed again under invite2's key, still naming `invite`.
+        var resealed: String
     }
 
     var device: Device
@@ -90,11 +96,33 @@ final class MailboxSealTests: XCTestCase {
         let plain = try MailboxSeal.openStarter(XCTUnwrap(Data(base64Encoded: starter.object)), starter: derived, signedBy: starter.signingKey)
         XCTAssertEqual(String(decoding: plain, as: UTF8.self), starter.plain)
         XCTAssertEqual(MailboxManifest.decode(plain)?.expires, AdminAPI.parseDate("2026-10-30T19:30:00Z"))
+        XCTAssertEqual(MailboxManifest.decode(plain)?.invite, starter.invite)
         XCTAssertThrowsError(try MailboxSeal.openStarter(XCTUnwrap(Data(base64Encoded: starter.forged)), starter: derived,
                                                          signedBy: starter.signingKey), "a forged starter")
         let other = MailboxSeal.name(Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)
         XCTAssertThrowsError(try MailboxSeal.openStarter(XCTUnwrap(Data(base64Encoded: starter.object)), starter: derived, signedBy: other),
                              "another connector's key")
+    }
+
+    /// A starter opens only for the invite it names: one sealed again under another invite's
+    /// key checks with the signing key, but isn't that invite's.
+    func testAStarterIsOnlyTheInviteItNames() throws {
+        let starter = try MailboxVectors.load().starter
+        func link(_ id: String, key: String, host: String = "chores.tailabc123.ts.net") -> InviteLink {
+            InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: key, owner: "Riley", app: "chores",
+                       invite: id, host: host, name: "Chores", to: "Sam", sign: starter.signingKey)
+        }
+        let second = MailboxSeal.Starter(authKey: starter.authKey2, host: starter.host)
+        XCTAssertEqual(second.key.withUnsafeBytes { Data($0) }.base64EncodedString(), starter.key2)
+        let plain = try MailboxSeal.openStarter(XCTUnwrap(Data(base64Encoded: starter.resealed)), starter: second, signedBy: starter.signingKey)
+        let resealed = try XCTUnwrap(MailboxManifest.decode(plain))
+        XCTAssertFalse(Mailbox.isStarter(resealed, of: link(starter.invite2, key: starter.authKey2)))
+        XCTAssertTrue(Mailbox.isStarter(resealed, of: link(starter.invite, key: starter.authKey)))
+        XCTAssertFalse(Mailbox.isStarter(resealed, of: link(starter.invite, key: starter.authKey, host: "notes.tailabc123.ts.net")))
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(starter.plain.utf8)) as? [String: Any])
+        fields["invite"] = nil
+        let unnamed = try XCTUnwrap(MailboxManifest.decode(JSONSerialization.data(withJSONObject: fields)))
+        XCTAssertFalse(Mailbox.isStarter(unnamed, of: link(starter.invite, key: starter.authKey)), "one naming no invite")
     }
 
     /// The invite link carries the signing key. One that isn't a key costs only the starter.
@@ -250,7 +278,7 @@ final class MailboxFetchTests: XCTestCase {
                                 invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
         await guests.accept(invite)
         let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
-        let app = registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley")
+        let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: membershipID, sharedBy: "Riley"))
         await guests.cancel(invite.invite)
         XCTAssertFalse(guests.isClaiming(app))
         let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
@@ -405,7 +433,7 @@ final class MailboxFetchTests: XCTestCase {
     func testOpensAStarterOnlyWhenSigned() async throws {
         let starter = vectors.starter
         var invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: starter.authKey, owner: "Riley",
-                                app: "chores", invite: "i1", host: host, name: "Chores", to: "Sam", sign: starter.signingKey)
+                                app: "chores", invite: starter.invite, host: host, name: "Chores", to: "Sam", sign: starter.signingKey)
         func claim(registered: Bool? = true) -> PendingClaim {
             PendingClaim(invite: invite, accepted: now, registeredNode: registered)
         }
@@ -423,6 +451,12 @@ final class MailboxFetchTests: XCTestCase {
         invite.sign = nil
         let unsigned = await mailbox.openStarter(for: claim(), now: now)
         XCTAssertNil(unsigned, "a link without a signing key")
+        invite = InviteLink(control: invite.control, key: starter.authKey2, owner: "Riley", app: "chores", invite: starter.invite2,
+                            host: host, name: "Chores", to: "Sam", sign: starter.signingKey)
+        let second = MailboxSeal.Starter(authKey: starter.authKey2, host: host)
+        StubProtocol.answers["/v1/box/s/\(second.name)"] = (200, [:], try XCTUnwrap(Data(base64Encoded: starter.resealed)))
+        let resealed = await mailbox.openStarter(for: claim(), now: now)
+        XCTAssertNil(resealed, "another invite's starter, sealed again under this one's key")
     }
 
     /// A starter ages from when its computer made it, as a mailbox copy does, so a relay
@@ -432,7 +466,7 @@ final class MailboxFetchTests: XCTestCase {
         let keys = MailboxSeal.Starter(authKey: starter.authKey, host: host)
         let signer = Curve25519.Signing.PrivateKey()
         let invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: starter.authKey, owner: "Riley",
-                                app: "chores", invite: "i1", host: host, name: "Chores", to: "Sam",
+                                app: "chores", invite: starter.invite, host: host, name: "Chores", to: "Sam",
                                 sign: MailboxSeal.name(signer.publicKey.rawRepresentation))
         func open(made: Date) async throws -> Mailbox.Starter? {
             var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(starter.plain.utf8)) as? [String: Any])
