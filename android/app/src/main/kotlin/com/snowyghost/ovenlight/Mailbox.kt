@@ -8,19 +8,15 @@ import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -186,6 +182,14 @@ class Mailbox(
         stagingFolder(storeID).deleteRecursively()
     }
 
+    /** Deletes the store's copy and what was staged for it, with no fetch under way that could bring either back. */
+    suspend fun removeCopy(storeID: UUID) = KeepWarmSession.removing(storeID) {
+        withContext(Dispatchers.IO) {
+            store.remove(storeID)
+            removeStaged(storeID)
+        }
+    }
+
     /** Deletes what was staged for stores no app uses, as a removal cut short leaves it. */
     fun sweepStaged(keeping: Set<UUID>) {
         val kept = keeping.map { it.toString().uppercase() }.toSet()
@@ -301,20 +305,7 @@ class Mailbox(
     private suspend fun bring(copy: CopyManifest, sealed: Map<String, MailboxManifest.Entry>, storeID: UUID, fetch: BodyFetch): Boolean {
         val sizes = copy.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
         if (!sizes.keys.all { it in sealed || store.hasBody(it, storeID) }) return false
-        val missing = sizes.filterKeys { !store.hasBody(it, storeID) }.entries.iterator()
-        val next = Mutex()
-        val complete = AtomicBoolean(true)
-        coroutineScope {
-            repeat(PARALLEL) {
-                launch {
-                    while (complete.get()) {
-                        val (hash, size) = next.withLock { if (missing.hasNext()) missing.next() else null } ?: break
-                        if (!bringBody(hash, size, sealed.getValue(hash), storeID, fetch)) complete.set(false)
-                    }
-                }
-            }
-        }
-        return complete.get()
+        return CopyFetcher.eachBody(sizes.filterKeys { !store.hasBody(it, storeID) }) { hash, size -> bringBody(hash, size, sealed.getValue(hash), storeID, fetch) }
     }
 
     private suspend fun bringBody(hash: String, size: Long, entry: MailboxManifest.Entry, storeID: UUID, fetch: BodyFetch): Boolean {
@@ -361,21 +352,16 @@ class Mailbox(
         return get("v1/box/c/$chunk", size + OVERHEAD)?.takeIf { it.status == 200 }?.body
     }
 
-    private suspend fun get(path: String, cap: Long, etag: String? = null): FetchResponse? = try {
+    private suspend fun get(path: String, cap: Long, etag: String? = null): FetchResponse? = fetchOrNull {
         send(
             Request.Builder().url(relay + path).tag(CopyFetcher.Cap::class.java, CopyFetcher.Cap(cap))
                 .apply { if (etag != null) header("If-None-Match", etag) }.build(),
         )
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
     }
 
     companion object {
         /** A manifest or starter, as the relay takes them. */
         const val MAX_OBJECT = 1L shl 20
-        const val PARALLEL = 4
 
         /** A body object's nonce and tag, around its ciphertext. */
         const val OVERHEAD = 12 + 16
@@ -444,9 +430,10 @@ object PilotLightRelay {
 
 /**
  * When this phone asks the mailbox: after each look, for apps whose computer didn't answer and
- * whose copy is ten minutes old, and as an app gives up on its computer. A wake, once Android
- * has one (the plan's phase 2), calls [revoke] with the record it carries and [backgroundWork].
- * Copies staged while locked are committed once the phone is unlocked. Main thread only, as
+ * whose copy is ten minutes old, and as an app gives up on its computer, only ever for an app
+ * whose computer last said it has Pilot Light ([hasPilotLight]). A wake, once Android has one
+ * (the plan's phase 2), calls [revoke] with the record it carries and [backgroundWork]. Copies
+ * staged while locked are committed once the phone is unlocked. Main thread only, as
  * KeepWarmSession is; [scope] runs on it.
  */
 class MailboxRefresh(
@@ -458,6 +445,8 @@ class MailboxRefresh(
     /** Takes apps away as a 403 `not_invited` does (GuestManager.accessEnded). */
     private val accessEnded: (List<WebApp>) -> Unit,
     private val scope: CoroutineScope,
+    /** The app's computer last said it has Pilot Light (PushRegistration.hasPilotLight), by host. */
+    private val hasPilotLight: (String) -> Boolean,
     /** The phone has a network (see TailnetCore.online). */
     private val online: () -> Boolean = { true },
     private val log: (String) -> Unit = {},
@@ -489,6 +478,7 @@ class MailboxRefresh(
     }
 
     suspend fun fetch(app: WebApp): Mailbox.Outcome? {
+        if (!hasPilotLight(app.host)) return null
         val target = withContext(Dispatchers.IO) { target(app) } ?: return null
         val unlocked = !store.isLocked
         val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.refresh(target, unlocked) } ?: return null
@@ -523,25 +513,18 @@ class MailboxRefresh(
     }
 
     /** A wake's work: the staged copies, then every app's manifest, mostly 304s, ended after [within]. */
-    suspend fun backgroundWork(within: Duration): Map<String, Mailbox.Outcome> {
-        val outcomes = mutableMapOf<String, Mailbox.Outcome>()
+    suspend fun backgroundWork(within: Duration) {
         withTimeoutOrNull(within) {
             finishStaged()
-            coroutineScope { for (app in apps()) launch { fetch(app)?.let { outcomes[app.host] = it } } }
+            coroutineScope { for (app in apps()) launch { fetch(app) } }
         }
-        return outcomes
     }
 
     override suspend fun open(claim: PendingClaim): Mailbox.Starter? = withContext(Dispatchers.IO) { mailbox.openStarter(claim) }
 
     override suspend fun removeCopy(storeID: UUID, unlessShowing: Boolean) {
         if (unlessShowing && KeepWarmSession.isShowing(storeID)) return
-        KeepWarmSession.removing(storeID) {
-            withContext(Dispatchers.IO) {
-                store.remove(storeID)
-                mailbox.removeStaged(storeID)
-            }
-        }
+        mailbox.removeCopy(storeID)
     }
 
     private fun handle(outcome: Mailbox.Outcome, app: WebApp) {

@@ -494,7 +494,7 @@ class PilotLightTests {
 
     /**
      * A purchase the relay turned down shows as the computer's `refused`, and a lapsed one as
-     * not active: each gets this phone's purchase, once a launch, as any computer without one.
+     * not active: each gets this phone's purchase, at most hourly, as any computer without one.
      */
     @Test
     fun testARefusedProofShows() = runTest {
@@ -510,7 +510,7 @@ class PilotLightTests {
         computers.statuses["a.ts.net"] = PilotLightStatus(refused = true, proof = "play:t1")
         clock += 61_000
         store.computersAnswered(emptyList())
-        assertEquals("not again this launch", 2, computers.puts.size)
+        assertEquals("not again within the hour", 2, computers.puts.size)
         assertEquals(
             "The computer with Chores has a Pilot Light subscription that ended or couldn’t be confirmed.",
             PilotLightCopy.refused(listOf("Chores")),
@@ -526,9 +526,55 @@ class PilotLightTests {
     }
 
     /**
+     * A purchase that counts again under the proof a computer refused, as a Play subscription
+     * back from account hold or a pause keeps its token, reaches that computer in the same
+     * launch: at once when a restore finds it, else at the first look an hour after it was
+     * last handed there. Within the hour it isn't sent again.
+     */
+    @Test
+    fun testAPurchaseThatCountsAgainReachesTheComputerThatRefusedIt() = runTest {
+        // Bought on an iPhone, which another computer holds: the relay refused it a moment ago.
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "apple:jws"), "b.ts.net" to PilotLightStatus(active = true, proof = "apple:jws"))
+        computers.refusedProofs += "apple:jws"
+        val store = store(computers)
+        store.computersAnswered(emptyList())
+        assertEquals(listOf("a.ts.net" to "apple:jws"), computers.puts)
+        computers.refusedProofs -= "apple:jws"
+        clock += 61_000
+        store.computersAnswered(emptyList())
+        assertEquals("not again within the hour", 1, computers.puts.size)
+        clock += 3_600_000
+        store.computersAnswered(emptyList())
+        assertEquals("an hour on, to the computer that still refuses it", listOf("a.ts.net" to "apple:jws", "a.ts.net" to "apple:jws"), computers.puts)
+        assertTrue((store.computerStates.value.getValue("a.ts.net") as PilotLightComputer.Status).status.active)
+        assertEquals("a phone that never bought on Play asks Play nothing", 0, billingsMade)
+
+        // Another phone's launch during an account hold: Play leaves the purchase out, and the relay refuses it.
+        val phone = MemoryStore()
+        phone.putString(PilotLightStore.TOKEN_KEY, "t1")
+        phone.putString(PilotLightStore.ACKNOWLEDGED_KEY, "t1")
+        phone.putBoolean(PilotLightStore.BOUGHT_KEY, true)
+        phone.putBoolean(PilotLightStore.BOUGHT_HERE_KEY, true)
+        val held = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "play:t1"))
+        held.refusedProofs += "play:t1"
+        val launch = store(held, phone)
+        launch.cameToFront()
+        launch.computersAnswered(emptyList())
+        assertEquals(listOf("a.ts.net" to "play:t1"), held.puts)
+        assertEquals(Coverage.None, PilotLightStore.coverage(launch.purchase.value, launch.computerStates.value))
+        // The payment fixed in the Play Store, a restore finds the same token.
+        owned = listOf(purchase("t1", acknowledged = true))
+        held.refusedProofs -= "play:t1"
+        clock += 600_000
+        launch.restore()
+        assertEquals("handed again at once", 2, held.puts.size)
+        assertTrue((launch.computerStates.value.getValue("a.ts.net") as PilotLightComputer.Status).status.active)
+    }
+
+    /**
      * Rule 6: Play's billing starts when the person opens Pilot Light or restores, or at a
      * launch only when this phone ever bought on Play and one of the owner's computers lacks a
-     * purchase the relay takes, and then once a launch. A phone that never bought on Play never
+     * purchase the relay takes, and then at most every four hours. A phone that never bought on Play never
      * starts it.
      */
     @Test
@@ -549,7 +595,7 @@ class PilotLightTests {
         assertEquals(1, billing!!.restores)
         clock += 61_000
         launch.computersAnswered(emptyList())
-        assertEquals("once a launch", 1, billing!!.restores)
+        assertEquals("not again within hours", 1, billing!!.restores)
         clock += 10_000
         launch.computersAnswered(emptyList())
         assertEquals("a look waits a minute", 1, billing!!.restores)
@@ -596,6 +642,64 @@ class PilotLightTests {
         store(computers).computersAnswered(emptyList())
         assertEquals(listOf("t2" to true), billing!!.acknowledged)
         assertEquals("a.ts.net" to "play:t2", computers.puts.last())
+    }
+
+    /**
+     * A resubscribe made in the Play Store hours after the lapse, with Ovenlight's process
+     * running all along, is found at a look within four hours, handed on and acknowledged, so
+     * Play doesn't refund it after 3 days.
+     */
+    @Test
+    fun testAResubscribeLaterInTheSameProcessIsAcknowledged() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        // It lapses: the relay refuses the purchase, and Play has none.
+        computers.statuses["a.ts.net"] = PilotLightStatus(refused = true, proof = "play:t1")
+        computers.refusedProofs += "play:t1"
+        owned = emptyList()
+        clock += 61_000
+        store.computersAnswered(emptyList())
+        val restores = billing!!.restores
+        // Hours later, a new token Play waits to hear was taken.
+        owned = listOf(purchase("t2"))
+        clock += 3 * 3_600_000
+        store.computersAnswered(emptyList())
+        assertEquals("not within four hours", restores, billing!!.restores)
+        clock += 3_600_000
+        store.computersAnswered(emptyList())
+        assertEquals(listOf("t1" to true, "t2" to true), billing!!.acknowledged)
+        assertEquals("a.ts.net" to "play:t2", computers.puts.last())
+    }
+
+    /**
+     * Android only: one opening of Pilot Light asks Play once and hands a computer the proof it
+     * refused once, and so does a launch's look and each four-hourly ask at one, since each hand
+     * makes its connector ask the relay.
+     */
+    @Test
+    fun testAnOpeningAsksPlayOnceAndHandsARefusedProofOnce() = runTest {
+        preferences.putString(PilotLightStore.TOKEN_KEY, "t1")
+        preferences.putString(PilotLightStore.ACKNOWLEDGED_KEY, "t1")
+        preferences.putBoolean(PilotLightStore.BOUGHT_KEY, true)
+        preferences.putBoolean(PilotLightStore.BOUGHT_HERE_KEY, true)
+        owned = listOf(purchase("t1", acknowledged = true))
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "play:t1"))
+        computers.refusedProofs += "play:t1"
+        val store = store(computers)
+        store.opened(emptyList())
+        assertEquals("Play asked once", 1, billing!!.restores)
+        assertEquals("handed once", listOf("a.ts.net" to "play:t1"), computers.puts)
+        clock += 4 * 3_600_000
+        store.computersAnswered(emptyList())
+        assertEquals(2, billing!!.restores)
+        assertEquals("once at the next ask", 2, computers.puts.size)
+
+        store(computers).computersAnswered(emptyList())
+        assertEquals("a launch's look", 1, billing!!.restores)
+        assertEquals(3, computers.puts.size)
     }
 
     /**

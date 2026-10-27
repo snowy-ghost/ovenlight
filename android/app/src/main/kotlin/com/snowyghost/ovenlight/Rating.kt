@@ -28,16 +28,16 @@ class RatingPrompt(private val store: KeyValueStore, private val version: String
     private val mutableShown = MutableStateFlow(false)
     val shown: StateFlow<Boolean> = mutableShown
 
-    /** An app's own page loaded, live: today counts. */
-    fun appOpened() {
-        val day = today().toInt()
-        if (store.getInt(LAST_DAY_KEY, -1) == day) return
-        store.putInt(LAST_DAY_KEY, day)
-        store.putInt(DAYS_KEY, store.getInt(DAYS_KEY, 0) + 1)
-    }
-
-    /** An app closed, leaving the person at [place]. Asking counts for this version whatever the answer. */
+    /**
+     * An app closed, leaving the person at [place]: one that opened counts today, wherever it
+     * leaves them. Asking counts for this version whatever the answer.
+     */
     fun appClosed(place: Place) {
+        val day = today().toInt()
+        if (place != Place.OverAnError && store.getInt(LAST_DAY_KEY, -1) != day) {
+            store.putInt(LAST_DAY_KEY, day)
+            store.putInt(DAYS_KEY, store.getInt(DAYS_KEY, 0) + 1)
+        }
         if (!due(store.getInt(DAYS_KEY, 0), version, store.getString(ASKED_KEY), firstLaunch, place)) return
         store.putString(ASKED_KEY, version)
         mutableShown.value = true

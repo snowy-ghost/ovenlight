@@ -23,6 +23,8 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -275,7 +277,7 @@ class MailboxTests {
         val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley")
         val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
         val ended = mutableListOf<WebApp>()
-        val refresh = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = { ended += it }, backgroundScope)
+        val refresh = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = { ended += it }, backgroundScope, hasPilotLight = { true })
         val key = keys.key(host, owner = false, create = true)!!
         fun record(kind: String, seq: Long, made: String = "2026-10-23T18:31:00Z", to: ByteArray = key) = sealing.seal(
             JsonObject(
@@ -304,7 +306,7 @@ class MailboxTests {
         val host = "wake.tailabc123.ts.net"
         val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley")
         val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
-        val refresh = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, backgroundScope)
+        val refresh = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, backgroundScope, hasPilotLight = { true })
         val key = keys.key(host, owner = false, create = true)!!
         val record = sealing.seal(
             JsonObject(
@@ -322,6 +324,45 @@ class MailboxTests {
         delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString(record)), now)
         assertNull("the copy is gone", store.copy(app.dataStoreID, now))
         assertEquals("and nothing shows", emptyList<FakeNotices.Posted>(), notices.posted)
+    }
+
+    /**
+     * The mailbox is asked for an app's copy, at a look, on a wake or as the app gives up on its
+     * computer, only while that computer's last answer to a registration said it has Pilot Light
+     * (`notifies`), remembered across launches and forgotten with the app. A computer without
+     * it keeps nothing there, and each ask would tell the relay this phone's address and when
+     * its computer is down.
+     */
+    @Test
+    fun testTheMailboxIsAskedOnlyForAComputerWithPilotLight() = runTest {
+        val app = WebApp("Chores", URI("https://$host/"), discovered = true, dataStoreID = storeID)
+        val preferences = MemoryStore()
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(root, "Ovenlight")), File(root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        fun registration() = PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), FakeNotices(), FakeAddress())
+        fun refresh(push: PushRegistration) = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, backgroundScope, push::hasPilotLight)
+        val push = registration()
+        // Its registration made the key its connector seals copies to.
+        keys.key(host, owner = true, create = true)
+        assertNull("no answer yet", refresh(push).fetch(app))
+        push.replied(host, push = false, notifies = false)
+        assertNull("a computer without Pilot Light", refresh(push).fetch(app))
+        assertEquals(emptyList<Request>(), relayStub.seen)
+
+        push.replied(host, push = false, notifies = true)
+        assertNotNull(refresh(push).fetch(app))
+        assertNotNull("and at the next launch", refresh(registration()).fetch(app))
+        assertEquals(List(2) { "/v1/box/m/${sealing.slotName(sealing.publicKey(keys.key(host, owner = true, create = false)!!))}" }, relayStub.seen.map { it.url.encodedPath })
+        push.replied(host, push = false, notifies = false)
+        assertNull("its Pilot Light ended", refresh(push).fetch(app))
+        assertEquals(2, relayStub.seen.size)
+
+        push.replied(host, push = false, notifies = true)
+        push.forget(app, apps = emptyList())
+        assertFalse("forgotten with the app", registration().hasPilotLight(host))
     }
 
     /** While the phone is locked, the sealed objects wait, and the copy is committed once it's unlocked, without the network. */

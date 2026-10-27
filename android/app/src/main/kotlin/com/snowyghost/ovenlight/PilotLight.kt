@@ -312,10 +312,12 @@ class PilotLightStore(
         mutableCardDue.value = false
     }
 
-    /** Each computer's admin host, and the proof it took this launch. */
-    private val sent = mutableMapOf<String, String>()
+    /** Each computer's admin host, the proof it took this launch, and when (see [forward]). */
+    private val sent = mutableMapOf<String, Pair<String, Long>>()
     private var lastLook: Long? = null
-    private var restoredThisLaunch = false
+
+    /** When Play was last asked for this account's subscription, so a look asks only every four hours (see [look]). */
+    private var lastRestore: Long? = null
 
     /** The token of this phone's Play purchase, saved so it can be handed on without asking Play. */
     private var token: String?
@@ -333,7 +335,7 @@ class PilotLightStore(
      * 6), so a resubscribe made in the Play Store, with a new token, is found and acknowledged.
      */
     private var boughtHere: Boolean
-        get() = preferences.getBoolean(BOUGHT_HERE_KEY) || holdsOne
+        get() = preferences.getBoolean(BOUGHT_HERE_KEY)
         set(value) = preferences.putBoolean(BOUGHT_HERE_KEY, value)
 
     /** This phone ever bought Pilot Light on Play: Manage subscription shows, for one on hold that Play no longer returns too. */
@@ -351,9 +353,6 @@ class PilotLightStore(
     private var acknowledged: String?
         get() = preferences.getString(ACKNOWLEDGED_KEY)
         set(value) = if (value == null) preferences.remove(ACKNOWLEDGED_KEY) else preferences.putString(ACKNOWLEDGED_KEY, value)
-
-    /** Play hasn't heard the saved purchase was taken: a failed acknowledgment is asked again, since Play refunds after 3 days without. */
-    private val owesAcknowledgment: Boolean get() = token != null && acknowledged != token
 
     /** This phone's own purchase as connectors and the relay take it. */
     val ownProof: String? get() = token?.let { "play:$it" }
@@ -390,8 +389,13 @@ class PilotLightStore(
 
     /** Asks Play for this account's subscription, as Restore Purchases does, and hands it on. */
     suspend fun restore(): Boolean {
+        val lapsed = lastRestore != null && mutablePurchase.value == null
+        lastRestore = now()
         val purchases = billing().purchases() ?: return false
         take(purchases)
+        // One back from an account hold or a pause keeps its token: a computer that refused it
+        // hears of it again now. One Play still had is handed at most hourly (see [forward]).
+        if (lapsed && mutablePurchase.value != null) sent.clear()
         forward()
         return true
     }
@@ -490,9 +494,9 @@ class PilotLightStore(
     /**
      * Each of the owner's computers' Pilot Light, then what each lacks: the purchase this phone
      * holds, or one another computer holds. While a computer has none the relay takes, a phone
-     * that bought on Play here asks Play once a launch, in case the purchase changed (a
-     * resubscribe in the Play Store, or a payment that came through, say). The computers are
-     * asked all at once.
+     * that bought on Play here asks Play at most every four hours, in case the purchase changed
+     * (a resubscribe in the Play Store, which Play refunds unless it's acknowledged within 3
+     * days, or a payment that came through, say). The computers are asked all at once.
      */
     suspend fun look(apps: List<WebApp>) {
         lastLook = now()
@@ -514,10 +518,7 @@ class PilotLightStore(
         }
         setComputers(found)
         forward()
-        if (boughtHere && lacking().isNotEmpty() && !restoredThisLaunch) {
-            restoredThisLaunch = true
-            restore()
-        }
+        if (boughtHere && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore()
     }
 
     /**
@@ -536,20 +537,21 @@ class PilotLightStore(
 
     /**
      * Hands each computer without a purchase the relay takes this phone's own, or, with none
-     * here, the one another computer holds, whatever store sold it: once a launch each, so one
-     * the relay turns down isn't sent again and again. A computer whose purchase the relay
-     * takes keeps it (its connector keeps it too), so two phones with a purchase each don't
-     * take turns replacing it.
+     * here, the one another computer holds, whatever store sold it: at most hourly each, so one
+     * the relay turns down isn't sent again and again, while one that counts again under the
+     * same proof (a Play subscription back from account hold) reaches the computer that
+     * refused it. A computer whose purchase the relay takes keeps it (its connector keeps it
+     * too), so two phones with a purchase each don't take turns replacing it.
      */
     internal suspend fun forward() {
         val proof = ownProof ?: handedOn() ?: return
         var turnedOnOne = false
         for ((host, computer) in mutableComputers.value) {
             val status = (computer as? PilotLightComputer.Status)?.status ?: continue
-            if (status.active || sent[host] == proof) continue
+            if (status.active || sent[host]?.let { (handed, at) -> handed == proof && now() - at < HAND_AGAIN_EVERY } == true) continue
             when (val answer = computers.pilotLight(host, proof)) {
                 is PilotLightAnswer.Status -> {
-                    sent[host] = proof
+                    sent[host] = proof to now()
                     setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
                     if (answer.status.active) turnedOnOne = true
                 }
@@ -614,6 +616,8 @@ class PilotLightStore(
 
         private fun isOn(computer: PilotLightComputer) = (computer as? PilotLightComputer.Status)?.status?.active == true
         private const val LOOK_EVERY = 60_000L
+        private const val HAND_AGAIN_EVERY = 3_600_000L
+        private const val RESTORE_EVERY = 4 * 3_600_000L
 
         /** What covers the owner: a purchase on this phone's Play account, or one a computer holds that the relay takes, bought through another store. */
         fun coverage(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>): Coverage = when {

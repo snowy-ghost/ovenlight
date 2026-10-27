@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import android.Manifest
 import android.app.Application
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -137,7 +138,13 @@ class AppModel(context: Context) {
     // Pilot Light: each app's push key, registered with its connector, which seals copies for it
     // in the mailbox. Everything kept for it is in noBackupFilesDir, never backed up.
     private val pilotLightFiles = File(context.noBackupFilesDir, "Ovenlight")
-    private val pushKeys = PushKeys(File(pilotLightFiles, "push-keys.json"), KeystorePushSeal(), Sealing.GoCore)
+    // Sealed under a Keystore key with no lock limit, so a locked phone that has been unlocked
+    // since it started opens a wake's revocation, as iPhone's keys are readable after the first
+    // unlock. Keystore holds no X25519 key below Android 13, so the push keys can't live there.
+    private val pushKeys = PushKeys(
+        File(pilotLightFiles, "push-keys.json"), KeystoreSeal(context.getSystemService(KeyguardManager::class.java), "pilot-light-push-keys", unlockedOnly = false),
+        Sealing.GoCore,
+    )
     private val notices = AndroidNotices(context)
     private val firebase = FirebasePush(context)
     val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), log = { OvenlightLog.i(it) })
@@ -164,7 +171,7 @@ class AppModel(context: Context) {
     /** The mailbox's fetches, which phase 2's wakes call too (see [MailboxRefresh]). */
     val mailbox = MailboxRefresh(
         box, pushKeys, Sealing.GoCore, CopyStore.shared, apps = { registry.apps }, accessEnded = guests::accessEnded, scope,
-        online = { TailnetCore.online.value }, log = { OvenlightLog.i(it) },
+        hasPilotLight = push::hasPilotLight, online = { TailnetCore.online.value }, log = { OvenlightLog.i(it) },
     ).also {
         pool.mailbox = it
         guests.starters = it
@@ -421,6 +428,8 @@ class AppModel(context: Context) {
         registry.reloadIfFailed()
         nodes.memberships.reloadIfFailed()
         TailnetCore.reportNetwork()
+        // Before the looks that follow, whose answers register each app again.
+        push.cameToFront()
         nodes.didBecomeActive()
         scope.launch { guests.resumePending() }
         // Only while Play hasn't heard a purchase was taken does this start Play's billing (rule 6).

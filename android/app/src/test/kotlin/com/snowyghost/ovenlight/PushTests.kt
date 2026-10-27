@@ -1,8 +1,15 @@
 package com.snowyghost.ovenlight
 
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -27,6 +34,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 
 private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 
@@ -58,14 +66,16 @@ internal class FakeNotices : Notices {
 
 /**
  * Firebase as a test sets it: never contacted, counting each start and deletion, and giving
- * installation IDs ([fid]). [deletes]: whether a deletion goes through.
+ * installation IDs ([fid]). [gives]: whether a start gives its address in time. [deletes]:
+ * whether a deletion goes through.
  */
 internal class FakeAddress(override val available: Boolean = true) : PushAddress {
     var started = 0
     var deleted = 0
+    var gives = true
     var deletes = true
 
-    override suspend fun register(): String? = if (available) fid(++started) else null
+    override suspend fun register(): String? = if (available) fid(++started).takeIf { gives } else null
 
     override suspend fun delete(): Boolean {
         deleted++
@@ -300,6 +310,76 @@ class PushTests {
     }
 
     /**
+     * Android only: an address Firebase hands over after its start stopped waiting is taken while
+     * a connector still wants one, and a start that gave none is tried again at the first look
+     * after each return to the front, not at every look, until one comes. No address is taken
+     * while none is wanted.
+     */
+    @Test
+    fun testALateAddressIsTakenAndAStartTriedAgain() = runTest {
+        val host = "chores.example.ts.net"
+        val late = FakeAddress().apply { gives = false }
+        val push = registration(MemoryStore(), late)
+        var addresses = 0
+        push.onAddress = { addresses++ }
+        push.replied(host, push = true)
+        assertNull(push.fcmAddress)
+        push.addressChanged(FakeAddress.fid(1))
+        assertEquals("taken late", FakeAddress.fid(1), push.fcmAddress)
+        assertEquals(1, addresses)
+
+        val failing = FakeAddress().apply { gives = false }
+        val again = registration(MemoryStore(), failing)
+        again.replied(host, push = true)
+        again.registerAll(emptyList())
+        again.replied(host, push = true)
+        assertEquals("not at each look or reply", 1, failing.started)
+        again.cameToFront()
+        again.registerAll(emptyList())
+        again.registerAll(emptyList())
+        assertEquals("once after a return to the front", 2, failing.started)
+        failing.gives = true
+        again.cameToFront()
+        again.registerAll(emptyList())
+        assertEquals(FakeAddress.fid(3), again.fcmAddress)
+        again.cameToFront()
+        again.registerAll(emptyList())
+        assertEquals("and not once it has one", 3, failing.started)
+
+        val unwanted = registration(MemoryStore())
+        unwanted.addressChanged(FakeAddress.fid(5))
+        assertNull("none wanted", unwanted.fcmAddress)
+    }
+
+    /**
+     * Android only: a start of Firebase that gave no address is owed a deletion all the same,
+     * since Firebase keeps what it started (rule 6): it goes once no connector wants an address,
+     * in a later process too, and never while one still does.
+     */
+    @Test
+    fun testAStartThatGaveNoAddressIsDeletedOnceNoneIsWanted() = runTest {
+        val preferences = MemoryStore()
+        val address = FakeAddress().apply { gives = false }
+        val push = registration(preferences, address)
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        push.replied(chores.host, push = true)
+        push.retryDelete()
+        registration(preferences, address).retryDelete()
+        assertEquals("not while a connector wants an address", 0, address.deleted)
+        // Its only app with something to send is muted.
+        push.replied(chores.host, push = false)
+        assertEquals(1, address.deleted)
+
+        push.replied(chores.host, push = true)
+        assertEquals(2, address.started)
+        registration(preferences, address).forget(chores, apps = emptyList())
+        assertEquals("removed after a relaunch", 2, address.deleted)
+        registration(preferences, address).retryDelete()
+        assertEquals("done once Google confirms it", 2, address.deleted)
+        assertNull(push.fcmAddress)
+    }
+
+    /**
      * Android only: a deletion Google doesn't confirm is owed, and tried again at each launch and
      * when the network comes back, starting nothing else, until it goes through (rule 6). An
      * address wanted again meanwhile settles it.
@@ -465,6 +545,47 @@ class PushTests {
     }
 
     /**
+     * Each return to the front registers every app again at its computer's next answer, so what
+     * changed there since (Pilot Light bought on another phone) reaches this phone's
+     * registration in the same process, not at its next launch.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testARegistrationGoesAgainAtEachReturnToTheFront() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress())
+        val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        val posted = Channel<JsonObject>(Channel.UNLIMITED)
+        val answers = Channel<FetchResponse>(Channel.UNLIMITED)
+        val session = {
+            val send: Send = { request ->
+                posted.send(json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()))
+                answers.receive()
+            }
+            send
+        }
+
+        push.registerIfDue(guide, session)
+        val first = posted.receive()
+        answers.send(FetchResponse(200, """{"push":false,"notifies":false}""".toByteArray()))
+        runCurrent()
+        push.registerIfDue(guide, session)
+        runCurrent()
+        assertTrue("sent once it stands", posted.isEmpty)
+        // Its owner buys Pilot Light on another phone while Ovenlight is away.
+        push.cameToFront()
+        push.registerIfDue(guide, session)
+        assertEquals("the same registration again", first, posted.receive())
+        answers.send(FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray()))
+        runCurrent()
+        assertTrue(push.hasPilotLight(guide.host))
+        assertEquals("Firebase starts", FakeAddress.fid(1), push.fcmAddress)
+    }
+
+    /**
      * Android only: each app with a connector has a notification channel named after it, and an
      * owner's phone one for the sleep alert and one for Pilot Light's test; each goes with its app.
      */
@@ -549,27 +670,108 @@ class PushTests {
         keys.delete("chores.example.ts.net")
         assertEquals("{not json", file.readText())
     }
+
+    /**
+     * Android only: a Keystore that keeps refusing, or a keys file that can't be written, makes
+     * no key, and its registration waits for the next look instead of ending Ovenlight.
+     */
+    @Test
+    fun testAKeyThatCantBeKeptIsNone() {
+        val refusing = object : CopySeal {
+            override fun seal(plain: ByteArray, name: String): ByteArray = throw GeneralSecurityException("refused")
+
+            override fun open(sealed: ByteArray, name: String): ByteArray = throw GeneralSecurityException("refused")
+
+            override val isLocked = false
+
+            override fun newKey() = throw ProviderException("no key")
+        }
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val refused = PushKeys(File(temp.root, "refused.json"), refusing, sealing)
+        assertNull(refused.key(app.host, owner = true, create = true))
+        assertNull("no registration is due", PushRegistration(refused, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress()).due(app))
+        // Its folder is a file.
+        val unwritable = PushKeys(File(temp.newFile("taken"), "keys.json"), KeySeal.random(), sealing)
+        assertNull(unwritable.key(app.host, owner = true, create = true))
+    }
+
+    /**
+     * Android only: a key whose file can't be written as its app is removed, with storage full
+     * say, stays for the next launch's sweep, and the removal goes on instead of ending Ovenlight.
+     */
+    @Test
+    fun testAKeyThatCantBeDeletedWaitsForTheSweep() = runTest {
+        val folder = temp.newFolder("full")
+        val keys = PushKeys(File(folder, "keys.json"), KeySeal.random(), sealing)
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        keys.key(chores.host, owner = true, create = true)!!
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val push = PushRegistration(keys, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress())
+        folder.setWritable(false)
+        try {
+            push.forget(chores, apps = emptyList())
+            push.sweep(keeping = emptyList(), memberships = emptyList())
+        } finally {
+            folder.setWritable(true)
+        }
+        assertEquals("kept", listOf(chores.host), keys.all().map { it.host })
+        push.sweep(keeping = emptyList(), memberships = emptyList())
+        assertEquals("the next sweep deletes it", emptyList<String>(), keys.all().map { it.host })
+    }
 }
 
 /** Android only: the push keys' Keystore key, through a stand-in for Keystore. */
 @RunWith(AndroidJUnit4::class)
 class PushKeySealTests {
-    /** It has no lock limit, so a locked phone opens a wake's revocation, and it's made once there is none. */
+    /** It has no lock limit, so a locked phone opens a wake's revocation, and it's made once there is none, under the alias phones have. */
     @Test
     fun testThePushKeysKeyWorksWhileLocked() = StandInKeystore().use { keystore ->
         val file = File.createTempFile("push-keys", ".json").also { it.delete() }
+        val keyguard = ApplicationProvider.getApplicationContext<Context>().getSystemService(KeyguardManager::class.java)
+        shadowOf(keyguard).setIsDeviceLocked(true)
+        fun seal() = KeystoreSeal(keyguard, "pilot-light-push-keys", unlockedOnly = false)
         try {
-            val keys = PushKeys(file, KeystorePushSeal(), FakeSealing())
+            val keys = PushKeys(file, seal(), FakeSealing())
             val key = keys.key("chores.example.ts.net", owner = true, create = true)!!
             val spec = keystore.specs.single()
             assertFalse("works while locked", spec.isUnlockedDeviceRequired)
+            assertFalse(seal().isLocked)
+            assertEquals("pilot-light-push-keys", spec.keystoreAlias)
             assertTrue(spec.blockModes.contentEquals(arrayOf("GCM")))
-            assertArrayEquals(key, PushKeys(file, KeystorePushSeal(), FakeSealing()).key("chores.example.ts.net", owner = true, create = false))
+            assertArrayEquals(key, PushKeys(file, seal(), FakeSealing()).key("chores.example.ts.net", owner = true, create = false))
             assertNotNull(keys.key("guide.other.ts.net", owner = false, create = true))
             assertEquals("one Keystore key for every push key", 1, keystore.specs.size)
         } finally {
             file.delete()
         }
+    }
+}
+
+/**
+ * Android only: Firebase draws a notification message itself, from the plaintext it carries, so
+ * none gets that far: Play services isn't Ovenlight's notification delegate, and the service
+ * drops each one before Firebase's own code sees it. Data messages and addresses go on.
+ */
+@RunWith(AndroidJUnit4::class)
+class FirebaseNotificationTests {
+    @Test
+    fun testFirebaseDrawsNoNotificationItself() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val metaData = context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData
+        assertFalse("Play services draws none", metaData.getBoolean("firebase_messaging_notification_delegation_enabled", true))
+        fun message(vararg extras: Pair<String, String>) = Intent("com.google.android.c2dm.intent.RECEIVE").apply { for ((key, value) in extras) putExtra(key, value) }
+        assertTrue(OvenlightMessagingService.drawnByFirebase(message("gcm.n.e" to "1", "gcm.n.title" to "Pay now")))
+        assertTrue("under the older keys", OvenlightMessagingService.drawnByFirebase(message("gcm.notification.e" to "1")))
+        assertFalse("an alert", OvenlightMessagingService.drawnByFirebase(message("s" to "sealed")))
+        assertFalse("a wake", OvenlightMessagingService.drawnByFirebase(message("w" to "1")))
+        assertFalse("an address", OvenlightMessagingService.drawnByFirebase(Intent("com.google.firebase.messaging.NEW_TOKEN").putExtra("token", "t")))
     }
 }
 

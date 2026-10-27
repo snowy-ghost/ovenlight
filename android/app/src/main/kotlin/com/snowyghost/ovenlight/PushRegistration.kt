@@ -2,7 +2,6 @@ package com.snowyghost.ovenlight
 
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CoroutineScope
@@ -24,8 +23,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * mailbox, and with a push address once one is wanted. A registration goes without an address
  * until a connector's reply says it has something to send (`push`): then Firebase starts, and
  * every app registers again with its address. Once no reply says so, Firebase's registration
- * and installation ID go, tried again until Google confirms, and every app registers again
- * without one. Main thread only, like the nodes; [scope] runs on it.
+ * and installation ID go, whether or not its start gave an address, tried again until Google
+ * confirms, and every app registers again without one. Main thread only, like the nodes;
+ * [scope] runs on it.
  */
 class PushRegistration(
     private val keys: PushKeys,
@@ -38,9 +38,10 @@ class PushRegistration(
     private val log: (String) -> Unit = {},
 ) {
     /**
-     * What each connector took this launch. Each launch sends every registration once more, so
-     * a connector that lost them, or was updated to take them, gets them; a connector doesn't
-     * rewrite one that hasn't changed.
+     * What each connector took since Ovenlight last came to the front. Each launch and return
+     * sends every registration once more, so a connector that lost them, or was updated to take
+     * them, gets them, and its answer says what changed there since (Pilot Light bought on
+     * another phone, say); a connector doesn't rewrite one that hasn't changed.
      */
     private val sent = ConcurrentHashMap<String, String>()
     private val sending = mutableSetOf<String>()
@@ -65,7 +66,7 @@ class PushRegistration(
         get() = preferences.getString(WANTED_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
         set(value) = preferences.putString(WANTED_KEY, json.encodeToString(value.sorted()))
 
-    /** The hosts whose connector's last reply said the app can send this phone notifications. */
+    /** The hosts whose connector's last reply said it has Pilot Light (`notifies`), so the app can send this phone notifications. */
     private var notifying: Set<String>
         get() = preferences.getString(NOTIFIES_KEY)?.let { runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull() }.orEmpty()
         set(value) = preferences.putString(NOTIFIES_KEY, json.encodeToString(value.sorted()))
@@ -75,10 +76,24 @@ class PushRegistration(
         get() = preferences.getString(ADDRESS_KEY)
         private set(value) = if (value == null) preferences.remove(ADDRESS_KEY) else preferences.putString(ADDRESS_KEY, value)
 
-    /** Firebase's registration and installation ID are owed a deletion Google hasn't confirmed (rule 6). */
+    /**
+     * Firebase was started, whether or not it gave an address, and Google hasn't confirmed its
+     * registration and installation ID deleted since: they go once no connector wants an
+     * address (rule 6).
+     */
     private var deleteOwed: Boolean
         get() = preferences.getBoolean(DELETE_OWED_KEY)
         set(value) = if (value) preferences.putBoolean(DELETE_OWED_KEY, true) else preferences.remove(DELETE_OWED_KEY)
+
+    /** A connector has something to send this phone, and Firebase can run here. */
+    private val wantsAddress: Boolean get() = wanted.isNotEmpty() && address.available
+
+    /**
+     * What Firebase last failed at since Ovenlight came to the front: a start that gave no
+     * address (true) or a deletion Google didn't confirm (false). It's tried again after the
+     * next return, not at each look or reply, and a deletion also by [retryDelete].
+     */
+    private var failed: Boolean? = null
 
     /** A reply said an app can send notifications (see [askFor]). */
     var onNotifies: () -> Unit = {}
@@ -89,10 +104,15 @@ class PushRegistration(
     /** Firebase is starting or stopping. */
     private var changingAddress = false
 
-    /** Registers each app whose computer answered its node's last look, when due, and sends each removal still owed. */
+    /**
+     * Registers each app whose computer answered its node's last look, when due, and sends each
+     * removal still owed. A start of Firebase that gave no address, or a deletion Google didn't
+     * confirm, is tried again first, once after each return to the front ([failed]).
+     */
     fun registerAll(apps: List<WebApp>) {
         this.apps = apps
         makeChannels(apps)
+        followWanted()
         retryPending()
         for (app in apps) {
             if (!app.hasConnector) continue
@@ -100,6 +120,15 @@ class PushRegistration(
             if (node.state.value != NodeState.Ready || node.answers.value?.get(Discovery.normalizedHost(app.host)) != true) continue
             registerIfDue(app, node)
         }
+    }
+
+    /**
+     * Ovenlight came to the front: every app registers again at its computer's next answer (see
+     * [sent]), and what Firebase last failed at is tried again ([failed]).
+     */
+    fun cameToFront() {
+        sent.clear()
+        failed = null
     }
 
     /**
@@ -118,7 +147,7 @@ class PushRegistration(
     /** [session]: a session through the app's node, null while it can't make one. */
     internal fun registerIfDue(app: WebApp, session: () -> Send?) {
         val host = Discovery.normalizedHost(app.host)
-        // One sent stands until something it says changes (see registerAgain), unless copies were missed since.
+        // One sent stands until something it says changes (see registerAgain) or Ovenlight comes to the front, unless copies were missed since.
         if ((sent.containsKey(host) && misses.counts(host) == null) || host in sending || host in pending) return
         val send = session() ?: return
         sending += host
@@ -150,7 +179,7 @@ class PushRegistration(
     /**
      * The registration the app's connector is owed, with the app's key, made on first use, and
      * the copies missed since the last one, which ride along and are counted once. Due once each
-     * launch and again whenever it changes. Null while none is due.
+     * launch and return to the front, and again whenever it changes. Null while none is due.
      */
     fun due(app: WebApp): Pair<String, CopyMisses.Counts?>? {
         val host = Discovery.normalizedHost(app.host)
@@ -167,6 +196,14 @@ class PushRegistration(
     fun sleep(): Boolean = notices.enabled && notices.allows(PushChannels.COMPUTERS)
 
     fun isOn(app: WebApp): Boolean = Discovery.normalizedHost(app.host) !in off
+
+    /**
+     * The app's computer said it has Pilot Light at its last answer to this phone's
+     * registration: only then is the mailbox asked for the app's copy, since a computer without
+     * it keeps none there, and each ask would tell the relay this phone's address and when its
+     * computer is down.
+     */
+    fun hasPilotLight(host: String): Boolean = Discovery.normalizedHost(host) in notifying
 
     /** The app's menu: turns its notifications on or off for this phone, and tells its connector now if it can, else the next time it answers. */
     fun setOn(on: Boolean, app: WebApp) {
@@ -190,10 +227,15 @@ class PushRegistration(
         if (notifies) onNotifies()
     }
 
-    /** Firebase gave a new address: every app registers again with it. */
+    /**
+     * Firebase gave a new address, or the one a start stopped waiting for while a connector
+     * still wants one: every app registers again with it.
+     */
     fun addressChanged(new: String) {
-        if (fcmAddress == null || fcmAddress == new) return
+        if (fcmAddress == new) return
+        if (fcmAddress == null && (changingAddress || !wantsAddress)) return
         fcmAddress = new
+        deleteOwed = true
         registerAgain()
         onAddress()
     }
@@ -223,34 +265,37 @@ class PushRegistration(
 
     /**
      * Starts Firebase when a connector has something to send and there's no address yet, and
-     * deletes Firebase's registration when none has. A start that gives no address waits for
-     * the next reply, and a deletion Google doesn't confirm is owed (see [retryDelete]).
+     * deletes Firebase's registration when none has and a deletion is owed. A start that gives
+     * no address in time takes the one Firebase hands over later ([addressChanged]), and a start
+     * or deletion that doesn't go through is tried again after the next return to the front
+     * ([failed]), a deletion also by [retryDelete].
      */
     private fun followWanted() {
-        if (changingAddress) return
-        val want = wanted.isNotEmpty() && address.available
-        if (want == (fcmAddress != null)) return
+        val want = wantsAddress
+        val due = if (want) fcmAddress == null else fcmAddress != null || deleteOwed
+        if (changingAddress || !due || want == failed) return
         changingAddress = true
+        val before = fcmAddress
         scope.launch {
             try {
                 if (want) {
-                    address.register()?.let {
-                        fcmAddress = it
-                        deleteOwed = false
-                    }
+                    // Firebase keeps what a start makes, whether or not it gives an address.
+                    deleteOwed = true
+                    address.register()?.let { fcmAddress = it }
                 } else {
                     // No registration goes out with it from here on, whatever Google answers.
                     fcmAddress = null
-                    deleteOwed = true
                     if (address.delete()) deleteOwed = false
                 }
             } finally {
                 changingAddress = false
             }
-            if (want != (fcmAddress != null)) return@launch
-            log(if (want) "notifications: Firebase started" else "notifications: Firebase's registration deleted")
-            registerAgain()
-            if (want) onAddress()
+            failed = want.takeIf { if (want) fcmAddress == null else deleteOwed }
+            if (failed == null) log(if (want) "notifications: Firebase started" else "notifications: Firebase's registration deleted")
+            if (fcmAddress != before) {
+                registerAgain()
+                if (want) onAddress()
+            }
             // A reply that came meanwhile.
             followWanted()
         }
@@ -258,23 +303,12 @@ class PushRegistration(
 
     /**
      * Tries again a deletion Google didn't confirm, at each launch and when the network comes
-     * back, starting nothing else.
+     * back, while no connector wants an address, starting nothing else.
      */
     fun retryDelete() {
-        if (!deleteOwed || changingAddress || fcmAddress != null) return
-        changingAddress = true
-        scope.launch {
-            try {
-                if (address.delete()) {
-                    deleteOwed = false
-                    log("notifications: Firebase's registration deleted")
-                }
-            } finally {
-                changingAddress = false
-            }
-            // A reply that came meanwhile.
-            followWanted()
-        }
+        if (wantsAddress) return
+        if (failed == false) failed = null
+        followWanted()
     }
 
     /** One channel for each app with a connector, named after it, and one for the sleep alert on an owner's phone; the rest go. */
@@ -411,12 +445,8 @@ class PushRegistration(
 
         /** Posts a registration. Null when the connector couldn't be reached. */
         suspend fun post(body: String, host: String, send: Send): Outcome? {
-            val answer = try {
+            val answer = fetchOrNull {
                 send(Request.Builder().url("https://$host/__ovenlight/push").post(body.toRequestBody("application/json".toMediaType())).build())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
             } ?: return null
             return when {
                 answer.status == 200 -> runCatching { json.decodeFromString<Reply>(answer.body.decodeToString()) }.getOrNull()

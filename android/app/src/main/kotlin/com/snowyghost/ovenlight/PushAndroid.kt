@@ -147,6 +147,12 @@ private suspend fun Task<*>?.succeeded(): Boolean = this != null && suspendCance
 // onRegistered replaces onNewToken in Firebase Messaging 26, under register() (see FirebasePush).
 @SuppressLint("MissingFirebaseInstanceTokenRefresh")
 class OvenlightMessagingService : FirebaseMessagingService() {
+    /** Every intent Firebase hands the service: a message Firebase would draw itself goes no further (see [drawnByFirebase]). */
+    override fun handleIntent(intent: Intent) {
+        if (drawnByFirebase(intent)) return
+        super.handleIntent(intent)
+    }
+
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
         runBlocking { withTimeoutOrNull(18.seconds) { withContext(Dispatchers.Main) { OvenlightApp.model.pushReceived(data) } } }
@@ -155,6 +161,16 @@ class OvenlightMessagingService : FirebaseMessagingService() {
     /** Firebase's address, after each register() and whenever Firebase replaces it. */
     override fun onRegistered(token: String) {
         runBlocking { withContext(Dispatchers.Main) { OvenlightApp.model.pushRegistered(token) } }
+    }
+
+    companion object {
+        /**
+         * A notification message, which Firebase would draw itself from the plaintext it carries,
+         * as Ovenlight's notification, past its code. The relay sends data messages only, so one
+         * of these comes from someone else who holds the Firebase project's credentials.
+         */
+        fun drawnByFirebase(intent: Intent): Boolean =
+            intent.extras?.let { it.getString("gcm.n.e") == "1" || it.getString("gcm.notification.e") == "1" } == true
     }
 }
 
