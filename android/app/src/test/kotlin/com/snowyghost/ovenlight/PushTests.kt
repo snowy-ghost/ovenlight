@@ -8,6 +8,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -595,6 +597,34 @@ class PushTests {
         assertNull(keys.key("chores.example.ts.net", owner = true, create = true))
         keys.delete("chores.example.ts.net")
         assertEquals("{not json", file.readText())
+    }
+
+    /**
+     * Android only: a Keystore that keeps refusing, or a keys file that can't be written, makes
+     * no key, and its registration waits for the next look instead of ending Ovenlight.
+     */
+    @Test
+    fun testAKeyThatCantBeKeptIsNone() {
+        val refusing = object : CopySeal {
+            override fun seal(plain: ByteArray, name: String): ByteArray = throw GeneralSecurityException("refused")
+
+            override fun open(sealed: ByteArray, name: String): ByteArray = throw GeneralSecurityException("refused")
+
+            override val isLocked = false
+
+            override fun newKey() = throw ProviderException("no key")
+        }
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val refused = PushKeys(File(temp.root, "refused.json"), refusing, sealing)
+        assertNull(refused.key(app.host, owner = true, create = true))
+        assertNull("no registration is due", PushRegistration(refused, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress()).due(app))
+        // Its folder is a file.
+        val unwritable = PushKeys(File(temp.newFile("taken"), "keys.json"), KeySeal.random(), sealing)
+        assertNull(unwritable.key(app.host, owner = true, create = true))
     }
 }
 

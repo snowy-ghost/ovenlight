@@ -81,21 +81,27 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     @Serializable
     private class Saved(val owner: Boolean, val key: String)
 
-    /** The app's key, which the app makes and keeps on first use ([create]). [owner]: the owner's own app, whose connector's sleep alert opens with it. */
+    /**
+     * The app's key, which the app makes and keeps on first use ([create]). [owner]: the owner's
+     * own app, whose connector's sleep alert opens with it. Null while one can't be kept, as
+     * while Keystore refuses or the file can't be written: what needs it waits for the next try.
+     */
     @Synchronized
     fun key(host: String, owner: Boolean, create: Boolean): ByteArray? {
         val name = Discovery.normalizedHost(host)
         val saved = read() ?: return null
         saved[name]?.let { found ->
             opened(name, found)?.let { key ->
-                if (found.owner != owner) write(saved + (name to Saved(owner, found.key)))
+                if (found.owner != owner) runCatching { write(saved + (name to Saved(owner, found.key))) }
                 return key
             }
         }
         if (!create) return null
-        val key = sealing.newPushKey()
-        write(saved + (name to Saved(owner, Base64.getEncoder().encodeToString(sealed(key, name)))))
-        return key
+        return runCatching {
+            val key = sealing.newPushKey()
+            write(saved + (name to Saved(owner, Base64.getEncoder().encodeToString(sealed(key, name)))))
+            key
+        }.getOrNull()
     }
 
     /** Every app's key, for a notification or a wake's record to be tried with, and for the keys of apps gone to be found and forgotten (see PushRegistration). */
