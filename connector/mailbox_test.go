@@ -2469,6 +2469,36 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 		s.refuseFor(nil)
 	}})
+	// A removal while a full box holds the mailbox goes at once: it takes no room.
+	cases = append(cases, scenario{"36 a removal while the mailbox is full", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		sam := s.guest("coach", "Sam", samDev)
+		tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		s.round(0)
+		manifests := 0
+		s.refuseFor(func(path string) *push.Error {
+			if strings.HasPrefix(path, "/v1/box/"+push.BoxManifest+"/") {
+				if manifests++; manifests <= 2 {
+					return &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota}
+				}
+			}
+			return nil
+		})
+		s.write("coach")
+		s.live(mailboxAfterWrite)
+		if s.d.pilot.view().MailboxHeldUntil == nil {
+			t.Fatal("no hold after both copies were past the quota")
+		}
+		s.live(5 * time.Minute)
+		s.remove(sam)
+		tablet.want = mailbox.KindRemoved
+		if s.tick(0); s.manifest(tablet).Kind != mailbox.KindRemoved {
+			t.Errorf("the removal's round, the mailbox full: %+v", s.manifest(tablet))
+		}
+		s.refuseFor(nil)
+		s.live(time.Hour)
+	}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := newScene(t, "")

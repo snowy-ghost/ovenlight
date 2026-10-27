@@ -115,12 +115,17 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 // on), so a poke also ends the wait after rounds the relay didn't answer, which writes and
 // registrations wait out: a removal or a new invite's starter goes as soon as the relay
 // answers again. The wait's length stays, so a round it doesn't answer waits longer still.
+// It ends the hold after a full box too, which they also wait out: a removal takes no
+// room, and what the owner changed may have freed some.
 func (p *pilot) pokeMailbox() {
 	if p == nil || p.box == nil {
 		return
 	}
 	p.box.mu.Lock()
 	p.box.poked, p.box.quiet = p.now(), time.Time{}
+	if p.box.holdCode == push.CodeOverQuota {
+		p.box.hold = time.Time{}
+	}
 	p.box.mu.Unlock()
 	select {
 	case p.box.poke <- struct{}{}:
