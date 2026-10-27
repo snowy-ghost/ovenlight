@@ -82,7 +82,7 @@ type mailboxState struct {
 	wrote    map[string]time.Time   // each app's last write through it
 	poked    time.Time              // the last poke
 	resend   map[string]bool        // slots the next round sends whatever their pace (see resend)
-	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID
+	asked    map[string][]time.Time // the wakes asked in the last hour, by address ID, and a copy's by device too ("device:" ID)
 	copied   map[string]time.Time   // the copies sent within the pace, by app and device (see rekeyed)
 }
 
@@ -1108,8 +1108,10 @@ func (r *boxRound) settle(sent []sentSlot) {
 // owed a revocation's wake, which carries the record so a phone with no network can act
 // on it. A phone is asked at most once a round, revocations first, since any wake has it
 // look at its whole mailbox, and twice an hour, past which the relay would hold the wake
-// back while counting it against the day's. A copy's wake the relay doesn't send is lost,
-// and holds back no upload: the phone looks at its next opening. A revocation's is owed
+// back while counting it against the day's. A copy's wakes go twice an hour to its
+// tailnet device too, whatever keys, addresses or apps it registers, so one that keeps
+// changing them can't spend the purchase's wakes. A copy's wake the relay doesn't send is
+// lost, and holds back no upload: the phone looks at its next opening. A revocation's is owed
 // until the relay sends it, finds the address gone or fails for good: while it paces the
 // wake or fails for a moment, the wake goes again at a later round, once the hour allows.
 func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot) {
@@ -1117,16 +1119,23 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 	var devices []push.Device
 	var owed []string   // the slot each device's wake is owed for, "" for a copy's
 	var later time.Time // the next round an owed wake held back here can go in
-	ask := func(to push.Address, record, slot string) {
+	ask := func(to push.Address, record, slot, phone string) {
 		id, at := to.ID(), time.Time{}
+		if phone != "" {
+			phone = "device:" + phone
+		}
 		switch {
 		case slices.ContainsFunc(devices, func(d push.Device) bool { return d.To.ID() == id }):
 			at = r.now.Add(mailboxRetry)
 		case len(box.asked[id]) >= 2:
 			at = box.asked[id][0].Add(time.Hour)
+		case phone != "" && len(box.asked[phone]) >= 2:
 		default:
 			devices, owed = append(devices, push.Device{To: to, Record: record}), append(owed, slot)
 			box.asked[id] = append(box.asked[id], r.now)
+			if phone != "" {
+				box.asked[phone] = append(box.asked[phone], r.now)
+			}
 			return
 		}
 		if slot != "" && (later.IsZero() || at.Before(later)) {
@@ -1144,12 +1153,12 @@ func (r *boxRound) wake(ctx context.Context, proof, conn string, sent []sentSlot
 	}
 	for _, key := range slices.Sorted(maps.Keys(rec.Slots)) {
 		if w := rec.Slots[key].Wake; w != nil {
-			ask(w.To, w.Record, key)
+			ask(w.To, w.Record, key, "")
 		}
 	}
 	for _, s := range sent {
 		if w := s.target.wake; s.changed && w != nil && !s.target.revocation() {
-			ask(*w, "", "")
+			ask(*w, "", "", s.target.phone)
 		}
 	}
 	box.mu.Unlock()

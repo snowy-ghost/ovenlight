@@ -1909,8 +1909,8 @@ func TestMailboxScenarios(t *testing.T) {
 		}},
 		{"21 a phone that keeps changing its key", func(t *testing.T, s *scene) {
 			// A guest's phone that registers a new key at a new address every minute costs
-			// the relay a copy and a wake a pace, as one keeping its key does. One that
-			// removes the app and adds it again gets its copy once the pace ends.
+			// the relay a copy a pace and two wakes an hour, as one keeping its key does.
+			// One that removes the app and adds it again gets its copy once the pace ends.
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			s.guest("coach", "Sam", samDev)
@@ -1934,7 +1934,7 @@ func TestMailboxScenarios(t *testing.T) {
 				}
 			}
 			s.relay.mu.Unlock()
-			if puts := len(s.manifestPuts(from)); puts != 4 || wakes != 4 {
+			if puts := len(s.manifestPuts(from)); puts != 4 || wakes != 2 {
 				t.Fatalf("an hour of new keys: %d copies, %d wakes", puts, wakes)
 			}
 			s.send("coach", samDev, http.MethodPost, pushPath, fmt.Sprintf(`{"key": %q, "remove": true}`, dv.key))
@@ -1946,6 +1946,36 @@ func TestMailboxScenarios(t *testing.T) {
 			s.tick(time.Minute)
 			if !s.current(again) {
 				t.Fatal("the new key got no copy once the pace ended")
+			}
+		}},
+		{"21 a phone that keeps changing its key in three apps", func(t *testing.T, s *scene) {
+			// Each app's copy goes once a pace, but the device is woken twice an hour in all,
+			// whatever keys, addresses and apps it uses.
+			s.addApp("zeta")
+			s.addApp("eta")
+			s.round(0)
+			from := s.requests()
+			ipad := Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nIPad"}
+			for i := range 60 {
+				for j, slug := range []string{"coach", "zeta", "eta"} {
+					dv := newDevice(t, fmt.Sprintf("%04x", 0xe000+3*i+j))
+					if rec := s.send(slug, ipad, http.MethodPost, pushPath, dv.body(true)); rec.Code != 200 {
+						t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+					}
+					s.send(slug, ipad, http.MethodGet, "/", "")
+				}
+				s.tick(time.Minute)
+			}
+			wakes := 0
+			s.relay.mu.Lock()
+			for _, c := range s.relay.requests[from:] {
+				if c.Path == "/v1/wake" {
+					wakes += len(c.Body["devices"].([]any))
+				}
+			}
+			s.relay.mu.Unlock()
+			if puts := len(s.manifestPuts(from)); puts != 3*4 || wakes != 2 {
+				t.Errorf("an hour of new keys in three apps: %d copies, %d wakes", puts, wakes)
 			}
 		}},
 		{"22 the relay out of reach", func(t *testing.T, s *scene) {
