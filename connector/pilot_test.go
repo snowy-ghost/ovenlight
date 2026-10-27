@@ -11,13 +11,18 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
+	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
 	"github.com/snowy-ghost/ovenlight/connector/seal"
 )
 
@@ -1165,9 +1170,47 @@ func TestSweepPush(t *testing.T) {
 		t.Fatalf("after removing Sam: %+v", regs)
 	}
 	d.cfg.Apps = nil
-	d.sweepPush()
+	d.sweepPush(nil)
 	if regs := d.pilot.reg.All(); len(regs) != 0 {
 		t.Fatalf("after unpublishing: %+v", regs)
+	}
+}
+
+// A phone deleted from the tailnet, as the owner deletes a lost one, no longer reaches
+// the apps: the guest sync revokes its copies and forgets it. The tailnet's list speaks
+// only for the apps whose node it holds, and not for a registration made since it came.
+func TestSweepPushDeletedDevice(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	register(n, samDevAfterClaim(t, d), newDevice(t, "b2").body(true))
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318}) // its node signed in to another tailnet
+	notes := d.nodes["notes"]
+	notes.setOwner(d.cfg.Owner)
+	whoIsAs(notes, ownerID)
+	notes.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "https://notes.tail1.ts.net"+pushPath, strings.NewReader(phone.body(true))))
+	d.pilot.setProof("play:mine")
+	f := tsapitest.New()
+	t.Cleanup(f.Close)
+	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach", Tags: []string{policy.AppTag("coach")}}, {ID: "s", NodeID: "nSam", Tags: []string{guestTag}, Authorized: true}}
+	clock.add(time.Since(clock.now()) + time.Hour)
+	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPixel"}, newDevice(t, "c3").body(true))
+
+	d.syncOnce()
+	var left []string
+	for _, reg := range d.pilot.reg.All() {
+		left = append(left, reg.App+" "+reg.Device)
+	}
+	slices.Sort(left)
+	if want := []string{"coach nPixel", "coach nSam", "notes nMBP"}; !slices.Equal(left, want) {
+		t.Fatalf("registrations after the sync: %v, want %v", left, want)
+	}
+	if pending := d.pilot.box.ledger.Read().Pending; len(pending) != 1 || pending[0].Key != phone.key || pending[0].App != "coach" || pending[0].Kind != mailbox.KindRemoved {
+		t.Errorf("revocations: %+v", pending)
 	}
 }
 

@@ -456,7 +456,8 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   which anyone holding its token could send, shows Apple's generic text quietly on an
   iPhone and nothing on Android.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
-  guest is removed, and for every device of an unpublished app.
+  guest is removed, for every device of an unpublished app, and once the
+  [sync](#revocation) finds the device deleted from the tailnet, yours included.
 
 ### In the mailbox
 

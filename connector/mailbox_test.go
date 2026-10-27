@@ -724,7 +724,7 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 			s.d.sh.mu.Unlock()
 			s.round(time.Minute)
-			s.d.sweepPush()
+			s.d.sweepPush(nil)
 			s.round(time.Minute)
 			lee.want = mailbox.KindRemoved
 			if got := s.manifest(lee); got.Kind != mailbox.KindRemoved {
@@ -815,7 +815,7 @@ func TestMailboxScenarios(t *testing.T) {
 			s.d.cfg.Apps = nil
 			delete(s.d.nodes, "coach")
 			s.d.mu.Unlock()
-			s.d.sweepPush()
+			s.d.sweepPush(nil)
 			s.round(time.Minute)
 			for _, p := range []*phone{owner, tablet} {
 				if got := s.manifest(p); got.Kind != mailbox.KindRemoved {

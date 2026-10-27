@@ -788,8 +788,10 @@ func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
 }
 
 // sweepPush forgets the registrations of apps no longer published and of devices that
-// no longer reach their app. With no config file read, it forgets none.
-func (d *daemon) sweepPush() {
+// no longer reach their app: with inTailnet, the guest sync's from the tailnet's device
+// list, also of devices it says the tailnet no longer holds. With no config file read, it
+// forgets none.
+func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	if d.pilot == nil {
 		return
 	}
@@ -809,7 +811,8 @@ func (d *daemon) sweepPush() {
 	}); err != nil {
 		log.Printf("notifications: renaming the registrations of moved devices: %v", err)
 	}
-	keep := d.reachesApp(cfg)
+	reaches := d.reachesApp(cfg)
+	keep := func(reg push.Registration) bool { return reaches(reg) && (inTailnet == nil || inTailnet(reg)) }
 	// The mailbox learns of each first, so a round that finds the registration gone also
 	// finds its revocation.
 	d.pilot.revokeCopies(slices.DeleteFunc(d.pilot.reg.All(), keep))

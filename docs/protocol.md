@@ -256,7 +256,8 @@ once when the person turns the app's notifications on or off in its menu, and se
 days at most. The connector keeps one registration for each app and device, and for each
 app and person's key, since one phone can reach it as two tailnet devices. Two phones keep
 two, with or without an address. It forgets one once the device no longer reaches the app
-or the push service no longer takes its address. How messages are sealed:
+(as once its sync with the tailnet finds the device deleted) or the push service no
+longer takes its address. How messages are sealed:
 [security.md](security.md#pilot-light).
 
 ### `POST /__ovenlight/feedback`
