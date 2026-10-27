@@ -1214,6 +1214,28 @@ func TestSweepPushDeletedDevice(t *testing.T) {
 	}
 }
 
+// An owner's phone the sweep forgets leaves the sleep alert the relay holds, which names
+// the computer and its apps, at the next check-in the relay takes, not the next one due.
+func TestSweepPushLeavesTheSleepAlert(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	register(n, ownerID, phone.body(true))
+	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPixel"}, newDevice(t, "b2").body(true))
+	d.pilot.setProof("play:mine")
+	d.heartbeat()
+	d.sweepPush(func(reg push.Registration) bool { return reg.Device != "nPixel" })
+	clock.add(time.Minute)
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	if len(beats) != 2 {
+		t.Fatalf("check-ins: %d, not 2", len(beats))
+	}
+	if down := beats[1].Body["down"].([]any); len(down) != 1 || tokenOf(down[0]) != phone.token {
+		t.Errorf("the sleep alert after the sweep went to %v", down)
+	}
+}
+
 func TestSleepAlertHeartbeats(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	n := d.nodes["coach"]

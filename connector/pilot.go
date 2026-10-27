@@ -862,10 +862,16 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	keep := func(reg push.Registration) bool { return reaches(reg) && (inTailnet == nil || inTailnet(reg)) }
 	// The mailbox learns of each first, so a round that finds the registration gone also
 	// finds its revocation.
-	d.pilot.revokeCopies(slices.DeleteFunc(d.pilot.reg.All(), keep))
+	gone := slices.DeleteFunc(d.pilot.reg.All(), keep)
+	d.pilot.revokeCopies(gone)
 	err := d.pilot.reg.Keep(keep)
 	if err != nil {
 		log.Printf("notifications: forgetting devices that no longer reach their apps: %v", err)
+	}
+	// The relay's armed sleep alert, sealed for the owner's phones, leaves a phone gone at
+	// the next check-in it takes.
+	if slices.ContainsFunc(gone, func(reg push.Registration) bool { return reg.Owner && reg.Sleep && reg.To != nil }) {
+		d.pilot.pokeHeartbeat()
 	}
 }
 
