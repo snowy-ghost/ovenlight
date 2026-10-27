@@ -2,7 +2,6 @@ package com.snowyghost.ovenlight
 
 import java.time.Instant
 import java.util.UUID
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -460,13 +459,7 @@ class GuestManager(
             for (host in through + invite.host) {
                 val timeout = Claim.tryTimeout((deadline - now()).milliseconds).inWholeMilliseconds
                 val session = node.makeSession(timeout, timeout) ?: break
-                val response = try {
-                    session(Claim.request(invite, host, waited, name))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                } ?: continue
+                val response = fetchOrNull { session(Claim.request(invite, host, waited, name)) } ?: continue
                 val step = Claim.interpret(response.status, response.header(ConnectorError.header), response.body, group = invite.isGroup)
                 if (step != Claim.Step.Retry) return step
                 log("claim answered ${response.status}, trying again")
