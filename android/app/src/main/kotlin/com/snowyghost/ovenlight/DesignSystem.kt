@@ -441,12 +441,11 @@ fun View.dialogWindow(): Window? = generateSequence(parent) { it.parent }.firstN
 /**
  * For a full-screen dialog that draws behind the bars (`decorFitsSystemWindows = false`): its
  * window sets the bars' icons for the theme, as the activity's does, or light mode would get
- * white icons on cream.
+ * white icons on cream. A screen that's [dark] whatever the theme gets light icons.
  */
 @Composable
-fun FullScreenDialogBars() {
+fun FullScreenDialogBars(dark: Boolean = isSystemInDarkTheme()) {
     val view = LocalView.current
-    val dark = isSystemInDarkTheme()
     DisposableEffect(view, dark) {
         view.dialogWindow()?.let { window ->
             WindowCompat.getInsetsController(window, window.decorView).apply {

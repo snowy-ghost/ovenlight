@@ -108,7 +108,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.net.URI
@@ -550,7 +549,8 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
 @Composable
 private fun InviteScannerView(found: (String) -> Unit, cancel: () -> Unit) {
     Dialog(onDismissRequest = cancel, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        FullScreenDialogBars()
+        // Light icons on the camera's black, in light mode too.
+        FullScreenDialogBars(dark = true)
         val context = LocalContext.current
         val allowed = { ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED }
         var permitted by remember { mutableStateOf(allowed()) }
@@ -644,7 +644,8 @@ object InviteScanner {
         val source = PlanarYUVLuminanceSource(luminance, rowStride, height, 0, 0, width, height, false)
         val text = try {
             QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)), hints).text
-        } catch (_: ReaderException) {
+        } catch (_: Exception) {
+            // Not only ReaderException: anything thrown on the camera's thread would end the app.
             return null
         }
         return text.takeIf { uri(it)?.let(InviteLink::isInvite) == true }
