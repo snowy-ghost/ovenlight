@@ -1916,6 +1916,9 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(reach, .reached)
         XCTAssertEqual(CopyStore.shared.person(of: app.dataStoreID), "guest:p-annie", "the gate's whoami kept the phone Sam's")
         XCTAssertNil(router.openApp, "Sam's copy stayed on screen")
+        let membershipID = try XCTUnwrap(app.membershipID)
+        XCTAssertEqual(NodeManager.shared.memberships[membershipID]?.guestName, "Sam", "the gate renamed the phone")
+        XCTAssertEqual(GuestManager.shared.notice?.title, "Now Shared as Annie", "the notice didn't name the gate's whoami's person")
         for _ in 0..<50 where CopyStore.shared.exists(app.dataStoreID) { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the page kept Sam's copy")
         XCTAssertNil(webView.superview, "the pool kept the page")
@@ -1931,7 +1934,6 @@ final class KeepWarmSessionTests: XCTestCase {
         router.appAppeared(app)
         let guests = GuestManager.shared
         guests.notice = nil
-        addTeardownBlock { @MainActor in guests.notice = nil }
         node.pretend(readyWith: StubProtocol.session(), answering: [Discovery.normalizedHost(app.host): true])
         StubProtocol.answers["/__ovenlight/whoami"] = (200, [:], Data(#"{"role":"guest","user":"Annie","userId":"guest:p-annie"}"#.utf8))
         await node.rediscover()
@@ -1979,12 +1981,13 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(KeepWarmSession.fetches[app.dataStoreID], "the whoami dropped the copy")
     }
 
-    /// Opens `app` on a router of the test's own, as the one on screen.
+    /// Opens `app` on a router of the test's own, as the one on screen. The notice a move of it
+    /// leaves goes with the test.
     private func onScreen(_ app: WebApp) throws -> Router {
         let guests = GuestManager.shared
         let (router, launcher) = (Router(), guests.router)
         guests.router = router
-        addTeardownBlock { @MainActor in guests.router = launcher }
+        addTeardownBlock { @MainActor in (guests.router, guests.notice) = (launcher, nil) }
         router.open(app)
         NodeManager.shared.openApp = { router.openOrOpening }
         return router

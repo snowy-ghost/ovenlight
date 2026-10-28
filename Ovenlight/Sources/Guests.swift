@@ -270,9 +270,9 @@ struct GuestNotice: Identifiable, Equatable {
         GuestNotice(title: ConnectionCopy.noLongerSharedTitle, message: ConnectionCopy.noLongerShared(apps: apps, owner: owner))
     }
 
-    /// A move closed `apps` on screen: `name` is the new person, as the moving whoami gives them.
-    static func moved(owner: String, to name: String?, apps: [String]) -> GuestNotice {
-        GuestNotice(title: ConnectionCopy.movedTitle(to: name), message: ConnectionCopy.moved(apps: apps, owner: owner, to: name))
+    /// A move closed `app` on screen: `name` is the new person, as the moving whoami gives them.
+    static func moved(owner: String, to name: String?, app: String) -> GuestNotice {
+        GuestNotice(title: ConnectionCopy.movedTitle(to: name), message: ConnectionCopy.moved(app: app, owner: owner, to: name))
     }
 
     /// The join that brings its screen back to the name field, when there's one to bring back.
@@ -342,12 +342,12 @@ final class GuestManager: ObservableObject {
         // A change that closes the copy on screen says so, with the name the same answer gives.
         node.onPersonID = { [weak self] host, person, name in
             guard let self else { return }
-            var closed: [WebApp] = []
+            var closed: WebApp?
             for app in registry?.apps ?? [] where app.membershipID == id && Discovery.normalizedHost(app.host) == host {
-                if CopyStore.shared.see(person, for: app.dataStoreID), nodes.dropCopy(of: app) { closed.append(app) }
+                if CopyStore.shared.see(person, for: app.dataStoreID), nodes.dropCopy(of: app) { closed = app }
             }
-            guard let first = closed.first else { return }
-            let notice = GuestNotice.moved(owner: first.sharedBy ?? "Its owner", to: name, apps: closed.map(\.name))
+            guard let closed else { return }
+            let notice = GuestNotice.moved(owner: closed.sharedBy ?? "Its owner", to: name, app: closed.name)
             router?.afterClear { self.notice = notice }
         }
         // The connector can't say "not invited" through a path that's gone: the owner
