@@ -1,11 +1,12 @@
 package com.snowyghost.ovenlight
 
 import android.text.format.DateFormat
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -434,10 +435,10 @@ class KeepWarmSession(
 // The copy's words. Shared copy says "phone"; Android's own words are sentence case.
 
 /** The label over a page that shows a copy, in the chrome's pill. */
-fun ConnectionCopy.copyFrom(made: Instant, now: Instant = Instant.now()) = "Copy from ${copyTime(made, now)}"
+fun ConnectionCopy.copyFrom(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Copy from ${copyTime(made, now, hours24)}"
 
 /** The same, short enough for the chrome's handle: the time, or the day without its year. */
-fun ConnectionCopy.copyTag(made: Instant, now: Instant = Instant.now()) = "Copy ${if (sameDay(made, now)) time(made) else day(made, "MMMd")}"
+fun ConnectionCopy.copyTag(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Copy ${if (sameDay(made, now)) time(made, hours24) else day(made, "MMMd")}"
 
 /** Whose computer a copy waits for, as the person reading it says it: [owner]'s, or for their own app, theirs. */
 fun ConnectionCopy.computer(owner: String?) = owner?.let { "$it’s computer" } ?: "your computer"
@@ -450,7 +451,7 @@ val ConnectionCopy.lookingTag get() = "Looking…"
 val ConnectionCopy.notSaved get() = "Not saved: this is a copy"
 val ConnectionCopy.notSavedTag get() = "Not saved"
 
-fun ConnectionCopy.showingCopy(made: Instant, now: Instant = Instant.now()) = "Showing a copy from ${copyTime(made, now)}"
+fun ConnectionCopy.showingCopy(made: Instant, now: Instant = Instant.now(), hours24: Boolean) = "Showing a copy from ${copyTime(made, now, hours24)}"
 
 fun ConnectionCopy.liveAgain(app: String) = "$app is live again"
 
@@ -461,16 +462,16 @@ val ConnectionCopy.copyTitle get() = "This is a copy"
 /** What tapping the pill's copy label does, for TalkBack. */
 val ConnectionCopy.aboutCopy get() = "Show what this copy is"
 
-/** The time a copy was made today, the day this year, or the day and year before that. */
-fun ConnectionCopy.copyTime(made: Instant, now: Instant = Instant.now()): String = when {
-    sameDay(made, now) -> time(made)
+/** The time a copy was made today, on the phone's 12 or 24-hour clock ([hours24]), the day this year, or the day and year before that. */
+fun ConnectionCopy.copyTime(made: Instant, now: Instant = Instant.now(), hours24: Boolean): String = when {
+    sameDay(made, now) -> time(made, hours24)
     made.atZone(ZoneId.systemDefault()).year == now.atZone(ZoneId.systemDefault()).year -> day(made, "MMMd")
     else -> day(made, "yMMMd")
 }
 
 /** [appDown] when the computer answers and the app on it is what doesn't. */
-fun ConnectionCopy.copyDetail(app: String, owner: String?, made: Instant, now: Instant = Instant.now(), offline: Boolean = false, appDown: Boolean = false): String {
-    val copy = "this is $app as it was ${if (sameDay(made, now)) "at" else "on"} ${copyTime(made, now)}"
+fun ConnectionCopy.copyDetail(app: String, owner: String?, made: Instant, now: Instant = Instant.now(), hours24: Boolean, offline: Boolean = false, appDown: Boolean = false): String {
+    val copy = "this is $app as it was ${if (sameDay(made, now)) "at" else "on"} ${copyTime(made, now, hours24)}"
     return when {
         offline -> "This phone is offline, so $copy. Changes are off until you’re back online."
         appDown -> "$app isn’t responding on ${computer(owner)}, so $copy. Changes are off until it’s back."
@@ -480,7 +481,12 @@ fun ConnectionCopy.copyDetail(app: String, owner: String?, made: Instant, now: I
 
 private fun sameDay(a: Instant, b: Instant) = a.atZone(ZoneId.systemDefault()).toLocalDate() == b.atZone(ZoneId.systemDefault()).toLocalDate()
 
-private fun time(at: Instant): String = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(at)
+private fun time(at: Instant, hours24: Boolean): String =
+    DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.getDefault(), if (hours24) "Hm" else "hm")).withZone(ZoneId.systemDefault()).format(at)
+
+/** Whether the phone's clock is set to 24 hours, which copy times follow, as the status bar does. */
+@Composable
+fun hours24(): Boolean = DateFormat.is24HourFormat(LocalContext.current)
 
 /** The day in the locale's own order for [skeleton], such as "Oct 20" for MMMd. */
 private fun day(at: Instant, skeleton: String): String =

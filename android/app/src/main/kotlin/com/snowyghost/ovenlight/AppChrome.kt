@@ -867,10 +867,11 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     }
     // TalkBack hears the switch, as a reader sees the label: to the copy as it opens, and back
     // once a live page has loaded.
+    val hours24 = hours24()
     LaunchedEffect(page) {
         var was = page.copyMade.value
         page.copyMade.collect { made ->
-            if (made != null && was == null) launch { announcer.say(ConnectionCopy.showingCopy(made)) }
+            if (made != null && was == null) launch { announcer.say(ConnectionCopy.showingCopy(made, hours24 = hours24)) }
             if (made == null) aboutCopy = false
             was = made
         }
@@ -931,7 +932,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
         controller,
         header,
         copy = copyMade?.takeIf { loaded }?.let { made ->
-            CopyLabel.of(made, app.sharedBy, looking, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive })
+            CopyLabel.of(made, app.sharedBy, looking, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
         },
     )
     val made = copyMade
@@ -939,7 +940,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
         AlertDialog(
             onDismissRequest = { aboutCopy = false },
             title = { Text(ConnectionCopy.copyTitle) },
-            text = { Text(ConnectionCopy.copyDetail(app.name, app.sharedBy, made, offline = !online, appDown = !page.copyLooksForLive)) },
+            text = { Text(ConnectionCopy.copyDetail(app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive)) },
             confirmButton = { TextButton(onClick = { aboutCopy = false }) { Text(stringResource(R.string.ok)) } },
             dismissButton = {
                 TextButton(onClick = {
