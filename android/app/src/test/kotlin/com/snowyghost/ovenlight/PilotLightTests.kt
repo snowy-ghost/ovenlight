@@ -1139,6 +1139,19 @@ class PilotLightTests {
         assertEquals("Sam waited less than a minute to join.", PilotLightCopy.counts(decoded.status.apps[0]))
     }
 
+    /** The connector reads HH:MM in ASCII digits only, whatever the phone's language writes. */
+    @Test
+    fun testQuietHoursGoOutInASCIIDigitsInEveryLocale() {
+        val saved = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
+            val body = SleepAlertChange(SleepAlert(on = true), SleepAlert(on = true, quiet = QuietHours.NIGHT)).body
+            assertEquals("""{"quiet":{"from":"23:00","to":"07:00"}}""", body.toString())
+        } finally {
+            java.util.Locale.setDefault(saved)
+        }
+    }
+
     /**
      * Changes from the sheet go one after another, each sending only what differs from the
      * computer's last answer by then, while the settings wanted show at once. A look sent before

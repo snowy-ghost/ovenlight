@@ -9,6 +9,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
 import java.util.Base64
+import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -155,7 +156,7 @@ data class QuietHours(val from: LocalTime, val to: LocalTime) {
         private fun time(text: String): LocalTime? =
             Regex("([01][0-9]|2[0-3]):([0-5][0-9])").matchEntire(text)?.let { LocalTime.of(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
 
-        private fun wire(time: LocalTime) = "%02d:%02d".format(time.hour, time.minute)
+        private fun wire(time: LocalTime) = String.format(Locale.ROOT, "%02d:%02d", time.hour, time.minute)
     }
 }
 
