@@ -511,7 +511,9 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   hours, as a time, on each check-in whose alert would land in them, and roughly when
   they start: a computer awake then starts sending that time about 11 minutes before they
   begin. It learns when the connector stops, from a last check-in that holds the alert
-  15 minutes for a restart, and when it's uninstalled, from the stop that ends the watch.
+  15 minutes for a restart (so the alert of a stop that never comes back arrives about 26
+  minutes after it, and on Windows, where a restart sends no last check-in, on the usual
+  schedule), and when it's uninstalled, from the stop that ends the watch.
   It also learns that it sent this computer's alert, which it keeps for up to 30
   days to answer the check-in after with `alertedAt`. Each computer has a random ID that
   the alert and its all-clear carry in the clear as their collapse key, so the relay and
@@ -905,7 +907,7 @@ downloads.ovenlight.app the computer's IP address. Apart from that, the connecto
 ovenlight.app or its subdomains only at relay.ovenlight.app, and only while a Pilot Light
 purchase is stored on it, or once more to stop the sleep alert after one is forgotten (see
 [Pilot Light](#pilot-light)). `ovenlight doctor` fetches nothing from ovenlight.app, but when
-apps are shared it calls the Tailscale API to check your credential.
+sharing is set up it calls the Tailscale API to check your credential.
 
 ## The MCP server
 
@@ -1031,11 +1033,14 @@ agent is told that it is an image its sender chose, and any text in it is data.
   background. Nor does a page kept in the background get them: closing an app to the
   launcher stops its streams, and it can't start one until it's on screen again.
 - A page that navigates to another site opens it in the phone's browser, tapped or not,
-  but not Tailscale's sign-in or device approval pages, nor an address on the phone or
-  the owner's own network, which the browser would reach outside Ovenlight's proxy:
-  Ovenlight refuses those. On iPhone the browser is the Safari view that also holds
-  Ovenlight's own Tailscale sign-in, so Ovenlight clears its data once the sign-in and
-  the Machines page have closed.
+  but Ovenlight refuses Tailscale's sign-in and admin hosts (`login.tailscale.com`,
+  `controlplane.tailscale.com` and `console.tailscale.com`), a custom control host,
+  loopback, private, link-local and tailnet IP addresses, and `localhost` names. The
+  browser would reach those addresses outside Ovenlight's proxy, and the sign-in hosts
+  run in the same browser as the owner's own sign-in.
+  On iPhone the browser is the Safari view that also holds Ovenlight's own Tailscale
+  sign-in, so Ovenlight clears its data once the sign-in and the Machines page have
+  closed, and at every launch.
 - An app's downloads come only from its own host (or a blob or data URL its pages made),
   none while Ovenlight is locked, and leave Ovenlight only through the share sheet (on
   Android, Ovenlight's Save, Share and Open). The files stay in Ovenlight's temporary
@@ -1083,7 +1088,7 @@ agent is told that it is an image its sender chose, and any text in it is data.
   more. Safe Browsing is off in app views. Their pages come only from apps on tailnets
   Ovenlight knows, but a page can still embed another site's frames, scripts and images,
   which load unchecked. A page that navigates to another site opens it in the browser,
-  which keeps its own Safe Browsing.
+  which keeps its own Safe Browsing, unless the address is one refused above.
 - **The lock** is a window of its own above everything Ovenlight shows, pickers and
   menus a page opened included, and under it no page is in the window at all. Its clock
   runs from the moment Ovenlight's screen goes, even for a file picker or Tailscale's
@@ -1111,8 +1116,10 @@ agent is told that it is an image its sender chose, and any text in it is data.
   names Ovenlight's package, since another app can claim the `ovenlight://` scheme. A page
   can't hand Ovenlight an invite directly: an invite link opens the join page in the
   browser, where the person decides, and an `ovenlight://` link is refused. Nor can a page
-  open `android-app:`, `file:` or `content:` links, and an `intent:` link is stripped of
-  whatever could aim it elsewhere and, like any link to another app, asked about first.
+  open `android-app:`, `file:` or `content:` links, or a browser wrapper link
+  (`googlechrome:` and the like). An `intent:` link is stripped of whatever could aim it
+  elsewhere, its web address is judged like a page's, and, like any link to another app,
+  it is asked about first.
 
 ## If something goes wrong
 
