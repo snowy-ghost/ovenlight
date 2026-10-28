@@ -1153,10 +1153,11 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
   beats() { LC_ALL=C grep -c "POST /v1/heartbeat " $D/relay.log || true; }
   # Ovenlight's notifications on the computers channel: tag, title, text and group alert behavior,
   # one per line. Each has a group, so setSilent posts a quiet one as GROUP_ALERT_SUMMARY (1), and
-  # the system sounds no child that has it. One that sounds is GROUP_ALERT_ALL (0).
+  # the system sounds no child that has it. One that sounds is GROUP_ALERT_ALL (0). Only those
+  # posted: one still being posted is also listed, under Enqueued, beside the one it replaces.
   computers() { a shell dumpsys notification --noredact | python3 -c '
 import re, sys
-for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
+for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqueued Notification List:")[0])[1:]:
     head = block.split("\n", 1)[0]
     if " pkg=" + sys.argv[1] + " " not in head or not re.search(r"channel=computers\b", block):
         continue
@@ -1206,7 +1207,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
   back="$tag|$computer is back|Your apps on it are live again.|"
   back_shows() { computers | grep -qF -- "$back"; }
   until_ok 10 back_shows || fail "the all-clear didn't replace the sleep alert under its tag: $(computers)"
-  [[ $(computers | wc -l | tr -d ' ') == 1 ]] || fail "the sleep alert is still in the shade: $(computers)"
+  only_back() { [[ $(computers | wc -l | tr -d ' ') == 1 ]]; }
+  until_ok 10 only_back || fail "the sleep alert is still in the shade: $(computers)"
   [[ $(computers) == *\|1 ]] || fail "the all-clear isn't quiet: $(computers)"
   note "the all-clear replaced the sleep alert: $(computers)"
   a shell cmd statusbar expand-notifications; sleep 2
