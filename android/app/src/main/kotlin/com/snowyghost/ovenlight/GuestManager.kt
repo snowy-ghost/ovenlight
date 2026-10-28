@@ -204,9 +204,9 @@ class GuestManager(
      */
     private suspend fun start(inviteID: String, membershipID: String) {
         val membership = store[membershipID]
-        if (Claim.waits(inviteID, membership)) {
+        val ahead = Claim.ahead(inviteID, membership, registry.apps)
+        if (ahead.isNotEmpty()) {
             setPhase(inviteID, JoinPhase.Joining)
-            val ahead = membership!!.pendingClaims.takeWhile { it.invite.invite != inviteID }
             val started = ahead.filter { resume(it.invite.invite, membershipID) }
             if (started.isNotEmpty() || ahead.any { it.invite.invite in inFlight }) return
         }
@@ -243,7 +243,7 @@ class GuestManager(
         if (store[id] != null && GuestCleanup.isRegistering(membership, inviteID)) nodes.guestNode(id)?.stop()
         // A group claim that waited for this one goes on.
         val next = membership.pendingClaims.getOrNull(1)
-        if (membership.pendingClaims.first().invite.invite == inviteID && next != null && Claim.waits(next.invite.invite, membership) && store[id] != null) {
+        if (membership.pendingClaims.first().invite.invite == inviteID && next != null && Claim.waits(next.invite.invite, membership, registry.apps) && store[id] != null) {
             resume(next.invite.invite, id)
         }
     }
@@ -282,7 +282,7 @@ class GuestManager(
         }
         // The group claims that waited for this one go on, or say why they still wait.
         val membership = store[membershipID]
-        if (membership == null || Claim.waits(inviteID, membership)) return@withContext
+        if (membership == null || Claim.waits(inviteID, membership, registry.apps)) return@withContext
         for (claim in membership.pendingClaims) {
             if (claim.invite.isGroup && claim.invite.invite != inviteID) resume(claim.invite.invite, membershipID)
         }
@@ -301,7 +301,7 @@ class GuestManager(
 
     private suspend fun join(inviteID: String, membershipID: String) {
         nodes.guestNode(membershipID)?.let { node ->
-            if (Claim.waits(inviteID, store[membershipID])) {
+            if (Claim.waits(inviteID, store[membershipID], registry.apps)) {
                 log("invite $inviteID waits for the claims before it")
                 return fail(inviteID, membershipID, JoinError.Network, node)
             }

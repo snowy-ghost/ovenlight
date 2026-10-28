@@ -168,11 +168,13 @@ class GuestCleanupTests {
         val head = membership("m1", claiming = listOf(echo)).pendingClaims.single()
         val group = InviteLink(control = URI("https://c.example"), key = "kg", owner = "Riley", app = "notes", invite = "g", host = notes, name = "Notes", to = "", group = true)
         val m = membership("m1").copy(pendingClaims = listOf(head, PendingClaim(group, Instant.now())))
-        assertTrue(Claim.waits("g", m))
-        assertFalse("the claim before it goes first", Claim.waits("i0", m))
-        assertFalse("nothing before it now", Claim.waits("g", m.copy(pendingClaims = m.pendingClaims.drop(1))))
-        assertFalse("a person's invite doesn't wait", Claim.waits("g", m.copy(pendingClaims = listOf(head, PendingClaim(group.copy(group = null), Instant.now())))))
-        assertFalse(Claim.waits("g", null))
+        assertTrue(Claim.waits("g", m, emptyList()))
+        assertFalse("the claim before it goes first", Claim.waits("i0", m, emptyList()))
+        assertFalse("nothing before it now", Claim.waits("g", m.copy(pendingClaims = m.pendingClaims.drop(1)), emptyList()))
+        assertFalse("a person's invite doesn't wait", Claim.waits("g", m.copy(pendingClaims = listOf(head, PendingClaim(group.copy(group = null), Instant.now()))), emptyList()))
+        assertFalse(Claim.waits("g", null, emptyList()))
+        assertFalse("a claim again for an app already here, which the node holds", Claim.waits("g", m, listOf(app(echo, "m1"))))
+        assertTrue("another membership's", Claim.waits("g", m, listOf(app(echo, "m2"))))
     }
 
     /** whoami says who this phone's person is now, as after a move renames them. */

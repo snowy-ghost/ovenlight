@@ -25,7 +25,7 @@ class DownloadFilesTests {
         assertEquals("image/avif", type("\u0000\u0000\u0000\u0018ftypavis"))
         assertEquals("image/heic", type("\u0000\u0000\u0000\u0018ftypmsf1"))
         assertEquals("video/quicktime", type("\u0000\u0000\u0000\u0018ftypqt  "))
-        assertNull("a brand it doesn't know isn't taken for a video", type("\u0000\u0000\u0000\u0018ftypcrx "))
+        assertEquals("any other brand is a video", "video/mp4", type("\u0000\u0000\u0000\u0018ftypXAVC"))
         assertEquals("audio/mpeg", type("ID3\u0004"))
         assertEquals("audio/mpeg", type(0xFF, 0xFB, 0x90))
         assertEquals("audio/ogg", type("OggS"))

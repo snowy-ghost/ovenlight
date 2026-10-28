@@ -544,7 +544,8 @@ object DownloadFiles {
             brand in setOf("heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1") -> "image/heic"
             brand in setOf("M4A ", "M4B ") -> "audio/mp4"
             brand == "qt  " -> "video/quicktime"
-            brand in setOf("isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "dash", "M4V ", "MSNV", "3gp4", "3gp5", "3gp6", "3g2a") -> "video/mp4"
+            // Cameras and encoders write brands past counting (XAVC, mmp4, f4v...).
+            brand != null -> "video/mp4"
             text(0, "ID3") || bytes(0, 0xFF, 0xFB) || bytes(0, 0xFF, 0xF3) || bytes(0, 0xFF, 0xF2) -> "audio/mpeg"
             text(0, "OggS") -> "audio/ogg"
             text(0, "fLaC") -> "audio/flac"

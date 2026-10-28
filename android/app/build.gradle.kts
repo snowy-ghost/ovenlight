@@ -51,20 +51,22 @@ val checkFirebase = tasks.register("checkFirebase") {
 tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkFirebase) }
 
 // The Go core, which scripts/build-android-core.sh builds into libs/ (cached) before every
-// build: arm64-v8a only for local debug builds, the release set when a release or bundle
-// task is asked for.
-val allAbis = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) || it.contains("bundle", ignoreCase = true) }
+// build: arm64-v8a only unless the build includes a release variant, whatever its tasks are
+// named (./gradlew test runs the release unit tests too), and the release set then.
+val allAbis = objects.property<Boolean>().convention(false)
+gradle.taskGraph.whenReady { allAbis.set(hasTask(":app:preReleaseBuild")) }
 val buildCore = tasks.register<Exec>("buildCore") {
     workingDir = rootDir.parentFile
-    commandLine(listOf("scripts/build-android-core.sh") + if (allAbis) emptyList() else listOf("--dev"))
+    commandLine("scripts/build-android-core.sh")
+    val release = allAbis
+    argumentProviders.add(CommandLineArgumentProvider { if (release.get()) emptyList() else listOf("--dev") })
     environment("JAVA_HOME", System.getProperty("java.home"))
     outputs.upToDateWhen { false }
 }
 tasks.named("preBuild") { dependsOn(buildCore) }
 
 // The Go core's ABIs, as the release lists them (abiFilters). A release refuses a core without
-// one of them, which a build whose task names don't say release or bundle makes (./gradlew
-// build, say): it would install on such a phone and crash at the core's start.
+// one of them: it would install on such a phone and crash at the core's start.
 val coreAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val checkCoreAbis = tasks.register("checkCoreAbis") {
     dependsOn(buildCore)
@@ -77,7 +79,7 @@ val checkCoreAbis = tasks.register("checkCoreAbis") {
         if (missing.isNotEmpty()) {
             throw GradleException(
                 "The Go core in libs/ has no ${missing.joinToString()}, so this release would crash on those phones: " +
-                    "build it with a task whose name says release or bundle, such as ./gradlew :app:assembleRelease",
+                    "scripts/build-android-core.sh without --dev builds them",
             )
         }
     }

@@ -36,6 +36,8 @@ class PushRegistration(
     private val address: PushAddress,
     /** The apps as they are now, read at each registration, so a fresh process never takes the list for empty. */
     private val apps: () -> List<WebApp>,
+    /** Whether [apps] holds every saved app (AppRegistry.readInFull): no channel goes while it doesn't. */
+    private val appsReadInFull: () -> Boolean = { true },
     private val now: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
 ) {
@@ -332,8 +334,10 @@ class PushRegistration(
     private fun makeChannels(apps: List<WebApp>) {
         val wantedChannels = PushChannels.of(apps)
         if (wantedChannels == channels) return
-        channels = wantedChannels
         for ((id, name) in wantedChannels) notices.makeChannel(id, name)
+        // A list that didn't load would take every channel, and the notifications on it, with it.
+        if (!appsReadInFull()) return
+        channels = wantedChannels
         for (id in notices.channels() - wantedChannels.keys) notices.removeChannel(id)
     }
 
@@ -366,6 +370,8 @@ class PushRegistration(
     suspend fun renew(app: WebApp) {
         val host = Discovery.normalizedHost(app.host)
         withContext(Dispatchers.IO) { keys.delete(host) }
+        // The key the removed device registered is gone, and the new one is owed its removal.
+        devicesRemoved.removeAll { hostOf(it) == host }
         sent.remove(host)
         outOfDate(host)
     }
@@ -409,7 +415,8 @@ class PushRegistration(
         notices.removeChannel(PushChannels.app(host))
         channels = null
         // The removal names the key, so it's made before the key goes. A device the owner removed is owed none.
-        val owed = if (telling && through !in devicesRemoved) key?.let { removal(keys.publicKey(it)) } else null
+        val excused = devicesRemoved.remove(slot(host, through))
+        val owed = if (telling && !excused) key?.let { removal(keys.publicKey(it)) } else null
         if (owed != null) pending = pending + (slot(host, through) to Pending(owed, through, now().toEpochMilli()))
         withContext(Dispatchers.IO) { keys.delete(host) }
         if (owed != null) retryPending()
@@ -451,7 +458,11 @@ class PushRegistration(
     /** Guest memberships an app's removal is being made through (see [forget]). */
     private var forgetting = listOf<String>()
 
-    /** Guest memberships whose device the owner removed (see [deviceRemoved]). */
+    /**
+     * The [slot]s registered through a device the owner removed (see [deviceRemoved]): each
+     * excuses its host's next removal through that membership, and only that one, so an app
+     * registered once the membership joins again is owed its removal.
+     */
     private val devicesRemoved = mutableSetOf<String>()
 
     /** Whether a removal is still owed through a guest membership's node, which keeps it. */
@@ -459,12 +470,11 @@ class PushRegistration(
 
     /**
      * The owner removed this phone's device from a guest membership, and their connector forgot
-     * this phone with it. Every removal owed through it is dropped unsent, the ones its apps'
-     * removals queue from now on too, so the membership logs out at once: its node could never
-     * send them.
+     * this phone with it. Every removal owed through it is dropped unsent, and its apps' removals
+     * queue none from now on, so the membership logs out at once: its node could never send them.
      */
     fun deviceRemoved(membershipID: String) {
-        devicesRemoved += membershipID
+        devicesRemoved += apps().filter { it.membershipID == membershipID }.map { slot(Discovery.normalizedHost(it.host), membershipID) }
         val owed = pending
         if (owed.values.any { it.membershipID == membershipID }) pending = owed.filterValues { it.membershipID != membershipID }
     }

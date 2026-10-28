@@ -227,7 +227,8 @@ data class InviteLink(
          * A name typed for the connector, for a person, a group link or a group invite's guest, as
          * the connector takes it: trimmed, and at most 64 code points, which is what it counts.
          * Null for one it refuses: with no character that shows, a control character, a bidi
-         * control that can make it read as another, or "=?", which apps would read as an encoded name.
+         * control that can make it read as another, a line or paragraph separator, or "=?", which
+         * apps would read as an encoded name.
          */
         fun guestName(text: String): String? {
             val name = text.trimmingWhitespaceAndNewlines()
@@ -250,8 +251,10 @@ data class InviteLink(
             0xFFF0..0xFFF8, 0xE0000..0xE0FFF,
         )
 
+        /** As the connector's validGuestName: a control character, any of Unicode's bidi controls, or a line or paragraph separator. */
         private fun isRefusedInName(c: Int): Boolean =
-            Character.getType(c) == Character.CONTROL.toInt() || c in 0x202A..0x202E || c in 0x2066..0x2069
+            Character.getType(c).toByte() in setOf(Character.CONTROL, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR) ||
+                c == 0x061C || c == 0x200E || c == 0x200F || c in 0x202A..0x202E || c in 0x2066..0x2069
 
         /**
          * Control and invisible format characters, bidi overrides among them, which can make a

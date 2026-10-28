@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -279,7 +280,7 @@ class SharingViewTests {
             machines.value = listOf(machine.copy(apps = listOf(club.copy(keepWarm = who), budget)))
             composeRule.waitForIdle()
         }
-        val nudge = "With Pilot Light, an invited guest’s phone can open a starter copy of Book Club while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
+        val nudge = "With Pilot Light, a guest you invite by name can open a starter copy of Book Club on their phone while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
         keepWarm("owner")
         show(state(flow = machines), SharingPage.App(machine.id, "book-club"))
         text(nudge).assertIsDisplayed()
@@ -350,6 +351,14 @@ class SharingViewTests {
         assertTrue("its link shows only once", composer.holdsLinks)
         composer.linkUsed = true
         assertFalse("then the link goes on", composer.holdsLinks)
+        // As the Sharesheet's own Copy, which answers nothing before Android 15.
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        val opened = System.currentTimeMillis()
+        assertFalse("nothing copied since the Sharesheet opened", clipSetSince(clipboard, opened))
+        clipboard.setPrimaryClip(ClipData.newPlainText("", "Join my app: https://ovenlight.app/i/x"))
+        // Android's clipboard service stamps each clip it takes with System.currentTimeMillis, Robolectric's with uptime.
+        ClipDescription::class.java.getMethod("setTimestamp", Long::class.javaPrimitiveType).invoke(clipboard.primaryClipDescription, opened + 5)
+        assertTrue("copied there", clipSetSince(clipboard, opened))
 
         val draft = FeedbackDraft(screenshot = null, pageURL = null)
         assertFalse("Send feedback with no note gives way", draft.holdsLinks)

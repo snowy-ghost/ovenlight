@@ -685,6 +685,30 @@ class GuestManagerTests {
         assertEquals(emptyList<Membership>(), s.nodes.memberships.all)
     }
 
+    /** Once the owner removed the device, only the apps it registered are owed nothing: one registered after the membership joins again is owed its removal. */
+    @Test
+    fun testAnAppAddedAfterTheDeviceWasRemovedIsOwedItsRemoval() = runTest {
+        val keys = PushKeys(File(folder, "push-keys.json"), KeySeal.random(), FakeSealing())
+        val forgotten = Channel<WebApp>(Channel.UNLIMITED)
+        val (s, push) = withPush(keys, forgotten = { forgotten.send(it) })
+        s.clients.anyStatus = status("Running", peers = echoPeer, suffix = "taildef456.ts.net")
+        // Their computers are asleep: a removal stays owed.
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else admitted(request) }
+        s.guests.accept(echoInvite)
+        val membership = s.nodes.memberships.memberships.single().id
+        val echo = s.registry.apps.single()
+        push.deviceRemoved(membership)
+        val notes = s.registry.addShared("Notes", "notes.taildef456.ts.net", "notes", membership, "Riley")!!
+        for (app in listOf(echo, notes)) keys.key(app.host, owner = false, create = true)
+
+        s.registry.remove(echo.id)
+        forgotten.receive()
+        assertFalse("the removed device's own", push.owes(membership))
+        s.registry.remove(notes.id)
+        forgotten.receive()
+        assertTrue("registered since", push.owes(membership))
+    }
+
     /**
      * A removal owed through one membership's node holds back no registration through another's,
      * nor does either's removal take the other's place: Riley removed this phone's device, which

@@ -90,6 +90,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -1068,6 +1069,14 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
         ContextCompat.registerReceiver(app, receiver, IntentFilter(inviteSent(app)), ContextCompat.RECEIVER_NOT_EXPORTED)
         onDispose { app.unregisterReceiver(receiver) }
     }
+    // Before Android 15 its own Copy answers nothing either: a clip set since the Sharesheet opened
+    // is the message it copied. Android lets Ovenlight see the clipboard only once its window has focus.
+    var sheetOpened by remember { mutableStateOf<Long?>(null) }
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) {
+        val since = sheetOpened ?: return@LaunchedEffect
+        if (focused && clipSetSince(context.getSystemService(ClipboardManager::class.java), since)) currentUsed()
+    }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     // No title in the bar, which the display title says below; TalkBack still hears it as the pane changes.
     GroupedScreen(
@@ -1100,7 +1109,10 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
             }
             Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
-                    onClick = { sendInvite(context, result.message, subject) },
+                    onClick = {
+                        sheetOpened = System.currentTimeMillis()
+                        sendInvite(context, result.message, subject)
+                    },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1146,6 +1158,9 @@ private fun sendInvite(context: Context, message: String, subject: String) {
     )
     context.startOrFalse(Intent.createChooser(send, null, picked.intentSender).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
+
+/** Whether a clip went on the clipboard at [since] (as System.currentTimeMillis) or after it. */
+internal fun clipSetSince(clipboard: ClipboardManager, since: Long): Boolean = (clipboard.primaryClipDescription?.timestamp ?: 0L) >= since
 
 /**
  * The link on the clipboard, marked sensitive so Android's clipboard preview hides it: it's a

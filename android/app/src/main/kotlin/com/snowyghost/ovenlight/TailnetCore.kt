@@ -58,9 +58,13 @@ object TailnetCore : Platform, TailnetClients {
 
     private val started = lazy {
         Core.init(this, BuildConfig.DEBUG)
+        coreStarted = true
         Listener(Core.proxyAddress(), Core.proxySecret(), Core.proxyRealm()).also { reportNetwork() }
     }
     private val listener by started
+
+    /** Set as Core.init returns, before the lazy stores its value, so the report its start queues isn't dropped. */
+    @Volatile private var coreStarted = false
 
     /** "127.0.0.1:<port>", for the WebView proxy override and OkHttp. */
     val proxyAddress: String get() = listener.address
@@ -106,7 +110,7 @@ object TailnetCore : Platform, TailnetClients {
 
     /** Only to a core that has started, whose start reports the network then. */
     private fun report(properties: LinkProperties?) {
-        if (!started.isInitialized()) return
+        if (!coreStarted) return
         if (properties == null) return Core.networkChanged("", "", "")
         // A directly connected default route, as cellular often has, reports 0.0.0.0 or :: as
         // its gateway, which the port mapper would then probe: only a real next hop counts.
@@ -173,7 +177,7 @@ object TailnetCore : Platform, TailnetClients {
 
     /** A core that hasn't started has no routes to clear. */
     fun clearRoute(routeKey: String) {
-        if (started.isInitialized()) Core.clearRoute(routeKey)
+        if (coreStarted) Core.clearRoute(routeKey)
     }
 
     /**
