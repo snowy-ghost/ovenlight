@@ -226,14 +226,29 @@ data class InviteLink(
         /**
          * A name typed for the connector, for a person, a group link or a group invite's guest, as
          * the connector takes it: trimmed, and at most 64 code points, which is what it counts.
-         * Null for one it refuses: with a control character, a bidi control that can make it read
-         * as another, or "=?", which apps would read as an encoded name.
+         * Null for one it refuses: with no character that shows, a control character, a bidi
+         * control that can make it read as another, or "=?", which apps would read as an encoded name.
          */
         fun guestName(text: String): String? {
             val name = text.trimmingWhitespaceAndNewlines()
             if (name.isEmpty() || name.codePointCount(0, name.length) > maxLabel || "=?" in name) return null
-            return name.takeIf { name.codePoints().noneMatch(::isRefusedInName) }
+            return name.takeIf { name.codePoints().anyMatch(::shows) && name.codePoints().noneMatch(::isRefusedInName) }
         }
+
+        /**
+         * A character that shows, as the connector's nameKey counts them: not a format character,
+         * a variation selector, one of Unicode's other default-ignorables (Hangul fillers among
+         * them) or a space.
+         */
+        private fun shows(c: Int): Boolean =
+            Character.getType(c) != Character.FORMAT.toInt() && !Character.isWhitespace(c) && !Character.isSpaceChar(c) && c != 0x85 &&
+                notShowing.none { c in it }
+
+        private val notShowing = listOf(
+            0x180B..0x180D, 0x180F..0x180F, 0xFE00..0xFE0F,
+            0x034F..0x034F, 0x115F..0x1160, 0x17B4..0x17B5, 0x2065..0x2065, 0x3164..0x3164, 0xFFA0..0xFFA0,
+            0xFFF0..0xFFF8, 0xE0000..0xE0FFF,
+        )
 
         private fun isRefusedInName(c: Int): Boolean =
             Character.getType(c) == Character.CONTROL.toInt() || c in 0x202A..0x202E || c in 0x2066..0x2069
