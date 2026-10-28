@@ -1029,6 +1029,6 @@ that's only stopped starts again within a minute.
 - Stop: `Disable-ScheduledTask ovenlight; Stop-ScheduledTask ovenlight`
 - Restart: `Stop-ScheduledTask ovenlight; Start-ScheduledTask ovenlight`
 
-Stopping the connector while the [sleep alert](#notifications) is on
-brings the alert, as a computer that sleeps does. To stop it without one, first run
-`ovenlight pilot-light alerts off`.
+Stopping the connector while the [sleep alert](#notifications) is on brings the alert,
+as a computer that sleeps does. To stop it without one, first run
+`ovenlight pilot-light alerts off` and give it two minutes to tell the relay.
