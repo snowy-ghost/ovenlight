@@ -173,10 +173,13 @@ private struct JoinInviteView: View {
 
     var body: some View {
         let phase = guests.phases[invite.invite]
-        // Scrolls only when the largest text sizes don't fit.
-        ViewThatFits(in: .vertical) {
-            layout(for: phase)
-            ScrollView { layout(for: phase) }
+        // One layout that scrolls when it doesn't fit, so the keyboard coming up never swaps
+        // the name field for another one and drops its focus.
+        GeometryReader { geo in
+            ScrollView {
+                layout(for: phase).frame(minHeight: geo.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .animation(.easeInOut(duration: 0.25), value: phase)
         .onAppear {
