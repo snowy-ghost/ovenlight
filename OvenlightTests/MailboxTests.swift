@@ -1510,6 +1510,16 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertNil(SleepAlertSheet.settled(nil, after: first))
     }
 
+    /// An edit made from a default status goes nowhere once another phone pins the switch, and
+    /// the computer's answer shows again rather than the edit.
+    func testAnEditThatNoLongerSendsAnythingSettles() throws {
+        let pinned = SleepAlert(on: false, isDefault: false, quiet: nil)
+        let wanted = SleepAlert(on: true, isDefault: true, quiet: nil)
+        XCTAssertNil(SleepAlert.change(from: pinned, to: wanted), "a default switch is never sent")
+        XCTAssertNotEqual(wanted, pinned)
+        XCTAssertNil(SleepAlertSheet.settled(wanted, after: wanted))
+    }
+
     /// The locale decides how a phone shows times, never how it sends them: Arabic and Persian
     /// phones write native digits, which the connector refuses.
     func testQuietHoursGoOutInASCIIDigitsInEveryLocale() throws {

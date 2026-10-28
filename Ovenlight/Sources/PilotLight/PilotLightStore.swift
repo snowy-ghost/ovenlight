@@ -1198,7 +1198,7 @@ struct SleepAlertSheet: View {
             await before?.value
             guard let status = self.status, let wanted = changed else { return }
             guard let body = SleepAlert.change(from: SleepAlert(status), to: wanted) else {
-                if wanted == SleepAlert(status) { changed = nil }
+                changed = Self.settled(changed, after: wanted)
                 return
             }
             do {
