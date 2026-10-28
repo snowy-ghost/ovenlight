@@ -40,6 +40,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -96,6 +97,8 @@ data class PilotLightScreenState(
     val alertsWanted: Map<String, SleepAlert> = emptyMap(),
     /** The connector's words for a change it refused, by host. */
     val alertProblems: Map<String, String> = emptyMap(),
+    /** A computer's sleep alert sheet closed: the connector's words for a change it refused go with it. */
+    val alertSheetClosed: (host: String) -> Unit = {},
     /** The phone's offset from UTC now, in minutes, so quiet hours say when the computer's time differs. */
     val phoneOffset: Int = ZoneId.systemDefault().rules.getOffset(Instant.now()).totalSeconds / 60,
     /** The owner's apps on a computer, by its admin host. */
@@ -136,7 +139,7 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
         ready = ready, plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
         willAutoRenew = purchase?.autoRenewing != false, pending = pending, computers = computers, away = away, changeAlert = model::changeSleepAlert,
-        alertsWanted = alertsWanted, alertProblems = alertProblems,
+        alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
         appsOn = { host -> machines.firstOrNull { it.adminHost == host }?.apps?.map { it.name }.orEmpty() },
         name = { slug, host ->
@@ -299,6 +302,8 @@ private fun Computers(state: PilotLightScreenState) {
         }
     }
     sheetFor?.let { host ->
+        // However it closes, the screen leaving included.
+        DisposableEffect(host) { onDispose { state.alertSheetClosed(host) } }
         val status = (state.computers[host] as? PilotLightComputer.Status)?.status
         val alert = status?.sleepAlert
         if (alert == null || !state.active) {
@@ -389,7 +394,9 @@ private fun SleepAlertSheet(
             }
         }
     }
-    val quiet = shown.quiet
+    val quiet = shown.quiet?.takeIf { shown.on }
+    // A window put back while its picker is open, refused say, takes the picker with it.
+    LaunchedEffect(quiet == null) { if (quiet == null) picking = null }
     val from = picking
     if (quiet != null && from != null) {
         val start = if (from) quiet.from else quiet.to
@@ -409,7 +416,8 @@ private fun SleepAlertSheet(
         ) {
             // Above the picker, which large text can push past the dialog's end.
             hours.problem?.let { Warning(it, Modifier.padding(bottom = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
-            // The dial needs the height: a phone on its side types the time.
+            // The dial needs the height: a window under 300 dp tall types the time. A phone on its side
+            // keeps the dial, which still leaves OK and Cancel showing at twice the text size.
             if (LocalConfiguration.current.screenHeightDp.dp < TimePickerDialogDefaults.MinHeightForTimePicker) TimeInput(picker) else TimePicker(picker)
         }
     }

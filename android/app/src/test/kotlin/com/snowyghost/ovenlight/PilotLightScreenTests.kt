@@ -4,6 +4,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -378,11 +381,53 @@ class PilotLightScreenTests {
             computers.alertRefusals.clear()
             store.changeAlert(mac, SleepAlert(on = false))
             assertEquals("the next change clears it", emptyMap<String, String>(), store.alertProblems.value)
+            computers.alertRefusals[mac] = "Quiet hours can't be longer than 23 hours"
+            store.changeAlert(mac, SleepAlert(on = true))
+            store.alertSheetClosed(mac)
+            assertEquals("and so does closing its sheet", emptyMap<String, String>(), store.alertProblems.value)
         }
 
-        show(PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true)), alertProblems = mapOf(mac to "Quiet hours can't be longer than 23 hours")))
+        var problems by mutableStateOf(mapOf(mac to "Quiet hours can't be longer than 23 hours"))
+        composeRule.setContent {
+            Looked(look.value) {
+                PilotLightScreen(
+                    PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true)), alertProblems = problems, alertSheetClosed = { problems = problems - it }),
+                    onBack = {},
+                )
+            }
+        }
         openSheet()
         inEveryLook { assertShows("Quiet hours can't be longer than 23 hours") }
+        // Closed, the sheet forgets them, so they don't show again when it next opens.
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).assertDoesNotExist()
+        openSheet()
+        composeRule.onNodeWithText("Quiet hours can't be longer than 23 hours").assertDoesNotExist()
+    }
+
+    /**
+     * A window put back while its picker is open, as when the computer refuses the change or
+     * doesn't answer, takes the picker with it: the picker doesn't open by itself when quiet
+     * hours show again.
+     */
+    @Test
+    fun testAWindowPutBackTakesItsPickerAlong() {
+        val night = SleepAlert(on = true, quiet = QuietHours.NIGHT)
+        var wanted by mutableStateOf(mapOf(mac to night))
+        composeRule.setContent {
+            Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true)), alertsWanted = wanted), onBack = {}) }
+        }
+        openSheet()
+        composeRule.onNodeWithText(PilotLightCopy.FROM).performScrollTo().performClick()
+        composeRule.onNodeWithText("OK").assertIsDisplayed()
+        wanted = emptyMap()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("OK").assertDoesNotExist()
+        wanted = mapOf(mac to night)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("OK").assertDoesNotExist()
+        composeRule.onAllNodesWithText(PilotLightCopy.FROM).assertCountEquals(1)
     }
 
     /**
