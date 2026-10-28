@@ -1,6 +1,10 @@
 package com.snowyghost.ovenlight
 
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.activity.ComponentActivity
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
 import kotlinx.coroutines.CoroutineScope
@@ -15,7 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 
-/** A phone with no browser at all, as Robolectric's starts: a plain view is all CustomTabs has. */
+/** A phone with no browser at all, as Robolectric's starts (a plain view is all CustomTabs has), unless a test installs one. */
 @RunWith(AndroidJUnit4::class)
 class CustomTabsTests {
     private val context = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
@@ -45,6 +49,39 @@ class CustomTabsTests {
             assertFalse(link, CustomTabs.open(context, URI(link), lifecycle))
             assertNull(link, shadowOf(context).nextStartedActivity)
         }
+    }
+
+    /**
+     * A page's tab is ephemeral where the browser offers it, so a redirect there never finds
+     * Ovenlight's Tailscale sign-in; the sign-in's and Machines page's own tabs keep it.
+     */
+    @Test
+    fun testOnlyTheSignInsTabsShareTheBrowsersSession() {
+        val browser = "com.example.browser"
+        val packages = shadowOf(context.packageManager)
+        val view = ComponentName(browser, "$browser.Main")
+        packages.addActivityIfNotPresent(view)
+        packages.addIntentFilterForActivity(
+            view,
+            IntentFilter(Intent.ACTION_VIEW).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addCategory(Intent.CATEGORY_DEFAULT)
+                addDataScheme("https")
+            },
+        )
+        val tabs = ComponentName(browser, "$browser.Tabs")
+        packages.addServiceIfNotPresent(tabs)
+        packages.addIntentFilterForService(
+            tabs,
+            IntentFilter("android.support.customtabs.action.CustomTabsService").apply { addCategory("androidx.browser.customtabs.category.EphemeralBrowsing") },
+        )
+
+        assertTrue(CustomTabs.open(context, URI("https://example.com/"), lifecycle))
+        val page = shadowOf(context).nextStartedActivity
+        assertEquals(browser, page.`package`)
+        assertTrue("a page's tab", page.getBooleanExtra(CustomTabsIntent.EXTRA_ENABLE_EPHEMERAL_BROWSING, false))
+        assertTrue(CustomTabs.open(context, URI("https://login.tailscale.com/a/abc"), lifecycle, keepAlive = true))
+        assertFalse("the sign-in's tab", shadowOf(context).nextStartedActivity.getBooleanExtra(CustomTabsIntent.EXTRA_ENABLE_EPHEMERAL_BROWSING, false))
     }
 
     @Test

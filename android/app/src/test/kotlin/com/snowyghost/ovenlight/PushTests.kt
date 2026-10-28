@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.security.GeneralSecurityException
 import java.security.InvalidKeyException
 import java.security.ProviderException
@@ -26,7 +27,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -815,19 +815,12 @@ class PushTests {
     /**
      * Android only: a key that fails to open once is not missing: it waits for the next try
      * rather than being replaced, which would leave what was sealed to it unopenable. One the
-     * Keystore key never sealed, or a Keystore key that's gone, is replaced.
+     * Keystore key never sealed, a Keystore key that's gone or invalid, and one Keystore refuses
+     * without saying the refusal may pass are replaced.
      */
     @Test
     fun testAKeyThatFailsToOpenOnceIsNotReplaced() {
-        class Flaky(key: SecretKey) : KeySeal(key) {
-            var failure: Exception? = null
-
-            override fun open(sealed: ByteArray, name: String): ByteArray {
-                failure?.let { throw it }
-                return super.open(sealed, name)
-            }
-        }
-        val seal = Flaky(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val seal = FlakySeal()
         val file = File(temp.root, "flaky.json")
         val keys = PushKeys(file, seal, sealing)
         val host = "chores.example.ts.net"
@@ -839,10 +832,22 @@ class PushTests {
         seal.failure = null
         assertArrayEquals("the next try opens it", key, keys.key(host, owner = true, create = true))
 
-        seal.failure = InvalidKeyException("no key")
+        // Keystore's refusals come as an InvalidKeyException. Before Android 13, which can't say
+        // whether one may pass, it's replaced, or a key blob KeyMint refuses for good would leave
+        // push silent (from 13: testAKeyKeystoreSaysMayPassWaits).
+        seal.failure = InvalidKeyException("Keystore operation failed")
+        val refused = keys.key(host, owner = true, create = true)
+        assertNotNull("a key Keystore refuses with no word that it may pass is replaced", refused)
+        assertFalse(key.contentEquals(refused))
+        seal.failure = KeyPermanentlyInvalidatedException()
+        val invalidated = keys.key(host, owner = true, create = true)
+        assertNotNull("a Keystore key made invalid for good is replaced", invalidated)
+        assertFalse(refused.contentEquals(invalidated))
+
+        seal.failure = MissingKeyException()
         val replaced = keys.key(host, owner = true, create = true)
         assertNotNull("a Keystore key that's gone is replaced", replaced)
-        assertFalse(key.contentEquals(replaced))
+        assertFalse(invalidated.contentEquals(replaced))
     }
 
     /** Android only: a keys file that can't be read is never written over, which would lose every key in it. */
@@ -911,9 +916,47 @@ class PushTests {
     }
 }
 
+/** A seal whose open fails with [failure] while it's set. */
+private class FlakySeal : KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()) {
+    var failure: Exception? = null
+
+    override fun open(sealed: ByteArray, name: String): ByteArray {
+        failure?.let { throw it }
+        return super.open(sealed, name)
+    }
+}
+
 /** Android only: the push keys' Keystore key, through a stand-in for Keystore. */
 @RunWith(AndroidJUnit4::class)
 class PushKeySealTests {
+    /**
+     * From Android 13, Keystore says whether a refusal may pass: a key it refuses that way waits
+     * for the next try, and one it refuses without saying so is replaced.
+     */
+    @Test
+    fun testAKeyKeystoreSaysMayPassWaits() {
+        val file = File.createTempFile("push-keys", ".json").also { it.delete() }
+        try {
+            val seal = FlakySeal()
+            val keys = PushKeys(file, seal, FakeSealing())
+            val host = "chores.example.ts.net"
+            val key = keys.key(host, owner = true, create = true)!!
+            val onDisk = file.readText()
+            val busy = android.security.KeyStoreException::class.java.getDeclaredConstructor(Int::class.javaPrimitiveType, String::class.java)
+                .apply { isAccessible = true }.newInstance(-28, "Keystore operation failed")
+            assertTrue("a KeyMint code Keystore calls transient", busy.isTransientFailure)
+            seal.failure = InvalidKeyException("Keystore operation failed", busy)
+            assertNull("it waits", keys.key(host, owner = true, create = true))
+            assertEquals("and the saved key is kept", onDisk, file.readText())
+            seal.failure = InvalidKeyException("Keystore operation failed")
+            val replaced = keys.key(host, owner = true, create = true)
+            assertNotNull("one with no word that it may pass is replaced", replaced)
+            assertFalse(key.contentEquals(replaced))
+        } finally {
+            file.delete()
+        }
+    }
+
     /** It has no lock limit, so a locked phone opens a wake's revocation, and it's made once there is none, under the alias phones have. */
     @Test
     fun testThePushKeysKeyWorksWhileLocked() = StandInKeystore().use { keystore ->
@@ -1137,6 +1180,29 @@ class PushMessageTests {
         delivery.receive(mapOf("s" to sealing.sealPush(up, key)), now)
         assertEquals("the older all-clear posts nothing", 1, notices.posted.size)
         assertFalse("the newer alert stays", notices.posted.single().shown.quiet)
+
+        // A check-in seals its alert and the all-clear it owes with the same at: the alert wins.
+        val tied = FakeNotices()
+        val same = PushDelivery({ keys }, sealing, tied, PushSeen(MemoryStore())) {}
+        same.receive(mapOf("s" to sealing.sealPush(down, key)), now)
+        same.receive(mapOf("s" to sealing.sealPush(up.replace("1760301200", "1760302000"), key)), now)
+        assertEquals("an all-clear as old as the alert posts nothing", 1, tied.posted.size)
+        assertFalse(tied.posted.single().shown.quiet)
+    }
+
+    /** A computer whose clock ran ahead, then was put right, still alerts: its message from the future counts as sent when it came. */
+    @Test
+    fun testAClockThatRanAheadDoesntHoldBackLaterAlerts() = runTest {
+        val notices = FakeNotices()
+        val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val now = Instant.ofEpochSecond(1_760_301_300)
+        val ahead = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":${now.epochSecond + 3 * 86_400}}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(ahead, key)), now)
+        val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d1","at":${now.epochSecond + 600}}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(down, key)), now.plusSeconds(700))
+        assertEquals(2, notices.posted.size)
+        assertFalse("the alert sounds", notices.posted.last().shown.quiet)
     }
 
     /** Like the sleep alert, the all-clear opens only with an owner's key: a shared app's computer sends neither. */

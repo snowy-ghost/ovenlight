@@ -1198,10 +1198,11 @@ class PilotLightTests {
         store.look(emptyList())
         val gate = CompletableDeferred<Unit>()
         computers.alertGates[mac] = gate
-        val night = SleepAlert(on = true, quiet = QuietHours.NIGHT)
+        // As the sheet makes them: quiet hours leave the default switch as it is, and the switch pins it.
+        val night = SleepAlert(on = true, byDefault = true, quiet = QuietHours.NIGHT)
         launch { store.changeAlert(mac, night) }
         runCurrent()
-        val off = night.copy(on = false)
+        val off = night.copy(on = false, byDefault = false)
         launch { store.changeAlert(mac, off) }
         runCurrent()
         assertEquals("one at a time", 1, computers.alertsInFlight)
@@ -1225,6 +1226,23 @@ class PilotLightTests {
     }
 
     /**
+     * An edit made from a default status goes nowhere once another phone pins the switch, and
+     * the computer's answer shows again rather than the edit.
+     */
+    @Test
+    fun testAnEditThatNoLongerSendsAnythingSettles() = runTest {
+        val mac = "mac.t.ts.net"
+        val pinned = SleepAlert(on = false)
+        val computers = FakeComputers(mac to PilotLightStatus(active = true, sleepAlert = pinned))
+        val store = PilotLightStore(MemoryStore(), computers, makeBilling = { error("no billing") }, scope = this)
+        store.look(emptyList())
+        store.changeAlert(mac, SleepAlert(on = true, byDefault = true))
+        assertEquals("a default switch is never sent", emptyList<Pair<String, SleepAlertChange>>(), computers.alertChanges)
+        assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
+        assertEquals(pinned, (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
+    }
+
+    /**
      * A change the computer doesn't answer says so, shows its last answer, and leaves the sheet
      * editable: the next change goes without reopening the page. A change made meanwhile goes next.
      */
@@ -1237,7 +1255,7 @@ class PilotLightTests {
         computers.unreachable += mac
         store.changeAlert(mac, SleepAlert(on = false))
         assertEquals("not read-only", emptySet<String>(), store.away.value)
-        assertEquals(PilotLightCopy.CHANGE_NOT_SAVED, store.alertProblems.value[mac])
+        assertEquals(AlertProblem.Unanswered, store.alertProblems.value[mac])
         assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
         assertEquals(SleepAlert(on = true, byDefault = true), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
 
@@ -1263,6 +1281,7 @@ class PilotLightTests {
         runCurrent()
         assertEquals("the edit made meanwhile still went", SleepAlert(on = true, quiet = QuietHours.NIGHT), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
         assertEquals(emptySet<String>(), store.away.value)
+        assertEquals("and the first one's words go", emptyMap<String, String>(), store.alertProblems.value)
     }
 
     /** A computer that doesn't answer a change holds up only its own changes: another computer's go at once. */

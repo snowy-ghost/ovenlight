@@ -123,13 +123,21 @@ class PushSeen(private val preferences: KeyValueStore) {
         id in seen
     }
 
-    /** Whether a newer message than [at] was shown for [key] in the last day, so this one is out of order and shows nothing. */
-    fun superseded(key: String, at: Long, now: Instant): Boolean = synchronized(PushSeen) { (newest(now)[key] ?: Long.MIN_VALUE) > at }
+    /**
+     * Whether a newer message than [at] was shown for [key] in the last day, so this one is out of
+     * order and shows nothing. An [allClear] as old as one shown goes too: a check-in seals its
+     * alert and the all-clear it owes with the same at, and the alert is the news.
+     */
+    fun superseded(key: String, at: Long, now: Instant, allClear: Boolean): Boolean = synchronized(PushSeen) {
+        val newest = newest(now)[key] ?: return false
+        newest > at || (allClear && newest == at)
+    }
 
-    /** Notes that a message sent at [at] was shown for [key]. */
+    /** Notes that a message sent at [at] was shown for [key]: from a clock ahead of the phone's, as sent now. */
     fun shown(key: String, at: Long, now: Instant) = synchronized(PushSeen) {
         val newest = newest(now)
-        preferences.putString(NEWEST_KEY, json.encodeToString(newest + (key to maxOf(at, newest[key] ?: at))))
+        val sent = minOf(at, now.epochSecond)
+        preferences.putString(NEWEST_KEY, json.encodeToString(newest + (key to maxOf(sent, newest[key] ?: sent))))
     }
 
     private fun newest(now: Instant): Map<String, Long> {
@@ -302,7 +310,7 @@ class PushDelivery(
         // A computer's alert and its all-clear go under the computer's key, so the second replaces the first.
         val key = message.key?.takeIf { it.isNotEmpty() && (message.kind == "down" || message.kind == "up") }
         // FCM may hand them over out of order: the older one shows nothing.
-        if (key != null && seen.superseded(key, message.at, now)) return
+        if (key != null && seen.superseded(key, message.at, now, allClear = message.kind == "up")) return
         val shown = PushPresentation.of(message, now, seen.note(message.id, now)) ?: return
         notices.post(channel, key ?: message.id, shown, sealed.takeIf { message.kind == "app" })
         key?.let { seen.shown(it, message.at, now) }

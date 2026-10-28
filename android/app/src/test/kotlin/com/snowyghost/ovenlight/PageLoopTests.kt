@@ -177,6 +177,19 @@ class PageLoopTests {
         assertEquals("a tapped one opens once too", 1, opened())
     }
 
+    /** An intent: link to a web page opens it as a plain link to it does, through the same checks. */
+    @Test
+    fun testAnIntentLinkToAWebPageIsThatPage() {
+        go("intent://login.tailscale.com/a/abc#Intent;scheme=https;package=com.android.chrome;end", tapped = true)
+        go("intent://192.168.1.1/apply.cgi#Intent;scheme=http;end", tapped = true)
+        assertEquals(0, opened())
+        assertNull("nothing to ask about", edges.dialog.value)
+        go("intent://example.com/#Intent;scheme=https;package=com.android.chrome;end", tapped = true)
+        val started = shadowOf(activity).nextStartedActivity
+        assertEquals("https://example.com/", started.dataString)
+        assertNull("in Ovenlight's tab, not the app the link named", started.`package`)
+    }
+
     /**
      * Ovenlight's camera question counts in the run with the page's dialogs, across the page's
      * own reloads, which forget a refusal: a page that reloads and asks again as each is refused

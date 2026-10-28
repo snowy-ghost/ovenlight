@@ -63,6 +63,7 @@ class NavigationPolicyTests {
         for (tapped in listOf(false, true)) {
             for (text in listOf(
                 "https://login.tailscale.com/a/abc123", "https://controlplane.tailscale.com/", "https://Login.Tailscale.com./a/abc123",
+                "https://console.tailscale.com/admin/machines",
                 "http://192.168.1.1/apply.cgi", "http://10.0.0.1/", "http://172.16.0.1/", "http://169.254.169.254/", "http://0.0.0.0/",
                 "http://127.0.0.1:8080/", "http://2130706433/", "http://0x7f.1/", "http://0177.0.0.1/", "http://localhost:3000/", "http://LOCALHOST./",
                 "http://app.localhost/", "http://[::1]/", "http://[fe80::1]/", "http://[fd7a:115c:a1e0::1]/", "http://[::ffff:192.168.1.1]/",
@@ -74,7 +75,9 @@ class NavigationPolicyTests {
                 assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.OpenExternally(URI(text)), decide(text, tapped))
             }
         }
-        val custom = NavigationPolicy.decide(URI("https://headscale.example.org/a/abc"), appHost, isMainFrame = true, tapped = false, controlHost = "Headscale.Example.org.")
+        val custom = NavigationPolicy.decide(
+            URI("https://Headscale.Example.org.:8443/a/abc"), appHost, isMainFrame = true, tapped = false, controlHosts = setOf("headscale.example.org"),
+        )
         assertEquals("a custom control server is as much a sign-in page", NavigationPolicy.Decision.Refuse, custom)
         assertEquals(
             "frames still load",
@@ -119,7 +122,7 @@ class NavigationPolicyTests {
         assertEquals("quoted and cut short", 82, NavigationPolicy.target(long).graphemeCount())
     }
 
-    /** Android only: links that would start another app's activity or read the phone's files. */
+    /** Android only: links that would start another app's activity, read the phone's files or open a web page in a browser. */
     @Test
     fun testRefusesAndroidAppLinksAndLocalFiles() {
         for (link in listOf(
@@ -127,6 +130,9 @@ class NavigationPolicyTests {
             "ANDROID-APP://com.example.app/https/example.com/",
             "file:///sdcard/Download/notes.txt",
             "content://com.android.contacts/contacts",
+            // A browser's own links to a web page, which would open it past the checks a plain link gets.
+            "googlechrome://navigate?url=https://login.tailscale.com/a/abc", "firefox://open-url?url=https://login.tailscale.com/",
+            "microsoft-edge:https://login.tailscale.com/", "samsunginternet://open?url=https://login.tailscale.com/",
         )) {
             assertEquals(link, NavigationPolicy.Decision.Refuse, decide(link, tapped = true))
             assertEquals(link, NavigationPolicy.Decision.Refuse, decide(link, mainFrame = false, tapped = true))
@@ -184,12 +190,15 @@ class NavigationPolicyTests {
     @Test
     fun testWhatAnIntentMayCarry() {
         assertTrue(NavigationPolicy.mayCarry(null))
-        for (data in listOf("zxing://scan/", "https://example.com/", "geo:0,0?q=Lisbon", "market://details?id=com.example")) {
+        for (data in listOf("zxing://scan/", "geo:0,0?q=Lisbon", "market://details?id=com.example")) {
             assertTrue(data, NavigationPolicy.mayCarry(URI(data)))
         }
         for (data in listOf(
             "content://com.android.contacts/contacts", "FILE:///sdcard/notes.txt", "ovenlight://join?v=1", "https://ovenlight.app/Join/",
             "intent://x#Intent;end", "android-app://com.example.app/", "//scan/",
+            // A web page opens as a plain link to it does (PageEdges.openExternally).
+            "https://example.com/", "https://login.tailscale.com/a/abc", "https://controlplane.tailscale.com/", "http://192.168.1.1/", "http://localhost/",
+            "googlechrome://navigate?url=https://login.tailscale.com/a/abc",
         )) {
             assertFalse(data, NavigationPolicy.mayCarry(URI(data)))
         }

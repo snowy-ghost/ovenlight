@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import java.io.File
 import java.net.URI
+import java.time.Instant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -177,6 +178,16 @@ class AdminAPITests {
         assertTrue(move.offersMove)
         val older = list("""{"guests":[],"invites":[]}""")
         assertFalse("an older connector gets neither", older.offersGroupInvites || older.offersMove)
+        // A device that joined through a review invite can't be moved: the connector refuses it.
+        val reviewed = list(
+            """{"guests":[],"invites":[{"id":"r1","to":"App Review","person":"p1","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z","review":true},""" +
+                """{"id":"i2","to":"Sam","person":"p2","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z"}],"can":["move"]}""",
+        )
+        fun guest(joinedWith: String?) = AdminGuest("d1", "p1", "", "coach", Instant.parse("2026-10-01T12:00:00Z"), inviteId = joinedWith)
+        assertFalse(reviewed.canMove(listOf(guest("r1"))))
+        assertTrue(reviewed.canMove(listOf(guest("i2"))))
+        assertTrue(reviewed.canMove(listOf(guest(null))))
+        assertFalse("an older connector can't move anyone", older.canMove(listOf(guest("i2"))))
     }
 
     /** Group links list apart from people's invites, open ones and those the connector canceled. */

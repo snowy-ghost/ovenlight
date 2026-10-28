@@ -121,8 +121,8 @@ class PageEdges(
     private val home: () -> Unit,
     /** Stops the page's downloads under way and drops its waiting files, as the person stops the page ([quietDialogs]). */
     private val stopDownloads: () -> Unit,
-    /** The control server of the app's network when it isn't Tailscale's: a page never sends the person to its sign-in. */
-    private val controlHost: () -> String? = { null },
+    /** Tailscale's pages and every network's control server (NodeManager.controlHosts): a page never sends the person to them. */
+    private val controlHosts: () -> Set<String> = { NavigationPolicy.tailscalePages },
 ) {
     /** A dialog the page or Ovenlight shows over the page, one at a time. */
     sealed class Dialog {
@@ -187,7 +187,7 @@ class PageEdges(
     /** The page's client's shouldOverrideUrlLoading: true stops the navigation. */
     fun shouldOverrideUrlLoading(request: WebResourceRequest): Boolean {
         val url = NavigationPolicy.pageURI(request.url.toString()) ?: return true
-        return when (val decision = NavigationPolicy.decide(url, app.host, request.isForMainFrame, request.hasGesture(), controlHost())) {
+        return when (val decision = NavigationPolicy.decide(url, app.host, request.isForMainFrame, request.hasGesture(), controlHosts())) {
             NavigationPolicy.Decision.Allow -> false
             NavigationPolicy.Decision.Refuse -> {
                 OvenlightLog.i("${app.host}: refused a ${url.scheme ?: "schemeless"} link")
@@ -204,7 +204,7 @@ class PageEdges(
 
     /** A main-frame address as the policy judges one the page went to by itself; one that can't be read is refused. */
     private fun judge(url: String): NavigationPolicy.Decision =
-        NavigationPolicy.pageURI(url)?.let { NavigationPolicy.decide(it, app.host, isMainFrame = true, tapped = false, controlHost()) } ?: NavigationPolicy.Decision.Refuse
+        NavigationPolicy.pageURI(url)?.let { NavigationPolicy.decide(it, app.host, isMainFrame = true, tapped = false, controlHosts()) } ?: NavigationPolicy.Decision.Refuse
 
     /** What the view shows (not what a callback names) is an app's own page. */
     private fun showsAppPage(): Boolean = view.url?.let(::judge) == NavigationPolicy.Decision.Allow
@@ -298,6 +298,16 @@ class PageEdges(
         }
         if (scheme == "http" || scheme == "https") {
             openSite(url)
+            return
+        }
+        // An intent: link to a web page is that page, through the checks a plain link to it gets.
+        val page = if (scheme == "intent") pageIn(url.toString()) else null
+        if (page != null) {
+            if (NavigationPolicy.decide(page, app.host, isMainFrame = true, tapped = true, controlHosts()) is NavigationPolicy.Decision.OpenExternally) {
+                openSite(page)
+            } else {
+                OvenlightLog.i("${app.host}: refused an intent link to a web page")
+            }
             return
         }
         val intent = handOff(url) ?: run {
@@ -675,10 +685,15 @@ class PageEdges(
         fun openedApp(intent: Intent, label: (String) -> String?): String? =
             intent.`package`?.let { pkg -> label(pkg)?.takeIf { it.isNotBlank() } ?: pkg }
 
+        /** The web page an `intent:` link names as its data, which opens as a plain link to it does. */
+        private fun pageIn(text: String): URI? =
+            runCatching { Intent.parseUri(text, Intent.URI_INTENT_SCHEME) }.getOrNull()?.dataString?.let(NavigationPolicy::pageURI)
+                ?.takeIf { it.scheme?.lowercase() == "http" || it.scheme?.lowercase() == "https" }
+
         /**
          * An `intent:` link as another app may receive it, or null. Parsed without
          * URI_ALLOW_UNSAFE; only a view of something goes ahead; never one for Ovenlight's own
-         * package, nor one carrying the phone's files or Ovenlight's own link. Its component
+         * package, nor one carrying the phone's files, a web page or Ovenlight's own link. Its component
          * and selector go, so the system picks what handles it, as a browser does, and so do
          * its flags and every extra that names an address (`S.browser_fallback_url` among
          * them, which is never followed).

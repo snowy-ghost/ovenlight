@@ -197,13 +197,16 @@ class KeystoreSeal(
     /** The other kind's key: after an update to Android 15, the one made before it. */
     override val hasOldKey: Boolean get() = keyStore().containsAlias(alias(!unlockedOnly))
 
-    private fun key(): SecretKey = keyStore().getKey(alias(unlockedOnly), null) as? SecretKey ?: throw InvalidKeyException("no key")
+    private fun key(): SecretKey = keyStore().getKey(alias(unlockedOnly), null) as? SecretKey ?: throw MissingKeyException()
 
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     /** Each kind of key under its own name (see the class). */
     private fun alias(unlockedOnly: Boolean) = if (unlockedOnly) "$alias-unlocked" else alias
 }
+
+/** The seal has no key in Keystore: none made yet, or one gone. Keystore's own refusals, passing ones among them, are other InvalidKeyExceptions. */
+class MissingKeyException : InvalidKeyException("no key")
 
 /**
  * The copies on this phone, one per app's data store: a copy is part of what the app keeps

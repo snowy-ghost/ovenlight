@@ -96,7 +96,7 @@ data class PilotLightScreenState(
     /** Sleep alerts as changed here, by host, ahead of the computer's answer. */
     val alertsWanted: Map<String, SleepAlert> = emptyMap(),
     /** The connector's words for a change it refused, by host. */
-    val alertProblems: Map<String, String> = emptyMap(),
+    val alertProblems: Map<String, AlertProblem> = emptyMap(),
     /** A computer's sleep alert sheet closed: the connector's words for a change it refused go with it. */
     val alertSheetClosed: (host: String) -> Unit = {},
     /** The phone's offset from UTC now, in minutes, so quiet hours say when the computer's time differs. */
@@ -323,13 +323,13 @@ private fun Computers(state: PilotLightScreenState) {
 /**
  * A computer's sleep alert: the switch, with why it's on or off while the owner never set it,
  * and while it's on, quiet hours, in the computer's own time. [shown]: as changed here, ahead
- * of the computer's answer, and [problem]: its words for a change it refused. Read-only while
+ * of the computer's answer, and [problem]: why the last change didn't take. Read-only while
  * the computer can't be reached, since its connector holds them.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SleepAlertSheet(
-    computer: String, computerFirst: String, shown: SleepAlert, problem: String?, away: Boolean, phoneOffset: Int, is24Hour: Boolean,
+    computer: String, computerFirst: String, shown: SleepAlert, problem: AlertProblem?, away: Boolean, phoneOffset: Int, is24Hour: Boolean,
     take: (SleepAlert) -> Unit,
 ) {
     // The end of the window being picked: true for From.
@@ -341,9 +341,13 @@ private fun SleepAlertSheet(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(PilotLightCopy.SLEEP_ALERT, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
-            if (away) Footer(PilotLightCopy.changeWhileOnline(computer))
+            if (away && problem != AlertProblem.Unanswered) Footer(PilotLightCopy.changeWhileOnline(computer))
         }
-        problem?.let { SharingError(it) }
+        when (problem) {
+            is AlertProblem.Refused -> SharingError(problem.message)
+            AlertProblem.Unanswered -> SharingError(PilotLightCopy.changeWhileOnline(computer))
+            null -> {}
+        }
         SettingsGroup {
             row { shape ->
                 ListItem(

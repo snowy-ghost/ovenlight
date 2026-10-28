@@ -75,7 +75,9 @@ object CustomTabs {
      * excursion (see AppLifecycle), which opening one begins, so a sign-in or a page read in it
      * finds everything as it left it. Only the sign-in and Machines pages, [keepAlive], go with
      * Ovenlight's session: any other page would get Ovenlight as its referrer, and keep
-     * Ovenlight running behind someone else's site.
+     * Ovenlight running behind someone else's site. Every other tab is ephemeral where the
+     * browser offers it (asked on each open, so an updated browser counts), so a site a page
+     * opens, or a redirect from it, never finds the browser signed in to Tailscale.
      */
     fun open(context: Context, url: URI, lifecycle: AppLifecycle, keepAlive: Boolean = false): Boolean {
         val uri = url.toString().toUri()
@@ -85,9 +87,11 @@ object CustomTabs {
         val tabs = browser != null && CustomTabsClient.getPackageName(context, listOf(browser), true) == browser
         val intent = if (tabs) {
             val session = session?.takeIf { keepAlive && connected == browser }
-            CustomTabsIntent.Builder(session).setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).build().intent.setData(uri).apply {
-                if (session != null) putExtra(EXTRA_KEEP_ALIVE, Intent(context, TabKeepAlive::class.java))
-            }
+            val ephemeral = !keepAlive && CustomTabsClient.isEphemeralBrowsingSupported(context, browser)
+            CustomTabsIntent.Builder(session).setShowTitle(true).setShareState(CustomTabsIntent.SHARE_STATE_OFF).setEphemeralBrowsingEnabled(ephemeral)
+                .build().intent.setData(uri).apply {
+                    if (session != null) putExtra(EXTRA_KEEP_ALIVE, Intent(context, TabKeepAlive::class.java))
+                }
         } else {
             Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
         }

@@ -1,5 +1,8 @@
 package com.snowyghost.ovenlight
 
+import android.os.Build
+import android.security.KeyStoreException
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import com.snowyghost.ovenlight.core.Core
 import java.io.File
 import java.security.GeneralSecurityException
@@ -87,8 +90,9 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
      * The app's key, which the app makes and keeps on first use ([create]). [owner]: the owner's
      * own app, whose connector's sleep alert opens with it. Null while one can't be kept, as
      * while Keystore refuses or the file can't be written, and while the saved one won't open
-     * just now: what needs it waits for the next try. Only a key Keystore confirms broken (one
-     * its key never sealed, or a Keystore key that's gone) is replaced.
+     * just now: what needs it waits for the next try. Only a key that's broken is replaced: one
+     * its key never sealed, a Keystore key that's gone or invalid for good, or one Keystore
+     * refuses without saying the refusal may pass, as a key blob KeyMint refuses for good.
      */
     @Synchronized
     fun key(host: String, owner: Boolean, create: Boolean): ByteArray? {
@@ -99,7 +103,9 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
             val key = try {
                 open(name, found)
             } catch (e: Exception) {
-                if (e is AEADBadTagException || e is InvalidKeyException || e is IllegalArgumentException) null else return null
+                val broken = e is AEADBadTagException || e is MissingKeyException || e is KeyPermanentlyInvalidatedException ||
+                    e is IllegalArgumentException || (e is InvalidKeyException && !e.mayPass())
+                if (broken) null else return null
             }
             if (key != null) {
                 if (found.owner != owner) runCatching { write(saved + (name to Saved(owner, found.key))) }
@@ -178,3 +184,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         private val json = Json { ignoreUnknownKeys = true }
     }
 }
+
+/** Whether Keystore says this refusal may pass, which it can say from Android 13. */
+private fun Throwable.mayPass(): Boolean =
+    Build.VERSION.SDK_INT >= 33 && generateSequence(this) { it.cause }.any { it is KeyStoreException && it.isTransientFailure }

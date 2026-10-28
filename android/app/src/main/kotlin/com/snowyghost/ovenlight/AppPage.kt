@@ -294,7 +294,7 @@ class AppPage(
                 downloads.cancel()
                 DownloadShelf.drop(app.id)
             },
-            controlHost = { app.membershipID?.let { nodes.memberships[it] }?.controlURL?.bareHost },
+            controlHosts = { nodes.controlHosts },
         )
         view.webViewClient = Client()
         view.webChromeClient = edges.chrome

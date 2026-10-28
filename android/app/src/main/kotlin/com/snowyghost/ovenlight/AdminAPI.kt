@@ -406,6 +406,10 @@ data class AdminGuestList(
     val offersGroupInvites: Boolean get() = "group" in can
     val offersMove: Boolean get() = "move" in can
 
+    /** Whether these guests' device can move to another person: not one that joined through a review invite, which the connector refuses. */
+    fun canMove(guests: List<AdminGuest>): Boolean =
+        offersMove && guests.none { guest -> invites.any { it.id == guest.inviteId && it.review == true } }
+
     /** The open group links these guests joined through, which removing them leaves open. */
     fun openGroups(of: List<AdminGuest>): List<AdminRevokeResult.Group> {
         val used = of.mapNotNull { it.inviteId }.toSet()
