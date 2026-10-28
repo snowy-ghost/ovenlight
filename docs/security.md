@@ -516,8 +516,10 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   Apple can tell that two messages concern the same computer, but not which computer it
   is. Google never gets it.
 - **Apps on the computer** notify through a server on `127.0.0.1` with a token of their
-  own, which the connector puts in the environment of each app it runs, new each time it
-  starts. A token reaches only its own app's people. The server checks `Host` and answers
+  own, which the connector puts in the environment of each app it runs. The token is
+  made when the app first needs one and lasts for the connector's whole run, through the
+  app's restarts, and is new each time the connector starts. A token reaches only its own
+  app's people. The server checks `Host` and answers
   no CORS preflight, so a web page can't use it. `ovenlight notify` goes through the
   control socket, like every other command.
 - **Who registers.** Only Ovenlight itself: the connector refuses a registration that
@@ -800,10 +802,11 @@ that release's archive again, checked against the index in the same way, and tak
 `ovenlight-connector-<version>/uninstall.sh` (`uninstall.ps1` on Windows) by its exact
 name. It writes the file as `uninstall.sh.next` in `~/ovenlight-connector`, outside the
 state directory, and renames it over the script there, only when that is a regular file. A
-folder without the script is left alone. A failed download is tried again at the next
-check. A script that can't be written is tried again at the next 2 checks, 3 in all, and
-then the release is settled with the script as it was, so the archive is downloaded at
-most 3 times for it. A fresh install brings its own script, so it downloads nothing. The
+folder without the script is left alone. A failed download is tried again at every check
+until one succeeds, and is not counted. A script that can't be written is tried again at
+the next 2 checks, 3 in all, and then the release is settled with the script as it was, so
+that archive is downloaded successfully at most 3 times. A fresh install brings its own
+script, so it downloads nothing. The
 bytes are the release's own, so the Windows script keeps its code signature, and it is the
 script you later run, as administrator on Windows. A newer release named by the index
 leaves the script to that release.
@@ -894,11 +897,13 @@ archive, whose name and folder show this computer's system (on Linux and Windows
 processor type too) and the version it installs. It fetches the index again just before
 the download, unless it has just checked, and once more just before it installs. After an
 update it also fetches the archive for the uninstall script, once for a release, or up to
-3 times if the script can't be written. Like any request, each shows
+3 times if the script can't be written, plus once at each check that a failed download
+repeats. Like any request, each shows
 downloads.ovenlight.app the computer's IP address. Apart from that, the connector contacts
 ovenlight.app or its subdomains only at relay.ovenlight.app, and only while a Pilot Light
 purchase is stored on it, or once more to stop the sleep alert after one is forgotten (see
-[Pilot Light](#pilot-light)). `ovenlight doctor` fetches nothing.
+[Pilot Light](#pilot-light)). `ovenlight doctor` fetches nothing from ovenlight.app, but when
+apps are shared it calls the Tailscale API to check your credential.
 
 ## The MCP server
 
