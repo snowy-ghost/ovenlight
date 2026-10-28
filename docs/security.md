@@ -391,12 +391,12 @@ kept as carefully as the app's own:
   leaves them out, and so do the Linux tools that honor a `CACHEDIR.TAG`. Windows has no
   such mark. A person's copy, and the paths recorded for it, are deleted when they're
   removed, when the app's setting no longer covers them, when the app is unpublished, and
-  when the connector is uninstalled with a current release's uninstall script (the
-  installer's copy is refreshed within about a day of an update; an older one leaves
-  the `copies` folder, see [connector.md](connector.md#uninstall)). Even when no phone
-  of theirs asks again, a copy goes
-  once it's 30 days old, and so does a path the person hasn't used for 30 days. Both go
-  once the person hasn't opened the app for 30 days, however often their phone asks.
+  when the connector is uninstalled with a current release's uninstall script (the copy in
+  `~/ovenlight-connector` is refreshed within about a day of an update; an older one
+  leaves the `copies` folder, see [connector.md](connector.md#uninstall)). Even when no
+  phone of theirs asks again, a copy goes once it's 30 days old, and so does a path the
+  person hasn't used for 30 days. Both go once the person hasn't opened the app for 30
+  days, however often their phone asks.
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
   with the app, when its data is cleared, when sharing ends, when the connector says
   there's none, and after 30 days without a new one. On iPhone it's readable only while
@@ -556,27 +556,27 @@ somewhere that isn't the owner's, so it is sealed like a message.
   the record can keep a removed guest's copy for those 30 days.
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   while the connector writes that invite's starter itself: Pilot Light active, Keep Warm
-  not off, and not a group invite. Anyone holding a link can derive the starter's name and take it on
-  the relay first, which keeps that invite's starter away (they can't forge one, since the
-  phone checks the connector's signature), so `sign` goes only where this computer
-  writes the starter. Someone who relays a link can replace its `sign` with a key of
-  their own and upload a starter signed with it: until the claim lands, the phone shows
-  their pages at the app's real address, under the owner's name. They can't send
-  anything out, but the pages can say anything. The claimed app then starts in a fresh
-  data store. The phone derives
-  the starter's name and key from the link's auth key, and opens a starter only when that
-  key signed it and it names the link's host and invite, so a starter sealed again under
-  another invite's key opens nowhere. A starter is built as the person invited, and the
-  app is asked, as them, only for the start page, where it redirects, and the owner's
-  paths without a query that the answers kept so far name word for word (a script the
-  page loads, data the script fetches). It keeps those that aren't pages (HTML, or of no
-  declared type) and answer the person invited exactly as they answer the owner, status
-  and headers included. So the owner's searches and personal pages never reach them, nor
-  the path of any page the owner opened, nor an owner's path that merely answers everyone
-  alike, such as a search in a path segment or an upload's unguessable URL, unless the
-  app's own answers to the person invited name it. A leaked link opens the starter until
-  the invite is claimed, canceled or expires, as it can already join. A group invite has
-  no starter: it belongs to no one, so there's no one to build it as.
+  not off, and not a group invite. Anyone holding a link can derive the starter's name and
+  take it on the relay first, which keeps that invite's starter away (they can't forge
+  one, since the phone checks the connector's signature), so `sign` goes only where this
+  computer writes the starter. Someone who relays a link can replace its `sign` with a key
+  of their own and upload a starter signed with it: until the claim lands, the phone shows
+  their pages at the app's real address, under the owner's name. They can't send anything
+  out, but the pages can say anything. The claimed app then starts in a fresh data store.
+  The phone derives the starter's name and key from the link's auth key, and opens a
+  starter only when that key signed it and it names the link's host and invite, so a
+  starter sealed again under another invite's key opens nowhere. A starter is built as the
+  person invited, and the app is asked, as them, only for the start page, where it
+  redirects, and the owner's paths without a query that the answers kept so far name word
+  for word (a script the page loads, data the script fetches). It keeps those that aren't
+  pages (HTML, or of no declared type) and answer the person invited exactly as they
+  answer the owner, status and headers included. So the owner's searches and personal
+  pages never reach them, nor the path of any page the owner opened, nor an owner's path
+  that merely answers everyone alike, such as a search in a path segment or an upload's
+  unguessable URL, unless the app's own answers to the person invited name it. A leaked
+  link opens the starter until the invite is claimed, canceled or expires, as it can
+  already join. A group invite has no starter: it belongs to no one, so there's no one to
+  build it as.
 - **Retention.** The relay deletes a starter within the hour after its invite expires, and
   everything a connector keeps 30 days and up to an hour after the connector last wrote
   with a purchase that counts.
@@ -759,8 +759,9 @@ It installs only the release the index names, never an older one. That release i
 days after this computer first saw it named (or after the index was signed, if later), or
 at once when the running release is below `secure`. Below `reinstallBelow` it installs
 nothing, and `ovenlight status` and `ovenlight doctor` say to install that release with
-its install script, since an update replaces only the binary: never the install scripts,
-the service, the config or the state.
+its install script, since an update replaces the binary and, once its trial is over, the
+uninstall script in `~/ovenlight-connector`: never the install scripts, the service, the
+config or the state.
 
 ### How it installs
 
@@ -768,7 +769,7 @@ the service, the config or the state.
    `connector/<version>/`, within 30 minutes and 128 MB, and opens it only once its
    SHA-256 matches the index.
 2. It takes out one file, `ovenlight-connector-<version>/ovenlight` (`ovenlight.exe` on
-   Windows), by its exact name, and nothing else.
+   Windows), by its exact name, and nothing else (but see the uninstall script below).
 3. When the update's moment comes, it fetches the index again, and goes on only if it still
    names that release. So a computer that gets the pull at any point in the two days
    doesn't install the pulled release.
@@ -782,6 +783,19 @@ the service, the config or the state.
    start of the next night, busy or not. One that hangs so that its trial can't end goes
    back after 15 minutes awake. A restart starts the 10 minutes again, though on Windows
    some stops count as a crash ([connector.md](connector.md#update)).
+
+Separately, only when an update swapped in the running release, and once per release, at a
+daily check that names it as the latest, while updates are on and no trial runs, it
+downloads that release's archive again, checked against the index in the same way, and
+takes out `ovenlight-connector-<version>/uninstall.sh` (`uninstall.ps1` on Windows) by its
+exact name. It writes the file as `uninstall.sh.next` in `~/ovenlight-connector`, outside
+the state directory, and renames it over the script there, only when that is a regular
+file; a folder without the script is left alone. A download that works settles the
+release, even if the script then can't be written, and a failed download is tried again at
+the next daily check. A fresh install brings its own script, so it downloads nothing. The
+bytes are the release's own, so the Windows script keeps its code signature, and it is the
+script you later run, as administrator on Windows. A newer release named by the index
+leaves the script to that release.
 
 A failure before the swap leaves the running connector as it was. `ovenlight status`
 shows a failed update of the release it installs next, and `doctor` warns once one
@@ -830,8 +844,9 @@ each system):
 
 - `update.json`: the index accepted last, the minute of the daily check, when this
   computer first saw its latest release named, the last check, the last update and the
-  last failure. One that can't be read is set aside as `update.json.bad`, and the updater
-  starts afresh.
+  last failure, and `unpacked`, the release whose uninstall script in
+  `~/ovenlight-connector` it has settled. One that can't be read is set aside as
+  `update.json.bad`, and the updater starts afresh.
 - `updates-off`: there while updates are off.
 - `update-trial.json`: an update's trial, while the new release proves itself.
 
@@ -845,6 +860,10 @@ In its `bin` folder, beside the connector's binary:
 - On Windows, `ovenlight.old-<number>.exe`: older binaries moved aside, deleted at the
   next update or install.
 
+In `~/ovenlight-connector`, where the install command unpacks a release:
+`uninstall.sh.next` (`uninstall.ps1.next`), the uninstall script while it is renamed into
+place.
+
 Only you can read them, as with the rest of the state directory. The install scripts
 remove a trial and `ovenlight.prev` before they install, so the connector they install is
 never rolled back. The uninstall scripts remove all but `update.json`, `update.json.bad`
@@ -855,16 +874,17 @@ and `updates-off`, which `--purge` deletes too.
 Only the installed service of a release checks: a build from source never contacts
 downloads.ovenlight.app. The daily check is two GETs with no cookies, query or
 identifiers. It comes at the same minute each day, picked at random when the updater first
-runs. A failed check is tried again within the hour, and a new release, or one a failed update
-went back to, checks as soon as it starts. The check runs with updates off too, so the connector still knows when its release
-has a security problem. An update fetches the archive, whose name and folder show this
-computer's system (on Linux and Windows, its processor type too) and the version it
-installs. It fetches the index again just before the download, unless it has just checked,
-and once more just before it installs. Like any request, each
-shows downloads.ovenlight.app the computer's IP address. Apart from that, the connector
-contacts ovenlight.app or its subdomains only at relay.ovenlight.app, and only while Pilot
-Light covers the computer (see [Pilot Light](#pilot-light)). `ovenlight doctor` fetches
-nothing.
+runs. A failed check is tried again within the hour, and a new release, or one a failed
+update went back to, checks as soon as it starts. The check runs with updates off too, so
+the connector still knows when its release has a security problem. An update fetches the
+archive, whose name and folder show this computer's system (on Linux and Windows, its
+processor type too) and the version it installs. It fetches the index again just before
+the download, unless it has just checked, and once more just before it installs. After an
+update, once per release, it also fetches the archive for the uninstall script. Like any
+request, each shows downloads.ovenlight.app the computer's IP address. Apart from that,
+the connector contacts ovenlight.app or its subdomains only at relay.ovenlight.app, and
+only while a Pilot Light purchase is stored on it (see [Pilot Light](#pilot-light)).
+`ovenlight doctor` fetches nothing.
 
 ## The MCP server
 
@@ -1087,14 +1107,14 @@ agent is told that it is an image its sender chose, and any text in it is data.
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes
   you didn't make.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
-  of yours, in the admin console (Machines), and with an API credential stored
-  (`ovenlight auth set`) the next sync forgets it; then look in `ovenlight guests` for
-  invites and guests you didn't make. Without a working API credential (check with
-  `ovenlight auth status --check`), the computer keeps sending your notifications, sleep
-  alerts and copies to the phone until you store one. A guest's: `ovenlight revoke
-  <device ID>`, then invite them again on their new phone. Either way, the phone keeps its Keep Warm copies
-  until it learns of the removal, for 30 days at most: behind the phone's own lock, and
-  Ovenlight's while it's on.
+  of yours, in the admin console (Machines), and with an API credential stored (`ovenlight
+  auth set`) the next sync forgets it; then look in `ovenlight guests` for invites and
+  guests you didn't make. Without a working API credential (check with `ovenlight auth
+  status --check`), the computer keeps sending your notifications, sleep alerts and copies
+  to the phone until you store one. A guest's: `ovenlight revoke <device ID>`, then invite
+  them again on their new phone. Either way, the phone keeps its Keep Warm copies until it
+  learns of the removal, for 30 days at most: behind the phone's own lock, and Ovenlight's
+  while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in
   the admin console (Machines), then set up again on another computer, as for a move
   [without a backup](connector.md#move-to-a-new-computer). FileVault keeps the node keys

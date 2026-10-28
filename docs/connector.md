@@ -466,10 +466,10 @@ ovenlight pilot-light alerts off
 ```
 
 One Pilot Light purchase covers 10 computers. A computer takes a place the first time it
-uses the purchase, and the place frees 30 days after that computer last reached the
-relay. Nothing frees one sooner. A reinstall that keeps the connector's data keeps its place,
-and one after `--purge` takes a new one. When the relay turns a
-computer away for this, `ovenlight pilot-light` says so.
+uses the purchase, and the place frees 30 days after that computer last reached the relay.
+Nothing frees one sooner. A reinstall that keeps the connector's data keeps its place, and
+one after `--purge` takes a new one. When the relay turns a computer away for this,
+`ovenlight pilot-light` says so.
 
 ## Update
 
@@ -495,8 +495,8 @@ Unpublishing an app before the new release serves it again also makes the connec
 back. On Windows, so does running Stop or Restart from [Start and stop](#start-and-stop)
 in those 10 minutes, or shutting down or signing out of a work, school or domain account.
 A restart of your computer in those 10 minutes starts the 10 minutes over. The release
-that goes back doesn't know settings made in those 10 minutes, such as a Keep Warm
-choice or a group link, and may lose them, so make them after the update has settled. A failed
+that goes back may drop settings it doesn't have, such as a Keep Warm choice or a group
+link made in those 10 minutes, so make those after the update has settled. A failed
 update, whether it went back or its download broke off, is tried again at the start of the
 next night, busy or not.
 
@@ -580,12 +580,13 @@ feedback inbox, the policy backups, Pilot Light's records (your phones' notifica
 registrations), the updater's record and settings, and the logs.
 Without it, all of that stays, so a reinstall needs no new logins and keeps updates off if
 you turned them off. Either way, the Keep Warm copies on this computer go, since only a
-running connector deletes them as they age, and a reinstall needs none of them. A
-connector installed with the one-line installer replaces `~/ovenlight-connector`'s
-uninstall script with its release's own, within about a day of an update (with updates
-off, the old script may still be there), so after that it deletes the copies. If you
-installed by hand, or from a clone, and the script is older than the current release,
-use the current release's, or delete the `copies` folder yourself: in
+running connector deletes them as they age, and a reinstall needs none of them. The
+connector replaces the uninstall script in `~/ovenlight-connector` (where the install
+command and Install by hand put it) with its release's own, within about a day of an
+update (with updates off, the old script may still be there), so after that it deletes
+the copies. If you ran the script from another folder, or from a clone, and it is older
+than the current release, use the current release's, or delete the `copies` folder
+yourself: in
 `~/Library/Application Support/ovenlight` on a Mac, in
 `${XDG_STATE_HOME:-~/.local/state}/ovenlight` on Linux, and in `%LOCALAPPDATA%\ovenlight`
 on Windows. Neither deletes `~/ovenlight-connector`, the unpacked release the

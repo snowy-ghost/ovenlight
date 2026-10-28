@@ -407,8 +407,8 @@ ovenlight share recipe-box --to "Sam"
 
 It prints a link, a QR code and a message to send. Sam installs Ovenlight, opens the link
 on their phone and taps Join. An invite works once, on one phone, and expires after 7
-days, and a group link works for up to 10 phones for 3 days. You can also share from your phone: touch and hold one of your apps, then choose
-Share.
+days, and a group link works for up to 10 phones for 3 days. You can also share from your
+phone: touch and hold one of your apps, then choose Share.
 
 `ovenlight guests` lists who has access, when each guest last opened your apps, and the
 open invites. `ovenlight revoke Sam` removes Sam from every app at once. From inside the app, Sam can send you a note and a
