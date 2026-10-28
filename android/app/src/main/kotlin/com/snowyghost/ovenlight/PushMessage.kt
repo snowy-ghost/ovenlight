@@ -12,8 +12,9 @@ import kotlinx.serialization.json.Json
 
 /**
  * A Pilot Light notification once opened: what a connector sealed for this phone
- * (connector/internal/push). An app's message, or the sleep alert, which the relay sends when a
- * computer stops checking in. [at]: when it was sealed, in Unix seconds.
+ * (connector/internal/push). An app's message, the sleep alert (`down`), which the relay sends
+ * when a computer stops checking in, or its all-clear (`up`), which the computer sends once it's
+ * back. [at]: when it was sealed, in Unix seconds.
  */
 @Serializable
 data class PushMessage(
@@ -31,8 +32,15 @@ data class PushMessage(
     val computer: String? = null,
     val apps: List<String>? = null,
     val more: Int? = null,
+    /** The computer's own ID, which its `down` and `up` both carry, so the `up` replaces the alert. */
+    val key: String? = null,
+    /** The end of the owner's quiet hours the relay held the alert to, in Unix seconds. */
+    val until: Long? = null,
 ) {
     val sealedAt: Instant get() = Instant.ofEpochSecond(at)
+
+    /** When the message is news from: its [at], or for an alert held to the end of quiet hours, its [until]. */
+    val newsFrom: Instant get() = Instant.ofEpochSecond(maxOf(at, until ?: at))
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
@@ -57,16 +65,18 @@ data class PushPresentation(
     companion object {
         /**
          * How old a message may be and still interrupt: a day for an app's, which waits at Google
-         * while the phone is off, and 30 minutes for the sleep alert, which is sealed at the
-         * computer's last check-in and sent about ten minutes after.
+         * while the phone is off, and 45 minutes for the sleep alert, which is sealed at the
+         * computer's last check-in, or held to the end of quiet hours ([PushMessage.newsFrom]):
+         * the worst case for a real alert is two missed check-ins at 600 s, the relay's deploy
+         * hold and its late wait.
          */
         val appNews: Duration = 24.hours
-        val alertNews: Duration = 30.minutes
+        val alertNews: Duration = 45.minutes
 
         /** Null for a message this version doesn't know how to show: nothing shows. */
         fun of(message: PushMessage, now: Instant, seenBefore: Boolean): PushPresentation? {
             if (message.v != 1) return null
-            val age = java.time.Duration.between(message.sealedAt, now).toMillis()
+            val age = java.time.Duration.between(message.newsFrom, now).toMillis()
             return when (message.kind) {
                 "app" -> {
                     val host = message.host ?: return null
@@ -79,6 +89,12 @@ data class PushPresentation(
                         PushCopy.unreachableTitle(computer), "", PushCopy.unreachableBody(message.apps.orEmpty(), message.more ?: 0), "computers",
                         seenBefore || age > alertNews.inWholeMilliseconds,
                     )
+                }
+                // Always quiet: it only ever follows an alert, which it replaces.
+                "up" -> {
+                    message.key?.takeIf { it.isNotEmpty() } ?: return null
+                    val computer = message.computer?.takeIf { it.isNotEmpty() } ?: "Your computer"
+                    PushPresentation(PushCopy.backTitle(computer), "", PushCopy.BACK_BODY, "computers", quiet = true)
                 }
                 "test" -> {
                     val title = message.title?.takeIf { it.isNotEmpty() } ?: return null
@@ -111,7 +127,7 @@ object PushRendering {
     /**
      * The message a sealed notification holds, from the app whose key opens it: an app's message
      * only when it names that app's host, and the sleep alert only when that app is the owner's
-     * own. A connector holds only its own apps' keys, so it can't pass a message off as another
+     * own, and its all-clear too. A connector holds only its own apps' keys, so it can't pass a message off as another
      * app's. The test notification opens only with this phone's own key ([PushKeys.SELF_HOST]),
      * which no connector holds.
      */
@@ -121,7 +137,7 @@ object PushRendering {
             val message = PushMessage.decode(plain) ?: return null
             return when (message.kind) {
                 "app" -> message.takeIf { message.host?.let(Discovery::normalizedHost) == appKey.host }
-                "down" -> message.takeIf { appKey.owner }
+                "down", "up" -> message.takeIf { appKey.owner }
                 "test" -> message.takeIf { appKey.host == PushKeys.SELF_HOST }
                 else -> message
             }
@@ -143,6 +159,11 @@ object PushRendering {
 /** The sleep alert's words, and the channels'. */
 object PushCopy {
     fun unreachableTitle(computer: String) = "$computer can’t be reached"
+
+    /** The all-clear, which replaces the alert once the computer is back. */
+    fun backTitle(computer: String) = "$computer is back"
+
+    const val BACK_BODY = "Your apps on it are live again."
 
     /**
      * The connector names three apps at most and counts the rest (`more`), taken as 0 to 999: a
@@ -205,7 +226,11 @@ interface Notices {
 
     fun removeChannel(id: String)
 
-    /** Shows [shown] on [channel], under [id] so the same message replaces itself. [tap]: the sealed message, for a tap to open again (see [PushRendering.target]). */
+    /**
+     * Shows [shown] on [channel], under the tag [id] (with id 0) so the same message replaces
+     * itself, and a computer's all-clear its alert. [tap]: the sealed message, for a tap to open
+     * again (see [PushRendering.target]).
+     */
     fun post(channel: String, id: String, shown: PushPresentation, tap: String?)
 }
 
@@ -247,12 +272,14 @@ class PushDelivery(
         val message = withContext(Dispatchers.IO) { PushRendering.open(sealed, keys(), sealing) } ?: return
         val channel = when (message.kind) {
             "app" -> PushChannels.app(message.host ?: return)
-            "down" -> PushChannels.COMPUTERS
+            "down", "up" -> PushChannels.COMPUTERS
             "test" -> PushChannels.PILOT_LIGHT
             else -> return
         }
         if (!notices.enabled || !notices.allows(channel)) return
         val shown = PushPresentation.of(message, now, seen.note(message.id, now)) ?: return
-        notices.post(channel, message.id, shown, sealed.takeIf { message.kind == "app" })
+        // A computer's alert and its all-clear go under the computer's key, so the second replaces the first.
+        val tag = message.key?.takeIf { it.isNotEmpty() && (message.kind == "down" || message.kind == "up") } ?: message.id
+        notices.post(channel, tag, shown, sealed.takeIf { message.kind == "app" })
     }
 }
