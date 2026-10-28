@@ -845,8 +845,8 @@ each system):
 - `update.json`: the index accepted last, the minute of the daily check, when this
   computer first saw its latest release named, the last check, the last update and the
   last failure, and `unpacked`, the release whose uninstall script in
-  `~/ovenlight-connector` it has settled. One that can't be read is set aside as `update.json.bad`, and
-  the updater starts afresh.
+  `~/ovenlight-connector` it has settled. One that can't be read is set aside as
+  `update.json.bad`, and the updater starts afresh.
 - `updates-off`: there while updates are off.
 - `update-trial.json`: an update's trial, while the new release proves itself.
 
