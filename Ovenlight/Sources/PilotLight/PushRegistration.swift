@@ -522,11 +522,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         MainActor.assumeIsolated { PushRegistration.shared.didRegister(deviceToken) }
     }
 
+    /// The relay's wakes are background pushes, content-available, where an app's message
+    /// is an alert.
+    static func isWake(_ userInfo: [AnyHashable: Any]) -> Bool {
+        (userInfo["aps"] as? [String: Any])?["content-available"] as? Int == 1
+    }
+
     /// The relay's wake: a background push, sent when a manifest in the mailbox changed. A
     /// revocation's carries its sealed record (`r`), taken first, with no network. Ovenlight
     /// then checks its manifests, in the 30 seconds iOS gives it.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+        // iOS also brings an app's alert here while Ovenlight is in front: no wake, no pass.
+        guard Self.isWake(userInfo) else { return done(.noData) }
         let record = (userInfo["r"] as? String).flatMap { Data(base64Encoded: $0) }
         Task {
             let revoked: Mailbox.Outcome? = if let record { await MailboxRefresh.revoke(record) } else { nil }

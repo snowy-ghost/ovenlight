@@ -204,6 +204,14 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(PushRegistration.tap(of: [:], keys: []))
     }
 
+    /// Only the relay's background pushes are wakes: an app's alert, which iOS also hands
+    /// over while Ovenlight is in front, brings no mailbox pass.
+    func testOnlyABackgroundPushIsAWake() {
+        XCTAssertTrue(AppDelegate.isWake(["aps": ["content-available": 1], "r": "AA=="]))
+        XCTAssertFalse(AppDelegate.isWake(["aps": ["alert": ["title": "Chores"], "mutable-content": 1], "s": "sealed"]))
+        XCTAssertFalse(AppDelegate.isWake([:]))
+    }
+
     func testTheBody() throws {
         let body = PushRegistration.body(key: "k", token: "ab12", alerts: false, sleep: true)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? NSDictionary)
