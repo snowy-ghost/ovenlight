@@ -303,7 +303,7 @@ class PilotLightScreenTests {
 
     /**
      * While the computer can't be reached the sheet shows its settings read-only and says why. A
-     * change it doesn't answer leaves it away, and one it answers shows.
+     * look it doesn't answer leaves it away, and an answer shows.
      */
     @Test
     fun testTheSheetIsReadOnlyWhileTheComputerIsAway() {
@@ -332,15 +332,9 @@ class PilotLightScreenTests {
             assertEquals(SleepAlert(on = true), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
             computers.unreachable.clear()
             store.look(emptyList())
-            computers.unreachable += mac
-            store.changeAlert(mac, SleepAlert(on = false))
-            assertEquals("a change it didn't answer", setOf(mac), store.away.value)
-            assertEquals("its last answer shows", SleepAlert(on = true), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
-            computers.unreachable.clear()
-            store.look(emptyList())
             assertEquals("its next answer clears it", emptySet<String>(), store.away.value)
             computers.unreachable += mac
-            store.changeAlert(mac, SleepAlert(on = false))
+            store.look(emptyList())
             computers.unreachable.clear()
             store.changeAlert(mac, SleepAlert(on = false))
             assertEquals("and so does a change's", emptySet<String>(), store.away.value)

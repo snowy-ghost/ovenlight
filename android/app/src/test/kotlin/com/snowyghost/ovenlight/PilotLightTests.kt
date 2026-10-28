@@ -1191,6 +1191,47 @@ class PilotLightTests {
         assertEquals(emptySet<String>(), store.away.value)
     }
 
+    /**
+     * A change the computer doesn't answer says so, shows its last answer, and leaves the sheet
+     * editable: the next change goes without reopening the page. A change made meanwhile goes next.
+     */
+    @Test
+    fun testASaveWithNoAnswerLeavesTheSleepAlertEditable() = runTest {
+        val mac = "mac.t.ts.net"
+        val computers = FakeComputers(mac to PilotLightStatus(active = true, sleepAlert = SleepAlert(on = true, byDefault = true)))
+        val store = PilotLightStore(MemoryStore(), computers, makeBilling = { error("no billing") }, scope = this)
+        store.look(emptyList())
+        computers.unreachable += mac
+        store.changeAlert(mac, SleepAlert(on = false))
+        assertEquals("not read-only", emptySet<String>(), store.away.value)
+        assertEquals(PilotLightCopy.CHANGE_NOT_SAVED, store.alertProblems.value[mac])
+        assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
+        assertEquals(SleepAlert(on = true, byDefault = true), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
+
+        computers.unreachable.clear()
+        store.changeAlert(mac, SleepAlert(on = false))
+        assertEquals(emptyMap<String, String>(), store.alertProblems.value)
+        assertEquals(SleepAlert(on = false), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
+
+        val gate = CompletableDeferred<Unit>()
+        computers.unreachable += mac
+        computers.alertGates[mac] = gate
+        launch { store.changeAlert(mac, SleepAlert(on = true)) }
+        runCurrent()
+        launch { store.changeAlert(mac, SleepAlert(on = true, quiet = QuietHours.NIGHT)) }
+        runCurrent()
+        val next = CompletableDeferred<Unit>()
+        computers.alertGates[mac] = next
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("the first got no answer and the edit made meanwhile is on its way", 1, computers.alertsInFlight)
+        computers.unreachable.clear()
+        next.complete(Unit)
+        runCurrent()
+        assertEquals("the edit made meanwhile still went", SleepAlert(on = true, quiet = QuietHours.NIGHT), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
+        assertEquals(emptySet<String>(), store.away.value)
+    }
+
     /** A computer that doesn't answer a change holds up only its own changes: another computer's go at once. */
     @Test
     fun testOneComputersChangeWaitsOnlyForItsOwn() = runTest {
@@ -1227,7 +1268,7 @@ class PilotLightTests {
         computers.alertRefusals[mac] = "Quiet hours can't be longer than 23 hours"
         store.changeAlert(mac, SleepAlert(on = false))
         computers.unreachable += pc
-        store.changeAlert(pc, SleepAlert(on = false))
+        store.look(emptyList())
         val gate = CompletableDeferred<Unit>()
         computers.alertGates[mini] = gate
         launch { store.changeAlert(mini, SleepAlert(on = false)) }

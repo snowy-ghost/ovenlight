@@ -376,8 +376,8 @@ class PilotLightStore(
     private val mutableAway = MutableStateFlow<Set<String>>(emptySet())
 
     /**
-     * The computers in [computerStates] that didn't answer at the last look, or a change since:
-     * what they show is from before, and their settings can't change, since the connector holds them.
+     * The computers in [computerStates] that didn't answer at the last look: what they show is
+     * from before, and their settings can't change, since the connector holds them.
      */
     val away: StateFlow<Set<String>> = mutableAway
 
@@ -685,8 +685,8 @@ class PilotLightStore(
     /**
      * Changes a computer's sleep alert to [wanted], which shows at once. Its changes go one after
      * another, each sending only what differs from its last answer by then. One it
-     * refuses puts its last answer back and shows its words, and one it doesn't answer marks it
-     * away.
+     * refuses puts its last answer back and shows its words, and one it doesn't answer does the
+     * same with words of its own, leaving the sheet editable.
      */
     suspend fun changeAlert(host: String, wanted: SleepAlert) {
         mutableAlertsWanted.value += host to wanted
@@ -701,8 +701,8 @@ class PilotLightStore(
             }
             val answer = computers.alerts(host, change)
             alertAnswers[host] = (alertAnswers[host] ?: 0) + 1
-            // A change made meanwhile goes next; one the computer didn't take goes with this one.
-            if (answer !is PilotLightAnswer.Status || mutableAlertsWanted.value[host] == want) mutableAlertsWanted.value -= host
+            // A change made meanwhile goes next, unless the computer refused this one, which takes it along.
+            if (answer is PilotLightAnswer.Refused || answer == PilotLightAnswer.TooOld || mutableAlertsWanted.value[host] == want) mutableAlertsWanted.value -= host
             // The owner forgot their computers meanwhile.
             if (host !in mutableComputers.value) return
             when (answer) {
@@ -711,8 +711,10 @@ class PilotLightStore(
                     setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
                 }
                 is PilotLightAnswer.Refused -> mutableAlertProblems.value += host to answer.message
-                // No answer. (A connector without the settings would answer 404, but has no row to change them.)
-                PilotLightAnswer.Failed, PilotLightAnswer.TooOld -> mutableAway.value += host
+                // No answer: its last settings show again, with why, and the sheet stays editable to try again.
+                PilotLightAnswer.Failed -> mutableAlertProblems.value += host to PilotLightCopy.CHANGE_NOT_SAVED
+                // A connector without the settings would answer 404, but has no row to change them.
+                PilotLightAnswer.TooOld -> mutableAway.value += host
             }
         }
     }
@@ -1061,6 +1063,9 @@ object PilotLightCopy {
 
     /** [computer] as [computerFirst] gives it. */
     fun quietFooter(computer: String) = "$computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes then."
+
+    /** A change the computer didn't answer, which shows its last settings again. */
+    const val CHANGE_NOT_SAVED = "Your computer didn’t answer, so the change wasn’t saved. Try again."
 
     /** The sheet, read-only while the computer can't be reached, since the connector holds its settings. */
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."
