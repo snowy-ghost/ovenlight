@@ -312,10 +312,12 @@ func (c *Config) publishedAs(s string) string {
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// validName checks a name being written is plain text of at most 100 characters. Loading
-// doesn't, so a name an earlier version saved keeps its app served.
-func validName(name string) error {
+// validName checks a name being written in place of was, the stored one, is plain text of
+// at most 100 characters. Loading doesn't, and a name kept as it was isn't checked, so a
+// name an earlier version saved keeps its app served until the owner renames it.
+func validName(name, was string) error {
 	switch {
+	case name == was:
 	case strings.ContainsFunc(name, unicode.IsControl):
 		return errors.New("the app name can't contain control characters")
 	case utf8.RuneCountInString(name) > 100:
