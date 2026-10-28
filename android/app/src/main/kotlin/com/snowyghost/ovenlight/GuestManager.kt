@@ -318,6 +318,8 @@ class GuestManager(
             setPhase(inviteID, null)
             return
         }
+        // With no network, waiting can't help: it says so now, and tries again as Ovenlight comes to the front.
+        if (!isOnline()) return fail(inviteID, membershipID, JoinError.Network, node)
         // Put this invite's key first, and restart a node started with another.
         val membership = store[membershipID]
         if (membership != null && !membership.joined && membership.pendingClaims.firstOrNull()?.invite?.invite != inviteID) {
@@ -326,8 +328,6 @@ class GuestManager(
         }
 
         log("joining ${invite.host} (invite $inviteID, membership $membershipID)")
-        // With no network, waiting can't help: it says so now, and tries again as Ovenlight comes to the front.
-        if (!isOnline()) return fail(inviteID, membershipID, JoinError.Network, node)
         val wasJoined = store[membershipID]?.joined == true
         var up: JoinError? = JoinError.Canceled
         // A return to the front can replace a node, which ends this wait; keep waiting on the

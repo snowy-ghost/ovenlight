@@ -498,6 +498,26 @@ class GuestManagerTests {
     }
 
     /**
+     * An invite for an app already here that can't be claimed yet, as with its computer
+     * asleep, waits for it, rather than going as an old link's does.
+     */
+    @Test
+    fun testAnInviteForAnAppHereWaitsForItsComputer() = runTest {
+        val s = setup(online = { false })
+        val first = echoInvite
+        s.guests.accept(first)
+        val membershipID = s.guests.membershipID(first.invite)!!
+        val app = s.registry.addShared("Echo Board", first.host, "echo-board", membershipID, "Riley")!!
+        val again = echoInvite.copy(invite = "4b8d2e6f1a", key = "tskey-auth-" + "kGuest2-NotReal")
+        s.guests.accept(again)
+        assertEquals(JoinPhase.Joined(app.id), s.guests.phases.value[again.invite])
+        assertEquals(
+            "kept for when its computer wakes", listOf(first.invite, again.invite),
+            s.nodes.memberships[membershipID]?.pendingClaims?.map { it.invite.invite },
+        )
+    }
+
+    /**
      * A claim of an app already here, from any link, as when its owner invites someone again
      * after removing them, makes it a fresh push key, which its next registration sends: a
      * `removed` sealed to the old key before the claim, as a deferred wake or the relay can still
