@@ -906,29 +906,21 @@ enum GuestProbe {
         guard let url = URL(string: "https://\(host)/__ovenlight/whoami"),
               let (data, response) = try? await session.cappedData(from: url),
               let http = response as? HTTPURLResponse else { return (.unreachable, nil, nil, nil) }
-        let admitted = http.statusCode == 200
-        return (classify(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data),
-                admitted ? appName(from: data) : nil, admitted ? user(from: data) : nil, admitted ? userID(from: data) : nil)
+        let reach = classify(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data)
+        guard http.statusCode == 200 else { return (reach, nil, nil, nil) }
+        let said = said(data)
+        return (reach, said.appName, said.user, said.userID)
     }
 
-    /// whoami's `appName`, cleaned like a claim's.
-    static func appName(from body: Data) -> String? {
-        InviteLink.label((try? JSONDecoder().decode(ClaimResponse.self, from: body))?.appName)
-    }
+    private struct Whoami: Decodable { var role: String?; var appName: String?; var user: String?; var userId: String? }
 
-    private struct Whoami: Decodable { var role: String?; var user: String? }
-    private struct WhoamiID: Decodable { var role: String?; var userId: String? }
-
-    /// A guest's whoami `user`, cleaned like a claim's name.
-    static func user(from body: Data) -> String? {
-        guard let answer = try? JSONDecoder().decode(Whoami.self, from: body), answer.role == "guest" else { return nil }
-        return InviteLink.label(answer.user)
-    }
-
-    /// A guest's whoami `userId`, the person's ID, which a rename keeps and a move changes.
-    static func userID(from body: Data) -> String? {
-        guard let answer = try? JSONDecoder().decode(WhoamiID.self, from: body), answer.role == "guest" else { return nil }
-        return answer.userId.flatMap { $0.isEmpty ? nil : $0 }
+    /// What whoami says: its `appName`, cleaned like a claim's, and for a guest, `user`, the
+    /// person's name, cleaned like a claim's, and `userId`, their ID, which a rename keeps and
+    /// a move changes.
+    static func said(_ body: Data) -> (appName: String?, user: String?, userID: String?) {
+        guard let answer = try? JSONDecoder().decode(Whoami.self, from: body) else { return (nil, nil, nil) }
+        guard answer.role == "guest" else { return (InviteLink.label(answer.appName), nil, nil) }
+        return (InviteLink.label(answer.appName), InviteLink.label(answer.user), answer.userId.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     /// 403 `not_invited` ends the share for an unclaimed or removed guest; any other answer,

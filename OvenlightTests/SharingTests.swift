@@ -299,7 +299,7 @@ final class MembershipTests: XCTestCase {
         registry.rename(notes.id, to: "My Notes")
         let whoami = try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("connector/testdata/wire/whoami-guest.json"))
-        XCTAssertEqual(GuestProbe.appName(from: whoami), "Interview Coach")
+        XCTAssertEqual(GuestProbe.said(whoami).appName, "Interview Coach")
         registry.takeSharedNames(["echo-board.taildef456.ts.net": "Echo Board 2", "notes.taildef456.ts.net": "Notes 2",
                                   "echo-board.tail0000.ts.net": "Echo Board 3"], in: "m1")
         func name(_ app: WebApp) -> String? { registry.apps.first { $0.id == app.id }?.name }
@@ -546,9 +546,9 @@ final class GuestCleanupTests: XCTestCase {
     func testWhoamiSaysWhoThePhoneIsNow() throws {
         let wire = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("connector/testdata/wire")
-        XCTAssertEqual(GuestProbe.user(from: try Data(contentsOf: wire.appendingPathComponent("whoami-guest.json"))), "Sam")
-        XCTAssertNil(GuestProbe.user(from: try Data(contentsOf: wire.appendingPathComponent("whoami-owner.json"))), "the owner's")
-        XCTAssertNil(GuestProbe.user(from: Data(#"{"role":"guest","user":" "}"#.utf8)))
+        XCTAssertEqual(GuestProbe.said(try Data(contentsOf: wire.appendingPathComponent("whoami-guest.json"))).user, "Sam")
+        XCTAssertNil(GuestProbe.said(try Data(contentsOf: wire.appendingPathComponent("whoami-owner.json"))).user, "the owner's")
+        XCTAssertNil(GuestProbe.said(Data(#"{"role":"guest","user":" "}"#.utf8)).user)
     }
 
     /// A look's whoami gives, host by host, the ID of the person each computer takes this phone
