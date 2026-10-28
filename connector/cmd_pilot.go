@@ -48,7 +48,11 @@ func (d *daemon) handlePilotControl(req controlRequest, reply controlReply) cont
 		reply.Notified = &sent
 	case "pilot-light":
 		if req.Alerts != nil {
-			if err := d.pilot.setAlerts(*req.Alerts); err != nil {
+			change, err := parseAlertSettings(req.Alerts)
+			if err == nil {
+				err = d.pilot.setAlertSettings(change)
+			}
+			if err != nil {
 				return controlReply{Error: err.Error()}
 			}
 		}
@@ -159,18 +163,13 @@ func notifiedLine(sent notified) string {
 func cmdPilotLight(args []string) error {
 	fs, p := newFlags("pilot-light")
 	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parseArgs(fs, args, 2)
+	pos, err := parseArgs(fs, args, 3)
 	if err != nil {
 		return err
 	}
-	req := controlRequest{Cmd: "pilot-light"}
-	switch {
-	case len(pos) == 0:
-	case len(pos) == 2 && pos[0] == "alerts" && (pos[1] == "on" || pos[1] == "off"):
-		on := pos[1] == "on"
-		req.Alerts = &on
-	default:
-		return errors.New("usage: ovenlight pilot-light [alerts on|off]")
+	req, err := pilotLightRequest(pos)
+	if err != nil {
+		return err
 	}
 	reply, err := callDaemonWith(p.state, req, 15*time.Second)
 	if err != nil {
@@ -186,6 +185,31 @@ func cmdPilotLight(args []string) error {
 		fmt.Println(line)
 	}
 	return nil
+}
+
+// pilotLightUsage is the pilot-light command's.
+const pilotLightUsage = "usage: ovenlight pilot-light [alerts on|off | alerts quiet HH:MM-HH:MM|off]"
+
+// pilotLightRequest is the request for the pilot-light command's arguments: none, alerts
+// on or off, or alerts quiet with a window or off. The daemon checks the window.
+func pilotLightRequest(pos []string) (controlRequest, error) {
+	req := controlRequest{Cmd: "pilot-light"}
+	var change any
+	switch {
+	case len(pos) == 0:
+		return req, nil
+	case len(pos) == 2 && pos[0] == "alerts" && (pos[1] == "on" || pos[1] == "off"):
+		change = map[string]bool{"on": pos[1] == "on"}
+	case len(pos) == 3 && pos[0] == "alerts" && pos[1] == "quiet" && pos[2] == "off":
+		change = map[string]*quietHours{"quiet": nil}
+	case len(pos) == 3 && pos[0] == "alerts" && pos[1] == "quiet" && strings.Contains(pos[2], "-"):
+		from, to, _ := strings.Cut(pos[2], "-")
+		change = map[string]quietHours{"quiet": {From: from, To: to}}
+	default:
+		return req, errors.New(pilotLightUsage)
+	}
+	req.Alerts, _ = json.Marshal(change)
+	return req, nil
 }
 
 func upperFirst(s string) string {
@@ -251,8 +275,15 @@ func pilotLine(v *pilotView) string {
 		return "Pilot Light: the running connector predates it; restart it."
 	}
 	devices := plural(v.Devices, "phone") + " registered"
-	alert := "the sleep alert is on"
-	if !v.Alerts {
+	var alert string
+	switch {
+	case v.Alerts && v.AlertsDefault:
+		alert = "the sleep alert is on (the default, since this computer has no battery)"
+	case v.Alerts:
+		alert = "the sleep alert is on"
+	case v.AlertsDefault:
+		alert = "the sleep alert is off (the default, since this computer runs on a battery and sleeps when its lid closes: ovenlight pilot-light alerts on)"
+	default:
 		alert = "the sleep alert is off (ovenlight pilot-light alerts on)"
 	}
 	switch {
@@ -260,6 +291,9 @@ func pilotLine(v *pilotView) string {
 		alert += " but another Pilot Light purchase is watching this computer, so the relay takes no check-in under this one (asked again hourly)"
 	case v.SleepPhoneLimit > 0:
 		alert += fmt.Sprintf(" but can't reach %s of the owner's, past the relay's 10 phones", plural(v.SleepPhoneLimit, "phone"))
+	}
+	if v.Quiet != nil {
+		alert += fmt.Sprintf(", quiet hours %s to %s (this computer's time)", v.Quiet.From, v.Quiet.To)
 	}
 	switch {
 	case v.Active && v.Expires == nil:

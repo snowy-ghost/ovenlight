@@ -63,6 +63,9 @@ type fakeRelay struct {
 	// replaced the newer proof the relay holds for a proof, which answers under it add.
 	until    map[string]time.Time
 	replaced map[string]string
+	// alertedAt, when set, is the relay's alertedAt on every check-in it takes, stops
+	// included.
+	alertedAt int64
 }
 
 type relayCall struct {
@@ -133,6 +136,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			reply := map[string]any{"watching": len(down) > len(refused)}
 			if refused != nil {
 				reply["refused"] = refused
+			}
+			if f.alertedAt != 0 {
+				reply["alertedAt"] = f.alertedAt
 			}
 			json.NewEncoder(w).Encode(reply)
 		case "/v1/box/index":
@@ -563,7 +569,7 @@ func TestPushReplySaysWhetherAnAddressIsUsed(t *testing.T) {
 		{"a guest's alerts", keepWarmOff, false, samDev, reg(tablet, true, false, false), true},
 	} {
 		keepWarm(c.keepWarm)
-		d.pilot.setAlerts(!c.sleepOff)
+		setAlerts(d.pilot, !c.sleepOff)
 		if got := reply(c.who, c.body); got != answer(true, c.wantPush) {
 			t.Errorf("%s: %s", c.name, got)
 		}
@@ -1153,7 +1159,7 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 	}
 
 	// Turning the alert off shows nothing held back at once, and sends no check-in.
-	d.pilot.setAlerts(false)
+	setAlerts(d.pilot, false)
 	if held := d.pilot.view().SleepPhoneLimit; held != 0 {
 		t.Fatalf("alert off: %d phones past the line", held)
 	}
@@ -1163,7 +1169,7 @@ func TestSleepAlertPastTheLine(t *testing.T) {
 		t.Fatalf("alert off: %d check-ins, line %q", beats(), d.pilot.lineFull)
 	}
 	// The owner's last sleep phone going clears the count too, with the alert on.
-	d.pilot.setAlerts(true)
+	setAlerts(d.pilot, true)
 	clock.add(time.Minute)
 	d.heartbeat()
 	d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.App != "coach" || reg.Device != ownerID.DeviceID })
@@ -1324,7 +1330,7 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	}
 
 	// Turning the alert off tells the relay to stop watching, a minute after the last.
-	d.pilot.setAlerts(false)
+	setAlerts(d.pilot, false)
 	d.heartbeat()
 	if len(relay.calls("/v1/heartbeat")) != 2 {
 		t.Fatal("checked in within the minute")
@@ -1342,7 +1348,7 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	}
 
 	// On again, and a connector stopping on purpose says so.
-	d.pilot.setAlerts(true)
+	setAlerts(d.pilot, true)
 	d.heartbeat()
 	if d.pilot.st.Watched != d.pilot.st.Proof {
 		t.Fatal("not watching after turning the alert on")
@@ -1531,7 +1537,7 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 	second = "play:another"
 
 	// Turning the alert off while the relay answers 503: the stop goes again a minute on.
-	d.pilot.setAlerts(false)
+	setAlerts(d.pilot, false)
 	clock.add(time.Minute)
 	relay.setRefuse(&push.Error{Status: 503, Code: "unavailable"})
 	d.heartbeat()
@@ -1546,13 +1552,13 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 	}
 
 	// A connector that crashed while watching stops the watch when it starts with the alert off.
-	d.pilot.setAlerts(true)
+	setAlerts(d.pilot, true)
 	clock.add(time.Minute)
 	d.heartbeat()
 	if d.pilot.st.Watched != second {
 		t.Fatal("not watching again")
 	}
-	d.pilot.setAlerts(false) // saved, as a connector's state is at a crash
+	setAlerts(d.pilot, false) // saved, as a connector's state is at a crash
 	again, err := openPilot(d.stateDir)
 	if err != nil {
 		t.Fatal(err)
@@ -1724,7 +1730,7 @@ func TestRefusedPurchaseAskedHourlyForADay(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	d.pilot.setAlerts(false)
+	setAlerts(d.pilot, false)
 	d.pilot.askRenewal(t.Context())
 	refuse := func() {
 		relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
@@ -1836,7 +1842,7 @@ func TestWatchUnderAHeldPurchase(t *testing.T) {
 	// Held again, the alert turned off sends the stop to the relay. One that fails, and
 	// one as the connector stops, leave the watch in place.
 	refuse()
-	d.pilot.setAlerts(false)
+	setAlerts(d.pilot, false)
 	clock.add(time.Minute)
 	relay.setRefuse(&push.Error{Status: 503, Code: "unavailable"})
 	d.heartbeat()
@@ -1985,6 +1991,10 @@ func TestPilotLine(t *testing.T) {
 		// Another store's purchase shows no product or expiry.
 		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 10 phones, 3 phones registered.",
 		{Refused: true, Devices: 1}:                                  "no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
+		// The sleep alert's default says why, and quiet hours show as this computer's time.
+		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the sleep alert is on (the default, since this computer has no battery), 1 phone registered.",
+		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the sleep alert is off (the default, since this computer runs on a battery and sleeps when its lid closes: ovenlight pilot-light alerts on), 1 phone registered.",
+		{Active: true, Alerts: true, Quiet: &quietHours{"23:00", "07:00"}, Devices: 1}: "Pilot Light: on, the sleep alert is on, quiet hours 23:00 to 07:00 (this computer's time), 1 phone registered.",
 	} {
 		if got := pilotLine(v); !strings.Contains(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)

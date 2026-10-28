@@ -1,0 +1,423 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+	"time"
+	_ "time/tzdata" // America/New_York and Europe/Berlin on any test machine
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+)
+
+// Pilot Light's tests never ask this computer whether it sleeps with its lid: a test that
+// cares says.
+func init() { lidCheck = func() bool { return false } }
+
+// setAlerts turns the sleep alert on or off, as the owner does.
+func setAlerts(p *pilot, on bool) error {
+	return p.setAlertSettings(alertSettings{setOn: true, on: &on})
+}
+
+func zone(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loc
+}
+
+// The sleep alert is on by default, and off on a computer with a battery that sleeps when
+// its lid closes, asked again at most hourly. The owner's setting outranks the default,
+// and null goes back to it.
+func TestSleepAlertDefaultByBatteryAndLid(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	var laptop atomic.Bool
+	var checks atomic.Int32
+	laptop.Store(true)
+	d.pilot.lid.check = func() bool { checks.Add(1); return laptop.Load() }
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	beats := func() int { return len(relay.calls("/v1/heartbeat")) }
+
+	if v := d.pilot.view(); v.Alerts || !v.AlertsDefault {
+		t.Fatalf("a laptop's view: alerts %v, default %v", v.Alerts, v.AlertsDefault)
+	}
+	d.heartbeat()
+	if beats() != 0 {
+		t.Fatal("a laptop checked in by default")
+	}
+	on := true
+	d.pilot.setAlertSettings(alertSettings{setOn: true, on: &on})
+	d.heartbeat()
+	if v := d.pilot.view(); beats() != 1 || !v.Alerts || v.AlertsDefault {
+		t.Fatalf("turned on: %d check-ins, alerts %v, default %v", beats(), v.Alerts, v.AlertsDefault)
+	}
+	d.pilot.setAlertSettings(alertSettings{setOn: true})
+	clock.add(time.Minute)
+	d.heartbeat()
+	if v := d.pilot.view(); beats() != 2 || d.pilot.st.Watched != "" || v.Alerts || !v.AlertsDefault {
+		t.Fatalf("back to the default: %d check-ins, watched %q, alerts %v", beats(), d.pilot.st.Watched, v.Alerts)
+	}
+
+	// Set up as a server since (disablesleep), the laptop's alert comes on within the hour.
+	laptop.Store(false)
+	for clock.now().Before(wireT0.Add(time.Hour - time.Minute)) {
+		clock.add(time.Minute)
+		d.heartbeat()
+	}
+	if beats() != 2 {
+		t.Fatal("asked about the lid again within the hour")
+	}
+	clock.add(time.Minute)
+	d.heartbeat()
+	if v := d.pilot.view(); beats() != 3 || d.pilot.st.Watched == "" || !v.Alerts || !v.AlertsDefault {
+		t.Fatalf("an hour on: %d check-ins, alerts %v", beats(), v.Alerts)
+	}
+	if n := checks.Load(); n != 2 {
+		t.Errorf("asked about the lid %d times in an hour, not 2", n)
+	}
+}
+
+func TestSleepsWithLidChecks(t *testing.T) {
+	const pmset = "System-wide power settings:\nCurrently in use:\n standby              1\n sleep                1\n displaysleep         10\n"
+	const disabled = "System-wide power settings:\n SleepDisabled\t\t1\nCurrently in use:\n sleep                0\n"
+	const laptop = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=4653155)\t100%; charged; 0:00 remaining present: true\n"
+	const ups = "Now drawing from 'AC Power'\n -CP1500PFCLCD (id=1234)\t100%; AC attached; not charging present: true\n"
+	for _, c := range []struct {
+		name, pmset, batt string
+		want              bool
+	}{
+		{"a MacBook", pmset, laptop, true},
+		{"a MacBook with disablesleep", disabled, laptop, false},
+		{"a Mac mini", pmset, "Now drawing from 'AC Power'\n", false},
+		{"a Mac mini on a UPS", pmset, ups, false},
+	} {
+		if got := macSleepsWithLid(c.pmset, c.batt); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+
+	for _, c := range []struct {
+		name string
+		fs   fstest.MapFS
+		want bool
+	}{
+		{"a laptop", fstest.MapFS{"AC/type": {Data: []byte("Mains\n")}, "BAT0/type": {Data: []byte("Battery\n")}}, true},
+		{"a laptop's battery with a scope", fstest.MapFS{"BAT1/type": {Data: []byte("Battery\n")}, "BAT1/scope": {Data: []byte("System\n")}}, true},
+		{"a desktop with a wireless mouse", fstest.MapFS{"AC/type": {Data: []byte("Mains\n")},
+			"hidpp_battery_0/type": {Data: []byte("Battery\n")}, "hidpp_battery_0/scope": {Data: []byte("Device\n")}}, false},
+		{"a server", fstest.MapFS{}, false},
+	} {
+		if got := linuxBattery(c.fs); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+
+	lid := func(ac, dc int) string {
+		return "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)\n" +
+			"  Subgroup GUID: 4f971e89-eebd-4455-a8de-9e59040e7347  (Power buttons and lid)\n" +
+			"    Power Setting GUID: 5ca83367-6e45-459f-a27b-476b1d01c936  (Lid close action)\n" +
+			"      Possible Setting Index: 000\n      Possible Setting Friendly Name: Do nothing\n" +
+			"      Possible Setting Index: 001\n      Possible Setting Friendly Name: Sleep\n" +
+			fmt.Sprintf("    Current AC Power Setting Index: 0x%08x\n    Current DC Power Setting Index: 0x%08x\n", ac, dc)
+	}
+	for _, c := range []struct {
+		name, out string
+		want      bool
+	}{
+		{"sleep", lid(1, 1), true},
+		{"hibernate", lid(2, 2), true},
+		{"do nothing plugged in", lid(0, 1), false},
+		{"unreadable", "The system cannot find the file specified.", false},
+	} {
+		if got := windowsLidSleeps(c.out); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+// Quiet hours end where the alert would land: across midnight, and with a change of
+// clocks inside them, a time the change skips moving forward and one it repeats being
+// its first pass.
+func TestQuietHoursEnd(t *testing.T) {
+	ny, berlin := zone(t, "America/New_York"), zone(t, "Europe/Berlin")
+	at := func(month time.Month, day, hour, min int) time.Time {
+		return time.Date(2026, month, day, hour, min, 0, 0, ny)
+	}
+	utc := func(month time.Month, day, hour, min int) time.Time {
+		return time.Date(2026, month, day, hour, min, 0, 0, time.UTC)
+	}
+	night, none := quietHours{"23:00", "07:00"}, time.Time{}
+	for _, c := range []struct {
+		name        string
+		q           quietHours
+		alert, want time.Time
+	}{
+		{"before midnight", night, at(10, 27, 23, 30), at(10, 28, 7, 0)},
+		{"after midnight", night, at(10, 28, 3, 0), at(10, 28, 7, 0)},
+		{"at its start", night, at(10, 27, 23, 0), at(10, 28, 7, 0)},
+		{"at its end", night, at(10, 28, 7, 0), none},
+		{"just before it", night, at(10, 27, 22, 59), none},
+		{"midday", night, at(10, 28, 12, 0), none},
+		{"in a daytime window", quietHours{"09:00", "17:00"}, at(10, 28, 16, 59), at(10, 28, 17, 0)},
+		{"after a daytime window", quietHours{"09:00", "17:00"}, at(10, 28, 17, 30), none},
+
+		// 8 March 2026 in New York: 2:00 EST becomes 3:00 EDT.
+		{"across the spring change", night, at(3, 8, 1, 0), utc(3, 8, 11, 0)},
+		{"ending in the skipped hour", quietHours{"01:00", "02:30"}, at(3, 8, 1, 45), utc(3, 8, 7, 30)},
+		{"starting in the skipped hour, before 3:30", quietHours{"02:30", "06:00"}, utc(3, 8, 7, 15), none},
+		{"starting in the skipped hour, after 3:30", quietHours{"02:30", "06:00"}, utc(3, 8, 7, 45), utc(3, 8, 10, 0)},
+		// 1 November 2026 in New York: 2:00 EDT becomes 1:00 EST, so 1:00 to 2:00 comes twice.
+		{"across the fall change", night, utc(11, 1, 6, 30), utc(11, 1, 12, 0)},
+		{"ending in the repeated hour, in its first pass", quietHours{"23:00", "01:30"}, utc(11, 1, 5, 20), utc(11, 1, 5, 30)},
+		{"ending in the repeated hour, in its second pass", quietHours{"23:00", "01:30"}, utc(11, 1, 6, 10), none},
+		{"starting in the repeated hour", quietHours{"01:30", "06:00"}, utc(11, 1, 5, 45), utc(11, 1, 11, 0)},
+
+		// Berlin's changes come at 1:00 UTC, east of it, where Go resolves both the other way.
+		{"Berlin, ending in the skipped hour", quietHours{"01:00", "02:30"}, utc(3, 29, 0, 45).In(berlin), utc(3, 29, 1, 30)},
+		{"Berlin, ending in the repeated hour, first pass", quietHours{"23:00", "02:30"}, utc(10, 25, 0, 20).In(berlin), utc(10, 25, 0, 30)},
+		{"Berlin, ending in the repeated hour, second pass", quietHours{"23:00", "02:30"}, utc(10, 25, 1, 40).In(berlin), none},
+	} {
+		alert := c.alert
+		if alert.Location() == time.UTC {
+			alert = alert.In(ny)
+		}
+		if got := c.q.end(alert); !got.Equal(c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got.UTC(), c.want.UTC())
+		}
+	}
+}
+
+// While the alert would land in quiet hours, two check-ins and a minute on, the check-in
+// sends their end and the alert carries it, with the computer's key, which also goes to
+// the relay as the alert's collapse key. A computer that sleeps through them and wakes 5
+// minutes after checks in at once, inside the relay's wait, with no wakeQuiet.
+func TestQuietHoursHoldTheAlert(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ny := zone(t, "America/New_York")
+	d.pilot.loc = ny
+	clock.t = time.Date(2026, 10, 27, 22, 45, 0, 0, ny)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	end := time.Date(2026, 10, 28, 7, 0, 0, 0, ny)
+	if err := d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	beat := func() (map[string]any, push.DownMessage) {
+		t.Helper()
+		d.pilot.noteAwake()
+		d.heartbeat()
+		beats := relay.calls("/v1/heartbeat")
+		body := beats[len(beats)-1].Body
+		out := body["down"].([]any)[0].(map[string]any)
+		var msg push.DownMessage
+		openMessage(t, phone, out["sealed"].(string), &msg)
+		if key := d.pilot.st.AlertKey; len(key) != 22 || msg.Key != key || out["collapse"] != key {
+			t.Fatalf("the alert's key %q, collapse %v, kept %q", msg.Key, out["collapse"], key)
+		}
+		return body, msg
+	}
+
+	// 22:45: the alert would land at 22:56, before them.
+	if body, msg := beat(); body["quietUntil"] != nil || msg.Until != 0 {
+		t.Fatalf("quiet hours sent for an alert outside them: %v, until %d", body["quietUntil"], msg.Until)
+	}
+	clock.add(heartbeatEvery)
+	if body, msg := beat(); body["quietUntil"] != float64(end.Unix()) || msg.Until != end.Unix() {
+		t.Fatalf("at 22:50: quietUntil %v, until %d, want %d", body["quietUntil"], msg.Until, end.Unix())
+	}
+
+	clock.t = end.Add(5 * time.Minute)
+	d.pilot.noteAwake()
+	d.heartbeat()
+	if n := len(relay.calls("/v1/heartbeat")); n != 3 {
+		t.Fatalf("no check-in on waking 5 minutes after quiet hours, before the relay's alert at 7:11: %d", n)
+	}
+}
+
+// After the relay delivers the sleep alert, the check-ins it takes answer alertedAt, and
+// the connector sends the owner's phones one all-clear for it, with the alert's key as
+// its collapse key: none for the relay's repeat or after a restart. A phone it failed for
+// that may pass gets it again, 5 minutes on and doubling, for a day. The alert turned off
+// drops what's owed.
+func TestAllClear(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ctx := context.Background()
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	register(d.nodes["coach"], samDevAfterClaim(t, d), newDevice(t, "b2").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	alerted := func(at int64) {
+		relay.mu.Lock()
+		relay.alertedAt = at
+		relay.mu.Unlock()
+	}
+	sends := func() []relayCall { return relay.calls("/v1/send") }
+	step := func(d2 time.Duration) {
+		clock.add(d2)
+		d.heartbeat()
+		d.allClear(ctx)
+	}
+
+	step(0)
+	if len(sends()) != 0 {
+		t.Fatal("an all-clear before any alert")
+	}
+	at := wireT0.Unix() + 600
+	alerted(at)
+	step(heartbeatEvery)
+	if len(sends()) != 1 {
+		t.Fatalf("all-clears after the relay's alertedAt: %d", len(sends()))
+	}
+	msgs := sends()[0].Body["messages"].([]any)
+	if len(msgs) != 1 || tokenOf(msgs[0]) != phone.token || msgs[0].(map[string]any)["collapse"] != d.pilot.st.AlertKey || d.pilot.st.AlertKey == "" {
+		t.Fatalf("the all-clear went to %v", msgs)
+	}
+	var up push.UpMessage
+	openMessage(t, phone, msgs[0].(map[string]any)["sealed"].(string), &up)
+	if up.V != 1 || up.Kind != "up" || up.Computer != computerName() || up.Key != d.pilot.st.AlertKey || up.ID == "" || up.At != clock.now().Unix() {
+		t.Fatalf("the all-clear = %+v", up)
+	}
+	step(heartbeatEvery)
+	again, err := openPilot(d.stateDir)
+	if err != nil || len(sends()) != 1 || again.st.AlertedAt != at {
+		t.Fatalf("after the relay's repeat: %d all-clears, kept %d (%v)", len(sends()), again.st.AlertedAt, err)
+	}
+
+	// A failure that may pass goes again 5 minutes on, then 10, with the same message.
+	alerted(at + 3600)
+	relay.setResult(phone.token, push.Result{Status: push.StatusFailed, Passing: true})
+	step(heartbeatEvery)
+	var tries []int
+	for _, wait := range []time.Duration{0, 4 * time.Minute, time.Minute, 9 * time.Minute} {
+		clock.add(wait)
+		d.allClear(ctx)
+		tries = append(tries, len(sends()))
+	}
+	relay.setResult(phone.token, push.Result{Status: push.StatusSent})
+	for range 60 {
+		clock.add(time.Minute)
+		d.allClear(ctx)
+	}
+	if want := []int{2, 2, 3, 3}; fmt.Sprint(tries) != fmt.Sprint(want) || len(sends()) != 4 {
+		t.Fatalf("tries %v then %d, want %v then 4", tries, len(sends()), want)
+	}
+	if first, last := sends()[1].Body["messages"].([]any)[0], sends()[3].Body["messages"].([]any)[0]; first.(map[string]any)["collapse"] != last.(map[string]any)["collapse"] {
+		t.Fatal("a retry changed its collapse key")
+	}
+
+	// Failing all day, it's tried at 0, 5, 15, 35, 75, 155, 315, 635 and 1275 minutes.
+	alerted(at + 7200)
+	relay.setResult(phone.token, push.Result{Status: push.StatusFailed, Passing: true})
+	step(heartbeatEvery)
+	before := len(sends()) - 1
+	for range 2 * 24 * 60 {
+		clock.add(time.Minute)
+		d.allClear(ctx)
+	}
+	if n := len(sends()) - before; n != 9 {
+		t.Fatalf("tries in two days of failures: %d, not 9", n)
+	}
+
+	// The alert turned off drops what's owed, and a stop the relay answers with
+	// alertedAt sends none.
+	alerted(at + 10800)
+	step(heartbeatEvery)
+	n := len(sends())
+	setAlerts(d.pilot, false)
+	alerted(at + 14400)
+	step(time.Minute)
+	if beats := relay.calls("/v1/heartbeat"); len(beats[len(beats)-1].Body["down"].([]any)) != 0 {
+		t.Fatal("no stop")
+	}
+	for range 30 {
+		clock.add(time.Minute)
+		d.allClear(ctx)
+	}
+	if len(sends()) != n {
+		t.Fatalf("all-clears with the alert off: %d", len(sends())-n)
+	}
+}
+
+// PUT /v1/pilot-light/alerts takes any of on and quiet, null for the default or none, and
+// answers the view. A bad body changes nothing.
+func TestPilotLightAlertSettings(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	d.pilot.loc = zone(t, "America/New_York")
+	n := d.nodes["coach"]
+	whoIsAs(n, ownerID)
+	put := func(body string) (int, map[string]any) {
+		t.Helper()
+		rec := adminCall(n, "PUT", "/v1/pilot-light/alerts", body)
+		var v map[string]any
+		json.Unmarshal(rec.Body.Bytes(), &v)
+		return rec.Code, v
+	}
+	shows := func(v map[string]any) string {
+		return fmt.Sprintf("%v %v %v", v["alerts"], v["alertsDefault"], v["quiet"])
+	}
+	for _, c := range []struct{ body, want string }{
+		{`{"quiet": {"from": "23:00", "to": "07:00"}}`, "true true map[from:23:00 to:07:00]"},
+		{`{"on": false}`, "false false map[from:23:00 to:07:00]"},
+		{`{"on": null, "quiet": {"from": "09:30", "to": "17:00"}}`, "true true map[from:09:30 to:17:00]"},
+		{`{"quiet": null}`, "true true <nil>"},
+		{`{"on": true}`, "true false <nil>"},
+	} {
+		code, v := put(c.body)
+		if code != 200 || shows(v) != c.want {
+			t.Fatalf("%s: %d %s, want %s", c.body, code, shows(v), c.want)
+		}
+	}
+	if code, v := put(`{"quiet": {"from": "22:00", "to": "06:00"}}`); code != 200 || v["utcOffset"] != float64(-240) || v["computer"] != computerName() {
+		t.Fatalf("the view's offset and name: %d %v %v", code, v["utcOffset"], v["computer"])
+	}
+	for _, bad := range []string{
+		`{}`, `{"on": "yes"}`, `{"quiet": "23:00-07:00"}`, `not json`,
+		`{"on": false, "quiet": {"from": "23:00", "to": "23:00"}}`,
+		`{"quiet": {"from": "24:00", "to": "07:00"}}`,
+		`{"quiet": {"from": "7:00", "to": "08:00"}}`,
+		`{"quiet": {"from": "23:00"}}`,
+		`{"quiet": {"from": "07:00", "to": "06:30"}}`, // 23 and a half hours
+	} {
+		if code, _ := put(bad); code != 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	again, err := openPilot(d.stateDir)
+	if err != nil || again.st.Alerts == nil || !*again.st.Alerts || *again.st.Quiet != (quietHours{"22:00", "06:00"}) {
+		t.Fatalf("saved: %+v (%v)", again.st, err)
+	}
+	if code, _ := put(`{"quiet": {"from": "07:00", "to": "06:00"}}`); code != 200 {
+		t.Errorf("23 hours: %d", code)
+	}
+}
+
+func TestPilotLightCommandArgs(t *testing.T) {
+	for args, want := range map[string]string{
+		"":                         "",
+		"alerts on":                `{"on":true}`,
+		"alerts off":               `{"on":false}`,
+		"alerts quiet 23:00-07:00": `{"quiet":{"from":"23:00","to":"07:00"}}`,
+		"alerts quiet off":         `{"quiet":null}`,
+		"alerts quiet":             "usage",
+		"alerts quiet 23:00":       "usage",
+		"alerts maybe":             "usage",
+	} {
+		req, err := pilotLightRequest(strings.Fields(args))
+		got := string(req.Alerts)
+		if err != nil {
+			got = strings.Fields(err.Error())[0]
+			got = strings.TrimSuffix(got, ":")
+		}
+		if got != want {
+			t.Errorf("%q: %s, want %s", args, got, want)
+		}
+	}
+}

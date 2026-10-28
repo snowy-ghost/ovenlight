@@ -1,0 +1,299 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
+)
+
+// The sleep alert's settings, and its all-clear. The owner sets two things per computer,
+// from their phones or the CLI: whether the alert is on, which by default it is unless
+// the computer has a battery and sleeps when its lid closes, and quiet hours, one daily
+// window in this computer's time in which a sleep sounds no alert. The connector owns the
+// clock: each check-in whose alert would land in the window sends the window's end, and
+// the relay holds the alert until two check-ins and a minute after it.
+
+// quietHours is the owner's one daily window, in this computer's local time, in which
+// the sleep alert waits: From and To as "15:04", crossing midnight when To is earlier.
+type quietHours struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// maxQuiet is the longest quiet hours may be, so the relay's hold stays under its cap of
+// 26 hours ahead.
+const maxQuiet = 23 * time.Hour
+
+// clockMinutes reads "15:04" as minutes past midnight.
+func clockMinutes(s string) (int, bool) {
+	t, err := time.Parse("15:04", s)
+	return t.Hour()*60 + t.Minute(), err == nil && len(s) == 5
+}
+
+func (q quietHours) check() error {
+	from, ok1 := clockMinutes(q.From)
+	to, ok2 := clockMinutes(q.To)
+	switch {
+	case !ok1 || !ok2:
+		return errors.New("quiet hours are two times of day as HH:MM, such as 23:00 and 07:00")
+	case from == to:
+		return errors.New("quiet hours can't start and end at the same time")
+	case time.Duration((to-from+24*60)%(24*60))*time.Minute > maxQuiet:
+		return errors.New("quiet hours can't be longer than 23 hours")
+	}
+	return nil
+}
+
+// end is when the window that alert falls in ends, in alert's location, or zero when it
+// falls in none. Its start and end are resolved on the day each falls on (see wallTime).
+func (q quietHours) end(alert time.Time) time.Time {
+	from, _ := clockMinutes(q.From)
+	to, _ := clockMinutes(q.To)
+	y, m, d := alert.Date()
+	// A window under a day that holds alert starts on its day or the one before.
+	for _, day := range []int{d - 1, d} {
+		endDay := day
+		if to < from {
+			endDay++
+		}
+		start, end := wallTime(alert.Location(), y, m, day, from), wallTime(alert.Location(), y, m, endDay, to)
+		if !alert.Before(start) && alert.Before(end) {
+			return end
+		}
+	}
+	return time.Time{}
+}
+
+// wallTime is minutes past midnight on y-m-d in loc. A time a change to summer time skips
+// moves forward by the gap, and one a change back repeats is its first pass. Go's
+// time.Date picks either, by the zone's side of UTC.
+func wallTime(loc *time.Location, y int, m time.Month, d, minutes int) time.Time {
+	t := time.Date(y, m, d, 0, minutes, 0, 0, loc)
+	wall := time.Date(y, m, d, 0, minutes, 0, 0, time.UTC)
+	shows := func(u time.Time) bool {
+		return time.Date(u.Year(), u.Month(), u.Day(), u.Hour(), u.Minute(), 0, 0, time.UTC).Equal(wall)
+	}
+	// The time at the offset before any change: in a gap, past it by the gap, and in a
+	// repeat, its first pass. Changes come months apart.
+	_, before := t.Add(-12 * time.Hour).Zone()
+	early := wall.Add(-time.Duration(before) * time.Second).In(loc)
+	if !shows(t) || early.Before(t) && shows(early) {
+		return early
+	}
+	return t
+}
+
+// alertSettings is a change to the sleep alert's settings, as `PUT
+// /v1/pilot-light/alerts` and the pilot-light command take it: each set field changes,
+// to on (nil for the default) and quiet (nil for none).
+type alertSettings struct {
+	setOn    bool
+	on       *bool
+	setQuiet bool
+	quiet    *quietHours
+}
+
+// parseAlertSettings reads {"on": true, false or null} and {"quiet": {"from", "to"} or
+// null}, either or both.
+func parseAlertSettings(body []byte) (alertSettings, error) {
+	var fields struct {
+		On    json.RawMessage `json:"on"`
+		Quiet json.RawMessage `json:"quiet"`
+	}
+	var s alertSettings
+	if err := json.Unmarshal(body, &fields); err != nil || fields.On == nil && fields.Quiet == nil {
+		return s, errors.New(`send {"on": true, false or null}, {"quiet": {"from": "23:00", "to": "07:00"} or null}, or both`)
+	}
+	null := []byte("null")
+	if s.setOn = fields.On != nil; s.setOn && !bytes.Equal(fields.On, null) {
+		if err := json.Unmarshal(fields.On, &s.on); err != nil {
+			return s, errors.New(`on is true, false or null`)
+		}
+	}
+	if s.setQuiet = fields.Quiet != nil; s.setQuiet && !bytes.Equal(fields.Quiet, null) {
+		if err := json.Unmarshal(fields.Quiet, &s.quiet); err != nil {
+			return s, errors.New(`quiet is {"from": "23:00", "to": "07:00"} or null`)
+		}
+		if err := s.quiet.check(); err != nil {
+			return s, err
+		}
+	}
+	return s, nil
+}
+
+func (p *pilot) setAlertSettings(s alertSettings) error {
+	return p.update(func(st *pilotState) {
+		if s.setOn {
+			st.Alerts = s.on
+		}
+		if s.setQuiet {
+			st.Quiet = s.quiet
+		}
+	})
+}
+
+// alertsOn is whether the sleep alert is on now, and whether that's its default: on,
+// unless the computer has a battery and sleeps when its lid closes.
+func (p *pilot) alertsOn() (on, byDefault bool) {
+	p.mu.Lock()
+	set := p.st.Alerts
+	p.mu.Unlock()
+	if set != nil {
+		return *set, false
+	}
+	return !p.lid.sleepsWithLid(p.now()), true
+}
+
+// lidCheck is sleepsWithLid, but for tests.
+var lidCheck = sleepsWithLid
+
+// lidWatch is whether the computer has a battery and sleeps when its lid closes, asked of
+// check at most hourly, so a change after install counts.
+type lidWatch struct {
+	mu     sync.Mutex
+	check  func() bool
+	at     time.Time
+	sleeps bool
+}
+
+func (w *lidWatch) sleepsWithLid(now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.at.IsZero() || now.Sub(w.at) >= time.Hour || now.Before(w.at) {
+		w.sleeps, w.at = w.check(), now
+	}
+	return w.sleeps
+}
+
+// macSleepsWithLid reads `pmset -g` and `pmset -g batt`, as doctor's sleepCheck does: an
+// internal battery, and sleep not turned off outright (disablesleep), so the lid sleeps
+// the Mac. A UPS isn't an internal battery.
+func macSleepsWithLid(pmsetOutput, battOutput string) bool {
+	return internalBattery(battOutput) && !sleepDisabled(pmsetOutput)
+}
+
+// linuxBattery is whether fsys, /sys/class/power_supply, holds a battery that powers the
+// computer: of type Battery, with a scope that isn't Device, as a wireless mouse's is.
+func linuxBattery(fsys fs.FS) bool {
+	supplies, _ := fs.ReadDir(fsys, ".")
+	for _, s := range supplies {
+		kind, _ := fs.ReadFile(fsys, s.Name()+"/type")
+		scope, _ := fs.ReadFile(fsys, s.Name()+"/scope")
+		if strings.TrimSpace(string(kind)) == "Battery" && strings.TrimSpace(string(scope)) != "Device" {
+			return true
+		}
+	}
+	return false
+}
+
+// windowsLidSleeps reads `powercfg /query SCHEME_CURRENT SUB_BUTTONS LIDACTION`: whether
+// closing the lid while plugged in does anything but nothing (sleep, hibernate or shut down).
+func windowsLidSleeps(powercfgOutput string) bool {
+	values := powercfgValues(powercfgOutput)
+	if len(values) < 2 {
+		return false
+	}
+	action, err := strconv.ParseUint(values[len(values)-2], 0, 32)
+	return err == nil && action != 0
+}
+
+// allClearWait is the first wait before an all-clear that failed for a phone goes to it
+// again, doubling after each try, until allClearFor after the first.
+const allClearWait, allClearFor = 5 * time.Minute, 24 * time.Hour
+
+// allClear is an all-clear owed to the owner's phones: its message, the phones still owed
+// it by address (nil for all of them), and when it's next tried.
+type allClear struct {
+	msg   push.UpMessage
+	to    []string
+	since time.Time
+	next  time.Time
+	wait  time.Duration
+}
+
+// oweAllClearLocked notes an all-clear for the relay's alertedAt of a check-in it took,
+// once each. p.mu is held.
+func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt int64, now time.Time) {
+	if alertedAt <= st.AlertedAt {
+		return
+	}
+	st.AlertedAt = alertedAt
+	p.up = &allClear{msg: push.UpMessage{V: 1, Kind: "up", Computer: computerName(), Key: st.AlertKey, ID: push.NewID(), At: now.Unix()},
+		since: now, wait: allClearWait}
+}
+
+// allClear sends the all-clear owed to the owner's phones through the relay's send, under
+// the purchase, and to a phone it failed for that may pass again, 5 minutes on and
+// doubling, for a day. It skips notify's limiter: it follows a sleep alert, one a check-in
+// at most. The sleep alert turned off drops what's owed.
+func (d *daemon) allClear(ctx context.Context) {
+	p := d.pilot
+	now := p.now()
+	on, _ := p.alertsOn()
+	p.mu.Lock()
+	up, proof := p.up, p.st.Proof
+	if up != nil && (!on || proof == "" || now.Sub(up.since) >= allClearFor) {
+		p.up, up = nil, nil
+	}
+	p.mu.Unlock()
+	if up == nil || now.Before(up.next) {
+		return
+	}
+	var outs []push.Outgoing
+	for _, reg := range sealable(d.ownerDevices()) {
+		if up.to != nil && !slices.Contains(up.to, reg.To.ID()) {
+			continue
+		}
+		sealed, err := push.Seal(reg.key, up.msg)
+		if err != nil {
+			log.Printf("Pilot Light: sealing the all-clear for a device: %v", err)
+			continue
+		}
+		outs = append(outs, push.Outgoing{To: *reg.To, Sealed: sealed, Collapse: up.msg.Key})
+	}
+	var again []string
+	if len(outs) > 0 {
+		results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
+		var gone []push.Address
+		for i, out := range outs {
+			switch {
+			case i >= len(results):
+				if !refusedForGood(err) {
+					again = append(again, out.To.ID())
+				}
+			case results[i].Status == push.StatusGone:
+				gone = append(gone, out.To)
+			case results[i].Status == push.StatusFailed && results[i].Passing:
+				again = append(again, out.To.ID())
+			}
+		}
+		if err != nil {
+			log.Printf("Pilot Light: sending the all-clear: %v", err)
+		}
+		if len(gone) > 0 {
+			if err := p.reg.DropAddresses(gone); err != nil {
+				log.Printf("notifications: forgetting phones their push service no longer takes: %v", err)
+			}
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.up != up {
+		return // a newer one replaced it
+	}
+	if len(again) == 0 {
+		p.up = nil
+		return
+	}
+	up.to, up.next, up.wait = again, now.Add(up.wait), 2*up.wait
+}

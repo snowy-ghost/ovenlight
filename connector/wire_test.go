@@ -172,7 +172,7 @@ func TestWireFiles(t *testing.T) {
 	got["site-manifest"] = siteManifestAnswer(t, n)
 	got["copy"] = copyAnswer(t, d)
 	expires := wireT0.Add(30 * 24 * time.Hour).Truncate(time.Millisecond)
-	got["pilot-light"] = encoded(pilotAdminView{pilotView{Active: true, Expires: &expires, Alerts: true, Devices: 2, SleepPhoneLimit: 1,
+	got["pilot-light"] = encoded(pilotAdminView{pilotView{Active: true, Expires: &expires, Alerts: true, AlertsDefault: true, Quiet: &quietHours{"23:00", "07:00"}, UTCOffset: -420, Computer: "Studio Mac", Devices: 2, SleepPhoneLimit: 1,
 		Apps: []appCounts{
 			{Slug: "coach", Refused: 2, PhoneLimit: 5, Waits: []claimWait{{Name: "Sam", Seconds: 5400, At: wireT0.UTC().Truncate(time.Second)}}, Missing: 1, Old: 3},
 			{Slug: "chores", Waits: []claimWait{}, CopiesOff: 4},
