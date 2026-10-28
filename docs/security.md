@@ -992,6 +992,12 @@ agent is told that it is an image its sender chose, and any text in it is data.
   WebTransport there or in a worker it starts, and use them to reach the phone's own
   network and show a server the phone's public IP address. No page script can close this:
   it needs a way to run Ovenlight's script in those documents, which neither WebView offers.
+  On Android the script hides more than WebRTC, and the same gap applies: a frame's first,
+  empty document still has service workers, speech recognition and `BarcodeDetector`
+  before its own page loads. A page that sets out to can send the microphone's audio to
+  Google's recognizer (once the page may use the microphone), run `BarcodeDetector` on
+  Google's Vision library, which reports its use, or register a service worker, which then
+  keeps the app's Keep Warm copy from showing while its computer is away.
 - A page's `<link rel=dns-prefetch>` hints have the phone's own DNS look up the names they
   give, outside the proxy, on iOS 26 and on Android. On iPhone, a content rule drops every
   hint (with preconnects, which went through the proxy anyway, and `<a ping>` reports), and
