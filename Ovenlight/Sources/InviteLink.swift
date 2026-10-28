@@ -180,13 +180,19 @@ struct InviteLink: Codable, Equatable, Hashable {
 
     /// A name typed for the connector, for a person, a group link or a group invite's guest,
     /// as the connector takes it: trimmed, and at most 64 scalars, which is what it counts.
-    /// Nil for one it refuses: with a control character, a bidi control that can make it read
-    /// as another, or "=?", which apps would read as an encoded name.
+    /// Nil for one it refuses: with no visible character, with a control character, a bidi
+    /// control that can make it read as another, or "=?", which apps would read as an encoded name.
     static func guestName(_ text: String) -> String? {
         let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.unicodeScalars.count <= maxLabel, !name.contains("=?"),
+        guard name.unicodeScalars.contains(where: isVisibleInName), name.unicodeScalars.count <= maxLabel, !name.contains("=?"),
               !name.unicodeScalars.contains(where: isRefusedInName) else { return nil }
         return name
+    }
+
+    /// What the connector keeps of a name to tell names apart: not a format character, a
+    /// variation selector or another that never shows (U+3164, the Hangul filler), nor a space.
+    private static func isVisibleInName(_ scalar: Unicode.Scalar) -> Bool {
+        !scalar.properties.isDefaultIgnorableCodePoint && scalar.properties.generalCategory != .format && !scalar.properties.isWhitespace
     }
 
     private static func isRefusedInName(_ scalar: Unicode.Scalar) -> Bool {

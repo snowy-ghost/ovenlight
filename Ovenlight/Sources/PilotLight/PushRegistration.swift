@@ -25,13 +25,33 @@ final class PushRegistration: NSObject, ObservableObject {
     /// read each time, since a launch prewarmed before the first unlock reads no defaults.
     var notifies: Set<String> { Set(defaults.stringArray(forKey: Self.notifiesKey) ?? []) }
     /// Notifications turned off for Ovenlight in iOS Settings: every app registers as off,
-    /// so connectors send nothing that would only be dropped.
-    private var denied = false
+    /// so connectors send nothing that would only be dropped, and the Pilot Light screen and
+    /// each app's menu say so.
+    @Published private(set) var denied = false
 
     private weak var router: Router?
     private var apps: () -> [WebApp] = { [] }
     /// A tap that launched Ovenlight, before the root view is up to open it.
-    private var pendingTap: (host: String, path: String?)?
+    private var pendingTap: Tap?
+
+    /// What a notification's tap opens: an app's page, or the Pilot Light screen for the
+    /// trial's reminder.
+    enum Tap: Equatable {
+        case app(host: String, path: String?)
+        case pilotLight
+    }
+
+    nonisolated static func tap(of userInfo: [AnyHashable: Any], keys: [PushKeys.AppKey]) -> Tap? {
+        if userInfo[TrialReminder.marker] as? Bool == true { return .pilotLight }
+        return PushRendering.target(of: userInfo, keys: keys).map { .app(host: $0.host, path: $0.path) }
+    }
+
+    private func open(_ tap: Tap, with router: Router) {
+        switch tap {
+        case .app(let host, let path): router.openNotification(host: host, path: path, apps: apps())
+        case .pilotLight: router.present(.pilotLight)
+        }
+    }
 
     /// Debug builds come from Xcode, whose tokens are for APNs' sandbox.
     #if DEBUG
@@ -67,7 +87,7 @@ final class PushRegistration: NSObject, ObservableObject {
         self.apps = apps
         if let tap = pendingTap {
             pendingTap = nil
-            router.openNotification(host: tap.host, path: tap.path, apps: apps())
+            open(tap, with: router)
         }
         #if DEBUG
         // Simulator testing: `-pushToken <hex>` stands in for APNs' token.
@@ -86,10 +106,13 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Whether iOS lets Ovenlight notify at all, read at launch and each time Ovenlight
     /// comes to the front, since the person may have changed it in Settings.
     func readAuthorization() async {
-        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-        let wasDenied = denied
+        authorizationRead(await UNUserNotificationCenter.current().notificationSettings().authorizationStatus)
+    }
+
+    func authorizationRead(_ status: UNAuthorizationStatus) {
+        guard (status == .denied) != denied else { return }
         denied = status == .denied
-        if denied != wasDenied { NodeManager.shared.registerForNotifications() }
+        NodeManager.shared.registerForNotifications()
     }
 
     static let guestAskedKey = "pilotLight.guestAsked"
@@ -162,8 +185,8 @@ final class PushRegistration: NSObject, ObservableObject {
         forget(host: app.host, telling: registered, through: app.membershipID)
     }
 
-    /// Forgets, as `forget` does, each key whose app is gone: a build before 1.1 removes an
-    /// app without either, and its connector's notifications would go on opening as the app.
+    /// Forgets, as `forget` does, each key whose app is gone without it (Ovenlight quit partway
+    /// through a removal), whose connector's notifications would go on opening as the app.
     /// A key names no host (PushKeys), so its connector is told only when it's a computer
     /// remembered as having Pilot Light (`notifies`), the only kind with this iPhone's token
     /// or copies in the mailbox. A guest's key is told through the membership of its
@@ -179,6 +202,7 @@ final class PushRegistration: NSObject, ObservableObject {
             let membership = memberships.first { $0.networkDomain == InviteLink.networkDomain(of: host) }
             forget(host: host, telling: key.owner || membership != nil, through: key.owner ? nil : membership?.id)
         }
+        Mailbox.shared.ledger.keep(slots: Set(PushKeys.all().map { MailboxSeal.slot(for: $0.key.publicKey) }))
         // A host can have misses and no key left.
         CopyMisses(defaults: defaults).forget { !hosts.contains($0) }
         remember(notifies: notifies.intersection(hosts))
@@ -462,14 +486,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
             let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all(),
                                               seen: PushSeen(defaults: .standard), now: .now)
             let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all())?.path ?? ""].joined(separator: "\t") + "\n"
-            let log = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("push-log.txt")
-            if let handle = try? FileHandle(forWritingTo: log) {
-                handle.seekToEndOfFile()
-                handle.write(Data(line.utf8))
-                try? handle.close()
-            } else {
-                try? Data(line.utf8).write(to: log)
-            }
+            SavedJSON.appendToDocuments(line, file: "push-log.txt")
         }
         #endif
         return Self.presentation(of: notification.request.content)
@@ -478,10 +495,10 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
     /// A tap on an app's notification opens the app at its page, once Ovenlight is unlocked.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let tap = PushRendering.target(of: response.notification.request.content.userInfo, keys: PushKeys.all()) else { return }
+              let tap = Self.tap(of: response.notification.request.content.userInfo, keys: PushKeys.all()) else { return }
         await MainActor.run {
             guard let router else { return pendingTap = tap }
-            router.openNotification(host: tap.host, path: tap.path, apps: apps())
+            open(tap, with: router)
         }
     }
 }
@@ -498,11 +515,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         MainActor.assumeIsolated { PushRegistration.shared.didRegister(deviceToken) }
     }
 
+    /// The relay's wakes are background pushes, content-available, where an app's message
+    /// is an alert.
+    static func isWake(_ userInfo: [AnyHashable: Any]) -> Bool {
+        (userInfo["aps"] as? [String: Any])?["content-available"] as? Int == 1
+    }
+
     /// The relay's wake: a background push, sent when a manifest in the mailbox changed. A
     /// revocation's carries its sealed record (`r`), taken first, with no network. Ovenlight
     /// then checks its manifests, in the 30 seconds iOS gives it.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+        // iOS also brings an app's alert here while Ovenlight is in front: no wake, no pass.
+        guard Self.isWake(userInfo) else { return done(.noData) }
         let record = (userInfo["r"] as? String).flatMap { Data(base64Encoded: $0) }
         Task {
             let revoked: Mailbox.Outcome? = if let record { await MailboxRefresh.revoke(record) } else { nil }

@@ -93,10 +93,9 @@ private struct InviteEntryView: View {
                     .padding(.bottom, 6)
             }
             Section {
-                TextField("Invite Link", text: $text, prompt: Text(verbatim: "https://ovenlight.app/join#…"), axis: .vertical)
+                TextField("Invite Link", text: $text, prompt: Text(verbatim: "https://ovenlight.app/join#…"))
                     // A field with a prompt passes neither its title nor a name to VoiceOver.
                     .accessibilityLabel("Invite Link")
-                    .lineLimit(1...4)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.callout.monospaced())
@@ -108,8 +107,7 @@ private struct InviteEntryView: View {
                 Text("Or Type It")
             } footer: {
                 if let error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .labelStyle(.warning)
+                    ProblemLabel(error)
                 }
             }
             .ovenlightRows()
@@ -153,7 +151,6 @@ private struct JoinInviteView: View {
 
     @EnvironmentObject private var registry: AppRegistry
     @EnvironmentObject private var router: Router
-    @EnvironmentObject private var node: NodeManager
     @ObservedObject private var guests = GuestManager.shared
     /// The name typed for a group invite, which starts as the one this phone has with its owner.
     @State private var name = ""
@@ -173,10 +170,13 @@ private struct JoinInviteView: View {
 
     var body: some View {
         let phase = guests.phases[invite.invite]
-        // Scrolls only when the largest text sizes don't fit.
-        ViewThatFits(in: .vertical) {
-            layout(for: phase)
-            ScrollView { layout(for: phase) }
+        // One layout that scrolls when it doesn't fit, so the keyboard coming up never swaps
+        // the name field for another one and drops its focus.
+        GeometryReader { geo in
+            ScrollView {
+                layout(for: phase).frame(minHeight: geo.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .animation(.easeInOut(duration: 0.25), value: phase)
         .onAppear {
@@ -270,10 +270,8 @@ private struct JoinInviteView: View {
                     .accessibilityHint(ConnectionCopy.appAddress(invite.host))
                 if invite.isGroup { nameField }
                 if !invite.usesTailscaleControl {
-                    Label(ConnectionCopy.privateServer(invite.control.host ?? "", owner: invite.owner),
-                          systemImage: "exclamationmark.triangle.fill")
+                    ProblemLabel(ConnectionCopy.privateServer(invite.control.host ?? "", owner: invite.owner))
                         .font(.footnote)
-                        .labelStyle(.warning)
                         .padding(.top, 4)
                 }
             }

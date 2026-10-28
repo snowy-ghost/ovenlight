@@ -345,9 +345,7 @@ extension ConnectionCopy {
 
     /// The same, short enough for the chrome's handle: the time, or the day without its year.
     static func copyTag(_ made: Date, now: Date = .now) -> String {
-        let when = Calendar.current.isDate(made, inSameDayAs: now)
-            ? made.formatted(date: .omitted, time: .shortened) : made.formatted(.dateTime.month(.abbreviated).day())
-        return "Copy \(when)"
+        "Copy \(copyTime(made, now: now, year: false))"
     }
 
     /// Whose computer a copy waits for, as the person reading it says it: nil for their own.
@@ -369,10 +367,11 @@ extension ConnectionCopy {
 
     static func feedbackWhenBack(owner: String?) -> String { "When \(computer(of: owner)) is back" }
 
-    static func copyTime(_ made: Date, now: Date = .now) -> String {
+    /// The time today, else the day, with its year only if `year` and it isn't this one.
+    static func copyTime(_ made: Date, now: Date = .now, year: Bool = true) -> String {
         let calendar = Calendar.current
         if calendar.isDate(made, inSameDayAs: now) { return made.formatted(date: .omitted, time: .shortened) }
-        if calendar.isDate(made, equalTo: now, toGranularity: .year) { return made.formatted(.dateTime.month(.abbreviated).day()) }
+        if !year || calendar.isDate(made, equalTo: now, toGranularity: .year) { return made.formatted(.dateTime.month(.abbreviated).day()) }
         return made.formatted(date: .abbreviated, time: .omitted)
     }
 

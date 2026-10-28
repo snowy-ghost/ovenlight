@@ -174,6 +174,9 @@ final class InviteLinkTests: XCTestCase {
     func testATypedNameIsOneTheConnectorTakes() {
         XCTAssertEqual(InviteLink.guestName("  Annie B \n"), "Annie B")
         XCTAssertNil(InviteLink.guestName(" \n "))
+        for invisible in ["\u{3164}", "\u{200B}", "\u{2060}\u{2060}", "\u{FE0F}\u{00A0}"] {
+            XCTAssertNil(InviteLink.guestName(invisible), "no visible character: \(invisible.unicodeScalars.map { String($0.value, radix: 16) })")
+        }
         XCTAssertNil(InviteLink.guestName("An\u{7}nie"), "a control character")
         XCTAssertNil(InviteLink.guestName("Annie =?utf-8?b?Qm9i?="), "read by apps as an encoded name")
         for bidi in [0x202A, 0x202E, 0x2066, 0x2069] {
@@ -296,7 +299,7 @@ final class MembershipTests: XCTestCase {
         registry.rename(notes.id, to: "My Notes")
         let whoami = try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("connector/testdata/wire/whoami-guest.json"))
-        XCTAssertEqual(GuestProbe.appName(from: whoami), "Interview Coach")
+        XCTAssertEqual(GuestProbe.said(whoami).appName, "Interview Coach")
         registry.takeSharedNames(["echo-board.taildef456.ts.net": "Echo Board 2", "notes.taildef456.ts.net": "Notes 2",
                                   "echo-board.tail0000.ts.net": "Echo Board 3"], in: "m1")
         func name(_ app: WebApp) -> String? { registry.apps.first { $0.id == app.id }?.name }
@@ -330,10 +333,9 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(claimed.id, starter.id)
         XCTAssertEqual([claimed.name, claimed.slug, claimed.sharedBy], ["Echo Board", "echo-board", "Riley Q"])
     }
-    /// A starter app is saved without `startURL`, which 1.0's WebApp decoder requires
-    /// (origin/master's `WebApp.init(from:)`), so 1.0 keeps the entry unread and sees only
-    /// the claim. Every other app is saved as 1.0 reads it, with no key 1.0 doesn't know.
-    func testAStarterAppIsSavedWhere10SkipsIt() throws {
+
+    /// A starter app keeps what makes it one across a relaunch.
+    func testAStarterAppIsSavedAsOne() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
@@ -341,15 +343,6 @@ final class MembershipTests: XCTestCase {
                                          membershipID: "m1", sharedBy: "Riley", dataStoreID: UUID(),
                                          starterExpires: Date(timeIntervalSinceReferenceDate: 800_000_000), starterInvite: "i0")
         registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley")
-        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("apps.json"))) as? [[String: Any]])
-        XCTAssertNil(saved[0]["startURL"])
-        XCTAssertEqual(saved[0]["starterURL"] as? String, "https://echo-board.taildef456.ts.net/")
-        XCTAssertEqual(saved[0]["starterExpires"] as? Double, 800_000_000, "beside the address, which 1.0 writes back as it was")
-        XCTAssertEqual(saved[0]["starterInvite"] as? String, "i0")
-        let known: Set = ["id", "name", "startURL", "themeColorHex", "iconFile", "dataStoreID", "discovered", "manifestName", "slug",
-                          "membershipID", "sharedBy", "isNew"]
-        XCTAssertTrue(Set(saved[1].keys).isSubset(of: known), "\(saved[1].keys)")
-        XCTAssertNotNil(saved[1]["startURL"])
 
         let reloaded = AppRegistry(directory: dir, session: { _ in nil })
         XCTAssertEqual(reloaded.apps.map(\.isStarter), [true, false])
@@ -358,7 +351,7 @@ final class MembershipTests: XCTestCase {
     }
 
     /// The claim landing, for whichever of the host's invites, makes the starter app an app
-    /// like any other, saved as 1.0 reads it.
+    /// like any other.
     func testAClaimEndsTheStarter() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -413,50 +406,6 @@ final class GuestCleanupTests: XCTestCase {
         var app = WebApp(name: host, startURL: URL(string: "https://\(host)/")!)
         app.membershipID = membershipID
         return app
-    }
-
-    func testAStarterWaitsOnItsInvitesClaim() {
-        var starter = app(notes, in: "a")
-        starter.starterExpires = .now + 3600
-        starter.starterInvite = "i1"
-        XCTAssertEqual(GuestCleanup.claim(of: starter, apps: [starter], in: [membership("b", claiming: [notes, notes]), membership("a", claiming: [echo, notes])])?
-            .invite.invite, "i1", "its own membership's claim for the invite it opened for")
-        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter], in: [membership("a", claiming: [echo]), membership("b", claiming: [notes, notes])]),
-                     "a build before 1.1 finished or dropped it")
-        // That build dropped its claim, and another invite for the host still waits: never that one's.
-        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter], in: [membership("a", claiming: [notes])]))
-        starter.starterInvite = nil
-        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter], in: [membership("a", claiming: [notes, notes])]))
-
-        // A build before 1.1 claimed one invite for the host, while this one still waits.
-        starter.starterInvite = "i0"
-        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter, app(notes, in: "a")], in: [membership("a", claiming: [notes])]),
-                     "the app it added holds the host")
-        XCTAssertNotNil(GuestCleanup.claim(of: starter, apps: [starter, app(notes, in: "b")], in: [membership("a", claiming: [notes])]))
-    }
-
-    /// 1.0 writes a starter's entry back as it was and saves the memberships with only the
-    /// fields its PendingClaim has: the starter still finds its claim.
-    @MainActor
-    func testAStarterFindsItsClaimAfter10SavesTheMemberships() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        AppRegistry(directory: dir, session: { _ in nil }).addShared(name: "Notes", host: notes, slug: "notes", membershipID: "a",
-                                                                     sharedBy: "Riley", dataStoreID: UUID(),
-                                                                     starterExpires: .now + 3600, starterInvite: "i1")
-        var m = membership("a", claiming: [notes, notes])
-        m.pendingClaims[1].registeredNode = true
-        func savedBy10(_ m: Membership) throws -> [Membership] {
-            var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode([m])) as? [[String: Any]])
-            let claims = try XCTUnwrap(saved[0]["pendingClaims"] as? [[String: Any]])
-            saved[0]["pendingClaims"] = claims.map { $0.filter { ["invite", "accepted"].contains($0.key) } }
-            return try JSONDecoder().decode([Membership].self, from: JSONSerialization.data(withJSONObject: saved))
-        }
-        let apps = AppRegistry(directory: dir, session: { _ in nil }).apps
-        XCTAssertEqual(GuestCleanup.claim(of: apps[0], apps: apps, in: try savedBy10(m))?.invite.invite, "i1")
-        // 1.0 dropped its claim and kept the host's other: the starter has none, so it goes.
-        m.pendingClaims.remove(at: 1)
-        XCTAssertNil(GuestCleanup.claim(of: apps[0], apps: apps, in: try savedBy10(m)))
     }
 
     func testOrphansHaveNoAppsAndNoInviteWaiting() {
@@ -597,9 +546,9 @@ final class GuestCleanupTests: XCTestCase {
     func testWhoamiSaysWhoThePhoneIsNow() throws {
         let wire = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("connector/testdata/wire")
-        XCTAssertEqual(GuestProbe.user(from: try Data(contentsOf: wire.appendingPathComponent("whoami-guest.json"))), "Sam")
-        XCTAssertNil(GuestProbe.user(from: try Data(contentsOf: wire.appendingPathComponent("whoami-owner.json"))), "the owner's")
-        XCTAssertNil(GuestProbe.user(from: Data(#"{"role":"guest","user":" "}"#.utf8)))
+        XCTAssertEqual(GuestProbe.said(try Data(contentsOf: wire.appendingPathComponent("whoami-guest.json"))).user, "Sam")
+        XCTAssertNil(GuestProbe.said(try Data(contentsOf: wire.appendingPathComponent("whoami-owner.json"))).user, "the owner's")
+        XCTAssertNil(GuestProbe.said(Data(#"{"role":"guest","user":" "}"#.utf8)).user)
     }
 
     /// A look's whoami gives, host by host, the ID of the person each computer takes this phone
@@ -759,6 +708,33 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(guests.preflight(invite), .ready)
     }
 
+    /// An invite for an app already here that can't be claimed yet, as with its computer
+    /// asleep, waits for it, rather than going as an old link's does.
+    @MainActor
+    func testAnInviteForAnAppHereWaitsForItsComputer() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        func invite() -> InviteLink {
+            InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                       invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+        }
+        let first = invite()
+        await guests.accept(first)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite))
+        let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID,
+                                                   sharedBy: "Riley"))
+        let again = invite()
+        await guests.accept(again)
+        XCTAssertEqual(guests.phases[again.invite], .joined(app.id))
+        XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.map(\.invite.invite), [first.invite, again.invite],
+                       "kept for when its computer wakes")
+        for waiting in [first, again] { await guests.cancel(waiting.invite) }
+        await registry.remove(app.id)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
     /// A join that fails for good with its screen closed loses its launcher row with the
     /// invite, so a notice says why; with its screen open, the screen says it.
     func testAJoinThatFailsWithItsScreenClosedSaysWhy() {
@@ -818,10 +794,10 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(guests.membershipID(for: waiting.invite))
     }
 
-    /// A lost login drops the invites still waiting, as Leave does: opened again, each asks to
-    /// join, rather than offering a Try Again with no invite left to try.
+    /// A lost login keeps the invites still waiting, as one accepted since the owner removed
+    /// the device: the node signs in again with the first one's key, and only the apps go.
     @MainActor
-    func testALostLoginClearsItsJoinPhases() async throws {
+    func testALostLoginKeepsTheInvitesWaiting() async throws {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "notes",
                                 invite: UUID().uuidString, host: notes, name: "Notes", to: "Sam")
         let guests = GuestManager.shared
@@ -833,8 +809,10 @@ final class GuestCleanupTests: XCTestCase {
         // Joined before, with this invite failed for the network: then the owner removed the device.
         NodeManager.shared.memberships.update(membershipID) { $0.joined = true }
         try XCTUnwrap(NodeManager.shared.guestNode(membershipID)).onLoginLost()
-        XCTAssertNil(guests.phases[invite.invite])
-        XCTAssertNil(guests.membershipID(for: invite.invite))
+        XCTAssertEqual(guests.phases[invite.invite], .failed(.network))
+        XCTAssertEqual(guests.membershipID(for: invite.invite), membershipID)
+        XCTAssertEqual(NodeManager.shared.memberships[membershipID]?.joined, false, "it registers with the invite's key")
+        await guests.cancel(invite.invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
@@ -1148,8 +1126,6 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(link.invite, result.invite.id)
             case "guest-moved", "guest-moved-with-errors":
                 let result = try AdminAPI.decoder.decode(AdminMoveResult.self, from: data)
-                XCTAssertEqual(result.guests.count, try count(data, "guests"))
-                XCTAssertTrue(result.guests.allSatisfy { $0.person == result.person })
                 if name == "guest-moved" {
                     XCTAssertNil(result.errors)
                 } else {
@@ -1256,10 +1232,7 @@ final class AdminAPITests: XCTestCase {
 
     func testDecodesTheMoveAnswer() throws {
         let json = #"{"from":"Eugene","to":"Annie","person":"p2","guests":[{"deviceId":"nAnnie","person":"p2","name":"Annie","app":"coach","claimedAt":"2026-10-01T12:00:00Z"},{"deviceId":"x"}]}"#
-        let moved = try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(json.utf8))
-        XCTAssertEqual([moved.from, moved.to, moved.person], ["Eugene", "Annie", "p2"])
-        XCTAssertEqual(moved.guests.map(\.name), ["Annie"], "a record it can't read costs only itself")
-        XCTAssertNil(moved.errors)
+        XCTAssertNil(try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(json.utf8)).errors)
         let saving = #"{"person":"p2","guests":[],"errors":["moved, but saving that failed; run `ovenlight doctor`"]}"#
         XCTAssertEqual(try AdminAPI.decoder.decode(AdminMoveResult.self, from: Data(saving.utf8)).errors,
                        ["moved, but saving that failed; run ovenlight doctor"], "shown as a removal's are")
@@ -1819,9 +1792,32 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(answer.openGroups, [family, team])
         XCTAssertEqual(try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(#"{"removed":[]}"#.utf8)).openGroups, [])
         XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: true).stop, [family, team])
+        XCTAssertEqual(OpenLinks.after([team], offered: [family], stopping: true).stop, [team],
+                       "an offered link that closed meanwhile isn't stopped again")
         XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: false).offer, [team], "only what wasn't offered")
         XCTAssertEqual(SharingCopy.removeAndStop(2), "Remove and Stop the Links")
         XCTAssertEqual(SharingCopy.openLinks(["Team"]), "Anyone with the link for Team can still join.")
+    }
+
+    /// Every removal confirmation says a phone keeps its copy when an app the removal takes
+    /// keeps copies for everyone, and promises no access on any device only when none does.
+    func testRemovalsSayWhenPhonesKeepCopies() {
+        var coach = AdminApp(slug: "coach", name: "Coach", url: "https://coach.t.ts.net/", online: true, shareable: true, guests: 1)
+        coach.keepWarm = "everyone"
+        let notes = AdminApp(slug: "notes", name: "Notes", url: "https://notes.t.ts.net/", online: true, shareable: true, guests: 1)
+        let onCoach = guest("nPhone", claimed: daysAgo(1)), onNotes = guest("nPhone", app: "notes", claimed: daysAgo(1))
+        XCTAssertTrue(SharingCopy.keepsCopies([onCoach, onNotes], apps: [coach, notes]))
+        XCTAssertFalse(SharingCopy.keepsCopies([onNotes], apps: [coach, notes]))
+        let kept = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+        let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
+        XCTAssertEqual(SharingCopy.removal("Sam", from: "Coach", copies: true), "Sam can’t open Coach anymore. \(kept) \(devices)")
+        XCTAssertEqual(SharingCopy.removal("Sam", from: "Notes", copies: false), "Sam can’t open Notes anymore, on any device. \(devices)")
+        XCTAssertEqual(SharingCopy.removal("Sam", copies: true),
+                       "Sam can’t open your apps anymore, and their devices are removed from your Tailscale network. \(kept)")
+        XCTAssertEqual(SharingCopy.removal("Sam", copies: false),
+                       "Sam can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network.")
+        XCTAssertEqual(SharingCopy.removal(deviceOf: "Sam", copies: true),
+                       "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.")
     }
 
     /// The move sheet's footer says what goes with the device: the connector keeps the person

@@ -390,6 +390,76 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
     }
 
+    /// A wake's revocation is taken while the copy is open: its pages close first, as when
+    /// access ends, rather than the record waiting for a fetch that may never come.
+    @MainActor
+    func testAWakesRevocationClosesTheOpenCopy() async throws {
+        // Its own, so no other test's ending access deletes its key meanwhile.
+        let host = "open-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
+        var app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
+        app.membershipID = "m1"
+        let launcher = MailboxRefresh.apps
+        MailboxRefresh.apps = { [app] }
+        defer {
+            MailboxRefresh.apps = launcher
+            PushKeys.delete(host: host)
+            CopyStore.shared.remove(app.dataStoreID)
+        }
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
+        // The copy on screen, which the page reads from the shared store.
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID, fetched: .now, in: .shared)
+        let node = MembershipNode(id: "mailbox-wake-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let page = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opened = await page.open(appName: app.name)
+        XCTAssertNotNil(opened)
+        var closed: [String] = []
+        let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 1, made: "2026-10-23T18:45:00Z", to: key.publicKey),
+                                              mailbox: mailbox) { closed.append($0.name); page.close() }
+        XCTAssertEqual(off, .off)
+        XCTAssertEqual(closed, ["Chores"])
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
+    }
+
+    /// An age expiry while the mailbox brings a newer copy leaves the store to it, as it does
+    /// a direct fetch: it would take the bodies brought so far, or the copy just committed.
+    func testAnExpiryWaitsForTheMailboxsFetch() async throws {
+        let direct = try await commitDirect(made: "2026-10-23T10:00:00Z", into: storeID, fetched: now - CopyStore.maxAge + 60)
+        XCTAssertEqual(direct, .updated)
+        // The mailbox's copy brings its body, rather than finding it here.
+        try FileManager.default.removeItem(at: store.directory(for: storeID).appendingPathComponent(vectors.body.sha256))
+        let kept = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+        StubProtocol.onRequest = { [store, storeID, now] request in
+            guard request.url?.path.hasPrefix("/v1/box/c/") == true, let store else { return }
+            store.warm(now: now + 120)
+            let there = FileManager.default.fileExists(atPath: store.directory(for: storeID).path)
+            kept.withLock { $0 = there }
+        }
+        defer { StubProtocol.onRequest = nil }
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        XCTAssertEqual(kept.withLock { $0 }, true, "the expiry took the store from under the fetch")
+    }
+
+    /// A ledger that can't be decoded starts over rather than stop the mailbox for good: only
+    /// a file that can't be read yet, before the first unlock, holds it back.
+    func testAnUndecodableLedgerStartsOver() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("not json".utf8).write(to: file)
+        let ledger = MailboxLedger(file: file)
+        XCTAssertEqual(ledger.read()?.isEmpty, true)
+        ledger.set(.init(seq: 1, etag: nil, store: nil), for: "slot")
+        XCTAssertEqual(MailboxLedger(file: file).read()?["slot"]?.seq, 1)
+        // The records of slots no key has any more go.
+        ledger.set(.init(seq: 2, etag: nil, store: nil), for: "gone")
+        ledger.keep(slots: ["slot"])
+        XCTAssertEqual(MailboxLedger(file: file).read().map { Set($0.keys) }, ["slot"])
+    }
+
     /// While the iPhone is locked, the sealed objects wait, and the copy is committed once
     /// it's unlocked, without the network.
     func testStagesWhileLocked() async throws {
@@ -432,19 +502,28 @@ final class MailboxFetchTests: XCTestCase {
     }
 
     /// A copy older than a copy may be kept is refused, so the relay can't serve the last
-    /// one again once it's deleted here. The same one is taken again while it's young, as
-    /// after Clear Data.
+    /// one again once it's deleted here. The same seq never comes back into the store it was
+    /// taken into, as after the connector's 404 deleted it, only into a new one, as after
+    /// Clear Data.
     func testAReplayedCopyPastItsAgeIsRefused() async throws {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
         store.remove(storeID)
-        let again = await mailbox.refresh(target, unlocked: true, now: now + 3600)
-        XCTAssertEqual(again, .updated, "the same seq, with the copy gone")
+        StubProtocol.seen = []
+        let gone = await mailbox.refresh(target, unlocked: true, now: now + 3600)
+        XCTAssertEqual(gone, .unchanged, "the same seq, into the store whose copy went")
+        XCTAssertEqual(StubProtocol.seen.first?.value(forHTTPHeaderField: "If-None-Match"), "\"1\"", "so the relay answers 304")
+        XCTAssertNil(store.copy(for: storeID, now: now + 3600))
+        let cleared = Mailbox.Target(host: host, storeID: UUID(), start: "/", key: try vectors.key())
+        defer { store.remove(cleared.storeID) }
+        let again = await mailbox.refresh(cleared, unlocked: true, now: now + 3600)
+        XCTAssertEqual(again, .updated, "the same seq, into a new store")
         let later = now + 3600 + CopyStore.maxAge
-        XCTAssertNil(store.copy(for: storeID, now: later), "deleted at its age")
-        let replayed = await mailbox.refresh(target, unlocked: true, now: later)
+        XCTAssertNil(store.copy(for: cleared.storeID, now: later), "deleted at its age")
+        let anew = Mailbox.Target(host: host, storeID: UUID(), start: "/", key: try vectors.key())
+        let replayed = await mailbox.refresh(anew, unlocked: true, now: later)
         XCTAssertEqual(replayed, .refused)
-        XCTAssertNil(store.copy(for: storeID, now: later))
+        XCTAssertNil(store.copy(for: anew.storeID, now: later))
     }
 
     /// A locked wake asks with the staged manifest's ETag, and a staging cut short keeps the
@@ -620,7 +699,9 @@ final class MailboxFetchTests: XCTestCase {
     /// After a look takes this iPhone for someone else and drops the copy built for the person
     /// before, none of theirs comes in, though the relay still holds the one this iPhone took
     /// and, with the copy gone, neither its ETag nor its seq stops it: not from the mailbox,
-    /// after a relaunch too. A look that takes the iPhone for them again lets theirs in.
+    /// after a relaunch too. A look that takes the iPhone for them again lets their next one
+    /// in: the one taken before stays out of the store it was taken into, and the look's
+    /// computer, which just answered, sends its own.
     func testADroppedPersonsCopiesStayOut() async throws {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
@@ -631,6 +712,9 @@ final class MailboxFetchTests: XCTestCase {
         _ = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertFalse(store.exists(storeID), "the mailbox brought the copy back after a relaunch")
         look(try vectors.person())
+        let same = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(same, .unchanged, "the seq already taken into this store")
+        try serveCopy(made: "2026-10-23T18:45:00Z", seq: 1761244200001, etag: "\"2\"")
         let back = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(back, .updated, "taken for them again, the iPhone kept theirs out")
     }
@@ -857,7 +941,8 @@ final class MailboxFetchTests: XCTestCase {
     /// A copy brought from the computer (`CopyFetcher`), made at `made`, which came at `fetched`
     /// (`now` unless given), built for `person` (the mailbox copy's unless given).
     @discardableResult
-    private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil, person: String? = nil) async throws -> CopyFetcher.Outcome {
+    private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil, person: String? = nil,
+                              in copies: CopyStore? = nil) async throws -> CopyFetcher.Outcome {
         let body = Data(vectors.body.plain.utf8)
         let manifest = try JSONSerialization.data(withJSONObject: [
             "version": 1, "made": made, "whoami": ["userId": try person ?? vectors.person()],
@@ -865,7 +950,7 @@ final class MailboxFetchTests: XCTestCase {
         ])
         StubProtocol.answers["/__ovenlight/copy"] = (200, [:], manifest)
         StubProtocol.answers["/__ovenlight/copy/\(vectors.body.sha256)"] = (200, [:], body)
-        return await CopyFetcher.refresh(host: host, start: "/", storeID: storeID, session: StubProtocol.session(), store: store, now: fetched ?? now)
+        return await CopyFetcher.refresh(host: host, start: "/", storeID: storeID, session: StubProtocol.session(), store: copies ?? store, now: fetched ?? now)
     }
 
     /// An invite's starter copy opens in a store of its own, only when the link's key signed it.
@@ -1035,16 +1120,30 @@ final class PilotLightActivationTests: XCTestCase {
                        ["a.ts.net": false, "b.ts.net": false, "c.ts.net": true], "the relay turned c's purchase down")
         XCTAssertEqual(PilotLightCopy.refused(apps: ["Chores"]),
                        "The computer with Chores has a Pilot Light subscription that ended or couldn’t be confirmed.")
-        let handed = try XCTUnwrap(PilotLightStore.handOffs(own: nil, computers: computers, sent: [:]))
+        let online: Set = ["a.ts.net", "b.ts.net", "c.ts.net", "d.ts.net"]
+        let handed = try XCTUnwrap(PilotLightStore.handOffs(own: nil, computers: computers, sent: [:], online: online))
         XCTAssertEqual(handed.proof, "play:token")
         XCTAssertEqual(handed.hosts, ["b.ts.net", "c.ts.net"])
-        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: computers, sent: ["b.ts.net": "play:token", "c.ts.net": "play:token"]))
-        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: ["a.ts.net": try status(active: true), "b.ts.net": try status(active: false)], sent: [:]),
+        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: computers, sent: ["b.ts.net": "play:token", "c.ts.net": "play:token"], online: online))
+        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: ["a.ts.net": try status(active: true), "b.ts.net": try status(active: false)], sent: [:], online: online),
                      "a computer that doesn't show its purchase has none to hand on")
         let own = try XCTUnwrap(PilotLightStore.handOffs(own: "apple:jws", computers: ["a.ts.net": try status(active: true, proof: "play:token"),
-                                                                                         "b.ts.net": try status(active: false)], sent: [:]))
+                                                                                         "b.ts.net": try status(active: false)], sent: [:], online: online))
         XCTAssertEqual(own.proof, "apple:jws")
         XCTAssertEqual(own.hosts, ["b.ts.net"])
+        XCTAssertEqual(PilotLightStore.handOffs(own: nil, computers: computers, sent: [:], online: online.subtracting(["b.ts.net"]))?.hosts, ["c.ts.net"],
+                       "a computer listed offline is handed nothing until it's back")
+    }
+
+    /// The Pilot Light screen asks only the computers listed online: one asleep keeps its last
+    /// answer, so the screen never waits out its timeout.
+    @MainActor
+    func testAnAsleepComputerIsntAsked() throws {
+        let on = PilotLightStore.Computer.status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(#"{"active":true,"refused":false,"apps":[]}"#.utf8)))
+        let asking = PilotLightStore.asking(["a.ts.net", "b.ts.net", "c.ts.net"], online: ["a.ts.net", "c.ts.net"],
+                                            last: ["a.ts.net": .tooOld, "b.ts.net": on, "gone.ts.net": on])
+        XCTAssertEqual(asking.hosts, ["a.ts.net", "c.ts.net"])
+        XCTAssertEqual(asking.kept, ["b.ts.net": on], "the asleep computer counts as it last said, one no longer listed doesn't")
     }
 
     /// A purchase this iPhone hands a computer that turns its Pilot Light on registers every
@@ -1232,6 +1331,17 @@ final class PilotLightActivationTests: XCTestCase {
                        PilotLightCopy.cardMissed(app: "Chores", count: 3))
         guard case .status(let decoded) = try status([waited]) else { return XCTFail() }
         XCTAssertEqual(PilotLightCopy.counts(decoded.apps[0]), "Sam waited 10 minutes to join.")
+    }
+
+    /// The line for the owner's agent asks for notifications only while Pilot Light is off
+    /// and nothing says the app sends them already: once it's on, the relay refuses nothing.
+    func testTheAgentLineIsOfferedOnlyWithoutPilotLight() throws {
+        let apps = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: [
+            "active": false, "apps": [["slug": "chores"], ["slug": "recipes", "refused": 2]],
+        ])).apps
+        XCTAssertTrue(PilotLightAppRow.offersAgentLine(apps[0], covered: false))
+        XCTAssertFalse(PilotLightAppRow.offersAgentLine(apps[1], covered: false), "it already sends them")
+        XCTAssertFalse(PilotLightAppRow.offersAgentLine(apps[0], covered: true))
     }
 
     /// A wait under a minute reads as such, not as "0 minutes".

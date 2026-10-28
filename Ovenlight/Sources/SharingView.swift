@@ -84,6 +84,35 @@ enum SharingCopy {
         return "\(kind), expires \(invite.expiresIn(now: now))"
     }
 
+    /// Whether a removal of these guest records leaves copies on their phones: one of their
+    /// apps keeps copies for everyone.
+    static func keepsCopies(_ guests: [AdminGuest], apps: [AdminApp]) -> Bool {
+        let slugs = Set(guests.map(\.app))
+        return apps.contains { $0.guestsKeepCopies && slugs.contains($0.slug) }
+    }
+
+    /// What removing someone from one app does, which with guests' copies on includes the
+    /// copy their phone keeps until Ovenlight on it next goes online.
+    static func removal(_ who: String, from app: String, copies: Bool) -> String {
+        let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
+        guard copies else { return "\(who) can’t open \(app) anymore, on any device. \(devices)" }
+        return "\(who) can’t open \(app) anymore. \(keptCopies) \(devices)"
+    }
+
+    /// Removing someone from every app.
+    static func removal(_ who: String, copies: Bool) -> String {
+        guard copies else { return "\(who) can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network." }
+        return "\(who) can’t open your apps anymore, and their devices are removed from your Tailscale network. \(keptCopies)"
+    }
+
+    /// Removing one of someone's devices.
+    static func removal(deviceOf who: String, copies: Bool) -> String {
+        "\(who) can’t open your apps on this device anymore, and it’s removed from your Tailscale network."
+            + (copies ? " It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most." : "")
+    }
+
+    private static let keptCopies = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+
     /// Removing someone who joined through a group link that's still open.
     static func removeAndStop(_ links: Int) -> String { links == 1 ? "Remove and Stop the Link" : "Remove and Stop the Links" }
     static func stopLinks(_ links: Int) -> String { links == 1 ? "Stop the Link" : "Stop the Links" }
@@ -92,6 +121,8 @@ enum SharingCopy {
         "Anyone with the \(labels.count == 1 ? "link" : "links") for \(ListFormatter.localizedString(byJoining: labels)) can still join."
     }
 
+    static let cancelReviewTitle = "Cancel the Review Invite?"
+    static let cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
     static let thisIsSomeoneElse = "This Is Someone Else…"
     static let someoneElse = "Someone Else"
     static let someoneYouShareWith = "Someone You Share With"
@@ -126,13 +157,12 @@ struct OpenLinks: Equatable {
     var machine: OwnerSharing.Machine
     var groups: [AdminRevokeResult.Group]
 
-    /// After a removal: the links to stop now (those offered and any more the answer names,
-    /// when the owner chose to stop them), or else those the answer names that weren't
-    /// offered before it, to offer now.
+    /// After a removal: the links to stop now (all the answer names still open, when the
+    /// owner chose to stop them), or else those the answer names that weren't offered before
+    /// it, to offer now.
     static func after(_ answer: [AdminRevokeResult.Group], offered: [AdminRevokeResult.Group],
                       stopping: Bool) -> (stop: [AdminRevokeResult.Group], offer: [AdminRevokeResult.Group]) {
-        guard stopping else { return ([], answer.filter { !offered.contains($0) }) }
-        return (offered + answer.filter { !offered.contains($0) }, [])
+        stopping ? (answer, []) : ([], answer.filter { !offered.contains($0) })
     }
 
     /// Cancels each link; the first failure's words.
@@ -151,24 +181,30 @@ struct OpenLinks: Equatable {
 }
 
 extension View {
-    /// After a removal, offers to stop the group links it left open that weren't offered with it.
-    func offeringToStop(_ links: Binding<[OpenLinks]>, failed: @escaping (String) -> Void) -> some View {
-        modifier(OfferToStopLinks(links: links, failed: failed))
+    /// After a removal, offers to stop the group links it left open that weren't offered with
+    /// it. `done` runs once the owner answered, after any stop.
+    func offeringToStop(_ links: Binding<[OpenLinks]>, failed: @escaping (String) -> Void,
+                        done: @escaping () -> Void = {}) -> some View {
+        modifier(OfferToStopLinks(links: links, failed: failed, done: done))
     }
 }
 
 private struct OfferToStopLinks: ViewModifier {
     @Binding var links: [OpenLinks]
     let failed: (String) -> Void
+    let done: () -> Void
     @EnvironmentObject private var registry: AppRegistry
 
     func body(content: Content) -> some View {
         let labels = links.flatMap(\.groups).map(\.label)
         content.alert(SharingCopy.openLinksTitle(labels.count), isPresented: Binding(get: { !links.isEmpty }, set: { if !$0 { links = [] } })) {
-            Button("Not Now", role: .cancel) {}
+            Button("Not Now", role: .cancel) { done() }
             Button(SharingCopy.stopLinks(labels.count), role: .destructive) {
                 let all = links
-                Task { await stop(all) }
+                Task {
+                    await stop(all)
+                    done()
+                }
             }
         } message: {
             Text(SharingCopy.openLinks(labels))
@@ -331,6 +367,8 @@ struct SharingAppView: View {
     @State private var composing: Composing?
     @State private var removing: GuestPerson?
     @State private var openLinks: [OpenLinks] = []
+    /// A review invite, which a stray swipe would cancel with the review under way.
+    @State private var cancelingReview: AdminInvite?
     @State private var error: String?
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
 
@@ -383,7 +421,8 @@ struct SharingAppView: View {
                             } else if app.keepWarm == "owner" {
                                 // Not for off, which the owner chose: the command would turn their own copy back on.
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("Guests’ phones don’t keep a copy of \(app.name) for when your computer is asleep. To let them, run this on its computer:")
+                                    // A personal invite's starter copy goes out while its computer has Pilot Light (mailbox.go).
+                                    Text("With Pilot Light, an invited guest’s phone can open a starter copy of \(app.name) while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer:")
                                     Text(verbatim: "ovenlight publish --slug \(app.slug) --keep-warm everyone")
                                         .font(.footnote.monospaced())
                                         .textSelection(.enabled)
@@ -428,7 +467,9 @@ struct SharingAppView: View {
                                 GuestPersonRow(name: SharingCopy.inviteTitle(invite), detail: SharingCopy.inviteDetail(invite))
                                     .swipeActions {
                                         if invite.state == AdminInvite.sent {
-                                            Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
+                                            Button("Cancel Invite", role: .destructive) {
+                                                if invite.review == true { cancelingReview = invite } else { Task { await cancel(invite) } }
+                                            }
                                         }
                                     }
                             }
@@ -438,6 +479,14 @@ struct SharingAppView: View {
                             Text("Swipe to cancel an invite no one has used.")
                         }
                         .ovenlightRows()
+                        .alert(SharingCopy.cancelReviewTitle, isPresented: Binding(get: { cancelingReview != nil },
+                                                                                   set: { if !$0 { cancelingReview = nil } }),
+                               presenting: cancelingReview) { invite in
+                            Button("Keep", role: .cancel) {}
+                            Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
+                        } message: { _ in
+                            Text(SharingCopy.cancelReview)
+                        }
                     }
                 }
                 Section {
@@ -475,18 +524,9 @@ struct SharingAppView: View {
                 Button(SharingCopy.removeAndStop(links), role: .destructive) { Task { await remove(person, stopping: true) } }
             }
         } message: { person in
-            Text(removal(of: person))
+            Text(SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true))
         }
         .offeringToStop($openLinks) { error = $0 }
-    }
-
-    /// What removing someone does, which with guests' copies on includes the copy their
-    /// phone keeps until Ovenlight on it next goes online.
-    private func removal(of person: GuestPerson) -> String {
-        let name = app?.name ?? "the app"
-        let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
-        guard app?.guestsKeepCopies == true else { return "\(person.name) can’t open \(name) anymore, on any device. \(devices)" }
-        return "\(person.name) can’t open \(name) anymore. Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. \(devices)"
     }
 
     private func remove(_ person: GuestPerson, stopping: Bool = false) async {
@@ -685,7 +725,7 @@ struct InviteComposer: View {
 
     @ViewBuilder private func footer(_ text: String) -> some View {
         if let error {
-            Label(error, systemImage: "exclamationmark.triangle.fill").labelStyle(.warning)
+            ProblemLabel(error)
         } else {
             Text(text)
         }
@@ -733,10 +773,18 @@ struct InviteComposer: View {
 struct InviteResultView: View {
     let result: AdminShareResult
     let appName: String
+    /// Made once: each tap here draws the view again.
+    private let code: UIImage?
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
     @State private var sent = false
     @State private var confirmingClose = false
+
+    init(result: AdminShareResult, appName: String) {
+        self.result = result
+        self.appName = appName
+        code = result.link.flatMap(QRCode.image(for:))
+    }
 
     private var invite: AdminInvite { result.invite }
 
@@ -753,7 +801,7 @@ struct InviteResultView: View {
                             .foregroundStyle(Color.secondaryText)
                     }
                     .multilineTextAlignment(.center)
-                    if let link = result.link, let code = QRCode.image(for: link) {
+                    if let code {
                         Image(uiImage: code)
                             .interpolation(.none)
                             .resizable()
@@ -769,12 +817,16 @@ struct InviteResultView: View {
                             .multilineTextAlignment(.center)
                     }
                     VStack(spacing: 10) {
-                        ShareLink(item: result.message, subject: Text("\(appName) in Ovenlight")) {
+                        // A button rather than a ShareLink, so however it's activated, VoiceOver
+                        // included, the link counts as sent.
+                        Button {
+                            sent = true
+                            share()
+                        } label: {
                             Label("Send Invite", systemImage: "square.and.arrow.up")
                                 .font(.headline)
                                 .frame(maxWidth: .infinity)
                         }
-                        .simultaneousGesture(TapGesture().onEnded { sent = true })
                         .buttonStyle(.ovenlightProminent)
                         .buttonBorderShape(.capsule)
                         .controlSize(.large)
@@ -819,15 +871,40 @@ struct InviteResultView: View {
         .interactiveDismissDisabled(!sent)
         .holdingLinks(!sent)
     }
+
+    /// The share sheet for the invite's message, over this sheet.
+    private func share() {
+        var top = OverlayPresenter.pageWindow?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        let message = InviteMessage(message: result.message, subject: "\(appName) in Ovenlight")
+        top?.present(UIActivityViewController(activityItems: [message], applicationActivities: nil), animated: true)
+    }
+}
+
+/// An invite's message, with the subject an email of it takes.
+private final class InviteMessage: NSObject, UIActivityItemSource {
+    let message: String
+    let subject: String
+
+    init(message: String, subject: String) {
+        self.message = message
+        self.subject = subject
+    }
+
+    func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { message }
+    func activityViewController(_ controller: UIActivityViewController, itemForActivityType type: UIActivity.ActivityType?) -> Any? { message }
+    func activityViewController(_ controller: UIActivityViewController, subjectForActivityType type: UIActivity.ActivityType?) -> String { subject }
 }
 
 enum QRCode {
+    private static let context = CIContext()
+
     static func image(for text: String) -> UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
-              let cgImage = CIContext().createCGImage(output, from: output.extent) else { return nil }
+              let cgImage = context.createCGImage(output, from: output.extent) else { return nil }
         return UIImage(cgImage: cgImage)
     }
 }

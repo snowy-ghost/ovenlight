@@ -106,6 +106,12 @@ struct CopyStore: Sendable {
     /// even if their iPhone never hears of it.
     static let maxAge: TimeInterval = 30 * 24 * 60 * 60
 
+    /// Whether a copy fetched at `fetched` may still show. One fetched while the clock ran
+    /// ahead isn't, or it would outlive `maxAge` by the difference once the clock is set back.
+    static func young(_ fetched: Date, now: Date) -> Bool {
+        (0..<maxAge).contains(now.timeIntervalSince(fetched))
+    }
+
     /// When a copy was made, when this iPhone brought it, and whom it was built for.
     struct Stamp: Equatable, Sendable {
         let made: Date
@@ -161,7 +167,7 @@ struct CopyStore: Sendable {
               let fetchedText = file["fetched"] as? String, let fetched = AdminAPI.parseDate(fetchedText),
               let raw = file["manifest"], let manifestData = try? JSONSerialization.data(withJSONObject: raw),
               let manifest = CopyManifest.decode(manifestData), person(of: storeID).map({ $0 == manifest.person }) ?? true else { return nil }
-        guard now.timeIntervalSince(fetched) < Self.maxAge else {
+        guard Self.young(fetched, now: now) else {
             expire(storeID, now: now)
             return nil
         }
@@ -185,7 +191,7 @@ struct CopyStore: Sendable {
     /// what `warm` read and what commits and removals since have said, never from disk, since
     /// tiles draw from it on the main thread.
     func stamp(for storeID: UUID, now: Date = .now) -> Stamp? {
-        guard case .copy(let stamp) = stamps.withLock({ $0[storeID] }), now.timeIntervalSince(stamp.fetched) < Self.maxAge else { return nil }
+        guard case .copy(let stamp) = stamps.withLock({ $0[storeID] }), Self.young(stamp.fetched, now: now) else { return nil }
         return stamp
     }
 
@@ -218,7 +224,7 @@ struct CopyStore: Sendable {
             if stamps.withLock({ $0[id] }) == nil, readStamp(for: id, now: now) != nil { found = true }
             switch stamps.withLock({ $0[id] }) {
             case .copy(let stamp)?:
-                if now.timeIntervalSince(stamp.fetched) >= Self.maxAge { expire(id, now: now) }
+                if !Self.young(stamp.fetched, now: now) { expire(id, now: now) }
             case Known.none?:
                 if hasAged(directory(for: id), now: now) { expire(id, now: now) }
             case nil:
@@ -255,7 +261,7 @@ struct CopyStore: Sendable {
         guard let file = try? AdminAPI.decoder.decode(StampFile.self, from: data), file.manifest.version == CopyManifest.version else {
             return Known.none
         }
-        guard now.timeIntervalSince(file.fetched) < Self.maxAge else {
+        guard Self.young(file.fetched, now: now) else {
             expire(storeID, now: now)
             return Known.none
         }

@@ -1420,9 +1420,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        let decision = MediaCapturePolicy.decide(type: type, scheme: origin.protocol, host: origin.host, app: app,
+        // The frame that asks, which `origin`, the top page's, isn't for an embedded site.
+        let asking = frame.securityOrigin
+        let decision = MediaCapturePolicy.decide(type: type, scheme: asking.protocol, host: asking.host, app: app,
                                                  ownersHosts: NodeManager.shared.ownersHosts,
-                                                 locked: OverlayPresenter.pageWindow == nil, onScreen: webView.window != nil)
+                                                 locked: OverlayPresenter.pageWindow == nil, onScreen: webView.window != nil,
+                                                 dialogsStopped: dialogs.stopped)
         // Refused in Settings, the request would fail without a word: say where to allow it.
         if decision != .deny, let device = MediaCapturePolicy.refusedDevice(for: type) {
             alertRefused(device)
@@ -1438,7 +1441,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         case .microphone: "the Microphone"
         default: "the Camera and Microphone"
         }
-        let asker = Discovery.normalizedHost(origin.host) == Discovery.normalizedHost(app.host) ? app.name : "\(origin.host) in \(app.name)"
+        let asker = Discovery.normalizedHost(asking.host) == Discovery.normalizedHost(app.host) ? app.name : "\(asking.host) in \(app.name)"
         let answer = pageAnswer(fallback: false) { allow in decisionHandler(allow ? .grant : .deny) }
         let alert = UIAlertController(title: "Allow \(asker) to Use \(device)?", message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Don’t Allow", style: .cancel) { _ in answer(false) })
@@ -1971,7 +1974,7 @@ struct PageNavigations {
 /// owner's own apps (discovered, or on one of `ownersHosts`), on their own origin. The
 /// camera, shared apps, other sites added by address (someone's public Funnel URL among
 /// them) and every other origin get WebKit's prompt. Nothing gets either while Ovenlight
-/// is locked, or while the page is kept off screen.
+/// is locked, while the page is kept off screen, or once the person stopped its dialogs.
 enum MediaCapturePolicy {
     /// The device the person refused Ovenlight in Settings that this request needs, camera
     /// first; nil when iOS would still ask, or already allows it.
@@ -1983,8 +1986,8 @@ enum MediaCapturePolicy {
     }
 
     static func decide(type: WKMediaCaptureType, scheme: String, host: String, app: WebApp,
-                       ownersHosts: Set<String>, locked: Bool, onScreen: Bool) -> WKPermissionDecision {
-        if locked || !onScreen { return .deny }
+                       ownersHosts: Set<String>, locked: Bool, onScreen: Bool, dialogsStopped: Bool) -> WKPermissionDecision {
+        if locked || !onScreen || dialogsStopped { return .deny }
         guard type == .microphone, !app.isShared,
               app.discovered || ownersHosts.contains(Discovery.normalizedHost(app.host)),
               scheme.lowercased() == "https",

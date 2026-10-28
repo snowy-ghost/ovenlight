@@ -111,6 +111,16 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path))
     }
 
+    /// A copy fetched while the iPhone's clock ran ahead isn't young once the clock is set
+    /// back, or it would outlive its 30 days by the difference.
+    func testACopyFetchedAheadOfTheClockGoes() throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store, fetched: Date(timeIntervalSinceNow: 24 * 60 * 60))
+        XCTAssertNil(store.stamp(for: id))
+        XCTAssertNil(store.copy(for: id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path))
+    }
+
     /// The launcher's view of a copy: read once, off the main thread, then kept as copies come
     /// and go. One that can't be read yet, as before the first unlock, is read the next time.
     func testStampFollowsTheCopy() throws {
@@ -246,6 +256,8 @@ final class StubProtocol: URLProtocol {
     static var delay: TimeInterval = 0
     /// Paths answered a byte every half second, never finishing.
     static var dribbled: Set<String> = []
+    /// Runs as each request comes in, before it's answered.
+    static var onRequest: ((URLRequest) -> Void)?
     private var dribble: Timer?
 
     static func session() -> URLSession {
@@ -262,6 +274,7 @@ final class StubProtocol: URLProtocol {
         if Self.delay > 0 { Thread.sleep(forTimeInterval: Self.delay) }
         let url = request.url!
         Self.seen.append(request)
+        Self.onRequest?(request)
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
                                                               headerFields: answer.headers)!, cacheStoragePolicy: .notAllowed)
@@ -1129,15 +1142,14 @@ final class KeepWarmWebTests: XCTestCase {
 
     /// Without the front proxy's credential nothing goes through it.
     func testTheFrontProxyWantsItsCredential() async throws {
-        let port = try XCTUnwrap(front.listeningPort.flatMap { NWEndpoint.Port(rawValue: $0) })
-        let anonymous = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        let credential = try XCTUnwrap(front.proxy(for: ownView))
+        let anonymous = NWConnection(host: "127.0.0.1", port: credential.port, using: .tcp)
         defer { anonymous.cancel() }
         try await anonymous.start(on: DispatchQueue(label: "credential-test"), timeout: 5)
         try await anonymous.send(Data([5, 1, 0]))
         let refused = try await anonymous.receive(exactly: 2)
         XCTAssertEqual(refused, Data([5, 0xFF]), "no way in without a password")
 
-        let credential = front.credential(for: ownView)
         let wrong = try await frontProxyAnswer(username: credential.username, password: "guess")
         XCTAssertEqual(wrong, Data([1, 1]))
         // A guess as long as the real username, so that only the prefix turns it away.
@@ -1153,11 +1165,11 @@ final class KeepWarmWebTests: XCTestCase {
     /// A listener iOS reclaimed is replaced with a new credential, which the old one doesn't
     /// pass for: a data store still set to the old port could have handed it to anyone.
     func testANewListenerTakesANewCredential() async throws {
-        let old = front.credential(for: ownView)
+        let old = try XCTUnwrap(front.proxy(for: ownView))
         front.stop()
         let started = await front.ensureRunning()
         XCTAssertTrue(started)
-        XCTAssertNotEqual(front.credential(for: ownView).password, old.password)
+        XCTAssertNotEqual(try XCTUnwrap(front.proxy(for: ownView)).password, old.password)
         let refused = try await frontProxyAnswer(username: old.username, password: old.password)
         XCTAssertEqual(refused, Data([1, 1]))
         XCTAssertNotNil(front.configuration(for: ownView))
@@ -1165,7 +1177,7 @@ final class KeepWarmWebTests: XCTestCase {
 
     /// What the front proxy answers a credential: [1, 0] lets it in.
     private func frontProxyAnswer(username: String, password: String) async throws -> Data {
-        let port = try XCTUnwrap(front.listeningPort.flatMap { NWEndpoint.Port(rawValue: $0) })
+        let port = try XCTUnwrap(front.proxy(for: ownView)).port
         let connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
         defer { connection.cancel() }
         try await connection.start(on: DispatchQueue(label: "credential-test"), timeout: 5)

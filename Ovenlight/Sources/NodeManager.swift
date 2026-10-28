@@ -335,7 +335,7 @@ final class MembershipNode: ObservableObject {
     /// Asks the node's local API over the loopback listener, the same one the web views'
     /// SOCKS5 proxy uses.
     private func loopbackIsAlive() async -> Bool {
-        guard let request = localAPIRequest("status", method: "GET", timeout: 1.5) else { return false }
+        guard let request = localAPIRequest("status?peers=false", method: "GET", timeout: 1.5) else { return false }
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         guard let (_, response) = try? await session.data(for: request) else { return false }
@@ -361,6 +361,7 @@ final class MembershipNode: ObservableObject {
     /// Starts the node unless it is running, after any start or stop under way.
     func start() async {
         await inOrder { [self] in
+            guard !forgetting else { return }
             if await front.ensureRunning() { routeStores() }
             guard node == nil, let settings = settings() else { return }
             generation += 1
@@ -492,6 +493,16 @@ final class MembershipNode: ObservableObject {
         return TailnetStatus.decode(data)
     }
 
+    /// Set from a `forget` on, so a start queued meanwhile can't bring the node back over the
+    /// state being deleted, or for a membership being removed.
+    private var forgetting = false
+
+    /// Logs out and forgets for good: the node starts again only with `startAfresh`.
+    func forget() async {
+        forgetting = true
+        await logOutAndForget()
+    }
+
     /// Logs the node out of its network, closes it and deletes its state. The web views it
     /// carried go with it.
     func logOutAndForget() async {
@@ -507,6 +518,12 @@ final class MembershipNode: ObservableObject {
         answers = nil
         discovered = []
         seenHosts = []
+    }
+
+    /// Starts the node again after `forget`, as an owner turned on again meanwhile.
+    func startAfresh() async {
+        forgetting = false
+        await start()
     }
 
     // MARK: Status and reachability
@@ -889,29 +906,21 @@ enum GuestProbe {
         guard let url = URL(string: "https://\(host)/__ovenlight/whoami"),
               let (data, response) = try? await session.cappedData(from: url),
               let http = response as? HTTPURLResponse else { return (.unreachable, nil, nil, nil) }
-        let admitted = http.statusCode == 200
-        return (classify(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data),
-                admitted ? appName(from: data) : nil, admitted ? user(from: data) : nil, admitted ? userID(from: data) : nil)
+        let reach = classify(status: http.statusCode, header: http.value(forHTTPHeaderField: ConnectorError.header), body: data)
+        guard http.statusCode == 200 else { return (reach, nil, nil, nil) }
+        let said = said(data)
+        return (reach, said.appName, said.user, said.userID)
     }
 
-    /// whoami's `appName`, cleaned like a claim's.
-    static func appName(from body: Data) -> String? {
-        InviteLink.label((try? JSONDecoder().decode(ClaimResponse.self, from: body))?.appName)
-    }
+    private struct Whoami: Decodable { var role: String?; var appName: String?; var user: String?; var userId: String? }
 
-    private struct Whoami: Decodable { var role: String?; var user: String? }
-    private struct WhoamiID: Decodable { var role: String?; var userId: String? }
-
-    /// A guest's whoami `user`, cleaned like a claim's name.
-    static func user(from body: Data) -> String? {
-        guard let answer = try? JSONDecoder().decode(Whoami.self, from: body), answer.role == "guest" else { return nil }
-        return InviteLink.label(answer.user)
-    }
-
-    /// A guest's whoami `userId`, the person's ID, which a rename keeps and a move changes.
-    static func userID(from body: Data) -> String? {
-        guard let answer = try? JSONDecoder().decode(WhoamiID.self, from: body), answer.role == "guest" else { return nil }
-        return answer.userId.flatMap { $0.isEmpty ? nil : $0 }
+    /// What whoami says: its `appName`, cleaned like a claim's, and for a guest, `user`, the
+    /// person's name, cleaned like a claim's, and `userId`, their ID, which a rename keeps and
+    /// a move changes.
+    static func said(_ body: Data) -> (appName: String?, user: String?, userID: String?) {
+        guard let answer = try? JSONDecoder().decode(Whoami.self, from: body) else { return (nil, nil, nil) }
+        guard answer.role == "guest" else { return (InviteLink.label(answer.appName), nil, nil) }
+        return (InviteLink.label(answer.appName), InviteLink.label(answer.user), answer.userId.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     /// 403 `not_invited` ends the share for an unclaimed or removed guest; any other answer,
@@ -1081,9 +1090,11 @@ final class NodeManager: ObservableObject {
         ownerEnabled = false
         UserDefaults.standard.set(true, forKey: Self.signOutPendingKey)
         UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
-        await owner.logOutAndForget()
+        await owner.forget()
         // Once the node has stopped, so no discovery from before can bring them back.
         await forgetOwner()
+        // Turned on again meanwhile: its start waited for this.
+        if ownerEnabled { await owner.startAfresh() }
     }
 
     private func forgetOwner() async {
@@ -1174,7 +1185,7 @@ final class NodeManager: ObservableObject {
         if let removal = removals[membershipID] { return await removal.value }
         let removal = Task {
             if let node = guests[membershipID] {
-                await node.logOutAndForget()
+                await node.forget()
             } else {
                 try? FileManager.default.removeItem(at: Self.stateDirectory(for: membershipID))
             }

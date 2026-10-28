@@ -154,7 +154,7 @@ private struct AppPage: View {
                     leave: leaveAction,
                     lock: { lock.lock() },
                     aboutCopy: { aboutCopy = true },
-                    notifications: app.hasConnector ? (push.isOn(app), { push.setOn($0, for: app) }) : nil
+                    notifications: app.hasConnector ? (push.isOn(app), push.denied, { push.setOn($0, for: app) }) : nil
                 ),
                 copy: copyLabel
             )
@@ -293,7 +293,8 @@ private struct AppPage: View {
     /// What the chrome says of the copy on screen, if one is.
     private var copyLabel: CopyLabel? {
         guard let made = coordinator.copyMade, coordinator.hasLoadedOnce else { return nil }
-        return CopyLabel(made: made, owner: app.sharedBy, looking: coordinator.lookingForLive, notSaved: notSaved,
+        // Offline, the phone is what can't reach the computer, as Try Again's alert just said.
+        return CopyLabel(made: made, owner: app.sharedBy, looking: coordinator.lookingForLive && network.isSatisfied, notSaved: notSaved,
                          downApp: coordinator.copyLooksForLive ? nil : app.name)
     }
 

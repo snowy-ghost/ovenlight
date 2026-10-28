@@ -364,10 +364,20 @@ final class GuestManager: ObservableObject {
             // passes through NeedsLogin briefly. The node asks only after it held a moment.
             guard let self, let membership = store[id], membership.joined else { return }
             log.notice("\(id, privacy: .public): the owner removed this device")
-            // As Leave withdraws them: opened again, each asks to join, not to Try Again.
-            for claim in membership.pendingClaims { phases[claim.invite.invite] = nil }
-            store.update(id) { $0.pendingClaims = [] }
             let apps = (registry?.apps ?? []).filter { $0.membershipID == id }
+            // An invite accepted since, as the owner's next one after the removal, waits: the
+            // node signs in again with its key (`Membership.joinKey`), and only the apps go.
+            if !membership.pendingClaims.isEmpty {
+                store.update(id) { $0.joined = false }
+                Task { [weak node] in
+                    await self.accessEnded(for: apps)?.value
+                    PushRegistration.shared.settle(through: id)
+                    await node?.logOutAndForget()
+                    await node?.start()
+                }
+                return
+            }
+            // As Leave withdraws them: opened again, each asks to join, not to Try Again.
             Task {
                 await self.accessEnded(for: apps)?.value
                 // Its connectors forgot this iPhone with the device: nothing owed through it
@@ -420,7 +430,7 @@ final class GuestManager: ObservableObject {
 
     /// What accepting this invite would do, for the confirmation sheet.
     func preflight(_ invite: InviteLink) -> Preflight {
-        if nodes.ownerEnabled, nodes.status?.account != nil, invite.isNetwork(nodes.status?.tailnet?.magicDNSSuffix) {
+        if nodes.ownerEnabled, invite.isNetwork(nodes.owner.magicDNSSuffixSeen) {
             return .refused(.ownApp)
         }
         if registry?.isShared(invite.host, outside: membership(for: invite)?.id) == true { return .refused(.wrongNetwork) }
@@ -537,7 +547,6 @@ final class GuestManager: ObservableObject {
 
     /// Finishes joins interrupted by a relaunch or a lost connection.
     func resumePending() async {
-        await settleStarters()
         // A starter copy past its invite's expiry stops opening, once it's off screen.
         for app in registry?.apps ?? [] {
             guard let expires = app.starterExpires, expires < .now, KeepWarmSession.showing[app.dataStoreID] == nil else { continue }
@@ -736,7 +745,7 @@ final class GuestManager: ObservableObject {
         // A node that never joined shouldn't sit on a refused or unused key; the next
         // start registers with the next invite's key.
         if store[membershipID]?.joined == false { await node.stop() }
-        if error.isRetryable && existing == nil { return }
+        if error.isRetryable { return }
         store.update(membershipID) { $0.pendingClaims.removeAll { $0.invite.invite == inviteID } }
         if let starter { await registry?.remove(starter.id) }
         // Its row in the launcher goes with it, so with its screen closed, a notice says why.
@@ -846,16 +855,6 @@ final class GuestManager: ObservableObject {
         }
         if !PushRegistration.shared.owes(through: membershipID) { await nodes.removeGuest(membershipID) }
         await collectOrphans()
-    }
-
-    /// After a build before 1.1 ran: it can't read a starter app (`WebApp.isStarter`), so it
-    /// saw only the claim, which it may have finished or dropped. A starter whose claim is
-    /// gone, or whose host that build claimed, goes (`GuestCleanup.claim(of:apps:in:)`).
-    private func settleStarters() async {
-        guard let registry, registry.readInFull, store.readInFull else { return }
-        for app in registry.apps where app.isStarter && GuestCleanup.claim(of: app, apps: registry.apps, in: store.memberships) == nil {
-            await registry.remove(app.id)
-        }
     }
 
     /// Memberships left with no app and no invite waiting log out and delete their state. One

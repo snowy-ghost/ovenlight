@@ -195,8 +195,9 @@ struct AcknowledgementsView: View {
     static let notices: String? = Bundle.main.privateFrameworksURL
         .flatMap { try? String(contentsOf: $0.appending(path: "TailscaleKit.framework/THIRD_PARTY_NOTICES.txt"), encoding: .utf8) }
 
-    // One Text per paragraph, laid out lazily: the whole text is thousands of lines.
-    private let paragraphs: [(isHeading: Bool, text: String)] = (notices ?? "The licenses are missing from this build.")
+    // One Text per paragraph, laid out lazily: the whole text is thousands of lines. Made
+    // once, since Settings builds this view with each of its updates.
+    private static let paragraphs: [(isHeading: Bool, text: String)] = (notices ?? "The licenses are missing from this build.")
         .components(separatedBy: "\n\n")
         .map { $0.trimmingCharacters(in: .newlines) }
         .filter { !$0.isEmpty }
@@ -225,14 +226,14 @@ struct AcknowledgementsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(paragraphs.indices, id: \.self) { i in
-                    if paragraphs[i].isHeading {
-                        Text(verbatim: paragraphs[i].text)
+                ForEach(Self.paragraphs.indices, id: \.self) { i in
+                    if Self.paragraphs[i].isHeading {
+                        Text(verbatim: Self.paragraphs[i].text)
                             .font(.subheadline.weight(.semibold))
                             .accessibilityAddTraits(.isHeader)
                             .padding(.top, 12)
                     } else {
-                        Text(verbatim: paragraphs[i].text)
+                        Text(verbatim: Self.paragraphs[i].text)
                     }
                 }
             }

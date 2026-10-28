@@ -155,7 +155,7 @@ struct CopyResponder {
 /// the connections its front proxy announces with `expect(port:)`: any other program on the
 /// iPhone that finds the port gets nothing.
 final class CopyServer: @unchecked Sendable {
-    let host: String
+    var host: String { responder.host }
     /// The certificate it presents, which the app's web view accepts while showing the copy.
     let certificate: Data
     let responder: CopyResponder
@@ -183,7 +183,6 @@ final class CopyServer: @unchecked Sendable {
     static let maxRequestBody = 256 << 20
 
     private init(responder: CopyResponder, identity: SecIdentity, certificate: Data, refused: @escaping @Sendable () -> Void) throws {
-        self.host = responder.host
         self.responder = responder
         self.certificate = certificate
         self.refused = refused

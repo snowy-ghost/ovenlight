@@ -197,6 +197,21 @@ final class PushMessageTests: XCTestCase {
 
 @MainActor
 final class PushRegistrationTests: XCTestCase {
+    /// The trial's reminder says to cancel in Settings: its tap opens the Pilot Light screen,
+    /// which manages the subscription.
+    func testTheTrialRemindersTapOpensPilotLight() {
+        XCTAssertEqual(PushRegistration.tap(of: TrialReminder.content.userInfo, keys: []), .pilotLight)
+        XCTAssertNil(PushRegistration.tap(of: [:], keys: []))
+    }
+
+    /// Only the relay's background pushes are wakes: an app's alert, which iOS also hands
+    /// over while Ovenlight is in front, brings no mailbox pass.
+    func testOnlyABackgroundPushIsAWake() {
+        XCTAssertTrue(AppDelegate.isWake(["aps": ["content-available": 1], "r": "AA=="]))
+        XCTAssertFalse(AppDelegate.isWake(["aps": ["alert": ["title": "Chores"], "mutable-content": 1], "s": "sealed"]))
+        XCTAssertFalse(AppDelegate.isWake([:]))
+    }
+
     func testTheBody() throws {
         let body = PushRegistration.body(key: "k", token: "ab12", alerts: false, sleep: true)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? NSDictionary)
@@ -403,6 +418,24 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertFalse(registration.isOn(app))
     }
 
+    /// Notifications turned off for Ovenlight in iOS Settings show on the Pilot Light screen
+    /// and in each app's menu, which redraw as it changes.
+    func testNotificationsOffInSettingsIsPublished() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let registration = PushRegistration(defaults: defaults)
+        var changes = 0
+        let watching = registration.objectWillChange.sink { changes += 1 }
+        defer { watching.cancel() }
+        registration.authorizationRead(.denied)
+        XCTAssertTrue(registration.denied)
+        XCTAssertEqual(changes, 1, "the screens that show it redraw")
+        registration.authorizationRead(.denied)
+        XCTAssertEqual(changes, 1)
+        registration.authorizationRead(.provisional)
+        XCTAssertFalse(registration.denied)
+    }
+
     func testEachAppGetsAKeyOfItsOwn() throws {
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
@@ -579,7 +612,11 @@ final class PushRegistrationTests: XCTestCase {
         addTeardownBlock { @MainActor in await nodes.removeGuest(id) }
         XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: id, sharedBy: "Riley"))
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
-        nodes.memberships.update(id) { $0.joined = true }
+        // Joined, with no invite waiting: one would keep the membership (`testALostLoginKeepsTheInvitesWaiting`).
+        nodes.memberships.update(id) {
+            $0.joined = true
+            $0.pendingClaims = []
+        }
 
         try XCTUnwrap(nodes.guestNode(id)).onLoginLost()
         for _ in 0..<50 where nodes.guestNode(id) != nil { try await Task.sleep(for: .milliseconds(100)) }

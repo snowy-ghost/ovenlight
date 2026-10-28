@@ -118,7 +118,7 @@ struct FeedbackSheet: View {
                 } footer: {
                     // A failure takes the footer's place, where it shows above the keyboard.
                     if case .failed(let message) = result {
-                        Label(message, systemImage: "exclamationmark.triangle.fill").labelStyle(.warning)
+                        ProblemLabel(message)
                     } else {
                         Text(app.sharedBy.map { "Goes to \($0), who runs \(app.name)." } ?? "Goes to your feedback in People & Sharing.")
                     }

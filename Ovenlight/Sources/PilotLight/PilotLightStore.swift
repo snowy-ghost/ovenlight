@@ -54,6 +54,7 @@ final class PilotLightStore: ObservableObject {
     }
 
     private var updates: Task<Void, Never>?
+    private var statusUpdates: Task<Void, Never>?
     /// Each computer's admin host, and the purchase it was handed this launch.
     private var sent: [String: String] = [:]
     /// When the owner's computers were last read.
@@ -150,7 +151,8 @@ final class PilotLightStore: ObservableObject {
         asking = nil
     }
 
-    /// At launch: purchases made elsewhere (another iPhone, a renewal) arrive as updates.
+    /// At launch: purchases made elsewhere (another iPhone, a renewal) arrive as updates,
+    /// and a renewal turned off or on, in Apple's sheet or Settings, as a status update.
     func start() {
         guard updates == nil else { return }
         updates = Task { [weak self] in
@@ -158,6 +160,9 @@ final class PilotLightStore: ObservableObject {
                 if case .verified(let transaction) = result { await transaction.finish() }
                 await self?.refresh()
             }
+        }
+        statusUpdates = Task { [weak self] in
+            for await _ in Product.SubscriptionInfo.Status.updates { await self?.refresh() }
         }
         Task {
             await refresh()
@@ -222,17 +227,18 @@ final class PilotLightStore: ObservableObject {
         await sharing.refreshIfStale(apps: apps)
         guard let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return }
         defer { session.finishTasksAndInvalidate() }
-        var found: [String: Computer] = [:]
+        let (asking, kept) = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts, last: computers)
+        var found = kept
         await withTaskGroup(of: (String, Computer?).self) { group in
-            for machine in sharing.machines {
+            for host in asking {
                 group.addTask {
                     do {
-                        return (machine.adminHost, .status(try await AdminClient(host: machine.adminHost, session: session)
+                        return (host, .status(try await AdminClient(host: host, session: session)
                             .send("GET", "/v1/pilot-light", as: PilotLightStatus.self)))
                     } catch AdminError.notFound {
-                        return (machine.adminHost, .tooOld)
+                        return (host, .tooOld)
                     } catch {
-                        return (machine.adminHost, nil)
+                        return (host, nil)
                     }
                 }
             }
@@ -240,6 +246,14 @@ final class PilotLightStore: ObservableObject {
         }
         if found != computers { computers = found } else { remember() }
         await forward()
+    }
+
+    /// Of the owner's computers, those to ask, the ones listed online, and the last answers
+    /// of the rest. One listed offline (asleep) is asked nothing, as `OwnerSharing.load` asks
+    /// it nothing, so the screen never waits out its timeout.
+    static func asking(_ hosts: [String], online: Set<String>, last: [String: Computer]) -> (hosts: [String], kept: [String: Computer]) {
+        let asleep = Set(hosts).subtracting(online)
+        return (hosts.filter(online.contains), last.filter { asleep.contains($0.key) })
     }
 
     /// The owner's computers answered, or Ovenlight came to the front: they're read again, at
@@ -251,7 +265,7 @@ final class PilotLightStore: ObservableObject {
 
     /// Hands each computer what `handOffs` says, and takes their answers (`took`).
     func forward() async {
-        guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent),
+        guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent, online: NodeManager.shared.ownersOnlineHosts),
               let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
         defer { session.finishTasksAndInvalidate() }
         var answers: [String: Computer] = [:]
@@ -286,12 +300,14 @@ final class PilotLightStore: ObservableObject {
     /// one a computer holds that the relay takes, whatever store sold it, to each computer
     /// with none the relay takes that wasn't handed it this launch. A computer whose purchase
     /// the relay takes keeps it, so two phones with a purchase each don't take turns replacing it.
-    static func handOffs(own: String?, computers: [String: Computer], sent: [String: String]) -> (proof: String, hosts: [String])? {
+    /// One listed offline (`online` lacks it) is handed nothing until it's back.
+    static func handOffs(own: String?, computers: [String: Computer], sent: [String: String],
+                         online: Set<String>) -> (proof: String, hosts: [String])? {
         let statuses = computers.compactMap { host, computer in
             if case .status(let status) = computer { (host: host, status: status) } else { nil }
         }.sorted { $0.host < $1.host }
         guard let proof = own ?? statuses.lazy.filter(\.status.active).compactMap(\.status.proof).first else { return nil }
-        let hosts = statuses.filter { !$0.status.active && sent[$0.host] != proof }.map(\.host)
+        let hosts = statuses.filter { !$0.status.active && sent[$0.host] != proof && online.contains($0.host) }.map(\.host)
         return hosts.isEmpty ? nil : (proof, hosts)
     }
 }
@@ -302,6 +318,17 @@ final class PilotLightStore: ObservableObject {
 enum TrialReminder {
     static let id = "pilotLight.trialReminder"
     static let before: TimeInterval = 2 * 24 * 3600
+    /// In the reminder's userInfo: its tap opens the Pilot Light screen.
+    static let marker = "pilotLightTrial"
+
+    static var content: UNNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = PilotLightCopy.trialEndsTitle
+        content.body = PilotLightCopy.trialEndsBody
+        content.threadIdentifier = "pilot-light"
+        content.userInfo = [marker: true]
+        return content
+    }
 
     /// Nil unless the transaction is a trial's.
     static func date(for transaction: StoreKit.Transaction) -> Date? {
@@ -315,12 +342,8 @@ enum TrialReminder {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             return
         }
-        let content = UNMutableNotificationContent()
-        content.title = PilotLightCopy.trialEndsTitle
-        content.body = PilotLightCopy.trialEndsBody
-        content.threadIdentifier = "pilot-light"
         let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        try? await center.add(UNNotificationRequest(identifier: id, content: content,
+        try? await center.add(UNNotificationRequest(identifier: id, content: Self.content,
                                                     trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
     }
 }
@@ -455,6 +478,7 @@ struct PilotLightStatus: Decodable, Equatable {
 struct PilotLightView: View {
     @EnvironmentObject private var registry: AppRegistry
     @ObservedObject private var store = PilotLightStore.shared
+    @ObservedObject private var push = PushRegistration.shared
     /// A purchase that failed: with a completion action set, StoreKit shows no alert of its own.
     @State private var failure: String?
     @State private var mail: MailDraft?
@@ -483,10 +507,11 @@ struct PilotLightView: View {
                         PilotLightPitch()
                         VStack(spacing: 4) {
                             Text(PilotLightCopy.isOn).font(.headline)
-                            Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(.secondary)
+                            Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
                         }
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
+                        notificationsOff
                         // A purchase on this iPhone's App Store account, one a remembered
                         // computer covers meanwhile, still has a way back.
                         Button(PilotLightCopy.restore) {
@@ -496,7 +521,7 @@ struct PilotLightView: View {
                             }
                         }
                         .buttonStyle(.bordered)
-                        PilotLightComputers(computers: store.computers, apps: registry.apps)
+                        PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                     }
                 }
             case .own?, .none?:
@@ -507,9 +532,28 @@ struct PilotLightView: View {
         .navigationBarTitleDisplayMode(.inline)
         .mailComposer($mail)
         .manageSubscriptionsSheet(isPresented: $managing)
+        // A renewal turned off in the sheet may reach the status updates only later.
+        .onChange(of: managing) { _, open in if !open { Task { await store.refresh() } } }
         .task {
             await store.loadComputers(apps: registry.apps)
             loaded = true
+        }
+    }
+
+    /// Pilot Light on with notifications turned off for Ovenlight in iOS Settings: every
+    /// computer is told not to alert this iPhone, the sleep alert included.
+    @ViewBuilder
+    private var notificationsOff: some View {
+        if push.denied {
+            VStack(spacing: 8) {
+                ProblemLabel(PilotLightCopy.notificationsOff)
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                }
+                .buttonStyle(.bordered)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 24)
         }
     }
 
@@ -520,6 +564,7 @@ struct PilotLightView: View {
                 if store.coverage == .own {
                     Button(PilotLightCopy.manage) { managing = true }
                         .buttonStyle(.bordered)
+                    notificationsOff
                 }
                 // Set not to renew: the one way to hear why, with no accounts.
                 if !store.willAutoRenew {
@@ -527,7 +572,7 @@ struct PilotLightView: View {
                         .buttonStyle(.bordered)
                 }
                 PilotLightPitch()
-                PilotLightComputers(computers: store.computers, apps: registry.apps)
+                PilotLightComputers(computers: store.computers, apps: registry.apps, covered: store.coverage != .none)
             }
         }
         .subscriptionStoreControlStyle(.prominentPicker)
@@ -566,6 +611,8 @@ struct PilotLightView: View {
 struct PilotLightComputers: View {
     let computers: [String: PilotLightStore.Computer]
     let apps: [WebApp]
+    /// Pilot Light is on, so the relay refuses nothing and no count says an app already notifies.
+    let covered: Bool
 
     var body: some View {
         let hosts = computers.keys.sorted()
@@ -574,15 +621,14 @@ struct PilotLightComputers: View {
                 ForEach(hosts, id: \.self) { host in
                     switch computers[host] {
                     case .tooOld:
-                        Label(PilotLightCopy.tooOld(apps: names(on: host)), systemImage: "exclamationmark.triangle.fill")
-                            .labelStyle(.warning)
+                        ProblemLabel(PilotLightCopy.tooOld(apps: names(on: host)))
                     case .status(let status):
                         if status.refused {
-                            Label(PilotLightCopy.refused(apps: names(on: host)), systemImage: "exclamationmark.triangle.fill")
-                                .labelStyle(.warning)
+                            ProblemLabel(PilotLightCopy.refused(apps: names(on: host)))
                         }
                         ForEach(status.apps, id: \.slug) { counts in
-                            PilotLightAppRow(name: name(of: counts.slug, on: host), counts: counts)
+                            PilotLightAppRow(name: Self.name(of: counts.slug, on: host, apps: apps), counts: counts,
+                                             offersAgentLine: PilotLightAppRow.offersAgentLine(counts, covered: covered))
                         }
                     case nil:
                         EmptyView()
@@ -601,29 +647,37 @@ struct PilotLightComputers: View {
         OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.map(\.name) ?? []
     }
 
-    private func name(of slug: String, on host: String) -> String {
+    /// An app's name: as its computer's connector lists it, else as the launcher has it.
+    static func name(of slug: String, on host: String, apps: [WebApp]) -> String {
         OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.first { $0.slug == slug }?.name
             ?? apps.first { !$0.isShared && $0.slug == slug }?.name ?? slug
     }
 }
 
-private struct PilotLightAppRow: View {
+struct PilotLightAppRow: View {
     let name: String
     let counts: PilotLightStatus.AppCounts
+    let offersAgentLine: Bool
     @State private var copied = false
+
+    /// What to ask the owner's agent for, only while Pilot Light is off and notifications
+    /// from the app weren't refused this week: either says nothing of whether it sends them.
+    static func offersAgentLine(_ counts: PilotLightStatus.AppCounts, covered: Bool) -> Bool {
+        !covered && counts.refused == 0
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.subheadline.weight(.semibold))
             Text(PilotLightCopy.counts(counts)).foregroundStyle(Color.secondaryText)
-            // What to ask the owner's agent for, unless notifications from the app were
-            // refused this week, so it already sends them.
-            if counts.refused == 0 {
+            if offersAgentLine {
                 Button {
                     UIPasteboard.general.string = PilotLightCopy.agentLine(app: name)
                     copied = true
+                    AccessibilityNotification.Announcement("Copied").post()
                 } label: {
                     Label(copied ? "Copied" : "Copy a Line for Your Agent", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .minimumHitArea()
                 }
                 .font(.footnote)
                 .sensoryFeedback(.success, trigger: copied)
@@ -671,7 +725,7 @@ struct PilotLightCard: View {
 
     var body: some View {
         if !store.isActive, !store.isLapsing, let line = PilotLightTip.line(for: store.computers, name: { slug, host in
-            OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.first { $0.slug == slug }?.name ?? slug
+            PilotLightComputers.name(of: slug, on: host, apps: registry.apps)
         }) {
             TipView(PilotLightTip(line: line)) { _ in router.present(.pilotLight) }
                 .padding(.horizontal, 26)
@@ -689,6 +743,8 @@ enum PilotLightCopy {
     static let seePilotLight = "See Pilot Light"
     static let isOn = "Pilot Light Is On"
     static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
+    static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
+    static let offInSettings = "Off in Settings"
     static let testTitle = isOn
     static let testBody = "Notifications from your apps arrive like this, and you’ll get one when your computer can’t be reached."
     static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
@@ -733,7 +789,9 @@ enum PilotLightCopy {
         if counts.old > 0 { parts.append(times(counts.old, "opening with an old copy", "openings with an old copy")) }
         if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by a guest without a copy", "openings by guests without a copy")) }
         if counts.tooLarge { parts.append("too large to keep a copy of") }
-        return parts.isEmpty ? "Nothing missed this week." : parts.joined(separator: ", ").prefix(1).uppercased() + parts.joined(separator: ", ").dropFirst() + "."
+        guard !parts.isEmpty else { return "Nothing missed this week." }
+        let line = parts.joined(separator: ", ")
+        return line.prefix(1).uppercased() + line.dropFirst() + "."
     }
 
     /// For an app that doesn't notify yet, the line the owner gives their agent.

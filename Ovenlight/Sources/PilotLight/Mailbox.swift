@@ -146,17 +146,27 @@ final class MailboxLedger: Sendable {
     init(file: URL) { self.file = file }
 
     /// Every record, or nil while the file can't be read (before the first unlock after a
-    /// restart): nothing may be taken then, since any `seq` would pass.
+    /// restart): nothing may be taken then, since any `seq` would pass. One that can't be
+    /// decoded starts over, rather than stop the mailbox for good: the copies' 30 days still
+    /// bound a seq taken again.
     func read() -> [String: Record]? {
         records.withLock { records in
             if records == nil {
-                do {
-                    records = try SavedJSON.read(file).map { try JSONDecoder().decode([String: Record].self, from: $0) } ?? [:]
-                } catch {
-                    return nil
-                }
+                let data: Data?
+                do { data = try SavedJSON.read(file) } catch { return nil }
+                records = data.flatMap { try? JSONDecoder().decode([String: Record].self, from: $0) } ?? [:]
             }
             return records
+        }
+    }
+
+    /// Drops the records of slots no push key has any more, as the key of an app removed or
+    /// claimed again.
+    func keep(slots: Set<String>) {
+        guard let all = read(), all.keys.contains(where: { !slots.contains($0) }) else { return }
+        records.withLock { records in
+            guard let all = records else { return }
+            save(all.filter { slots.contains($0.key) }, in: &records)
         }
     }
 
@@ -164,10 +174,14 @@ final class MailboxLedger: Sendable {
         records.withLock { records in
             guard var all = records else { return }
             all[slot] = record
-            records = all
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? JSONEncoder().encode(all).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            save(all, in: &records)
         }
+    }
+
+    private func save(_ all: [String: Record], in records: inout [String: Record]?) {
+        records = all
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(all).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }
 
@@ -230,11 +244,13 @@ struct Mailbox: Sendable {
         let record = records[slot]
         guard let url = URL(string: "v1/box/m/\(slot)", relativeTo: relay) else { return .failed }
         var request = URLRequest(url: url)
-        // The ETag says only that the copy here, or the one staged while locked, is that
-        // manifest's, so it's asked with only while that copy is still here.
+        // The ETag is that of the manifest staged while locked, or else the last one taken
+        // into this store: a seq already taken never comes back into it, even once its copy
+        // went (as when the computer's 404 deleted it). A new store, as after Clear Data, asks
+        // without one.
         if !unlocked, let etag = stagedETag(target) {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
-        } else if let record, let etag = record.etag, record.store == nil || (record.store == target.storeID && store.exists(target.storeID)) {
+        } else if let record, let etag = record.etag, record.store == nil || record.store == target.storeID {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
         guard let (data, response) = try? await session.cappedData(for: request, limit: Self.maxObject, within: objectWithin),
@@ -327,7 +343,7 @@ struct Mailbox: Sendable {
             return manifest.kind == "removed" ? .removed : .off
         case "copy":
             guard let fetch else { return .refused }
-            if manifest.seq == last, record?.store == target.storeID, store.exists(target.storeID) {
+            if manifest.seq == last, record?.store == target.storeID {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged
             }
@@ -339,6 +355,9 @@ struct Mailbox: Sendable {
             // A copy this old would be deleted here, so the relay can't serve it again in
             // place of a newer one: a live app's connector sends a newly made one every 12 hours.
             guard now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return .refused }
+            // An age expiry meanwhile leaves the store to this, as it does a direct fetch.
+            store.fetching(target.storeID, true)
+            defer { store.fetching(target.storeID, false) }
             // Only the copies of the person the computer last took this iPhone for come in, and
             // another's takes the copy here with it (`CopyStore.person(of:)`). The ledger stays.
             if let person = store.person(of: target.storeID), person != copy.person {
@@ -448,6 +467,8 @@ struct Mailbox: Sendable {
               let copy = CopyManifest.decode(plain), copy.entry(for: KeepWarm.target(of: invite.appURL)) != nil,
               now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return nil }
         let storeID = UUID()
+        store.fetching(storeID, true)
+        defer { store.fetching(storeID, false) }
         // Aged from when its computer made it, as a mailbox copy is, so a relay serving an old
         // one can't stretch it, and due for a fresh copy at once, so the first live load brings
         // the guest's own.
@@ -575,18 +596,22 @@ enum MailboxRefresh {
         let mailbox = Mailbox.shared
         for app in apps() where !Task.isCancelled {
             guard let target = target(for: app), mailbox.hasStaged(target),
-                  let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.finishStaged(target) }) else { continue }
-            if let outcome { handle(outcome, for: app) }
+                  case let outcome?? = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.finishStaged(target) }) else { continue }
+            handle(outcome, for: app)
         }
     }
 
     /// A wake's record, opened with the key of each app that keeps copies: nothing in the
-    /// wake says which app it's for. Nil when no key opens it, or while its store is busy
-    /// (`KeepWarmSession.fetch`): the record is already its manifest object, for the next fetch.
-    static func revoke(_ record: Data, mailbox: Mailbox = .shared) async -> Mailbox.Outcome? {
+    /// wake says which app it's for. A copy on screen or kept by the pool closes first
+    /// (`close`), as when access ends, since the wake may be the only word of it while the
+    /// iPhone is offline. Nil when no key opens it, or while another fetch holds its store
+    /// (`KeepWarmSession.fetch`): the record is already its manifest object, for that fetch.
+    static func revoke(_ record: Data, mailbox: Mailbox = .shared,
+                       close: @MainActor (WebApp) -> Void = { _ = GuestManager.shared.closePages(of: [$0]) }) async -> Mailbox.Outcome? {
         guard let (app, target) = apps().lazy.compactMap({ app in target(for: app).map { (app, $0) } })
-                .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }),
-              let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) }) else { return nil }
+                .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }) else { return nil }
+        if KeepWarmSession.showing[app.dataStoreID] != nil { close(app) }
+        guard let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) }) else { return nil }
         handle(outcome, for: app)
         return outcome
     }
@@ -642,14 +667,7 @@ enum MailboxRefresh {
         guard UserDefaults.standard.bool(forKey: "mailboxNow") else { return }
         let outcomes = await backgroundWork()
         let lines = outcomes.sorted { $0.key < $1.key }.map { "\($0.key)\t\($0.value)\n" }.joined()
-        let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mailbox-log.txt")
-        if let handle = try? FileHandle(forWritingTo: file) {
-            handle.seekToEndOfFile()
-            handle.write(Data(lines.utf8))
-            try? handle.close()
-        } else {
-            try? Data(lines.utf8).write(to: file)
-        }
+        SavedJSON.appendToDocuments(lines, file: "mailbox-log.txt")
     }
     #endif
 }
