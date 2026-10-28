@@ -470,20 +470,12 @@ sealed class AdminMoveTarget {
 }
 
 /**
- * A device moved, with its guest records under their new person, and what didn't go as it should
- * though it moved ([errors]), such as saving it or retagging.
+ * A device moved, and what didn't go as it should though it moved ([errors]), such as saving it
+ * or retagging: all the phone reads, as it refreshes after.
  */
-data class AdminMoveResult(val from: String, val to: String, val person: String, val guests: List<AdminGuest>, val errors: List<String>? = null) {
+data class AdminMoveResult(val errors: List<String>? = null) {
     companion object {
-        val decoder = ObjectDecoder("AdminMoveResult") { fields ->
-            AdminMoveResult(
-                person = fields.requiredString("person"),
-                from = fields.string("from") ?: "",
-                to = fields.string("to") ?: "",
-                guests = fields.each("guests", AdminGuest.decoder),
-                errors = fields.connectorErrors(),
-            )
-        }
+        val decoder = ObjectDecoder("AdminMoveResult") { fields -> AdminMoveResult(fields.connectorErrors()) }
     }
 }
 
