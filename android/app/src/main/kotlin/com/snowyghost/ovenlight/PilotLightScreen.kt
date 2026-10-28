@@ -221,9 +221,9 @@ private fun Computers(state: PilotLightScreenState) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(name, style = MaterialTheme.typography.titleSmall)
                             Text(PilotLightCopy.counts(counts), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            // What to ask the owner's agent for, unless notifications from the app
-                            // were refused this week, so it already sends them.
-                            if (counts.refused == 0) {
+                            // What to ask the owner's agent for, while Pilot Light is off, unless
+                            // notifications from the app were refused this week, so it already sends them.
+                            if (!state.active && counts.refused == 0) {
                                 OutlinedButton(onClick = {
                                     context.getSystemService(ClipboardManager::class.java)
                                         .setPrimaryClip(ClipData.newPlainText(name, PilotLightCopy.agentLine(name)))

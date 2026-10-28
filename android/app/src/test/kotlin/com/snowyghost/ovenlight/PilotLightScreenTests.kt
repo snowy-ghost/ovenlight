@@ -1,5 +1,7 @@
 package com.snowyghost.ovenlight
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -37,6 +39,17 @@ class PilotLightScreenTests {
     private fun assertLacks(vararg texts: String) = texts.forEach { composeRule.onNodeWithText(it).assertDoesNotExist() }
 
     private fun inEveryLook(check: () -> Unit) = composeRule.inEveryLook(look) { check(); composeRule.checkAccessibility() }
+
+    /** The line for the owner's agent asks for notifications only while Pilot Light is off: once on, none are refused. */
+    @Test
+    fun testTheAgentLineShowsOnlyWhilePilotLightIsOff() {
+        val computers = mapOf("book-club.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = listOf(PilotLightStatus.AppCounts("book-club")))))
+        var active by mutableStateOf(false)
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = active, boughtHere = true, plans = listOf(yearly), computers = computers), onBack = {}) } }
+        assertShows(PilotLightCopy.COPY_LINE)
+        active = true
+        assertLacks(PilotLightCopy.COPY_LINE)
+    }
 
     @Test
     fun testAPlayPurchaseHereCanBeManaged() {
