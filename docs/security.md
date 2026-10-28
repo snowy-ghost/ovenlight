@@ -840,8 +840,10 @@ has a security problem. An update fetches the archive, whose name and folder sho
 computer's system (on Linux and Windows, its processor type too) and the version it
 installs. It fetches the index again just before the download, unless it has just checked,
 and once more just before it installs. Like any request, each
-shows downloads.ovenlight.app the computer's IP address. Nothing else in the connector
-contacts ovenlight.app or its subdomains, and `ovenlight doctor` fetches nothing.
+shows downloads.ovenlight.app the computer's IP address. Apart from that, the connector
+contacts ovenlight.app or its subdomains only at relay.ovenlight.app, and only while Pilot
+Light covers the computer (see [Pilot Light](#pilot-light)). `ovenlight doctor` fetches
+nothing.
 
 ## The MCP server
 

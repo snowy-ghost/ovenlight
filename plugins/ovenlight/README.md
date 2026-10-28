@@ -137,12 +137,18 @@ The MCP server can't set the command an app runs, share an app or let anyone in.
   Tailscale's API.
 - Checks of your apps go to them at `127.0.0.1`. Feedback, logs and the app list come from
   files on your computer.
+- If you subscribe to Pilot Light, the connector also reaches `https://relay.ovenlight.app`:
+  it checks in every five minutes, and sends the notifications and copies of your apps it
+  has sealed for your phones, which the relay can't read.
 - The connector, which you install yourself, checks
   `https://downloads.ovenlight.app/connector/latest.json` once a day and installs a signed
   update on its own, unless you run `ovenlight update off`. The plugin adds nothing to that.
 
-No server of ours carries your apps or their data. The
-[privacy policy](https://ovenlight.app/privacy) has the details.
+We can't read your apps or what you do in them, except what an app's owner sends through
+Pilot Light, sealed so only the phones it's meant for can open it. Pilot Light's relay is the
+one server of ours the connector reaches besides the downloads. The
+[privacy policy](https://ovenlight.app/privacy) has the details, and
+[Pilot Light](https://ovenlight.app/privacy#pilot-light) says what its relay keeps.
 
 ## Help
 
