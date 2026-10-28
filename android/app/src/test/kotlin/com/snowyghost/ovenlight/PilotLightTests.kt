@@ -553,6 +553,39 @@ class PilotLightTests {
         assertEquals(1, billingsMade)
     }
 
+    /**
+     * A purchase whose acknowledgment Play didn't take stays owed through one answer with no
+     * purchase, so the background job goes on to acknowledge it before Play refunds it; a second
+     * such answer in a row means it is gone.
+     */
+    @Test
+    fun testAnEmptyAnswerDoesntEndAnUnacknowledgedPurchase() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.acknowledges = false
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertTrue(store.unsettled)
+        owned = emptyList()
+        assertFalse("the job goes again", store.settle())
+        assertTrue(store.unsettled)
+        assertEquals("play:t1", store.ownProof)
+        owned = listOf(purchase("t1"))
+        billing!!.acknowledges = true
+        assertTrue("Play has it again: acknowledged", store.settle())
+        assertEquals(listOf("t1" to true, "t1" to true), billing!!.acknowledged)
+        assertFalse(store.unsettled)
+
+        billing!!.acknowledges = false
+        owned = listOf(purchase("t2"))
+        store.restore()
+        owned = emptyList()
+        assertFalse(store.settle())
+        assertTrue(store.settle())
+        assertNull("two in a row: gone", store.ownProof)
+        assertFalse(store.unsettled)
+    }
+
     /** Restore purchases finds the account's subscription and hands it on; one acknowledged already isn't again. */
     @Test
     fun testRestoreHandsOnTheAccountsPurchase() = runTest {

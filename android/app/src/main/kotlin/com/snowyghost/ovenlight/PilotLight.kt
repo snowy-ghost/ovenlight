@@ -463,6 +463,11 @@ class PilotLightStore(
         get() = preferences.getString(ACKNOWLEDGED_KEY)
         set(value) = if (value == null) preferences.remove(ACKNOWLEDGED_KEY) else preferences.putString(ACKNOWLEDGED_KEY, value)
 
+    /** Play's last answer had no purchase of ours (see [take]). */
+    private var heardNone: Boolean
+        get() = preferences.getBoolean(HEARD_NONE_KEY)
+        set(value) = if (value) preferences.putBoolean(HEARD_NONE_KEY, true) else preferences.remove(HEARD_NONE_KEY)
+
     /** A purchase this phone made isn't settled: its payment waits, or Play didn't take its acknowledgment. */
     val unsettled: Boolean get() = holdsOne && (token == null || acknowledged != token)
 
@@ -570,7 +575,8 @@ class PilotLightStore(
     /**
      * Play's word on the account's subscription. A purchase is saved before anything else, so
      * it can be handed on, then acknowledged once; a pending one hands nothing over. When Play
-     * has none, the saved token goes: the subscription ended, or was bought on another account.
+     * has none twice in a row, or none after the token was acknowledged, the saved token goes: the
+     * subscription ended, or was bought on another account.
      */
     internal suspend fun take(purchases: List<PlayPurchase>) {
         buying = false
@@ -586,9 +592,13 @@ class PilotLightStore(
         // A launch asks Play only while it holds one of ours: a payment that comes through
         // while Ovenlight is closed is found then, and once the subscription ends, or the phone
         // is on another Play account, no launch starts billing.
-        holdsOne = bought != null || mutablePending.value
+        // An acknowledgment Play didn't take stays owed through one answer with no purchase: Play
+        // refunds one not acknowledged in 3 days, and the job that asks again ends once it's taken.
+        val owed = bought == null && token.let { it != null && acknowledged != it } && !heardNone
+        heardNone = bought == null
+        holdsOne = bought != null || mutablePending.value || owed
         if (holdsOne) boughtHere = true
-        token = bought?.token
+        token = if (owed) token else bought?.token
         when {
             bought == null -> {}
             bought.acknowledged -> acknowledged = bought.token
@@ -793,6 +803,7 @@ class PilotLightStore(
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
         const val CARD_KEY = "pilotLight.cardShown"
         const val BUYING_KEY = "pilotLight.playBuying"
+        const val HEARD_NONE_KEY = "pilotLight.playHeardNone"
         const val BOUGHT_HERE_KEY = "pilotLight.playBoughtHere"
         const val TEST_OWED_KEY = "pilotLight.testOwed"
         const val ACTIVE_KEY = "pilotLight.activeComputers"
