@@ -25,6 +25,6 @@ func sleepsWithLid() (bool, error) {
 	if caps[2] == 0 || caps[30] == 0 || caps[31] != 0 {
 		return false, nil
 	}
-	out, err := lidCommand("powercfg", "/query", "SCHEME_CURRENT", "SUB_BUTTONS", "LIDACTION")
+	out, err := lidCommand(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_BUTTONS", "LIDACTION")
 	return err == nil && windowsLidSleeps(out), err
 }

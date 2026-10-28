@@ -4,7 +4,7 @@ package main
 // closes.
 func sleepsWithLid() (bool, error) {
 	batt, err := lidCommand("/usr/bin/pmset", "-g", "batt")
-	if err != nil || !internalBattery(batt) {
+	if err != nil {
 		return false, err
 	}
 	out, err := lidCommand("/usr/bin/pmset", "-g")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -77,6 +78,10 @@ var (
 // index names: the apps whose copies would take a round past it are left out, as one past
 // maxBoxApp is.
 var maxBoxObjects = 155_000
+
+// maxManifest is the most a copy's manifest takes as JSON: the relay's cap on an m/
+// object, less room for the seal and the seq.
+var maxManifest = 1<<20 - 1<<10
 
 // maxStarterDepth is how many builds a starter takes at most in a round, each asking for
 // what the last one's answers named: the start page, its script, the data the script
@@ -336,6 +341,15 @@ func (t *boxTarget) sum() string {
 	data, _ := json.Marshal(m)
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])
+}
+
+// manifestJSON is a manifest as it's sealed, with < and & as themselves, a byte each.
+func manifestJSON(m mailbox.Manifest) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(m)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), err
 }
 
 func (t *boxTarget) revocation() bool {
@@ -881,7 +895,8 @@ func (r *boxRound) buildAll(round context.Context) {
 // refuses their start page, gets the off record on each device that had a copy, as a
 // direct copy's 404 wipes it, and a starter it refuses goes: each waits until the app
 // changes. A build that failed fails its job, and one the round didn't get to leaves the
-// round undone. An app past maxBoxApp is left out, and waits until it changes.
+// round undone. An app past maxBoxApp, or with a manifest past maxManifest, is left out,
+// and waits until it changes.
 func (r *boxRound) decide(app string, jobs []*job) {
 	var objs []*boxTarget
 	for _, j := range jobs {
@@ -916,7 +931,10 @@ func (r *boxRound) decide(app string, jobs []*job) {
 	if len(objs) == 0 {
 		return
 	}
-	if r.bodiesSize(app, objs) > maxBoxApp {
+	if r.bodiesSize(app, objs) > maxBoxApp || slices.ContainsFunc(objs, func(t *boxTarget) bool {
+		data, err := manifestJSON(t.man)
+		return err != nil || len(data) > maxManifest
+	}) {
 		r.leaveOut(app, objs)
 		return
 	}
@@ -1277,7 +1295,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	if man.Made.IsZero() {
 		man.Made = r.now.UTC().Truncate(time.Second)
 	}
-	plain, err := json.Marshal(man)
+	plain, err := manifestJSON(man)
 	if err != nil {
 		return err
 	}

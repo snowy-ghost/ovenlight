@@ -493,28 +493,51 @@ func TestOlderNamesStillLoad(t *testing.T) {
 	}
 }
 
-// The apps' commands live beside the config, readable only by the owner.
+// The apps' commands and Keep Warm settings live beside the config, readable only by the
+// owner, so a connector that rewrites the config without knowing them, as an older one
+// rolled back to does, keeps them.
 func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	coach := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "npm start", Dir: dir}
+	coach := App{Name: "Coach", Slug: "coach", Port: 4317, Run: "npm start", Dir: dir, KeepWarm: keepWarmEveryone}
 	notes := App{Name: "Notes", Slug: "notes", Port: 4400}
 	if err := (&Config{Apps: []App{coach, notes}}).Save(path); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(path); strings.Contains(string(data), "npm start") || strings.Contains(string(data), `"dir"`) {
-		t.Errorf("the config holds the command:\n%s", data)
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "npm start") || strings.Contains(string(data), `"dir"`) || strings.Contains(string(data), "keepWarm") {
+		t.Errorf("the config holds the command or the Keep Warm setting:\n%s", data)
 	}
-	commandsFile := filepath.Join(dir, "commands.json")
-	if err := jsonfile.CheckPrivate(commandsFile); err != nil {
-		t.Fatalf("commands.json: %v", err)
+	for _, file := range []string{"commands.json", "keep-warm.json"} {
+		if err := jsonfile.CheckPrivate(filepath.Join(dir, file)); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
 	}
+	// An older connector rewrites the config with only the fields it knows.
+	var old struct {
+		Apps []struct {
+			Name string `json:"name"`
+			Slug string `json:"slug"`
+			Port int    `json:"port"`
+		} `json:"apps"`
+	}
+	data, _ := os.ReadFile(path)
+	json.Unmarshal(data, &old)
+	data, _ = json.Marshal(old)
+	os.WriteFile(path, data, 0o600)
 	if cfg, err := LoadConfig(path); err != nil || !reflect.DeepEqual(cfg.Apps, []App{coach, notes}) {
 		t.Errorf("loaded: %+v, %v", cfg, err)
+	}
+	// With no setting left, the file goes.
+	coach.KeepWarm = ""
+	if err := (&Config{Apps: []App{coach, notes}}).Save(path); err != nil || exists(filepath.Join(dir, "keep-warm.json")) {
+		t.Errorf("keep-warm.json with no setting: %v", err)
 	}
 	// Another config gets its own.
 	if got := commandsPath(filepath.Join("x", "test.json")); got != filepath.Join("x", "test.commands.json") {
 		t.Errorf("commandsPath = %s", got)
+	}
+	if got := keepWarmPath(filepath.Join("x", "test.json")); got != filepath.Join("x", "test.keep-warm.json") {
+		t.Errorf("keepWarmPath = %s", got)
 	}
 }
 

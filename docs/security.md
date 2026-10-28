@@ -510,7 +510,9 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
 - **What else the relay learns from the sleep alert:** the end of the owner's quiet
   hours, as a time, on each check-in whose alert would land in them, and roughly when
   they start: a computer awake then starts sending that time about 11 minutes before they
-  begin. It also learns that it sent this computer's alert, which it keeps for up to 30
+  begin. It learns when the connector stops, from a last check-in that holds the alert
+  15 minutes for a restart, and when it's uninstalled, from the stop that ends the watch.
+  It also learns that it sent this computer's alert, which it keeps for up to 30
   days to answer the check-in after with `alertedAt`. Each computer has a random ID that
   the alert and its all-clear carry in the clear as their collapse key, so the relay and
   Apple can tell that two messages concern the same computer, but not which computer it
@@ -685,10 +687,10 @@ use too.
   environment, with your account's environment variables. Beside the log, `<slug>.pid`
   names the app's running process group, so a connector restarted after a crash can end
   what the last one left running.
-- The apps' commands are kept in `commands.json` beside the config, readable only by you.
-  They run as the connector's children. On macOS they have whatever access to a folder
-  macOS protects (Desktop, Documents, iCloud Drive) you allowed the connector, wherever
-  they run.
+- The apps' commands are kept in `commands.json` beside the config, and their Keep Warm
+  settings in `keep-warm.json`, both readable only by you. The commands run as the
+  connector's children. On macOS they have whatever access to a folder macOS protects
+  (Desktop, Documents, iCloud Drive) you allowed the connector, wherever they run.
 - The logs name guests, devices and your login. `uninstall.sh --purge` (or
   `uninstall.ps1 --purge`) deletes them,
   with node state, the config, the stored API credential, guest records, the feedback

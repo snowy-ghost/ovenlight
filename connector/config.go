@@ -27,8 +27,10 @@ type App struct {
 	Port      int    `json:"port"`
 	Shareable bool   `json:"shareable,omitempty"`
 	// KeepWarm says whose devices keep a copy of the app for when this computer can't be
-	// reached: the owner's (unset, or "owner"), "everyone" invited too, or "off".
-	KeepWarm string `json:"keepWarm,omitempty"`
+	// reached: the owner's (unset, or "owner"), "everyone" invited too, or "off". It's kept
+	// in the Keep Warm file beside the config (see keepWarmPath), not in it, so a connector
+	// that rewrites the config without knowing it keeps it.
+	KeepWarm string `json:"-"`
 	// Run is a shell command the connector keeps running in Dir, with PORT and HOST set
 	// (see supervise.go). An app without one is started some other way. They are kept in
 	// the commands file beside the config (see commandsPath), not in it.
@@ -76,14 +78,20 @@ func credentialsPath(configPath string) string {
 
 // commandsPath keeps the apps' commands beside the config: commands.json beside
 // config.json, <name>.commands.json beside any other <name>.json.
-func commandsPath(configPath string) string {
+func commandsPath(configPath string) string { return besideConfig(configPath, "commands.json") }
+
+// keepWarmPath keeps the apps' Keep Warm settings beside the config, as commandsPath
+// does: keep-warm.json beside config.json.
+func keepWarmPath(configPath string) string { return besideConfig(configPath, "keep-warm.json") }
+
+func besideConfig(configPath, file string) string {
 	name := strings.TrimSuffix(filepath.Base(configPath), ".json")
 	if name == "config" {
 		name = ""
 	} else {
 		name += "."
 	}
-	return filepath.Join(filepath.Dir(configPath), name+"commands.json")
+	return filepath.Join(filepath.Dir(configPath), name+file)
 }
 
 // appCommand is an app's command and the directory it runs in, as the commands file
@@ -128,7 +136,7 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 // loadConfigFile is LoadConfig, also reporting whether the file exists. It reads the
-// config and its apps' commands.
+// config and its apps' commands and Keep Warm settings.
 func loadConfigFile(path string) (c *Config, found bool, err error) {
 	data, err := jsonfile.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -141,17 +149,16 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 	if err := json.Unmarshal(data, c); err != nil {
 		return nil, true, fmt.Errorf("%s: %w", path, err)
 	}
-	commands := map[string]appCommand{}
-	if data, err := jsonfile.ReadFile(commandsPath(path)); err == nil {
-		if err := json.Unmarshal(data, &commands); err != nil {
-			return nil, true, fmt.Errorf("%s: %w", commandsPath(path), err)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	commands, keepWarm := map[string]appCommand{}, map[string]string{}
+	if err := readBeside(commandsPath(path), &commands); err != nil {
+		return nil, true, err
+	}
+	if err := readBeside(keepWarmPath(path), &keepWarm); err != nil {
 		return nil, true, err
 	}
 	for i := range c.Apps {
 		cmd := commands[c.Apps[i].Slug]
-		c.Apps[i].Run, c.Apps[i].Dir = cmd.Run, cmd.Dir
+		c.Apps[i].Run, c.Apps[i].Dir, c.Apps[i].KeepWarm = cmd.Run, cmd.Dir, keepWarm[c.Apps[i].Slug]
 		if err := c.Apps[i].Validate(); err != nil {
 			return nil, true, fmt.Errorf("%s: %w", path, err)
 		}
@@ -159,31 +166,52 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 	return c, true, nil
 }
 
-// Save writes the config and the commands file atomically, readable only by the owner.
-// The commands go first, so a save that fails halfway loses none.
+// readBeside reads a file beside the config into v. A missing one leaves v as it is.
+func readBeside(path string, v any) error {
+	data, err := jsonfile.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+// Save writes the config, the commands file and the Keep Warm file atomically, readable
+// only by the owner. The files beside the config go first, so a save that fails halfway
+// loses nothing.
 func (c *Config) Save(path string) error {
 	if c.Apps == nil {
 		c.Apps = []App{}
 	}
-	if err := c.saveCommands(path); err != nil {
+	commands, keepWarm := map[string]appCommand{}, map[string]string{}
+	for _, app := range c.Apps {
+		if app.Run != "" {
+			commands[app.Slug] = appCommand{app.Run, app.Dir}
+		}
+		if app.KeepWarm != "" {
+			keepWarm[app.Slug] = app.KeepWarm
+		}
+	}
+	if err := saveBeside(commandsPath(path), commands); err != nil {
+		return err
+	}
+	if err := saveBeside(keepWarmPath(path), keepWarm); err != nil {
 		return err
 	}
 	return jsonfile.Save(path, c)
 }
 
-// saveCommands writes the apps' commands to the commands file, or removes it when no app
-// has one.
-func (c *Config) saveCommands(path string) error {
-	commands := map[string]appCommand{}
-	for _, app := range c.Apps {
-		if app.Run != "" {
-			commands[app.Slug] = appCommand{app.Run, app.Dir}
-		}
+// saveBeside writes a file beside the config, or removes it when no app has an entry.
+func saveBeside[T any](path string, byApp map[string]T) error {
+	if len(byApp) > 0 {
+		return jsonfile.Save(path, byApp)
 	}
-	if len(commands) > 0 {
-		return jsonfile.Save(commandsPath(path), commands)
-	}
-	if err := jsonfile.Remove(commandsPath(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := jsonfile.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil

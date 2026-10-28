@@ -224,11 +224,23 @@ func (d *daemon) onTrial() bool { return d.trial != nil && d.trial.running() }
 func (d *daemon) servingApps(now time.Time) []string {
 	var apps []string
 	for _, n := range d.snapshot() {
-		if s := n.status(); servesLoggedIn(s) && (s.KeyExpiry == nil || s.KeyExpiry.After(now)) {
+		if s := n.status(); servesLoggedIn(s) && !s.keyExpired(now) {
 			apps = append(apps, s.Slug)
 		}
 	}
 	return apps
+}
+
+// signedOut reports whether every published app's node waits for a person to sign it in
+// again, so the computer serves nobody. With no apps, it doesn't.
+func (d *daemon) signedOut(now time.Time) bool {
+	nodes := d.snapshot()
+	for _, n := range nodes {
+		if !n.signedOut(now) {
+			return false
+		}
+	}
+	return len(nodes) > 0
 }
 
 // errLocked is lockFile's answer when another process holds the lock.
@@ -255,7 +267,7 @@ func lockStateDir(stateDir string) (*os.File, error) {
 // other mutators do, so it waits for a reload or conversion that is still starting a node.
 func (d *daemon) shutdown() {
 	close(d.stopping())
-	d.awaitHeartbeatStop()
+	d.awaitHeartbeatEnd()
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
 	var procs sync.WaitGroup
@@ -582,7 +594,7 @@ func (d *daemon) handleControl(conn net.Conn) {
 		reply.EnvError = d.procs.envError()
 		v := d.pilotView()
 		reply.PilotLight = &v
-	case "notify", "pilot-light":
+	case "notify", "pilot-light", "uninstalling":
 		reply = d.handlePilotControl(req, reply)
 	case "share", "share-cancel", "guests", "guests-move", "revoke", "make-shareable", "health", "sync":
 		reply = d.handleSharingControl(req, reply)

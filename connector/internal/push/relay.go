@@ -158,7 +158,8 @@ func (r *Relay) Heartbeat(ctx context.Context, proof, connector string, every ti
 	return beat, err
 }
 
-// Stop tells the relay the connector is stopping on purpose, so no sleep alert follows.
+// Stop tells the relay to stop watching the connector, as for an uninstall, so no sleep
+// alert follows.
 func (r *Relay) Stop(ctx context.Context, proof, connector string) error {
 	return r.post(ctx, "/v1/heartbeat/stop", proof, map[string]any{"connector": connector}, nil)
 }

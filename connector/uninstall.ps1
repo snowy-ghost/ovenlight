@@ -40,6 +40,10 @@ if ($existing -and (New-Object Security.Principal.NTAccount $existing.Principal.
   Fail "the connector here runs as $($existing.Principal.UserId): uninstall it from that account"
 }
 if ($existing) {
+  # First the connector tells Pilot Light's relay to stop watching this computer, which a
+  # stop alone leaves watching, so no sleep alert follows. An older connector, or none
+  # running, has nothing to say.
+  try { & $bin pilot-light uninstalling --state $support *> $null } catch {}
   Disable-ScheduledTask -TaskName $task | Out-Null # so a minute's try doesn't restart it
   Stop-ScheduledTask -TaskName $task
   Unregister-ScheduledTask -TaskName $task -Confirm:$false

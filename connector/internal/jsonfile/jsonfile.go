@@ -29,15 +29,15 @@ func WriteFile(path string, data []byte) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(data)
+	err = restrict(tmp.Name()) // before the data is in it
+	if err == nil {
+		_, err = tmp.Write(data)
+	}
 	if err == nil {
 		err = tmp.Sync() // F_FULLFSYNC on macOS
 	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
-	}
-	if err == nil {
-		err = restrict(tmp.Name())
 	}
 	if err != nil {
 		return err

@@ -150,6 +150,7 @@ type updater struct {
 	base string // where releases come from: updateBase
 	v    string // the running version
 	now  func() time.Time
+	boot func() time.Duration // sinceBoot; nil to go by the wall clock
 	swap func(pendingSwap) error
 	// unpacked is the folder the one-line installers unpack a release into,
 	// ~/ovenlight-connector, or "" for none.
@@ -179,7 +180,7 @@ func newUpdater(d *daemon) *updater {
 		st = &updateState{}
 	}
 	u := &updater{d: d, base: updateBase, v: version(),
-		now: func() time.Time { return time.Now().Round(0) }, swap: d.swapIn, st: *st}
+		now: func() time.Time { return time.Now().Round(0) }, boot: sinceBoot, swap: d.swapIn, st: *st}
 	if home, err := os.UserHomeDir(); err == nil {
 		u.unpacked = filepath.Join(home, "ovenlight-connector")
 	}
@@ -191,7 +192,8 @@ func newUpdater(d *daemon) *updater {
 // so a new release's first check comes within its trial.
 func (u *updater) start() {
 	now := u.now()
-	u.wake = wakeWatch{ran: now, awake: now}
+	u.wake = wakeWatch{awake: now, boot: u.boot}
+	u.wake.note(now, 0) // the first run
 	if u.st.Since.IsZero() {
 		u.st.Since, u.st.Minute = now, rand.N(24*60)
 	}
@@ -218,17 +220,31 @@ func (u *updater) run(stop <-chan struct{}) {
 }
 
 // wakeWatch tells, from a loop that runs every few minutes or more often, since when the
-// computer has been awake. Go's timers stop while the computer sleeps, so only the wall
-// clock shows a sleep: a run more than gap after the last, or before it, means the
-// computer slept (or its clock moved) in between, and has been awake only since.
-type wakeWatch struct{ ran, awake time.Time }
+// computer has been awake. Go's timers stop while the computer sleeps, so a clock that
+// goes on through a sleep shows one: a run more than gap after the last means the
+// computer slept in between, and has been awake only since. That clock is the time since
+// boot (see sinceBoot), which a change of the wall clock leaves alone. Where it can't be
+// read, the wall clock stands in, and a run before the last counts as a sleep too.
+type wakeWatch struct {
+	ran, awake time.Time
+	ranBoot    time.Duration        // the time since boot at ran; 0 when unread
+	boot       func() time.Duration // sinceBoot; nil to go by the wall clock
+}
 
 // note notes a run at now and returns since when the computer has been awake.
 func (w *wakeWatch) note(now time.Time, gap time.Duration) time.Time {
-	if since := now.Sub(w.ran); !w.ran.IsZero() && (since > gap || since < 0) {
+	var boot time.Duration
+	if w.boot != nil {
+		boot = w.boot()
+	}
+	since := now.Sub(w.ran)
+	if boot > 0 && w.ranBoot > 0 {
+		since = boot - w.ranBoot
+	}
+	if !w.ran.IsZero() && (since > gap || since < 0) {
 		w.awake = now
 	}
-	w.ran = now
+	w.ran, w.ranBoot = now, boot
 	return w.awake
 }
 

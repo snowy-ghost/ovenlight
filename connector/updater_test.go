@@ -960,6 +960,23 @@ func TestNoteAwake(t *testing.T) {
 	if !u.noteAwake(back).Equal(back) {
 		t.Error("a clock set back")
 	}
+	// With the time since boot, which a sleep moves on and a clock change doesn't, only
+	// a sleep counts.
+	boot := time.Hour
+	u.wake = wakeWatch{ran: start, awake: start, boot: func() time.Duration { return boot }}
+	u.noteAwake(start)
+	boot += updateMinute
+	if !u.noteAwake(start.Add(2 * time.Hour)).Equal(start) {
+		t.Error("a clock set ahead")
+	}
+	boot += updateMinute
+	if !u.noteAwake(start.Add(-time.Hour)).Equal(start) {
+		t.Error("a clock set back, with the time since boot")
+	}
+	boot += 10 * updateMinute
+	if slept := start.Add(time.Hour); !u.noteAwake(slept).Equal(slept) {
+		t.Error("a sleep, with the time since boot")
+	}
 }
 
 // update now --index: a canary index, applied at once while the published index still

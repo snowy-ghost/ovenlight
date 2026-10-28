@@ -52,7 +52,8 @@ rollback runs the old binary on files the new one wrote. So the control socket a
 file in the config and state folders follow these rules too: add fields and commands, and
 never rename, move or reinterpret one. An older binary drops the fields it doesn't know
 when it rewrites a file, so data whose loss matters goes in a file of its own, as
-`commands.json` sits beside `config.json` and `updates-off` beside `update.json`. Group
+`commands.json` and `keep-warm.json` sit beside `config.json` and `updates-off` beside
+`update.json`. Group
 invites are kept in `groups.json` beside `sharing.json`, so an older binary never sees
 one, and can't take it for an invite to one person.
 `ovenlight version` prints exactly the bare version, since every installed updater checks
@@ -577,13 +578,17 @@ one someone shared, when its host is a `ts.net` name:
 - **The sleep alert:** each check-in the connector sends Pilot Light's relay
   (`POST /v1/heartbeat`) carries a `down` message sealed for each of the owner's phones,
   `{"v": 1, "kind": "down", "computer", "apps", "more", "key", "id", "at", "until"}`, which
-  the relay sends if the check-ins stop. `key` is the computer's own random ID, also sent
-  in the clear as the message's `collapse`. When the alert would land in the owner's quiet
+  the relay sends if the check-ins stop, as they do while every app's node is signed
+  out. `key` is the computer's own random ID, also sent in the clear as the message's
+  `collapse`. When the alert would land in the owner's quiet
   hours, the check-in adds `quietUntil`, their end in Unix seconds, also sealed as
-  `until`, and the relay waits two check-ins and a minute past it. A check-in the relay
-  takes after it sent the alert answers `alertedAt`, and the connector then sends each
-  phone one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the
-  same `collapse`, so APNs and the phone put it in the alert's place.
+  `until`, and the relay waits two check-ins and a minute past it. The last check-in as
+  the connector stops, for a restart or an update, sends a `quietUntil` at least 15
+  minutes on, so a restart that comes back brings no alert. An uninstall stops the watch
+  (`POST /v1/heartbeat/stop`), so none follows. A check-in the relay takes after it sent
+  the alert answers `alertedAt`, and the connector then sends each phone one all-clear,
+  `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same `collapse`, so
+  APNs and the phone put it in the alert's place.
 - **The purchase:** Ovenlight sends a proof (`PUT /v1/pilot-light`) only to the owner's
   computers whose Pilot Light isn't active: the phone's own purchase or, with none, one an
   active computer holds, whatever store sold it. It checks after a purchase or a renewal,

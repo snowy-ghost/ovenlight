@@ -455,11 +455,16 @@ ovenlight pilot-light
 
 says whether Pilot Light covers this computer. While it does, the connector checks in
 with Pilot Light's relay every five minutes, and when two check-ins go missing (the
-computer asleep or offline), your phone gets an alert. Once the computer is back, your
+computer asleep or offline, or every app's node signed out), your phone gets an alert.
+A node is signed out when its key expired or it lost its login or its device approval,
+not while it waits for its first approval. Once the computer is back, your
 phone gets an all-clear that takes the alert's place. After that alert the connector
 checks in again once the computer has been awake for 10 minutes, so a Mac's short wakes
-while it sleeps (Power Nap) bring no more. A connector that stops on purpose, as for a
-restart, says so first, so no alert follows. While the relay may hold this computer's
+while it sleeps (Power Nap) bring no more. When the connector stops for a restart or an
+update, its last check-in has the relay hold the alert for 15 minutes, or until quiet
+hours end, so a restart that comes back brings none. One that doesn't, such as a Mac
+waiting at its login window, brings the alert then. Uninstalling the connector ends the
+watch, so no alert follows. While the relay may hold this computer's
 sleep watch, a check-in it refuses is tried again every minute for a day and 15 minutes
 from the first refusal, then hourly, or once to end the watch if the purchase has lapsed.
 A refusal with no watch held, because another purchase is watching the computer, or
@@ -1023,3 +1028,7 @@ that's only stopped starts again within a minute.
 - Start: `Enable-ScheduledTask ovenlight; Start-ScheduledTask ovenlight`
 - Stop: `Disable-ScheduledTask ovenlight; Stop-ScheduledTask ovenlight`
 - Restart: `Stop-ScheduledTask ovenlight; Start-ScheduledTask ovenlight`
+
+Stopping the connector while the [sleep alert](#notifications) is on brings the alert,
+as a computer that sleeps does. To stop it without one, first run
+`ovenlight pilot-light alerts off` and give it two minutes to tell the relay.

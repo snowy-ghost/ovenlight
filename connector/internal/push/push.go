@@ -5,11 +5,13 @@
 package push
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -110,28 +112,46 @@ func NewID() string {
 }
 
 // Seal seals msg for the device whose key is key, as base64. An AppMessage whose sealed
-// form would pass MaxSealed loses the end of its body until it fits.
+// form would pass MaxSealed loses the end of its body until it fits, and a DownMessage
+// the ends of its app names.
 func Seal(key []byte, msg any) (string, error) {
 	for {
-		plain, err := json.Marshal(msg)
-		if err != nil {
+		var plain bytes.Buffer
+		enc := json.NewEncoder(&plain)
+		enc.SetEscapeHTML(false) // < and & as themselves, a byte each
+		if err := enc.Encode(msg); err != nil {
 			return "", err
 		}
-		out, err := seal.SealPush(key, plain)
+		out, err := seal.SealPush(key, bytes.TrimSuffix(plain.Bytes(), []byte("\n")))
 		if err != nil {
 			return "", err
 		}
 		if len(out) <= MaxSealed {
 			return out, nil
 		}
-		m, ok := msg.(AppMessage)
-		if !ok || m.Body == "" {
-			return "", errors.New("the message is too long to send")
+		switch m := msg.(type) {
+		case AppMessage:
+			if m.Body == "" {
+				return "", errTooLong
+			}
+			m.Body = Cut(m.Body, utf8.RuneCountInString(m.Body)*3/4)
+			msg = m
+		case DownMessage:
+			if strings.Join(m.Apps, "") == "" {
+				return "", errTooLong
+			}
+			m.Apps = slices.Clone(m.Apps)
+			for i, name := range m.Apps {
+				m.Apps[i] = Cut(name, utf8.RuneCountInString(name)*3/4)
+			}
+			msg = m
+		default:
+			return "", errTooLong
 		}
-		m.Body = Cut(m.Body, utf8.RuneCountInString(m.Body)*3/4)
-		msg = m
 	}
 }
+
+var errTooLong = errors.New("the message is too long to send")
 
 // StripControl takes control characters out of s, which a terminal would act on, but for
 // newlines and tabs when multiline.
