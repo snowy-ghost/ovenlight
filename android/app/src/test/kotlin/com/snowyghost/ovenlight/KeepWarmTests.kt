@@ -872,6 +872,21 @@ class KeepWarmTests {
         replacement.close()
     }
 
+    /** A wake's revocation that comes while the copy opens waits for the open to end, and then has the store to itself. */
+    @Test
+    fun testARevocationWaitsOutAnOpenUnderWay() = runTest {
+        val app = sessionApp
+        saveCopy(recipeBox, shared, app.dataStoreID)
+        val session = KeepWarmSession(app, { null }, this)
+        val opening = async { session.open(app.name) }
+        testScheduler.runCurrent()
+        // As Mailbox's revoke does: the page closes, then the wait.
+        session.close()
+        KeepWarmSession.untilClosed(app.dataStoreID)
+        assertEquals("the revocation's fetch", true, KeepWarmSession.fetch(app.dataStoreID, this) { true })
+        assertNull(opening.await())
+    }
+
     /**
      * The copy answers nothing until the page on screen has made way for it (AppPage.clearPage).
      * A page that doesn't keeps the copy closed, and a new copy may come again.

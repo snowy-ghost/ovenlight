@@ -541,8 +541,8 @@ class MailboxRefresh(
         } ?: return null
         if (KeepWarmSession.isShowing(app.dataStoreID)) {
             closePages(app)
-            // What the closed page's copy may still send goes first (see KeepWarmSession.drop).
-            KeepWarmSession.untilLive(app.dataStoreID)
+            // An open under way ends first, and what the closed page's copy may still send goes before the fetch (see KeepWarmSession.drop).
+            KeepWarmSession.untilClosed(app.dataStoreID)
         }
         val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) } ?: return null
         handle(outcome, app)

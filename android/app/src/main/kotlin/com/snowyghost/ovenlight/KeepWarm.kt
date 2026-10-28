@@ -267,6 +267,9 @@ class KeepWarmSession(
          */
         private val showing = mutableMapOf<UUID, Int>()
 
+        /** What waits for each store's copy to stop showing (see [untilClosed]). */
+        private val closing = mutableMapOf<UUID, MutableList<() -> Unit>>()
+
         /** Dropped views whose pages may still send, by store, and the routes waiting for them. */
         private val draining = mutableMapOf<UUID, Int>()
         private val waiting = mutableMapOf<UUID, MutableList<() -> Unit>>()
@@ -289,9 +292,23 @@ class KeepWarmSession(
             suspendCancellableCoroutine { done -> routeLive(storeID) { done.resume(Unit) } }
         }
 
+        /**
+         * Returns once the store's copy shows nowhere, an open under way included, and nothing a
+         * dropped view's page still sends from it can follow (see [untilLive]).
+         */
+        suspend fun untilClosed(storeID: UUID) {
+            if (showing[storeID] != null) suspendCancellableCoroutine { done -> closing.getOrPut(storeID) { mutableListOf() } += { done.resume(Unit) } }
+            untilLive(storeID)
+        }
+
         private fun stopShowing(id: UUID) {
             val count = showing[id] ?: return
-            if (count > 1) showing[id] = count - 1 else showing.remove(id)
+            if (count > 1) {
+                showing[id] = count - 1
+            } else {
+                showing.remove(id)
+                closing.remove(id)?.forEach { it() }
+            }
         }
 
         /**
