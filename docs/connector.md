@@ -455,7 +455,9 @@ ovenlight pilot-light
 
 says whether Pilot Light covers this computer. While it does, the connector checks in
 with Pilot Light's relay every five minutes, and when two check-ins go missing (the
-computer asleep or offline), your phone gets an alert. Once the computer is back, your
+computer asleep or offline, or every app's node signed out), your phone gets an alert.
+A node is signed out when its key expired or it lost its login or its device approval,
+not while it waits for its first approval. Once the computer is back, your
 phone gets an all-clear that takes the alert's place. After that alert the connector
 checks in again once the computer has been awake for 10 minutes, so a Mac's short wakes
 while it sleeps (Power Nap) bring no more. When the connector stops for a restart or an

@@ -2437,3 +2437,57 @@ func TestDamagedPilotLightStartsFresh(t *testing.T) {
 		}
 	}
 }
+
+// While every published app's node waits for a person to sign it in again, its key
+// expired or its login or device approval lost, the computer serves nobody, so its check-ins
+// stop and the relay's watch sends the alert. A node waiting for its first approval, as
+// during setup, or one still starting, holds nothing back.
+func TestSignedOutAppsHoldTheCheckIns(t *testing.T) {
+	expired := wireT0.Add(-time.Minute)
+	for _, c := range []struct {
+		name, backend string
+		signedIn      bool
+		keyExpiry     *time.Time
+		held          bool
+	}{
+		{"login lost", "NeedsLogin", true, nil, true},
+		{"approval lost", "NeedsMachineAuth", true, nil, true},
+		{"key expired", "Running", true, &expired, true},
+		{"first approval", "NeedsMachineAuth", false, nil, false},
+		{"first login", "NeedsLogin", false, nil, false},
+		{"starting", "Starting", true, nil, false},
+	} {
+		d, relay, clock := pilotDaemon(t)
+		n := d.nodes["coach"]
+		register(n, ownerID, newDevice(t, "a1").body(true))
+		d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+		d.heartbeat()
+		n.mu.Lock()
+		n.backend, n.signedIn, n.keyExpiry = c.backend, c.signedIn, c.keyExpiry
+		n.mu.Unlock()
+		clock.add(heartbeatEvery)
+		d.heartbeat()
+		beats, stops := len(relay.calls("/v1/heartbeat")), len(relay.calls("/v1/heartbeat/stop"))
+		if stops != 0 || c.held != (beats == 1) {
+			t.Errorf("%s: %d check-ins and %d stops", c.name, beats, stops)
+		}
+		if !c.held {
+			continue
+		}
+		// Another app that serves keeps the check-ins going, as does the node signed in again.
+		addApp(d, App{Slug: "notes", Name: "Notes", Port: 4100})
+		clock.add(heartbeatEvery)
+		d.heartbeat()
+		d.mu.Lock()
+		delete(d.nodes, "notes")
+		d.mu.Unlock()
+		n.mu.Lock()
+		n.backend, n.keyExpiry = "Running", nil
+		n.mu.Unlock()
+		clock.add(heartbeatEvery)
+		d.heartbeat()
+		if beats := len(relay.calls("/v1/heartbeat")); beats != 3 {
+			t.Errorf("%s: %d check-ins once an app serves again, want 3", c.name, beats)
+		}
+	}
+}

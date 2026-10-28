@@ -577,8 +577,9 @@ one someone shared, when its host is a `ts.net` name:
 - **The sleep alert:** each check-in the connector sends Pilot Light's relay
   (`POST /v1/heartbeat`) carries a `down` message sealed for each of the owner's phones,
   `{"v": 1, "kind": "down", "computer", "apps", "more", "key", "id", "at", "until"}`, which
-  the relay sends if the check-ins stop. `key` is the computer's own random ID, also sent
-  in the clear as the message's `collapse`. When the alert would land in the owner's quiet
+  the relay sends if the check-ins stop, as they do while every app's node is signed
+  out. `key` is the computer's own random ID, also sent in the clear as the message's
+  `collapse`. When the alert would land in the owner's quiet
   hours, the check-in adds `quietUntil`, their end in Unix seconds, also sealed as
   `until`, and the relay waits two check-ins and a minute past it. The last check-in as
   the connector stops, for a restart or an update, sends a `quietUntil` at least 15

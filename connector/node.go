@@ -97,6 +97,7 @@ type appNode struct {
 	keyID     string     // authKey's ID until the node first runs, so an unused key can be deleted
 	keyMinted time.Time  // when authKey was minted; it expires appKeyTTL later
 	keyExpiry *time.Time // when the node's key expires; nil when it doesn't
+	signedIn  bool       // the node had a login before this run (its saved state) or has run since
 
 	connMu     sync.Mutex
 	guestConns map[string]map[*http.Request]context.CancelFunc // device ID -> live guest requests
@@ -218,6 +219,11 @@ func (n *appNode) upstream() *url.URL {
 func (n *appNode) start() error {
 	if err := jsonfile.MkdirPrivate(n.dir); err != nil {
 		return err
+	}
+	if n.hasState() {
+		n.mu.Lock()
+		n.signedIn = true
+		n.mu.Unlock()
 	}
 	authKey := n.dev.AuthKey
 	if n.authKey != "" {
@@ -364,6 +370,7 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 	}
 	if st.BackendState == "Running" {
 		n.keyID = "" // logged in, so the key is spent
+		n.signedIn = true
 	}
 	if st.Self != nil {
 		name := strings.TrimSuffix(st.Self.DNSName, ".")
@@ -777,6 +784,22 @@ func (n *appNode) status() NodeStatus {
 		s.AdminURL = fmt.Sprintf("https://%s:%d/", n.dnsName, adminPort)
 	}
 	return s
+}
+
+// keyExpired reports whether the node's key has expired by now.
+func (s NodeStatus) keyExpired(now time.Time) bool {
+	return s.KeyExpiry != nil && !s.KeyExpiry.After(now)
+}
+
+// signedOut reports whether the node waits for a person to sign it in again: its key
+// expired, or it lost its login or its device approval. A node waiting for its first
+// approval, or still starting, doesn't.
+func (n *appNode) signedOut(now time.Time) bool {
+	s := n.status()
+	n.mu.Lock()
+	signedIn := n.signedIn
+	n.mu.Unlock()
+	return s.keyExpired(now) || signedIn && (s.State == "needs-login" || s.State == "needs-approval")
 }
 
 // Certificate states, as status reports them once the node serves HTTPS.
