@@ -170,8 +170,12 @@ struct SharingPeopleList: View {
         let invited = removing.contains { ref in
             sharing.machines.contains { $0.id == ref.machineID && $0.guests.hasOpenInvites(ref.person) }
         }
-        return "\(who) can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network."
-            + (invited ? " Their unused invites are canceled too." : "")
+        let copies = sharing.machines.contains { machine in
+            SharingCopy.keepsCopies(machine.guests.guests.filter { guest in
+                guest.isActive && removing.contains { $0.machineID == machine.id && $0.person == guest.person }
+            }, apps: machine.apps)
+        }
+        return SharingCopy.removal(who, copies: copies) + (invited ? " Their unused invites are canceled too." : "")
     }
 
     private func remove(_ refs: [Ref], stopping: Bool = false) async {
@@ -376,13 +380,17 @@ struct SharingPersonView: View {
     private var removalMessage: String {
         switch removing {
         case .app(let app):
-            "\(name) can’t open \(app.name) anymore, on any device. Each of their devices is also removed from your Tailscale network unless it has another of your apps."
-        case .device:
-            "\(name) can’t open your apps on this device anymore, and it’s removed from your Tailscale network."
+            SharingCopy.removal(name, from: app.name, copies: app.guestsKeepCopies)
+        case .device(let id):
+            SharingCopy.removal(deviceOf: name, copies: keepsCopies(person?.guests.filter { $0.deviceId == id }))
         case .everything, nil:
-            "\(name) can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network."
+            SharingCopy.removal(name, copies: keepsCopies(person?.guests))
                 + (machine?.guests.hasOpenInvites(personID) == true ? " Their unused invites are canceled too." : "")
         }
+    }
+
+    private func keepsCopies(_ guests: [AdminGuest]?) -> Bool {
+        SharingCopy.keepsCopies(guests ?? [], apps: machine?.apps ?? [])
     }
 
     private func remove(_ removal: Removal, stopping: Bool = false) async {

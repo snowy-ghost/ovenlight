@@ -84,6 +84,35 @@ enum SharingCopy {
         return "\(kind), expires \(invite.expiresIn(now: now))"
     }
 
+    /// Whether a removal of these guest records leaves copies on their phones: one of their
+    /// apps keeps copies for everyone.
+    static func keepsCopies(_ guests: [AdminGuest], apps: [AdminApp]) -> Bool {
+        let slugs = Set(guests.map(\.app))
+        return apps.contains { $0.guestsKeepCopies && slugs.contains($0.slug) }
+    }
+
+    /// What removing someone from one app does, which with guests' copies on includes the
+    /// copy their phone keeps until Ovenlight on it next goes online.
+    static func removal(_ who: String, from app: String, copies: Bool) -> String {
+        let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
+        guard copies else { return "\(who) can’t open \(app) anymore, on any device. \(devices)" }
+        return "\(who) can’t open \(app) anymore. \(keptCopies) \(devices)"
+    }
+
+    /// Removing someone from every app.
+    static func removal(_ who: String, copies: Bool) -> String {
+        guard copies else { return "\(who) can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network." }
+        return "\(who) can’t open your apps anymore, and their devices are removed from your Tailscale network. \(keptCopies)"
+    }
+
+    /// Removing one of someone's devices.
+    static func removal(deviceOf who: String, copies: Bool) -> String {
+        "\(who) can’t open your apps on this device anymore, and it’s removed from your Tailscale network."
+            + (copies ? " It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most." : "")
+    }
+
+    private static let keptCopies = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+
     /// Removing someone who joined through a group link that's still open.
     static func removeAndStop(_ links: Int) -> String { links == 1 ? "Remove and Stop the Link" : "Remove and Stop the Links" }
     static func stopLinks(_ links: Int) -> String { links == 1 ? "Stop the Link" : "Stop the Links" }
@@ -475,18 +504,9 @@ struct SharingAppView: View {
                 Button(SharingCopy.removeAndStop(links), role: .destructive) { Task { await remove(person, stopping: true) } }
             }
         } message: { person in
-            Text(removal(of: person))
+            Text(SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true))
         }
         .offeringToStop($openLinks) { error = $0 }
-    }
-
-    /// What removing someone does, which with guests' copies on includes the copy their
-    /// phone keeps until Ovenlight on it next goes online.
-    private func removal(of person: GuestPerson) -> String {
-        let name = app?.name ?? "the app"
-        let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
-        guard app?.guestsKeepCopies == true else { return "\(person.name) can’t open \(name) anymore, on any device. \(devices)" }
-        return "\(person.name) can’t open \(name) anymore. Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. \(devices)"
     }
 
     private func remove(_ person: GuestPerson, stopping: Bool = false) async {

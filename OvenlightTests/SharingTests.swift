@@ -1824,6 +1824,27 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(SharingCopy.openLinks(["Team"]), "Anyone with the link for Team can still join.")
     }
 
+    /// Every removal confirmation says a phone keeps its copy when an app the removal takes
+    /// keeps copies for everyone, and promises no access on any device only when none does.
+    func testRemovalsSayWhenPhonesKeepCopies() {
+        var coach = AdminApp(slug: "coach", name: "Coach", url: "https://coach.t.ts.net/", online: true, shareable: true, guests: 1)
+        coach.keepWarm = "everyone"
+        let notes = AdminApp(slug: "notes", name: "Notes", url: "https://notes.t.ts.net/", online: true, shareable: true, guests: 1)
+        let onCoach = guest("nPhone", claimed: daysAgo(1)), onNotes = guest("nPhone", app: "notes", claimed: daysAgo(1))
+        XCTAssertTrue(SharingCopy.keepsCopies([onCoach, onNotes], apps: [coach, notes]))
+        XCTAssertFalse(SharingCopy.keepsCopies([onNotes], apps: [coach, notes]))
+        let kept = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+        let devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
+        XCTAssertEqual(SharingCopy.removal("Sam", from: "Coach", copies: true), "Sam can’t open Coach anymore. \(kept) \(devices)")
+        XCTAssertEqual(SharingCopy.removal("Sam", from: "Notes", copies: false), "Sam can’t open Notes anymore, on any device. \(devices)")
+        XCTAssertEqual(SharingCopy.removal("Sam", copies: true),
+                       "Sam can’t open your apps anymore, and their devices are removed from your Tailscale network. \(kept)")
+        XCTAssertEqual(SharingCopy.removal("Sam", copies: false),
+                       "Sam can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network.")
+        XCTAssertEqual(SharingCopy.removal(deviceOf: "Sam", copies: true),
+                       "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.")
+    }
+
     /// The move sheet's footer says what goes with the device: the connector keeps the person
     /// when their only device ever, removed records included, moves to someone new.
     func testTheMoveFooterSaysWhatGoesWithTheDevice() {
