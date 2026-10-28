@@ -1410,7 +1410,8 @@ final class PilotLightSleepAlertTests: XCTestCase {
     }
 
     /// Only what changed goes, so a change on another of the owner's phones meanwhile stays.
-    func testTheSleepAlertSheetSavesAPartialChange() throws {
+    @MainActor
+    func testTheSleepAlertSheetSavesAPartialChange() async throws {
         func body(_ old: SleepAlert, _ new: SleepAlert) -> String? { SleepAlert.change(from: old, to: new).map { String(decoding: $0, as: UTF8.self) } }
         let unset = SleepAlert(on: false, isDefault: true, quiet: nil)
         XCTAssertEqual(body(unset, SleepAlert(on: true, isDefault: false, quiet: nil)), #"{"on":true}"#)
@@ -1434,6 +1435,23 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
         XCTAssertEqual(request.value(forHTTPHeaderField: AdminAPI.header), "1")
         XCTAssertTrue(SleepAlert(try status(["alerts": true, "alertsDefault": false])).on)
+
+        // A read sent before a change's answer doesn't put the older settings back.
+        let store = PilotLightStore(), host = "a.ts.net"
+        let before = try status(["active": false, "alerts": true, "alertsDefault": true])
+        store.took([host: .status(before)], proof: "apple:jws")
+        let asked = store.alertAnswers
+        StubProtocol.answers = ["/v1/pilot-light/alerts": (200, [:], Data(#"{"active": false, "apps": [], "alerts": false, "alertsDefault": false, "quiet": {"from": "23:00", "to": "07:00"}, "utcOffset": -300}"#.utf8))]
+        let wanted = SleepAlert(on: false, isDefault: false, quiet: night)
+        try await store.changeAlerts(try XCTUnwrap(SleepAlert.change(from: SleepAlert(before), to: wanted)), on: host, session: StubProtocol.session())
+        store.took([host: .status(try status(["active": false, "proof": "apple:older", "alerts": true, "alertsDefault": true]))],
+                   proof: "apple:jws", asked: asked)
+        guard case .status(let read) = store.computers[host] else { return XCTFail("no status") }
+        XCTAssertEqual(SleepAlert(read), wanted)
+        XCTAssertEqual(read.utcOffset, -300)
+        XCTAssertEqual(read.proof, "apple:older", "the rest of the read stands")
+        store.took([host: .status(before)], proof: "apple:jws", asked: store.alertAnswers)
+        XCTAssertEqual(store.computers[host], .status(before), "a read sent after it")
     }
 
     /// Under the switch, while nobody has set it: why the default is what it is.

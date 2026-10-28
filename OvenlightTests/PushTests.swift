@@ -131,8 +131,6 @@ final class PushMessageTests: XCTestCase {
                       "counted from the later of the two")
     }
 
-    /// The all-clear (`up`) opens only under one of the owner's own apps' keys, as the
-    /// alert does.
     /// The phone keeps quiet hours too: an alert that arrives well before the end of the
     /// quiet hours it was held to comes quietly.
     func testAnAlertBeforeTheEndOfQuietHoursComesQuietly() throws {
@@ -145,7 +143,8 @@ final class PushMessageTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: until, seenBefore: false)).quiet)
     }
 
-    /// An all-clear with no `key` can't say which alert it clears: it shows nothing.
+    /// An all-clear with no `key` can't say which alert it clears, so it isn't laid out: it
+    /// comes quietly with Apple's generic text, as a message that can't be opened does.
     func testAnUpWithoutAKeyShowsNothing() throws {
         let up = try message(#"{"v": 1, "kind": "up", "computer": "Mac", "id": "u", "at": 1760300000}"#)
         XCTAssertNil(PushPresentation.of(up, now: up.at, seenBefore: false))
@@ -153,6 +152,8 @@ final class PushMessageTests: XCTestCase {
         XCTAssertNil(PushPresentation.of(blank, now: blank.at, seenBefore: false))
     }
 
+    /// The all-clear (`up`) opens only under one of the owner's own apps' keys, as the
+    /// alert does.
     func testAnUpOpensOnlyUnderAnOwnersKey() throws {
         let key = Curve25519.KeyAgreement.PrivateKey()
         let up = try PilotLightTest.seal(Data(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k", "id": "u", "at": 1760300000}"#.utf8),

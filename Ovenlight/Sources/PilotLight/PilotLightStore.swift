@@ -47,6 +47,10 @@ final class PilotLightStore: ObservableObject {
     /// Set once notifications that interrupt have been asked for (see `coverageChanged`).
     static let askedKey = "pilotLightAskedForAlerts"
 
+    /// How many sleep alert changes each computer has answered, or failed to, by admin host:
+    /// a read sent before the count moved is older than the change's answer (`newer`).
+    private(set) var alertAnswers: [String: Int] = [:]
+
     /// The computers a sleep alert change got no answer from, by admin host, until they next
     /// answer: their settings show read-only meanwhile.
     @Published private(set) var away: Set<String> = []
@@ -229,6 +233,7 @@ final class PilotLightStore: ObservableObject {
     /// whether its connector is too old for Pilot Light. Then hands each what it lacks.
     func loadComputers(apps: [WebApp]) async {
         lastLook = .now
+        let asked = alertAnswers
         let sharing = OwnerSharing.shared
         await sharing.refreshIfStale(apps: apps)
         guard let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return }
@@ -250,9 +255,11 @@ final class PilotLightStore: ObservableObject {
             }
             for await (host, computer) in group {
                 found[host] = computer ?? computers[host]
-                if computer != nil { away.remove(host) }
+                // One whose change answered meanwhile is as that answer left it.
+                if computer != nil, alertAnswers[host] == asked[host] { away.remove(host) }
             }
         }
+        for (host, computer) in found { found[host] = newer(computer, on: host, asked: asked) }
         if found != computers { computers = found } else { remember() }
         await forward()
     }
@@ -277,6 +284,7 @@ final class PilotLightStore: ObservableObject {
     func changeAlerts(_ body: Data, on host: String, session given: URLSession? = nil) async throws {
         guard let session = given ?? NodeManager.shared.owner.makeSession(timeout: 20) else { throw AdminError.unreachable }
         defer { session.finishTasksAndInvalidate() }
+        defer { alertAnswers[host, default: 0] += 1 }
         do {
             computers[host] = .status(try await AdminClient(host: host, session: session)
                 .send("PUT", "/v1/pilot-light/alerts", json: body, as: PilotLightStatus.self))
@@ -287,11 +295,23 @@ final class PilotLightStore: ObservableObject {
         }
     }
 
+    /// `computer` as a read sent when the counts were `asked` answered it, with the sleep alert
+    /// settings of a change answered since, which are newer.
+    private func newer(_ computer: Computer, on host: String, asked: [String: Int]) -> Computer {
+        guard alertAnswers[host] != asked[host], case .status(var status) = computer, case .status(let changed) = computers[host] else { return computer }
+        status.alerts = changed.alerts
+        status.alertsDefault = changed.alertsDefault
+        status.quiet = changed.quiet
+        status.utcOffset = changed.utcOffset
+        return .status(status)
+    }
+
     /// Hands each computer what `handOffs` says, and takes their answers (`took`).
     func forward() async {
         guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent, online: NodeManager.shared.ownersOnlineHosts),
               let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
         defer { session.finishTasksAndInvalidate() }
+        let asked = alertAnswers
         var answers: [String: Computer] = [:]
         for host in hosts {
             do {
@@ -303,18 +323,20 @@ final class PilotLightStore: ObservableObject {
                 // Tried again as the computers next answer.
             }
         }
-        took(answers, proof: proof)
+        took(answers, proof: proof, asked: asked)
     }
 
-    /// The computers' answers to a hand-off. One that took it isn't handed it again this
-    /// launch; one that didn't is tried again as the computers next answer. Once one has Pilot
-    /// Light on, every app registers again, as at a return to the front, and its connector's
-    /// answer says `notifies`, which the mailbox and background refresh go by.
-    func took(_ answers: [String: Computer], proof: String) {
+    /// The computers' answers to a hand-off, sent when the change counts were `asked`. One
+    /// that took it isn't handed it again this launch; one that didn't is tried again as the
+    /// computers next answer. Once one has Pilot Light on, every app registers again, as at a
+    /// return to the front, and its connector's answer says `notifies`, which the mailbox and
+    /// background refresh go by.
+    func took(_ answers: [String: Computer], proof: String, asked: [String: Int]? = nil) {
         for (host, computer) in answers {
             if case .status = computer { sent[host] = proof }
-            computers[host] = computer
-            away.remove(host)
+            computers[host] = asked.map { newer(computer, on: host, asked: $0) } ?? computer
+            // One whose change answered meanwhile is as that answer left it.
+            if asked?[host] == alertAnswers[host] || asked == nil { away.remove(host) }
         }
         guard answers.values.contains(where: { if case .status(let status) = $0 { status.active } else { false } }) else { return }
         PushRegistration.shared.cameToFront()
@@ -1155,8 +1177,11 @@ struct SleepAlertSheet: View {
     private func change(_ edit: (inout SleepAlert) -> Void) {
         guard let status else { return }
         var alert = changed ?? SleepAlert(status)
+        let problem = alert.quiet?.problem
         edit(&alert)
         changed = alert
+        // The inline reason, said aloud: the window isn't sent.
+        if let now = alert.quiet?.problem, now != problem { AccessibilityNotification.Announcement(now).post() }
         failure = nil
         let before = saving
         saving = Task {
