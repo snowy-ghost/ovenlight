@@ -71,12 +71,20 @@ object WebViewSetup {
         missing = WebViewCompat.getCurrentWebViewPackage(context) == null
         if (missing) return afterStartUp(context)
         val main = ContextCompat.getMainExecutor(context)
-        val config = WebViewStartUpConfig.Builder(Executors.newSingleThreadExecutor()).build()
+        // Its thread ends with the start-up: shutdown lets the work under way finish.
+        val background = Executors.newSingleThreadExecutor()
+        val config = WebViewStartUpConfig.Builder(background).build()
         WebViewCompat.startUpWebView(context, config, object : WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException> {
-            override fun onResult(result: WebViewStartUpResult) = main.execute { afterStartUp(context) }
+            override fun onResult(result: WebViewStartUpResult) {
+                background.shutdown()
+                main.execute { afterStartUp(context) }
+            }
 
             // A start-up that fails in the background leaves WebView to start on first use.
-            override fun onError(error: WebViewStartupException) = main.execute { afterStartUp(context) }
+            override fun onError(error: WebViewStartupException) {
+                background.shutdown()
+                main.execute { afterStartUp(context) }
+            }
         })
     }
 
