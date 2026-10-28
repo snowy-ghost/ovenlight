@@ -390,6 +390,38 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
     }
 
+    /// A wake's revocation is taken while the copy is open: its pages close first, as when
+    /// access ends, rather than the record waiting for a fetch that may never come.
+    @MainActor
+    func testAWakesRevocationClosesTheOpenCopy() async throws {
+        var app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
+        app.membershipID = "m1"
+        let launcher = MailboxRefresh.apps
+        MailboxRefresh.apps = { [app] }
+        defer {
+            MailboxRefresh.apps = launcher
+            PushKeys.delete(host: host)
+            CopyStore.shared.remove(app.dataStoreID)
+        }
+        let key = try XCTUnwrap(PushKeys.key(for: host, owner: false, create: true))
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID)
+        // The copy on screen, which the page reads from the shared store.
+        try await commitDirect(made: "2026-10-23T18:40:00Z", into: app.dataStoreID, fetched: .now, in: .shared)
+        let node = MembershipNode(id: "mailbox-wake-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let page = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opened = await page.open(appName: app.name)
+        XCTAssertNotNil(opened)
+        var closed: [String] = []
+        let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 1, made: "2026-10-23T18:45:00Z", to: key.publicKey),
+                                              mailbox: mailbox) { closed.append($0.name); page.close() }
+        XCTAssertEqual(off, .off)
+        XCTAssertEqual(closed, ["Chores"])
+        XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
+    }
+
     /// While the iPhone is locked, the sealed objects wait, and the copy is committed once
     /// it's unlocked, without the network.
     func testStagesWhileLocked() async throws {
@@ -857,7 +889,8 @@ final class MailboxFetchTests: XCTestCase {
     /// A copy brought from the computer (`CopyFetcher`), made at `made`, which came at `fetched`
     /// (`now` unless given), built for `person` (the mailbox copy's unless given).
     @discardableResult
-    private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil, person: String? = nil) async throws -> CopyFetcher.Outcome {
+    private func commitDirect(made: String, into storeID: UUID, fetched: Date? = nil, person: String? = nil,
+                              in copies: CopyStore? = nil) async throws -> CopyFetcher.Outcome {
         let body = Data(vectors.body.plain.utf8)
         let manifest = try JSONSerialization.data(withJSONObject: [
             "version": 1, "made": made, "whoami": ["userId": try person ?? vectors.person()],
@@ -865,7 +898,7 @@ final class MailboxFetchTests: XCTestCase {
         ])
         StubProtocol.answers["/__ovenlight/copy"] = (200, [:], manifest)
         StubProtocol.answers["/__ovenlight/copy/\(vectors.body.sha256)"] = (200, [:], body)
-        return await CopyFetcher.refresh(host: host, start: "/", storeID: storeID, session: StubProtocol.session(), store: store, now: fetched ?? now)
+        return await CopyFetcher.refresh(host: host, start: "/", storeID: storeID, session: StubProtocol.session(), store: copies ?? store, now: fetched ?? now)
     }
 
     /// An invite's starter copy opens in a store of its own, only when the link's key signed it.

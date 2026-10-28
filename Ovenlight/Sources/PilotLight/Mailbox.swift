@@ -581,12 +581,16 @@ enum MailboxRefresh {
     }
 
     /// A wake's record, opened with the key of each app that keeps copies: nothing in the
-    /// wake says which app it's for. Nil when no key opens it, or while its store is busy
-    /// (`KeepWarmSession.fetch`): the record is already its manifest object, for the next fetch.
-    static func revoke(_ record: Data, mailbox: Mailbox = .shared) async -> Mailbox.Outcome? {
+    /// wake says which app it's for. A copy on screen or kept by the pool closes first
+    /// (`close`), as when access ends, since the wake may be the only word of it while the
+    /// iPhone is offline. Nil when no key opens it, or while another fetch holds its store
+    /// (`KeepWarmSession.fetch`): the record is already its manifest object, for that fetch.
+    static func revoke(_ record: Data, mailbox: Mailbox = .shared,
+                       close: @MainActor (WebApp) -> Void = { _ = GuestManager.shared.closePages(of: [$0]) }) async -> Mailbox.Outcome? {
         guard let (app, target) = apps().lazy.compactMap({ app in target(for: app).map { (app, $0) } })
-                .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }),
-              let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) }) else { return nil }
+                .first(where: { (try? MailboxSeal.openManifest(record, with: $0.1.key)) != nil }) else { return nil }
+        if KeepWarmSession.showing[app.dataStoreID] != nil { close(app) }
+        guard let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.revoke(record, for: target) }) else { return nil }
         handle(outcome, for: app)
         return outcome
     }
