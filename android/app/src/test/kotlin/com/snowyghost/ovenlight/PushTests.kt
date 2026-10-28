@@ -97,12 +97,12 @@ class PushTests {
     private val keys by lazy { PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing) }
     private val notices = FakeNotices()
 
-    private fun registration(preferences: KeyValueStore = MemoryStore(), address: PushAddress = FakeAddress()): PushRegistration {
+    private fun registration(preferences: KeyValueStore = MemoryStore(), address: PushAddress = FakeAddress(), apps: () -> List<WebApp> = { emptyList() }): PushRegistration {
         val nodes = NodeManager(
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        return PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, address)
+        return PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, address, apps)
     }
 
     @Test
@@ -331,19 +331,19 @@ class PushTests {
         val failing = FakeAddress().apply { gives = false }
         val again = registration(MemoryStore(), failing)
         again.replied(host, push = true)
-        again.registerAll(emptyList())
+        again.registerAll()
         again.replied(host, push = true)
         assertEquals("not at each look or reply", 1, failing.started)
         again.cameToFront()
-        again.registerAll(emptyList())
-        again.registerAll(emptyList())
+        again.registerAll()
+        again.registerAll()
         assertEquals("once after a return to the front", 2, failing.started)
         failing.gives = true
         again.cameToFront()
-        again.registerAll(emptyList())
+        again.registerAll()
         assertEquals(FakeAddress.fid(3), again.fcmAddress)
         again.cameToFront()
-        again.registerAll(emptyList())
+        again.registerAll()
         assertEquals("and not once it has one", 3, failing.started)
 
         val unwanted = registration(MemoryStore())
@@ -508,7 +508,7 @@ class PushTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress())
+        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() })
         val app = WebApp("Recipes", URI("https://recipes.example.ts.net/"), discovered = true)
         val posted = Channel<JsonObject>(Channel.UNLIMITED)
         val answers = Channel<FetchResponse>(Channel.UNLIMITED)
@@ -557,7 +557,7 @@ class PushTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress())
+        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() })
         val app = WebApp("Recipes", URI("https://recipes.example.ts.net/"), discovered = true)
         val posted = Channel<JsonObject>(Channel.UNLIMITED)
         val answers = Channel<FetchResponse>(Channel.UNLIMITED)
@@ -614,7 +614,7 @@ class PushTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress())
+        val push = PushRegistration(keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() })
         val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
         val posted = Channel<JsonObject>(Channel.UNLIMITED)
         val answers = Channel<FetchResponse>(Channel.UNLIMITED)
@@ -649,13 +649,16 @@ class PushTests {
      */
     @Test
     fun testChannelsComeAndGoWithTheApps() = runTest {
-        val push = registration()
+        var apps = emptyList<WebApp>()
+        val push = registration(apps = { apps })
         val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
         val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
         val bookmark = WebApp("Docs", URI("https://docs.example.com/"))
-        push.registerAll(listOf(guide, bookmark))
+        apps = listOf(guide, bookmark)
+        push.registerAll()
         assertEquals("a guest gets no sleep alert", mapOf(PushChannels.app(guide.host) to "House Guide"), notices.made)
-        push.registerAll(listOf(chores, guide, bookmark))
+        apps = listOf(chores, guide, bookmark)
+        push.registerAll()
         assertEquals(
             mapOf(
                 PushChannels.app(chores.host) to "Chores", PushChannels.app(guide.host) to "House Guide", PushChannels.COMPUTERS to PushCopy.COMPUTERS_CHANNEL,
@@ -665,8 +668,23 @@ class PushTests {
         )
         push.forget(guide, apps = listOf(chores, bookmark))
         assertEquals(setOf(PushChannels.app(chores.host), PushChannels.COMPUTERS, PushChannels.PILOT_LIGHT), notices.made.keys)
-        push.registerAll(listOf(bookmark))
+        apps = listOf(bookmark)
+        push.registerAll()
         assertEquals("the last owner's app takes the sleep alert's and Pilot Light's", emptyMap<String, String>(), notices.made)
+    }
+
+    /**
+     * Android only: a settings change that starts a fresh process, before any computer has
+     * answered, registers every app again without deleting their channels.
+     */
+    @Test
+    fun testAFreshProcessKeepsTheChannelsWhenSettingsChange() = runTest {
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        registration(apps = { listOf(chores) }).registerAll()
+        val made = notices.made.toMap()
+        // Android's settings change starts a new process, before any computer has answered.
+        registration(apps = { listOf(chores) }).registerAgain()
+        assertEquals(made, notices.made)
     }
 
     /**
@@ -675,10 +693,10 @@ class PushTests {
      */
     @Test
     fun testForgettingAnAppClearsItsDeliveredNotifications() = runTest {
-        val push = registration()
         val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
         val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
-        push.registerAll(listOf(chores, guide))
+        val push = registration(apps = { listOf(chores, guide) })
+        push.registerAll()
         keys.key(guide.host, owner = false, create = true)
         push.forget(chores, apps = listOf(guide))
         assertEquals(setOf(PushChannels.app(guide.host), PushChannels.COMPUTERS, PushChannels.PILOT_LIGHT), notices.made.keys)
@@ -768,7 +786,7 @@ class PushTests {
         )
         val refused = PushKeys(File(temp.root, "refused.json"), refusing, sealing)
         assertNull(refused.key(app.host, owner = true, create = true))
-        assertNull("no registration is due", PushRegistration(refused, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress()).due(app))
+        assertNull("no registration is due", PushRegistration(refused, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() }).due(app))
         // Its folder is a file.
         val unwritable = PushKeys(File(temp.newFile("taken"), "keys.json"), KeySeal.random(), sealing)
         assertNull(unwritable.key(app.host, owner = true, create = true))
@@ -788,7 +806,7 @@ class PushTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val push = PushRegistration(keys, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress())
+        val push = PushRegistration(keys, MemoryStore(), nodes, CoroutineScope(Dispatchers.Unconfined), notices, FakeAddress(), { emptyList() })
         folder.setWritable(false)
         try {
             push.forget(chores, apps = emptyList())

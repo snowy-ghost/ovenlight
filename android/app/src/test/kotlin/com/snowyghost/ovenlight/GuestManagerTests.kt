@@ -125,7 +125,7 @@ class GuestManagerTests {
             },
             owesRemoval = { push.owes(it) }, deviceRemoved = { push.deviceRemoved(it) },
         )
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), now = now)
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps }, now = now)
         push.onRemovalSettled = { backgroundScope.launch { s.guests.collectOrphans() } }
         backgroundScope.launch { s.registry.appsFlow.drop(1).collect { launch { s.guests.collectOrphans() } } }
         return s to push
@@ -498,7 +498,7 @@ class GuestManagerTests {
         lateinit var push: PushRegistration
         val renewed = mutableListOf<String>()
         val s = setup(renewPushKey = { app -> renewed += app.host; push.renew(app) })
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress())
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps })
         s.clients.anyStatus = guestRunning
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
         val posted = Channel<String>(Channel.UNLIMITED)
@@ -559,7 +559,7 @@ class GuestManagerTests {
 
         // A later look, with the computer awake.
         asleep = false
-        push.registerAll(s.registry.apps)
+        push.registerAll()
         runCurrent()
         assertEquals(JsonPrimitive(true), removals.last()["remove"])
         assertNull("then it logs out", s.nodes.guestNode(left))
@@ -577,7 +577,7 @@ class GuestManagerTests {
         assertEquals(emptyList<Membership>(), s.nodes.memberships.memberships)
         assertNotNull(s.nodes.guestNode(emptied))
         clock += 30.days.toJavaDuration()
-        push.registerAll(s.registry.apps)
+        push.registerAll()
         runCurrent()
         assertNull("given up on after 30 days", s.nodes.guestNode(emptied))
         assertTrue(s.clients.nodes.last().loggedOut)
@@ -594,7 +594,7 @@ class GuestManagerTests {
         lateinit var push: PushRegistration
         lateinit var s: Setup
         s = setup(forgetPush = { push.forget(it, s.registry.apps) }, owesRemoval = { push.owes(it) })
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress())
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps })
         s.clients.anyStatus = guestRunning
         // The computer takes claims but is asleep to the removal.
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }

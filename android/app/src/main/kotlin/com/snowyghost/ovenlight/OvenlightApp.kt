@@ -147,7 +147,7 @@ class AppModel(context: Context) {
     )
     private val notices = AndroidNotices(context)
     private val firebase = FirebasePush(context)
-    val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), log = { OvenlightLog.i(it) })
+    val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, log = { OvenlightLog.i(it) })
     private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences)) { record ->
         record?.let { mailbox.revoke(it) }
         mailbox.backgroundWork(15.seconds)
@@ -334,7 +334,7 @@ class AppModel(context: Context) {
         nodes.owner.launcherApps = { registry.apps }
         nodes.appsForCopies = { registry.apps }
         nodes.openApp = { router.openOrOpening }
-        nodes.onAnswered = { push.registerAll(registry.apps) }
+        nodes.onAnswered = { push.registerAll() }
         nodes.onLooked = { node, answered ->
             mailbox.afterLook(registry.apps.filter { nodes.node(it) === node }, answered)
             // A claim waiting for its computer goes on once the computer answers.
@@ -345,7 +345,7 @@ class AppModel(context: Context) {
                 router.appsChanged(apps)
                 launch { guests.collectOrphans() }
                 // An app discovered or shared after its computer answered registers now, not at the next look.
-                push.registerAll(apps)
+                push.registerAll()
             }
         }
         // Copies the mailbox staged while the phone was locked open once it's unlocked.

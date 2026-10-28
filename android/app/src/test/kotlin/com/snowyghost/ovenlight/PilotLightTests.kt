@@ -190,7 +190,7 @@ class PilotLightTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val push = PushRegistration(PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing), MemoryStore(), nodes, backgroundScope, FakeNotices(), FakeAddress())
+        val push = PushRegistration(PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing), MemoryStore(), nodes, backgroundScope, FakeNotices(), FakeAddress(), { emptyList() })
         val apps = listOf(
             WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true),
             WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley"),

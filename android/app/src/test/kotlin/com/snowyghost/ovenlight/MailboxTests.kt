@@ -394,7 +394,7 @@ class MailboxTests {
             FakeClients(), MemoryStore(), MembershipStore(File(root, "Ovenlight")), File(root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        fun registration() = PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), FakeNotices(), FakeAddress())
+        fun registration() = PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), FakeNotices(), FakeAddress(), { emptyList() })
         fun refresh(push: PushRegistration) = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, backgroundScope, push::hasPilotLight)
         val push = registration()
         // Its registration made the key its connector seals copies to.
@@ -410,7 +410,7 @@ class MailboxTests {
         // No answer, or the connector's own failure, says nothing of its Pilot Light.
         for (answer in listOf(null, FetchResponse(500))) {
             val answered = CompletableDeferred<Unit>()
-            PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress()).registerIfDue(app) { { answer.also { answered.complete(Unit) } } }
+            PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress(), { emptyList() }).registerIfDue(app) { { answer.also { answered.complete(Unit) } } }
             answered.await()
             assertNotNull(answer?.status?.toString() ?: "no answer", refresh(push).fetch(app))
         }
@@ -423,7 +423,7 @@ class MailboxTests {
         push.replied(host, push = false, notifies = true)
         val answered = CompletableDeferred<Unit>()
         val notFound = FetchResponse(404, """{"error":"404 page not found","code":"not_found"}""".toByteArray(), mapOf("Ovenlight-Error" to "not_found"))
-        PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress()).registerIfDue(app) { { notFound.also { answered.complete(Unit) } } }
+        PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress(), { emptyList() }).registerIfDue(app) { { notFound.also { answered.complete(Unit) } } }
         answered.await()
         assertNull("a computer without Pilot Light at all", refresh(push).fetch(app))
         assertEquals(4, relayStub.seen.size)
