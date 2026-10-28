@@ -32,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 /** What the Pilot Light screen shows and what its controls do, so tests can drive it without a store. */
 data class PilotLightScreenState(
@@ -124,6 +126,13 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
     val activity = LocalActivity.current
     val primary = MaterialTheme.colorScheme.primary
     var noEmailApp by remember { mutableStateOf<MailDraft?>(null) }
+    // Back from Play's page, where a cancel turns renewal off, it asks Play again; opening the screen already did.
+    val restore by rememberUpdatedState(state.restore)
+    var shown by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        if (shown) restore() else shown = true
+        onPauseOrDispose {}
+    }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState()) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

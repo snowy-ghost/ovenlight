@@ -1,5 +1,6 @@
 package com.snowyghost.ovenlight
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -8,6 +9,10 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -49,6 +54,27 @@ class PilotLightScreenTests {
         assertShows(PilotLightCopy.COPY_LINE)
         active = true
         assertLacks(PilotLightCopy.COPY_LINE)
+    }
+
+    /** Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did. */
+    @Test
+    fun testComingBackToTheScreenAsksPlayAgain() {
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }
+            override val lifecycle get() = registry
+        }
+        var restored = 0
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, restore = { restored++ }), onBack = {}) }
+            }
+        }
+        composeRule.runOnIdle { assertEquals(0, restored) }
+        composeRule.runOnIdle {
+            owner.registry.currentState = Lifecycle.State.STARTED
+            owner.registry.currentState = Lifecycle.State.RESUMED
+        }
+        composeRule.runOnIdle { assertEquals(1, restored) }
     }
 
     @Test
