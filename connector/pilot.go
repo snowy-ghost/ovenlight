@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -116,6 +117,10 @@ type pilot struct {
 	// watchedElsewhere is whether the relay answered the last check-in 403 not_yours:
 	// another purchase is watching this computer, so it takes none under this one.
 	watchedElsewhere bool
+	// unanswered is the purchase of the last check-in that carried down messages and got
+	// no answer, such as one cut short as the connector stops: it may have reached the
+	// relay and armed the watch, so with nothing watched the stop goes under it.
+	unanswered string
 	// lastRefusal is the relay's last refusal of any request, by its code (see
 	// refusalCode), and lastRefusalAt when: the view's.
 	lastRefusal   string
@@ -887,9 +892,9 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 // heartbeatLoop keeps the relay watching for the sleep alert while Pilot Light covers
 // it, the alert is on and an owner's device takes it. It checks every 30 seconds on the
 // wall clock, so after the computer wakes it checks in within half a minute, or once
-// awake wakeQuiet if the watch sent its alert meanwhile. As the connector stops, the loop
-// sends the stop itself, after any check-in under way, so none can land after it and arm
-// the alarm again.
+// awake wakeQuiet if the watch sent its alert meanwhile. As the connector stops, it cuts
+// short any check-in under way and sends the stop itself, under that check-in's purchase
+// if it may have armed the watch.
 func (d *daemon) heartbeatLoop() {
 	p := d.pilot
 	p.mu.Lock()
@@ -1028,6 +1033,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	defer p.mu.Unlock()
 	p.lastBeat = now
 	st := p.st
+	p.unanswered = ""
 	switch {
 	case err == nil:
 		if len(held) != p.sleepHeld {
@@ -1060,6 +1066,9 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	default:
 		log.Printf("Pilot Light: checking in with the relay: %v", err)
 		p.dirty.Store(true) // again in a minute
+		if len(down) > 0 {
+			p.unanswered = proof
+		}
 		return false
 	}
 	if st != p.st {
@@ -1084,7 +1093,7 @@ func refusedForGood(err error) bool {
 func (d *daemon) stopHeartbeat() {
 	p := d.pilot
 	p.mu.Lock()
-	watched := p.st.Watched
+	watched := cmp.Or(p.st.Watched, p.unanswered)
 	p.mu.Unlock()
 	if watched == "" {
 		return
@@ -1098,6 +1107,7 @@ func (d *daemon) stopHeartbeat() {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.unanswered = ""
 	st := p.st
 	st.Watched = ""
 	if err := jsonfile.Save(p.path, st); err != nil {

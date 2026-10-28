@@ -1584,50 +1584,56 @@ func TestTheLoopStopsLast(t *testing.T) {
 }
 
 // A check-in under way as the connector stops ends with the stop, so the loop still sends
-// the stop itself, and a deliberate stop brings no sleep alert.
+// the stop itself, and a deliberate stop brings no sleep alert. That holds for a check-in
+// that would arm the watch too: it may have reached the relay, so the stop goes under it.
 func TestStoppingCutsASlowCheckIn(t *testing.T) {
-	d, _, clock := pilotDaemon(t)
-	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
-	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	d.heartbeat()
-	if d.pilot.st.Watched == "" {
-		t.Fatal("the relay isn't watching")
-	}
-	arrived, done := make(chan struct{}, 1), make(chan struct{})
-	var stops atomic.Int32
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/heartbeat/stop" {
-			stops.Add(1)
-			w.Write([]byte(`{}`))
-			return
+	for _, arming := range []bool{false, true} {
+		d, _, clock := pilotDaemon(t)
+		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+		d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+		d.heartbeat()
+		if d.pilot.st.Watched == "" {
+			t.Fatal("the relay isn't watching")
 		}
+		if arming {
+			d.pilot.st.Watched = "" // as after a stop and a restart
+		}
+		arrived, done := make(chan struct{}, 1), make(chan struct{})
+		var stops atomic.Int32
+		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/heartbeat/stop" {
+				stops.Add(1)
+				w.Write([]byte(`{}`))
+				return
+			}
+			select {
+			case arrived <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+			case <-done:
+			}
+		}))
+		d.pilot.relay.Base = slow.URL
+		clock.add(d.pilot.every)
+		go d.heartbeatLoop()
 		select {
-		case arrived <- struct{}{}:
-		default:
+		case <-arrived:
+		case <-time.After(10 * time.Second):
+			t.Fatal("no check-in")
 		}
+		close(d.stopping())
 		select {
-		case <-r.Context().Done():
-		case <-done:
+		case <-d.pilot.loopDone:
+		case <-time.After(6 * time.Second):
+			t.Fatal("the loop is still in its check-in")
 		}
-	}))
-	defer slow.Close()
-	defer close(done) // first, so Close needn't wait on the check-in
-	d.pilot.relay.Base = slow.URL
-	clock.add(d.pilot.every)
-	go d.heartbeatLoop()
-	select {
-	case <-arrived:
-	case <-time.After(10 * time.Second):
-		t.Fatal("no check-in")
-	}
-	close(d.stopping())
-	select {
-	case <-d.pilot.loopDone:
-	case <-time.After(6 * time.Second):
-		t.Fatal("the loop is still in its check-in")
-	}
-	if stops.Load() != 1 {
-		t.Errorf("%d stops", stops.Load())
+		if stops.Load() != 1 {
+			t.Errorf("arming %v: %d stops", arming, stops.Load())
+		}
+		close(done) // first, so Close needn't wait on the check-in
+		slow.Close()
 	}
 }
 
