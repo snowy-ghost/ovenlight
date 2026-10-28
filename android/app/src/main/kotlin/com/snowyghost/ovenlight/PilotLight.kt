@@ -250,6 +250,8 @@ class PilotLightStore(
     private val turnedOn: () -> Unit = {},
     /** Opens Play's page for the subscription (see [openManage]). */
     private val openManage: () -> Unit = {},
+    /** Has [settle] run in the background once there's a network, with Ovenlight closed too. */
+    private val settleLater: () -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
     /** The time of day, for a remembered computer's expiry. */
     private val clock: () -> Instant = Instant::now,
@@ -367,6 +369,18 @@ class PilotLightStore(
         get() = preferences.getString(ACKNOWLEDGED_KEY)
         set(value) = if (value == null) preferences.remove(ACKNOWLEDGED_KEY) else preferences.putString(ACKNOWLEDGED_KEY, value)
 
+    /** A purchase this phone made isn't settled: its payment waits, or Play didn't take its acknowledgment. */
+    val unsettled: Boolean get() = holdsOne && (token == null || acknowledged != token)
+
+    /**
+     * The background job's turn (see [settleLater]): Play is asked again, for a purchase the
+     * person made (rule 6). True once it's settled or gone, else the job goes again later.
+     */
+    suspend fun settle(): Boolean {
+        if (unsettled) restore()
+        return !unsettled
+    }
+
     /** This phone's own purchase as connectors and the relay take it. */
     val ownProof: String? get() = token?.let { "play:$it" }
 
@@ -480,15 +494,13 @@ class PilotLightStore(
         // is on another Play account, no launch starts billing.
         holdsOne = bought != null || mutablePending.value
         if (holdsOne) boughtHere = true
-        if (bought == null) {
-            token = null
-            return
-        }
-        token = bought.token
+        token = bought?.token
         when {
+            bought == null -> {}
             bought.acknowledged -> acknowledged = bought.token
             acknowledged != bought.token -> if (billing().acknowledge(bought.token)) acknowledged = bought.token
         }
+        if (unsettled) settleLater()
     }
 
     /**
@@ -510,9 +522,10 @@ class PilotLightStore(
     /**
      * Each of the owner's computers' Pilot Light, then what each lacks: the purchase this phone
      * holds, or one another computer holds. While a computer has none the relay takes, a phone
-     * that bought on Play here asks Play at most every four hours, in case the purchase changed
-     * (a resubscribe in the Play Store, which Play refunds unless it's acknowledged within 3
-     * days, or a payment that came through, say). The computers are asked all at once.
+     * that bought on Play here, or one a computer's refused Play purchase shows the owner had, asks
+     * Play at most every four hours, in case the purchase changed (a resubscribe in the Play
+     * Store, which Play refunds unless it's acknowledged within 3 days, or a payment that came
+     * through, say). The computers are asked all at once.
      */
     suspend fun look(apps: List<WebApp>) {
         lastLook = now()
@@ -534,7 +547,10 @@ class PilotLightStore(
         }
         setComputers(found)
         forward()
-        if (boughtHere && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore()
+        val hadOne = boughtHere || mutableComputers.value.values.any { computer ->
+            (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof?.startsWith("play:") == true } == true
+        }
+        if (hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore()
     }
 
     /**

@@ -116,6 +116,7 @@ class PilotLightTests {
     private var wall = Instant.ofEpochSecond(1_800_000_000)
     private var managesOpened = 0
     private var plansProblem: BillingProblem? = null
+    private var settlesScheduled = 0
 
     private fun TestScope.store(
         computers: FakeComputers,
@@ -128,7 +129,7 @@ class PilotLightTests {
             billingsMade++
             FakeBilling(preferences, { owned }, updated, { plansProblem }).also { billing = it }
         },
-        scope = this, sendTest = { tests += it; testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, now = { clock }, clock = { wall },
+        scope = this, sendTest = { tests += it; testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -427,6 +428,37 @@ class PilotLightTests {
     }
 
     /**
+     * A purchase this phone made that isn't settled, its payment waiting or its acknowledgment
+     * not taken, is settled by a background job without Ovenlight being opened: Play refunds
+     * one not acknowledged in 3 days.
+     */
+    @Test
+    fun testAnUnsettledPurchaseIsSettledInTheBackground() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        assertEquals("nothing bought, nothing to settle", 0, settlesScheduled)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", PlayPurchase.State.Pending))))
+        runCurrent()
+        assertEquals(1, settlesScheduled)
+        owned = listOf(purchase("t1", PlayPurchase.State.Pending))
+        assertFalse("the payment still waits: the job goes again", store.settle())
+        // The payment came through while Ovenlight was closed, and Play didn't take the acknowledgment.
+        billing!!.acknowledges = false
+        owned = listOf(purchase("t1"))
+        assertFalse(store.settle())
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+        billing!!.acknowledges = true
+        assertTrue(store.settle())
+        assertEquals(listOf("t1" to true, "t1" to true), billing!!.acknowledged)
+        val restores = billing!!.restores
+        assertTrue("settled: Play isn't asked", store.settle())
+        assertEquals(restores, billing!!.restores)
+        // The next launch has nothing to settle.
+        assertFalse(store(computers).unsettled)
+    }
+
+    /**
      * An acknowledgment Play didn't take is asked again each time Ovenlight comes to the front,
      * in the same process too, though every computer has the purchase: Play refunds one not
      * acknowledged in 3 days.
@@ -681,6 +713,20 @@ class PilotLightTests {
         billingsMade = 0
         store(computers).cameToFront()
         assertEquals("a return alone asks nothing", 0, billingsMade)
+        store(computers).computersAnswered(emptyList())
+        assertEquals(listOf("t2" to true), billing!!.acknowledged)
+        assertEquals("a.ts.net" to "play:t2", computers.puts.last())
+    }
+
+    /**
+     * A phone that never bought Pilot Light, a new one say, finds a resubscribe made in the Play
+     * Store once a computer's purchase is refused, and acknowledges it.
+     */
+    @Test
+    fun testAResubscribeIsFoundOnAPhoneThatNeverBought() = runTest {
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "play:t1"))
+        computers.refusedProofs += "play:t1"
+        owned = listOf(purchase("t2"))
         store(computers).computersAnswered(emptyList())
         assertEquals(listOf("t2" to true), billing!!.acknowledged)
         assertEquals("a.ts.net" to "play:t2", computers.puts.last())

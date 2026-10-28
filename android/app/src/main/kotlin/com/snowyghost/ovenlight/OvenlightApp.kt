@@ -199,9 +199,11 @@ class AppModel(context: Context) {
         notificationsAllowed = { Build.VERSION.SDK_INT < 33 || RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS) },
         turnedOn = { push.registerAgain() },
         openManage = { PilotLightStore.openManage(context) },
+        settleLater = { BackgroundJobs.settle(context) },
         now = SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) },
-    )
+    // A restart forgets the job; the next process asks for it again.
+    ).also { if (it.unsettled) BackgroundJobs.settle(context) }
 
     /** Ovenlight's own rating question at a moment of success, in the phone's local days (see [RatingPrompt]). */
     val rating = RatingPrompt(preferences, BuildConfig.VERSION_NAME) { LocalDate.now().toEpochDay() }
