@@ -79,6 +79,31 @@ func TestSealCutsALongBodyToFit(t *testing.T) {
 	}
 }
 
+// A sleep alert seals with its names as long as the connector makes them, < and & taking
+// a byte each, not six, and longer names lose their ends until it fits.
+func TestSealFitsTheSleepAlert(t *testing.T) {
+	priv, pub := testKey(t)
+	names := []string{strings.Repeat("<", MaxAppName), strings.Repeat("&", MaxAppName), strings.Repeat(">", MaxAppName)}
+	msg := DownMessage{V: 1, Kind: "down", Computer: strings.Repeat("<", 80), Apps: names, ID: NewID(), At: 1}
+	sealed, err := Seal(pub, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got DownMessage
+	if json.Unmarshal(open(t, priv, sealed), &got); !slices.Equal(got.Apps, names) {
+		t.Fatalf("names %q", got.Apps)
+	}
+	long := []string{strings.Repeat("😀", 400), strings.Repeat("😀", 400), strings.Repeat("😀", 400)}
+	msg.Apps = slices.Clone(long)
+	if sealed, err = Seal(pub, msg); err != nil || len(sealed) > MaxSealed || !slices.Equal(msg.Apps, long) {
+		t.Fatalf("long names: %d characters, %v, the message's names changed: %v", len(sealed), err, !slices.Equal(msg.Apps, long))
+	}
+	json.Unmarshal(open(t, priv, sealed), &got)
+	if len(got.Apps) != 3 || !strings.HasSuffix(got.Apps[0], "…") {
+		t.Fatalf("long names sealed as %q", got.Apps)
+	}
+}
+
 func TestParseKey(t *testing.T) {
 	_, pub := testKey(t)
 	if got, err := ParseKey(base64.StdEncoding.EncodeToString(pub)); err != nil || !slices.Equal(got, pub) {
