@@ -1370,10 +1370,20 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(quiet.utcOffset, -300)
         XCTAssertEqual(quiet.computer, "Riley’s Mac")
         XCTAssertNil(try status(["computer": ""]).computer)
+        // The row shows while Pilot Light is on and the computer's connector has the alert.
+        XCTAssertTrue(PilotLightComputers.showsSleepAlert(quiet, covered: true))
+        XCTAssertFalse(PilotLightComputers.showsSleepAlert(quiet, covered: false))
+        XCTAssertFalse(PilotLightComputers.showsSleepAlert(try status([:]), covered: true), "a connector before the alert's settings")
+        // Each row's header, with several computers.
+        XCTAssertEqual(PilotLightCopy.computer("Riley’s Mac", apps: ["Chores"], start: true), "Riley’s Mac")
+        XCTAssertEqual(PilotLightCopy.computer(nil, apps: ["Chores", "Recipes"], start: true), "The computer with Chores and Recipes")
+        XCTAssertEqual(PilotLightCopy.computer(nil, apps: [], start: true), "Your computer")
         // The phone's locale writes the times, with a narrow no-break space before PM.
         XCTAssertEqual(SleepAlert(quiet).row(locale: us), "Quiet 11\u{202F}PM to 7\u{202F}AM")
         XCTAssertEqual(SleepAlert(try status(["alerts": true, "quiet": ["from": "22:30", "to": "06:15"]])).row(locale: us),
                        "Quiet 10:30\u{202F}PM to 6:15\u{202F}AM")
+        XCTAssertEqual(SleepAlert(try status(["alerts": true, "quiet": ["from": "22:30", "to": "06:00"]])).row(locale: us),
+                       "Quiet 10:30\u{202F}PM to 6\u{202F}AM", "a whole hour without its minutes")
         XCTAssertEqual(SleepAlert(quiet).row(locale: Locale(identifier: "en_GB")), "Quiet 23:00 to 7:00", "a 24-hour phone, as its locale writes times")
         XCTAssertEqual(SleepAlert(try status(["alerts": true, "alertsDefault": true])).row(locale: us), "On")
         XCTAssertEqual(SleepAlert(try status(["alerts": false])).row(locale: us), "Off")
@@ -1424,21 +1434,31 @@ final class PilotLightSleepAlertTests: XCTestCase {
                        "Off, since it runs on a battery: closing a laptop puts it to sleep.")
         XCTAssertEqual(SleepAlert(try status(["alerts": true, "alertsDefault": true])).defaultNote, "On, since it has no battery.")
         XCTAssertNil(SleepAlert(try status(["alerts": true, "alertsDefault": false])).defaultNote, "set by the owner")
-        XCTAssertEqual(PilotLightCopy.alertMe("Riley’s Mac"), "Alert me when Riley’s Mac can’t be reached")
-        XCTAssertEqual(PilotLightCopy.alertMe(nil), "Alert me when your computer can’t be reached", "a view with no name")
-        XCTAssertEqual(PilotLightCopy.quietFooter("riley-mbp"),
+        XCTAssertEqual(PilotLightCopy.alertMe("Riley’s Mac", apps: ["Chores"]), "Alert me when Riley’s Mac can’t be reached")
+        // A view with no name: the computer by its apps, as the screen's other lines name it.
+        XCTAssertEqual(PilotLightCopy.alertMe(nil, apps: ["Chores"]), "Alert me when the computer with Chores can’t be reached")
+        XCTAssertEqual(PilotLightCopy.alertMe(nil, apps: []), "Alert me when your computer can’t be reached")
+        XCTAssertEqual(PilotLightCopy.quietFooter("riley-mbp", apps: []),
                        "riley-mbp can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then.")
-        XCTAssertEqual(PilotLightCopy.quietFooter(nil),
+        XCTAssertEqual(PilotLightCopy.quietFooter(nil, apps: ["Chores"]),
+                       "The computer with Chores can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then.")
+        XCTAssertEqual(PilotLightCopy.quietFooter(nil, apps: []),
                        "Your computer can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then.")
     }
 
     /// The connector holds the settings, so they change only while it answers: a computer
-    /// listed offline shows them read-only, and says when they can change.
+    /// listed offline, or one that didn't answer a save, shows them read-only, and says when
+    /// they can change. One that answered with an error is still there.
     func testTheSheetIsReadOnlyWhileTheComputerIsAway() {
-        XCTAssertTrue(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["b.ts.net"]))
-        XCTAssertFalse(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["a.ts.net", "b.ts.net"]))
-        XCTAssertEqual(PilotLightCopy.changeWhileOnline("Riley’s Mac"), "Change these while Riley’s Mac is online.")
-        XCTAssertEqual(PilotLightCopy.changeWhileOnline(nil), "Change these while your computer is online.")
+        XCTAssertTrue(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["b.ts.net"], unanswered: false))
+        XCTAssertFalse(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["a.ts.net", "b.ts.net"], unanswered: false))
+        XCTAssertTrue(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["a.ts.net"], unanswered: true))
+        XCTAssertTrue(SleepAlertSheet.unanswered(AdminError.unreachable))
+        XCTAssertFalse(SleepAlertSheet.unanswered(AdminError.failed("bad quiet hours")))
+        XCTAssertEqual(PilotLightCopy.changeWhileOnline("Riley’s Mac", apps: []), "Change these while Riley’s Mac is online.")
+        XCTAssertEqual(PilotLightCopy.changeWhileOnline(nil, apps: ["Chores", "Recipes"]),
+                       "Change these while the computer with Chores and Recipes is online.")
+        XCTAssertEqual(PilotLightCopy.changeWhileOnline(nil, apps: []), "Change these while your computer is online.")
     }
 }
 
