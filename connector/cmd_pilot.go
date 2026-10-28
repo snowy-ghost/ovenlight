@@ -165,7 +165,7 @@ func notifiedLine(sent notified) string {
 func cmdPilotLight(args []string) error {
 	fs, p := newFlags("pilot-light")
 	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parseArgs(fs, args, 3)
+	pos, err := parseArgs(fs, args, len(args)) // pilotLightRequest says what's wrong with any
 	if err != nil {
 		return err
 	}

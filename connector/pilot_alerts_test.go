@@ -480,6 +480,13 @@ func TestPilotLightCommandArgs(t *testing.T) {
 	}
 }
 
+// Quiet hours typed with spaces get the command's usage, not a hint about quoting a value.
+func TestPilotLightQuietWithSpaces(t *testing.T) {
+	if err := cmdPilotLight(strings.Fields("alerts quiet 23:00 - 07:00")); err == nil || err.Error() != pilotLightUsage {
+		t.Errorf("got %v", err)
+	}
+}
+
 // The e2e shortens wakeQuiet in development only, within 0 to 10 minutes.
 func TestWakeQuietForDevelopment(t *testing.T) {
 	for _, c := range []struct {
