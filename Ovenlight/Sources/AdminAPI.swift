@@ -331,25 +331,17 @@ enum AdminMoveTarget: Equatable {
     }
 }
 
-/// A device moved, with its guest records under their new person.
+/// A device moved: all the phone reads of the answer, since it refreshes the list after.
 struct AdminMoveResult: Decodable, Equatable {
-    var from: String
-    var to: String
-    var person: String
-    var guests: [AdminGuest]
     /// What didn't go as it should though the device moved, such as saving it or retagging.
     var errors: [String]?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        person = try c.decode(String.self, forKey: .person)
-        from = (try? c.decodeIfPresent(String.self, forKey: .from)) ?? ""
-        to = (try? c.decodeIfPresent(String.self, forKey: .to)) ?? ""
-        guests = (try? c.decodeIfPresent(EachDecoded<AdminGuest>.self, forKey: .guests))?.elements ?? []
         errors = (try? c.decodeIfPresent([String].self, forKey: .errors))?.map(AdminAPI.shown)
     }
 
-    private enum CodingKeys: String, CodingKey { case from, to, person, guests, errors }
+    private enum CodingKeys: String, CodingKey { case errors }
 }
 
 struct AdminRevokeResult: Decodable, Equatable {
