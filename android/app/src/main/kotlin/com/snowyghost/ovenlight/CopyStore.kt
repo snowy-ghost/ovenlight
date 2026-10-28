@@ -15,7 +15,6 @@ import java.security.GeneralSecurityException
 import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -133,6 +132,7 @@ interface CopySeal {
     val hasOldKey: Boolean get() = false
 
     companion object {
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val NONCE = 12
         const val TAG_BITS = 128
 
@@ -147,32 +147,6 @@ interface CopySeal {
             decrypting.updateAAD(name.toByteArray())
             return decrypting.doFinal(sealed, NONCE, sealed.size - NONCE)
         }
-    }
-}
-
-/** A seal under a key in memory, for the JVM tests, where there's no Android Keystore. */
-open class KeySeal(@Volatile private var key: SecretKey) : CopySeal {
-    override fun seal(plain: ByteArray, name: String): ByteArray {
-        val nonce = ByteArray(CopySeal.NONCE).also(SecureRandom()::nextBytes)
-        val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(CopySeal.TAG_BITS, nonce)) }
-        return CopySeal.sealed(cipher, plain, name)
-    }
-
-    override fun open(sealed: ByteArray, name: String): ByteArray =
-        CopySeal.opened({ Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key, it) } }, sealed, name)
-
-    override val isLocked: Boolean get() = false
-
-    override fun newKey() {
-        key = generated()
-    }
-
-    companion object {
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-
-        private fun generated(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-
-        fun random(): KeySeal = KeySeal(generated())
     }
 }
 
@@ -198,12 +172,12 @@ class KeystoreSeal(
 ) : CopySeal {
 
     override fun seal(plain: ByteArray, name: String): ByteArray {
-        val cipher = Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val cipher = Cipher.getInstance(CopySeal.TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
         return CopySeal.sealed(cipher, plain, name)
     }
 
     override fun open(sealed: ByteArray, name: String): ByteArray =
-        CopySeal.opened({ Cipher.getInstance(KeySeal.TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key(), it) } }, sealed, name)
+        CopySeal.opened({ Cipher.getInstance(CopySeal.TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key(), it) } }, sealed, name)
 
     /** False below Android 15, where the key works while the phone is locked. */
     override val isLocked: Boolean get() = unlockedOnly && keyguard.isDeviceLocked
@@ -279,7 +253,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     }
 
     /** Read once and never changed, so it goes between threads as it is. */
-    class Copy(val manifest: CopyManifest, val whoami: JsonObject, val fetched: Instant, private val directory: File, private val seal: CopySeal) {
+    class Copy(val manifest: CopyManifest, val whoami: JsonObject, private val directory: File, private val seal: CopySeal) {
         fun body(entry: CopyManifest.Entry): ByteArray? = runCatching { seal.open(File(directory, entry.body).readBytes(), sealedName(directory, entry.body)) }.getOrNull()
     }
 
@@ -344,7 +318,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         // For a copy warm couldn't read yet: a commit or removal meanwhile knows better.
         if (stamps.putIfAbsent(storeID, Known.Copy(Stamp(manifest.made, fetched, manifest.person))) == null) mutableStamped.update { it + 1 }
         if (person(storeID)?.let { it != manifest.person } == true) return null
-        return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), fetched, directory(storeID), seal)
+        return Copy(manifest, raw["whoami"] as? JsonObject ?: JsonObject(emptyMap()), directory(storeID), seal)
     }
 
     /** What [warm] reads of `copy.json`, which [commit] checked whole: the dates and the person, none of its entries. */
