@@ -325,6 +325,7 @@ func (t *trial) tick() bool {
 	// removal that fails leaves behind ends at the next start, and the release stays.
 	log.Printf("updates: %s passed its trial", t.rec.To)
 	u.st.Updated = &updateEvent{From: t.rec.From, To: t.rec.To, At: t.rec.At}
+	u.st.UnpackTries = 0 // the release's uninstall script gets its own tries
 	u.save()
 	syncDir(t.dir)
 	t.end()
