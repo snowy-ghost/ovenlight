@@ -278,11 +278,11 @@ struct SharingPersonView: View {
                 .ovenlightRows()
                 let devices = Dictionary(grouping: person.guests, by: \.deviceId).values
                     .sorted { $0.map(\.claimedAt).min()! < $1.map(\.claimedAt).min()! }
-                let moves = machine.guests.offersMove
                 if devices.count > 1 {
                     Section {
                         ForEach(devices, id: \.first!.deviceId) { guests in
                             let joined = guests.map(\.claimedAt).min()!
+                            let moves = machine.guests.canMove(guests)
                             GuestPersonRow(name: "Joined \(joined.formatted(date: .abbreviated, time: .omitted))",
                                            detail: GuestActivity(guests, since: since).caption)
                                 .swipeActions {
@@ -313,7 +313,7 @@ struct SharingPersonView: View {
                     if working {
                         HStack { Spacer(); ProgressView(); Spacer() }
                     } else {
-                        if moves, devices.count == 1, let device = devices.first?.first?.deviceId {
+                        if devices.count == 1, let device = devices.first?.first?.deviceId, machine.guests.canMove(devices[0]) {
                             Button(SharingCopy.thisIsSomeoneElse) { moving = Moving(machine: machine, person: person, deviceID: device) }
                         }
                         Button("Remove \(person.name)", role: .destructive) { removing = .everything }

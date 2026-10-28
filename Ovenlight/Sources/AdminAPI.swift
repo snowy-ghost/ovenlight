@@ -291,6 +291,12 @@ struct AdminGuestList: Decodable, Equatable {
     var offersGroupInvites: Bool { can.contains("group") }
     var offersMove: Bool { can.contains("move") }
 
+    /// Whether these guests' device can move to another person: not one that joined through a
+    /// review invite, which the connector refuses.
+    func canMove(_ guests: [AdminGuest]) -> Bool {
+        offersMove && !guests.contains { guest in invites.contains { $0.id == guest.inviteId && $0.review == true } }
+    }
+
     /// The open group links these guests joined through, which removing them leaves open.
     func openGroups(of guests: [AdminGuest]) -> [AdminRevokeResult.Group] {
         let used = Set(guests.compactMap(\.inviteId))
