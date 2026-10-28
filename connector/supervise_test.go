@@ -1753,3 +1753,26 @@ func TestDaemonRefusesALongSocketPath(t *testing.T) {
 		t.Errorf("made the state directory: %v", err)
 	}
 }
+
+// readEnd keeps a line that starts right at its window, and a line longer than the
+// window comes back clipped rather than not at all.
+func TestReadEnd(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	for _, c := range []struct {
+		file  string
+		limit int
+		want  string
+	}{
+		{"one\ntwo\nthree\n", 10, "two\nthree\n"},      // the window starts on "two"
+		{"one\ntwo\nthree\n", 9, "three\n"},            // in the middle of "two"
+		{"one\ntwo\nthree\n", 99, "one\ntwo\nthree\n"}, // all of it
+		{"one\nthreefour\n", 9, "hreefour\n"},          // a line longer than the window, clipped
+		{"xxxxxxxxxxxxxxxx", 9, "xxxxxxxxx"},
+	} {
+		os.WriteFile(path, []byte(c.file), 0o600)
+		got, err := readEnd(path, c.limit)
+		if err != nil || string(got) != c.want {
+			t.Errorf("%q, %d: %q, %v, want %q", c.file, c.limit, got, err, c.want)
+		}
+	}
+}
