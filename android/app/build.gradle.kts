@@ -3,6 +3,7 @@ import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.maven.MavenModule
 import org.gradle.maven.MavenPomArtifact
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -60,6 +61,28 @@ val buildCore = tasks.register<Exec>("buildCore") {
     outputs.upToDateWhen { false }
 }
 tasks.named("preBuild") { dependsOn(buildCore) }
+
+// The Go core's ABIs, as the release lists them (abiFilters). A release refuses a core without
+// one of them, which a build whose task names don't say release or bundle makes (./gradlew
+// build, say): it would install on such a phone and crash at the core's start.
+val coreAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+val checkCoreAbis = tasks.register("checkCoreAbis") {
+    dependsOn(buildCore)
+    val aar = layout.projectDirectory.file("libs/ovenlight-core.aar")
+    inputs.file(aar)
+    val abis = coreAbis
+    doLast {
+        val entries = ZipFile(aar.asFile).use { zip -> zip.entries().asSequence().map { it.name }.toSet() }
+        val missing = abis.filter { "jni/$it/libgojni.so" !in entries }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "The Go core in libs/ has no ${missing.joinToString()}, so this release would crash on those phones: " +
+                    "build it with a task whose name says release or bundle, such as ./gradlew :app:assembleRelease",
+            )
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkCoreAbis) }
 
 // The e2e harness's test CA (android/e2e/e2e.sh makes it once, in test-ca/ beside the SDK),
 // which only debug builds trust. Without it a throwaway one stands in, so a clean checkout
@@ -209,9 +232,9 @@ android {
         versionCode = 1
         versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // The Go core's ABIs. A library built for any other (AndroidX ships x86) would let
-        // a phone install Ovenlight without its core.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        // The Go core's. A library built for any other (AndroidX ships x86) would let a phone
+        // install Ovenlight without its core.
+        ndk { abiFilters += coreAbis }
         for ((name, value) in firebase) buildConfigField("String", name, "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
     }
 
