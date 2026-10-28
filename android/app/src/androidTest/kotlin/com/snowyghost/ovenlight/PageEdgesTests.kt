@@ -218,10 +218,10 @@ class PageEdgesTests {
 
     @Test
     fun testAnIntentToOvenlightIsRefused() {
+        // One to a web page opens as a plain link to it does (PageLoopTests).
         for (link in listOf(
-            "intent://join?v=1#Intent;scheme=https;package=com.snowyghost.ovenlight;end",
+            "intent://scan/#Intent;scheme=zxing;package=com.snowyghost.ovenlight;end",
             "intent://join?v=1#Intent;scheme=ovenlight;end",
-            "intent://ovenlight.app/JOIN#Intent;scheme=https;end",
             "intent://open?app=Pantry#Intent;scheme=ovenlight;package=com.example.other;end",
         )) {
             seen.clear()
@@ -234,12 +234,12 @@ class PageEdgesTests {
 
         // The same tap on an intent for another app asks first, and opens it as cleaned.
         seen.clear()
-        loadLink("intent://example.com/#Intent;scheme=https;package=com.example.reader;launchFlags=0x10000000;end")
+        loadLink("intent://scan/#Intent;scheme=zxing;package=com.example.reader;launchFlags=0x10000000;end")
         tap()
         tapped("intent:")
         val asked = edges.dialog.value as PageEdges.Dialog.OpenElsewhere
         composeRule.onNodeWithText("Open in another app?").assertExists()
-        assertTrue(asked.target, asked.target.startsWith("“intent://example.com/"))
+        assertTrue(asked.target, asked.target.startsWith("“intent://scan/"))
         assertTrue("nothing opens before the answer", started.intents.isEmpty())
         // Open takes no tap in its first half second, so the page can't lure a double tap onto it.
         composeRule.onNodeWithText("Open").performClick()
@@ -250,7 +250,7 @@ class PageEdgesTests {
         waitFor("the reader") { started.intents.isNotEmpty() }
         val opened = started.intents.single()
         assertEquals(Intent.ACTION_VIEW, opened.action)
-        assertEquals("https://example.com/", opened.dataString)
+        assertEquals("zxing://scan/", opened.dataString)
         assertEquals("com.example.reader", opened.`package`)
         assertEquals(0, opened.flags)
         assertNull(opened.component)

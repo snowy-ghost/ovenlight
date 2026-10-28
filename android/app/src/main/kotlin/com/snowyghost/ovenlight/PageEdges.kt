@@ -300,6 +300,16 @@ class PageEdges(
             openSite(url)
             return
         }
+        // An intent: link to a web page is that page, through the checks a plain link to it gets.
+        val page = if (scheme == "intent") pageIn(url.toString()) else null
+        if (page != null) {
+            if (NavigationPolicy.decide(page, app.host, isMainFrame = true, tapped = true, controlHosts()) is NavigationPolicy.Decision.OpenExternally) {
+                openSite(page)
+            } else {
+                OvenlightLog.i("${app.host}: refused an intent link to a web page")
+            }
+            return
+        }
         val intent = handOff(url) ?: run {
             OvenlightLog.i("${app.host}: refused a $scheme link to another app")
             return
@@ -675,10 +685,15 @@ class PageEdges(
         fun openedApp(intent: Intent, label: (String) -> String?): String? =
             intent.`package`?.let { pkg -> label(pkg)?.takeIf { it.isNotBlank() } ?: pkg }
 
+        /** The web page an `intent:` link names as its data, which opens as a plain link to it does. */
+        private fun pageIn(text: String): URI? =
+            runCatching { Intent.parseUri(text, Intent.URI_INTENT_SCHEME) }.getOrNull()?.dataString?.let(NavigationPolicy::pageURI)
+                ?.takeIf { it.scheme?.lowercase() == "http" || it.scheme?.lowercase() == "https" }
+
         /**
          * An `intent:` link as another app may receive it, or null. Parsed without
          * URI_ALLOW_UNSAFE; only a view of something goes ahead; never one for Ovenlight's own
-         * package, nor one carrying the phone's files or Ovenlight's own link. Its component
+         * package, nor one carrying the phone's files, a web page or Ovenlight's own link. Its component
          * and selector go, so the system picks what handles it, as a browser does, and so do
          * its flags and every extra that names an address (`S.browser_fallback_url` among
          * them, which is never followed).

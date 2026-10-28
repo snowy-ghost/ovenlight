@@ -122,7 +122,7 @@ class NavigationPolicyTests {
         assertEquals("quoted and cut short", 82, NavigationPolicy.target(long).graphemeCount())
     }
 
-    /** Android only: links that would start another app's activity or read the phone's files. */
+    /** Android only: links that would start another app's activity, read the phone's files or open a web page in a browser. */
     @Test
     fun testRefusesAndroidAppLinksAndLocalFiles() {
         for (link in listOf(
@@ -130,6 +130,9 @@ class NavigationPolicyTests {
             "ANDROID-APP://com.example.app/https/example.com/",
             "file:///sdcard/Download/notes.txt",
             "content://com.android.contacts/contacts",
+            // A browser's own links to a web page, which would open it past the checks a plain link gets.
+            "googlechrome://navigate?url=https://login.tailscale.com/a/abc", "firefox://open-url?url=https://login.tailscale.com/",
+            "microsoft-edge:https://login.tailscale.com/", "samsunginternet://open?url=https://login.tailscale.com/",
         )) {
             assertEquals(link, NavigationPolicy.Decision.Refuse, decide(link, tapped = true))
             assertEquals(link, NavigationPolicy.Decision.Refuse, decide(link, mainFrame = false, tapped = true))
@@ -187,12 +190,15 @@ class NavigationPolicyTests {
     @Test
     fun testWhatAnIntentMayCarry() {
         assertTrue(NavigationPolicy.mayCarry(null))
-        for (data in listOf("zxing://scan/", "https://example.com/", "geo:0,0?q=Lisbon", "market://details?id=com.example")) {
+        for (data in listOf("zxing://scan/", "geo:0,0?q=Lisbon", "market://details?id=com.example")) {
             assertTrue(data, NavigationPolicy.mayCarry(URI(data)))
         }
         for (data in listOf(
             "content://com.android.contacts/contacts", "FILE:///sdcard/notes.txt", "ovenlight://join?v=1", "https://ovenlight.app/Join/",
             "intent://x#Intent;end", "android-app://com.example.app/", "//scan/",
+            // A web page opens as a plain link to it does (PageEdges.openExternally).
+            "https://example.com/", "https://login.tailscale.com/a/abc", "https://controlplane.tailscale.com/", "http://192.168.1.1/", "http://localhost/",
+            "googlechrome://navigate?url=https://login.tailscale.com/a/abc",
         )) {
             assertFalse(data, NavigationPolicy.mayCarry(URI(data)))
         }

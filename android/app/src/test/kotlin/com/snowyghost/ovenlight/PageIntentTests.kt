@@ -3,7 +3,6 @@ package com.snowyghost.ovenlight
 import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,7 +36,7 @@ class PageIntentTests {
 
     @Test
     fun testASelectorGoes() {
-        val intent = checkNotNull(intent("intent://example.com/#Intent;scheme=https;SEL;component=com.example/.Hidden;end"))
+        val intent = checkNotNull(intent("intent://scan/#Intent;scheme=zxing;SEL;component=com.example/.Hidden;end"))
         assertNull(intent.selector)
         assertNull(intent.component)
     }
@@ -58,7 +57,15 @@ class PageIntentTests {
         for (path in listOf("join", "join/", "join.html", "JOIN", "Join.Html")) {
             assertNull(path, intent("intent://ovenlight.app/$path#Intent;scheme=https;end"))
         }
-        assertNotNull(intent("intent://ovenlight.app/support#Intent;scheme=https;end"))
+    }
+
+    /** A web page opens as a plain link to it does (PageEdges.openExternally), never handed to another app past the checks. */
+    @Test
+    fun testCarriesNoWebPage() {
+        assertNull(intent("intent://login.tailscale.com/a/abc#Intent;scheme=https;package=com.android.chrome;end"))
+        assertNull(intent("intent://192.168.1.1/apply.cgi#Intent;scheme=http;end"))
+        assertNull(intent("intent://ovenlight.app/support#Intent;scheme=https;end"))
+        assertNull("nor a browser's own link to one", intent("intent://navigate?url=https%3A%2F%2Flogin.tailscale.com#Intent;scheme=googlechrome;end"))
     }
 
     @Test
@@ -77,11 +84,11 @@ class PageIntentTests {
     /** The dialog names the app an intent: link opens, whatever the cut link shows: its label, else its package. */
     @Test
     fun testTheDialogNamesTheAppTheLinkOpens() {
-        val link = "intent://x/${"a".repeat(90)}#Intent;scheme=https;package=com.someapp;end"
+        val link = "intent://x/${"a".repeat(90)}#Intent;scheme=someapp;package=com.someapp;end"
         val intent = checkNotNull(intent(link))
         assertEquals("Some App", PageEdges.openedApp(intent) { if (it == "com.someapp") "Some App" else null })
         assertEquals("not installed to the label's lookup: the package", "com.someapp", PageEdges.openedApp(intent) { null })
         assertEquals("a blank label: the package", "com.someapp", PageEdges.openedApp(intent) { " " })
-        assertNull("no package, so the system chooses", PageEdges.openedApp(checkNotNull(intent("intent://x/#Intent;scheme=https;end"))) { "Chooser" })
+        assertNull("no package, so the system chooses", PageEdges.openedApp(checkNotNull(intent("intent://x/#Intent;scheme=someapp;end"))) { "Chooser" })
     }
 }

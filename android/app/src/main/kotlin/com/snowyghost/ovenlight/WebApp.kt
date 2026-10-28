@@ -272,11 +272,12 @@ object NavigationPolicy {
 
     /**
      * Schemes a page never opens: an `android-app:` link can start any exported activity with
-     * extras of the page's choosing, and `file:` and `content:` would read the phone's own
-     * files. iOS has none of them. An `intent:` link is another app, asked about first, once
-     * PageEdges has taken out everything that could aim it elsewhere.
+     * extras of the page's choosing, `file:` and `content:` would read the phone's own files,
+     * and the browsers' own links (`googlechrome:` and the like) open a web page past the
+     * checks a plain link to it gets. iOS has none of them. An `intent:` link is another app,
+     * asked about first, once PageEdges has taken out everything that could aim it elsewhere.
      */
-    val androidRefuses = setOf("android-app", "file", "content")
+    val androidRefuses = setOf("android-app", "file", "content", "googlechrome", "firefox", "microsoft-edge", "samsunginternet")
 
     /**
      * Tailscale's pages a page never opens: its sign-in and device approval pages, and the
@@ -313,11 +314,15 @@ object NavigationPolicy {
     fun joinPage(url: URI): URI =
         URI(InviteLink.joinPage.toString() + (url.rawQuery?.let { "?$it" } ?: "") + (url.rawFragment?.let { "#$it" } ?: ""))
 
-    /** What an `intent:` link may hand another app: no data, or data that is neither the phone's files nor Ovenlight's own link. */
+    /**
+     * What an `intent:` link may hand another app: no data, or data that is neither the phone's
+     * files nor Ovenlight's own link, nor a web page, which opens as a plain link to it does
+     * (PageEdges.openExternally).
+     */
     fun mayCarry(data: URI?): Boolean {
         if (data == null) return true
         val scheme = data.scheme?.lowercase() ?: return false
-        return scheme != "intent" && scheme !in androidRefuses && !isOvenlightLink(data)
+        return scheme !in setOf("intent", "http", "https") && scheme !in androidRefuses && !isOvenlightLink(data)
     }
 
     /**
