@@ -481,11 +481,13 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
         -> UNNotificationPresentationOptions {
         #if DEBUG
         // Simulator testing: `-pushLog YES` writes what each notification opens as to
-        // Documents/push-log.txt, since a simulated push skips the notification extension.
+        // Documents/push-log.txt, since a simulated push skips the notification extension:
+        // title, subtitle, body, the page a tap opens and "quiet" for one with no banner.
         if UserDefaults.standard.bool(forKey: "pushLog") {
             let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all(),
                                               seen: PushSeen(defaults: .standard), now: .now)
-            let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all())?.path ?? ""].joined(separator: "\t") + "\n"
+            let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all())?.path ?? "",
+                        shown.interruptionLevel == .passive ? "quiet" : ""].joined(separator: "\t") + "\n"
             SavedJSON.appendToDocuments(line, file: "push-log.txt")
         }
         #endif

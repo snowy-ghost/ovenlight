@@ -264,6 +264,15 @@ final class PilotLightStore: ObservableObject {
         await loadComputers(apps: apps)
     }
 
+    /// Changes a computer's sleep alert by a body `SleepAlert.change` made. The connector
+    /// answers with its view, which shows from then on.
+    func changeAlerts(_ body: Data, on host: String) async throws {
+        guard let session = NodeManager.shared.owner.makeSession(timeout: 20) else { throw AdminError.unreachable }
+        defer { session.finishTasksAndInvalidate() }
+        computers[host] = .status(try await AdminClient(host: host, session: session)
+            .send("PUT", "/v1/pilot-light/alerts", json: body, as: PilotLightStatus.self))
+    }
+
     /// Hands each computer what `handOffs` says, and takes their answers (`took`).
     func forward() async {
         guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent, online: NodeManager.shared.ownersOnlineHosts),
@@ -424,6 +433,16 @@ struct PilotLightStatus: Decodable, Equatable {
     /// When the purchase stops counting, as the relay last told the connector: none before its
     /// first answer.
     var expires: Date?
+    /// The sleep alert: whether it's on now (none from a connector before its settings),
+    /// whether that follows the computer's battery and lid because nobody set it, and the
+    /// quiet hours, in the computer's local time.
+    var alerts: Bool?
+    var alertsDefault: Bool
+    var quiet: QuietHours?
+    /// The computer's current offset from UTC, in minutes.
+    var utcOffset: Int?
+    /// The computer's name, as the sleep alert names it.
+    var computer: String?
 
     struct AppCounts: Decodable, Equatable {
         var slug: String
@@ -469,9 +488,99 @@ struct PilotLightStatus: Decodable, Equatable {
         proof = (try? c.decodeIfPresent(String.self, forKey: .proof)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
         expires = (try? c.decodeIfPresent(Date.self, forKey: .expires)).flatMap { $0 }
+        alerts = (try? c.decodeIfPresent(Bool.self, forKey: .alerts)).flatMap { $0 }
+        alertsDefault = (try? c.decodeIfPresent(Bool.self, forKey: .alertsDefault)) ?? false
+        quiet = (try? c.decodeIfPresent(QuietHours.self, forKey: .quiet)).flatMap { $0 }
+        utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }
+        computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires }
+    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer }
+}
+
+/// A computer's quiet hours: one daily window, in its own local time, as "HH:MM". The
+/// connector refuses one from and to the same time.
+struct QuietHours: Codable, Equatable {
+    var from: String
+    var to: String
+
+    /// What the sheet offers first: overnight.
+    static let overnight = QuietHours(from: "23:00", to: "07:00")
+
+    /// Minutes past midnight, or nil for a time that isn't "HH:MM".
+    static func minutes(_ time: String) -> Int? {
+        let parts = time.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ $0.count == 2 }), let hour = Int(parts[0]), let minute = Int(parts[1]),
+              (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
+        return hour * 60 + minute
+    }
+
+    static func time(_ minutes: Int) -> String { String(format: "%02d:%02d", minutes / 60 % 24, minutes % 60) }
+
+    /// A time as the phone shows one: "11 PM", "6:30 AM" or "23:00".
+    static func shown(_ minutes: Int, locale: Locale) -> String {
+        let twelveHour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)?.contains("a") ?? false
+        let at = Date(timeIntervalSince1970: TimeInterval(minutes * 60))
+        guard twelveHour, minutes % 60 == 0 else { return at.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: .gmt)) }
+        return at.formatted(Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, timeZone: .gmt).hour())
+    }
+}
+
+/// A computer's sleep alert, as the Pilot Light screen shows it and its sheet changes it.
+struct SleepAlert: Equatable {
+    var on: Bool
+    /// `on` follows the computer's battery and lid, since nobody has set it.
+    var isDefault: Bool
+    /// Only times the sheet can show: the connector writes nothing else.
+    var quiet: QuietHours?
+
+    init(on: Bool, isDefault: Bool, quiet: QuietHours?) {
+        self.on = on
+        self.isDefault = isDefault
+        self.quiet = quiet
+    }
+
+    init(_ status: PilotLightStatus) {
+        let quiet = status.quiet.flatMap { QuietHours.minutes($0.from) != nil && QuietHours.minutes($0.to) != nil ? $0 : nil }
+        self.init(on: status.alerts ?? false, isDefault: status.alertsDefault, quiet: quiet)
+    }
+
+    /// "On", "Off" or the quiet hours, in the phone's locale.
+    func row(locale: Locale = .current) -> String {
+        guard on else { return PilotLightCopy.alertOff }
+        guard let quiet, let from = QuietHours.minutes(quiet.from), let to = QuietHours.minutes(quiet.to) else { return PilotLightCopy.alertOn }
+        return PilotLightCopy.quietRow(from: QuietHours.shown(from, locale: locale), to: QuietHours.shown(to, locale: locale))
+    }
+
+    /// Why the alert is on or off, while that's the default.
+    var defaultNote: String? {
+        guard isDefault else { return nil }
+        return on ? PilotLightCopy.onNoBattery : PilotLightCopy.offOnBattery
+    }
+
+    /// The body of `PUT /v1/pilot-light/alerts` for a change from `old`: only the settings
+    /// that differ, so a change on another phone meanwhile stays, and nil when none does.
+    /// Quiet hours from and to the same time wait, since the connector refuses them.
+    static func change(from old: SleepAlert, to new: SleepAlert) -> Data? {
+        var fields: [String: Any] = [:]
+        if new.on != old.on || new.isDefault != old.isDefault { fields["on"] = new.isDefault ? NSNull() : new.on }
+        if new.quiet != old.quiet {
+            if let quiet = new.quiet {
+                if quiet.from != quiet.to { fields["quiet"] = ["from": quiet.from, "to": quiet.to] }
+            } else {
+                fields["quiet"] = NSNull()
+            }
+        }
+        return fields.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
+    }
+
+    /// The computer's offset from UTC as the sheet labels it, when it isn't this phone's.
+    static func zone(utcOffset: Int?, phone: TimeZone = .current, now: Date = .now) -> String? {
+        guard let utcOffset, utcOffset * 60 != phone.secondsFromGMT(for: now) else { return nil }
+        guard utcOffset != 0 else { return "UTC" }
+        let hours = abs(utcOffset) / 60, minutes = abs(utcOffset) % 60
+        return "UTC" + (utcOffset < 0 ? "-" : "+") + (minutes == 0 ? "\(hours)" : String(format: "%d:%02d", hours, minutes))
+    }
 }
 
 /// Settings, Pilot Light: Apple's subscription store, with prices, terms and restore, under
@@ -608,12 +717,19 @@ struct PilotLightView: View {
 }
 
 /// Each of the owner's computers: one too old for Pilot Light, by its apps, and each app's
-/// counts of what it missed, with the line to give the owner's agent.
+/// counts of what it missed, with the line to give the owner's agent. While Pilot Light is
+/// on, each also has its sleep alert's row.
 struct PilotLightComputers: View {
     let computers: [String: PilotLightStore.Computer]
     let apps: [WebApp]
     /// Pilot Light is on, so the relay refuses nothing and no count says an app already notifies.
     let covered: Bool
+    /// The computer whose sleep alert sheet is open.
+    @State private var alertSheet: AlertSheet?
+
+    private struct AlertSheet: Identifiable {
+        let id: String
+    }
 
     var body: some View {
         let hosts = computers.keys.sorted()
@@ -627,6 +743,9 @@ struct PilotLightComputers: View {
                         if status.refused {
                             ProblemLabel(PilotLightCopy.refused(apps: names(on: host)))
                         }
+                        if Self.showsSleepAlert(status, covered: covered) {
+                            sleepAlertRow(status, host: host, named: hosts.count > 1)
+                        }
                         ForEach(status.apps, id: \.slug) { counts in
                             PilotLightAppRow(name: Self.name(of: counts.slug, on: host, apps: apps), counts: counts,
                                              offersAgentLine: PilotLightAppRow.offersAgentLine(counts, covered: covered))
@@ -639,7 +758,39 @@ struct PilotLightComputers: View {
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 24)
+            .sheet(item: $alertSheet) { SleepAlertSheet(host: $0.id, apps: names(on: $0.id)) }
         }
+    }
+
+    /// The sleep alert's row: while Pilot Light is on, for a connector that has its settings.
+    static func showsSleepAlert(_ status: PilotLightStatus, covered: Bool) -> Bool { covered && status.alerts != nil }
+
+    /// With several computers, a header names the one it's for.
+    private func sleepAlertRow(_ status: PilotLightStatus, host: String, named: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if named {
+                Text(PilotLightCopy.computer(status.computer, apps: names(on: host), start: true))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.secondaryText)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            sleepAlertButton(status, host: host)
+        }
+    }
+
+    private func sleepAlertButton(_ status: PilotLightStatus, host: String) -> some View {
+        Button { alertSheet = AlertSheet(id: host) } label: {
+            HStack(alignment: .firstTextBaseline) {
+                Text(PilotLightCopy.sleepAlert).font(.subheadline.weight(.semibold))
+                Spacer(minLength: 12)
+                Text(SleepAlert(status).row()).foregroundStyle(Color.secondaryText)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondaryText)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(.rect)
+            .minimumHitArea()
+        }
+        .buttonStyle(.plain)
     }
 
     /// The owner's own apps whose computer this host's connector is: they share its domain
@@ -751,6 +902,36 @@ enum PilotLightCopy {
     static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
     static let trialEndsBody = "Your subscription starts then and renews until you cancel. To avoid a charge, cancel in Settings at least a day before the trial ends."
 
+    static let sleepAlert = "Sleep alert"
+    static let sleepAlertTitle = "Sleep Alert"
+    static let alertOn = "On"
+    static let alertOff = "Off"
+    static let quietHours = "Quiet hours"
+    static let quietFrom = "From"
+    static let quietTo = "To"
+    static let offOnBattery = "Off, since it runs on a battery: closing a laptop puts it to sleep."
+    static let onNoBattery = "On, since it has no battery."
+
+    static func quietRow(from: String, to: String) -> String { "Quiet \(from) to \(to)" }
+    static func computersZone(_ zone: String) -> String { "In the computer’s own time (\(zone))" }
+    /// A computer as its sleep alert's row and sheet name it: by the name the alert gives it,
+    /// else by its apps as `tooOld` names it, else as "your computer". `start` is for the
+    /// start of a sentence.
+    static func computer(_ name: String?, apps: [String], start: Bool = false) -> String {
+        if let name { return name }
+        let which = apps.isEmpty ? "your computer" : "the computer with \(apps.formatted(.list(type: .and)))"
+        return start ? which.prefix(1).uppercased() + which.dropFirst() : which
+    }
+    static func alertMe(_ computer: String?, apps: [String]) -> String {
+        "Alert me when \(Self.computer(computer, apps: apps)) can’t be reached"
+    }
+    static func quietFooter(_ computer: String?, apps: [String]) -> String {
+        "\(Self.computer(computer, apps: apps, start: true)) can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then."
+    }
+    static func changeWhileOnline(_ computer: String?, apps: [String]) -> String {
+        "Change these while \(Self.computer(computer, apps: apps)) is online."
+    }
+
     static func tooOld(apps: [String]) -> String {
         let which = apps.isEmpty ? "One of your computers" : "The computer with \(apps.formatted(.list(type: .and)))"
         return "\(which) needs the latest Ovenlight for Pilot Light. Install it there."
@@ -827,5 +1008,131 @@ struct PilotLightPitch: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
+    }
+}
+
+/// One of the owner's computers' sleep alert: the switch, with why while it's the default,
+/// and the quiet hours. Each change goes to the computer at once, one after another, and
+/// its answer is what shows. While the computer can't be reached the settings show
+/// read-only, since its connector holds them.
+struct SleepAlertSheet: View {
+    let host: String
+    /// The computer's apps, to name it by when its connector gives no name.
+    let apps: [String]
+    @ObservedObject private var store = PilotLightStore.shared
+    @ObservedObject private var node = NodeManager.shared
+    @Environment(\.dismiss) private var dismiss
+    /// The settings as changed here, ahead of the computer's answer.
+    @State private var changed: SleepAlert?
+    @State private var saving: Task<Void, Never>?
+    @State private var failure: String?
+    /// A save here the computer didn't answer.
+    @State private var unanswered = false
+
+    /// Away: listed offline, or it didn't answer a save here.
+    static func isReadOnly(host: String, online: Set<String>, unanswered: Bool) -> Bool { unanswered || !online.contains(host) }
+    /// A save the computer didn't answer, rather than one it refused.
+    static func unanswered(_ error: Error) -> Bool { (error as? AdminError ?? .unreachable) == .unreachable }
+
+    private var status: PilotLightStatus? {
+        if case .status(let status) = store.computers[host] { status } else { nil }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let status { form(status) } else { ProgressView() }
+            }
+            .navigationTitle(PilotLightCopy.sleepAlertTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func form(_ status: PilotLightStatus) -> some View {
+        let alert = changed ?? SleepAlert(status)
+        let readOnly = Self.isReadOnly(host: host, online: node.ownersOnlineHosts, unanswered: unanswered)
+        return Form {
+            Section {
+                Toggle(PilotLightCopy.alertMe(status.computer, apps: apps), isOn: Binding(get: { alert.on }) { on in
+                    change { $0.on = on; $0.isDefault = false }
+                })
+            } footer: {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let failure { ProblemLabel(failure) }
+                    if readOnly { Text(PilotLightCopy.changeWhileOnline(status.computer, apps: apps)) }
+                    if let note = alert.defaultNote { Text(note) }
+                }
+            }
+            .ovenlightRows()
+            // The switches and pickers beside their labels: the grouped style stacks a long value.
+            .labeledContentStyle(.automatic)
+            if alert.on {
+                Section {
+                    Toggle(PilotLightCopy.quietHours, isOn: Binding(get: { alert.quiet != nil }) { on in
+                        change { $0.quiet = on ? .overnight : nil }
+                    })
+                    if let quiet = alert.quiet {
+                        DatePicker(PilotLightCopy.quietFrom, selection: time(quiet.from) { minutes in change { $0.quiet?.from = minutes } },
+                                   displayedComponents: .hourAndMinute)
+                        DatePicker(PilotLightCopy.quietTo, selection: time(quiet.to) { minutes in change { $0.quiet?.to = minutes } },
+                                   displayedComponents: .hourAndMinute)
+                    }
+                } footer: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if alert.quiet != nil, let zone = SleepAlert.zone(utcOffset: status.utcOffset) {
+                            Text(PilotLightCopy.computersZone(zone))
+                        }
+                        Text(PilotLightCopy.quietFooter(status.computer, apps: apps))
+                    }
+                }
+                .ovenlightRows()
+                .labeledContentStyle(.automatic)
+                // The pickers show the computer's own time: a time of day as a date in UTC.
+                .environment(\.timeZone, .gmt)
+            }
+        }
+        .ovenlightGroupedBackground()
+        .disabled(readOnly)
+    }
+
+    /// A picker's time of day, "HH:MM", as a date on 1 January 1970 in UTC.
+    private func time(_ value: String, set: @escaping (String) -> Void) -> Binding<Date> {
+        Binding {
+            Date(timeIntervalSince1970: TimeInterval((QuietHours.minutes(value) ?? 0) * 60))
+        } set: { date in
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .gmt
+            let parts = calendar.dateComponents([.hour, .minute], from: date)
+            set(QuietHours.time((parts.hour ?? 0) * 60 + (parts.minute ?? 0)))
+        }
+    }
+
+    /// Shows a change at once and sends it after any before it. What goes is what differs
+    /// from the computer's last answer by then. One it refuses puts its answer back, and one
+    /// it doesn't answer marks it away.
+    private func change(_ edit: (inout SleepAlert) -> Void) {
+        guard let status else { return }
+        var alert = changed ?? SleepAlert(status)
+        edit(&alert)
+        changed = alert
+        failure = nil
+        let before = saving
+        saving = Task {
+            await before?.value
+            guard let status = self.status, let wanted = changed else { return }
+            guard let body = SleepAlert.change(from: SleepAlert(status), to: wanted) else {
+                if wanted == SleepAlert(status) { changed = nil }
+                return
+            }
+            do {
+                try await store.changeAlerts(body, on: host)
+                if changed == wanted { changed = nil }
+            } catch {
+                changed = nil
+                if Self.unanswered(error) { unanswered = true } else { failure = AdminError.message(for: error) }
+            }
+        }
     }
 }
