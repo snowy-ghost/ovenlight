@@ -912,12 +912,12 @@ func TestNotify(t *testing.T) {
 	d.pilot.reg.Keep(func(reg push.Registration) bool { return reg.App != "coach" || reg.Device != "nOld" })
 	register(n, samDev, tablet.body(true))
 
-	// APNs no longer takes the tablet's token: its registration goes.
+	// APNs no longer takes the tablet's token: its registration keeps no address.
 	relay.setGone(tablet.token)
 	if sent, err := d.notify(ctx, "coach", nil, true, "Again", "", ""); err != nil || sent.Devices != 1 {
 		t.Fatalf("with a gone token: %+v, %v", sent, err)
 	}
-	if regs := d.pilot.reg.All(); len(regs) != 1 || regs[0].Key != phone.key {
+	if regs := d.pilot.reg.All(); len(regs) != 2 || regs[0].Key != phone.key || regs[1].To != nil {
 		t.Fatalf("after gone: %+v", regs)
 	}
 

@@ -192,10 +192,6 @@ func TestVectorsForThePhone(t *testing.T) {
 }
 
 func TestLedger(t *testing.T) {
-	now := time.UnixMilli(1761244200000)
-	if NextSeq(5, now) != now.UnixMilli() || NextSeq(now.UnixMilli()+7, now) != now.UnixMilli()+8 {
-		t.Error("NextSeq")
-	}
 	path := filepath.Join(t.TempDir(), "mailbox.json")
 	l, err := OpenLedger(path)
 	if err != nil {

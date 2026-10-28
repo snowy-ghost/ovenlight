@@ -550,12 +550,12 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	reg := push.Registration{App: slug, Device: c.DeviceID, UserID: c.userID(), Owner: c.Role == RoleOwner, To: body.To, Key: body.Key,
 		Alerts: body.Alerts, Wakes: body.Wakes, Sleep: body.Sleep && c.Role == RoleOwner, Updated: p.now()}
 	// A phone registers again each time Ovenlight starts: an unchanged registration
-	// written in the last day isn't written again.
+	// written in the last day isn't written again, unless the last save failed.
 	if same := p.reg.For(slug, func(old push.Registration) bool {
 		at := old.Updated
 		old.Updated = reg.Updated
 		return reflect.DeepEqual(old, reg) && reg.Updated.Sub(at) < 24*time.Hour
-	}); len(same) == 0 {
+	}); len(same) == 0 || p.reg.Unsaved() {
 		err := p.reg.Set(reg)
 		if reg.Owner {
 			p.pokeHeartbeat()

@@ -3,8 +3,10 @@ package push
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -119,8 +121,9 @@ type registryFile struct {
 	Devices []Registration `json:"devices"`
 }
 
-// OpenRegistry reads the registrations at path. A missing file is none, and a damaged
-// one is an error, so it never forgets every device without saying so.
+// OpenRegistry reads the registrations at path. A missing file is none, and so is a
+// damaged one, which it logs and moves aside: each phone registers again when Ovenlight
+// next opens on it, and stopping the connector instead would take every app down.
 func OpenRegistry(path string) (*Registry, error) {
 	r := &Registry{path: path}
 	data, err := jsonfile.ReadFile(path)
@@ -132,7 +135,9 @@ func OpenRegistry(path string) (*Registry, error) {
 	}
 	var f registryFile
 	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, fmt.Errorf("%s is damaged (%v); move it aside, then restart, and Ovenlight registers each phone again", path, err)
+		log.Printf("Pilot Light: %s is damaged, so it's kept as %s.damaged and each phone registers again: %v", path, filepath.Base(path), err)
+		os.Rename(path, path+".damaged") // the next save writes a new one, kept aside or not
+		return r, nil
 	}
 	r.regs = f.Devices
 	return r, nil
@@ -161,12 +166,23 @@ func (r *Registry) Remove(app, device, key, userID string) (bool, error) {
 	})
 }
 
-// DropAddresses forgets every registration at one of these addresses, which their push
-// service no longer takes. Only those at the exact address go, the same transport, token
-// and, for APNs, environment: anyone can register another phone's token in the other
-// environment, whose pushes APNs turns down, and that phone's own registrations stay.
+// DropAddresses forgets these addresses, which their push service no longer takes. Each
+// registration at one keeps its key and switches without it, so the phone's copies still
+// go, and it takes no push until it registers a new address. Only the exact address goes,
+// the same transport, token and, for APNs, environment: anyone can register another
+// phone's token in the other environment, whose pushes APNs turns down, and that phone's
+// own registrations keep it.
 func (r *Registry) DropAddresses(gone []Address) error {
-	return r.Keep(func(reg Registration) bool { return reg.To == nil || !slices.ContainsFunc(gone, reg.To.is) })
+	_, err := r.edit(func(regs []Registration) ([]Registration, bool) {
+		changed := false
+		for i, reg := range regs {
+			if reg.To != nil && slices.ContainsFunc(gone, reg.To.is) {
+				regs[i].To, changed = nil, true
+			}
+		}
+		return regs, changed
+	})
+	return err
 }
 
 // is whether the address is exactly b.
@@ -235,6 +251,13 @@ func (r *Registry) Owners() []Registration {
 		}
 	}
 	return out
+}
+
+// Unsaved is whether the last save failed: what's kept isn't on disk yet.
+func (r *Registry) Unsaved() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.unsaved
 }
 
 // edit is every change to the registrations: change edits a copy and reports whether it
