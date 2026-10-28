@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -671,5 +672,25 @@ func TestALargeIndexAnswer(t *testing.T) {
 	missing, err := r.Index(context.Background(), "apple:jws", "conn", names)
 	if err != nil || len(missing) != len(names) {
 		t.Fatalf("Index = %d names, %v", len(missing), err)
+	}
+}
+
+// A redirect from the relay is an answer like any other, so the proof in the body never
+// goes to another host.
+func TestRelayFollowsNoRedirect(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { elsewhere.Add(1) }))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusPermanentRedirect)
+	}))
+	defer srv.Close()
+	r := &Relay{Base: srv.URL}
+	var e *Error
+	if err := r.Stop(context.Background(), "apple:jws", "conn"); !errors.As(err, &e) || e.Status != http.StatusPermanentRedirect {
+		t.Errorf("Stop: %v", err)
+	}
+	if elsewhere.Load() != 0 {
+		t.Error("the request followed the redirect")
 	}
 }
