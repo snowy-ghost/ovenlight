@@ -785,14 +785,15 @@ config or the state.
    some stops count as a crash ([connector.md](connector.md#update)).
 
 Separately, only when an update swapped in the running release, and once per release, at a
-daily check that names it as the latest, while updates are on and no trial runs, it
-downloads that release's archive again, checked against the index in the same way, and
-takes out `ovenlight-connector-<version>/uninstall.sh` (`uninstall.ps1` on Windows) by its
-exact name. It writes the file as `uninstall.sh.next` in `~/ovenlight-connector`, outside
-the state directory, and renames it over the script there, only when that is a regular
-file; a folder without the script is left alone. A download that works settles the
-release, even if the script then can't be written, and a failed download is tried again at
-the next daily check. A fresh install brings its own script, so it downloads nothing. The
+check that names it as the latest, while updates are on and no trial runs, it downloads
+that release's archive again, checked against the index in the same way, and takes out
+`ovenlight-connector-<version>/uninstall.sh` (`uninstall.ps1` on Windows) by its exact
+name. It writes the file as `uninstall.sh.next` in `~/ovenlight-connector`, outside the
+state directory, and renames it over the script there, only when that is a regular file. A
+folder without the script is left alone. A failed download is tried again at the next
+check. A script that can't be written is tried again at the next 2 checks, 3 in all, and
+then the release is settled with the script as it was, so the archive is downloaded at
+most 3 times for it. A fresh install brings its own script, so it downloads nothing. The
 bytes are the release's own, so the Windows script keeps its code signature, and it is the
 script you later run, as administrator on Windows. A newer release named by the index
 leaves the script to that release.
@@ -845,8 +846,9 @@ each system):
 - `update.json`: the index accepted last, the minute of the daily check, when this
   computer first saw its latest release named, the last check, the last update and the
   last failure, and `unpacked`, the release whose uninstall script in
-  `~/ovenlight-connector` it has settled. One that can't be read is set aside as
-  `update.json.bad`, and the updater starts afresh.
+  `~/ovenlight-connector` it has settled, and `unpackTries`, the failed writes of it so
+  far. One that can't be read is set aside as `update.json.bad`, and the updater starts
+  afresh.
 - `updates-off`: there while updates are off.
 - `update-trial.json`: an update's trial, while the new release proves itself.
 
@@ -860,14 +862,15 @@ In its `bin` folder, beside the connector's binary:
 - On Windows, `ovenlight.old-<number>.exe`: older binaries moved aside, deleted at the
   next update or install.
 
-In `~/ovenlight-connector`, where the install command unpacks a release:
-`uninstall.sh.next` (`uninstall.ps1.next`), the uninstall script while it is renamed into
-place.
-
 Only you can read them, as with the rest of the state directory. The install scripts
 remove a trial and `ovenlight.prev` before they install, so the connector they install is
 never rolled back. The uninstall scripts remove all but `update.json`, `update.json.bad`
 and `updates-off`, which `--purge` deletes too.
+
+Outside the state directory, in `~/ovenlight-connector`, where the install command
+unpacks a release, `uninstall.sh.next` (`uninstall.ps1.next`) is the uninstall script while
+it is renamed into place. It holds the public release script, which other users on the
+computer may be able to read.
 
 ### What it sends
 
@@ -880,11 +883,12 @@ the connector still knows when its release has a security problem. An update fet
 archive, whose name and folder show this computer's system (on Linux and Windows, its
 processor type too) and the version it installs. It fetches the index again just before
 the download, unless it has just checked, and once more just before it installs. After an
-update, once per release, it also fetches the archive for the uninstall script. Like any
-request, each shows downloads.ovenlight.app the computer's IP address. Apart from that,
-the connector contacts ovenlight.app or its subdomains only at relay.ovenlight.app, and
-only while a Pilot Light purchase is stored on it (see [Pilot Light](#pilot-light)).
-`ovenlight doctor` fetches nothing.
+update it also fetches the archive for the uninstall script, once for a release, or up to
+3 times if the script can't be written. Like any request, each shows
+downloads.ovenlight.app the computer's IP address. Apart from that, the connector contacts
+ovenlight.app or its subdomains only at relay.ovenlight.app, and only while a Pilot Light
+purchase is stored on it, or once more to stop the sleep alert after one is forgotten (see
+[Pilot Light](#pilot-light)). `ovenlight doctor` fetches nothing.
 
 ## The MCP server
 
