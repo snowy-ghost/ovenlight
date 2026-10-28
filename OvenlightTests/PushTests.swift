@@ -597,7 +597,11 @@ final class PushRegistrationTests: XCTestCase {
         addTeardownBlock { @MainActor in await nodes.removeGuest(id) }
         XCTAssertNotNil(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: id, sharedBy: "Riley"))
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true), "registered for its notifications")
-        nodes.memberships.update(id) { $0.joined = true }
+        // Joined, with no invite waiting: one would keep the membership (`testALostLoginKeepsTheInvitesWaiting`).
+        nodes.memberships.update(id) {
+            $0.joined = true
+            $0.pendingClaims = []
+        }
 
         try XCTUnwrap(nodes.guestNode(id)).onLoginLost()
         for _ in 0..<50 where nodes.guestNode(id) != nil { try await Task.sleep(for: .milliseconds(100)) }
