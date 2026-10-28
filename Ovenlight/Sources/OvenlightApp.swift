@@ -228,6 +228,15 @@ final class Router: ObservableObject {
         appsChanged(apps)
     }
 
+    /// The trial reminder's tap: the Pilot Light screen, once nothing holds the screen.
+    func openPilotLight() {
+        guard holds.isEmpty else {
+            held = { [weak self] in self?.openPilotLight() }
+            return
+        }
+        present(.pilotLight)
+    }
+
     /// A tapped notification: its app, at its page. One for an app no longer listed opens
     /// nothing, then or if the app comes back.
     func openNotification(host: String, path: String?, apps: [WebApp]) {
