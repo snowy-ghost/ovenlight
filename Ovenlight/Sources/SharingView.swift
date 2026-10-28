@@ -711,7 +711,7 @@ struct InviteComposer: View {
 
     @ViewBuilder private func footer(_ text: String) -> some View {
         if let error {
-            Label(error, systemImage: "exclamationmark.triangle.fill").labelStyle(.warning)
+            ProblemLabel(error)
         } else {
             Text(text)
         }
@@ -759,10 +759,18 @@ struct InviteComposer: View {
 struct InviteResultView: View {
     let result: AdminShareResult
     let appName: String
+    /// Made once: each tap here draws the view again.
+    private let code: UIImage?
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
     @State private var sent = false
     @State private var confirmingClose = false
+
+    init(result: AdminShareResult, appName: String) {
+        self.result = result
+        self.appName = appName
+        code = result.link.flatMap(QRCode.image(for:))
+    }
 
     private var invite: AdminInvite { result.invite }
 
@@ -779,7 +787,7 @@ struct InviteResultView: View {
                             .foregroundStyle(Color.secondaryText)
                     }
                     .multilineTextAlignment(.center)
-                    if let link = result.link, let code = QRCode.image(for: link) {
+                    if let code {
                         Image(uiImage: code)
                             .interpolation(.none)
                             .resizable()
@@ -795,12 +803,16 @@ struct InviteResultView: View {
                             .multilineTextAlignment(.center)
                     }
                     VStack(spacing: 10) {
-                        ShareLink(item: result.message, subject: Text("\(appName) in Ovenlight")) {
+                        // A button rather than a ShareLink, so however it's activated, VoiceOver
+                        // included, the link counts as sent.
+                        Button {
+                            sent = true
+                            share()
+                        } label: {
                             Label("Send Invite", systemImage: "square.and.arrow.up")
                                 .font(.headline)
                                 .frame(maxWidth: .infinity)
                         }
-                        .simultaneousGesture(TapGesture().onEnded { sent = true })
                         .buttonStyle(.ovenlightProminent)
                         .buttonBorderShape(.capsule)
                         .controlSize(.large)
@@ -845,15 +857,40 @@ struct InviteResultView: View {
         .interactiveDismissDisabled(!sent)
         .holdingLinks(!sent)
     }
+
+    /// The share sheet for the invite's message, over this sheet.
+    private func share() {
+        var top = OverlayPresenter.pageWindow?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        let message = InviteMessage(message: result.message, subject: "\(appName) in Ovenlight")
+        top?.present(UIActivityViewController(activityItems: [message], applicationActivities: nil), animated: true)
+    }
+}
+
+/// An invite's message, with the subject an email of it takes.
+private final class InviteMessage: NSObject, UIActivityItemSource {
+    let message: String
+    let subject: String
+
+    init(message: String, subject: String) {
+        self.message = message
+        self.subject = subject
+    }
+
+    func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { message }
+    func activityViewController(_ controller: UIActivityViewController, itemForActivityType type: UIActivity.ActivityType?) -> Any? { message }
+    func activityViewController(_ controller: UIActivityViewController, subjectForActivityType type: UIActivity.ActivityType?) -> String { subject }
 }
 
 enum QRCode {
+    private static let context = CIContext()
+
     static func image(for text: String) -> UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
-              let cgImage = CIContext().createCGImage(output, from: output.extent) else { return nil }
+              let cgImage = context.createCGImage(output, from: output.extent) else { return nil }
         return UIImage(cgImage: cgImage)
     }
 }

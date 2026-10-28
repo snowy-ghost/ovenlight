@@ -415,11 +415,9 @@ struct AddAppView: View {
                             .announcing(isInsecure ? Self.insecureWarning : nil)
                     } footer: {
                         if isInsecure {
-                            Label(Self.insecureWarning, systemImage: "exclamationmark.triangle.fill")
-                                .labelStyle(.warning)
+                            ProblemLabel(Self.insecureWarning)
                         } else if refused {
-                            Label(AppAddress.notYourComputer, systemImage: "exclamationmark.triangle.fill")
-                                .labelStyle(.warning)
+                            ProblemLabel(AppAddress.notYourComputer)
                         } else {
                             Text("Ovenlight fetches the app’s name and icon from its web manifest. Each app gets its own private storage.")
                         }

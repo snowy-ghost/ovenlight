@@ -605,12 +605,10 @@ struct PilotLightComputers: View {
                 ForEach(hosts, id: \.self) { host in
                     switch computers[host] {
                     case .tooOld:
-                        Label(PilotLightCopy.tooOld(apps: names(on: host)), systemImage: "exclamationmark.triangle.fill")
-                            .labelStyle(.warning)
+                        ProblemLabel(PilotLightCopy.tooOld(apps: names(on: host)))
                     case .status(let status):
                         if status.refused {
-                            Label(PilotLightCopy.refused(apps: names(on: host)), systemImage: "exclamationmark.triangle.fill")
-                                .labelStyle(.warning)
+                            ProblemLabel(PilotLightCopy.refused(apps: names(on: host)))
                         }
                         ForEach(status.apps, id: \.slug) { counts in
                             PilotLightAppRow(name: name(of: counts.slug, on: host), counts: counts)
