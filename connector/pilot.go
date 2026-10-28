@@ -50,8 +50,12 @@ const (
 	// sleep's alert they bring no other.
 	wakeQuiet = 10 * time.Minute
 	// stopAfterCut is how long the stop waits after a check-in it cut short, within
-	// awaitHeartbeatStop's 8 seconds with the stop's own 5.
+	// awaitHeartbeatEnd's 8 seconds with the stop's own 5.
 	stopAfterCut = 2 * time.Second
+	// restartGrace is how long the last check-in as the connector stops holds the sleep
+	// alert, so a restart or an update brings none, and one that never comes back, as at
+	// a FileVault Mac's login window, brings it then.
+	restartGrace = 15 * time.Minute
 	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
 	// every minute while the relay may hold a watch, or else askRenewal's hourly ask,
 	// which bypasses hold. A day after the first look at a held alert the relay forgets
@@ -176,6 +180,10 @@ type pilot struct {
 	counts        *pilotCounts  // what the owner's card shows (pilot_counts.go)
 	// loopDone closes once the heartbeat loop has sent its last check-in or stop.
 	loopDone chan struct{}
+	// ending closes as the connector is uninstalled: the heartbeat loop stops the relay's
+	// watch and ends.
+	ending  chan struct{}
+	endOnce sync.Once
 }
 
 func openPilot(stateDir string) (*pilot, error) {
@@ -184,7 +192,7 @@ func openPilot(stateDir string) (*pilot, error) {
 		return nil, err
 	}
 	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(), wakeQuiet: wakeQuietFor(),
-		poke: make(chan struct{}, 1), tokens: map[string]string{}, lid: lidWatch{check: lidCheck}, loc: time.Local,
+		poke: make(chan struct{}, 1), ending: make(chan struct{}), tokens: map[string]string{}, lid: lidWatch{check: lidCheck}, loc: time.Local,
 		relay: &push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector/" + version()}}
 	data, err := jsonfile.ReadFile(p.path)
 	switch {
@@ -1018,9 +1026,7 @@ func (d *daemon) markConfigRead() {
 // it, the alert is on and an owner's device takes it. It checks every 30 seconds on the
 // wall clock, so after the computer wakes it checks in within half a minute, or once
 // awake wakeQuiet if the watch sent its alert meanwhile. As the connector stops, it cuts
-// short any check-in under way and sends the stop itself, under that check-in's purchase
-// if it may have armed the watch. The stop waits a moment for that check-in, but nothing
-// makes the relay take them in order.
+// short any check-in under way and ends with endHeartbeat's request.
 func (d *daemon) heartbeatLoop() {
 	p := d.pilot
 	p.mu.Lock()
@@ -1034,7 +1040,10 @@ func (d *daemon) heartbeatLoop() {
 		case <-d.configRead:
 		case <-time.After(configReadWait):
 		case <-d.stopping():
-			d.stopHeartbeat()
+			d.endHeartbeat()
+			return
+		case <-p.ending:
+			d.endHeartbeat()
 			return
 		}
 	}
@@ -1049,7 +1058,10 @@ func (d *daemon) heartbeatLoop() {
 		cancel()
 		select {
 		case <-d.stopping():
-			d.stopHeartbeat()
+			d.endHeartbeat()
+			return
+		case <-p.ending:
+			d.endHeartbeat()
 			return
 		case <-tick.C:
 		case <-p.poke:
@@ -1058,12 +1070,15 @@ func (d *daemon) heartbeatLoop() {
 }
 
 // untilStop is a context for one of the loop's requests to the relay, which ends as the
-// connector stops, so the loop goes on to send the stop before the process exits.
+// connector stops or is uninstalled, so the loop goes on to its last request before the
+// process exits.
 func (d *daemon) untilStop(timeout time.Duration) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	go func() {
 		select {
 		case <-d.stopping():
+			cancel()
+		case <-d.pilot.ending:
 			cancel()
 		case <-ctx.Done():
 		}
@@ -1079,7 +1094,11 @@ func (p *pilot) noteAwake() {
 	p.wake.note(now, 3*time.Minute)
 }
 
-func (d *daemon) heartbeat() {
+func (d *daemon) heartbeat() { d.checkInFor(0) }
+
+// checkInFor is the heartbeat's check-in. With a grace, as the connector stops, it is
+// the last: one that holds the alert for that long, sent only while the watch is armed.
+func (d *daemon) checkInFor(grace time.Duration) {
 	p := d.pilot
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
 	p.mu.Lock()
@@ -1124,8 +1143,10 @@ func (d *daemon) heartbeat() {
 		p.sleepHeld, p.lineFull, p.watchedElsewhere = 0, "", false
 		p.mu.Unlock()
 		return
+	case grace > 0 && !(want && armed):
+		return // the relay's watch, if any, stays as it is
 	case since < time.Minute:
-		return // the relay takes one check-in a minute
+		return // the relay takes one check-in a minute: its watch's due time stands
 	case !want && !mayHold && stopFailed && since < time.Hour:
 		return // the relay holds no alert from this watch by now: its stop goes hourly
 	case want && !armed && now.Sub(awake) < p.wakeQuiet:
@@ -1134,11 +1155,14 @@ func (d *daemon) heartbeat() {
 		return // asked again hourly: a place can free up, as when another connector stops
 	case want && line == full && !dirty && since < time.Hour:
 		return // asked again hourly: a place on the 10-phone line frees up 30 days after its phone's last alert
-	case want && watched == proof && since < p.every && !dirty && refused != proof:
+	case grace == 0 && want && watched == proof && since < p.every && !dirty && refused != proof:
 		return
 	}
 	p.dirty.Store(false)
-	ctx, cancel := d.untilStop(30 * time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) // the connector is stopping
+	if grace == 0 {
+		ctx, cancel = d.untilStop(30 * time.Second)
+	}
 	defer cancel()
 	// A watch no longer wanted (the alert off, the purchase forgotten) stops under the
 	// proof that holds it.
@@ -1151,11 +1175,14 @@ func (d *daemon) heartbeat() {
 		log.Printf("Pilot Light: %v", err)
 		return
 	}
-	// The alert would land two check-ins and a minute on. In quiet hours, the relay holds
-	// it until they end.
+	// The alert would land two check-ins and a minute on, after any grace. In quiet hours,
+	// the relay holds it until they end.
 	var quietUntil time.Time
 	if quiet != nil {
-		quietUntil = quiet.end(now.Add(2*p.every + time.Minute).In(p.loc))
+		quietUntil = quiet.end(now.Add(grace + 2*p.every + time.Minute).In(p.loc))
+	}
+	if grace > 0 && quietUntil.Before(now.Add(grace)) {
+		quietUntil = now.Add(grace)
 	}
 	msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), Key: key, ID: push.NewID(), At: now.Unix()}
 	if !quietUntil.IsZero() {
@@ -1289,8 +1316,28 @@ func refusedForGood(err error) bool {
 	return errors.As(err, &e) && (e.Status == http.StatusBadRequest || e.Status == http.StatusPaymentRequired || e.Status == http.StatusForbidden)
 }
 
-// stopHeartbeat tells the relay the connector is stopping on purpose, so no sleep alert
-// follows. The heartbeat loop calls it as it ends.
+// endHeartbeat is the heartbeat loop's last request. An uninstall, which a person does
+// on purpose, stops the relay's watch, so no sleep alert follows. Any other stop, as the
+// computer restarts or shuts down or an update swaps the binary, can't tell whether the
+// connector comes back, so the watch stays, held restartGrace by one last check-in.
+func (d *daemon) endHeartbeat() {
+	select {
+	case <-d.pilot.ending:
+		d.stopHeartbeat()
+	default:
+		d.checkInFor(restartGrace)
+	}
+}
+
+// uninstalling has the heartbeat loop stop the relay's watch and end, as the uninstall
+// scripts ask before they remove the service, and waits for it a few seconds at most.
+func (d *daemon) uninstalling() {
+	d.pilot.endOnce.Do(func() { close(d.pilot.ending) })
+	d.awaitHeartbeatEnd()
+}
+
+// stopHeartbeat tells the relay to stop watching this computer, so no sleep alert
+// follows.
 func (d *daemon) stopHeartbeat() {
 	p := d.pilot
 	p.mu.Lock()
@@ -1322,14 +1369,14 @@ func (d *daemon) stopHeartbeat() {
 	p.st = st
 }
 
-// awaitHeartbeatStop waits, a few seconds at most, for the heartbeat loop's stop, or
-// sends it here when no loop runs.
-func (d *daemon) awaitHeartbeatStop() {
+// awaitHeartbeatEnd waits, a few seconds at most, for the heartbeat loop's last request,
+// or sends it here when no loop runs.
+func (d *daemon) awaitHeartbeatEnd() {
 	d.pilot.mu.Lock()
 	done := d.pilot.loopDone
 	d.pilot.mu.Unlock()
 	if done == nil {
-		d.stopHeartbeat()
+		d.endHeartbeat()
 		return
 	}
 	select {

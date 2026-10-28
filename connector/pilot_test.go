@@ -1573,29 +1573,50 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 	}
 }
 
-// The heartbeat loop sends the stop itself, after its last check-in, so a check-in can't
-// land after the stop and arm the alarm again.
-func TestTheLoopStopsLast(t *testing.T) {
-	d, relay, _ := pilotDaemon(t)
-	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
-	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	go d.heartbeatLoop()
-	waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) > 0 }, "a check-in")
-	close(d.stopping())
-	d.awaitHeartbeatStop()
-	relay.mu.Lock()
-	last := relay.requests[len(relay.requests)-1]
-	relay.mu.Unlock()
-	if last.Path != "/v1/heartbeat/stop" || d.pilot.st.Watched != "" {
-		t.Fatalf("the last request was %s, watched %q", last.Path, d.pilot.st.Watched)
+// A connector that stops, as its computer restarts or an update swaps it, sends no stop:
+// a restart can end at a login window and never come back. Its last check-in holds the
+// alert for restartGrace, or until quiet hours end if it would land in them, and the
+// watch stays.
+func TestStoppingHoldsTheAlertForARestart(t *testing.T) {
+	ny := zone(t, "America/New_York")
+	for _, c := range []struct {
+		name     string
+		at, want time.Time
+	}{
+		{"by day", time.Date(2026, 10, 27, 15, 0, 0, 0, ny), time.Date(2026, 10, 27, 15, 15, 0, 0, ny)},
+		{"before quiet hours", time.Date(2026, 10, 27, 22, 40, 0, 0, ny), time.Date(2026, 10, 28, 7, 0, 0, 0, ny)},
+	} {
+		d, relay, clock := pilotDaemon(t)
+		d.pilot.loc = ny
+		clock.t = c.at.Add(-2 * time.Minute)
+		phone := newDevice(t, "a1")
+		register(d.nodes["coach"], ownerID, phone.body(true))
+		d.pilot.setProof(signedTransaction(monthly, c.at.Add(300*24*time.Hour)))
+		d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}})
+		go d.heartbeatLoop()
+		waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) > 0 }, "a check-in")
+		clock.add(2 * time.Minute)
+		close(d.stopping())
+		d.awaitHeartbeatEnd()
+		beats := relay.calls("/v1/heartbeat")
+		last := beats[len(beats)-1].Body
+		if stops := relay.calls("/v1/heartbeat/stop"); len(stops) != 0 || len(beats) != 2 || last["quietUntil"] != float64(c.want.Unix()) || d.pilot.st.Watched == "" {
+			t.Fatalf("%s: %d stops, %d check-ins, the last's quietUntil %v (want %d), watched %q", c.name, len(stops), len(beats), last["quietUntil"], c.want.Unix(), d.pilot.st.Watched)
+		}
+		var msg push.DownMessage
+		openMessage(t, phone, last["down"].([]any)[0].(map[string]any)["sealed"].(string), &msg)
+		if msg.Until != c.want.Unix() || msg.At != c.at.Unix() {
+			t.Fatalf("%s: the last alert = %+v", c.name, msg)
+		}
 	}
 }
 
-// A check-in under way as the connector stops ends with the stop, so the loop still sends
-// the stop itself, and a deliberate stop brings no sleep alert. That holds for a check-in
-// that would arm the watch too: it may have reached the relay, so the stop goes under it,
-// a moment later, so the check-in likely gets there first.
-func TestStoppingCutsASlowCheckIn(t *testing.T) {
+// Uninstalling cuts short a check-in under way and ends with the stop, so the loop still
+// sends the stop itself, and an uninstall brings no sleep alert, nor does the shutdown
+// after it. That holds for a check-in that would arm the watch too: it may have reached
+// the relay, so the stop goes under it, a moment later, so the check-in likely gets there
+// first.
+func TestUninstallingCutsASlowCheckIn(t *testing.T) {
 	for _, arming := range []bool{false, true} {
 		d, _, clock := pilotDaemon(t)
 		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
@@ -1635,14 +1656,22 @@ func TestStoppingCutsASlowCheckIn(t *testing.T) {
 			t.Fatal("no check-in")
 		}
 		stopped := time.Now()
-		close(d.stopping())
+		if reply := d.handlePilotControl(controlRequest{Cmd: "uninstalling"}, controlReply{OK: true}); reply.Error != "" {
+			t.Fatal(reply.Error)
+		}
 		select {
 		case <-d.pilot.loopDone:
 		case <-time.After(6 * time.Second):
 			t.Fatal("the loop is still in its check-in")
 		}
-		if wait := time.Duration(stopAt.Load() - stopped.UnixNano()); stops.Load() != 1 || wait < 1500*time.Millisecond {
-			t.Errorf("arming %v: %d stops, %v after the cut", arming, stops.Load(), wait)
+		if wait := time.Duration(stopAt.Load() - stopped.UnixNano()); stops.Load() != 1 || wait < 1500*time.Millisecond || d.pilot.st.Watched != "" {
+			t.Errorf("arming %v: %d stops, %v after the cut, watched %q", arming, stops.Load(), wait, d.pilot.st.Watched)
+		}
+		arrivals := len(arrived)
+		close(d.stopping())
+		d.awaitHeartbeatEnd()
+		if len(arrived) != arrivals || stops.Load() != 1 {
+			t.Errorf("arming %v: the shutdown after uninstalling sent more", arming)
 		}
 		close(done) // first, so Close needn't wait on the check-in
 		slow.Close()

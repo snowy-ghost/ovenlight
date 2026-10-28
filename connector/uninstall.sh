@@ -8,12 +8,18 @@
 # tailnet, offline, until you remove them in the admin console).
 set -euo pipefail
 
+# First the connector tells Pilot Light's relay to stop watching this computer, which a
+# stop alone leaves watching, so no sleep alert follows. An older connector, or none
+# running, has nothing to say.
+stop_sleep_watch() { "$support/bin/ovenlight" pilot-light uninstalling --state "$support" >/dev/null 2>&1 || true; }
+
 case "$(uname -s)" in
 Darwin)
   label=com.snowyghost.ovenlight.connector
   support="$HOME/Library/Application Support/ovenlight"
   data=("$support" "$HOME/.config/ovenlight" "$HOME/Library/Logs/ovenlight.log" "$HOME/Library/Logs/ovenlight.log.1"
     "$HOME/Library/Logs/ovenlight.stderr.log" "$HOME/Library/Logs/ovenlight")
+  stop_sleep_watch
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
   rm -f "$HOME/Library/LaunchAgents/$label.plist"
   ;;
@@ -25,6 +31,7 @@ Linux)
     echo "uninstall.sh can't reach your user's systemd to stop the connector: run it in a login of your own (a desktop or SSH login, not sudo or su)" >&2
     exit 1
   fi
+  stop_sleep_watch
   systemctl --user disable --now --quiet "$label" 2>/dev/null || true
   # Where install.sh put the unit: where your user's systemd looks, by its own environment.
   unit_config="$(sed -n 's/^XDG_CONFIG_HOME=//p' <<<"$manager_env")"

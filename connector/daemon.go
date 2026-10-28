@@ -255,7 +255,7 @@ func lockStateDir(stateDir string) (*os.File, error) {
 // other mutators do, so it waits for a reload or conversion that is still starting a node.
 func (d *daemon) shutdown() {
 	close(d.stopping())
-	d.awaitHeartbeatStop()
+	d.awaitHeartbeatEnd()
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
 	var procs sync.WaitGroup
@@ -582,7 +582,7 @@ func (d *daemon) handleControl(conn net.Conn) {
 		reply.EnvError = d.procs.envError()
 		v := d.pilotView()
 		reply.PilotLight = &v
-	case "notify", "pilot-light":
+	case "notify", "pilot-light", "uninstalling":
 		reply = d.handlePilotControl(req, reply)
 	case "share", "share-cancel", "guests", "guests-move", "revoke", "make-shareable", "health", "sync":
 		reply = d.handleSharingControl(req, reply)

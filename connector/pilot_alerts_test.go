@@ -463,9 +463,13 @@ func TestPilotLightCommandArgs(t *testing.T) {
 		"alerts quiet":             "usage",
 		"alerts quiet 23:00":       "usage",
 		"alerts maybe":             "usage",
+		"uninstalling":             "uninstalling",
 	} {
 		req, err := pilotLightRequest(strings.Fields(args))
 		got := string(req.Alerts)
+		if req.Cmd != "pilot-light" {
+			got = req.Cmd
+		}
 		if err != nil {
 			got = strings.Fields(err.Error())[0]
 			got = strings.TrimSuffix(got, ":")
@@ -813,6 +817,6 @@ func TestHeartbeatWaitsForTheConfig(t *testing.T) {
 			t.Fatalf("config read %v: the check-in carried %d alerts", read, down)
 		}
 		close(d.stopping())
-		d.awaitHeartbeatStop()
+		d.awaitHeartbeatEnd()
 	}
 }

@@ -24,7 +24,7 @@ type notifyRequest struct {
 	Path     string   `json:"path,omitempty"`
 }
 
-// handlePilotControl answers the notify and pilot-light control commands.
+// handlePilotControl answers the notify, pilot-light and uninstalling control commands.
 func (d *daemon) handlePilotControl(req controlRequest, reply controlReply) controlReply {
 	switch req.Cmd {
 	case "notify":
@@ -46,6 +46,8 @@ func (d *daemon) handlePilotControl(req controlRequest, reply controlReply) cont
 			return controlReply{Error: err.Error()}
 		}
 		reply.Notified = &sent
+	case "uninstalling":
+		d.uninstalling()
 	case "pilot-light":
 		if req.Alerts != nil {
 			change, err := parseAlertSettings(req.Alerts)
@@ -198,6 +200,10 @@ func pilotLightRequest(pos []string) (controlRequest, error) {
 	switch {
 	case len(pos) == 0:
 		return req, nil
+	case len(pos) == 1 && pos[0] == "uninstalling":
+		// What the uninstall scripts run before they remove the service, so the relay stops
+		// watching this computer and no sleep alert follows. It isn't in the usage.
+		return controlRequest{Cmd: "uninstalling"}, nil
 	case len(pos) == 2 && pos[0] == "alerts" && (pos[1] == "on" || pos[1] == "off"):
 		change = map[string]bool{"on": pos[1] == "on"}
 	case len(pos) == 3 && pos[0] == "alerts" && pos[1] == "quiet" && pos[2] == "off":

@@ -580,10 +580,13 @@ one someone shared, when its host is a `ts.net` name:
   the relay sends if the check-ins stop. `key` is the computer's own random ID, also sent
   in the clear as the message's `collapse`. When the alert would land in the owner's quiet
   hours, the check-in adds `quietUntil`, their end in Unix seconds, also sealed as
-  `until`, and the relay waits two check-ins and a minute past it. A check-in the relay
-  takes after it sent the alert answers `alertedAt`, and the connector then sends each
-  phone one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the
-  same `collapse`, so APNs and the phone put it in the alert's place.
+  `until`, and the relay waits two check-ins and a minute past it. The last check-in as
+  the connector stops, for a restart or an update, sends a `quietUntil` at least 15
+  minutes on, so a restart that comes back brings no alert. An uninstall stops the watch
+  (`POST /v1/heartbeat/stop`), so none follows. A check-in the relay takes after it sent
+  the alert answers `alertedAt`, and the connector then sends each phone one all-clear,
+  `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same `collapse`, so
+  APNs and the phone put it in the alert's place.
 - **The purchase:** Ovenlight sends a proof (`PUT /v1/pilot-light`) only to the owner's
   computers whose Pilot Light isn't active: the phone's own purchase or, with none, one an
   active computer holds, whatever store sold it. It checks after a purchase or a renewal,
