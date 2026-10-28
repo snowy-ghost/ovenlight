@@ -1806,6 +1806,40 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Fatal("a refused starter stayed")
 			}
 		}},
+		{"14 an off owed while the app is written", func(t *testing.T, s *scene) {
+			// The off a person with no copy is owed goes again after its wait, however often
+			// the app is written: pacing never holds one back.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			a := s.apps["coach"]
+			a.mu.Lock()
+			a.refuses = "Sam"
+			a.mu.Unlock()
+			slot := slotOf(t, tablet.device)
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == slot {
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+				}
+				return nil
+			})
+			for range 2 {
+				s.write("coach")
+				s.round(mailboxPace)
+			}
+			s.refusePut(nil)
+			busy := s.clock.now()
+			tablet.want = mailbox.KindOff
+			for s.manifest(tablet).Kind != mailbox.KindOff && s.clock.now().Sub(busy) < mailboxPace {
+				s.write("coach")
+				s.tick(10 * time.Second)
+			}
+			if took := s.clock.now().Sub(busy); took > mailboxRetry+10*time.Second {
+				t.Errorf("the off went %v after the relay was busy", took)
+			}
+		}},
 		{"15 restart", func(t *testing.T, s *scene) {
 			s.keepWarm("coach", keepWarmEveryone)
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
@@ -2080,38 +2114,27 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("the edit went %v after it was made", took)
 			}
 		}},
-		{"14 an off owed while the app is written", func(t *testing.T, s *scene) {
-			// The off a person with no copy is owed goes again after its wait, however often
-			// the app is written: pacing never holds one back.
-			s.keepWarm("coach", keepWarmEveryone)
-			s.phone("coach", ownerID, "Alex", "a1", true)
-			s.guest("coach", "Sam", samDev)
-			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+		{"18 two edits after a write that changed nothing, a pace on", func(t *testing.T, s *scene) {
+			// A copy is early only within the pace of the copy before it, whatever built in
+			// between: after a build that sent nothing a pace on, two edits a few minutes apart
+			// each go a quiet minute on.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)
 			a := s.apps["coach"]
-			a.mu.Lock()
-			a.refuses = "Sam"
-			a.mu.Unlock()
-			slot := slotOf(t, tablet.device)
-			s.refusePut(func(name string, _ []byte) *push.Error {
-				if name == slot {
-					return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+			start := s.clock.now()
+			s.clock.add(17 * time.Minute)
+			s.write("coach")
+			a.writes.Add(-1) // the start page doesn't change
+			s.tick(10 * time.Second)
+			for _, at := range []time.Duration{19 * time.Minute, 22 * time.Minute} {
+				s.clock.add(start.Add(at).Sub(s.clock.now()))
+				s.write("coach")
+				for !s.current(owner) && s.clock.now().Sub(start) < at+mailboxPace {
+					s.tick(10 * time.Second)
 				}
-				return nil
-			})
-			for range 2 {
-				s.write("coach")
-				s.round(mailboxPace)
-			}
-			s.refusePut(nil)
-			busy := s.clock.now()
-			tablet.want = mailbox.KindOff
-			for s.manifest(tablet).Kind != mailbox.KindOff && s.clock.now().Sub(busy) < mailboxPace {
-				s.write("coach")
-				s.tick(10 * time.Second)
-			}
-			if took := s.clock.now().Sub(busy); took > mailboxRetry+10*time.Second {
-				t.Errorf("the off went %v after the relay was busy", took)
+				if took := s.clock.now().Sub(start) - at; took > mailboxAfterWrite+10*time.Second {
+					t.Errorf("the edit at %v went %v after it was made", at, took)
+				}
 			}
 		}},
 		{"18 steady state, content changing at every build", func(t *testing.T, s *scene) {

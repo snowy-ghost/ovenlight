@@ -126,11 +126,14 @@ type wait struct {
 	off     bool // the app has no copy for the person: their slots that held one hold off
 }
 
-// pace is a device's last copy, and whether it went early: within the pace of the one
-// before, after a quiet minute.
+// pace is a device's last build that ended, which the pace counts from (see mayCopy),
+// and its last copy: when it went, and whether it went early, within the pace of the copy
+// before. A build that sent nothing moves only the stamp, so it never makes the next copy
+// early.
 type pace struct {
 	stamp
-	early bool
+	copied time.Time
+	early  bool
 }
 
 func openMailbox(stateDir string) (*mailboxState, error) {
@@ -203,6 +206,7 @@ func (b *mailboxState) setBack(now time.Time) {
 	}
 	for key, p := range b.paced {
 		asOf(&p.at)
+		asOf(&p.copied)
 		b.paced[key] = p
 	}
 	for _, asked := range b.asked {
@@ -295,8 +299,9 @@ func (b *mailboxState) waiting(key, app string, now time.Time) bool {
 }
 
 // mayCopy is whether the device or starter by key may take a copy now: none since start,
-// its last a pace ago, or, its last not early, the app written to since and then quiet
-// mailboxAfterWrite, so the last edit goes before the computer can sleep.
+// its last build a pace ago, or, its last copy not early, the app written to since that
+// build and then quiet mailboxAfterWrite, so the last edit goes before the computer can
+// sleep.
 func (b *mailboxState) mayCopy(key, app string, now time.Time) bool {
 	p, ok := b.paced[key]
 	if !ok || now.Sub(p.at) >= mailboxPace {
@@ -724,10 +729,9 @@ func (r *boxRound) asked(at []time.Time) int {
 // finish notes what the round leaves for the next: each job's outcome, and whether it
 // left something undone. A job tried is stamped, a nanosecond apart in the order tried,
 // so one slow to build sinks behind the rest. One that didn't finish goes again after its
-// wait (see consider). One that ended counts against its devices' pace, as a copy that
-// wasn't early if it sent none, so writes that change nothing, or end a wait for a person
-// with no copy, don't bring a build every round, and the device keeps its early copy for
-// the next edit.
+// wait (see consider). One that ended counts against its devices' pace even if it sent
+// nothing, so writes that change nothing, or end a wait for a person with no copy, don't
+// bring a build every round, while the device keeps its early copy for the next edit.
 func (r *boxRound) finish() {
 	box := r.d.pilot.box
 	for _, jobs := range r.jobs {
@@ -738,13 +742,13 @@ func (r *boxRound) finish() {
 			o, ended := r.outcome[j.key]
 			for _, key := range j.to {
 				box.built[key] = stamp{r.now.Add(time.Duration(i)), r.gen}
-				// One that sent nothing leaves a stamp this round made, and an early copy's
-				// within the pace, as they are.
+				// One that sent nothing leaves a copy this round sent, and an early copy within
+				// its pace, as they are.
 				paced := j.paced(key)
-				last, ok := box.paced[paced]
-				kept := ok && (last.early && r.now.Sub(last.at) < mailboxPace || last.gen == r.gen && last.at.Equal(r.now))
+				last := box.paced[paced]
+				kept := last.copied.Equal(r.now) || last.early && r.now.Sub(last.copied) < mailboxPace
 				if ended && o <= jobNoCopy && !kept {
-					box.paced[paced] = pace{stamp: r.stamp()}
+					box.paced[paced] = pace{stamp: r.stamp(), copied: last.copied}
 				}
 			}
 		}
@@ -1303,8 +1307,8 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 // A refusal counts as early, so the next try waits the pace out.
 func (r *boxRound) pace(t *boxTarget, refused bool) {
 	box, paced := r.d.pilot.box, t.job.paced(t.key)
-	last, ok := box.paced[paced]
-	box.paced[paced] = pace{stamp: r.stamp(), early: refused || ok && r.now.Sub(last.at) < mailboxPace}
+	last := box.paced[paced]
+	box.paced[paced] = pace{stamp: r.stamp(), copied: r.now, early: refused || r.now.Sub(last.copied) < mailboxPace}
 }
 
 func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox.Chunk) error {
