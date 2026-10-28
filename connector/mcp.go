@@ -178,8 +178,13 @@ func handleMCP(msg rpcMessage, p *paths) (any, *rpcError) {
 		}
 		text, ok := data.(string) // prose, such as the guide, goes as written
 		if !ok {
-			b, _ := json.MarshalIndent(data, "", "  ")
-			text = string(b)
+			// With <, > and & as written, so the agent reads the fences as tags.
+			var b strings.Builder
+			enc := json.NewEncoder(&b)
+			enc.SetEscapeHTML(false)
+			enc.SetIndent("", "  ")
+			enc.Encode(data)
+			text = strings.TrimSuffix(b.String(), "\n")
 		}
 		return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}, nil
 	}
