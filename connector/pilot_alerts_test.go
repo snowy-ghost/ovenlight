@@ -121,6 +121,36 @@ func TestSleepsWithLidChecks(t *testing.T) {
 		}
 	}
 
+	awake := []byte("[Sleep]\nAllowSuspend=no\nAllowHibernation=no\n")
+	for _, c := range []struct {
+		name string
+		fs   fstest.MapFS
+		want bool
+	}{
+		{"systemd's defaults", fstest.MapFS{}, true},
+		{"always-on.md's setting", fstest.MapFS{"etc/systemd/sleep.conf.d/stay-awake.conf": {Data: awake}}, false},
+		{"in the main file", fstest.MapFS{"etc/systemd/sleep.conf": {Data: []byte("# comment\n[Sleep]\n AllowSuspend = 0 \n")}}, false},
+		{"outside [Sleep]", fstest.MapFS{"etc/systemd/sleep.conf": {Data: []byte("[Other]\nAllowSuspend=no\n")}}, true},
+		{"a drop-in after the main file", fstest.MapFS{"etc/systemd/sleep.conf": {Data: awake},
+			"usr/lib/systemd/sleep.conf.d/10-vendor.conf": {Data: []byte("[Sleep]\nAllowSuspend=yes\n")}}, true},
+		{"drop-ins in filename order across directories", fstest.MapFS{"etc/systemd/sleep.conf.d/50-awake.conf": {Data: awake},
+			"usr/lib/systemd/sleep.conf.d/60-vendor.conf": {Data: []byte("[Sleep]\nAllowSuspend=true\n")}}, true},
+		{"a later drop-in's no", fstest.MapFS{"etc/systemd/sleep.conf.d/50-vendor.conf": {Data: []byte("[Sleep]\nAllowSuspend=yes\n")},
+			"run/systemd/sleep.conf.d/60-awake.conf": {Data: awake}}, false},
+		{"/etc's drop-in in place of /usr/lib's of the same name", fstest.MapFS{"etc/systemd/sleep.conf.d/stay-awake.conf": {Data: []byte("")},
+			"usr/lib/systemd/sleep.conf.d/stay-awake.conf": {Data: awake}}, true},
+		{"/etc's main file in place of /usr/lib's", fstest.MapFS{"etc/systemd/sleep.conf": {Data: []byte("[Sleep]\n")},
+			"usr/lib/systemd/sleep.conf": {Data: awake}}, true},
+		{"/usr/lib's main file", fstest.MapFS{"usr/lib/systemd/sleep.conf": {Data: awake}}, false},
+		{"a value systemd ignores", fstest.MapFS{"etc/systemd/sleep.conf.d/a.conf": {Data: awake},
+			"etc/systemd/sleep.conf.d/b.conf": {Data: []byte("[Sleep]\nAllowSuspend=maybe\n")}}, false},
+		{"not a .conf", fstest.MapFS{"etc/systemd/sleep.conf.d/stay-awake.conf.bak": {Data: awake}}, true},
+	} {
+		if got, err := linuxSuspends(c.fs); got != c.want || err != nil {
+			t.Errorf("%s: %v %v", c.name, got, err)
+		}
+	}
+
 	lid := func(ac, dc int) string {
 		return "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)\n" +
 			"  Subgroup GUID: 4f971e89-eebd-4455-a8de-9e59040e7347  (Power buttons and lid)\n" +

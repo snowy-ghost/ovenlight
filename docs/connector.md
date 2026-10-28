@@ -470,7 +470,9 @@ The alert is on unless the computer runs on a battery and sleeps when its lid cl
 a laptop does, which the connector checks hourly. On a Mac that's an internal battery
 with sleep not turned off (`sudo pmset -a disablesleep 1`), on Windows a battery that
 isn't a UPS with the plugged-in lid action anything but Do nothing, and on Linux any
-battery that isn't a device's, such as a mouse's. Change it in Ovenlight on your phone
+battery that isn't a device's, such as a mouse's, unless systemd is set never to suspend
+(`AllowSuspend=no` in its sleep.conf, as [a home server](always-on.md#a-computer-you-have)
+has it). Change it in Ovenlight on your phone
 (Settings, Pilot Light, then this computer's Sleep alert), or here:
 
 ```sh

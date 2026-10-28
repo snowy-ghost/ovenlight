@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"log"
+	"maps"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -239,6 +240,68 @@ func linuxBattery(fsys fs.FS) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// systemdConfDirs are where systemd looks for its configuration, first one first: a main
+// file in an earlier one is used in place of a later one's, and so is a drop-in of the same
+// name.
+var systemdConfDirs = []string{"etc", "run", "usr/local/lib", "usr/lib"}
+
+// linuxSuspends is whether systemd lets this computer suspend, as closing a laptop's lid
+// asks it to: no once sleep.conf sets AllowSuspend=no, as always-on.md has a server do.
+// fsys is the root. It reads the main file and then its drop-ins in filename order, the
+// last value systemd takes winning, as systemd merges them.
+func linuxSuspends(fsys fs.FS) (bool, error) {
+	var files []string
+	for _, dir := range systemdConfDirs {
+		name := dir + "/systemd/sleep.conf"
+		if _, err := fs.Stat(fsys, name); err == nil {
+			files = append(files, name)
+			break
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return true, err
+		}
+	}
+	dropIns := map[string]string{}
+	for _, dir := range systemdConfDirs {
+		entries, err := fs.ReadDir(fsys, dir+"/systemd/sleep.conf.d")
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return true, err
+		}
+		for _, e := range entries {
+			if _, seen := dropIns[e.Name()]; !seen && strings.HasSuffix(e.Name(), ".conf") {
+				dropIns[e.Name()] = dir + "/systemd/sleep.conf.d/" + e.Name()
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(dropIns)) {
+		files = append(files, dropIns[name])
+	}
+	suspends := true
+	for _, name := range files {
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return true, err
+		}
+		section := ""
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+				section = line
+			}
+			key, value, ok := strings.Cut(line, "=")
+			if !ok || section != "[Sleep]" || strings.TrimSpace(key) != "AllowSuspend" {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(value)) {
+			case "1", "yes", "y", "true", "t", "on":
+				suspends = true
+			case "0", "no", "n", "false", "f", "off":
+				suspends = false
+			}
+		}
+	}
+	return suspends, nil
 }
 
 // windowsLidSleeps reads `powercfg /query SCHEME_CURRENT SUB_BUTTONS LIDACTION`: whether
