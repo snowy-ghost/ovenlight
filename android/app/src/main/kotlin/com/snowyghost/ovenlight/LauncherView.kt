@@ -763,9 +763,10 @@ internal fun Confirmation(
         text = message?.let { { Text(it) } },
         confirmButton = {
             TextButton(
+                // The action first, so a dismiss can tell a confirm it started from a cancel.
                 onClick = {
-                    onDismiss()
                     action()
+                    onDismiss()
                 },
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text(confirm) }

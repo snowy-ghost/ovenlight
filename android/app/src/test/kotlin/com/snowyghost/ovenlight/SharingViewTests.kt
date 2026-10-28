@@ -500,6 +500,30 @@ class SharingViewTests {
         assertEquals(listOf("DELETE /v1/guests/p1?app=book-club&by=person", "DELETE /v1/invites/g3"), requests.map { it.line() })
     }
 
+    /** A link that fails to stop after someone's last app went says so on their page, which stays open to show it. */
+    @Test
+    fun testALinkThatFailsToStopSaysSoOnThePersonsPage() {
+        val machines = MutableStateFlow(listOf(machine))
+        answer = { request ->
+            if (request.url.encodedPath.startsWith("/v1/guests/")) {
+                machines.value = listOf(machine.copy(guests = machine.guests.copy(guests = machine.guests.guests.filter { it.person != "p2" })))
+                FetchResponse(200, """{"removed":[],"openGroups":[{"id":"g3","label":"Team"}]}""".toByteArray())
+            } else {
+                FetchResponse(400, """{"error":"the link was not stopped","code":"bad_request"}""".toByteArray())
+            }
+        }
+        val place = SharingPlace(SharingPage.People).apply { pages += SharingPage.Person(machine.id, "p2") }
+        show(state(flow = machines), place)
+        composeRule.onNodeWithContentDescription("Book Club options").performClick()
+        composeRule.onNodeWithText("Remove").performClick()
+        inDialog("Remove").performClick()
+        composeRule.waitForIdle()
+        inDialog("Stop the link").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("The link was not stopped", substring = true).assertIsDisplayed()
+        assertEquals(SharingPage.Person(machine.id, "p2"), place.pages.last())
+    }
+
     /** Android only: "This is someone else" moves a device to someone new or someone shared with, and shows the connector's refusal. */
     @Test
     fun testADeviceMovesToSomeoneElse() {

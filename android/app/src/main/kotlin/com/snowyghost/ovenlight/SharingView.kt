@@ -267,18 +267,24 @@ internal fun RemoveConfirmation(title: String, message: String, links: Int, onDi
     )
 }
 
-/** After a removal, offers to stop the group links it left open that weren't offered with it. */
+/**
+ * After a removal, offers to stop the group links it left open that weren't offered with it.
+ * Stopping them is done only once they're stopped, so a failure shows on the page that asked.
+ */
 @Composable
 internal fun OfferToStopLinks(links: List<OpenLinks>, state: SharingState, scope: CoroutineScope, onDone: () -> Unit, failed: (String) -> Unit) {
-    if (links.isEmpty()) return
+    var stopping by remember(links) { mutableStateOf(false) }
+    if (links.isEmpty() || stopping) return
     val labels = links.flatMap { it.groups }.map { it.label }
     Confirmation(
-        SharingCopy.openLinksTitle(labels.size), SharingCopy.openLinks(labels), SharingCopy.stopLinks(labels.size), onDismiss = onDone,
+        SharingCopy.openLinksTitle(labels.size), SharingCopy.openLinks(labels), SharingCopy.stopLinks(labels.size), onDismiss = { if (!stopping) onDone() },
         cancel = stringResource(R.string.not_now),
     ) {
+        stopping = true
         scope.launch {
             for (open in links) state.send(open.machine) { listOfNotNull(OpenLinks.stop(open.groups, it)) }?.let(failed)
             state.refresh()
+            onDone()
         }
     }
 }
