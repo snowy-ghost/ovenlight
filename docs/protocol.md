@@ -575,6 +575,26 @@ one someone shared, when its host is a `ts.net` name:
   whenever the owner's computers answer, and each time it comes to the front, and tries a
   computer again until it answers 200.
 
+On Android:
+
+- **Asking:** Android 13 and later start with notifications off. Once a computer's reply
+  first says an app can send this phone notifications, Ovenlight shows a line naming the
+  app, then Android's own `POST_NOTIFICATIONS` question, once. After a purchase, the
+  owner's phone asks Android's question again before Pilot Light's test notification.
+- **The keys:** one for each app, made on first use, kept in Ovenlight's own storage
+  sealed with an Android Keystore key, and left out of backups. Each app's connector gets
+  only that app's public key.
+- **Opening:** a message arrives as a Firebase data message, so Google draws nothing from
+  it. Ovenlight tries each app's key, and shows an app's message only when the key that
+  opened it is that host's, in that app's channel, with the same quiet cases as above. A
+  message it can't open is dropped.
+- **Channels:** one for each app with a connector, named after the app, and on the
+  owner's phone one for the sleep alert and one for Pilot Light. A channel turned off in
+  Android's settings, or all of Ovenlight's notifications turned off, sends `alerts` (or
+  `sleep`) as false at the next registration.
+- **A tap** opens the app at the message's `path`, under the same rule, once Ovenlight is
+  unlocked.
+
 ## When sharing ends, on the phone
 
 Ovenlight takes a shared app away when:

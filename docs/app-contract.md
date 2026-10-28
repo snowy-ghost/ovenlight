@@ -304,8 +304,8 @@ as it does while the computer is away.
 ## Notifications
 
 With the owner's Pilot Light, an app can notify the people who use it. The connector seals
-each message for each of their iPhones, so the relay that carries it to Apple's push
-service reads none of it ([security.md](security.md#pilot-light)).
+each message for each of their phones, so the relay that carries it to Apple's or Google's
+push service reads none of it ([security.md](security.md#pilot-light)).
 
 - **From an app the connector runs** (`--run`): `POST $OVENLIGHT_NOTIFY_URL` with
   `Authorization: Bearer $OVENLIGHT_NOTIFY_TOKEN` and
@@ -334,6 +334,10 @@ service reads none of it ([security.md](security.md#pilot-light)).
 - **On the iPhone,** a notification shows under the app's name, and a tap opens the app at
   `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the connector of
   each app it has, and a person turns one app's notifications off in its menu.
+- **On Android,** a notification shows under the app's name, in a channel of that app's
+  own that a person turns off in Android's settings, and a tap opens the app at `path`,
+  behind Ovenlight's lock. Android 13 and later ask the person to allow notifications
+  first, and Ovenlight registers each phone with the connector of each app it has.
 
 ## Feedback
 
