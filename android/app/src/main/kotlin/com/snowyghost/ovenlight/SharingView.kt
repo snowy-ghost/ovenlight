@@ -1,9 +1,12 @@
 package com.snowyghost.ovenlight
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.os.PersistableBundle
 import android.text.format.DateFormat
@@ -68,6 +71,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -106,6 +110,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.WriterException
@@ -1035,6 +1040,16 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
     val subject = stringResource(R.string.sharing_invite_subject, appName)
     val clipLabel = stringResource(R.string.invite_link)
     val code = remember(result.link) { result.link?.let(QRCode::image) }
+    // The Sharesheet answers only for an app picked there: backing out of it sends nothing.
+    val currentUsed by rememberUpdatedState(used)
+    DisposableEffect(Unit) {
+        val app = context.applicationContext
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = currentUsed()
+        }
+        ContextCompat.registerReceiver(app, receiver, IntentFilter(inviteSent(app)), ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { app.unregisterReceiver(receiver) }
+    }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     // No title in the bar, which the display title says below; TalkBack still hears it as the pane changes.
     GroupedScreen(
@@ -1067,10 +1082,7 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
             }
             Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
-                    onClick = {
-                        used()
-                        sendInvite(context, result.message, subject)
-                    },
+                    onClick = { sendInvite(context, result.message, subject) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1100,6 +1112,9 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
     }
 }
 
+/** What the Sharesheet broadcasts, to this app alone, once an app is picked there. */
+private fun inviteSent(context: Context) = "${context.packageName}.INVITE_SENT"
+
 /**
  * The invite through the Android Sharesheet: the connector's message, which ends with the link,
  * as its text, in a task of its own, since a target takes the person to another app. The link
@@ -1108,7 +1123,10 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
 private fun sendInvite(context: Context, message: String, subject: String) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message)
         .putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TITLE, subject)
-    context.startOrFalse(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    val picked = PendingIntent.getBroadcast(
+        context, 0, Intent(inviteSent(context)).setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    context.startOrFalse(Intent.createChooser(send, null, picked.intentSender).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 /**

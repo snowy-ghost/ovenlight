@@ -4,6 +4,8 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
+import android.os.Looper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -59,6 +61,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -591,6 +594,35 @@ class SharingViewTests {
         close.performClick()
         inDialog("Close without sending?").assertDoesNotExist()
         assertEquals(2, dismissed)
+    }
+
+    /** Backing out of the Sharesheet sends nothing, so the link still counts as unsent; an app picked there sends it. */
+    @Test
+    fun testOnlyAnAppPickedInTheSharesheetSendsTheLink() {
+        val link = "https://ovenlight.app/join#v=1&invite=i9"
+        answer = {
+            FetchResponse(
+                200,
+                """{"invite":{"id":"i9","to":"Jo","person":"p9","app":"book-club","state":"sent","expires":"${now.plusSeconds(86_400)}"},"link":"$link","message":"$link"}""".toByteArray(),
+            )
+        }
+        var dismissed = 0
+        composeRule.setContent { OvenlightTheme { InviteComposerDialog(InviteComposer(machine, club), state(), rememberCoroutineScope(), onDismiss = { dismissed += 1 }) } }
+        composeRule.onNodeWithText("Their name, like Sam").performTextInput("Jo")
+        inDialog("Create").performClick()
+        inDialog("Send invite").performClick()
+        val close = composeRule.onNodeWithContentDescription("Close")
+        close.performClick()
+        inDialog("Close without sending?").assertIsDisplayed()
+        inDialog("Keep").performClick()
+
+        val application = RuntimeEnvironment.getApplication()
+        val chooser = shadowOf(application).nextStartedActivity
+        chooser.getParcelableExtra(Intent.EXTRA_CHOOSER_RESULT_INTENT_SENDER, IntentSender::class.java)!!.sendIntent(application, 0, null, null, null)
+        shadowOf(Looper.getMainLooper()).idle()
+        close.performClick()
+        inDialog("Close without sending?").assertDoesNotExist()
+        assertEquals(1, dismissed)
     }
 
     /**
