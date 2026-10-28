@@ -478,8 +478,8 @@ a laptop does. The connector checks this hourly:
   [a home server](always-on.md#a-computer-you-have) has it, `suspend.target` masked, or
   logind not sleeping when the lid closes while plugged in.
 
-Change it in Ovenlight on your phone (Settings, Pilot Light, then this computer's Sleep
-alert), or here:
+Change the alert in Ovenlight on your phone (Settings, Pilot Light, then this computer's
+Sleep alert), or here:
 
 ```sh
 ovenlight pilot-light alerts off
