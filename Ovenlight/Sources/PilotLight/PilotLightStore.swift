@@ -176,8 +176,9 @@ final class PilotLightStore: ObservableObject {
         if transaction == nil { PushKeys.delete(host: PushKeys.selfHost) }
     }
 
-    /// Reads the purchase that covers now, and sends it on.
-    func refresh() async {
+    /// Reads the purchase that covers now, and sends it on unless `handingOff` is false, as in
+    /// background refresh, where a computer that doesn't answer would use up the task.
+    func refresh(handingOff: Bool = true) async {
         if remembered.isEmpty { remembered = Self.saved() }
         var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
         for await result in Transaction.currentEntitlements {
@@ -189,11 +190,11 @@ final class PilotLightStore: ObservableObject {
         willAutoRenew = if let latest { await Self.renews(latest.transaction) } else { true }
         isLapsing = await Self.isLapsing()
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
-        await forward()
+        if handingOff { await forward() }
         coverageChanged()
         // Owed until the relay says it reached this phone: tried at each refresh, which every
         // return to the front brings, once the question has been asked (else after it).
-        if transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
+        if handingOff, transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
     }
 
     /// What the subscription's renewal info says, true when it can't say.
