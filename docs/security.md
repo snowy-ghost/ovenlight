@@ -236,8 +236,9 @@ a node's key expires within 30 days.
   names composed (Unicode NFC), without case, without invisible characters (format
   characters, variation selectors and the other default-ignorable ones, such as the
   Hangul fillers), with every run of spaces as one and trimmed, and never changes the
-  name it keeps. Any name, yours included, is refused with characters that change the
-  direction of text or with `=?`, which apps would read as an encoded name. A name that
+  name it keeps. Any name, yours included, is refused with a line or paragraph
+  separator, with no visible character, with any Unicode direction mark (U+200E, U+200F
+  and U+061C included) or with `=?`, which apps would read as an encoded name. A name that
   merely looks like another isn't refused, so apps tell you apart from guests by role,
   never by name. The refusal tells whoever holds the link that a name is taken here, so
   each phone learns that at most 3 times per link, and is then refused it. The link as a
@@ -390,7 +391,10 @@ kept as carefully as the app's own:
   leaves them out, and so do the Linux tools that honor a `CACHEDIR.TAG`. Windows has no
   such mark. A person's copy, and the paths recorded for it, are deleted when they're
   removed, when the app's setting no longer covers them, when the app is unpublished, and
-  when the connector is uninstalled. Even when no phone of theirs asks again, a copy goes
+  when the connector is uninstalled with a current release's uninstall script (the
+  installer's copy is refreshed within about a day of an update; an older one leaves
+  the `copies` folder, see [connector.md](connector.md#uninstall)). Even when no phone
+  of theirs asks again, a copy goes
   once it's 30 days old, and so does a path the person hasn't used for 30 days. Both go
   once the person hasn't opened the app for 30 days, however often their phone asks.
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted

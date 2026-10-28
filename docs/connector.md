@@ -188,7 +188,8 @@ phones keep a copy. `check` warns when the app's start page is marked
 `Cache-Control: no-store`, which keeps every phone from keeping a copy. The connector
 keeps each person's copy, and the paths they used, in the `copies` folder of its state
 directory. It deletes both when the person is removed, when the setting no longer covers
-them, when you unpublish the app, or when you uninstall the connector. A copy also goes
+them, when you unpublish the app, or when you uninstall the connector (see
+[Uninstall](#uninstall)). A copy also goes
 once it's 30 days old, a path once the person hasn't used it for 30 days, and both once
 the person hasn't opened the app for 30 days. Each phone keeps its copy, yours as well as
 a guest's, until Ovenlight there next goes online and learns of it, 30 days at most.
@@ -464,6 +465,12 @@ it off:
 ovenlight pilot-light alerts off
 ```
 
+One Pilot Light purchase covers 10 computers. A computer takes a place the first time it
+uses the purchase, and the place frees 30 days after that computer last reached the
+relay. Nothing frees one sooner. A reinstall that keeps the connector's data keeps its place,
+and one after `--purge` takes a new one. When the relay turns a
+computer away for this, `ovenlight pilot-light` says so.
+
 ## Update
 
 The connector updates itself. Releases up to 1.0.9 don't: run the
@@ -573,8 +580,15 @@ feedback inbox, the policy backups, Pilot Light's records (your phones' notifica
 registrations), the updater's record and settings, and the logs.
 Without it, all of that stays, so a reinstall needs no new logins and keeps updates off if
 you turned them off. Either way, the Keep Warm copies on this computer go, since only a
-running connector deletes them as they age, and a reinstall needs none of them. Neither
-deletes `~/ovenlight-connector`, the unpacked release the
+running connector deletes them as they age, and a reinstall needs none of them. A
+connector installed with the one-line installer replaces `~/ovenlight-connector`'s
+uninstall script with its release's own, within about a day of an update (with updates
+off, the old script may still be there), so after that it deletes the copies. If you
+installed by hand, or from a clone, and the script is older than the current release,
+use the current release's, or delete the `copies` folder yourself: in
+`~/Library/Application Support/ovenlight` on a Mac, in
+`${XDG_STATE_HOME:-~/.local/state}/ovenlight` on Linux, and in `%LOCALAPPDATA%\ovenlight`
+on Windows. Neither deletes `~/ovenlight-connector`, the unpacked release the
 uninstall script runs from. Afterwards, `rm -r ~/ovenlight-connector` deletes it, or on
 Windows, `cd ~` and then `Remove-Item -Recurse -Force $HOME\ovenlight-connector`. The
 `PATH` line the one-line installer added stays in the profile it named, since other tools
