@@ -43,7 +43,7 @@ class PilotLightScreenTests {
         var managed = 0
         show(PilotLightScreenState(active = true, boughtHere = true, plans = listOf(yearly, monthly), manage = { managed++ }))
         inEveryLook {
-            assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE)
+            assertShows("Pilot Light is on.", PilotLightCopy.MANAGE)
             assertLacks(PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, "Yearly")
         }
         composeRule.onNodeWithText(PilotLightCopy.MANAGE).performScrollTo().performClick()

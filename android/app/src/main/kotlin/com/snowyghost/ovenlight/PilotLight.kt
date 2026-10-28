@@ -765,7 +765,7 @@ object PilotLightCopy {
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
-    const val ON = "Pilot Light is on. Your computers have your subscription."
+    const val ON = "Pilot Light is on."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
     const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
