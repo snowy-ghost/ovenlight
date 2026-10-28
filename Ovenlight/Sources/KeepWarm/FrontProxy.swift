@@ -51,26 +51,22 @@ final class FrontProxy: @unchecked Sendable {
     /// The proxy for the data store the node keeps under `store`, its app's ID (see
     /// `MembershipNode.attach`), or nil until the proxy runs.
     func configuration(for store: UUID) -> ProxyConfiguration? {
-        guard let (port, credential) = lock.withLock({ port.map { ($0, Self.credential(secret, for: store)) } }),
-              let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
-        let configuration = ProxyConfiguration(socksv5Proxy: .hostPort(host: .ipv4(.loopback), port: nwPort))
-        configuration.applyCredential(username: credential.username, password: credential.password)
+        guard let (port, username, password) = proxy(for: store) else { return nil }
+        let configuration = ProxyConfiguration(socksv5Proxy: .hostPort(host: .ipv4(.loopback), port: port))
+        configuration.applyCredential(username: username, password: password)
         return configuration
     }
 
-    /// What a store's web views present to it, made anew with each listener: a store still
-    /// set to the port of one iOS reclaimed can only hand a spent credential to whoever took
-    /// that port. The secret is one for every store, and the username names the store.
-    func credential(for store: UUID) -> (username: String, password: String) {
-        lock.withLock { Self.credential(secret, for: store) }
+    /// The loopback port it listens on, while it does, and the credential a store's web views
+    /// present to it, made anew with each listener: a store still set to the port of one iOS
+    /// reclaimed can only hand a spent credential to whoever took that port. The secret is one
+    /// for every store, and the username names the store.
+    func proxy(for store: UUID) -> (port: NWEndpoint.Port, username: String, password: String)? {
+        lock.withLock {
+            guard let port = port.flatMap(NWEndpoint.Port.init(rawValue:)) else { return nil }
+            return (port, secret.username + "." + store.uuidString, secret.password)
+        }
     }
-
-    private static func credential(_ secret: (username: String, password: String), for store: UUID) -> (username: String, password: String) {
-        (secret.username + "." + store.uuidString, secret.password)
-    }
-
-    /// The loopback port it listens on, while it does.
-    var listeningPort: UInt16? { lock.withLock { port } }
 
     var isRunning: Bool {
         lock.withLock {
