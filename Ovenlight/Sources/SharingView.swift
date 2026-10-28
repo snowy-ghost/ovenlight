@@ -155,13 +155,12 @@ struct OpenLinks: Equatable {
     var machine: OwnerSharing.Machine
     var groups: [AdminRevokeResult.Group]
 
-    /// After a removal: the links to stop now (those offered and any more the answer names,
-    /// when the owner chose to stop them), or else those the answer names that weren't
-    /// offered before it, to offer now.
+    /// After a removal: the links to stop now (all the answer names still open, when the
+    /// owner chose to stop them), or else those the answer names that weren't offered before
+    /// it, to offer now.
     static func after(_ answer: [AdminRevokeResult.Group], offered: [AdminRevokeResult.Group],
                       stopping: Bool) -> (stop: [AdminRevokeResult.Group], offer: [AdminRevokeResult.Group]) {
-        guard stopping else { return ([], answer.filter { !offered.contains($0) }) }
-        return (offered + answer.filter { !offered.contains($0) }, [])
+        stopping ? (answer, []) : ([], answer.filter { !offered.contains($0) })
     }
 
     /// Cancels each link; the first failure's words.
@@ -180,24 +179,30 @@ struct OpenLinks: Equatable {
 }
 
 extension View {
-    /// After a removal, offers to stop the group links it left open that weren't offered with it.
-    func offeringToStop(_ links: Binding<[OpenLinks]>, failed: @escaping (String) -> Void) -> some View {
-        modifier(OfferToStopLinks(links: links, failed: failed))
+    /// After a removal, offers to stop the group links it left open that weren't offered with
+    /// it. `done` runs once the owner answered, after any stop.
+    func offeringToStop(_ links: Binding<[OpenLinks]>, failed: @escaping (String) -> Void,
+                        done: @escaping () -> Void = {}) -> some View {
+        modifier(OfferToStopLinks(links: links, failed: failed, done: done))
     }
 }
 
 private struct OfferToStopLinks: ViewModifier {
     @Binding var links: [OpenLinks]
     let failed: (String) -> Void
+    let done: () -> Void
     @EnvironmentObject private var registry: AppRegistry
 
     func body(content: Content) -> some View {
         let labels = links.flatMap(\.groups).map(\.label)
         content.alert(SharingCopy.openLinksTitle(labels.count), isPresented: Binding(get: { !links.isEmpty }, set: { if !$0 { links = [] } })) {
-            Button("Not Now", role: .cancel) {}
+            Button("Not Now", role: .cancel) { done() }
             Button(SharingCopy.stopLinks(labels.count), role: .destructive) {
                 let all = links
-                Task { await stop(all) }
+                Task {
+                    await stop(all)
+                    done()
+                }
             }
         } message: {
             Text(SharingCopy.openLinks(labels))

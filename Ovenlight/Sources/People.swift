@@ -351,9 +351,8 @@ struct SharingPersonView: View {
         } message: {
             Text(removalMessage)
         }
-        .offeringToStop($openLinks) { error = $0 }
         // Gone from every app, once the links it left are dealt with: back to the list.
-        .onChange(of: openLinks.isEmpty) { _, done in if done, person == nil, error == nil { dismiss() } }
+        .offeringToStop($openLinks, failed: { error = $0 }, done: { if person == nil, error == nil { dismiss() } })
     }
 
     /// The group links still open that the guests a removal takes joined through.

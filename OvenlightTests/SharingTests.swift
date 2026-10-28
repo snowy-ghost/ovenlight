@@ -1848,6 +1848,8 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(answer.openGroups, [family, team])
         XCTAssertEqual(try AdminAPI.decoder.decode(AdminRevokeResult.self, from: Data(#"{"removed":[]}"#.utf8)).openGroups, [])
         XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: true).stop, [family, team])
+        XCTAssertEqual(OpenLinks.after([team], offered: [family], stopping: true).stop, [team],
+                       "an offered link that closed meanwhile isn't stopped again")
         XCTAssertEqual(OpenLinks.after(answer.openGroups, offered: [family], stopping: false).offer, [team], "only what wasn't offered")
         XCTAssertEqual(SharingCopy.removeAndStop(2), "Remove and Stop the Links")
         XCTAssertEqual(SharingCopy.openLinks(["Team"]), "Anyone with the link for Team can still join.")
