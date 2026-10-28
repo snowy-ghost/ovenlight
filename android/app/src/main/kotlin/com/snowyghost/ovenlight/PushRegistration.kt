@@ -36,6 +36,8 @@ class PushRegistration(
     private val address: PushAddress,
     /** The apps as they are now, read at each registration, so a fresh process never takes the list for empty. */
     private val apps: () -> List<WebApp>,
+    /** Whether [apps] holds every saved app (AppRegistry.readInFull): no channel goes while it doesn't. */
+    private val appsReadInFull: () -> Boolean = { true },
     private val now: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
 ) {
@@ -332,8 +334,10 @@ class PushRegistration(
     private fun makeChannels(apps: List<WebApp>) {
         val wantedChannels = PushChannels.of(apps)
         if (wantedChannels == channels) return
-        channels = wantedChannels
         for ((id, name) in wantedChannels) notices.makeChannel(id, name)
+        // A list that didn't load would take every channel, and the notifications on it, with it.
+        if (!appsReadInFull()) return
+        channels = wantedChannels
         for (id in notices.channels() - wantedChannels.keys) notices.removeChannel(id)
     }
 

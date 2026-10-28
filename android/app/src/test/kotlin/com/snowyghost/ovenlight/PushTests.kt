@@ -97,12 +97,17 @@ class PushTests {
     private val keys by lazy { PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing) }
     private val notices = FakeNotices()
 
-    private fun registration(preferences: KeyValueStore = MemoryStore(), address: PushAddress = FakeAddress(), apps: () -> List<WebApp> = { emptyList() }): PushRegistration {
+    private fun registration(
+        preferences: KeyValueStore = MemoryStore(),
+        address: PushAddress = FakeAddress(),
+        apps: () -> List<WebApp> = { emptyList() },
+        readInFull: () -> Boolean = { true },
+    ): PushRegistration {
         val nodes = NodeManager(
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        return PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, address, apps)
+        return PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, address, apps, readInFull)
     }
 
     @Test
@@ -702,6 +707,9 @@ class PushTests {
         // Android's settings change starts a new process, before any computer has answered.
         registration(apps = { listOf(chores) }).registerAgain()
         assertEquals(made, notices.made)
+        // Nor one whose app list couldn't be read, as before the first unlock after a restart.
+        registration(apps = { emptyList() }, readInFull = { false }).registerAll()
+        assertEquals("a list that didn't load", made, notices.made)
     }
 
     /**
