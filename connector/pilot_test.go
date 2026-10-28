@@ -156,7 +156,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 					delete(f.seqs, name)
 				}
 			}
-			json.NewEncoder(w).Encode(map[string]any{"missing": missing, "used": 0, "quota": 1 << 30})
+			json.NewEncoder(w).Encode(map[string]any{"missing": missing})
 		case "/v1/wake":
 			var results []push.Result
 			for _, d := range body["devices"].([]any) {
@@ -182,7 +182,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				if f.lose {
 					panic(http.ErrAbortHandler)
 				}
-				w.Write([]byte(`{"used": 0, "quota": 1073741824}`))
+				w.Write([]byte(`{}`))
 				return
 			}
 			w.Write([]byte("{}"))
