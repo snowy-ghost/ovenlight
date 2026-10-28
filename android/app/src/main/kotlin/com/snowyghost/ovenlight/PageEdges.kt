@@ -154,8 +154,11 @@ class PageEdges(
             override fun dropped() = answer.dropped()
         }
 
-        /** "Open in another app?", naming the link as [NavigationPolicy.target] cuts it. */
-        class OpenElsewhere(val target: String, val intent: Intent) : Dialog() {
+        /**
+         * "Open in another app?", naming the link as [NavigationPolicy.target] cuts it, and the
+         * [app] an intent: link opens by name (see [openedApp]), which the cut link may not show.
+         */
+        class OpenElsewhere(val target: String, val intent: Intent, val app: String? = null) : Dialog() {
             override fun dropped() = Unit
         }
     }
@@ -301,7 +304,14 @@ class PageEdges(
             OvenlightLog.i("${app.host}: refused a $scheme link to another app")
             return
         }
-        if (NavigationPolicy.asksBeforeOpening(url)) show(Dialog.OpenElsewhere(NavigationPolicy.target(url), intent)) else start(intent)
+        if (!NavigationPolicy.asksBeforeOpening(url)) return start(intent)
+        val pm = context.packageManager
+        val app = openedApp(intent) { name ->
+            systemCall("look up a link's app name", null) {
+                pm.queryIntentActivities(intent, 0).firstOrNull { it.activityInfo.packageName == name }?.loadLabel(pm)?.toString()
+            }
+        }
+        show(Dialog.OpenElsewhere(NavigationPolicy.target(url), intent, app))
     }
 
     /** A web page in a Custom Tab, an excursion; true when it opened. */
@@ -659,6 +669,13 @@ class PageEdges(
         private const val LOOP_MILLIS = 30_000L
 
         /**
+         * The app an intent: link opens, by name for the dialog: its label ([label], given the
+         * package), else the package. Null when the link names none and the system chooses.
+         */
+        fun openedApp(intent: Intent, label: (String) -> String?): String? =
+            intent.`package`?.let { pkg -> label(pkg)?.takeIf { it.isNotBlank() } ?: pkg }
+
+        /**
          * An `intent:` link as another app may receive it, or null. Parsed without
          * URI_ALLOW_UNSAFE; only a view of something goes ahead; never one for Ovenlight's own
          * package, nor one carrying the phone's files or Ovenlight's own link. Its component
@@ -949,7 +966,10 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
             title = { Text(stringResource(R.string.page_open_elsewhere_title)) },
             text = {
                 GuardedFromOverlays()
-                DialogText(stringResource(R.string.page_open_elsewhere_body, appName, dialog.target))
+                DialogText(
+                    dialog.app?.let { stringResource(R.string.page_open_elsewhere_app_body, appName, dialog.target, it) }
+                        ?: stringResource(R.string.page_open_elsewhere_body, appName, dialog.target),
+                )
             },
             confirmButton = { GoAheadButton(dialog, stringResource(R.string.open)) { edges.open(dialog) } },
             dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },

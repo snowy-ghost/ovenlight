@@ -73,4 +73,15 @@ class PageIntentTests {
         assertNull(intent("intent://x#Intent;i.count=many;end"))
         assertNull(intent("intent://x#Intent;launchFlags=zz;end"))
     }
+
+    /** The dialog names the app an intent: link opens, whatever the cut link shows: its label, else its package. */
+    @Test
+    fun testTheDialogNamesTheAppTheLinkOpens() {
+        val link = "intent://x/${"a".repeat(90)}#Intent;scheme=https;package=com.someapp;end"
+        val intent = checkNotNull(intent(link))
+        assertEquals("Some App", PageEdges.openedApp(intent) { if (it == "com.someapp") "Some App" else null })
+        assertEquals("not installed to the label's lookup: the package", "com.someapp", PageEdges.openedApp(intent) { null })
+        assertEquals("a blank label: the package", "com.someapp", PageEdges.openedApp(intent) { " " })
+        assertNull("no package, so the system chooses", PageEdges.openedApp(checkNotNull(intent("intent://x/#Intent;scheme=https;end"))) { "Chooser" })
+    }
 }
