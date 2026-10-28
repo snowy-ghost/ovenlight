@@ -239,9 +239,43 @@ enum NavigationPolicy {
         url?.scheme?.lowercased() == "http" && Discovery.normalizedHost(url?.host ?? "").hasSuffix(".ts.net")
     }
 
+    /// Whether a page may send the person's Safari view to this host: not to a Tailscale
+    /// control server (`controlHosts`: its sign-in and device approval pages run in the same
+    /// browser as Ovenlight's own), nor to the phone itself or an address on the owner's own
+    /// network, which Safari would reach outside Ovenlight's proxy. The ranges
+    /// `ContentRules.blockedHosts` blocks, with Tailscale's. A host is as the URL parses it, so
+    /// decimal, hex and octal spellings of an IPv4 address count too.
+    static func isUnreachableForSafari(_ host: String, controlHosts: Set<String>) -> Bool {
+        var host = Discovery.normalizedHost(host)
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        if let zone = host.firstIndex(of: "%") { host = String(host[..<zone]) }
+        if controlHosts.contains(host) || isLocalhostName(host) { return true }
+        var v4 = in_addr(), v6 = in6_addr()
+        if inet_aton(host, &v4) == 1 { return isLocalOrTailnet(v4: withUnsafeBytes(of: &v4) { Array($0) }) }
+        guard inet_pton(AF_INET6, host, &v6) == 1 else { return false }
+        let b = withUnsafeBytes(of: &v6) { Array($0) }
+        // ::a.b.c.d (so :: and ::1) and ::ffff:a.b.c.d are the IPv4 address.
+        if b[..<10].allSatisfy({ $0 == 0 }), b[10] == b[11], b[10] == 0 || b[10] == 0xff {
+            return isLocalOrTailnet(v4: Array(b[12...]))
+        }
+        // fc00::/7 (with Tailscale's fd7a:115c:a1e0::/48) and fe80::/10.
+        return b[0] & 0xfe == 0xfc || b[0] == 0xfe && b[1] & 0xc0 == 0x80
+    }
+
+    /// localhost and its subdomains, which no app host is.
+    static func isLocalhostName(_ host: String) -> Bool { host == "localhost" || host.hasSuffix(".localhost") }
+
+    private static func isLocalOrTailnet(v4 b: [UInt8]) -> Bool {
+        switch (b[0], b[1]) {
+        case (0, _), (10, _), (127, _), (192, 168), (169, 254), (172, 16...31), (100, 64...127): true
+        default: false
+        }
+    }
+
     /// `tapped`: a link activated in the main frame. Other apps (mailto, tel...)
     /// open only then, never from a script or a frame.
-    static func decide(url: URL, appHost: String, isMainFrame: Bool, tapped: Bool) -> Decision {
+    static func decide(url: URL, appHost: String, isMainFrame: Bool, tapped: Bool,
+                       controlHosts: Set<String> = InviteLink.tailscaleControlHosts) -> Decision {
         let scheme = url.scheme?.lowercased() ?? ""
         // Chrome refuses an address over 2 MB, so no app needs one, and Ovenlight would otherwise
         // load a page's endless popup itself, or hand it to Safari, at gigabytes of memory.
@@ -249,9 +283,10 @@ enum NavigationPolicy {
         switch scheme {
         case "http", "https":
             // Another host's page leaves for Safari, plain HTTP too: only Ovenlight's own views
-            // have the exception for ts.net.
+            // have the exception for ts.net. Not to Tailscale's sign-in or an address on the
+            // phone or the owner's network, whether tapped or not (a script's click counts as a tap).
             if isMainFrame, Discovery.normalizedHost(url.host ?? "") != Discovery.normalizedHost(appHost) {
-                return .openExternally(url)
+                return isUnreachableForSafari(url.host ?? "", controlHosts: controlHosts) ? .refuse : .openExternally(url)
             }
             return isPlainHTTPToTailnet(url) ? .refuse : .allow
         case "blob":

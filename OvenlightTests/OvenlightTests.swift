@@ -138,6 +138,31 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(decide(url.absoluteString, mainFrame: false), .allow)
     }
 
+    /// A page can't raise Tailscale's sign-in or approval page, or an address on the owner's
+    /// own network, in the Safari view Ovenlight also uses for its own sign-in.
+    func testPagesCantOpenTailscaleSignInOrLocalAddresses() {
+        let appHost = "app.tail1234.ts.net"
+        func decide(_ text: String, tapped: Bool = false) -> NavigationPolicy.Decision {
+            NavigationPolicy.decide(url: URL(string: text)!, appHost: appHost, isMainFrame: true, tapped: tapped)
+        }
+        for text in ["https://login.tailscale.com/a/abc123", "https://LOGIN.tailscale.com./a/abc123", "https://controlplane.tailscale.com/",
+                     "http://192.168.1.1/apply.cgi", "http://127.0.0.1:8080/", "http://2130706433/", "http://0x7f.1/",
+                     "http://0177.0.0.1/", "http://localhost:3000/", "http://app.localhost/", "http://[fe80::1]/",
+                     "http://[::1]/", "http://[::ffff:7f00:1]/", "http://[fd7a:115c:a1e0::1]/", "http://10.0.0.1/",
+                     "http://172.20.1.1/", "http://169.254.169.254/", "http://0.0.0.0/", "https://100.101.102.103/"] {
+            XCTAssertEqual(decide(text), .refuse, text)
+            XCTAssertEqual(decide(text, tapped: true), .refuse, text + " tapped")
+        }
+        for text in ["https://example.com/", "https://budget.tail1234.ts.net/", "http://172.32.0.1/", "http://100.128.0.1/"] {
+            XCTAssertEqual(decide(text), .openExternally(URL(string: text)!), text)
+        }
+        // A custom control server is refused as well; frames stay the content rules' business.
+        let control = URL(string: "https://headscale.example.net:8443/register")!
+        XCTAssertEqual(NavigationPolicy.decide(url: control, appHost: appHost, isMainFrame: true, tapped: true,
+                                               controlHosts: ["headscale.example.net"]), .refuse)
+        XCTAssertEqual(NavigationPolicy.decide(url: URL(string: "https://login.tailscale.com/a/x")!, appHost: appHost, isMainFrame: false, tapped: false), .allow)
+    }
+
     func testOtherAppsOpenOnlyFromATapInTheMainFrame() {
         let mail = URL(string: "mailto:me@example.com")!
         XCTAssertEqual(decide(mail.absoluteString, tapped: true), .openExternally(mail))
@@ -192,7 +217,40 @@ final class NavigationPolicyTests: XCTestCase {
     }
 }
 
+/// Ends once the page it's the delegate of has loaded.
+private final class PageLoaded: NSObject, WKNavigationDelegate {
+    private var done: CheckedContinuation<Void, Error>?
+    func wait() async throws { try await withCheckedThrowingContinuation { done = $0 } }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done?.resume(); done = nil }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { done?.resume(throwing: error); done = nil }
+}
+
 final class MediaCapturePolicyTests: XCTestCase {
+    /// Locking pauses a page's sound and keeps it from starting any, until the unlock.
+    @MainActor
+    func testLockingSuspendsAPagesMedia() async throws {
+        let config = WKWebViewConfiguration()
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let view = WKWebView(frame: .zero, configuration: config)
+        let loaded = PageLoaded()
+        view.navigationDelegate = loaded
+        var wav = Data("RIFF".utf8) + withUnsafeBytes(of: UInt32(36 + 16000).littleEndian) { Data($0) } + Data("WAVEfmt ".utf8)
+        wav += withUnsafeBytes(of: [UInt32(16), 0x0001_0001, 8000, 8000, 0x0008_0001].map { $0.littleEndian }) { Data($0) }
+        wav += Data("data".utf8) + withUnsafeBytes(of: UInt32(16000).littleEndian) { Data($0) } + Data(repeating: 128, count: 16000)
+        view.loadHTMLString("<audio id=a loop src=\"data:audio/wav;base64,\(wav.base64EncodedString())\"></audio>",
+                            baseURL: URL(string: "https://app.tail1.ts.net/"))
+        try await loaded.wait()
+        _ = try await view.evaluateJavaScript("document.getElementById('a').play().catch(() => {}); 0")
+        let before = await view.requestMediaPlaybackState()
+        XCTAssertEqual(before, .playing, "a page's sound plays on its own")
+        WebViewPool.setMediaSuspended(true, in: view)
+        let locked = await view.requestMediaPlaybackState()
+        XCTAssertEqual(locked, .suspended)
+        WebViewPool.setMediaSuspended(false, in: view)
+        let unlocked = await view.requestMediaPlaybackState()
+        XCTAssertNotEqual(unlocked, .playing, "and nothing resumes by itself")
+    }
+
     func testOnlyTheOwnersOwnAppsGetTheMicrophone() {
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)
         var shared = app
@@ -1775,7 +1833,7 @@ final class NodeManagerTests: XCTestCase {
 }
 
 /// iOS dials loopback, link-local and the phone's own addresses past the node's proxy, so a node
-/// session's redirect to any IP address comes back as the 3xx and is never asked for; a name is followed.
+/// session's redirect to any IP address, or to localhost, comes back as the 3xx and is never asked for; a name is followed.
 final class RedirectPolicyTests: XCTestCase {
     func testRedirectsToAddressesComeBackAndNamesFollow() async throws {
         let config = URLSessionConfiguration.ephemeral
@@ -1784,7 +1842,8 @@ final class RedirectPolicyTests: XCTestCase {
         defer { session.invalidateAndCancel() }
         RedirectingProtocol.hosts = []
         for target in ["http://127.0.0.1:8080/", "http://169.254.1.1/", "http://[fe80::1]:8080/", "https://[::1]/",
-                       "http://192.168.1.20:3000/", "http://127.1/", "http://0x7f000001/", "http://[::ffff:127.0.0.1]/"] {
+                       "http://192.168.1.20:3000/", "http://127.1/", "http://0x7f000001/", "http://[::ffff:127.0.0.1]/",
+                       "http://localhost:8080/", "https://foo.localhost/", "http://LocalHost./"] {
             let (data, response) = try await session.data(from: RedirectingProtocol.url(to: target))
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 302, target)
             XCTAssertEqual(response.url?.host, RedirectingProtocol.host, target)
@@ -1794,7 +1853,7 @@ final class RedirectPolicyTests: XCTestCase {
         XCTAssertEqual((plain as? HTTPURLResponse)?.statusCode, 302, "never plain HTTP to a tailnet name")
         let (_, response) = try await session.data(from: RedirectingProtocol.url(to: "https://login.tailabc123.ts.net/"))
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertEqual(RedirectingProtocol.hosts, Array(repeating: RedirectingProtocol.host, count: 10) + ["login.tailabc123.ts.net"])
+        XCTAssertEqual(RedirectingProtocol.hosts, Array(repeating: RedirectingProtocol.host, count: 13) + ["login.tailabc123.ts.net"])
     }
 }
 

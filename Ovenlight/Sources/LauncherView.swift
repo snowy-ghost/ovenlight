@@ -291,9 +291,16 @@ struct OwnerApprovalPrompt: View {
 /// Tailscale's sign-in page, or its Machines page for approving this iPhone, inside Ovenlight
 /// rather than Safari, whose cookies are separate, so approving can use the sign-in. RootView
 /// dismisses the sign-in page once the node connects, which with device approval means once
-/// the iPhone is approved. The Machines page stays until Done.
+/// the iPhone is approved. The Machines page stays until Done. Both forget the sign-in once
+/// they have closed (`forgetTailscaleSession`), since a Safari view a page opens shares it.
 struct SafariView: UIViewControllerRepresentable {
     let url: URL
+
+    /// Clears the browser data every Safari view of Ovenlight shares. Called after the sign-in
+    /// and Machines page have closed, never between them: the Machines page uses the sign-in.
+    static func forgetTailscaleSession() {
+        SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil)
+    }
 
     func makeUIViewController(context: Context) -> SFSafariViewController {
         SFSafariViewController(url: url)

@@ -825,16 +825,18 @@ extension URLSession {
 }
 
 /// iOS dials loopback, link-local and the phone's own addresses itself, past the node's proxy, so
-/// a node session follows no redirect to an IP literal, which no app host is: the 3xx is the answer.
+/// a node session follows no redirect to an IP literal or a localhost name, which no app host is:
+/// the 3xx is the answer.
 final class RedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
     static let shared = RedirectPolicy()
 
     /// A name goes to the proxy, but never in plain HTTP to a tailnet name
     /// (`NavigationPolicy.isPlainHTTPToTailnet`). An address is refused however it's written:
-    /// `127.1`, `0x7f000001` and `::ffff:127.0.0.1` are loopback too.
+    /// `127.1`, `0x7f000001` and `::ffff:127.0.0.1` are loopback too, and so are localhost names.
     static func follows(_ url: URL?) -> Bool {
         let host = url?.host ?? ""
-        return IPv4Address(host) == nil && IPv6Address(host) == nil && !NavigationPolicy.isPlainHTTPToTailnet(url)
+        return IPv4Address(host) == nil && IPv6Address(host) == nil && !NavigationPolicy.isLocalhostName(Discovery.normalizedHost(host))
+            && !NavigationPolicy.isPlainHTTPToTailnet(url)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -994,6 +996,13 @@ final class NodeManager: ObservableObject {
     let owner: MembershipNode
     @Published private(set) var guests: [String: MembershipNode] = [:]
     let memberships: MembershipStore
+
+    /// The hosts of the control servers this phone registers with: Tailscale's, and any other
+    /// the owner (a debug build) or a guest's network runs.
+    var controlHosts: Set<String> {
+        let custom = ([URL(string: Self.ownerControlURL)] + memberships.memberships.map { Optional($0.controlURL) }).compactMap { $0?.host }
+        return InviteLink.tailscaleControlHosts.union(custom.map(Discovery.normalizedHost))
+    }
 
     /// The owner set Ovenlight up for their own machines. Until then no owner node starts and
     /// nothing mentions signing in, so a guest who only opens invites never sees it.

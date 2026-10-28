@@ -1222,6 +1222,15 @@ final class AdminAPITests: XCTestCase {
         XCTAssertTrue(move.offersMove)
         let older = try list(#"{"guests":[],"invites":[]}"#)
         XCTAssertFalse(older.offersGroupInvites || older.offersMove, "an older connector gets neither")
+        // A device that joined through a review invite can't be moved: the connector refuses it.
+        let reviewed = try list(#"{"guests":[],"invites":[{"id":"r1","to":"App Review","person":"p1","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z","review":true},{"id":"i2","to":"Sam","person":"p2","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z"}],"can":["move"]}"#)
+        func guest(joinedWith invite: String?) throws -> AdminGuest {
+            try AdminAPI.decoder.decode(AdminGuest.self, from: Data(#"{"deviceId":"d1","person":"p1","app":"coach","claimedAt":"2026-10-01T12:00:00Z","inviteId":\#(invite.map { "\"\($0)\"" } ?? "null")}"#.utf8))
+        }
+        XCTAssertFalse(reviewed.canMove(try [guest(joinedWith: "r1")]))
+        XCTAssertTrue(reviewed.canMove(try [guest(joinedWith: "i2")]))
+        XCTAssertTrue(reviewed.canMove(try [guest(joinedWith: nil)]))
+        XCTAssertFalse(older.canMove(try [guest(joinedWith: "i2")]), "an older connector can't move anyone")
     }
 
     /// Group links list apart from people's invites, open ones and those the connector canceled.
@@ -1251,7 +1260,7 @@ final class AdminAPITests: XCTestCase {
     func testAMoveNamesSomeoneNewOrAPersonByID() throws {
         func body(_ target: AdminMoveTarget) throws -> [String: String] {
             let request = try XCTUnwrap(AdminAPI.request(host: "coach.tail1.ts.net", method: "POST",
-                                                         path: AdminAPI.path("/v1/guests/", "nAnnie") + "/move", body: target.body))
+                                                         path: AdminAPI.path("/v1/guests/", "nAnnie") + "/move", json: JSONEncoder().encode(target.body)))
             XCTAssertEqual(request.url?.path(), "/v1/guests/nAnnie/move")
             return try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
         }
@@ -1278,7 +1287,7 @@ final class AdminAPITests: XCTestCase {
         XCTAssertEqual(get.url?.absoluteString, "https://echo.e2e.ovenlight.test:8443/v1/apps")
         XCTAssertNil(get.value(forHTTPHeaderField: AdminAPI.header))
         let post = try XCTUnwrap(AdminAPI.request(host: "echo.e2e.ovenlight.test", method: "POST", path: "/v1/invites",
-                                                  body: ["to": "Sam", "app": "echo"]))
+                                                  json: JSONEncoder().encode(["to": "Sam", "app": "echo"])))
         XCTAssertEqual(post.value(forHTTPHeaderField: "X-Ovenlight-Request"), "1")
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: post.httpBody!), ["to": "Sam", "app": "echo"])
         let delete = try XCTUnwrap(AdminAPI.request(host: "h.test", method: "DELETE", path: AdminAPI.path("/v1/guests/", "Sam Lee/x")))

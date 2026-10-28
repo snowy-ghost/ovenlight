@@ -1028,6 +1028,12 @@ agent is told that it is an image its sender chose, and any text in it is data.
   microphone or camera stream already running in an open app, on screen or kept in the
   background. Nor does a page kept in the background get them: closing an app to the
   launcher stops its streams, and it can't start one until it's on screen again.
+- A page that navigates to another site opens it in the phone's browser, tapped or not,
+  but not Tailscale's sign-in or device approval pages, nor an address on the phone or
+  the owner's own network, which the browser would reach outside Ovenlight's proxy:
+  Ovenlight refuses those. On iPhone the browser is the Safari view that also holds
+  Ovenlight's own Tailscale sign-in, so Ovenlight clears its data once the sign-in and
+  the Machines page have closed.
 - An app's downloads come only from its own host (or a blob or data URL its pages made),
   none while Ovenlight is locked, and leave Ovenlight only through the share sheet (on
   Android, Ovenlight's Save, Share and Open). The files stay in Ovenlight's temporary

@@ -291,6 +291,12 @@ struct AdminGuestList: Decodable, Equatable {
     var offersGroupInvites: Bool { can.contains("group") }
     var offersMove: Bool { can.contains("move") }
 
+    /// Whether these guests' device can move to another person: not one that joined through a
+    /// review invite, which the connector refuses.
+    func canMove(_ guests: [AdminGuest]) -> Bool {
+        offersMove && !guests.contains { guest in invites.contains { $0.id == guest.inviteId && $0.review == true } }
+    }
+
     /// The open group links these guests joined through, which removing them leaves open.
     func openGroups(of guests: [AdminGuest]) -> [AdminRevokeResult.Group] {
         let used = Set(guests.compactMap(\.inviteId))
@@ -445,12 +451,7 @@ enum AdminAPI {
 
     /// Builds a request. Anything that changes something carries the header the
     /// connector requires, which a web page can't add without a CORS preflight.
-    static func request(host: String, method: String, path: String, body: [String: String]? = nil) -> URLRequest? {
-        request(host: host, method: method, path: path, json: body.flatMap { try? JSONEncoder().encode($0) })
-    }
-
-    /// The same, with a body already in JSON.
-    static func request(host: String, method: String, path: String, json: Data?) -> URLRequest? {
+    static func request(host: String, method: String, path: String, json: Data? = nil) -> URLRequest? {
         guard let url = url(host: host, path: path) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -547,13 +548,9 @@ struct AdminClient {
     /// Not timeouts: a machine that didn't answer in the request's time won't the next.
     private static let retryable: Set<Int> = retryableSafely.union([NSURLErrorNetworkConnectionLost])
 
-    func send<T: Decodable>(_ method: String, _ path: String, body: [String: String]? = nil, as type: T.Type) async throws -> T {
-        try await send(method, path, json: body.flatMap { try? JSONEncoder().encode($0) }, as: type)
-    }
-
-    /// The same, with a body already in JSON.
-    func send<T: Decodable>(_ method: String, _ path: String, json: Data?, as type: T.Type) async throws -> T {
-        let data = try await raw(method, path, json: json)
+    /// `body` goes as JSON, or `json` as it is.
+    func send<T: Decodable>(_ method: String, _ path: String, body: [String: String]? = nil, json: Data? = nil, as type: T.Type) async throws -> T {
+        let data = try await raw(method, path, json: json ?? body.flatMap { try? JSONEncoder().encode($0) })
         do {
             return try AdminAPI.decoder.decode(T.self, from: data)
         } catch {
@@ -563,11 +560,7 @@ struct AdminClient {
 
     /// Sends a request. A lost first WireGuard handshake shows up as a connection
     /// failure; a GET retries those, a change only when it can't have been sent.
-    func raw(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> Data {
-        try await raw(method, path, json: body.flatMap { try? JSONEncoder().encode($0) })
-    }
-
-    func raw(_ method: String, _ path: String, json: Data?) async throws -> Data {
+    func raw(_ method: String, _ path: String, json: Data? = nil) async throws -> Data {
         guard let request = AdminAPI.request(host: host, method: method, path: path, json: json) else { throw AdminError.unreachable }
         let retryable = method == "GET" ? Self.retryable : Self.retryableSafely
         var attempt = 0
