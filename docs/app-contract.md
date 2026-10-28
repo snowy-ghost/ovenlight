@@ -223,14 +223,19 @@ None of this is required: an app without it is still listed, by name.
 - **Microphone and camera**: the same rules as on iPhone, with Android's permission asked
   once. An Allow lasts for the page it was given to.
 - **Other websites**: as on iPhone, except they open in a Custom Tab of the phone's
-  browser. A form's POST to another site is already sent by the time Ovenlight sees it:
-  the view goes back, and the address opens in the browser.
+  browser, an ephemeral one where the browser offers it, and one that shares the
+  browser's session where it doesn't. A form's POST to another site is already sent by the
+  time Ovenlight sees it: the view goes back, and the address opens in the browser.
 - **Navigations**: capped as on iPhone.
 - **Dialogs in a row**: as on iPhone.
 - **Other apps**: as on iPhone, with `tel:` the only scheme that opens without the
-  question, since the dialer waits for the person to call. `intent:` links are stripped of
-  their component, selector, flags and any extra that names an address, and never reach
-  Ovenlight itself. `android-app:`, `file:` and `content:` links are refused.
+  question, since the dialer waits for the person to call. An `intent:` link to a web
+  page opens as a plain link to it would, with the same refusals and tab. Any other is
+  stripped of its component, selector, flags and any extra that names an address, and never
+  reaches Ovenlight itself. `android-app:`, `file:` and `content:` links are refused, and so
+  are a browser's own (`googlechrome:`, `firefox:`, `microsoft-edge:` and
+  `samsunginternet:`). Tailscale's console and every network's control server are refused
+  as web addresses, as on iPhone.
 
 ## Keep Warm copies
 

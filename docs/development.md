@@ -829,9 +829,10 @@ folder, which `e2e.sh` makes, or else a throwaway one.
   closes every node, whose state stays on disk. Coming back starts them again
   (`AppLifecycle.kt`).
 - **Tailscale's sign-in and Machines page** open in a Custom Tab, in the phone's browser,
-  since Google refuses sign-ins inside web views. A Custom Tabs session keeps Ovenlight
-  running behind the tab in the browser, so it comes back by itself once the phone is
-  approved.
+  since Google refuses sign-ins inside web views, and keep the browser's normal session. Any
+  other site a page opens gets an ephemeral tab where the browser offers one. A Custom Tabs
+  session keeps Ovenlight running behind the tab in the browser, so it comes back by itself
+  once the phone is approved.
 - **Invites** open Ovenlight as App Links (the site's `assetlinks.json`), as
   `ovenlight://join` links with the fields in the query or the fragment, pasted, or
   scanned in Ovenlight with CameraX and ZXing.

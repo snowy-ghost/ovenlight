@@ -1087,16 +1087,16 @@ agent is told that it is an image its sender chose, and any text in it is data.
   console, whole, so a page can run Ovenlight out of memory: a denial of service, nothing
   more. Safe Browsing is off in app views. Their pages come only from apps on tailnets
   Ovenlight knows, but a page can still embed another site's frames, scripts and images,
-  which load unchecked. A page that navigates to another site opens it, unless the
-  address is one refused above, in an ephemeral Custom Tab when the browser supports one
-  (recent Chrome does), which keeps its own Safe Browsing. Neither the site nor a
-  redirect from it sees the person's browser logins, as with the Safari view on iPhone.
+  which load unchecked. A page that navigates to another site, unless the
+  address is one refused above, has it open in an ephemeral Custom Tab where the browser
+  offers one (recent Chrome does), which keeps its own Safe Browsing. Neither the site nor
+  a redirect from it sees the person's browser logins, as with the Safari view on iPhone.
   Ovenlight's own Tailscale sign-in and Machines tabs keep the browser's normal session
-  on purpose. When the browser has no ephemeral tabs, or there are no Custom Tabs at all,
-  the site opens in the person's normal browser, where a redirect from it can reach
-  Tailscale's pages signed in, as any site the person visits in that browser could. To
-  avoid that, use a browser with ephemeral Custom Tabs, or sign out of Tailscale in the
-  browser after connecting.
+  on purpose. Where the browser has Custom Tabs but no ephemeral ones, the site's tab
+  shares that session, and with no Custom Tabs at all the site opens in the person's
+  normal browser. Either way, a redirect from the site can reach Tailscale's pages signed
+  in, as any site the person visits in that browser could. To avoid that, use a browser
+  with ephemeral Custom Tabs, or sign out of Tailscale in the browser after connecting.
 - **The lock** is a window of its own above everything Ovenlight shows, pickers and
   menus a page opened included, and under it no page is in the window at all. Its clock
   runs from the moment Ovenlight's screen goes, even for a file picker or Tailscale's
@@ -1124,10 +1124,13 @@ agent is told that it is an image its sender chose, and any text in it is data.
   names Ovenlight's package, since another app can claim the `ovenlight://` scheme. A page
   can't hand Ovenlight an invite directly: an invite link opens the join page in the
   browser, where the person decides, and an `ovenlight://` link is refused. Nor can a page
-  open `android-app:`, `file:` or `content:` links, or a browser wrapper link
-  (`googlechrome:` and the like). An `intent:` link is stripped of whatever could aim it
-  elsewhere, its web address is judged like a page's, and, like any link to another app,
-  it is asked about first.
+  open `android-app:`, `file:` or `content:` links, or a browser's own links
+  (`googlechrome:`, `firefox:`, `microsoft-edge:` and `samsunginternet:`). An `intent:`
+  link to a web page opens as a plain link to it would, with the same refusals and the
+  same tab. Any other `intent:` link is refused if it carries the phone's files,
+  Ovenlight's own link or one of those schemes, and otherwise is stripped of its
+  component, selector, flags and any extra that names an address and, like any link to
+  another app, asked about first.
 
 ## If something goes wrong
 
