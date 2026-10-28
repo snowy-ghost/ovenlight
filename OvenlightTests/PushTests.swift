@@ -197,6 +197,13 @@ final class PushMessageTests: XCTestCase {
 
 @MainActor
 final class PushRegistrationTests: XCTestCase {
+    /// The trial's reminder says to cancel in Settings: its tap opens the Pilot Light screen,
+    /// which manages the subscription.
+    func testTheTrialRemindersTapOpensPilotLight() {
+        XCTAssertEqual(PushRegistration.tap(of: TrialReminder.content.userInfo, keys: []), .pilotLight)
+        XCTAssertNil(PushRegistration.tap(of: [:], keys: []))
+    }
+
     func testTheBody() throws {
         let body = PushRegistration.body(key: "k", token: "ab12", alerts: false, sleep: true)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? NSDictionary)

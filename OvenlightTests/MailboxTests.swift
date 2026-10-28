@@ -1333,6 +1333,17 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.counts(decoded.apps[0]), "Sam waited 10 minutes to join.")
     }
 
+    /// The line for the owner's agent asks for notifications only while Pilot Light is off
+    /// and nothing says the app sends them already: once it's on, the relay refuses nothing.
+    func testTheAgentLineIsOfferedOnlyWithoutPilotLight() throws {
+        let apps = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: [
+            "active": false, "apps": [["slug": "chores"], ["slug": "recipes", "refused": 2]],
+        ])).apps
+        XCTAssertTrue(PilotLightAppRow.offersAgentLine(apps[0], covered: false))
+        XCTAssertFalse(PilotLightAppRow.offersAgentLine(apps[1], covered: false), "it already sends them")
+        XCTAssertFalse(PilotLightAppRow.offersAgentLine(apps[0], covered: true))
+    }
+
     /// A wait under a minute reads as such, not as "0 minutes".
     func testAShortWaitIsLessThanAMinute() throws {
         let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: [

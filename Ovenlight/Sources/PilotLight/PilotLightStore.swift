@@ -54,6 +54,7 @@ final class PilotLightStore: ObservableObject {
     }
 
     private var updates: Task<Void, Never>?
+    private var statusUpdates: Task<Void, Never>?
     /// Each computer's admin host, and the purchase it was handed this launch.
     private var sent: [String: String] = [:]
     /// When the owner's computers were last read.
@@ -150,7 +151,8 @@ final class PilotLightStore: ObservableObject {
         asking = nil
     }
 
-    /// At launch: purchases made elsewhere (another iPhone, a renewal) arrive as updates.
+    /// At launch: purchases made elsewhere (another iPhone, a renewal) arrive as updates,
+    /// and a renewal turned off or on, in Apple's sheet or Settings, as a status update.
     func start() {
         guard updates == nil else { return }
         updates = Task { [weak self] in
@@ -158,6 +160,9 @@ final class PilotLightStore: ObservableObject {
                 if case .verified(let transaction) = result { await transaction.finish() }
                 await self?.refresh()
             }
+        }
+        statusUpdates = Task { [weak self] in
+            for await _ in Product.SubscriptionInfo.Status.updates { await self?.refresh() }
         }
         Task {
             await refresh()
@@ -313,6 +318,17 @@ final class PilotLightStore: ObservableObject {
 enum TrialReminder {
     static let id = "pilotLight.trialReminder"
     static let before: TimeInterval = 2 * 24 * 3600
+    /// In the reminder's userInfo: its tap opens the Pilot Light screen.
+    static let marker = "pilotLightTrial"
+
+    static var content: UNNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = PilotLightCopy.trialEndsTitle
+        content.body = PilotLightCopy.trialEndsBody
+        content.threadIdentifier = "pilot-light"
+        content.userInfo = [marker: true]
+        return content
+    }
 
     /// Nil unless the transaction is a trial's.
     static func date(for transaction: StoreKit.Transaction) -> Date? {
@@ -326,12 +342,8 @@ enum TrialReminder {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             return
         }
-        let content = UNMutableNotificationContent()
-        content.title = PilotLightCopy.trialEndsTitle
-        content.body = PilotLightCopy.trialEndsBody
-        content.threadIdentifier = "pilot-light"
         let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        try? await center.add(UNNotificationRequest(identifier: id, content: content,
+        try? await center.add(UNNotificationRequest(identifier: id, content: Self.content,
                                                     trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
     }
 }
@@ -495,7 +507,7 @@ struct PilotLightView: View {
                         PilotLightPitch()
                         VStack(spacing: 4) {
                             Text(PilotLightCopy.isOn).font(.headline)
-                            Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(.secondary)
+                            Text(PilotLightCopy.managedElsewhere).font(.subheadline).foregroundStyle(Color.secondaryText)
                         }
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
@@ -509,7 +521,7 @@ struct PilotLightView: View {
                             }
                         }
                         .buttonStyle(.bordered)
-                        PilotLightComputers(computers: store.computers, apps: registry.apps)
+                        PilotLightComputers(computers: store.computers, apps: registry.apps, covered: true)
                     }
                 }
             case .own?, .none?:
@@ -520,6 +532,8 @@ struct PilotLightView: View {
         .navigationBarTitleDisplayMode(.inline)
         .mailComposer($mail)
         .manageSubscriptionsSheet(isPresented: $managing)
+        // A renewal turned off in the sheet may reach the status updates only later.
+        .onChange(of: managing) { _, open in if !open { Task { await store.refresh() } } }
         .task {
             await store.loadComputers(apps: registry.apps)
             loaded = true
@@ -558,7 +572,7 @@ struct PilotLightView: View {
                         .buttonStyle(.bordered)
                 }
                 PilotLightPitch()
-                PilotLightComputers(computers: store.computers, apps: registry.apps)
+                PilotLightComputers(computers: store.computers, apps: registry.apps, covered: store.coverage != .none)
             }
         }
         .subscriptionStoreControlStyle(.prominentPicker)
@@ -597,6 +611,8 @@ struct PilotLightView: View {
 struct PilotLightComputers: View {
     let computers: [String: PilotLightStore.Computer]
     let apps: [WebApp]
+    /// Pilot Light is on, so the relay refuses nothing and no count says an app already notifies.
+    let covered: Bool
 
     var body: some View {
         let hosts = computers.keys.sorted()
@@ -611,7 +627,8 @@ struct PilotLightComputers: View {
                             ProblemLabel(PilotLightCopy.refused(apps: names(on: host)))
                         }
                         ForEach(status.apps, id: \.slug) { counts in
-                            PilotLightAppRow(name: name(of: counts.slug, on: host), counts: counts)
+                            PilotLightAppRow(name: name(of: counts.slug, on: host), counts: counts,
+                                             offersAgentLine: PilotLightAppRow.offersAgentLine(counts, covered: covered))
                         }
                     case nil:
                         EmptyView()
@@ -636,23 +653,30 @@ struct PilotLightComputers: View {
     }
 }
 
-private struct PilotLightAppRow: View {
+struct PilotLightAppRow: View {
     let name: String
     let counts: PilotLightStatus.AppCounts
+    let offersAgentLine: Bool
     @State private var copied = false
+
+    /// What to ask the owner's agent for, only while Pilot Light is off and notifications
+    /// from the app weren't refused this week: either says nothing of whether it sends them.
+    static func offersAgentLine(_ counts: PilotLightStatus.AppCounts, covered: Bool) -> Bool {
+        !covered && counts.refused == 0
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.subheadline.weight(.semibold))
             Text(PilotLightCopy.counts(counts)).foregroundStyle(Color.secondaryText)
-            // What to ask the owner's agent for, unless notifications from the app were
-            // refused this week, so it already sends them.
-            if counts.refused == 0 {
+            if offersAgentLine {
                 Button {
                     UIPasteboard.general.string = PilotLightCopy.agentLine(app: name)
                     copied = true
+                    AccessibilityNotification.Announcement("Copied").post()
                 } label: {
                     Label(copied ? "Copied" : "Copy a Line for Your Agent", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .minimumHitArea()
                 }
                 .font(.footnote)
                 .sensoryFeedback(.success, trigger: copied)

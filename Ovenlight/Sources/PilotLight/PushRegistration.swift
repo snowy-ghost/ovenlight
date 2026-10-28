@@ -32,7 +32,26 @@ final class PushRegistration: NSObject, ObservableObject {
     private weak var router: Router?
     private var apps: () -> [WebApp] = { [] }
     /// A tap that launched Ovenlight, before the root view is up to open it.
-    private var pendingTap: (host: String, path: String?)?
+    private var pendingTap: Tap?
+
+    /// What a notification's tap opens: an app's page, or the Pilot Light screen for the
+    /// trial's reminder.
+    enum Tap: Equatable {
+        case app(host: String, path: String?)
+        case pilotLight
+    }
+
+    nonisolated static func tap(of userInfo: [AnyHashable: Any], keys: [PushKeys.AppKey]) -> Tap? {
+        if userInfo[TrialReminder.marker] as? Bool == true { return .pilotLight }
+        return PushRendering.target(of: userInfo, keys: keys).map { .app(host: $0.host, path: $0.path) }
+    }
+
+    private func open(_ tap: Tap, with router: Router) {
+        switch tap {
+        case .app(let host, let path): router.openNotification(host: host, path: path, apps: apps())
+        case .pilotLight: router.present(.pilotLight)
+        }
+    }
 
     /// Debug builds come from Xcode, whose tokens are for APNs' sandbox.
     #if DEBUG
@@ -68,7 +87,7 @@ final class PushRegistration: NSObject, ObservableObject {
         self.apps = apps
         if let tap = pendingTap {
             pendingTap = nil
-            router.openNotification(host: tap.host, path: tap.path, apps: apps())
+            open(tap, with: router)
         }
         #if DEBUG
         // Simulator testing: `-pushToken <hex>` stands in for APNs' token.
@@ -483,10 +502,10 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
     /// A tap on an app's notification opens the app at its page, once Ovenlight is unlocked.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let tap = PushRendering.target(of: response.notification.request.content.userInfo, keys: PushKeys.all()) else { return }
+              let tap = Self.tap(of: response.notification.request.content.userInfo, keys: PushKeys.all()) else { return }
         await MainActor.run {
             guard let router else { return pendingTap = tap }
-            router.openNotification(host: tap.host, path: tap.path, apps: apps())
+            open(tap, with: router)
         }
     }
 }
