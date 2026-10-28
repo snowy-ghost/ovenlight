@@ -1423,7 +1423,7 @@ var computerName = sync.OnceValue(func() string {
 	if runtime.GOOS == "darwin" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if out, err := exec.CommandContext(ctx, "scutil", "--get", "ComputerName").Output(); err == nil {
+		if out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--get", "ComputerName").Output(); err == nil {
 			if name := push.Clean(string(out), false); name != "" {
 				return push.Cut(name, 80)
 			}

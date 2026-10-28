@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -456,6 +457,11 @@ func sleepDisabled(pmsetOutput string) bool {
 // internalBattery is whether `pmset -g batt` output shows a laptop's battery.
 func internalBattery(battOutput string) bool { return strings.Contains(battOutput, "InternalBattery") }
 
+// powercfgPath is Windows' own powercfg, not one earlier on PATH.
+func powercfgPath() string {
+	return filepath.Join(cmp.Or(os.Getenv("SystemRoot"), `C:\Windows`), "System32", "powercfg.exe")
+}
+
 // powercfgValues is the hex numbers in `powercfg /query` output for one setting, whose
 // last two are its value on power and on battery. Its labels are in the system's
 // language.
@@ -544,7 +550,7 @@ func runDoctor(cfg *Config, stateDir, configPath string) []Check {
 			checks = append(checks, sleepCheck(string(out), string(batt)))
 		}
 	case "windows":
-		out, err := exec.Command("powercfg", "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE").Output()
+		out, err := exec.Command(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE").Output()
 		if err != nil {
 			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
 		} else {
