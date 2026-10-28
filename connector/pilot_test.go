@@ -1585,7 +1585,8 @@ func TestTheLoopStopsLast(t *testing.T) {
 
 // A check-in under way as the connector stops ends with the stop, so the loop still sends
 // the stop itself, and a deliberate stop brings no sleep alert. That holds for a check-in
-// that would arm the watch too: it may have reached the relay, so the stop goes under it.
+// that would arm the watch too: it may have reached the relay, so the stop goes under it,
+// a moment later, so the check-in likely gets there first.
 func TestStoppingCutsASlowCheckIn(t *testing.T) {
 	for _, arming := range []bool{false, true} {
 		d, _, clock := pilotDaemon(t)
@@ -1600,9 +1601,11 @@ func TestStoppingCutsASlowCheckIn(t *testing.T) {
 		}
 		arrived, done := make(chan struct{}, 1), make(chan struct{})
 		var stops atomic.Int32
+		var stopAt atomic.Int64
 		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/v1/heartbeat/stop" {
 				stops.Add(1)
+				stopAt.Store(time.Now().UnixNano())
 				w.Write([]byte(`{}`))
 				return
 			}
@@ -1623,14 +1626,15 @@ func TestStoppingCutsASlowCheckIn(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("no check-in")
 		}
+		stopped := time.Now()
 		close(d.stopping())
 		select {
 		case <-d.pilot.loopDone:
 		case <-time.After(6 * time.Second):
 			t.Fatal("the loop is still in its check-in")
 		}
-		if stops.Load() != 1 {
-			t.Errorf("arming %v: %d stops", arming, stops.Load())
+		if wait := time.Duration(stopAt.Load() - stopped.UnixNano()); stops.Load() != 1 || wait < 1500*time.Millisecond {
+			t.Errorf("arming %v: %d stops, %v after the cut", arming, stops.Load(), wait)
 		}
 		close(done) // first, so Close needn't wait on the check-in
 		slow.Close()
