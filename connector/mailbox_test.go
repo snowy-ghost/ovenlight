@@ -5190,3 +5190,17 @@ func TestStarterNamesItsInvite(t *testing.T) {
 		t.Error("Kim's own starter")
 	}
 }
+
+// An app whose copy's manifest would pass the relay's cap on one is left out, as one past
+// maxBoxApp is: the relay would refuse it.
+func TestMailboxManifestPastTheRelaysCap(t *testing.T) {
+	was := maxManifest
+	t.Cleanup(func() { maxManifest = was })
+	maxManifest = 100 // less than any copy's
+	s := newScene(t, keepWarmOwner)
+	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	if s.relay.object(slotOf(t, owner.device)) != nil || !s.d.pilot.box.tooLargeApps()["coach"] {
+		t.Errorf("sent %v, left out %v", s.relay.object(slotOf(t, owner.device)) != nil, s.d.pilot.box.tooLargeApps()["coach"])
+	}
+}
