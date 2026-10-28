@@ -30,7 +30,8 @@ final class Once: @unchecked Sendable {
 extension NWListener {
     /// Starts listening and waits until it's ready. One that fails is cancelled: before it was
     /// ready this throws, and after, `failedLater` runs, as when iOS reclaims a suspended
-    /// app's listener.
+    /// app's listener. One waiting on the network before it was ready fails too, rather than
+    /// hold up every start after it.
     func start(on queue: DispatchQueue, failedLater: @escaping @Sendable () -> Void) async throws {
         let once = Once()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -42,6 +43,8 @@ extension NWListener {
                     let later = !once.run { continuation.resume(throwing: error) }
                     self?.cancel()
                     if later { failedLater() }
+                case .waiting(let error):
+                    if once.run({ continuation.resume(throwing: error) }) { self?.cancel() }
                 case .cancelled:
                     once.run { continuation.resume(throwing: KeepWarmNetError.closed) }
                 default:
