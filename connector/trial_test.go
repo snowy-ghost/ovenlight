@@ -329,7 +329,7 @@ func (tr *trialing) pass(d time.Duration) bool {
 
 // The trial runs 10 minutes of time awake, a sleep not counted. Once every app recorded
 // has served again, logged in, at any point in it, it passes: the release stays and the
-// update is recorded.
+// update is recorded, and the release's uninstall script gets its own tries.
 func TestTrialPasses(t *testing.T) {
 	if updateHour != time.Hour {
 		t.Skip("a compressed schedule")
@@ -337,6 +337,7 @@ func TestTrialPasses(t *testing.T) {
 	tr, dir, installed := startTrialing(t, "coach")
 	d, _ := testDaemon(t)
 	d.upd = &updater{d: d, now: tr.clock.now}
+	d.upd.st.Unpacked, d.upd.st.UnpackTries = "1.1.5", unpackTries-1
 	tr.attach(d)
 	if tr.pass(3 * time.Minute) {
 		t.Fatal("over in 3 minutes")
@@ -360,6 +361,22 @@ func TestTrialPasses(t *testing.T) {
 		if u == nil || u.From != "1.1.5" || u.To != "1.2.0" || !u.At.Equal(at(0, 2, 30)) {
 			t.Errorf("%+v", u)
 		}
+	}
+	if d.upd.st.UnpackTries != 0 || st.UnpackTries != 0 {
+		t.Fatalf("tries: %d, saved %d", d.upd.st.UnpackTries, st.UnpackTries)
+	}
+	srv := newReleaseServer(t)
+	idx, _ := parseIndex(srv.publish("1.2.0", "1.1.0", "1.1.0", 1))
+	d.upd.base, d.upd.v, d.upd.unpacked = srv.URL, "1.2.0", t.TempDir()
+	script := filepath.Join(d.upd.unpacked, uninstallScript())
+	os.WriteFile(script, []byte("uninstall 1.1.5"), 0o755)
+	os.MkdirAll(filepath.Join(script+".next", "held"), 0o700)
+	os.MkdirAll(filepath.Dir(installedBinary(d.stateDir)), 0o700)
+	for range unpackTries + 1 {
+		d.upd.refreshUninstall(context.Background(), idx)
+	}
+	if n := srv.count("/1.2.0/" + archiveName()); n != unpackTries || d.upd.st.Unpacked != "1.2.0" {
+		t.Errorf("a script that can't be written: %d downloads, record %q", n, d.upd.st.Unpacked)
 	}
 }
 
