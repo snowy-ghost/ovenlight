@@ -460,10 +460,10 @@ checks in again once the computer has been awake for 10 minutes, so a Mac's shor
 while it sleeps (Power Nap) bring no more. A connector that stops on purpose, as for a
 restart, says so first, so no alert follows. While the relay may hold this computer's
 sleep watch, a check-in it refuses is tried again every minute for a day and 15 minutes
-from the first refusal, then hourly. A refusal with no watch held, because another
-purchase is watching the computer, or because the 10-phone line is full, stays hourly. A
-relay failure is tried again every minute. For a computer that sleeps every night, turn it
-off:
+from the first refusal, then hourly, or once to end the watch if the purchase has lapsed.
+A refusal with no watch held, because another purchase is watching the computer, or
+because the 10-phone line is full, stays hourly. A relay failure is tried again every
+minute. For a computer that sleeps every night, turn it off:
 
 ```sh
 ovenlight pilot-light alerts off
