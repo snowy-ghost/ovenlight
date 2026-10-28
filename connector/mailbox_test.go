@@ -38,6 +38,7 @@ func mailboxDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock, *copyApp) {
 	d, relay, clock := pilotDaemon(t)
 	n, a := serveCopyApp(t, d)
 	n.copies.Now = clock.now
+	d.noteOwnerName(ownerID.Name) // as the node's status does
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	return d, relay, clock, a
 }
@@ -169,9 +170,9 @@ func TestMailboxRound(t *testing.T) {
 	}
 
 	// A change within the pace waits for it, then goes with a higher seq.
-	d.cfg.OwnerLabel = "Alexandra"
+	d.noteOwnerName("Alexandra")
 	clock.add(2 * time.Minute)
-	d.pilot.pokeMailbox() // as a config reload does
+	d.pilot.pokeMailbox()
 	d.mailboxRound()
 	if relay.puts() != puts {
 		t.Fatal("a change went up within 15 minutes of the last")
@@ -1112,11 +1113,16 @@ func TestMailboxScenarios(t *testing.T) {
 			if landed := s.current(owner) != s.current(tablet); landed != (limit.on == "") {
 				t.Fatalf("current after the refusal: owner %v, Sam %v", s.current(owner), s.current(tablet))
 			}
-			indexes := len(s.relay.calls("/v1/box/index"))
+			puts := func() int { return s.relay.putsOf(push.BoxManifest) + s.relay.putsOf(push.BoxBody) }
+			indexes, before := len(s.relay.calls("/v1/box/index")), puts()
 			if limit.hold > 0 {
 				s.round(limit.hold - time.Second)
-				if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 0 {
+				// A copy's rate limit holds copies and starters only (see "3 a copy's daily cap").
+				if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 0 && limit.on != "" {
 					t.Fatalf("indexes within the hold: %d", got)
+				}
+				if got := puts() - before; got != 0 {
+					t.Fatalf("PUTs within the hold: %d", got)
 				}
 				s.round(time.Second)
 			} else if due := s.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
@@ -1165,6 +1171,39 @@ func TestMailboxScenarios(t *testing.T) {
 		}})
 	}
 	cases = append(cases, []scenario{
+		{"3 a copy's daily cap", func(t *testing.T, s *scene) {
+			// The relay's daily cap on writes, answered to a copy, holds copies and starters
+			// for its Retry-After. A revocation still goes: the relay keeps it a budget of its
+			// own, and only one refused holds the whole mailbox.
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.refuseFor(func(path string) *push.Error {
+				if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+					return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			s.remove(sam)
+			s.round(time.Minute)
+			tablet.want = mailbox.KindRemoved
+			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+				t.Fatalf("Sam's slot within the hold: %+v", got)
+			}
+			s.refuseFor(nil)
+			s.round(time.Hour)
+			if s.current(owner) {
+				t.Fatal("the owner's copy went within the hold")
+			}
+			s.round(9 * time.Hour)
+			if !s.current(owner) {
+				t.Error("the owner's copy didn't go after the hold")
+			}
+		}},
 		{"4 manifests that don't land", func(t *testing.T, s *scene) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)
@@ -1331,12 +1370,15 @@ func TestMailboxScenarios(t *testing.T) {
 			if w := s.relay.calls("/v1/wake"); len(w) != wakes+1 || !strings.Contains(fmt.Sprint(w[len(w)-1].Body), landed.token) {
 				t.Errorf("wakes after the round was cut off: %v", w[wakes:])
 			}
-			// The relay answered in time all the round asked, so no wait follows: a write
-			// brings the next round a minute on, which sends the copy cut off.
+			// The round's deadline left the copy undone, so the next round waits mailboxRetry,
+			// write or not, and sends it.
 			s.write("coach")
-			s.live(mailboxAfterWrite)
+			if due := s.nextRound(); due.Before(s.clock.now().Add(mailboxRetry)) {
+				t.Errorf("the next round is due in %v", due.Sub(s.clock.now()))
+			}
+			s.round(mailboxRetry)
 			if !s.current(cut) {
-				t.Error("the copy the round's deadline cut off didn't go a minute after a write")
+				t.Error("the copy the round's deadline cut off didn't go")
 			}
 		}},
 		{"7 a revocation's wake outlasts the hour's two", func(t *testing.T, s *scene) {
@@ -1634,6 +1676,20 @@ func TestMailboxScenarios(t *testing.T) {
 			a.fails = ""
 			a.mu.Unlock()
 			tablet.kept = ""
+		}},
+		{"13 the owner's name", func(t *testing.T, s *scene) {
+			// The owner's copy is built with the name live requests carry, Tailscale's,
+			// whatever the config labels them.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			s.d.mu.Lock()
+			s.d.cfg.OwnerLabel = "Dad"
+			s.d.mu.Unlock()
+			s.d.pilot.pokeMailbox()
+			s.round(mailboxPace)
+			if !s.current(owner) {
+				t.Errorf("the owner's copy: %q", s.start(owner))
+			}
 		}},
 		{"13 a slow member", func(t *testing.T, s *scene) {
 			s.quick()
@@ -1953,6 +2009,42 @@ func TestMailboxScenarios(t *testing.T) {
 			// at 12 and 24 hours, and nothing else does.
 			if got := []int{s.relay.putsOf(push.BoxBody) - bodies, s.relay.putsOf(push.BoxManifest) - manifests, s.relay.putsOf(push.BoxStarter) - starters, len(s.relay.calls("/v1/wake")) - wakes}; !slices.Equal(got, []int{0, 6, 2, 0}) {
 				t.Errorf("a day of rounds sent bodies, manifests, starters and wakes: %v", got)
+			}
+		}},
+		{"18 writes that change nothing", func(t *testing.T, s *scene) {
+			// A page that posts every 10 seconds without changing what the copies hold, as a
+			// poll or a beacon does, builds a device's copy once a pace at most, and asks the
+			// relay nothing while nothing changes. So does a guest the app keeps no copy for
+			// yet, whose wait every write ends.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			if rec := s.send("coach", samDev, http.MethodPost, pushPath, newDevice(t, "b2").body(true)); rec.Code != 200 {
+				t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+			}
+			s.round(0)
+			a := s.apps["coach"]
+			builds := func() (n int) {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				for _, asked := range a.asked {
+					if asked == "Alex /" {
+						n++
+					}
+				}
+				return n
+			}
+			alex, indexes, rounds := builds(), len(s.relay.calls("/v1/box/index")), 0
+			for range 180 {
+				s.write("coach")
+				a.writes.Add(-1) // the start page doesn't change
+				if s.tick(10 * time.Second) {
+					rounds++
+				}
+			}
+			// Both build at 15 and 30 minutes, the pace after the first round's.
+			if got := []int{builds() - alex, rounds, len(s.relay.calls("/v1/box/index")) - indexes}; got[0] > 2 || got[1] > 2 || got[2] != 0 {
+				t.Errorf("30 minutes of writes that change nothing built Alex's copy, ran rounds and indexed: %v", got)
 			}
 		}},
 		{"18 steady state, content changing at every build", func(t *testing.T, s *scene) {
@@ -3985,8 +4077,8 @@ func TestMailboxScenarios(t *testing.T) {
 		}
 	}})
 	// A phone registering while the registrations can't be saved is registered all the
-	// same, though the answer is 500, and its first copy goes within minutes. Its removal
-	// answers 500 until it's saved, so the phone sends it again until then.
+	// same, and its first copy goes within minutes. The registration and its removal each
+	// answer 500 until saved, so the phone sends them again until then.
 	cases = append(cases, scenario{"42 a phone registering while the registrations can't be saved", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
 		s.phone("coach", ownerID, "Alex", "a1", true)
@@ -3996,6 +4088,9 @@ func TestMailboxScenarios(t *testing.T) {
 		dv := newDevice(t, "b2")
 		if rec := s.send("coach", ipad, http.MethodPost, pushPath, dv.body(true)); rec.Code != http.StatusInternalServerError {
 			t.Fatalf("a registration while saving fails: %d", rec.Code)
+		}
+		if rec := s.send("coach", ipad, http.MethodPost, pushPath, dv.body(true)); rec.Code != http.StatusInternalServerError {
+			t.Errorf("the registration sent again while saving fails: %d", rec.Code)
 		}
 		s.send("coach", ipad, http.MethodGet, "/", "")
 		if s.live(2 * mailboxAfterWrite); s.relay.object(slotOf(t, dv)) == nil {
@@ -4323,8 +4418,10 @@ func TestGoneForgetsOnlyTheAddressSentTo(t *testing.T) {
 					t.Fatalf("wakes to the token: %v", s.wakesOf(alex, from))
 				}
 			}
+			// Eve's registration stays, with no address, so her copies still go.
 			regs := s.d.pilot.reg.All()
-			if !slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == alex.key }) || slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == eve.key }) {
+			if !slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == alex.key && r.To != nil }) ||
+				!slices.ContainsFunc(regs, func(r push.Registration) bool { return r.Key == eve.key && r.To == nil }) {
 				t.Errorf("after %s to Eve's registration came back gone: %+v", answer, regs)
 			}
 		})
@@ -4677,6 +4774,53 @@ func TestMailboxOwedAcrossInviteBack(t *testing.T) {
 	remove()
 	if got := s.manifest(tablet).Kind; got != mailbox.KindRemoved {
 		t.Errorf("after the second removal: %s", got)
+	}
+}
+
+// A removal's wake still owed when the guest is invited back goes no more, though the off
+// that takes its place hasn't landed: the phone has the app again.
+func TestMailboxRemovedWakeAfterInviteBack(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.addApp("zeta")
+	samDev := Identity{Tagged: true, Tags: []string{guestTag, policy.GuestTag("zeta")}, DeviceID: "nSam", DeviceName: "sam-iphone"}
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	invite := func(slug string) {
+		t.Helper()
+		res, err := s.d.createInvite(guestRef{Person: sam}, slug, "terminal", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		link, _ := parseInviteLink(res.Link)
+		app, _ := s.d.cfg.Find(slug)
+		if code, out := claimApp(t, s.d, samDev, link.Key, app); code != 200 {
+			t.Fatalf("claim: %d %v", code, out)
+		}
+	}
+	invite("zeta") // the phone stays in the tailnet
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	s.relay.setResult(tablet.token, push.Result{Status: push.StatusPaced})
+	if _, err := s.d.revoke(sam, "coach", true); err != nil {
+		t.Fatal(err)
+	}
+	s.round(time.Second)
+	if got := s.manifest(tablet).Kind; got != mailbox.KindRemoved {
+		t.Fatalf("after the removal: %s", got)
+	}
+	invite("coach")
+	slot := slotOf(t, tablet.device)
+	s.refusePut(func(name string, _ []byte) *push.Error {
+		if name == slot {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+		}
+		return nil
+	})
+	s.relay.setResult(tablet.token, push.Result{Status: push.StatusSent})
+	from := s.requests()
+	s.live(2 * time.Hour)
+	if got := s.wakesOf(tablet, from); slices.ContainsFunc(got, func(record string) bool { return record != "" }) {
+		t.Errorf("the removal's wake went after the invite back: %d wakes", len(got))
 	}
 }
 

@@ -253,7 +253,7 @@ func TestRegistryKeepsOnePerAppAndKey(t *testing.T) {
 	if err := again.DropAddresses([]Address{*apns("02")}); err != nil {
 		t.Fatal(err)
 	}
-	if got, rest := again.Owners(), again.For("chores", func(Registration) bool { return true }); len(got) != 0 || len(rest) != 2 {
+	if got, rest := again.Owners(), again.For("chores", func(r Registration) bool { return r.To == nil }); len(got) != 0 || len(rest) != 3 {
 		t.Fatalf("after the address went: owners %+v, chores %+v", got, rest)
 	}
 	// A phone that removed the app, from either device: both go, and only that removal
@@ -261,16 +261,20 @@ func TestRegistryKeepsOnePerAppAndKey(t *testing.T) {
 	if removed, err := again.Remove("chores", "kim-2", "k5", "guest:kim"); err != nil || !removed {
 		t.Fatalf("removal: %v %v", removed, err)
 	}
-	if got := again.For("chores", func(Registration) bool { return true }); len(got) != 0 {
+	if got := again.For("chores", func(Registration) bool { return true }); len(got) != 1 || got[0].Device != "phone-vpn" {
 		t.Fatalf("chores after the removal = %+v", got)
 	}
 	if removed, err := again.Remove("chores", "kim-2", "k5", "guest:kim"); err != nil || removed {
 		t.Fatalf("removal again: %v %v", removed, err)
 	}
 
+	// A damaged file is moved aside, and the phones register again.
 	os.WriteFile(path, []byte("{"), 0o600)
-	if _, err := OpenRegistry(path); err == nil || !strings.Contains(err.Error(), "damaged") {
-		t.Fatalf("a damaged file opened: %v", err)
+	if r, err := OpenRegistry(path); err != nil || len(r.All()) != 0 {
+		t.Fatalf("a damaged file: %v", err)
+	}
+	if kept, err := os.ReadFile(path + ".damaged"); err != nil || string(kept) != "{" {
+		t.Fatalf("the damaged file isn't kept aside: %q %v", kept, err)
 	}
 }
 

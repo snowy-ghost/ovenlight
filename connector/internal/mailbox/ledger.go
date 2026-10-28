@@ -152,7 +152,3 @@ func (l *Ledger) Commit(change func(*Record)) error {
 	l.f, l.unsaved = f, false
 	return nil
 }
-
-// NextSeq is the sequence number after last: never lower than the time in Unix
-// milliseconds, so it stays ahead even after the ledger is lost.
-func NextSeq(last int64, now time.Time) int64 { return max(last+1, now.UnixMilli()) }
