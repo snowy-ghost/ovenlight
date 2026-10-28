@@ -111,6 +111,16 @@ final class CopyStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path))
     }
 
+    /// A copy fetched while the iPhone's clock ran ahead isn't young once the clock is set
+    /// back, or it would outlive its 30 days by the difference.
+    func testACopyFetchedAheadOfTheClockGoes() throws {
+        let store = temporaryStore(self)
+        let id = try saveCopy(recipeBox, in: store, fetched: Date(timeIntervalSinceNow: 24 * 60 * 60))
+        XCTAssertNil(store.stamp(for: id))
+        XCTAssertNil(store.copy(for: id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directory(for: id).path))
+    }
+
     /// The launcher's view of a copy: read once, off the main thread, then kept as copies come
     /// and go. One that can't be read yet, as before the first unlock, is read the next time.
     func testStampFollowsTheCopy() throws {
