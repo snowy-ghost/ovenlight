@@ -139,8 +139,9 @@ class MembershipTests {
         assertEquals(listOf("Echo Board", "echo-board", "Riley Q"), listOf(claimed.name, claimed.slug, claimed.sharedBy))
     }
 
+    /** A starter app keeps what makes it one across a relaunch. */
     @Test
-    fun testAStarterAppIsSavedAsAStarter() {
+    fun testAStarterAppIsSavedAsOne() {
         val registry = offlineRegistry(dir)
         val starter = registry.addShared(
             "Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley", dataStoreID = UUID.randomUUID(),

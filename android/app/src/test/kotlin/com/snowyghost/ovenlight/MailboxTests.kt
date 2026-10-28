@@ -211,7 +211,7 @@ class MailboxTests {
 
     /** A ledger that reads but doesn't decode starts over, rather than leaving the mailbox shut for good. */
     @Test
-    fun testALedgerThatDoesNotDecodeStartsOver() = runTest {
+    fun testAnUndecodableLedgerStartsOver() = runTest {
         File(root, "mailbox.json").writeText("{not json")
         assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
         assertEquals(MailboxVectors.bodyPlain, bodyText())

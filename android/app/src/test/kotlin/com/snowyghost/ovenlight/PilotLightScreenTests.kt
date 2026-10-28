@@ -4,9 +4,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -46,13 +48,18 @@ class PilotLightScreenTests {
 
     private fun inEveryLook(check: () -> Unit) = composeRule.inEveryLook(look) { check(); composeRule.checkAccessibility() }
 
-    /** The line for the owner's agent asks for notifications only while Pilot Light is off: once on, none are refused. */
+    /**
+     * The line for the owner's agent asks for notifications only while Pilot Light is off and
+     * nothing says the app sends them already: once it's on, the relay refuses nothing.
+     */
     @Test
-    fun testTheAgentLineShowsOnlyWhilePilotLightIsOff() {
-        val computers = mapOf("book-club.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = listOf(PilotLightStatus.AppCounts("book-club")))))
+    fun testTheAgentLineIsOfferedOnlyWithoutPilotLight() {
+        val apps = listOf(PilotLightStatus.AppCounts("book-club"), PilotLightStatus.AppCounts("recipes", refused = 2))
+        val computers = mapOf("book-club.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = apps)))
         var active by mutableStateOf(false)
         composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = active, boughtHere = true, plans = listOf(yearly), computers = computers), onBack = {}) } }
         assertShows(PilotLightCopy.COPY_LINE)
+        composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(1)
         active = true
         assertLacks(PilotLightCopy.COPY_LINE)
     }
