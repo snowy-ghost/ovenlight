@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.View
 import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -786,6 +787,20 @@ class WebViewPoolTests {
         onMain { model.registry.rename(listed.id, "Family Recipes") }
         composeRule.waitForIdle()
         assertEquals("Family Recipes", onMain { page.app.name })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /** A page that hasn't loaded is out of TalkBack's reach as well as fingers', behind its cover. */
+    @Test
+    fun testACoveredPageIsHiddenFromAccessibility() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://covered.tail0000.ts.net/")) }
+        composeRule.setContent { OvenlightTheme { AppHostView(model, listed, onClose = {}) } }
+        composeRule.waitForIdle()
+        val page = onMain { model.pool.page(listed) }
+        assertFalse(onMain { page.hasLoadedOnce.value })
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, onMain { page.view.importantForAccessibility })
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }
