@@ -102,7 +102,7 @@ func TestSleepsWithLidChecks(t *testing.T) {
 		{"a Mac mini", pmset, "Now drawing from 'AC Power'\n", false},
 		{"a Mac mini on a UPS", pmset, ups, false},
 	} {
-		if got := macSleepsWithLid(c.pmset, c.batt); got != c.want {
+		if got := internalBattery(c.batt) && !sleepDisabled(c.pmset); got != c.want {
 			t.Errorf("%s: %v", c.name, got)
 		}
 	}

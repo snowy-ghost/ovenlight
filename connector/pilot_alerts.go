@@ -220,13 +220,6 @@ func lidCommand(name string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// macSleepsWithLid reads `pmset -g` and `pmset -g batt`, as doctor's sleepCheck does: an
-// internal battery, and sleep not turned off outright (disablesleep), so the lid sleeps
-// the Mac. A UPS isn't an internal battery.
-func macSleepsWithLid(pmsetOutput, battOutput string) bool {
-	return internalBattery(battOutput) && !sleepDisabled(pmsetOutput)
-}
-
 // linuxBattery is whether fsys, /sys/class/power_supply, holds a battery that powers the
 // computer: of type Battery, with a scope that isn't Device, as a wireless mouse's is.
 func linuxBattery(fsys fs.FS) (bool, error) {
