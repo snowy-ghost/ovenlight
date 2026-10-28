@@ -464,19 +464,28 @@ final class MailboxFetchTests: XCTestCase {
     }
 
     /// A copy older than a copy may be kept is refused, so the relay can't serve the last
-    /// one again once it's deleted here. The same one is taken again while it's young, as
-    /// after Clear Data.
+    /// one again once it's deleted here. The same seq never comes back into the store it was
+    /// taken into, as after the connector's 404 deleted it, only into a new one, as after
+    /// Clear Data.
     func testAReplayedCopyPastItsAgeIsRefused() async throws {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
         store.remove(storeID)
-        let again = await mailbox.refresh(target, unlocked: true, now: now + 3600)
-        XCTAssertEqual(again, .updated, "the same seq, with the copy gone")
+        StubProtocol.seen = []
+        let gone = await mailbox.refresh(target, unlocked: true, now: now + 3600)
+        XCTAssertEqual(gone, .unchanged, "the same seq, into the store whose copy went")
+        XCTAssertEqual(StubProtocol.seen.first?.value(forHTTPHeaderField: "If-None-Match"), "\"1\"", "so the relay answers 304")
+        XCTAssertNil(store.copy(for: storeID, now: now + 3600))
+        let cleared = Mailbox.Target(host: host, storeID: UUID(), start: "/", key: try vectors.key())
+        defer { store.remove(cleared.storeID) }
+        let again = await mailbox.refresh(cleared, unlocked: true, now: now + 3600)
+        XCTAssertEqual(again, .updated, "the same seq, into a new store")
         let later = now + 3600 + CopyStore.maxAge
-        XCTAssertNil(store.copy(for: storeID, now: later), "deleted at its age")
-        let replayed = await mailbox.refresh(target, unlocked: true, now: later)
+        XCTAssertNil(store.copy(for: cleared.storeID, now: later), "deleted at its age")
+        let anew = Mailbox.Target(host: host, storeID: UUID(), start: "/", key: try vectors.key())
+        let replayed = await mailbox.refresh(anew, unlocked: true, now: later)
         XCTAssertEqual(replayed, .refused)
-        XCTAssertNil(store.copy(for: storeID, now: later))
+        XCTAssertNil(store.copy(for: anew.storeID, now: later))
     }
 
     /// A locked wake asks with the staged manifest's ETag, and a staging cut short keeps the
@@ -652,7 +661,9 @@ final class MailboxFetchTests: XCTestCase {
     /// After a look takes this iPhone for someone else and drops the copy built for the person
     /// before, none of theirs comes in, though the relay still holds the one this iPhone took
     /// and, with the copy gone, neither its ETag nor its seq stops it: not from the mailbox,
-    /// after a relaunch too. A look that takes the iPhone for them again lets theirs in.
+    /// after a relaunch too. A look that takes the iPhone for them again lets their next one
+    /// in: the one taken before stays out of the store it was taken into, and the look's
+    /// computer, which just answered, sends its own.
     func testADroppedPersonsCopiesStayOut() async throws {
         let fetched = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(fetched, .updated)
@@ -663,6 +674,9 @@ final class MailboxFetchTests: XCTestCase {
         _ = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertFalse(store.exists(storeID), "the mailbox brought the copy back after a relaunch")
         look(try vectors.person())
+        let same = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(same, .unchanged, "the seq already taken into this store")
+        try serveCopy(made: "2026-10-23T18:45:00Z", seq: 1761244200001, etag: "\"2\"")
         let back = await mailbox.refresh(target, unlocked: true, now: now)
         XCTAssertEqual(back, .updated, "taken for them again, the iPhone kept theirs out")
     }
