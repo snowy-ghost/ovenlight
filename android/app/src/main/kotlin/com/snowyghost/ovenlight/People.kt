@@ -452,7 +452,10 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
             navigationIcon = R.drawable.ic_close, navigationLabel = stringResource(R.string.close),
             actions = {
                 if (working) {
-                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp) }
+                    val label = stringResource(R.string.people_moving)
+                    Box(Modifier.size(48.dp).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                    }
                 } else if (done) {
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.join_done)) }
                 } else {
