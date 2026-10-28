@@ -26,7 +26,7 @@ class MemoryStore : KeyValueStore {
 }
 
 /** A node that reports whatever status the test sets. */
-class FakeNode(val id: String, private val clients: FakeClients) : TailnetNode {
+class FakeNode(val id: String, private val clients: FakeClients, val authKey: String = "") : TailnetNode {
     var closed = false
     var loggedOut = false
     override fun start() {
@@ -80,7 +80,7 @@ class FakeClients : TailnetClients {
 
     override fun newNode(id: String, directory: File, hostName: String, controlURL: String, authKey: String): TailnetNode {
         check(nodes.none { it.id == id && !it.closed }) { "membership $id already has an open node" }
-        return FakeNode(id, this).also { nodes += it }
+        return FakeNode(id, this, authKey).also { nodes += it }
     }
 
     override fun session(routeKey: String, timeoutMillis: Long, totalMillis: Long): Send = { request ->

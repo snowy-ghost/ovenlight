@@ -112,15 +112,26 @@ class GuestManager(
         // A lost login means the owner removed this phone only once it had joined: a first join
         // passes through NeedsLogin briefly.
         node.onLoginLost = {
-            if (store[id]?.joined == true) {
+            val membership = store[id]
+            if (membership?.joined == true) {
                 log("$id: the owner removed this device")
-                // Their connector forgot this phone with the device, so the membership owes it nothing and goes at once.
+                // Their connector forgot this phone with the device, so the membership owes it nothing.
                 deviceRemoved(id)
-                // Its waiting invites' phases go with them, as in leave.
-                mutablePhases.value -= store[id]?.pendingClaims.orEmpty().map { it.invite.invite }.toSet()
-                store.update(id) { it.copy(pendingClaims = emptyList()) }
                 val apps = registry.apps.filter { it.membershipID == id }
-                if (apps.isEmpty()) scope.launch { nodes.removeGuest(id) } else accessEnded(apps)
+                val waiting = membership.pendingClaims.firstOrNull()
+                if (waiting == null) {
+                    if (apps.isEmpty()) scope.launch { nodes.removeGuest(id) } else accessEnded(apps)
+                } else {
+                    // An invite accepted since, as after the owner invited this phone again: the
+                    // node registers again with its key (Membership.joinKey), and only the apps go.
+                    store.update(id) { it.copy(joined = false) }
+                    scope.launch {
+                        node.logOutAndForget()
+                        node.start()
+                        resume(waiting.invite.invite, id)
+                        accessEnded(apps.filter { !isClaiming(it) })
+                    }
+                }
             }
         }
     }
