@@ -968,7 +968,6 @@ class MailboxTests {
         assertNull(misses.counts(host))
     }
 
-    /** A copy brought from the computer (CopyFetcher), made at [made], which came at [at], built for [person]. */
     /**
      * An age expiry while the mailbox brings a newer copy leaves the store to it, as it does
      * a direct fetch: it would take the bodies brought so far, or the copy just committed.
@@ -990,6 +989,23 @@ class MailboxTests {
         assertEquals("the expiry took the store from under the fetch", true, kept)
     }
 
+    /** Android only: the same for a fetch from the computer, as CopyFetcher brings a body the copy here lacks. */
+    @Test
+    fun testAnExpiryWaitsForTheDirectFetch() = runTest {
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-23T10:00:00Z", into = storeID, at = now.minusMillis(CopyStore.maxAge.inWholeMilliseconds).plusSeconds(60)))
+        assertTrue(File(store.directory(storeID), MailboxVectors.bodySHA256).delete())
+        var kept: Boolean? = null
+        relayStub.onRequest = { request ->
+            if (request.url.encodedPath == "/__ovenlight/copy/${MailboxVectors.bodySHA256}") {
+                store.warm(now.plusSeconds(120))
+                kept = store.directory(storeID).exists()
+            }
+        }
+        assertEquals(CopyFetcher.Outcome.Updated, commitDirect(made = "2026-10-24T07:00:00Z", into = storeID))
+        assertEquals("the expiry took the store from under the fetch", true, kept)
+    }
+
+    /** A copy brought from the computer (CopyFetcher), made at [made], which came at [at], built for [person]. */
     private suspend fun commitDirect(made: String, into: UUID, at: Instant = now, person: String = MailboxVectors.person): CopyFetcher.Outcome {
         val body = MailboxVectors.bodyPlain
         relayStub.answers["/__ovenlight/copy"] = FetchResponse(200, manifest(listOf(Answer("/", body = body)), made = made, person = person))
