@@ -53,9 +53,6 @@ func (d *daemon) serveNotify() error {
 // notifyEnv is what the connector adds to the environment of an app it runs, so the app
 // can notify its people.
 func (d *daemon) notifyEnv(slug string) []string {
-	if d.pilot == nil {
-		return nil
-	}
 	p := d.pilot
 	p.mu.Lock()
 	defer p.mu.Unlock()

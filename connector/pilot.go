@@ -483,10 +483,6 @@ func (p *pilot) pokeHeartbeat() {
 // reaches the phone at its next registration, which comes at each launch of Ovenlight and
 // each time it comes back to the front, on either phone.
 func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
-	if n.host == nil || n.host.pilot == nil {
-		writeError(w, http.StatusNotFound, codeNotFound, "404 page not found")
-		return
-	}
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, codeBadRequest, "POST only")
 		return
@@ -659,7 +655,7 @@ type notified struct {
 func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone bool, title, body, path string) (notified, error) {
 	p := d.pilot
 	n := d.node(slug)
-	if p == nil || n == nil {
+	if n == nil {
 		return notified{}, &notifyError{http.StatusNotFound, codeNotFound, fmt.Sprintf("no app %q is published here", slug), 0}
 	}
 	title, body = push.Cut(push.Clean(title, false), push.MaxTitle), push.Cut(push.Clean(body, true), push.MaxBody)
@@ -844,9 +840,6 @@ func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
 // forgets none. Forgetting is the whole of a removal: pushes stop at once, saved or not,
 // and the mailbox finds the phone gone from what decides access (see reachesAs).
 func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
-	if d.pilot == nil {
-		return
-	}
 	d.mu.Lock()
 	cfg, loaded := d.cfg, d.loaded
 	d.mu.Unlock()
@@ -1079,9 +1072,6 @@ func refusedForGood(err error) bool {
 // stopHeartbeat tells the relay the connector is stopping on purpose, so no sleep alert
 // follows. The heartbeat loop calls it as it ends.
 func (d *daemon) stopHeartbeat() {
-	if d.pilot == nil {
-		return
-	}
 	p := d.pilot
 	p.mu.Lock()
 	watched := p.st.Watched
@@ -1109,9 +1099,6 @@ func (d *daemon) stopHeartbeat() {
 // awaitHeartbeatStop waits, a few seconds at most, for the heartbeat loop's stop, or
 // sends it here when no loop runs.
 func (d *daemon) awaitHeartbeatStop() {
-	if d.pilot == nil {
-		return
-	}
 	d.pilot.mu.Lock()
 	done := d.pilot.loopDone
 	d.pilot.mu.Unlock()

@@ -60,6 +60,11 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 	t.Cleanup(d.background.Wait)
 	addApp(d, App{Name: "Interview Coach", Slug: "coach", Port: 4317, Shareable: true})
 	limiter = &feedbackLimiter{sent: map[string][]time.Time{}}
+	if d.pilot, err = openPilot(state); err != nil {
+		t.Fatal(err)
+	}
+	d.pilot.relay.Base = newFakeRelay(t).URL // never the real one
+	t.Cleanup(d.pilot.counts.flush)          // before the state directory goes
 	return d, f
 }
 
@@ -2071,7 +2076,7 @@ func TestRevokeByNameCancelsOpenInvites(t *testing.T) {
 }
 
 func TestShutdownEndsTaggedWait(t *testing.T) {
-	d := &daemon{nodes: map[string]*appNode{}, sh: &sharing{}}
+	d, _ := testDaemon(t)
 	done := make(chan error, 1)
 	go func() {
 		_, err := waitTagged(&appNode{}, App{Slug: "coach", Name: "Coach"}, d.stopping())

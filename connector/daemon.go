@@ -258,9 +258,7 @@ func (d *daemon) shutdown() {
 	}
 	d.mu.Unlock()
 	procs.Wait()
-	if d.pilot != nil {
-		d.pilot.counts.flush()
-	}
+	d.pilot.counts.flush()
 	if err := d.sh.saveOpened(); err != nil {
 		log.Printf("saving when guests last opened apps: %v", err)
 	}
@@ -574,10 +572,8 @@ func (d *daemon) handleControl(conn net.Conn) {
 		d.sh.mu.Unlock()
 		reply.Processes = d.procs.status()
 		reply.EnvError = d.procs.envError()
-		if d.pilot != nil {
-			v := d.pilotView()
-			reply.PilotLight = &v
-		}
+		v := d.pilotView()
+		reply.PilotLight = &v
 	case "notify", "pilot-light":
 		reply = d.handlePilotControl(req, reply)
 	case "share", "share-cancel", "guests", "guests-move", "revoke", "make-shareable", "health", "sync":

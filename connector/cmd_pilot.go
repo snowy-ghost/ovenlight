@@ -26,9 +26,6 @@ type notifyRequest struct {
 
 // handlePilotControl answers the notify and pilot-light control commands.
 func (d *daemon) handlePilotControl(req controlRequest, reply controlReply) controlReply {
-	if d.pilot == nil {
-		return controlReply{Error: "this connector has no Pilot Light"}
-	}
 	switch req.Cmd {
 	case "notify":
 		if req.Notify == nil {

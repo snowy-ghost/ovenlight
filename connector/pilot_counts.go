@@ -91,9 +91,6 @@ func openCounts(stateDir string, now func() time.Time) *pilotCounts {
 }
 
 func (c *pilotCounts) add(slug string, change func(*dayCounts)) {
-	if c == nil {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	day := c.now().Format(time.DateOnly)
@@ -159,9 +156,6 @@ func (c *pilotCounts) missed(slug, device string, none, old int, kept bool) {
 // again at the next midnight, so a day leaves the file as it stops being shown, with
 // nothing new counted.
 func (c *pilotCounts) flush() {
-	if c == nil {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.save != nil {
@@ -189,9 +183,6 @@ func (c *pilotCounts) flush() {
 // view is the counts of each app over the last countsShown days, in the order given.
 func (c *pilotCounts) view(slugs []string) []appCounts {
 	out := []appCounts{}
-	if c == nil {
-		return out
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	today := c.now()

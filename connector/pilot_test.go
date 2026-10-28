@@ -282,15 +282,9 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 	d, _ := testDaemon(t)
 	d.nodes["coach"].setOwner(d.cfg.Owner)
 	d.loaded = true
-	p, err := openPilot(d.stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	relay := newFakeRelay(t)
 	clock := &testClock{t: wireT0}
-	p.relay.Base, p.now = relay.URL, clock.now
-	d.pilot = p
-	t.Cleanup(p.counts.flush) // before the state directory goes
+	d.pilot.relay.Base, d.pilot.now = relay.URL, clock.now
 	return d, relay, clock
 }
 
