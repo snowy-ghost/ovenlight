@@ -2523,3 +2523,51 @@ func TestSignedOutAppsHoldTheCheckIns(t *testing.T) {
 		}
 	}
 }
+
+// With no owner recorded, Pilot Light is for the one person whose untagged nodes the apps
+// are. When two people's are, neither one's devices get the sleep alert, and neither can
+// manage Pilot Light.
+func TestPilotLightIsForTheOneOwner(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	sam := Identity{Login: "sam@example.com", Name: "Sam", DeviceID: "nSam"}
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	coach, notes := d.nodes["coach"], d.nodes["notes"]
+	for n, who := range map[*appNode]Identity{coach: ownerID, notes: sam} {
+		token := map[string]string{ownerID.Login: "a1", sam.Login: "b2"}[who.Login]
+		n.setOwner("")
+		n.mu.Lock()
+		n.tags, n.owner = nil, who.Login
+		n.mu.Unlock()
+		whoIsAs(n, who)
+		rec := httptest.NewRecorder()
+		n.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://"+n.DNSName()+pushPath, strings.NewReader(newDevice(t, token).body(true))))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s registering: %d %s", who.Login, rec.Code, rec.Body)
+		}
+	}
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	if got := d.ownerDevices(); len(got) != 0 {
+		t.Errorf("the sleep alert goes to %d devices of two people", len(got))
+	}
+	d.heartbeat()
+	if n := len(relay.calls("/v1/heartbeat")); n != 0 {
+		t.Errorf("%d check-ins", n)
+	}
+	whoIsAs(notes, sam)
+	if rec := adminCall(notes, http.MethodGet, "/v1/pilot-light", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("Pilot Light for one of two people: %d", rec.Code)
+	}
+	// Once both apps are Sam's, Pilot Light is Sam's.
+	coach.mu.Lock()
+	coach.owner = sam.Login
+	coach.mu.Unlock()
+	if rec := adminCall(notes, http.MethodGet, "/v1/pilot-light", ""); rec.Code != http.StatusOK {
+		t.Errorf("Pilot Light for the one owner: %d %s", rec.Code, rec.Body)
+	}
+	if got := d.ownerDevices(); len(got) != 1 || got[0].UserID != sam.Login {
+		t.Errorf("the sleep alert goes to %+v", got)
+	}
+}

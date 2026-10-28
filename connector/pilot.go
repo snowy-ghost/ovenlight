@@ -1395,8 +1395,23 @@ func (d *daemon) awaitHeartbeatEnd() {
 
 // ownerDevices is the owner's phones that take the sleep alert, from any app here.
 func (d *daemon) ownerDevices() []push.Registration {
-	reaches := d.reachesApp(d.config())
-	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) })
+	d.mu.Lock()
+	cfg := d.cfg
+	owner := d.appOwner(cfg)
+	d.mu.Unlock()
+	if owner == "" {
+		return nil // no one owner: Pilot Light is no one's
+	}
+	reaches := d.reachesApp(cfg)
+	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) || !sameUser(reg.UserID, owner) })
+}
+
+// pilotOwner reports whether login is the computer's one owner, whose Pilot Light it is.
+func (d *daemon) pilotOwner(login string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	owner := d.appOwner(d.cfg)
+	return owner != "" && sameUser(login, owner)
 }
 
 // publishedNames is the names of up to max published apps, for the sleep alert, and how
