@@ -800,8 +800,6 @@ func relayRefusal(err error) error {
 		return &notifyError{http.StatusTooManyRequests, codeRateLimited, "Pilot Light's relay asks for a pause: " + e.Error(), e.RetryAfter}
 	case e.Code == push.CodeTooManyConnectors:
 		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this Pilot Light purchase is " + connectorLimit, 0}
-	case e.Code == push.CodeOverQuota:
-		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, relayReasons[e.Code], 0}
 	}
 	return &notifyError{http.StatusServiceUnavailable, codeUnavailable, strings.TrimSpace(fmt.Sprintf("Pilot Light's relay answered %d %s", e.Status, e.Code)), 0}
 }

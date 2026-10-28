@@ -1808,7 +1808,6 @@ func TestPilotRelayLines(t *testing.T) {
 func TestRelayRefusalFallback(t *testing.T) {
 	for e, want := range map[*push.Error]string{
 		{Status: 403, Code: push.CodeTooManyConnectors}:                       "this Pilot Light purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
-		{Status: 507, Code: push.CodeOverQuota}:                               "this computer's mailbox is full (1 GiB or 155,000 files)",
 		{Status: 402, Code: push.CodeNotSubscribed}:                           "Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.",
 		{Status: 429, Code: push.CodeRateLimited, Message: "try in a minute"}: "Pilot Light's relay asks for a pause: try in a minute",
 		{Status: 503, Code: "busy"}:                                           "Pilot Light's relay answered 503 busy",
