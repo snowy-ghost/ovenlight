@@ -320,7 +320,6 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                 }
             }
             val devices = person.guests.groupBy { it.deviceId }.values.sortedBy { guests -> guests.minOf { it.claimedAt } }
-            val moves = machine.guests.offersMove
             if (devices.size > 1) {
                 SettingsGroup(header = stringResource(R.string.person_devices), footer = { Footer(stringResource(R.string.person_devices_footer)) }) {
                     for (guests in devices) {
@@ -330,7 +329,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                                 shape, joined, supporting = GuestActivity(guests, since).caption,
                                 trailing = {
                                     RowMenu(joined) { close ->
-                                        if (moves) {
+                                        if (machine.guests.canMove(guests)) {
                                             AppMenuItem(close, SharingCopy.thisIsSomeoneElse, R.drawable.ic_edit) {
                                                 moving = Moving(machine, person, guests[0].deviceId, guests.minOf { it.claimedAt })
                                             }
@@ -344,8 +343,8 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                 }
             }
             SettingsGroup {
-                val only = devices.singleOrNull()?.first()?.deviceId
-                if (moves && only != null && !working) {
+                val only = devices.singleOrNull()?.takeIf(machine.guests::canMove)?.first()?.deviceId
+                if (only != null && !working) {
                     row { shape -> SettingsRow(shape, SharingCopy.thisIsSomeoneElse, color = MaterialTheme.colorScheme.primary, onClick = { moving = Moving(machine, person, only) }) }
                 }
                 row { shape ->
