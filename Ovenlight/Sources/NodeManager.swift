@@ -335,7 +335,7 @@ final class MembershipNode: ObservableObject {
     /// Asks the node's local API over the loopback listener, the same one the web views'
     /// SOCKS5 proxy uses.
     private func loopbackIsAlive() async -> Bool {
-        guard let request = localAPIRequest("status", method: "GET", timeout: 1.5) else { return false }
+        guard let request = localAPIRequest("status?peers=false", method: "GET", timeout: 1.5) else { return false }
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         guard let (_, response) = try? await session.data(for: request) else { return false }
@@ -361,6 +361,7 @@ final class MembershipNode: ObservableObject {
     /// Starts the node unless it is running, after any start or stop under way.
     func start() async {
         await inOrder { [self] in
+            guard !forgetting else { return }
             if await front.ensureRunning() { routeStores() }
             guard node == nil, let settings = settings() else { return }
             generation += 1
@@ -492,6 +493,16 @@ final class MembershipNode: ObservableObject {
         return TailnetStatus.decode(data)
     }
 
+    /// Set from a `forget` on, so a start queued meanwhile can't bring the node back over the
+    /// state being deleted, or for a membership being removed.
+    private var forgetting = false
+
+    /// Logs out and forgets for good: the node starts again only with `startAfresh`.
+    func forget() async {
+        forgetting = true
+        await logOutAndForget()
+    }
+
     /// Logs the node out of its network, closes it and deletes its state. The web views it
     /// carried go with it.
     func logOutAndForget() async {
@@ -507,6 +518,12 @@ final class MembershipNode: ObservableObject {
         answers = nil
         discovered = []
         seenHosts = []
+    }
+
+    /// Starts the node again after `forget`, as an owner turned on again meanwhile.
+    func startAfresh() async {
+        forgetting = false
+        await start()
     }
 
     // MARK: Status and reachability
@@ -1081,9 +1098,11 @@ final class NodeManager: ObservableObject {
         ownerEnabled = false
         UserDefaults.standard.set(true, forKey: Self.signOutPendingKey)
         UserDefaults.standard.removeObject(forKey: Self.ownerEnabledKey)
-        await owner.logOutAndForget()
+        await owner.forget()
         // Once the node has stopped, so no discovery from before can bring them back.
         await forgetOwner()
+        // Turned on again meanwhile: its start waited for this.
+        if ownerEnabled { await owner.startAfresh() }
     }
 
     private func forgetOwner() async {
@@ -1174,7 +1193,7 @@ final class NodeManager: ObservableObject {
         if let removal = removals[membershipID] { return await removal.value }
         let removal = Task {
             if let node = guests[membershipID] {
-                await node.logOutAndForget()
+                await node.forget()
             } else {
                 try? FileManager.default.removeItem(at: Self.stateDirectory(for: membershipID))
             }

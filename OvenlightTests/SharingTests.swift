@@ -759,6 +759,33 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(guests.preflight(invite), .ready)
     }
 
+    /// An invite for an app already here that can't be claimed yet, as with its computer
+    /// asleep, waits for it, rather than going as an old link's does.
+    @MainActor
+    func testAnInviteForAnAppHereWaitsForItsComputer() async throws {
+        let guests = GuestManager.shared
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        func invite() -> InviteLink {
+            InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                       invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+        }
+        let first = invite()
+        await guests.accept(first)
+        let membershipID = try XCTUnwrap(guests.membershipID(for: first.invite))
+        let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: echo, slug: "echo-board", membershipID: membershipID,
+                                                   sharedBy: "Riley"))
+        let again = invite()
+        await guests.accept(again)
+        XCTAssertEqual(guests.phases[again.invite], .joined(app.id))
+        XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.map(\.invite.invite), [first.invite, again.invite],
+                       "kept for when its computer wakes")
+        for waiting in [first, again] { await guests.cancel(waiting.invite) }
+        await registry.remove(app.id)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
     /// A join that fails for good with its screen closed loses its launcher row with the
     /// invite, so a notice says why; with its screen open, the screen says it.
     func testAJoinThatFailsWithItsScreenClosedSaysWhy() {
@@ -818,10 +845,10 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertNil(guests.membershipID(for: waiting.invite))
     }
 
-    /// A lost login drops the invites still waiting, as Leave does: opened again, each asks to
-    /// join, rather than offering a Try Again with no invite left to try.
+    /// A lost login keeps the invites still waiting, as one accepted since the owner removed
+    /// the device: the node signs in again with the first one's key, and only the apps go.
     @MainActor
-    func testALostLoginClearsItsJoinPhases() async throws {
+    func testALostLoginKeepsTheInvitesWaiting() async throws {
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "notes",
                                 invite: UUID().uuidString, host: notes, name: "Notes", to: "Sam")
         let guests = GuestManager.shared
@@ -833,8 +860,10 @@ final class GuestCleanupTests: XCTestCase {
         // Joined before, with this invite failed for the network: then the owner removed the device.
         NodeManager.shared.memberships.update(membershipID) { $0.joined = true }
         try XCTUnwrap(NodeManager.shared.guestNode(membershipID)).onLoginLost()
-        XCTAssertNil(guests.phases[invite.invite])
-        XCTAssertNil(guests.membershipID(for: invite.invite))
+        XCTAssertEqual(guests.phases[invite.invite], .failed(.network))
+        XCTAssertEqual(guests.membershipID(for: invite.invite), membershipID)
+        XCTAssertEqual(NodeManager.shared.memberships[membershipID]?.joined, false, "it registers with the invite's key")
+        await guests.cancel(invite.invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
 
