@@ -1570,6 +1570,31 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("the round after the write sent %q", s.start(owner))
 			}
 		}},
+		{"10 a busy answer after a refusal", func(t *testing.T, s *scene) {
+			// A failure after a wait for the app to change waits mailboxRetry, as a first
+			// failure does, not twice that wait.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			slot := slotOf(t, owner.device)
+			for _, e := range []*push.Error{{Status: http.StatusBadRequest, Code: "bad_request"}, {Status: http.StatusServiceUnavailable, Code: push.CodeBusy}} {
+				s.refusePut(func(name string, _ []byte) *push.Error {
+					if name == slot {
+						return e
+					}
+					return nil
+				})
+				s.write("coach")
+				s.round(mailboxPace)
+			}
+			s.refusePut(nil)
+			busy := s.clock.now()
+			for !s.current(owner) && s.clock.now().Sub(busy) < mailboxRetryMax {
+				s.tick(10 * time.Second)
+			}
+			if took := s.clock.now().Sub(busy); took > mailboxRetry+10*time.Second {
+				t.Errorf("the copy went %v after the relay was busy", took)
+			}
+		}},
 		{"10 a build fails after a write", func(t *testing.T, s *scene) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)

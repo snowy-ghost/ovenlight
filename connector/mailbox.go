@@ -91,7 +91,7 @@ type mailboxState struct {
 	// The loop's own.
 	built   map[string]stamp // when each slot was last built for, by its key
 	waits   map[string]wait  // each job's wait after a failure, by its key, and each revocation's, by slot
-	paced   map[string]pace  // each device's last copy, by app and device, and each starter's, by slot
+	paced   map[string]pace  // each device's pace (see pace), by app and device, and each starter's, by slot
 	undone  stamp            // the last round that left something undone: the next waits mailboxRetry
 	seq     int64            // the highest seq written ahead or sent (see nextSeq)
 	last    time.Time        // when a round last reached the relay
@@ -769,7 +769,11 @@ func (r *boxRound) finish() {
 		case jobCut:
 			box.waits[key] = wait{stamp: r.stamp(), wait: mailboxRetry, lasting: true}
 		case jobFailed: // twice as long at each failure in a row
-			box.waits[key] = wait{stamp: r.stamp(), wait: min(max(2*box.waits[key].wait, mailboxRetry), mailboxRetryMax)}
+			prev := box.waits[key]
+			if prev.lasting {
+				prev.wait = 0 // a wait for the app to change, or a cut, is no failure
+			}
+			box.waits[key] = wait{stamp: r.stamp(), wait: min(max(2*prev.wait, mailboxRetry), mailboxRetryMax)}
 		case jobLasting, jobNoCopy:
 			box.waits[key] = wait{stamp: r.stamp(), wait: mailboxRefresh, lasting: true, off: o == jobNoCopy}
 		}
