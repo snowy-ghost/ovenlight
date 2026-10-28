@@ -448,6 +448,7 @@ struct RootView: View {
             Task { await registry.mergeDiscovered(found) }
         }
         .task {
+            SafariView.forgetLeftoverTailscaleSession(sheet: router.sheet)
             PushRegistration.shared.start(router: router, apps: { registry.apps })
             await node.finishSignOut()
             // Leftovers from apps removed while their web view was still closing.

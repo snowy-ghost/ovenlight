@@ -164,6 +164,22 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(NavigationPolicy.decide(url: URL(string: "https://login.tailscale.com/a/x")!, appHost: appHost, isMainFrame: false, tapped: false), .allow)
     }
 
+    /// A page-opened Safari view shares the data of Ovenlight's sign-in, so launch clears what
+    /// an earlier run left, unless the sign-in or Machines page is up and still needs it.
+    func testLaunchClearsTheSafariViewDataUnlessATailscaleSheetIsUp() {
+        let saved = SafariView.clearWebsiteData
+        defer { SafariView.clearWebsiteData = saved }
+        var cleared = 0
+        SafariView.clearWebsiteData = { cleared += 1 }
+        SafariView.forgetLeftoverTailscaleSession(sheet: .login(URL(string: "https://login.tailscale.com/a/abc123")!))
+        SafariView.forgetLeftoverTailscaleSession(sheet: .approve)
+        XCTAssertEqual(cleared, 0)
+        SafariView.forgetLeftoverTailscaleSession(sheet: nil)
+        XCTAssertEqual(cleared, 1)
+        SafariView.forgetLeftoverTailscaleSession(sheet: .settings)
+        XCTAssertEqual(cleared, 2)
+    }
+
     func testOtherAppsOpenOnlyFromATapInTheMainFrame() {
         let mail = URL(string: "mailto:me@example.com")!
         XCTAssertEqual(decide(mail.absoluteString, tapped: true), .openExternally(mail))
