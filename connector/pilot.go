@@ -52,9 +52,10 @@ const (
 	// stopAfterCut is how long the stop waits after a check-in it cut short, within
 	// awaitHeartbeatStop's 8 seconds with the stop's own 5.
 	stopAfterCut = 2 * time.Second
-	// refusedWhile is how long a run of refused check-ins goes on every minute while the
-	// relay may hold a watch: a day after the first look at a held alert the relay
-	// forgets it, and that look comes at most every and a minute after the refusal.
+	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
+	// every minute while the relay may hold a watch, or else askRenewal's hourly ask,
+	// which bypasses hold. A day after the first look at a held alert the relay forgets
+	// it, and that look comes at most every and a minute after the refusal.
 	refusedWhile = 24*time.Hour + 15*time.Minute
 )
 
@@ -80,6 +81,17 @@ type pilotState struct {
 	// it stops watching: a stop must name the same purchase, even after the stored one is
 	// forgotten or replaced, and one a crash left watching is stopped at the next start.
 	Watched string `json:"watched,omitempty"`
+	// Refusal is the run of refusals the purchase is in: a 402 to any request or a refused
+	// check-in began it, and only a request the relay takes under the purchase ends it,
+	// never a failure or a restart. The connector asks on for refusedWhile from its start
+	// (see heartbeat and askRenewal), and after that nothing under a purchase it holds.
+	Refusal *refusal `json:"refusal,omitempty"`
+}
+
+// refusal is a purchase's run of refusals: the purchase, and when it began.
+type refusal struct {
+	Proof string    `json:"proof"`
+	At    time.Time `json:"at"`
 }
 
 // pilot is the daemon's Pilot Light.
@@ -104,17 +116,19 @@ type pilot struct {
 	// wake is when the heartbeat loop last ran, and since when the computer has been
 	// awake: zero while it has been since the connector started.
 	wake wakeWatch
-	// refused is a purchase the relay turned down (403 or 402, say): asked again only
-	// hourly, or once it changes or the owner's devices do, and refusedAt when this run
-	// of refusals began, which any other answer ends. While the relay may hold a watch,
-	// it's asked every minute for refusedWhile (see heartbeat).
-	refused   string
-	refusedAt time.Time
+	// refused is a purchase whose check-in the relay turned down (403 or 402, say): asked
+	// again only hourly, or once it changes or the owner's devices do. While the relay may
+	// hold a watch, it's asked every minute for refusedWhile (see heartbeat).
+	refused string
+	// stopFailed is whether the last request was a stop that failed: past refusedWhile,
+	// it's sent again hourly until the relay answers it.
+	stopFailed bool
 	// lineFull is the check-in (see lineKey) whose every phone the relay refused, past its
 	// 10-phone line: sent again only hourly, or once the purchase or the phones change.
 	lineFull string
 	// unpaid is the purchase the relay last answered 402 not_subscribed for, until it
-	// takes one: no request goes under it (see hold) until a phone hands it on.
+	// takes one: no request but the heartbeat's, and askRenewal's hourly ask within
+	// refusedWhile, goes under it (see hold) until a phone hands it on.
 	unpaid string
 	// heard is when the relay last answered about the stored purchase, or was last asked
 	// by askRenewal, and ask that a phone handed a proof on since, which the relay hasn't
@@ -310,7 +324,10 @@ func (p *pilot) current() (proof string, held bool) {
 // paid as push.Relay.Done): under a purchase the relay refused (402) the connector asks
 // nothing, and answers the relay's 402 itself, until a phone hands a proof on (see
 // setProof). A computer whose owner let Pilot Light go costs the relay and the store
-// nothing.
+// nothing past refusedWhile. The heartbeat holds its own requests (see heartbeat): its
+// check-ins go on while the relay may hold its watch, and a stop always goes. askRenewal
+// bypasses it too, asking hourly within refusedWhile so a relay fault that's fixed lifts
+// the hold.
 func (p *pilot) hold(proof string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -340,11 +357,57 @@ func (p *pilot) paid(proof string, err error) {
 	switch {
 	case e != nil && e.Code == push.CodeNotSubscribed:
 		p.unpaid = proof
+		p.refuseLocked(proof)
 	case err == nil && p.unpaid == proof:
 		p.unpaid = ""
-		p.pokeHeartbeat()
+		if !p.mayHoldLocked(proof, p.now()) {
+			p.pokeHeartbeat() // held until now (see heartbeat)
+		}
 		p.pokeMailbox()
 	}
+	if err == nil && p.st.Refusal != nil && p.st.Refusal.Proof == proof {
+		if err := p.saveLocked(func(st *pilotState) { st.Refusal = nil }); err != nil {
+			log.Printf("Pilot Light: %v", err)
+		}
+	}
+}
+
+// refuseLocked begins a run of refusals for proof, unless one is under way. p.mu is held.
+func (p *pilot) refuseLocked(proof string) {
+	if r := p.st.Refusal; r == nil || r.Proof != proof {
+		if err := p.saveLocked(func(st *pilotState) { st.Refusal = &refusal{Proof: proof, At: p.now().Round(0)} }); err != nil {
+			log.Printf("Pilot Light: %v", err)
+		}
+	}
+}
+
+// recentLocked is whether proof is in no run of refusals, or one that began less than
+// refusedWhile ago. A run saved while the clock ran ahead begins now. p.mu is held.
+func (p *pilot) recentLocked(proof string, now time.Time) bool {
+	r := p.st.Refusal
+	if r == nil || r.Proof != proof {
+		return true
+	}
+	if r.At.After(now) {
+		at := &refusal{Proof: proof, At: now.Round(0)}
+		if err := p.saveLocked(func(st *pilotState) { st.Refusal = at }); err != nil {
+			log.Printf("Pilot Light: %v", err)
+			p.st.Refusal = at
+		}
+		return true
+	}
+	return now.Sub(r.At) < refusedWhile
+}
+
+// saveLocked saves the state with change made. p.mu is held.
+func (p *pilot) saveLocked(change func(*pilotState)) error {
+	st := p.st
+	change(&st)
+	if err := jsonfile.Save(p.path, st); err != nil {
+		return err
+	}
+	p.st = st
+	return nil
 }
 
 // refusalCode names the relay's refusal: its code, or its HTTP status for an answer with
@@ -376,15 +439,17 @@ const askRenewalEvery = time.Hour
 // answer that takes the purchase with its until still past, as while the relay counts it
 // on grace, is asked about again hourly. A refused one is asked about only once a phone
 // hands it on again (see setProof), as a Play purchase back from account hold keeps its
-// token.
+// token, or hourly while its run of refusals is under refusedWhile old and no check-in
+// asks, so a relay fault that's fixed lifts the hold within the hour.
 func (p *pilot) askRenewal(ctx context.Context) {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now()
 	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
 	since := now.Sub(p.heard)
+	retry := p.heldLocked(proof) && !p.mayHoldLocked(proof, now) && p.recentLocked(proof, now)
 	// A proof handed on is asked about at once, and while the relay can't be reached,
 	// each minute.
-	due := proof != "" && (p.ask && since >= time.Minute || p.unpaid != proof && lapsed && since >= askRenewalEvery)
+	due := proof != "" && (p.ask && since >= time.Minute || (retry || p.unpaid != proof && lapsed) && since >= askRenewalEvery)
 	if due {
 		p.heard = now
 	}
@@ -392,7 +457,9 @@ func (p *pilot) askRenewal(ctx context.Context) {
 	if !due {
 		return
 	}
-	_, err := p.relay.Send(ctx, proof, p.connectorID(), nil)
+	relay := *p.relay
+	relay.Hold = nil // its own rule, above
+	_, err := relay.Send(ctx, proof, p.connectorID(), nil)
 	if err != nil {
 		log.Printf("Pilot Light: asking the relay whether the purchase renewed: %v", err)
 	}
@@ -471,12 +538,9 @@ func (p *pilot) setAlerts(on bool) error {
 func (p *pilot) update(change func(*pilotState)) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	st := p.st
-	change(&st)
-	if err := jsonfile.Save(p.path, st); err != nil {
+	if err := p.saveLocked(change); err != nil {
 		return err
 	}
-	p.st = st
 	p.pokeHeartbeat()
 	return nil
 }
@@ -952,13 +1016,18 @@ func (p *pilot) noteAwake() {
 
 func (d *daemon) heartbeat() {
 	p := d.pilot
-	proof, held := p.current()
-	usable := proof != "" && !held
-	p.mu.Lock()
-	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
-	took, awake, refusedAt, elsewhere := p.took, p.wake.awake, p.refusedAt, p.watchedElsewhere
-	p.mu.Unlock()
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
+	p.mu.Lock()
+	proof, held := p.st.Proof, p.heldLocked(p.st.Proof)
+	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
+	took, awake, stopFailed := p.took, p.wake.awake, p.stopFailed
+	// A refusal while the relay may hold a watch can be its own fault, a bad version or
+	// one rolled back, a 402 included, so it's asked again a minute on, as a failure is,
+	// inside the relay's grace, and the purchase's hold waits. That goes on until the
+	// relay has forgotten any alert it held.
+	mayHold := p.mayHoldLocked(proof, now)
+	p.mu.Unlock()
+	usable := proof != "" && (!held || mayHold)
 	if last.After(now) {
 		last = time.Time{} // the wall clock was set back: a check-in is due
 	}
@@ -972,11 +1041,8 @@ func (d *daemon) heartbeat() {
 	// armed is whether the relay's watch has yet to send its alert, which it does two
 	// check-ins and a minute after the last it took.
 	armed := watched != "" && now.Sub(took) < 2*p.every+time.Minute
-	// A refusal while the relay may hold a watch can be its own fault, a bad version or
-	// one rolled back, so it's asked again a minute on, as a failure is, inside the
-	// relay's grace. That goes on until the relay has forgotten any alert it held.
 	again := time.Hour
-	if watched != "" && !elsewhere && now.Sub(refusedAt) < refusedWhile {
+	if mayHold {
 		again = time.Minute
 	}
 	switch {
@@ -988,6 +1054,8 @@ func (d *daemon) heartbeat() {
 		return
 	case since < time.Minute:
 		return // the relay takes one check-in a minute
+	case !want && !mayHold && stopFailed && since < time.Hour:
+		return // the relay holds no alert from this watch by now: its stop goes hourly
 	case want && !armed && now.Sub(awake) < wakeQuiet:
 		return // a short wake in a sleep whose alert went arms no other
 	case want && proof == refused && !dirty && since < again:
@@ -1027,11 +1095,18 @@ func (d *daemon) heartbeat() {
 		return
 	}
 	p.mu.Lock()
-	elsewhere = p.watchedElsewhere
+	elsewhere := p.watchedElsewhere
 	p.mu.Unlock()
 	if elsewhere && p.checkIn(ctx, watched, nil, "", now) {
 		p.checkIn(ctx, proof, down, line, now)
 	}
+}
+
+// mayHoldLocked is whether the relay may hold a watch for this computer that a check-in
+// under proof keeps from alerting: one armed here, under no other purchase's watch, with
+// proof's run of refusals, if any, under refusedWhile old. p.mu is held.
+func (p *pilot) mayHoldLocked(proof string, now time.Time) bool {
+	return p.st.Watched != "" && !p.watchedElsewhere && p.recentLocked(proof, now)
 }
 
 // lineKey names a check-in by its purchase and the phones its down messages go to.
@@ -1051,7 +1126,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	defer p.mu.Unlock()
 	p.lastBeat = now
 	st := p.st
-	p.unanswered = ""
+	p.unanswered, p.stopFailed = "", false
 	switch {
 	case err == nil:
 		if len(held) != p.sleepHeld {
@@ -1079,15 +1154,15 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			// for one that doesn't count.
 			st.Watched = ""
 		} else {
-			if p.refused != proof || p.refusedAt.IsZero() {
-				p.refusedAt = now
+			if st.Refusal == nil || st.Refusal.Proof != proof {
+				st.Refusal = &refusal{Proof: proof, At: now}
 			}
 			p.refused, p.watchedElsewhere = proof, elsewhere
 		}
 	default:
 		log.Printf("Pilot Light: checking in with the relay: %v", err)
 		p.dirty.Store(true) // again in a minute
-		p.refusedAt = time.Time{}
+		p.stopFailed = len(down) == 0
 		if len(down) > 0 {
 			p.unanswered = proof
 		}

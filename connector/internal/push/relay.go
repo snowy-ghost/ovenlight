@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -86,7 +87,10 @@ type Relay struct {
 	// replaced token), "" for none, which the connector keeps in place of its own.
 	Answered func(sent, newer string, until time.Time)
 	// Hold, when set, answers a request under proof in the relay's place: an error it
-	// returns, the request returns without sending anything.
+	// returns, the request returns without sending anything. A check-in or a stop it
+	// never answers: their caller holds them itself, as a watch the relay may hold for
+	// the computer needs them to reach it. The connector's askRenewal sends with no Hold,
+	// asking hourly within its refusedWhile under a purchase Hold would answer.
 	Hold func(proof string) error
 	// Done, when set, takes how each request under proof that Hold let go ended.
 	Done func(proof string, err error)
@@ -173,7 +177,7 @@ var relayClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Reques
 // do sends one request carrying proof, reads up to max of the answer, hands Answered what
 // it says of the proof, and Done how it ended.
 func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any, max int64) (err error) {
-	if r.Hold != nil {
+	if r.Hold != nil && !strings.HasPrefix(path, "/v1/heartbeat") {
 		if err := r.Hold(proof); err != nil {
 			return err
 		}
