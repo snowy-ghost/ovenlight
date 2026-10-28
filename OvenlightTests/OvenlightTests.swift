@@ -1800,7 +1800,7 @@ final class NodeManagerTests: XCTestCase {
 }
 
 /// iOS dials loopback, link-local and the phone's own addresses past the node's proxy, so a node
-/// session's redirect to any IP address comes back as the 3xx and is never asked for; a name is followed.
+/// session's redirect to any IP address, or to localhost, comes back as the 3xx and is never asked for; a name is followed.
 final class RedirectPolicyTests: XCTestCase {
     func testRedirectsToAddressesComeBackAndNamesFollow() async throws {
         let config = URLSessionConfiguration.ephemeral
@@ -1809,7 +1809,8 @@ final class RedirectPolicyTests: XCTestCase {
         defer { session.invalidateAndCancel() }
         RedirectingProtocol.hosts = []
         for target in ["http://127.0.0.1:8080/", "http://169.254.1.1/", "http://[fe80::1]:8080/", "https://[::1]/",
-                       "http://192.168.1.20:3000/", "http://127.1/", "http://0x7f000001/", "http://[::ffff:127.0.0.1]/"] {
+                       "http://192.168.1.20:3000/", "http://127.1/", "http://0x7f000001/", "http://[::ffff:127.0.0.1]/",
+                       "http://localhost:8080/", "https://foo.localhost/", "http://LocalHost./"] {
             let (data, response) = try await session.data(from: RedirectingProtocol.url(to: target))
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 302, target)
             XCTAssertEqual(response.url?.host, RedirectingProtocol.host, target)
@@ -1819,7 +1820,7 @@ final class RedirectPolicyTests: XCTestCase {
         XCTAssertEqual((plain as? HTTPURLResponse)?.statusCode, 302, "never plain HTTP to a tailnet name")
         let (_, response) = try await session.data(from: RedirectingProtocol.url(to: "https://login.tailabc123.ts.net/"))
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertEqual(RedirectingProtocol.hosts, Array(repeating: RedirectingProtocol.host, count: 10) + ["login.tailabc123.ts.net"])
+        XCTAssertEqual(RedirectingProtocol.hosts, Array(repeating: RedirectingProtocol.host, count: 13) + ["login.tailabc123.ts.net"])
     }
 }
 

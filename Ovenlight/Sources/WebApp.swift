@@ -249,7 +249,7 @@ enum NavigationPolicy {
         var host = Discovery.normalizedHost(host)
         if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
         if let zone = host.firstIndex(of: "%") { host = String(host[..<zone]) }
-        if controlHosts.contains(host) || host == "localhost" || host.hasSuffix(".localhost") { return true }
+        if controlHosts.contains(host) || isLocalhostName(host) { return true }
         var v4 = in_addr(), v6 = in6_addr()
         if inet_aton(host, &v4) == 1 { return isLocalOrTailnet(v4: withUnsafeBytes(of: &v4) { Array($0) }) }
         guard inet_pton(AF_INET6, host, &v6) == 1 else { return false }
@@ -261,6 +261,9 @@ enum NavigationPolicy {
         // fc00::/7 (with Tailscale's fd7a:115c:a1e0::/48) and fe80::/10.
         return b[0] & 0xfe == 0xfc || b[0] == 0xfe && b[1] & 0xc0 == 0x80
     }
+
+    /// localhost and its subdomains, which no app host is.
+    static func isLocalhostName(_ host: String) -> Bool { host == "localhost" || host.hasSuffix(".localhost") }
 
     private static func isLocalOrTailnet(v4 b: [UInt8]) -> Bool {
         switch (b[0], b[1]) {
