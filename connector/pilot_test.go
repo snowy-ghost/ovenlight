@@ -2126,10 +2126,9 @@ func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 	claim(res, err, "n-lee", "Lee", app)
 	res, err = d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
 	claim(res, err, "n-kim", "", app)
-	off := app
-	off.KeepWarm = keepWarmOff
 	res, err = d.createInvite(guestRef{To: "Pat"}, "coach", "terminal", false)
-	claim(res, err, "n-pat", "", off)
+	d.cfg.Apps[0].KeepWarm = keepWarmOff // the invite's app, whichever node takes the claim
+	claim(res, err, "n-pat", "", app)
 	var names []string
 	for _, a := range d.pilotView().Apps {
 		for _, w := range a.Waits {
