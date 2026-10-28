@@ -378,7 +378,9 @@ kept as carefully as the app's own:
 - **Whose view.** The connector makes each person's copy from their own requests, asked
   again with their own identity headers, so a copy holds only what that person can open
   anyway. It hands a person only bodies their own copy names. Guests get copies only once
-  the owner turns them on, in a terminal.
+  the owner turns them on, in a terminal. With Pilot Light, a person invited by name also
+  gets a starter copy until they join, unless Keep Warm is off (see
+  [Starter copies](#in-the-mailbox)); a group invite gets none.
 - **What stays out.** Answers marked `Cache-Control: no-store`, every path whose query has
   a parameter that may hold a secret, and every redirect to one or to a `#` fragment are
   never kept. No cookie is sent or kept.
@@ -541,7 +543,7 @@ somewhere that isn't the owner's, so it is sealed like a message.
   the record can keep a removed guest's copy for those 30 days.
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   while the connector writes that invite's starter itself: Pilot Light active, Keep Warm
-  on, and not a group invite. Anyone holding a link can derive the starter's name, so a
+  not off, and not a group invite. Anyone holding a link can derive the starter's name, so a
   link with `sign` and no starter behind it would let them write one. The phone derives
   the starter's name and key from the link's auth key, and opens a starter only when that
   key signed it and it names the link's host and invite, so a starter sealed again under
