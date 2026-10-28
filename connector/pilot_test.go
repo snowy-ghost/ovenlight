@@ -273,14 +273,25 @@ func (f *fakeRelay) calls(path string) []relayCall {
 	return out
 }
 
-// testClock is the clock the daemon's Pilot Light reads.
+// testClock is the clock the daemon's Pilot Light reads, and the time since boot, which
+// a sleep moves on as it does the wall clock, but a change of the wall clock doesn't.
 type testClock struct {
-	mu sync.Mutex
-	t  time.Time
+	mu   sync.Mutex
+	t    time.Time
+	boot time.Duration
 }
 
-func (c *testClock) now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *testClock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
+func (c *testClock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+
+func (c *testClock) sinceBoot() time.Duration { c.mu.Lock(); defer c.mu.Unlock(); return c.boot }
+
+// add moves time on by d, as awake or asleep. step sets the wall clock d on.
+func (c *testClock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t, c.boot = c.t.Add(d), c.boot+d
+	c.mu.Unlock()
+}
+func (c *testClock) step(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
 
 // pilotDaemon is testDaemon with Pilot Light, against a fake relay, on a fixed clock.
 func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
@@ -289,8 +300,8 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 	d.nodes["coach"].setOwner(d.cfg.Owner)
 	d.loaded = true
 	relay := newFakeRelay(t)
-	clock := &testClock{t: wireT0}
-	d.pilot.relay.Base, d.pilot.now = relay.URL, clock.now
+	clock := &testClock{t: wireT0, boot: time.Hour}
+	d.pilot.relay.Base, d.pilot.now, d.pilot.wake.boot = relay.URL, clock.now, clock.sinceBoot
 	return d, relay, clock
 }
 
@@ -1461,7 +1472,7 @@ func TestSleepAlertClockSetBack(t *testing.T) {
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(time.Hour)))
 	d.heartbeat()
 	beats := len(relay.calls("/v1/heartbeat"))
-	clock.add(-time.Hour)
+	clock.step(-time.Hour)
 	for range 10 {
 		clock.add(time.Minute)
 		d.heartbeat()
@@ -1469,6 +1480,27 @@ func TestSleepAlertClockSetBack(t *testing.T) {
 	if got := len(relay.calls("/v1/heartbeat")) - beats; got != 2 {
 		t.Errorf("check-ins in the 10 minutes after the clock went back an hour: %d, not 2", got)
 	}
+}
+
+// A wall clock set ahead, as when the computer's time is put right, is no sleep: the
+// check-ins go on, inside the relay's grace.
+func TestSleepAlertClockSetForward(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.noteAwake()
+	d.heartbeat()
+	for i := 1; i <= 2*11; i++ { // every 30 seconds for 11 minutes
+		if clock.add(30 * time.Second); i == 6 {
+			clock.step(2 * time.Hour)
+		}
+		d.pilot.noteAwake()
+		d.heartbeat()
+		if len(relay.calls("/v1/heartbeat")) == 2 {
+			return
+		}
+	}
+	t.Error("no check-in within 11 minutes of the last, with the clock set ahead two hours")
 }
 
 // The relay keeps a watch until told otherwise, under the purchase it took it under, so

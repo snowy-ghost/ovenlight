@@ -192,7 +192,7 @@ func openPilot(stateDir string) (*pilot, error) {
 		return nil, err
 	}
 	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(), wakeQuiet: wakeQuietFor(),
-		poke: make(chan struct{}, 1), ending: make(chan struct{}), tokens: map[string]string{}, lid: lidWatch{check: lidCheck}, loc: time.Local,
+		poke: make(chan struct{}, 1), ending: make(chan struct{}), tokens: map[string]string{}, lid: lidWatch{check: lidCheck}, wake: wakeWatch{boot: sinceBoot}, loc: time.Local,
 		relay: &push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector/" + version()}}
 	data, err := jsonfile.ReadFile(p.path)
 	switch {
