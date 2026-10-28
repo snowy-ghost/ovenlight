@@ -1753,6 +1753,20 @@ func TestRefusedPurchaseAskedHourlyForADay(t *testing.T) {
 	if asks := minutes(30 * 60); asks != 24 || !d.pilotView().Refused {
 		t.Errorf("a real lapse: %d asks in 30 hours, refused %v", asks, d.pilotView().Refused)
 	}
+
+	// A run saved while the clock ran a month ahead begins once the clock is back.
+	ahead := clock.now().Add(30 * 24 * time.Hour)
+	if err := d.pilot.update(func(st *pilotState) { st.Refusal = &refusal{Proof: st.Proof, At: ahead} }); err != nil {
+		t.Fatal(err)
+	}
+	asks := minutes(30 * 60)
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asks != 25 || again.st.Refusal == nil || !again.st.Refusal.At.Before(ahead) {
+		t.Errorf("a run saved ahead of the clock: %d asks in 30 hours, saved %v", asks, again.st.Refusal != nil && again.st.Refusal.At.Before(ahead))
+	}
 }
 
 // A relay fault that answers every check-in 402 for ten minutes, as a bad deploy's

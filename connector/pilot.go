@@ -52,9 +52,10 @@ const (
 	// stopAfterCut is how long the stop waits after a check-in it cut short, within
 	// awaitHeartbeatStop's 8 seconds with the stop's own 5.
 	stopAfterCut = 2 * time.Second
-	// refusedWhile is how long a run of refused check-ins goes on every minute while the
-	// relay may hold a watch: a day after the first look at a held alert the relay
-	// forgets it, and that look comes at most every and a minute after the refusal.
+	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
+	// every minute while the relay may hold a watch, or else askRenewal's hourly ask,
+	// which bypasses hold. A day after the first look at a held alert the relay forgets
+	// it, and that look comes at most every and a minute after the refusal.
 	refusedWhile = 24*time.Hour + 15*time.Minute
 )
 
@@ -126,8 +127,8 @@ type pilot struct {
 	// 10-phone line: sent again only hourly, or once the purchase or the phones change.
 	lineFull string
 	// unpaid is the purchase the relay last answered 402 not_subscribed for, until it
-	// takes one: no request but the heartbeat's goes under it (see hold) until a phone
-	// hands it on.
+	// takes one: no request but the heartbeat's, and askRenewal's hourly ask within
+	// refusedWhile, goes under it (see hold) until a phone hands it on.
 	unpaid string
 	// heard is when the relay last answered about the stored purchase, or was last asked
 	// by askRenewal, and ask that a phone handed a proof on since, which the relay hasn't
@@ -323,8 +324,10 @@ func (p *pilot) current() (proof string, held bool) {
 // paid as push.Relay.Done): under a purchase the relay refused (402) the connector asks
 // nothing, and answers the relay's 402 itself, until a phone hands a proof on (see
 // setProof). A computer whose owner let Pilot Light go costs the relay and the store
-// nothing. The heartbeat holds its own requests (see heartbeat): its check-ins go on
-// while the relay may hold its watch, and a stop always goes.
+// nothing past refusedWhile. The heartbeat holds its own requests (see heartbeat): its
+// check-ins go on while the relay may hold its watch, and a stop always goes. askRenewal
+// bypasses it too, asking hourly within refusedWhile so a relay fault that's fixed lifts
+// the hold.
 func (p *pilot) hold(proof string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -379,10 +382,21 @@ func (p *pilot) refuseLocked(proof string) {
 }
 
 // recentLocked is whether proof is in no run of refusals, or one that began less than
-// refusedWhile ago. p.mu is held.
+// refusedWhile ago. A run saved while the clock ran ahead begins now. p.mu is held.
 func (p *pilot) recentLocked(proof string, now time.Time) bool {
 	r := p.st.Refusal
-	return r == nil || r.Proof != proof || now.Sub(r.At) < refusedWhile
+	if r == nil || r.Proof != proof {
+		return true
+	}
+	if r.At.After(now) {
+		at := &refusal{Proof: proof, At: now.Round(0)}
+		if err := p.saveLocked(func(st *pilotState) { st.Refusal = at }); err != nil {
+			log.Printf("Pilot Light: %v", err)
+			p.st.Refusal = at
+		}
+		return true
+	}
+	return now.Sub(r.At) < refusedWhile
 }
 
 // saveLocked saves the state with change made. p.mu is held.

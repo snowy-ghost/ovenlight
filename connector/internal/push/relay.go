@@ -89,7 +89,8 @@ type Relay struct {
 	// Hold, when set, answers a request under proof in the relay's place: an error it
 	// returns, the request returns without sending anything. A check-in or a stop it
 	// never answers: their caller holds them itself, as a watch the relay may hold for
-	// the computer needs them to reach it.
+	// the computer needs them to reach it. The connector's askRenewal sends with no Hold,
+	// asking hourly within its refusedWhile under a purchase Hold would answer.
 	Hold func(proof string) error
 	// Done, when set, takes how each request under proof that Hold let go ended.
 	Done func(proof string, err error)
