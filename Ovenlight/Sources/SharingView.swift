@@ -121,6 +121,8 @@ enum SharingCopy {
         "Anyone with the \(labels.count == 1 ? "link" : "links") for \(ListFormatter.localizedString(byJoining: labels)) can still join."
     }
 
+    static let cancelReviewTitle = "Cancel the Review Invite?"
+    static let cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
     static let thisIsSomeoneElse = "This Is Someone Else…"
     static let someoneElse = "Someone Else"
     static let someoneYouShareWith = "Someone You Share With"
@@ -365,6 +367,8 @@ struct SharingAppView: View {
     @State private var composing: Composing?
     @State private var removing: GuestPerson?
     @State private var openLinks: [OpenLinks] = []
+    /// A review invite, which a stray swipe would cancel with the review under way.
+    @State private var cancelingReview: AdminInvite?
     @State private var error: String?
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
 
@@ -463,7 +467,9 @@ struct SharingAppView: View {
                                 GuestPersonRow(name: SharingCopy.inviteTitle(invite), detail: SharingCopy.inviteDetail(invite))
                                     .swipeActions {
                                         if invite.state == AdminInvite.sent {
-                                            Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
+                                            Button("Cancel Invite", role: .destructive) {
+                                                if invite.review == true { cancelingReview = invite } else { Task { await cancel(invite) } }
+                                            }
                                         }
                                     }
                             }
@@ -473,6 +479,14 @@ struct SharingAppView: View {
                             Text("Swipe to cancel an invite no one has used.")
                         }
                         .ovenlightRows()
+                        .alert(SharingCopy.cancelReviewTitle, isPresented: Binding(get: { cancelingReview != nil },
+                                                                                   set: { if !$0 { cancelingReview = nil } }),
+                               presenting: cancelingReview) { invite in
+                            Button("Keep", role: .cancel) {}
+                            Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
+                        } message: { _ in
+                            Text(SharingCopy.cancelReview)
+                        }
                     }
                 }
                 Section {
