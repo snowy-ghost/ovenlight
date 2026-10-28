@@ -1690,6 +1690,18 @@ func TestMailboxScenarios(t *testing.T) {
 			if !s.current(owner) {
 				t.Errorf("the owner's copy: %q", s.start(owner))
 			}
+			// With no display name in Tailscale, it's built with none, as live requests are.
+			s.d.noteOwnerName(ownerID.Login)
+			s.d.pilot.pokeMailbox()
+			s.round(mailboxPace)
+			a := s.apps["coach"]
+			a.mu.Lock()
+			last := a.copied[len(a.copied)-1]
+			a.mu.Unlock()
+			if name, user := last.Get("Tailscale-User-Name"), last.Get("Ovenlight-User"); name != "" || user != ownerID.Login {
+				t.Errorf("with no display name, the owner's copy is built as %q, %q", name, user)
+			}
+			owner.name = ownerID.Login
 		}},
 		{"13 a slow member", func(t *testing.T, s *scene) {
 			s.quick()
@@ -2045,6 +2057,61 @@ func TestMailboxScenarios(t *testing.T) {
 			// Both build at 15 and 30 minutes, the pace after the first round's.
 			if got := []int{builds() - alex, rounds, len(s.relay.calls("/v1/box/index")) - indexes}; got[0] > 2 || got[1] > 2 || got[2] != 0 {
 				t.Errorf("30 minutes of writes that change nothing built Alex's copy, ran rounds and indexed: %v", got)
+			}
+		}},
+		{"18 an edit after a write that changed nothing", func(t *testing.T, s *scene) {
+			// A build that sent nothing leaves the device its early copy: an edit right after a
+			// write that changed nothing, as a beacon on opening a page, goes a quiet minute on.
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			a := s.apps["coach"]
+			s.clock.add(2 * time.Minute)
+			s.write("coach")
+			a.writes.Add(-1) // the start page doesn't change
+			for range 7 {
+				s.tick(10 * time.Second)
+			}
+			s.write("coach")
+			edited := s.clock.now()
+			for !s.current(owner) && s.clock.now().Sub(edited) < mailboxPace {
+				s.tick(10 * time.Second)
+			}
+			if took := s.clock.now().Sub(edited); took > mailboxAfterWrite+10*time.Second {
+				t.Errorf("the edit went %v after it was made", took)
+			}
+		}},
+		{"14 an off owed while the app is written", func(t *testing.T, s *scene) {
+			// The off a person with no copy is owed goes again after its wait, however often
+			// the app is written: pacing never holds one back.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			a := s.apps["coach"]
+			a.mu.Lock()
+			a.refuses = "Sam"
+			a.mu.Unlock()
+			slot := slotOf(t, tablet.device)
+			s.refusePut(func(name string, _ []byte) *push.Error {
+				if name == slot {
+					return &push.Error{Status: http.StatusServiceUnavailable, Code: push.CodeBusy}
+				}
+				return nil
+			})
+			for range 2 {
+				s.write("coach")
+				s.round(mailboxPace)
+			}
+			s.refusePut(nil)
+			busy := s.clock.now()
+			tablet.want = mailbox.KindOff
+			for s.manifest(tablet).Kind != mailbox.KindOff && s.clock.now().Sub(busy) < mailboxPace {
+				s.write("coach")
+				s.tick(10 * time.Second)
+			}
+			if took := s.clock.now().Sub(busy); took > mailboxRetry+10*time.Second {
+				t.Errorf("the off went %v after the relay was busy", took)
 			}
 		}},
 		{"18 steady state, content changing at every build", func(t *testing.T, s *scene) {
