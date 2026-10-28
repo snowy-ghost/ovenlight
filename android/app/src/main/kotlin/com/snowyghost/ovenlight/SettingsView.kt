@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -513,7 +515,8 @@ internal fun GroupedScreen(
             // Below the bar, where the pull's indicator shows.
             return@Scaffold Refreshable(refresh, Modifier.fillMaxSize().padding(top = top)) { content(PaddingValues(start = start, top = 8.dp, end = end, bottom = bottom)) }
         }
-        val modifier = Modifier.fillMaxSize().padding(start = start, top = top, end = end)
+        // The keyboard shrinks the scrolling area, so the field being typed in scrolls into view above it.
+        val modifier = Modifier.fillMaxSize().consumeWindowInsets(bars).imePadding().padding(start = start, top = top, end = end)
         val column = @Composable {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp)) {
                 Spacer(Modifier.height(8.dp))

@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -404,6 +406,9 @@ private data class Moving(val machine: OwnerSharing.Machine, val person: GuestPe
 @Composable
 private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, person: GuestPerson, moving: Moving, scope: CoroutineScope, onDismiss: () -> Unit) {
     val name = remember { TextFieldState() }
+    // Gone with the keyboard up, say at the lock, its stale back callback would swallow the next Back.
+    val keyboard = LocalSoftwareKeyboardController.current
+    DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
     var chosen by remember { mutableStateOf<GuestPerson?>(null) }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

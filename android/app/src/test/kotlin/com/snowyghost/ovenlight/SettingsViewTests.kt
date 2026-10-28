@@ -1,6 +1,21 @@
 package com.snowyghost.ovenlight
 
+import android.view.View
 import androidx.activity.OnBackPressedDispatcher
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,6 +90,31 @@ class SettingsViewTests {
     }
 
     private val dimitri = TailnetStatus.User(loginName = "dimitri@example.com", displayName = "Dimitri")
+
+    /** With the keyboard up, a screen's last field scrolls into view above it rather than staying under it. */
+    @Test
+    fun testTheKeyboardDoesNotCoverAScreensField() {
+        lateinit var view: View
+        composeRule.setContent {
+            view = LocalView.current
+            Looked(Look.Light) {
+                GroupedScreen("Move", onBack = {}, scroll = rememberScrollState()) {
+                    Column {
+                        Spacer(Modifier.height(600.dp))
+                        Text("Their name", Modifier.height(48.dp).testTag("field"))
+                    }
+                }
+            }
+        }
+        val keyboard = 400
+        composeRule.runOnIdle {
+            val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, (keyboard * view.resources.displayMetrics.density).toInt())).build()
+            ViewCompat.dispatchApplyWindowInsets(view, insets)
+        }
+        val field = composeRule.onNodeWithTag("field").performScrollTo().getUnclippedBoundsInRoot()
+        val root = composeRule.onRoot().getUnclippedBoundsInRoot()
+        assertTrue("the field ends at ${field.bottom}, the keyboard starts at ${root.bottom - keyboard.dp}", field.bottom <= root.bottom - keyboard.dp)
+    }
 
     @Test
     fun testAFreshInstallOffersTheLockAndYourOwnComputers() {
