@@ -44,6 +44,8 @@ testANewListenerTakesANewCredential             # iPhone only: Android's listene
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
 testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a purchase no expiry or offer to time a reminder by
+testTheTrialRemindersTapOpensPilotLight        # StoreKit only, as above: Android has no trial reminder to tap
+testTheTrialRemindersTapWaitsForAHold          # StoreKit only, as above
 testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only: Play Console holds the plans, which the phone reads from Play (testThePlansComeFromPlaysOffers)
 testThePrivacyManifestDeclaresWhatLeavesThePhone  # iPhone only: Apple's privacy manifest. Play's Data safety answers live in Play Console
 testRememberedComputersOutlastALaunchBeforeTheFirstUnlock  # iPhone only: iOS prewarms Ovenlight before the first unlock, when UserDefaults reads nothing; Android starts no app that isn't direct-boot aware

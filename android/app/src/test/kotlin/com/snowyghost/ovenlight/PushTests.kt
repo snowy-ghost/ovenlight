@@ -767,6 +767,23 @@ class PushTests {
         assertEquals("each wake runs the mailbox, with its record", listOf(null, "record"), woken)
     }
 
+    /**
+     * Only the relay's wakes (`w`) are wakes: an app's message, which Firebase also hands over
+     * while Ovenlight is in front, brings no mailbox pass.
+     */
+    @Test
+    fun testOnlyABackgroundPushIsAWake() = runTest {
+        val key = keys.key("chores.example.ts.net", owner = true, create = true)!!
+        var wakes = 0
+        val delivery = PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) { wakes++ }
+        val app = """{"v":1,"kind":"app","host":"chores.example.ts.net","app":"Chores","title":"Chores","body":"Bins","id":"a","at":1760300000}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(app, key)), Instant.ofEpochSecond(1_760_300_060))
+        delivery.receive(emptyMap())
+        assertEquals(0, wakes)
+        delivery.receive(mapOf("w" to "1", "r" to "AA=="))
+        assertEquals(1, wakes)
+    }
+
     /** Android only: the private keys are on disk only sealed, and the same keys come back after a restart. */
     @Test
     fun testPushKeysAreSealedAndOutlastARestart() {

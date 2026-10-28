@@ -147,9 +147,13 @@ class PilotLightScreenTests {
         assertLacks(BillingProblem.Offline.message, "Try again")
     }
 
-    /** Pilot Light on while Android blocks Ovenlight's notifications: one line says so, with the way to its settings. */
+    /**
+     * Pilot Light on while Android blocks Ovenlight's notifications: one line says so, with the
+     * way to its settings, and goes as they come back on. Each app's menu switch reads off
+     * meanwhile (testAlertsFollowTheMenuAndAndroid).
+     */
     @Test
-    fun testBlockedNotificationsAreNamedWhilePilotLightIsOn() {
+    fun testNotificationsOffInSettingsIsPublished() {
         var opened = 0
         val state = mutableStateOf(PilotLightScreenState(active = true, boughtHere = true, notificationsOff = true, openNotificationSettings = { opened++ }))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state.value, onBack = {}) } }
