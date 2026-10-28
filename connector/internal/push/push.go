@@ -111,18 +111,25 @@ func NewID() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// Marshal is v as JSON, with <, > and & as themselves, a byte each, as it's sealed.
+func Marshal(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(v)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), err
+}
+
 // Seal seals msg for the device whose key is key, as base64. An AppMessage whose sealed
 // form would pass MaxSealed loses the end of its body until it fits, and a DownMessage
 // the ends of its app names.
 func Seal(key []byte, msg any) (string, error) {
 	for {
-		var plain bytes.Buffer
-		enc := json.NewEncoder(&plain)
-		enc.SetEscapeHTML(false) // < and & as themselves, a byte each
-		if err := enc.Encode(msg); err != nil {
+		plain, err := Marshal(msg)
+		if err != nil {
 			return "", err
 		}
-		out, err := seal.SealPush(key, bytes.TrimSuffix(plain.Bytes(), []byte("\n")))
+		out, err := seal.SealPush(key, plain)
 		if err != nil {
 			return "", err
 		}

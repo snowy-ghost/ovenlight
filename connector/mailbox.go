@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -341,15 +340,6 @@ func (t *boxTarget) sum() string {
 	data, _ := json.Marshal(m)
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])
-}
-
-// manifestJSON is a manifest as it's sealed, with < and & as themselves, a byte each.
-func manifestJSON(m mailbox.Manifest) ([]byte, error) {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	err := enc.Encode(m)
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), err
 }
 
 func (t *boxTarget) revocation() bool {
@@ -932,7 +922,7 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		return
 	}
 	if r.bodiesSize(app, objs) > maxBoxApp || slices.ContainsFunc(objs, func(t *boxTarget) bool {
-		data, err := manifestJSON(t.man)
+		data, err := push.Marshal(t.man)
 		return err != nil || len(data) > maxManifest
 	}) {
 		r.leaveOut(app, objs)
@@ -1295,7 +1285,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	if man.Made.IsZero() {
 		man.Made = r.now.UTC().Truncate(time.Second)
 	}
-	plain, err := manifestJSON(man)
+	plain, err := push.Marshal(man)
 	if err != nil {
 		return err
 	}

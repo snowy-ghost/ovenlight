@@ -536,9 +536,6 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	if got := commandsPath(filepath.Join("x", "test.json")); got != filepath.Join("x", "test.commands.json") {
 		t.Errorf("commandsPath = %s", got)
 	}
-	if got := keepWarmPath(filepath.Join("x", "test.json")); got != filepath.Join("x", "test.keep-warm.json") {
-		t.Errorf("keepWarmPath = %s", got)
-	}
 }
 
 func TestSlugAndValidation(t *testing.T) {

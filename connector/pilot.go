@@ -1018,9 +1018,6 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	}
 }
 
-// configReadWait bounds heartbeatLoop's wait for the config at a start.
-var configReadWait = time.Minute
-
 // markConfigRead notes that the first reload read the config, or failed to.
 func (d *daemon) markConfigRead() {
 	if d.configRead != nil {
@@ -1044,7 +1041,6 @@ func (d *daemon) heartbeatLoop() {
 	if d.configRead != nil {
 		select {
 		case <-d.configRead:
-		case <-time.After(configReadWait):
 		case <-d.stopping():
 			d.endHeartbeat()
 			return
@@ -1171,8 +1167,11 @@ func (d *daemon) checkInFor(grace time.Duration) {
 		return
 	}
 	p.dirty.Store(false)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) // the connector is stopping
-	if grace == 0 {
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if grace > 0 {
+		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second) // the connector is stopping
+	} else {
 		ctx, cancel = d.untilStop(30 * time.Second)
 	}
 	defer cancel()
