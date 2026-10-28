@@ -284,7 +284,7 @@ func pilotLine(v *pilotView) string {
 	case v.AlertsDefault:
 		alert = "the sleep alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on)"
 	default:
-		alert = "the sleep alert is off (ovenlight pilot-light alerts on)"
+		alert = "the sleep alert is off (`ovenlight pilot-light alerts on` turns it on)"
 	}
 	switch {
 	case v.SleepWatchedElsewhere:
