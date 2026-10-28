@@ -50,8 +50,6 @@ const (
 	wakeQuiet = 10 * time.Minute
 )
 
-const codeNotSubscribed = "not_subscribed"
-
 // errNotSubscribed is a notify without an active Pilot Light purchase.
 var errNotSubscribed = errors.New("notifications need Pilot Light, which the owner subscribes to in Ovenlight on their phone (Settings, Pilot Light)")
 
@@ -784,11 +782,11 @@ func relayRefusal(err error) error {
 		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "Pilot Light's relay can't be reached right now: " + err.Error(), 0}
 	case e.Code == push.CodeNotSubscribed:
 		return &notifyError{http.StatusPaymentRequired, codeNotSubscribed,
-			"Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.", 0}
+			"Pilot Light's relay " + relayReasons[e.Code] + ". Opening Ovenlight on the owner's phone sends it the latest one.", 0}
 	case e.Code == push.CodeRateLimited:
-		return &notifyError{http.StatusTooManyRequests, codeRateLimited, "Pilot Light's relay asks for a pause: " + e.Error(), e.RetryAfter}
-	case e.Code == push.CodeTooManyConnectors:
-		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this Pilot Light purchase is in use on as many computers as it allows", 0}
+		return &notifyError{http.StatusTooManyRequests, codeRateLimited, "Pilot Light's relay " + relayReasons[e.Code] + ": " + e.Error(), e.RetryAfter}
+	case relayReasons[e.Code] != "":
+		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "Pilot Light's relay " + relayReasons[e.Code], 0}
 	}
 	return &notifyError{http.StatusServiceUnavailable, codeUnavailable, strings.TrimSpace(fmt.Sprintf("Pilot Light's relay answered %d %s", e.Status, e.Code)), 0}
 }

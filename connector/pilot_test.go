@@ -1701,29 +1701,29 @@ func TestPilotRelayLines(t *testing.T) {
 		{"nothing set", &pilotView{Active: true}, nil},
 		{"nil view", nil, nil},
 		{"a full mailbox", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeOverQuota},
-			[]string{"Pilot Light's mailbox is paused until 3:40 PM: this computer's mailbox is full (1 GiB or 155,000 files)."}},
+			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay turned this computer away: its mailbox is full (1 GiB or 155,000 files)."}},
 		{"a pause asked for", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited},
 			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay asked for a pause."}},
-		{"another code", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeNotSubscribed},
-			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (not_subscribed)."}},
+		{"another code", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeBusy},
+			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (busy)."}},
 		{"a hold past today", &pilotView{MailboxHeldUntil: &tomorrow, MailboxHeldFor: push.CodeRateLimited},
 			[]string{"Pilot Light's mailbox is paused until 3:40 PM on 28 Oct 2026: the relay asked for a pause."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on as many computers as it allows."}},
+			[]string{"At 3:12 PM, Pilot Light's relay turned this computer away: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it didn't accept this computer's purchase."}},
+			[]string{"At 3:12 PM, Pilot Light's relay didn't accept this computer's purchase."}},
 		{"rate limited", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it asked for a pause."}},
+			[]string{"At 3:12 PM, Pilot Light's relay asked for a pause."}},
 		{"over quota", &pilotView{LastRefusal: push.CodeOverQuota, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this computer's mailbox is full (1 GiB or 155,000 files)."}},
+			[]string{"At 3:12 PM, Pilot Light's relay turned this computer away: its mailbox is full (1 GiB or 155,000 files)."}},
 		{"an HTTP status", &pilotView{LastRefusal: "502", LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM (502)."}},
+			[]string{"At 3:12 PM, Pilot Light's relay refused this computer (502)."}},
 		{"a check-in", &pilotView{CheckedIn: at(14, 5)},
 			[]string{"Pilot Light's relay last took a sleep-alert check-in at 2:05 PM."}},
 		{"all three", &pilotView{CheckedIn: at(9, 30), LastRefusal: "502", LastRefusalAt: at(10, 0), MailboxHeldUntil: at(15, 40), MailboxHeldFor: "503"},
 			[]string{
 				"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (503).",
-				"Pilot Light's relay last refused this computer at 10:00 AM (502).",
+				"At 10:00 AM, Pilot Light's relay refused this computer (502).",
 				"Pilot Light's relay last took a sleep-alert check-in at 9:30 AM.",
 			}},
 	} {
@@ -1733,11 +1733,15 @@ func TestPilotRelayLines(t *testing.T) {
 	}
 }
 
-// A refusal the connector has no words for says what the relay answered.
+// A refusal says what it means in relayReasons' words, or, with none, what the relay
+// answered.
 func TestRelayRefusalFallback(t *testing.T) {
 	for e, want := range map[*push.Error]string{
-		{Status: 503, Code: "busy"}: "Pilot Light's relay answered 503 busy",
-		{Status: 502}:               "Pilot Light's relay answered 502",
+		{Status: 403, Code: push.CodeTooManyConnectors}:                       "Pilot Light's relay turned this computer away: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
+		{Status: 402, Code: push.CodeNotSubscribed}:                           "Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.",
+		{Status: 429, Code: push.CodeRateLimited, Message: "try in a minute"}: "Pilot Light's relay asked for a pause: try in a minute",
+		{Status: 503, Code: "busy"}:                                           "Pilot Light's relay answered 503 busy",
+		{Status: 502}:                                                         "Pilot Light's relay answered 502",
 	} {
 		var ne *notifyError
 		if !errors.As(relayRefusal(e), &ne) || ne.Error() != want {
