@@ -55,6 +55,34 @@ class NavigationPolicyTests {
         assertEquals(NavigationPolicy.Decision.Allow, decide(url.toString(), mainFrame = false))
     }
 
+    /** A page can't raise Tailscale's approval page, or reach this phone's own network, in the browser Ovenlight's sign-in used. */
+    @Test
+    fun testPagesCantOpenTailscaleSignInOrLocalAddresses() {
+        val appHost = "app.tail1234.ts.net"
+        fun decide(text: String, tapped: Boolean) = NavigationPolicy.decide(URI(text), appHost, isMainFrame = true, tapped = tapped)
+        for (tapped in listOf(false, true)) {
+            for (text in listOf(
+                "https://login.tailscale.com/a/abc123", "https://controlplane.tailscale.com/", "https://Login.Tailscale.com./a/abc123",
+                "http://192.168.1.1/apply.cgi", "http://10.0.0.1/", "http://172.16.0.1/", "http://169.254.169.254/", "http://0.0.0.0/",
+                "http://127.0.0.1:8080/", "http://2130706433/", "http://0x7f.1/", "http://0177.0.0.1/", "http://localhost:3000/", "http://LOCALHOST./",
+                "http://app.localhost/", "http://[::1]/", "http://[fe80::1]/", "http://[fd7a:115c:a1e0::1]/", "http://[::ffff:192.168.1.1]/",
+                "https://100.101.102.103/", "http://100.64.0.1/",
+            )) {
+                assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.Refuse, decide(text, tapped))
+            }
+            for (text in listOf("https://example.com/", "https://budget.tail1234.ts.net/", "http://172.32.0.1/", "http://100.128.0.1/", "http://8.8.8.8/", "https://notlocalhost.com/")) {
+                assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.OpenExternally(URI(text)), decide(text, tapped))
+            }
+        }
+        val custom = NavigationPolicy.decide(URI("https://headscale.example.org/a/abc"), appHost, isMainFrame = true, tapped = false, controlHost = "Headscale.Example.org.")
+        assertEquals("a custom control server is as much a sign-in page", NavigationPolicy.Decision.Refuse, custom)
+        assertEquals(
+            "frames still load",
+            NavigationPolicy.Decision.Allow,
+            NavigationPolicy.decide(URI("https://login.tailscale.com/a/abc123"), appHost, isMainFrame = false, tapped = false),
+        )
+    }
+
     @Test
     fun testOtherAppsOpenOnlyFromATapInTheMainFrame() {
         val mail = URI("mailto:me@example.com")

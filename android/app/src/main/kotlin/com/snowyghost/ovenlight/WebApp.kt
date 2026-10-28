@@ -353,13 +353,18 @@ object NavigationPolicy {
         return "\u201C" + (if (text.graphemeCount() > 80) text.graphemePrefix(79) + "\u2026" else text) + "\u201D"
     }
 
-    /** [tapped]: a link activated in the main frame. Other apps (mailto, tel...) open only then, never from a script or a frame. */
-    fun decide(url: URI, appHost: String, isMainFrame: Boolean, tapped: Boolean): Decision {
+    /**
+     * [tapped]: a link activated in the main frame. Other apps (mailto, tel...) open only then, never from a script or a frame.
+     * [controlHost]: the control server of the app's network when it isn't Tailscale's.
+     */
+    fun decide(url: URI, appHost: String, isMainFrame: Boolean, tapped: Boolean, controlHost: String? = null): Decision {
         val scheme = url.scheme?.lowercase() ?: ""
         return when (scheme) {
             "http", "https" -> when {
                 !isMainFrame -> Decision.Allow
                 Discovery.normalizedHost(url.host ?: "") == Discovery.normalizedHost(appHost) -> Decision.Allow
+                // Tapped or not, since a script's click counts as a tap: a page never sends the person to the sign-in or to this phone's own network.
+                isSignInOrLocal(url, controlHost) -> Decision.Refuse
                 else -> Decision.OpenExternally(url)
             }
             // A frame of another site can make one too: the page shows only the app's own.
@@ -371,6 +376,48 @@ object NavigationPolicy {
             } else {
                 Decision.Refuse
             }
+        }
+    }
+
+    /** Whether [url] names a Tailscale (or [controlHost]) sign-in page, this phone or a computer on a local or tailnet address. */
+    private fun isSignInOrLocal(url: URI, controlHost: String?): Boolean {
+        // OkHttp reads the host as Chromium does; java.net.URI has none for `2130706433` or `0x7f.1`.
+        val host = Discovery.normalizedHost(url.toString().toHttpUrlOrNull()?.host ?: url.bareHost ?: return true)
+        if (host in InviteLink.tailscaleControlHosts || host == controlHost?.let(Discovery::normalizedHost)) return true
+        if (host == "localhost" || host.endsWith(".localhost")) return true
+        val address = if (':' in host) ipv6(host) else ipv4(host)
+        return address != null && address.let(::isLocalOrTailnet)
+    }
+
+    /** An address as `inet_aton` reads it (1 to 4 parts, each decimal, 0x hex or 0 octal; the last fills the rest), as the four bytes. */
+    private fun ipv4(host: String): ByteArray? {
+        val parts = host.split('.')
+        if (parts.size > 4) return null
+        val numbers = parts.map { part ->
+            when {
+                part.startsWith("0x", ignoreCase = true) -> part.drop(2).ifEmpty { "0" }.toLongOrNull(16)
+                part.length > 1 && part.startsWith("0") -> part.drop(1).toLongOrNull(8)
+                else -> part.toLongOrNull()
+            }?.takeIf { it >= 0 } ?: return null
+        }
+        if (numbers.dropLast(1).any { it > 255 } || numbers.last() >= 1L shl (8 * (5 - numbers.size))) return null
+        var value = numbers.last()
+        numbers.dropLast(1).forEachIndexed { i, n -> value += n shl (8 * (3 - i)) }
+        return ByteArray(4) { (value shr (8 * (3 - it))).toByte() }
+    }
+
+    /** An IPv6 literal as bytes; an IPv4-mapped one as its four. */
+    private fun ipv6(host: String): ByteArray? =
+        runCatching { java.net.InetAddress.getByName(host.substringBefore('%')).address }.getOrNull()
+
+    /** Unspecified, loopback, private, link-local, or Tailscale's (100.64.0.0/10, fd7a:115c:a1e0::/48 inside fc00::/7). */
+    private fun isLocalOrTailnet(bytes: ByteArray): Boolean {
+        val b = bytes.map { it.toInt() and 0xFF }
+        return if (b.size == 4) {
+            b[0] in listOf(0, 10, 127) || (b[0] == 169 && b[1] == 254) || (b[0] == 172 && b[1] in 16..31) ||
+                (b[0] == 192 && b[1] == 168) || (b[0] == 100 && b[1] in 64..127)
+        } else {
+            b.dropLast(1).all { it == 0 } || (b[0] and 0xFE) == 0xFC || (b[0] == 0xFE && (b[1] and 0xC0) == 0x80)
         }
     }
 

@@ -121,6 +121,8 @@ class PageEdges(
     private val home: () -> Unit,
     /** Stops the page's downloads under way and drops its waiting files, as the person stops the page ([quietDialogs]). */
     private val stopDownloads: () -> Unit,
+    /** The control server of the app's network when it isn't Tailscale's: a page never sends the person to its sign-in. */
+    private val controlHost: () -> String? = { null },
 ) {
     /** A dialog the page or Ovenlight shows over the page, one at a time. */
     sealed class Dialog {
@@ -182,7 +184,7 @@ class PageEdges(
     /** The page's client's shouldOverrideUrlLoading: true stops the navigation. */
     fun shouldOverrideUrlLoading(request: WebResourceRequest): Boolean {
         val url = NavigationPolicy.pageURI(request.url.toString()) ?: return true
-        return when (val decision = NavigationPolicy.decide(url, app.host, request.isForMainFrame, request.hasGesture())) {
+        return when (val decision = NavigationPolicy.decide(url, app.host, request.isForMainFrame, request.hasGesture(), controlHost())) {
             NavigationPolicy.Decision.Allow -> false
             NavigationPolicy.Decision.Refuse -> {
                 OvenlightLog.i("${app.host}: refused a ${url.scheme ?: "schemeless"} link")
@@ -199,7 +201,7 @@ class PageEdges(
 
     /** A main-frame address as the policy judges one the page went to by itself; one that can't be read is refused. */
     private fun judge(url: String): NavigationPolicy.Decision =
-        NavigationPolicy.pageURI(url)?.let { NavigationPolicy.decide(it, app.host, isMainFrame = true, tapped = false) } ?: NavigationPolicy.Decision.Refuse
+        NavigationPolicy.pageURI(url)?.let { NavigationPolicy.decide(it, app.host, isMainFrame = true, tapped = false, controlHost()) } ?: NavigationPolicy.Decision.Refuse
 
     /** What the view shows (not what a callback names) is an app's own page. */
     private fun showsAppPage(): Boolean = view.url?.let(::judge) == NavigationPolicy.Decision.Allow
