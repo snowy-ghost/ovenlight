@@ -44,6 +44,9 @@ class PageCaptureTests {
     private var onScreen = true
     private var held = true
     private var capturing = false
+
+    /** A camera went unavailable while Ovenlight was in front. */
+    private var cameraHeld = false
     private var destroyed = 0
     private val asked = mutableListOf<List<String>>()
 
@@ -58,7 +61,7 @@ class PageCaptureTests {
             done(held)
         },
         holds = { held },
-        stillCapturing = { capturing },
+        stillCapturing = { camera -> capturing || (camera && cameraHeld) },
         destroy = { destroyed += 1 },
     )
 
@@ -264,5 +267,25 @@ class PageCaptureTests {
         capturing = false
         advanceTimeBy(PageCapture.STOP_WAIT_MILLIS)
         assertEquals("let go within the wait, it stays", 1, destroyed)
+    }
+
+    /** A page granted only the microphone holds no camera, so one held after the stop isn't its. */
+    @Test
+    fun testAHeldCameraCountsOnlyForAPageGrantedOne() = runTest {
+        val capture = capture()
+        cameraHeld = true
+        capture.onPermissionRequest(Request(own, audio))
+        onScreen = false
+        capture.stop()
+        advanceTimeBy(PageCapture.STOP_WAIT_MILLIS + 1)
+        assertEquals(0, destroyed)
+
+        onScreen = true
+        capture.onPermissionRequest(Request(own, video))
+        capture.prompt.value!!.answer(true)
+        onScreen = false
+        capture.stop()
+        advanceTimeBy(PageCapture.STOP_WAIT_MILLIS + 1)
+        assertEquals(1, destroyed)
     }
 }

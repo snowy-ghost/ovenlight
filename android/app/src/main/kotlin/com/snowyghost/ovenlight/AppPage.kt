@@ -182,7 +182,7 @@ class AppPage(
             RuntimePermissions.request(this.context, needed, refusedForGood, done)
         },
         holds = { RuntimePermissions.holds(this.context, it) },
-        stillCapturing = { CaptureMonitor.capturing(this.context) },
+        stillCapturing = { camera -> CaptureMonitor.capturing(this.context, camera) },
         destroy = { pool.replace(this) },
     )
 
