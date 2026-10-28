@@ -151,7 +151,9 @@ func openPilot(stateDir string) (*pilot, error) {
 			p.st.Connector = base64.RawURLEncoding.EncodeToString(b)
 		}
 		if p.st.Sign == "" {
-			p.st.Sign = base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(randomSeed()).Seed())
+			seed := make([]byte, ed25519.SeedSize)
+			rand.Read(seed)
+			p.st.Sign = base64.StdEncoding.EncodeToString(seed)
 		}
 		if err := jsonfile.Save(p.path, p.st); err != nil {
 			return nil, err
@@ -166,12 +168,6 @@ func openPilot(stateDir string) (*pilot, error) {
 	}
 	p.counts = openCounts(stateDir, func() time.Time { return p.now() })
 	return p, nil
-}
-
-func randomSeed() []byte {
-	b := make([]byte, ed25519.SeedSize)
-	rand.Read(b)
-	return b
 }
 
 // signer is the connector's Ed25519 key, whose public half every invite link carries.
