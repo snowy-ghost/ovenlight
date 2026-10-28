@@ -223,13 +223,18 @@ func validGuestName(name string) (string, error) {
 		return "", errors.New(`the name has "=?", which apps would read as an encoded name`)
 	}
 	for _, r := range name {
-		if unicode.IsControl(r) {
+		switch {
+		case unicode.IsControl(r):
 			return "", errors.New("the name has control characters")
-		}
-		// Bidi controls can make a name read as another; zero-width joiners stay, for emoji.
-		if r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069' {
+		// Bidi controls can make a name read as another. Zero-width joiners stay, for emoji.
+		case unicode.Is(unicode.Bidi_Control, r):
 			return "", errors.New("the name has characters that change the direction of text")
+		case unicode.In(r, unicode.Zl, unicode.Zp):
+			return "", errors.New("the name has a character that breaks a line")
 		}
+	}
+	if nameKey(name) == "" {
+		return "", errors.New("the name has no visible characters")
 	}
 	return name, nil
 }

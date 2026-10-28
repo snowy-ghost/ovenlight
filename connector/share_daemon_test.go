@@ -2580,3 +2580,28 @@ func TestOwnerNameNoted(t *testing.T) {
 		t.Errorf("from a request with no display name: %q", got)
 	}
 }
+
+// A guest's name is refused when it could read as another, or shows as nothing.
+func TestValidGuestName(t *testing.T) {
+	for name, want := range map[string]string{
+		"(admin)\u200f Bob": "change the direction of text",
+		"Bob\u200e":         "change the direction of text",
+		"Bob\u061c":         "change the direction of text",
+		"\u202eboB":         "change the direction of text",
+		"Bob\u2028Admin":    "breaks a line",
+		"Bob\u2029Admin":    "breaks a line",
+		"\u3164":            "no visible characters",
+		"\u200b":            "no visible characters",
+		"\u2060\u2060":      "no visible characters",
+		"Bob\x1b[2K":        "control characters",
+	} {
+		if _, err := validGuestName(name); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", name, err, want)
+		}
+	}
+	for _, name := range []string{"Zoë", "Sam 👩\u200d👩\u200d👧", "سارا"} {
+		if got, err := validGuestName(name); err != nil || got != name {
+			t.Errorf("%q: %q, %v", name, got, err)
+		}
+	}
+}
