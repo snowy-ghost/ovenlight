@@ -291,6 +291,9 @@ data class Notice(val title: String, val message: String, val invite: InviteLink
             val first = remaining.firstOrNull() ?: return null
             return Notice(ConnectionCopy.noLongerSharedTitle, ConnectionCopy.noLongerShared(remaining.map { it.name }, first.sharedBy ?: "Its owner"))
         }
+
+        /** The notice for a move that closed [app] on screen. [name]: the new person, as the moving whoami gives them. */
+        fun moved(app: WebApp, name: String?) = Notice(ConnectionCopy.movedTitle(name), ConnectionCopy.moved(app.name, app.sharedBy ?: "Its owner", name))
     }
 }
 

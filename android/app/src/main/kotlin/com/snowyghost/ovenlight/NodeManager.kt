@@ -297,9 +297,10 @@ class MembershipNode(
 
     /**
      * For a guest, off the main thread: as each whoami answers, at a look or an opening ([canReach]),
-     * an app host that admitted it and the ID of the person it takes this phone for now (see [CopyStore.person]).
+     * an app host that admitted it and the ID of the person it takes this phone for now (see [CopyStore.person]),
+     * with that person's name when the same answer gives one.
      */
-    var onPersonID: (host: String, id: String) -> Unit = { _, _ -> }
+    var onPersonID: (host: String, id: String, name: String?) -> Unit = { _, _, _ -> }
 
     /** For a guest: the backend has needed a login for a few polls in a row. */
     var onLoginLost: () -> Unit = {}
@@ -649,8 +650,8 @@ class MembershipNode(
         return reach
     }
 
-    /** A whoami's person ID, for [onPersonID] before whatever asked goes on. */
-    private suspend fun heard(host: String, id: String) = withContext(io) { onPersonID(host, id) }
+    /** A whoami's person ID and name, for [onPersonID] before whatever asked goes on. */
+    private suspend fun heard(host: String, id: String, name: String?) = withContext(io) { onPersonID(host, id, name) }
 
     /**
      * Whether the app itself answers through the node, which [canReach] can't tell: its connector
@@ -713,8 +714,8 @@ class NodeManager(
     /** The owner's node is forgotten: the apps found on the owner's computers go too (the app model sets this). */
     var onOwnerForgotten: suspend () -> Unit = {}
 
-    /** Closes apps' pages, as access ending does (GuestManager.closePages, which sets this). */
-    var closePages: (List<WebApp>) -> Unit = {}
+    /** Closes apps' pages, as access ending does, and says whether one was on screen (GuestManager.closePages, which sets this). */
+    var closePages: (List<WebApp>) -> Boolean = { false }
 
     val owner: MembershipNode = node(Membership.ownerID) {
         MembershipNode.Settings(controlURL = ownerControlURL, authKey = debugAuthKey, hostName = hostName)
@@ -953,10 +954,12 @@ class NodeManager(
         }
     }
 
-    /** [app]'s computer takes this phone for someone else now ([CopyStore.see]): see [KeepWarmSession.dropCopy]. */
-    fun dropCopy(app: WebApp) {
-        val node = node(app)?.takeIf { KeepWarm.isAvailable(app) } ?: return
-        KeepWarmSession.dropCopy(app, { closePages(listOf(app)) }, copySession(app, node), scope)
+    /** [app]'s computer takes this phone for someone else now ([CopyStore.see]): see [KeepWarmSession.dropCopy]. Whether that closed the page on screen. */
+    fun dropCopy(app: WebApp): Boolean {
+        val node = node(app)?.takeIf { KeepWarm.isAvailable(app) } ?: return false
+        var closedOnScreen = false
+        KeepWarmSession.dropCopy(app, { closedOnScreen = closePages(listOf(app)) }, copySession(app, node), scope)
+        return closedOnScreen
     }
 
     /** A session for [app]'s copy through [node], none for the app open or opening, whose page brings its own. */
@@ -1026,9 +1029,9 @@ object GuestProbe {
 
     /**
      * [firstAnswer] as in [Discovery.probeEach]. [person] hears, as each answer comes in, a host
-     * that admitted the guest and the ID of the person it takes the guest for now.
+     * that admitted the guest and the ID of the person it takes the guest for now, with the name it gives them.
      */
-    suspend fun probe(hosts: List<String>, fetch: Fetch?, firstAnswer: () -> Unit = {}, person: suspend (host: String, id: String) -> Unit): Outcome {
+    suspend fun probe(hosts: List<String>, fetch: Fetch?, firstAnswer: () -> Unit = {}, person: suspend (host: String, id: String, name: String?) -> Unit): Outcome {
         if (fetch == null || hosts.isEmpty()) return Outcome()
         val responses = Discovery.probeEach(hosts, firstAnswer) { host -> whoamiResponse(host, fetch, person) }
         val reaches = responses.mapValues { it.value?.let(::classify) }
@@ -1061,11 +1064,11 @@ object GuestProbe {
     fun reportsOnline(status: TailnetStatus): Boolean = status.peers.any { it.online }
 
     /** [person] as in [probe]. */
-    suspend fun whoami(host: String, fetch: Fetch, person: suspend (host: String, id: String) -> Unit): Reach = whoamiResponse(host, fetch, person)?.let(::classify) ?: Reach.Unreachable
+    suspend fun whoami(host: String, fetch: Fetch, person: suspend (host: String, id: String, name: String?) -> Unit): Reach = whoamiResponse(host, fetch, person)?.let(::classify) ?: Reach.Unreachable
 
-    private suspend fun whoamiResponse(host: String, fetch: Fetch, person: suspend (host: String, id: String) -> Unit): FetchResponse? =
+    private suspend fun whoamiResponse(host: String, fetch: Fetch, person: suspend (host: String, id: String, name: String?) -> Unit): FetchResponse? =
         uri("https://$host/__ovenlight/whoami")?.let { fetchOrNull(fetch, it) }
-            ?.also { response -> if (response.status == 200) userID(response.body)?.let { person(host, it) } }
+            ?.also { response -> if (response.status == 200) userID(response.body)?.let { person(host, it, user(response.body)) } }
 
     private fun classify(response: FetchResponse): Reach = classify(response.status, response.header(ConnectorError.header), response.body)
 

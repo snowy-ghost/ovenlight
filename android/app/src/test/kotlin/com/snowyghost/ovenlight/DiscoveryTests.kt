@@ -162,7 +162,7 @@ class DiscoveryTests {
         val outcome = Discovery.probe(listOf("coach.tailabc123.ts.net", "off.tailabc123.ts.net"), fetch)
         assertEquals(mapOf("coach.tailabc123.ts.net" to true, "off.tailabc123.ts.net" to false), outcome.answered)
         assertEquals(listOf("Coach"), outcome.apps.map { it.manifest.name })
-        assertEquals(Reach.Unreachable, GuestProbe.whoami("off.tailabc123.ts.net", fetch) { _, _ -> })
+        assertEquals(Reach.Unreachable, GuestProbe.whoami("off.tailabc123.ts.net", fetch) { _, _, _ -> })
     }
 
     /** A ready node looks again when computers come or go, and a minute after a look that missed a host; not on a timer otherwise, which would keep every app node's connection out of idle. */
