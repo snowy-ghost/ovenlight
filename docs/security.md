@@ -685,10 +685,10 @@ use too.
   environment, with your account's environment variables. Beside the log, `<slug>.pid`
   names the app's running process group, so a connector restarted after a crash can end
   what the last one left running.
-- The apps' commands are kept in `commands.json` beside the config, readable only by you.
-  They run as the connector's children. On macOS they have whatever access to a folder
-  macOS protects (Desktop, Documents, iCloud Drive) you allowed the connector, wherever
-  they run.
+- The apps' commands are kept in `commands.json` beside the config, and their Keep Warm
+  settings in `keep-warm.json`, both readable only by you. The commands run as the
+  connector's children. On macOS they have whatever access to a folder macOS protects
+  (Desktop, Documents, iCloud Drive) you allowed the connector, wherever they run.
 - The logs name guests, devices and your login. `uninstall.sh --purge` (or
   `uninstall.ps1 --purge`) deletes them,
   with node state, the config, the stored API credential, guest records, the feedback

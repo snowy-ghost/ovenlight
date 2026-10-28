@@ -52,7 +52,8 @@ rollback runs the old binary on files the new one wrote. So the control socket a
 file in the config and state folders follow these rules too: add fields and commands, and
 never rename, move or reinterpret one. An older binary drops the fields it doesn't know
 when it rewrites a file, so data whose loss matters goes in a file of its own, as
-`commands.json` sits beside `config.json` and `updates-off` beside `update.json`. Group
+`commands.json` and `keep-warm.json` sit beside `config.json` and `updates-off` beside
+`update.json`. Group
 invites are kept in `groups.json` beside `sharing.json`, so an older binary never sees
 one, and can't take it for an invite to one person.
 `ovenlight version` prints exactly the bare version, since every installed updater checks
