@@ -256,6 +256,8 @@ final class StubProtocol: URLProtocol {
     static var delay: TimeInterval = 0
     /// Paths answered a byte every half second, never finishing.
     static var dribbled: Set<String> = []
+    /// Runs as each request comes in, before it's answered.
+    static var onRequest: ((URLRequest) -> Void)?
     private var dribble: Timer?
 
     static func session() -> URLSession {
@@ -272,6 +274,7 @@ final class StubProtocol: URLProtocol {
         if Self.delay > 0 { Thread.sleep(forTimeInterval: Self.delay) }
         let url = request.url!
         Self.seen.append(request)
+        Self.onRequest?(request)
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
                                                               headerFields: answer.headers)!, cacheStoragePolicy: .notAllowed)

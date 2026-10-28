@@ -183,6 +183,7 @@ final class PushRegistration: NSObject, ObservableObject {
             let membership = memberships.first { $0.networkDomain == InviteLink.networkDomain(of: host) }
             forget(host: host, telling: key.owner || membership != nil, through: key.owner ? nil : membership?.id)
         }
+        Mailbox.shared.ledger.keep(slots: Set(PushKeys.all().map { MailboxSeal.slot(for: $0.key.publicKey) }))
         // A host can have misses and no key left.
         CopyMisses(defaults: defaults).forget { !hosts.contains($0) }
         remember(notifies: notifies.intersection(hosts))

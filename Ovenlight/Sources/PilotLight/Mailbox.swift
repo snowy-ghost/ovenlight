@@ -146,17 +146,27 @@ final class MailboxLedger: Sendable {
     init(file: URL) { self.file = file }
 
     /// Every record, or nil while the file can't be read (before the first unlock after a
-    /// restart): nothing may be taken then, since any `seq` would pass.
+    /// restart): nothing may be taken then, since any `seq` would pass. One that can't be
+    /// decoded starts over, rather than stop the mailbox for good: the copies' 30 days still
+    /// bound a seq taken again.
     func read() -> [String: Record]? {
         records.withLock { records in
             if records == nil {
-                do {
-                    records = try SavedJSON.read(file).map { try JSONDecoder().decode([String: Record].self, from: $0) } ?? [:]
-                } catch {
-                    return nil
-                }
+                let data: Data?
+                do { data = try SavedJSON.read(file) } catch { return nil }
+                records = data.flatMap { try? JSONDecoder().decode([String: Record].self, from: $0) } ?? [:]
             }
             return records
+        }
+    }
+
+    /// Drops the records of slots no push key has any more, as the key of an app removed or
+    /// claimed again.
+    func keep(slots: Set<String>) {
+        guard let all = read(), all.keys.contains(where: { !slots.contains($0) }) else { return }
+        records.withLock { records in
+            guard let all = records else { return }
+            save(all.filter { slots.contains($0.key) }, in: &records)
         }
     }
 
@@ -164,10 +174,14 @@ final class MailboxLedger: Sendable {
         records.withLock { records in
             guard var all = records else { return }
             all[slot] = record
-            records = all
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? JSONEncoder().encode(all).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            save(all, in: &records)
         }
+    }
+
+    private func save(_ all: [String: Record], in records: inout [String: Record]?) {
+        records = all
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(all).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }
 
@@ -341,6 +355,9 @@ struct Mailbox: Sendable {
             // A copy this old would be deleted here, so the relay can't serve it again in
             // place of a newer one: a live app's connector sends a newly made one every 12 hours.
             guard now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return .refused }
+            // An age expiry meanwhile leaves the store to this, as it does a direct fetch.
+            store.fetching(target.storeID, true)
+            defer { store.fetching(target.storeID, false) }
             // Only the copies of the person the computer last took this iPhone for come in, and
             // another's takes the copy here with it (`CopyStore.person(of:)`). The ledger stays.
             if let person = store.person(of: target.storeID), person != copy.person {
@@ -450,6 +467,8 @@ struct Mailbox: Sendable {
               let copy = CopyManifest.decode(plain), copy.entry(for: KeepWarm.target(of: invite.appURL)) != nil,
               now.timeIntervalSince(copy.made) < CopyStore.maxAge else { return nil }
         let storeID = UUID()
+        store.fetching(storeID, true)
+        defer { store.fetching(storeID, false) }
         // Aged from when its computer made it, as a mailbox copy is, so a relay serving an old
         // one can't stretch it, and due for a fresh copy at once, so the first live load brings
         // the guest's own.

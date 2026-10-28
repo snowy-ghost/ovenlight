@@ -394,6 +394,8 @@ final class MailboxFetchTests: XCTestCase {
     /// access ends, rather than the record waiting for a fetch that may never come.
     @MainActor
     func testAWakesRevocationClosesTheOpenCopy() async throws {
+        // Its own, so no other test's ending access deletes its key meanwhile.
+        let host = "open-\(UUID().uuidString.prefix(8).lowercased()).tailabc123.ts.net"
         var app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!)
         app.membershipID = "m1"
         let launcher = MailboxRefresh.apps
@@ -420,6 +422,42 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(off, .off)
         XCTAssertEqual(closed, ["Chores"])
         XCTAssertNil(store.copy(for: app.dataStoreID, now: now))
+    }
+
+    /// An age expiry while the mailbox brings a newer copy leaves the store to it, as it does
+    /// a direct fetch: it would take the bodies brought so far, or the copy just committed.
+    func testAnExpiryWaitsForTheMailboxsFetch() async throws {
+        let direct = try await commitDirect(made: "2026-10-23T10:00:00Z", into: storeID, fetched: now - CopyStore.maxAge + 60)
+        XCTAssertEqual(direct, .updated)
+        // The mailbox's copy brings its body, rather than finding it here.
+        try FileManager.default.removeItem(at: store.directory(for: storeID).appendingPathComponent(vectors.body.sha256))
+        let kept = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+        StubProtocol.onRequest = { [store, storeID, now] request in
+            guard request.url?.path.hasPrefix("/v1/box/c/") == true, let store else { return }
+            store.warm(now: now + 120)
+            let there = FileManager.default.fileExists(atPath: store.directory(for: storeID).path)
+            kept.withLock { $0 = there }
+        }
+        defer { StubProtocol.onRequest = nil }
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated)
+        XCTAssertEqual(kept.withLock { $0 }, true, "the expiry took the store from under the fetch")
+    }
+
+    /// A ledger that can't be decoded starts over rather than stop the mailbox for good: only
+    /// a file that can't be read yet, before the first unlock, holds it back.
+    func testAnUndecodableLedgerStartsOver() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("not json".utf8).write(to: file)
+        let ledger = MailboxLedger(file: file)
+        XCTAssertEqual(ledger.read()?.isEmpty, true)
+        ledger.set(.init(seq: 1, etag: nil, store: nil), for: "slot")
+        XCTAssertEqual(MailboxLedger(file: file).read()?["slot"]?.seq, 1)
+        // The records of slots no key has any more go.
+        ledger.set(.init(seq: 2, etag: nil, store: nil), for: "gone")
+        ledger.keep(slots: ["slot"])
+        XCTAssertEqual(MailboxLedger(file: file).read().map { Set($0.keys) }, ["slot"])
     }
 
     /// While the iPhone is locked, the sealed objects wait, and the copy is committed once

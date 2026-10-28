@@ -81,8 +81,9 @@ struct OvenlightApp: App {
         }
         .backgroundTask(.appRefresh(MailboxRefresh.taskID)) {
             await MailboxRefresh.schedule()
-            _ = await MailboxRefresh.backgroundWork()
+            // First, so the task's expiry can't cut the entitlements read short.
             await PilotLightStore.shared.refresh()
+            _ = await MailboxRefresh.backgroundWork()
         }
     }
 }
