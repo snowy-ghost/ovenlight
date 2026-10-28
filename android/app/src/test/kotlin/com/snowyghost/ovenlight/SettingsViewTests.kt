@@ -48,6 +48,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.util.Locale
 import org.robolectric.annotation.GraphicsMode
 
 /** Settings in each state it has, in light, dark and at twice the text size, with every tappable thing labeled. */
@@ -134,6 +135,19 @@ class SettingsViewTests {
         assertTrue(used)
         row("Rate Ovenlight").performClick()
         assertTrue(rated)
+    }
+
+    @Test
+    @Config(qualifiers = "fr-w411dp-h891dp")
+    fun testAppNamesJoinInEnglishOnAPhoneInAnotherLanguage() {
+        val before = Locale.getDefault()
+        Locale.setDefault(Locale.FRANCE)
+        try {
+            show { SettingsState(shared = listOf(SharedOwner("riley", "Riley", listOf("Recipe Box", "Garden Log")))) }
+            row("Recipe Box and Garden Log", substring = true).assertIsDisplayed()
+        } finally {
+            Locale.setDefault(before)
+        }
     }
 
     @Test

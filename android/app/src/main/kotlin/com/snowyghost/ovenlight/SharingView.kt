@@ -91,7 +91,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -575,7 +574,7 @@ private fun appSummary(app: AdminApp): String {
     return when {
         !app.shareable -> stringResource(R.string.sharing_only_you, state)
         app.guests == 0L -> stringResource(R.string.sharing_not_shared_yet, state)
-        else -> pluralStringResource(R.plurals.sharing_people_count, app.guests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), state, app.guests)
+        else -> englishPluralResource(R.plurals.sharing_people_count, app.guests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), state, app.guests)
     }
 }
 

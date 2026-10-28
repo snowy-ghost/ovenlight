@@ -37,10 +37,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -68,6 +68,7 @@ internal data class PersonRef(val machineID: String, val person: String)
 @Composable
 internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll: ScrollState, open: (SharingPage) -> Unit, back: () -> Unit, scope: CoroutineScope) {
     val resources = LocalResources.current
+    val context = LocalContext.current
     val machines by state.machines.collectAsState()
     val groups = machines.map { it to GuestPerson.byActivity(it.guests) }.filter { it.second.isNotEmpty() }
     // On the screen's place, so the lock keeps a selection.
@@ -102,7 +103,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         val reason = if (refs.size == 1) {
             resources.getString(R.string.sharing_remove_person, name(refs[0]))
         } else {
-            resources.getQuantityString(R.plurals.people_reason_several, refs.size, refs.size)
+            context.englishQuantity(R.plurals.people_reason_several, refs.size, refs.size)
         }
         if (refs.isEmpty() || !state.confirm(reason)) return
         working = true
@@ -134,7 +135,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         stopSelecting()
     }
 
-    val title = if (selecting && selection.isNotEmpty()) pluralStringResource(R.plurals.people_selected, selection.size, selection.size) else stringResource(R.string.sharing_people)
+    val title = if (selecting && selection.isNotEmpty()) englishPluralResource(R.plurals.people_selected, selection.size, selection.size) else stringResource(R.string.sharing_people)
     GroupedScreen(
         title, onBack = if (selecting) stopSelecting else back, scroll = scroll, refresh = state.refresh,
         navigationIcon = if (selecting) R.drawable.ic_close else R.drawable.ic_arrow_back,
@@ -223,7 +224,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         val message = stringResource(R.string.people_remove_message, who) + if (invited) " " + stringResource(R.string.people_invites_canceled) else ""
         val links = machines.flatMap { openGroups(refs, it) }.toSet().size
         RemoveConfirmation(
-            if (refs.size == 1) stringResource(R.string.remove_title, name(refs[0])) else pluralStringResource(R.plurals.people_remove_several_title, refs.size, refs.size),
+            if (refs.size == 1) stringResource(R.string.remove_title, name(refs[0])) else englishPluralResource(R.plurals.people_remove_several_title, refs.size, refs.size),
             message, links, onDismiss = { removing = emptyList() },
         ) { stopping -> scope.launch { remove(refs, stopping) } }
     }

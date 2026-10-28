@@ -2,7 +2,6 @@ package com.snowyghost.ovenlight
 
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
-import android.icu.text.ListFormatter
 import android.provider.Settings as SystemSettings
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
@@ -286,7 +285,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                         row { shape ->
                             val joining = stringResource(R.string.settings_joining)
                             val supporting = when {
-                                owner.appNames.isNotEmpty() -> ListFormatter.getInstance().format(owner.appNames)
+                                owner.appNames.isNotEmpty() -> ConnectionCopy.listed(owner.appNames)
                                 owner.joining.isEmpty() -> joining
                                 else -> owner.joining.map { (app, failed) -> stringResource(R.string.settings_joining_app, app, failed ?: joining) }.joinToString("\n")
                             }

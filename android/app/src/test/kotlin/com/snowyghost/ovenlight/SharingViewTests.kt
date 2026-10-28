@@ -129,6 +129,14 @@ class SharingViewTests {
 
     private fun Request.line() = "$method ${url.encodedPath}${url.encodedQuery?.let { "?$it" }.orEmpty()}"
 
+    /** The words are English only, so counts follow English's rules whatever the phone's language: 21 isn't "one". */
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp")
+    fun testCountsFollowEnglishOnAPhoneInAnotherLanguage() {
+        show(state(listOf(machine.copy(apps = listOf(club.copy(guests = 21), budget)))))
+        text("Online · 21 people").assertIsDisplayed()
+    }
+
     @Test
     fun testPeopleAndSharingListsEachComputersApps() {
         show(state())
