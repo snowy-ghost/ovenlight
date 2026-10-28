@@ -92,10 +92,90 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(try alert([]).body, "It may be asleep or offline. Your apps on it aren’t live until it’s back.")
         XCTAssertEqual(try alert(["A"], more: .max).body, "It may be asleep or offline. A and 999 more aren’t live until it’s back.",
                        "a count that would overflow")
+    }
 
-        let old = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
-        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(old, now: sealedAt.addingTimeInterval(31 * 60), seenBefore: false)).quiet,
-                      "an alert the relay sends again later interrupts nobody")
+    /// The worst case for a real alert: two missed check-ins at 600 s, the relay's deploy
+    /// hold and its late wait. Older, it's one the relay sends again, and interrupts nobody.
+    func testAnAlertIsFreshForFortyFiveMinutes() throws {
+        let sealedAt = Date(timeIntervalSince1970: 1_760_300_000)
+        let down = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(44 * 60), seenBefore: false)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(46 * 60), seenBefore: false)).quiet)
+    }
+
+    /// An alert that would have landed in the owner's quiet hours is sealed with their end
+    /// (`until`), and the relay sends it once they're over: it's fresh from then, not from
+    /// the last check-in hours before.
+    func testAnAlertHeldToTheEndOfQuietHoursSounds() throws {
+        let sealedAt = Date(timeIntervalSince1970: 1_760_300_000), until = sealedAt.addingTimeInterval(8 * 3600)
+        let down = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "k", "id": "d", "at": 1760300000, "until": 1760328800}"#)
+        XCTAssertEqual(down.until, until)
+        XCTAssertEqual(down.key, "k")
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(22 * 60), seenBefore: false)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(46 * 60), seenBefore: false)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(60), seenBefore: true)).quiet)
+        let early = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000, "until": 1760290000}"#)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(early, now: sealedAt.addingTimeInterval(46 * 60), seenBefore: false)).quiet,
+                      "counted from the later of the two")
+    }
+
+    /// The all-clear (`up`) opens only under one of the owner's own apps' keys, as the
+    /// alert does.
+    func testAnUpOpensOnlyUnderAnOwnersKey() throws {
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let up = try PilotLightTest.seal(Data(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k", "id": "u", "at": 1760300000}"#.utf8),
+                                         to: key.publicKey)
+        func keys(owner: Bool) -> [PushKeys.AppKey] { [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: owner, key: key)] }
+        XCTAssertEqual(PushRendering.open(up, keys: keys(owner: true))?.kind, "up")
+        XCTAssertNil(PushRendering.open(up, keys: keys(owner: false)), "a shared app’s computer sends no all-clear")
+        XCTAssertNil(PushRendering.target(of: ["s": up], keys: keys(owner: true)), "it opens Ovenlight, not an app")
+    }
+
+    /// The all-clear says the computer is back, always quietly, in the computers thread,
+    /// and takes the place of that computer's alert (by `key`) in Notification Center. APNs
+    /// replaces it by the collapse ID too, but a delivery without one, as on the simulator,
+    /// relies on this.
+    func testAnUpReplacesItsComputersAlert() async throws {
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let now = Date(timeIntervalSince1970: 1_760_300_600)
+        func delivered(_ json: String) throws -> UNNotificationContent {
+            let content = UNMutableNotificationContent()
+            content.title = "Ovenlight"
+            content.sound = .default
+            content.userInfo = ["s": try PilotLightTest.seal(Data(json.utf8), to: key.publicKey)]
+            return PushRendering.content(for: content, keys: keys, seen: PushSeen(defaults: defaults), now: now)
+        }
+        let down = try delivered(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": [], "key": "k1", "id": "d1", "at": 1760300000}"#)
+        let other = try delivered(#"{"v": 1, "kind": "down", "computer": "Den PC", "apps": [], "key": "k2", "id": "d2", "at": 1760300000}"#)
+        let up = try delivered(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u1", "at": 1760300500}"#)
+        XCTAssertEqual(down.userInfo["key"] as? String, "k1")
+        XCTAssertEqual(up.title, "Riley’s Mac is back")
+        XCTAssertEqual(up.body, "Your apps on it are live again.")
+        XCTAssertEqual(up.threadIdentifier, "computers")
+        XCTAssertEqual(up.interruptionLevel, .passive, "always quiet")
+        XCTAssertNil(up.sound)
+        XCTAssertEqual(up.userInfo["key"] as? String, "k1")
+
+        let center = UNUserNotificationCenter.current()
+        _ = try? await center.requestAuthorization(options: [.alert, .provisional])
+        let ids = ["\(#function).down", "\(#function).other"]
+        defer { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        for (id, content) in zip(ids, [down, other]) {
+            let shown = content.mutableCopy() as! UNMutableNotificationContent
+            shown.interruptionLevel = .passive
+            try await center.add(UNNotificationRequest(identifier: id, content: shown, trigger: nil))
+        }
+        func shown() async -> Set<String> { Set(await center.deliveredNotifications().map(\.request.identifier)).intersection(ids) }
+        for _ in 0..<50 where await shown().count < 2 { try await Task.sleep(for: .milliseconds(100)) }
+        let before = await shown()
+        XCTAssertEqual(before, Set(ids))
+        await withCheckedContinuation { done in PushRendering.replace(with: up, center: center) { done.resume() } }
+        for _ in 0..<50 where await shown().count > 1 { try await Task.sleep(for: .milliseconds(100)) }
+        let after = await shown()
+        XCTAssertEqual(after, ["\(#function).other"], "only the alert for the computer that's back goes")
     }
 
     func testRenderingOpensReplacesAndRemembers() throws {

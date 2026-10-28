@@ -4,7 +4,8 @@ import UserNotifications
 
 /// A Pilot Light notification once opened: what a connector sealed for this iPhone
 /// (connector/internal/push). An app's message, or the sleep alert, which the relay sends
-/// when a computer stops checking in.
+/// when a computer stops checking in, and its all-clear, which the connector sends once
+/// the computer is back.
 struct PushMessage: Decodable, Equatable {
     var v: Int
     var kind: String
@@ -21,8 +22,12 @@ struct PushMessage: Decodable, Equatable {
     var computer: String?
     var apps: [String]?
     var more: Int?
+    /// The computer's own ID, the same in its alert and its all-clear, which replaces it.
+    var key: String?
+    /// The end of the owner's quiet hours, for an alert held until then.
+    var until: Date?
 
-    private enum CodingKeys: String, CodingKey { case v, kind, id, at, host, app, title, body, path, computer, apps, more }
+    private enum CodingKeys: String, CodingKey { case v, kind, id, at, host, app, title, body, path, computer, apps, more, key, until }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -38,6 +43,8 @@ struct PushMessage: Decodable, Equatable {
         computer = try c.decodeIfPresent(String.self, forKey: .computer)
         apps = try c.decodeIfPresent([String].self, forKey: .apps)
         more = try c.decodeIfPresent(Int.self, forKey: .more)
+        key = try c.decodeIfPresent(String.self, forKey: .key)
+        until = try c.decodeIfPresent(Int64.self, forKey: .until).map { Date(timeIntervalSince1970: TimeInterval($0)) }
     }
 }
 
@@ -74,10 +81,12 @@ struct PushPresentation: Equatable {
     var quiet: Bool
 
     /// How old a message may be and still interrupt: a day for an app's, which waits at
-    /// Apple while the iPhone is off, and 30 minutes for the sleep alert, which is sealed
-    /// at the computer's last check-in and sent about ten minutes after.
+    /// Apple while the iPhone is off, and 45 minutes for the sleep alert, which is sealed at
+    /// the computer's last check-in, or with the end of quiet hours it was held to, and sent
+    /// at worst that long after (two missed check-ins at 600 s, the relay's deploy hold and
+    /// its late wait).
     static let appNews: TimeInterval = 24 * 3600
-    static let alertNews: TimeInterval = 30 * 60
+    static let alertNews: TimeInterval = 45 * 60
 
     /// Nil for a message this version doesn't know how to show: Apple's generic text
     /// stays.
@@ -90,10 +99,13 @@ struct PushPresentation: Equatable {
             return PushPresentation(title: title, subtitle: message.app ?? "", body: message.body ?? "", thread: host,
                                     quiet: seenBefore || age > appNews)
         case "down":
-            let computer = message.computer.flatMap { $0.isEmpty ? nil : $0 } ?? "Your computer"
-            return PushPresentation(title: PushCopy.unreachableTitle(computer),
+            let news = max(message.at, message.until ?? message.at)
+            return PushPresentation(title: PushCopy.unreachableTitle(computer(message)),
                                     subtitle: "", body: PushCopy.unreachableBody(apps: message.apps ?? [], more: message.more ?? 0),
-                                    thread: "computers", quiet: seenBefore || age > alertNews)
+                                    thread: Self.computers, quiet: seenBefore || now.timeIntervalSince(news) > alertNews)
+        case "up":
+            return PushPresentation(title: PushCopy.backTitle(computer(message)), subtitle: "", body: PushCopy.backBody,
+                                    thread: Self.computers, quiet: true)
         case "test":
             guard let title = message.title, !title.isEmpty else { return nil }
             return PushPresentation(title: title, subtitle: "", body: message.body ?? "", thread: "pilot-light",
@@ -101,6 +113,13 @@ struct PushPresentation: Equatable {
         default:
             return nil
         }
+    }
+
+    /// The thread of the sleep alerts and all-clears.
+    static let computers = "computers"
+
+    private static func computer(_ message: PushMessage) -> String {
+        message.computer.flatMap { $0.isEmpty ? nil : $0 } ?? "Your computer"
     }
 }
 
@@ -132,7 +151,7 @@ enum PushRendering {
             guard let message = try? PushSeal.open(sealed, with: appKey.key) else { continue }
             switch message.kind {
             case "app": return message.host.map(PushKeys.account) == appKey.account ? message : nil
-            case "down": return appKey.owner ? message : nil
+            case "down", "up": return appKey.owner ? message : nil
             // Only this iPhone seals to its own key.
             case "test": return appKey.account == PushKeys.account(PushKeys.selfHost) ? message : nil
             default: return message
@@ -155,6 +174,21 @@ enum PushRendering {
     /// a newer connector). That one comes quietly and opens nothing: anyone holding this
     /// iPhone's token, a subscriber it once took notifications from among them, could send
     /// it. The sealed form stays with a message that opens, for a tap to open again.
+    /// Takes out of Notification Center what a computer's alert or all-clear replaces: the
+    /// last one shown for the same computer (`key`). APNs replaces it already by the relay's
+    /// collapse ID, but a delivery without one, as on the simulator, relies on this. Then
+    /// `done`, which shows the new one.
+    static func replace(with content: UNNotificationContent, center: UNUserNotificationCenter, then done: @escaping () -> Void) {
+        guard content.threadIdentifier == PushPresentation.computers, let key = content.userInfo["key"] as? String else { return done() }
+        center.getDeliveredNotifications { shown in
+            let ids = shown.map(\.request).filter {
+                $0.content.threadIdentifier == PushPresentation.computers && $0.content.userInfo["key"] as? String == key
+            }.map(\.identifier)
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+            done()
+        }
+    }
+
     static func content(for delivered: UNNotificationContent, keys: [PushKeys.AppKey], seen: PushSeen,
                         now: Date) -> UNNotificationContent {
         let content = (delivered.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
@@ -170,6 +204,7 @@ enum PushRendering {
         content.body = shown.body
         content.threadIdentifier = shown.thread
         content.userInfo = ["s": sealed]
+        if shown.thread == PushPresentation.computers, let key = message.key, !key.isEmpty { content.userInfo["key"] = key }
         if shown.quiet {
             content.sound = nil
             content.interruptionLevel = .passive
@@ -178,10 +213,12 @@ enum PushRendering {
     }
 }
 
-/// The sleep alert's words. The extension shows them, so they live here rather than with
-/// the app's other copy.
+/// The sleep alert's and the all-clear's words. The extension shows them, so they live
+/// here rather than with the app's other copy.
 enum PushCopy {
     static func unreachableTitle(_ computer: String) -> String { "\(computer) can’t be reached" }
+    static func backTitle(_ computer: String) -> String { "\(computer) is back" }
+    static let backBody = "Your apps on it are live again."
 
     /// The connector names three apps at most and counts the rest (`more`), taken as 999 at
     /// most: a count near `Int.max` would overflow, and end the extension.
