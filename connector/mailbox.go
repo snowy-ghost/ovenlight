@@ -631,18 +631,21 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 // mayCopy) holds no confirmed copy as its person, or wasn't built for since the app was
 // written to or the mailbox poked. A slot the pace held back keeps its reason for when it
 // may. A copy 12 hours old goes again too, but brings no round of its own: the backstop's
-// comes within 6 hours.
+// comes within 6 hours. A person the app had no copy for gets off on each slot still
+// holding one first, whatever the wait or the pace, and builds again once it landed.
 func (r *boxRound) consider(j *job) {
 	box := r.d.pilot.box
 	app := j.n.App().Slug
-	if box.waiting(j.key, app, r.now) {
-		if box.waits[j.key].off {
-			for _, key := range j.slots() {
-				if slot := r.rec.Slots[key]; slot.Kind == mailbox.KindCopy {
-					r.revoke(key, slot, mailbox.KindOff)
-				}
+	owed := false
+	if box.waits[j.key].off {
+		for _, key := range j.slots() {
+			if slot := r.rec.Slots[key]; slot.Kind == mailbox.KindCopy {
+				r.revoke(key, slot, mailbox.KindOff)
+				owed = true
 			}
 		}
+	}
+	if owed || box.waiting(j.key, app, r.now) {
 		return
 	}
 	_, reason := box.waits[j.key]
@@ -721,9 +724,10 @@ func (r *boxRound) asked(at []time.Time) int {
 // finish notes what the round leaves for the next: each job's outcome, and whether it
 // left something undone. A job tried is stamped, a nanosecond apart in the order tried,
 // so one slow to build sinks behind the rest. One that didn't finish goes again after its
-// wait (see consider). One that ended, whatever went, counts against its devices' pace,
-// so writes that change nothing, or end a wait for a person with no copy, don't bring a
-// build every round.
+// wait (see consider). One that ended counts against its devices' pace, as a copy that
+// wasn't early if it sent none, so writes that change nothing, or end a wait for a person
+// with no copy, don't bring a build every round, and the device keeps its early copy for
+// the next edit.
 func (r *boxRound) finish() {
 	box := r.d.pilot.box
 	for _, jobs := range r.jobs {
@@ -734,8 +738,13 @@ func (r *boxRound) finish() {
 			o, ended := r.outcome[j.key]
 			for _, key := range j.to {
 				box.built[key] = stamp{r.now.Add(time.Duration(i)), r.gen}
-				if ended && o <= jobNoCopy {
-					r.pace(j, key, false)
+				// One that sent nothing leaves a stamp this round made, and an early copy's
+				// within the pace, as they are.
+				paced := j.paced(key)
+				last, ok := box.paced[paced]
+				kept := ok && (last.early && r.now.Sub(last.at) < mailboxPace || last.gen == r.gen && last.at.Equal(r.now))
+				if ended && o <= jobNoCopy && !kept {
+					box.paced[paced] = pace{stamp: r.stamp()}
 				}
 			}
 		}
@@ -1236,7 +1245,7 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 		case !taken && objectRefused(err):
 			log.Printf("[%s] Pilot Light: the mailbox refused a copy: %v", t.app, err)
 			r.fare(t.job, jobLasting)
-			r.pace(t.job, t.key, true)
+			r.pace(t, true)
 		default:
 			// Busy, over quota, no answer, gone from disk since the build, a starter's lost
 			// race, or a body's name taken: the job tries again after its wait.
@@ -1271,7 +1280,7 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	kind, name, _ := strings.Cut(t.key, "/")
 	if err := r.d.pilot.relay.Put(ctx, r.proof, conn, kind, name, object, seq, t.expires); err != nil {
 		if !t.revocation() && !errors.As(err, new(*push.Error)) {
-			r.pace(t.job, t.key, false) // no answer: it may have landed
+			r.pace(t, false) // no answer: it may have landed
 		}
 		return err
 	}
@@ -1285,20 +1294,17 @@ func (r *boxRound) put(ctx context.Context, conn string, t *boxTarget) error {
 	}
 	r.rec.Slots[t.key] = now
 	if !t.revocation() {
-		r.pace(t.job, t.key, false)
+		r.pace(t, false)
 	}
 	return nil
 }
 
-// pace counts a copy built for the slot against its device's pace, once a round: one
-// that landed, may have, or that the relay refused, and one that came out as the relay
-// holds it or as none (see finish). A refusal counts as early, so the next try waits the
-// pace out.
-func (r *boxRound) pace(j *job, key string, refused bool) {
-	box, paced := r.d.pilot.box, j.paced(key)
-	if last, ok := box.paced[paced]; !ok || last.gen != r.gen || !last.at.Equal(r.now) || refused {
-		box.paced[paced] = pace{stamp: r.stamp(), early: refused || ok && r.now.Sub(last.at) < mailboxPace}
-	}
+// pace counts a copy that landed, or that the relay refused, against its device's pace.
+// A refusal counts as early, so the next try waits the pace out.
+func (r *boxRound) pace(t *boxTarget, refused bool) {
+	box, paced := r.d.pilot.box, t.job.paced(t.key)
+	last, ok := box.paced[paced]
+	box.paced[paced] = pace{stamp: r.stamp(), early: refused || ok && r.now.Sub(last.at) < mailboxPace}
 }
 
 func (r *boxRound) putBody(ctx context.Context, conn, hash string, chunk mailbox.Chunk) error {
@@ -1783,6 +1789,9 @@ func (d *daemon) memberCaller(n *appNode, userID string) (caller, bool) {
 		d.sh.mu.Lock()
 		name = d.sh.st.OwnerName // as live requests carry it (see noteOwnerName)
 		d.sh.mu.Unlock()
+		if sameUser(name, owner) {
+			name = "" // Tailscale has no display name for them
+		}
 	}
 	return caller{Identity: Identity{Login: userID, Name: name}, Role: RoleOwner}, true
 }
