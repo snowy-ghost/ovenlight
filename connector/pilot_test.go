@@ -1642,10 +1642,11 @@ func TestStoppingCutsASlowCheckIn(t *testing.T) {
 }
 
 // The minutes, from the first that fails, at which check-ins go out: every minute while
-// the relay fails (5xx), every 2 minutes for an hour from a refusal while the relay may
-// hold a watch (inside its grace after an outage) and hourly after that, and hourly for
-// a refusal with no watch held.
+// the relay fails (5xx), every minute for a day and 15 minutes from a refusal while the
+// relay may hold a watch and hourly after that, and hourly for a refusal with no watch
+// held. A failure ends a run of refusals, so the next starts its own day.
 func TestRefusedCheckInTimeline(t *testing.T) {
+	const end = 1580
 	every := func(from, to, step int) []int {
 		var m []int
 		for i := from; i <= to; i += step {
@@ -1653,15 +1654,18 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 		}
 		return m
 	}
+	failing, refusing := &push.Error{Status: 503, Code: "unavailable"}, &push.Error{Status: 400, Code: "bad_request"}
 	for _, c := range []struct {
 		name    string
 		err     *push.Error
+		failAt  int // a minute the relay fails at instead, or 0
 		watched bool
 		want    []int
 	}{
-		{"relay failing", &push.Error{Status: 503, Code: "unavailable"}, true, every(0, 125, 1)},
-		{"refused, watched", &push.Error{Status: 400, Code: "bad_request"}, true, append(every(0, 58, 2), 118)},
-		{"refused, not watched", &push.Error{Status: 400, Code: "bad_request"}, false, []int{0, 60, 120}},
+		{"relay failing", failing, 0, true, every(0, end, 1)},
+		{"refused, watched", refusing, 0, true, append(every(0, 1454, 1), 1514, 1574)},
+		{"refused, a failure, refused", refusing, 1000, true, every(0, end, 1)},
+		{"refused, not watched", refusing, 0, false, every(0, end, 60)},
 	} {
 		d, relay, clock := pilotDaemon(t)
 		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
@@ -1674,9 +1678,12 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 			d.pilot.st.Watched = "" // as after a stop and a restart
 		}
 		clock.add(d.pilot.every)
-		relay.setRefuse(c.err)
 		var got []int
-		for m := range 126 {
+		for m := range end + 1 {
+			relay.setRefuse(c.err)
+			if m == c.failAt && m > 0 {
+				relay.setRefuse(failing)
+			}
 			n := len(relay.calls("/v1/heartbeat"))
 			d.heartbeat()
 			if len(relay.calls("/v1/heartbeat")) > n {
@@ -1687,6 +1694,24 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: check-ins at minutes %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// The loop's ticks come a little early or late, and a wait of whole ticks still ends on
+// the tick it's due, not the one after.
+func TestCheckInOnTheTickItsDue(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	clock.add(d.pilot.every)
+	relay.setRefuse(&push.Error{Status: 503, Code: "unavailable"})
+	d.heartbeat()
+	n := len(relay.calls("/v1/heartbeat"))
+	clock.add(time.Minute - 5*time.Millisecond)
+	d.heartbeat()
+	if len(relay.calls("/v1/heartbeat")) == n {
+		t.Error("a tick a little early waited for the next")
 	}
 }
 
