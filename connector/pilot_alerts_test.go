@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -122,6 +123,7 @@ func TestSleepsWithLidChecks(t *testing.T) {
 	}
 
 	awake := []byte("[Sleep]\nAllowSuspend=no\nAllowHibernation=no\n")
+	masked := &fstest.MapFile{Data: []byte("/dev/null"), Mode: fs.ModeSymlink}
 	for _, c := range []struct {
 		name string
 		fs   fstest.MapFS
@@ -145,6 +147,17 @@ func TestSleepsWithLidChecks(t *testing.T) {
 		{"a value systemd ignores", fstest.MapFS{"etc/systemd/sleep.conf.d/a.conf": {Data: awake},
 			"etc/systemd/sleep.conf.d/b.conf": {Data: []byte("[Sleep]\nAllowSuspend=maybe\n")}}, false},
 		{"not a .conf", fstest.MapFS{"etc/systemd/sleep.conf.d/stay-awake.conf.bak": {Data: awake}}, true},
+		{"suspend.target masked", fstest.MapFS{"etc/systemd/system/suspend.target": masked}, false},
+		{"sleep.target masked for now", fstest.MapFS{"run/systemd/system/sleep.target": masked}, false},
+		{"a suspend.target of its own", fstest.MapFS{"etc/systemd/system/suspend.target": {Data: []byte("[Unit]\n")}}, true},
+		{"logind ignoring the lid", fstest.MapFS{"etc/systemd/logind.conf.d/lid.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\n")}}, false},
+		{"logind ignoring it only plugged in", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitchExternalPower=ignore\n")}}, true},
+		{"logind ignoring it but not plugged in", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=suspend\n")}}, true},
+		{"logind ignoring both, from the main file and a drop-in", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitchExternalPower=ignore\n")},
+			"usr/lib/systemd/logind.conf.d/50-lid.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\n")}}, false},
+		{"logind's lid set back by a later drop-in", fstest.MapFS{"etc/systemd/logind.conf.d/10-lid.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\n")},
+			"usr/lib/systemd/logind.conf.d/20-vendor.conf": {Data: []byte("[Login]\nHandleLidSwitch=suspend\n")}}, true},
+		{"logind's lid outside [Login]", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Sleep]\nHandleLidSwitch=ignore\n")}}, true},
 	} {
 		if got, err := linuxSuspends(c.fs); got != c.want || err != nil {
 			t.Errorf("%s: %v %v", c.name, got, err)
@@ -591,8 +604,8 @@ func TestAlertSettingsCheckInAtOnce(t *testing.T) {
 	}
 }
 
-// The first lid check is waited for. A later one that's slow holds up only the caller
-// that runs it, the others answering from the last result. A check that fails, as a
+// The first lid check is waited for, failed or not. A later one that's slow holds up only
+// the caller that runs it, the others answering from the last good result, or no. A check that fails, as a
 // command past lidCheckTimeout does, isn't kept: the next call tries again.
 func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 	results := make(chan error)
@@ -627,19 +640,15 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 		t.Fatalf("waiting on a failed first check: %v %v", got, ok)
 	}
 
-	// The next call tries again, and a caller meanwhile waits for it too.
+	// The next call tries again, and a caller meanwhile hears no at once.
 	again := ask(wireT0.Add(time.Minute))
 	<-started
-	waiting = ask(wireT0.Add(time.Minute))
-	if _, ok := answered(waiting); ok {
-		t.Fatal("a caller didn't wait for the first result")
+	if got, ok := answered(ask(wireT0.Add(time.Minute))); !ok || got {
+		t.Fatalf("a caller during a retry: %v %v", got, ok)
 	}
 	results <- nil
 	if got, ok := answered(again); !ok || !got {
 		t.Fatalf("the check after a failure: %v %v", got, ok)
-	}
-	if got, ok := answered(waiting); !ok || !got {
-		t.Fatalf("waiting on the first result: %v %v", got, ok)
 	}
 
 	// An hour on, a slow check holds up no one else, and a failed one leaves the last

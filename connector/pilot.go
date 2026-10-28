@@ -683,9 +683,12 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)
-	sleepOn, _ := p.alertsOn()
+	sleepOn := false
+	if reg.Sleep { // only a phone that takes the sleep alert waits on the lid check
+		sleepOn, _ = p.alertsOn()
+	}
 	active := p.active()
-	writeJSON(w, http.StatusOK, map[string]bool{"notifies": active, "push": active && (reg.Alerts || reg.Sleep && sleepOn || reg.Wakes && copies)})
+	writeJSON(w, http.StatusOK, map[string]bool{"notifies": active, "push": active && (reg.Alerts || sleepOn || reg.Wakes && copies)})
 }
 
 // active is whether this computer has Pilot Light, as the view's Active.
