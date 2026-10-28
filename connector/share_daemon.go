@@ -414,9 +414,9 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	link := InviteLink{Control: d.controlURL(), Key: key.Key, Owner: cfg.OwnerLabel, App: app.Slug, Invite: inv.ID,
 		Host: n.DNSName(), Name: app.Name, To: inv.To, Group: inv.Group}
 	// sign tells the phone to look for a starter copy signed with this key, at a name
-	// derived from the link. Whoever holds the link can write there, so it goes only
+	// derived from the link. Whoever holds the link can take that name, so it goes only
 	// where this computer writes the starter itself (see boxRound.plan): while Pilot Light
-	// is active, and Keep Warm is on, for an invite that isn't a group's.
+	// is active, and Keep Warm isn't off, for an invite that isn't a group's.
 	if startsWarm(inv, app) && d.pilot.active() {
 		if signer, err := d.pilot.signer(); err == nil {
 			link.Sign = mailbox.SigningKeyText(signer.Public().(ed25519.PublicKey))
