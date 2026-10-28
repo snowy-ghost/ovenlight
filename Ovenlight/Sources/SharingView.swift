@@ -412,7 +412,8 @@ struct SharingAppView: View {
                             } else if app.keepWarm == "owner" {
                                 // Not for off, which the owner chose: the command would turn their own copy back on.
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("Guests’ phones don’t keep a copy of \(app.name) for when your computer is asleep. To let them, run this on its computer:")
+                                    // A personal invite's starter copy goes out while its computer has Pilot Light (mailbox.go).
+                                    Text("With Pilot Light, an invited guest’s phone can open a starter copy of \(app.name) while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer:")
                                     Text(verbatim: "ovenlight publish --slug \(app.slug) --keep-warm everyone")
                                         .font(.footnote.monospaced())
                                         .textSelection(.enabled)
