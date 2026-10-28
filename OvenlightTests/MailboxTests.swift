@@ -1035,16 +1035,30 @@ final class PilotLightActivationTests: XCTestCase {
                        ["a.ts.net": false, "b.ts.net": false, "c.ts.net": true], "the relay turned c's purchase down")
         XCTAssertEqual(PilotLightCopy.refused(apps: ["Chores"]),
                        "The computer with Chores has a Pilot Light subscription that ended or couldn’t be confirmed.")
-        let handed = try XCTUnwrap(PilotLightStore.handOffs(own: nil, computers: computers, sent: [:]))
+        let online: Set = ["a.ts.net", "b.ts.net", "c.ts.net", "d.ts.net"]
+        let handed = try XCTUnwrap(PilotLightStore.handOffs(own: nil, computers: computers, sent: [:], online: online))
         XCTAssertEqual(handed.proof, "play:token")
         XCTAssertEqual(handed.hosts, ["b.ts.net", "c.ts.net"])
-        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: computers, sent: ["b.ts.net": "play:token", "c.ts.net": "play:token"]))
-        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: ["a.ts.net": try status(active: true), "b.ts.net": try status(active: false)], sent: [:]),
+        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: computers, sent: ["b.ts.net": "play:token", "c.ts.net": "play:token"], online: online))
+        XCTAssertNil(PilotLightStore.handOffs(own: nil, computers: ["a.ts.net": try status(active: true), "b.ts.net": try status(active: false)], sent: [:], online: online),
                      "a computer that doesn't show its purchase has none to hand on")
         let own = try XCTUnwrap(PilotLightStore.handOffs(own: "apple:jws", computers: ["a.ts.net": try status(active: true, proof: "play:token"),
-                                                                                         "b.ts.net": try status(active: false)], sent: [:]))
+                                                                                         "b.ts.net": try status(active: false)], sent: [:], online: online))
         XCTAssertEqual(own.proof, "apple:jws")
         XCTAssertEqual(own.hosts, ["b.ts.net"])
+        XCTAssertEqual(PilotLightStore.handOffs(own: nil, computers: computers, sent: [:], online: online.subtracting(["b.ts.net"]))?.hosts, ["c.ts.net"],
+                       "a computer listed offline is handed nothing until it's back")
+    }
+
+    /// The Pilot Light screen asks only the computers listed online: one asleep keeps its last
+    /// answer, so the screen never waits out its timeout.
+    @MainActor
+    func testAnAsleepComputerIsntAsked() throws {
+        let on = PilotLightStore.Computer.status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(#"{"active":true,"refused":false,"apps":[]}"#.utf8)))
+        let asking = PilotLightStore.asking(["a.ts.net", "b.ts.net", "c.ts.net"], online: ["a.ts.net", "c.ts.net"],
+                                            last: ["a.ts.net": .tooOld, "b.ts.net": on, "gone.ts.net": on])
+        XCTAssertEqual(asking.hosts, ["a.ts.net", "c.ts.net"])
+        XCTAssertEqual(asking.kept, ["b.ts.net": on], "the asleep computer counts as it last said, one no longer listed doesn't")
     }
 
     /// A purchase this iPhone hands a computer that turns its Pilot Light on registers every

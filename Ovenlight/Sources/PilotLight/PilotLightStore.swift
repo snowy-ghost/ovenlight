@@ -222,17 +222,18 @@ final class PilotLightStore: ObservableObject {
         await sharing.refreshIfStale(apps: apps)
         guard let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return }
         defer { session.finishTasksAndInvalidate() }
-        var found: [String: Computer] = [:]
+        let (asking, kept) = Self.asking(sharing.machines.map(\.adminHost), online: NodeManager.shared.ownersOnlineHosts, last: computers)
+        var found = kept
         await withTaskGroup(of: (String, Computer?).self) { group in
-            for machine in sharing.machines {
+            for host in asking {
                 group.addTask {
                     do {
-                        return (machine.adminHost, .status(try await AdminClient(host: machine.adminHost, session: session)
+                        return (host, .status(try await AdminClient(host: host, session: session)
                             .send("GET", "/v1/pilot-light", as: PilotLightStatus.self)))
                     } catch AdminError.notFound {
-                        return (machine.adminHost, .tooOld)
+                        return (host, .tooOld)
                     } catch {
-                        return (machine.adminHost, nil)
+                        return (host, nil)
                     }
                 }
             }
@@ -240,6 +241,14 @@ final class PilotLightStore: ObservableObject {
         }
         if found != computers { computers = found } else { remember() }
         await forward()
+    }
+
+    /// Of the owner's computers, those to ask, the ones listed online, and the last answers
+    /// of the rest. One listed offline (asleep) is asked nothing, as `OwnerSharing.load` asks
+    /// it nothing, so the screen never waits out its timeout.
+    static func asking(_ hosts: [String], online: Set<String>, last: [String: Computer]) -> (hosts: [String], kept: [String: Computer]) {
+        let asleep = Set(hosts).subtracting(online)
+        return (hosts.filter(online.contains), last.filter { asleep.contains($0.key) })
     }
 
     /// The owner's computers answered, or Ovenlight came to the front: they're read again, at
@@ -251,7 +260,7 @@ final class PilotLightStore: ObservableObject {
 
     /// Hands each computer what `handOffs` says, and takes their answers (`took`).
     func forward() async {
-        guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent),
+        guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent, online: NodeManager.shared.ownersOnlineHosts),
               let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
         defer { session.finishTasksAndInvalidate() }
         var answers: [String: Computer] = [:]
@@ -286,12 +295,14 @@ final class PilotLightStore: ObservableObject {
     /// one a computer holds that the relay takes, whatever store sold it, to each computer
     /// with none the relay takes that wasn't handed it this launch. A computer whose purchase
     /// the relay takes keeps it, so two phones with a purchase each don't take turns replacing it.
-    static func handOffs(own: String?, computers: [String: Computer], sent: [String: String]) -> (proof: String, hosts: [String])? {
+    /// One listed offline (`online` lacks it) is handed nothing until it's back.
+    static func handOffs(own: String?, computers: [String: Computer], sent: [String: String],
+                         online: Set<String>) -> (proof: String, hosts: [String])? {
         let statuses = computers.compactMap { host, computer in
             if case .status(let status) = computer { (host: host, status: status) } else { nil }
         }.sorted { $0.host < $1.host }
         guard let proof = own ?? statuses.lazy.filter(\.status.active).compactMap(\.status.proof).first else { return nil }
-        let hosts = statuses.filter { !$0.status.active && sent[$0.host] != proof }.map(\.host)
+        let hosts = statuses.filter { !$0.status.active && sent[$0.host] != proof && online.contains($0.host) }.map(\.host)
         return hosts.isEmpty ? nil : (proof, hosts)
     }
 }
