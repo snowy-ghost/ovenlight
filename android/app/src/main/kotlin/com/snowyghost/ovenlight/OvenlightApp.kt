@@ -184,7 +184,7 @@ class AppModel(context: Context) {
     val pilotLight = PilotLightStore(
         preferences,
         object : PilotLightComputers {
-            override suspend fun hosts(apps: List<WebApp>) = sharing.machines.value.filter { it.problem == null }.map { it.adminHost }
+            override suspend fun hosts(apps: List<WebApp>) = PilotLightStore.asking(sharing.machines.value)
             override suspend fun pilotLight(host: String, proof: String?) = sharing.client(host)?.pilotLight(proof) ?: PilotLightAnswer.Failed
             // An empty list says only that the tailnet status isn't in yet.
             override fun owned() = nodes.ownersHosts.takeIf { nodes.ownerIsConnected && it.isNotEmpty() }

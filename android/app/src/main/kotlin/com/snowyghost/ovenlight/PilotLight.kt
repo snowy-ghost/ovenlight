@@ -627,6 +627,13 @@ class PilotLightStore(
         const val TEST_OWED_KEY = "pilotLight.testOwed"
         const val ACTIVE_KEY = "pilotLight.activeComputers"
 
+        /**
+         * Of the owner's computers, the ones [look] asks: one asleep, which [OwnerSharing] asked
+         * nothing and marks unreachable, or one that failed is asked nothing either, so the
+         * screen never waits out its timeout. [look] keeps its last answer while it's on.
+         */
+        fun asking(machines: List<OwnerSharing.Machine>): List<String> = machines.filter { it.problem == null }.map { it.adminHost }
+
         /** How long the relay keeps counting a purchase past its expiry, while the store catches up. */
         private val GRACE = Duration.ofDays(3)
 

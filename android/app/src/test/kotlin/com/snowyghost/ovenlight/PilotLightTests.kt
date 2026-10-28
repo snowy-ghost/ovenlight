@@ -137,6 +137,32 @@ class PilotLightTests {
 
     private val off = PilotLightStatus()
 
+    /**
+     * The Pilot Light screen asks only the computers listed online: one asleep keeps its last
+     * answer, so the screen never waits out its timeout.
+     */
+    @Test
+    fun testAnAsleepComputerIsntAsked() = runTest {
+        val asleep = OwnerSharing.Machine("b.ts.net", emptyList(), problem = AdminError.Unreachable.message)
+        val listed = listOf(OwnerSharing.Machine("a.ts.net", emptyList()), asleep, OwnerSharing.Machine("c.ts.net", emptyList()))
+        assertEquals(listOf("a.ts.net", "c.ts.net"), PilotLightStore.asking(listed))
+
+        val on = PilotLightStatus(active = true)
+        val computers = FakeComputers("b.ts.net" to on, "gone.ts.net" to on).apply { tooOld += "a.ts.net" }
+        val store = store(computers)
+        store.look(emptyList())
+        computers.statuses.clear()
+        computers.statuses += listOf("a.ts.net" to off, "c.ts.net" to off)
+        computers.tooOld.clear()
+        computers.owned = listed.map { it.adminHost }.toSet()
+        store.look(emptyList())
+        assertEquals(
+            "the asleep computer counts as it last said, one no longer listed doesn't",
+            mapOf("a.ts.net" to PilotLightComputer.Status(off), "b.ts.net" to PilotLightComputer.Status(on), "c.ts.net" to PilotLightComputer.Status(off)),
+            store.computerStates.value,
+        )
+    }
+
     /** Bought on Play: `play:<token>` goes to each of the owner's computers, then Play hears it was taken, once it's saved for handing on. */
     @Test
     fun testAPurchaseGoesToEveryOwnerComputerAndIsAcknowledged() = runTest {
