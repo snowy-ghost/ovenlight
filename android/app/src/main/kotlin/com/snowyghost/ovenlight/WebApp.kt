@@ -92,7 +92,9 @@ data class WebApp(
             val starter = !fields.containsKey("startURL")
             return WebApp(
                 id = fields.uuid("id"),
-                startURL = uri(fields.requiredString(if (starter) "starterURL" else "startURL")) ?: throw SerializationException("startURL"),
+                // As WebView reports it, as Add App now writes it: one an older build saved as typed compares equal too.
+                startURL = uri(fields.requiredString(if (starter) "starterURL" else "startURL"))
+                    ?.let { runCatching { it.toString().toHttpUrlOrNull()?.toUri() }.getOrNull() ?: it } ?: throw SerializationException("startURL"),
                 starterExpires = if (starter) fields["starterExpires"]?.let(SavedDate::decode) ?: throw SerializationException("starterExpires") else null,
                 starterInvite = if (starter) fields.string("starterInvite") else null,
                 dataStoreID = fields.uuid("dataStoreID"),
