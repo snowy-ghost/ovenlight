@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import java.security.GeneralSecurityException
 import java.security.InvalidKeyException
 import java.security.ProviderException
@@ -839,10 +840,19 @@ class PushTests {
         seal.failure = null
         assertArrayEquals("the next try opens it", key, keys.key(host, owner = true, create = true))
 
-        seal.failure = InvalidKeyException("no key")
+        // Keystore's passing failures at Cipher.init come as a plain InvalidKeyException.
+        seal.failure = InvalidKeyException("Keystore operation failed")
+        assertNull("it waits", keys.key(host, owner = true, create = true))
+        assertEquals("and the saved key is kept", onDisk, file.readText())
+        seal.failure = KeyPermanentlyInvalidatedException()
+        val invalidated = keys.key(host, owner = true, create = true)
+        assertNotNull("a Keystore key made invalid for good is replaced", invalidated)
+        assertFalse(key.contentEquals(invalidated))
+
+        seal.failure = MissingKeyException()
         val replaced = keys.key(host, owner = true, create = true)
         assertNotNull("a Keystore key that's gone is replaced", replaced)
-        assertFalse(key.contentEquals(replaced))
+        assertFalse(invalidated.contentEquals(replaced))
     }
 
     /** Android only: a keys file that can't be read is never written over, which would lose every key in it. */
@@ -1137,6 +1147,29 @@ class PushMessageTests {
         delivery.receive(mapOf("s" to sealing.sealPush(up, key)), now)
         assertEquals("the older all-clear posts nothing", 1, notices.posted.size)
         assertFalse("the newer alert stays", notices.posted.single().shown.quiet)
+
+        // A check-in seals its alert and the all-clear it owes with the same at: the alert wins.
+        val tied = FakeNotices()
+        val same = PushDelivery({ keys }, sealing, tied, PushSeen(MemoryStore())) {}
+        same.receive(mapOf("s" to sealing.sealPush(down, key)), now)
+        same.receive(mapOf("s" to sealing.sealPush(up.replace("1760301200", "1760302000"), key)), now)
+        assertEquals("an all-clear as old as the alert posts nothing", 1, tied.posted.size)
+        assertFalse(tied.posted.single().shown.quiet)
+    }
+
+    /** A computer whose clock ran ahead, then was put right, still alerts: its message from the future counts as sent when it came. */
+    @Test
+    fun testAClockThatRanAheadDoesntHoldBackLaterAlerts() = runTest {
+        val notices = FakeNotices()
+        val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val now = Instant.ofEpochSecond(1_760_301_300)
+        val ahead = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":${now.epochSecond + 3 * 86_400}}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(ahead, key)), now)
+        val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d1","at":${now.epochSecond + 600}}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(down, key)), now.plusSeconds(700))
+        assertEquals(2, notices.posted.size)
+        assertFalse("the alert sounds", notices.posted.last().shown.quiet)
     }
 
     /** Like the sleep alert, the all-clear opens only with an owner's key: a shared app's computer sends neither. */

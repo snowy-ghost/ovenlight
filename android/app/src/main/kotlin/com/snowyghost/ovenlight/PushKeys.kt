@@ -1,9 +1,9 @@
 package com.snowyghost.ovenlight
 
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import com.snowyghost.ovenlight.core.Core
 import java.io.File
 import java.security.GeneralSecurityException
-import java.security.InvalidKeyException
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 import kotlinx.serialization.Serializable
@@ -88,7 +88,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
      * own app, whose connector's sleep alert opens with it. Null while one can't be kept, as
      * while Keystore refuses or the file can't be written, and while the saved one won't open
      * just now: what needs it waits for the next try. Only a key Keystore confirms broken (one
-     * its key never sealed, or a Keystore key that's gone) is replaced.
+     * its key never sealed, or a Keystore key that's gone or invalid for good) is replaced.
      */
     @Synchronized
     fun key(host: String, owner: Boolean, create: Boolean): ByteArray? {
@@ -99,7 +99,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
             val key = try {
                 open(name, found)
             } catch (e: Exception) {
-                if (e is AEADBadTagException || e is InvalidKeyException || e is IllegalArgumentException) null else return null
+                if (e is AEADBadTagException || e is MissingKeyException || e is KeyPermanentlyInvalidatedException || e is IllegalArgumentException) null else return null
             }
             if (key != null) {
                 if (found.owner != owner) runCatching { write(saved + (name to Saved(owner, found.key))) }
