@@ -891,7 +891,7 @@ func TestUpdaterCap(t *testing.T) {
 func TestNoteAwake(t *testing.T) {
 	u := &updater{}
 	start := at(0, 9, 0)
-	u.awake, u.lastRan = start, start
+	u.wake = wakeWatch{ran: start, awake: start}
 	u.noteAwake(start.Add(updateMinute))
 	if !u.noteAwake(start.Add(4 * updateMinute)).Equal(start) {
 		t.Error("polls on time")

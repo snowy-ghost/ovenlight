@@ -93,9 +93,9 @@ type pilot struct {
 	notifyURL string
 	lastBeat  time.Time // the last check-in tried, on the wall clock
 	took      time.Time // the last check-in the relay took that watches
-	// ran is when the heartbeat loop last ran, and awake since when the computer has been
-	// awake, as ran shows it: zero while it has been since the connector started.
-	ran, awake time.Time
+	// wake is when the heartbeat loop last ran, and since when the computer has been
+	// awake: zero while it has been since the connector started.
+	wake wakeWatch
 	// refused is a purchase the relay turned down (403 or 402, say): asked again only
 	// hourly, or once it changes or the owner's devices do.
 	refused string
@@ -912,18 +912,12 @@ func (d *daemon) untilStop(timeout time.Duration) (context.Context, context.Canc
 	return ctx, cancel
 }
 
-// noteAwake notes that the heartbeat loop runs now. A run more than 3 minutes after the
-// last, or before it, means the computer slept (or its clock moved) in between, and has
-// been awake only since. Go's timers stop while the computer sleeps, so only the wall
-// clock shows a sleep.
+// noteAwake notes that the heartbeat loop runs now.
 func (p *pilot) noteAwake() {
 	now := p.now().Round(0)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if gap := now.Sub(p.ran); !p.ran.IsZero() && (gap > 3*time.Minute || gap < 0) {
-		p.awake = now
-	}
-	p.ran = now
+	p.wake.note(now, 3*time.Minute)
 }
 
 func (d *daemon) heartbeat() {
@@ -932,7 +926,7 @@ func (d *daemon) heartbeat() {
 	usable := proof != "" && !held
 	p.mu.Lock()
 	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
-	took, awake := p.took, p.awake
+	took, awake := p.took, p.wake.awake
 	p.mu.Unlock()
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
 	if last.After(now) {

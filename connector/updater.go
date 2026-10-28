@@ -157,10 +157,10 @@ type updater struct {
 	st    updateState
 	ready string // the release extracted into next, waiting for its moment
 	next  string
-	// awake is since when the connector has been up and awake, and lastRan when the
-	// updater last looked. polls counts its looks, which a trial watches.
-	awake, lastRan time.Time
-	polls          atomic.Int64
+	// wake is when the updater last looked, and since when the connector has been up and
+	// awake. polls counts its looks, which a trial watches.
+	wake  wakeWatch
+	polls atomic.Int64
 }
 
 // newUpdater starts the updater from update.json. One it can't read would stop updates
@@ -189,7 +189,7 @@ func newUpdater(d *daemon) *updater {
 // so a new release's first check comes within its trial.
 func (u *updater) start() {
 	now := u.now()
-	u.awake, u.lastRan = now, now
+	u.wake = wakeWatch{ran: now, awake: now}
 	if u.st.Since.IsZero() {
 		u.st.Since, u.st.Minute = now, rand.N(24*60)
 	}
@@ -215,18 +215,27 @@ func (u *updater) run(stop <-chan struct{}) {
 	}
 }
 
-// noteAwake notes that the updater runs at now, and returns since when the connector has
-// been up and awake. A poll that comes three minutes after the last, or before it, means
-// the computer slept (or its clock moved) in between, and it has been awake only since. A
-// poll that held u.mu that long looks the same, which only delays a swap. Go's timers stop
-// while the computer sleeps, so only the wall clock shows a sleep. u.mu is held.
-func (u *updater) noteAwake(now time.Time) time.Time {
-	if gap := now.Sub(u.lastRan); gap > 3*updateMinute || gap < 0 {
-		u.awake = now
+// wakeWatch tells, from a loop that runs every few minutes or more often, since when the
+// computer has been awake. Go's timers stop while the computer sleeps, so only the wall
+// clock shows a sleep: a run more than gap after the last, or before it, means the
+// computer slept (or its clock moved) in between, and has been awake only since.
+type wakeWatch struct{ ran, awake time.Time }
+
+// note notes a run at now and returns since when the computer has been awake.
+func (w *wakeWatch) note(now time.Time, gap time.Duration) time.Time {
+	if since := now.Sub(w.ran); !w.ran.IsZero() && (since > gap || since < 0) {
+		w.awake = now
 	}
-	u.lastRan = now
+	w.ran = now
+	return w.awake
+}
+
+// noteAwake notes that the updater runs at now, and returns since when the connector has
+// been up and awake. A poll that held u.mu three minutes looks like a sleep, which only
+// delays a swap. u.mu is held.
+func (u *updater) noteAwake(now time.Time) time.Time {
 	u.polls.Add(1)
-	return u.awake
+	return u.wake.note(now, 3*updateMinute)
 }
 
 // poll checks when a check is due, then takes the update the index held names a step
@@ -324,7 +333,7 @@ func (u *updater) advance(ctx context.Context, checked bool) {
 	if u.ready != p.target {
 		// A download waits as long after a start or a wake as the swap does, so a computer's
 		// short wakes in its sleep (a Mac's Power Nap) don't spend each night's try.
-		if now.Sub(u.awake) < quietFor {
+		if now.Sub(u.wake.awake) < quietFor {
 			return
 		}
 		// A failed download waits for the night, so it follows a check that worked: a start or
@@ -340,7 +349,7 @@ func (u *updater) advance(ctx context.Context, checked bool) {
 		}
 		return // its swap comes at a later poll
 	}
-	if !swapNow(now, p, u.d.lastRequestTime(now), u.awake) {
+	if !swapNow(now, p, u.d.lastRequestTime(now), u.wake.awake) {
 		return
 	}
 	data, sig, idx, err := u.check(ctx)
