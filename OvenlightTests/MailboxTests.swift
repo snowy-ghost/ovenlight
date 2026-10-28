@@ -1308,6 +1308,15 @@ final class PilotLightActivationTests: XCTestCase {
         }
     }
 
+    /// The store page's Terms and Privacy lead to them: the sheet that opens one is handed
+    /// its link.
+    @MainActor
+    func testThePoliciesLinkToTheTermsAndThePrivacyPolicy() throws {
+        let text = try AttributedString(markdown: PilotLightView.policies)
+        XCTAssertEqual(String(text.characters), "Terms of Service and Privacy Policy")
+        XCTAssertEqual(text.runs.compactMap(\.link), [PilotLightView.terms, PilotLightView.privacyPolicy])
+    }
+
     /// This iPhone's own purchase shows at once, with no wait for a computer that may sleep.
     @MainActor
     func testOwnPurchaseShowsWithoutWaiting() {

@@ -638,11 +638,16 @@ struct PilotLightView: View {
     @State private var failure: String?
     @State private var mail: MailDraft?
     @State private var managing = false
+    /// The Terms or Privacy Policy, opened in a sheet.
+    @State private var policy: URL?
     /// This opening has read the owner's computers.
     @State private var loaded = false
 
     static let privacyPolicy = URL(string: "https://ovenlight.app/privacy")!
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
+    /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
+    /// each interpolation into a placeholder, and the links would carry that instead.
+    static let policies = "[Terms of Service](\(terms.absoluteString)) and [Privacy Policy](\(privacyPolicy.absoluteString))"
 
     /// What the screen shows: this iPhone's own purchase at once, else nothing until this
     /// opening has read the owner's computers, so an owner covered through another store is
@@ -728,15 +733,25 @@ struct PilotLightView: View {
                 }
                 PilotLightPitch()
                 PilotLightComputers(computers: store.computers, apps: registry.apps, covered: store.coverage != .none)
+                // Terms and Privacy, as App Review asks of a subscription, where the store would
+                // show its own. Those push Safari under this page's Back, a second way out whose
+                // Close shuts the whole sheet. These open in a sheet, as Settings opens the
+                // privacy policy.
+                Text(LocalizedStringKey(Self.policies))
+                    .font(.footnote)
+                    .foregroundStyle(Color.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .environment(\.openURL, OpenURLAction { url in
+                        policy = url
+                        return .handled
+                    })
             }
         }
         .subscriptionStoreControlStyle(.prominentPicker)
-        // Terms and Privacy under the prices, as App Review asks of a subscription.
-        .storeButton(.visible, for: .restorePurchases, .policies)
+        .storeButton(.visible, for: .restorePurchases)
+        .storeButton(.hidden, for: .policies)
         // Its sheet has Done and its settings page Back: no second close.
         .storeButton(.hidden, for: .cancellation)
-        .subscriptionStorePolicyDestination(url: Self.privacyPolicy, for: .privacyPolicy)
-        .subscriptionStorePolicyDestination(url: Self.terms, for: .termsOfService)
         .onInAppPurchaseCompletion { _, result in
             switch result {
             case .success(.success(.verified(let transaction))):
@@ -757,6 +772,9 @@ struct PilotLightView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(failure ?? "")
+        }
+        .sheet(isPresented: Binding(get: { policy != nil }, set: { if !$0 { policy = nil } })) {
+            if let policy { SafariView(url: policy).ignoresSafeArea() }
         }
     }
 }
