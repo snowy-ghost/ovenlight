@@ -389,6 +389,12 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          */
         const val script = """(() => {
   const ctx = document.createElement("canvas").getContext("2d");
+  const srgb = c => {
+    if (typeof c !== "string" || c.length > 128 || /^(#|rgba?\()/.test(c)) return c;
+    ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return `rgba(${'$'}{r}, ${'$'}{g}, ${'$'}{b}, ${'$'}{a / 255})`;
+  };
   let header = null;
   for (const meta of document.querySelectorAll('meta[name="theme-color" i]')) {
     const media = meta.getAttribute("media");
@@ -396,20 +402,14 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     ctx.fillStyle = "#010203"; ctx.fillStyle = meta.content.trim();
     if (ctx.fillStyle !== "#010203" || /^#010203$/i.test(meta.content.trim())) { header = ctx.fillStyle; break; }
   }
-  const background = [document.documentElement, document.body].map(e => e && getComputedStyle(e).backgroundColor)
+  const background = [document.documentElement, document.body].map(e => e && srgb(getComputedStyle(e).backgroundColor))
     .find(c => c && c !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(c)) ?? null;
   const viewport = [...document.querySelectorAll('meta[name="viewport" i]')].pop();
   const navigation = performance.getEntriesByType("navigation")[0];
   const down = navigation?.responseStatus === 502 && document.contentType === "text/plain";
-  const srgb = c => {
-    if (typeof c !== "string" || c.length > 128 || /^(#|rgba?\()/.test(c)) return c;
-    ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1);
-    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-    return `rgba(${'$'}{r}, ${'$'}{g}, ${'$'}{b}, ${'$'}{a / 255})`;
-  };
   const color = c => typeof c === "string" && c.length <= 128 ? c : null;
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
-    header: color(srgb(header ?? background)), background: color(srgb(background)), down: down === true,
+    header: color(srgb(header) ?? background), background: color(background), down: down === true,
     blank: location.href === "about:blank" };
 })()"""
 

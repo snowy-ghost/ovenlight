@@ -588,14 +588,14 @@ class PageScriptTests {
     @Test
     fun testAWideGamutHeaderIsRemembered() {
         open(
-            "<!doctype html><meta charset=\"utf-8\"><meta name=\"theme-color\" content=\"color(display-p3 1 0.2 0)\">" +
-                "<title>page</title><body style=\"background: oklch(0.7 0.2 30)\">",
+            "<!doctype html><html style=\"background: oklch(0.7 0.2 30 / 0)\"><meta charset=\"utf-8\">" +
+                "<meta name=\"theme-color\" content=\"color(display-p3 1 0.2 0)\"><title>page</title><body style=\"background: oklch(0.7 0.2 30)\">",
         )
         val look = PageLook.decoded(eval(PageLook.script))
         val tint = StatusBarTint(MemoryStore())
         tint.remember(look.header, app, dark = true)
         assertNotNull("header ${look.header}", tint.color(app, dark = true))
-        assertNotNull("the background too: ${look.background}", look.background?.let(StatusBarTint::opaqueHex))
+        assertNotNull("the body's background past a transparent html's: ${look.background}", look.background?.let(StatusBarTint::opaqueHex))
     }
 
     @Test
