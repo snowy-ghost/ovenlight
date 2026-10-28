@@ -35,9 +35,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
@@ -70,7 +70,12 @@ class WebViewPoolTests {
 
     @Before
     fun setUp() {
-        runBlocking { withTimeout(30_000) { WebViewSetup.state.first { it == WebViewSetup.State.Ready } } }
+        check(
+        runBlocking {
+            withContext(Dispatchers.Main) { WebViewSetup.start(InstrumentationRegistry.getInstrumentation().targetContext) }
+            withTimeout(30_000) { WebViewSetup.ready() }
+        },
+    )
         onMain {
             nodes = NodeManager(
                 clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),

@@ -70,9 +70,8 @@ import kotlinx.coroutines.withContext
 class OvenlightApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        // The core's proxy listens before any WebView exists.
+        // WebView and the core start for Ovenlight's screen or the work that needs them, not for every push.
         TailnetCore.start(this)
-        WebViewSetup.start(this)
         CopyStore.start(this)
         model = AppModel(this)
     }
