@@ -52,6 +52,10 @@ const (
 	// stopAfterCut is how long the stop waits after a check-in it cut short, within
 	// awaitHeartbeatStop's 8 seconds with the stop's own 5.
 	stopAfterCut = 2 * time.Second
+	// refusedWhile is how long a run of refused check-ins goes on every minute while the
+	// relay may hold a watch: a day after the first look at a held alert the relay
+	// forgets it, and that look comes at most every and a minute after the refusal.
+	refusedWhile = 24*time.Hour + 15*time.Minute
 )
 
 // errNotSubscribed is a notify without an active Pilot Light purchase.
@@ -101,8 +105,9 @@ type pilot struct {
 	// awake: zero while it has been since the connector started.
 	wake wakeWatch
 	// refused is a purchase the relay turned down (403 or 402, say): asked again only
-	// hourly, or once it changes or the owner's devices do, and refusedAt when it first
-	// did. While the relay may hold a watch, it's asked every 2 minutes for that hour.
+	// hourly, or once it changes or the owner's devices do, and refusedAt when this run
+	// of refusals began, which any other answer ends. While the relay may hold a watch,
+	// it's asked every minute for refusedWhile (see heartbeat).
 	refused   string
 	refusedAt time.Time
 	// lineFull is the check-in (see lineKey) whose every phone the relay refused, past its
@@ -966,10 +971,11 @@ func (d *daemon) heartbeat() {
 	// check-ins and a minute after the last it took.
 	armed := watched != "" && now.Sub(took) < 2*p.every+time.Minute
 	// A refusal while the relay may hold a watch can be its own fault, a bad version or
-	// one rolled back, so it's asked again inside the relay's grace for an hour.
+	// one rolled back, so it's asked again a minute on, as a failure is, inside the
+	// relay's grace. That goes on until the relay has forgotten any alert it held.
 	again := time.Hour
-	if watched != "" && !elsewhere && now.Sub(refusedAt) < time.Hour {
-		again = 2 * time.Minute
+	if watched != "" && !elsewhere && now.Sub(refusedAt) < refusedWhile {
+		again = time.Minute
 	}
 	switch {
 	case !want && watched == "":
@@ -1071,7 +1077,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			// for one that doesn't count.
 			st.Watched = ""
 		} else {
-			if p.refused != proof {
+			if p.refused != proof || p.refusedAt.IsZero() {
 				p.refusedAt = now
 			}
 			p.refused, p.watchedElsewhere = proof, elsewhere
@@ -1079,6 +1085,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	default:
 		log.Printf("Pilot Light: checking in with the relay: %v", err)
 		p.dirty.Store(true) // again in a minute
+		p.refusedAt = time.Time{}
 		if len(down) > 0 {
 			p.unanswered = proof
 		}
