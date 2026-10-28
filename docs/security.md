@@ -236,8 +236,9 @@ a node's key expires within 30 days.
   names composed (Unicode NFC), without case, without invisible characters (format
   characters, variation selectors and the other default-ignorable ones, such as the
   Hangul fillers), with every run of spaces as one and trimmed, and never changes the
-  name it keeps. Any name, yours included, is refused with characters that change the
-  direction of text or with `=?`, which apps would read as an encoded name. A name that
+  name it keeps. Any name, yours included, is refused with a line or paragraph
+  separator, with no visible character, with any Unicode direction mark (U+200E, U+200F
+  and U+061C included) or with `=?`, which apps would read as an encoded name. A name that
   merely looks like another isn't refused, so apps tell you apart from guests by role,
   never by name. The refusal tells whoever holds the link that a name is taken here, so
   each phone learns that at most 3 times per link, and is then refused it. The link as a
@@ -261,7 +262,8 @@ a node's key expires within 30 days.
   was canceled. The connector doesn't delete those devices: Tailscale doesn't say which
   key a device joined with, so it can't tell a stranger's from a phone that joined with
   another invite and hasn't claimed yet. They stay listed as unclaimed for you to remove
-  in the admin console, and reach nothing meanwhile.
+  in the admin console, and reach nothing meanwhile. Each counts as a tagged device
+  toward your Tailscale plan's allowance, which charges for more, until you remove it.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
@@ -378,7 +380,9 @@ kept as carefully as the app's own:
 - **Whose view.** The connector makes each person's copy from their own requests, asked
   again with their own identity headers, so a copy holds only what that person can open
   anyway. It hands a person only bodies their own copy names. Guests get copies only once
-  the owner turns them on, in a terminal.
+  the owner turns them on, in a terminal. With Pilot Light, a person invited by name also
+  gets a starter copy until they join, unless Keep Warm is off (see
+  [Starter copies](#in-the-mailbox)); a group invite gets none.
 - **What stays out.** Answers marked `Cache-Control: no-store`, every path whose query has
   a parameter that may hold a secret, and every redirect to one or to a `#` fragment are
   never kept. No cookie is sent or kept.
@@ -387,7 +391,10 @@ kept as carefully as the app's own:
   leaves them out, and so do the Linux tools that honor a `CACHEDIR.TAG`. Windows has no
   such mark. A person's copy, and the paths recorded for it, are deleted when they're
   removed, when the app's setting no longer covers them, when the app is unpublished, and
-  when the connector is uninstalled. Even when no phone of theirs asks again, a copy goes
+  when the connector is uninstalled with a current release's uninstall script (the
+  installer's copy is refreshed within about a day of an update; an older one leaves
+  the `copies` folder, see [connector.md](connector.md#uninstall)). Even when no phone
+  of theirs asks again, a copy goes
   once it's 30 days old, and so does a path the person hasn't used for 30 days. Both go
   once the person hasn't opened the app for 30 days, however often their phone asks.
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
@@ -464,7 +471,9 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   with HPKE (RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305),
   and only that device's key for that app opens it. A phone shows a message only as the
   app whose key opened it, and a sleep alert only from one of the owner's own apps, so
-  someone who shares one app with you can't send a message that passes for another. No
+  a message from someone who shares one app with you can't open, or sit in the
+  notification group of, another app. Its words, the app name shown with them included,
+  are the sending owner's own. No
   public key reaches the relay, so it can't seal a message of its own, and only a sealed
   message chooses what a tap opens. On an iPhone, though, the relay can still send an
   alert in words of its own under Ovenlight's name: one sent without `mutable-content`
@@ -475,7 +484,13 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   the message. To Google, only the sealed message as data, which the Android phone opens
   and shows itself.
   Never an app's name, the text or who it's from. The relay also keeps, for 30 days, a
-  hash of each address a connector sent alerts to, to hold its alerts to 10 phones.
+  hash of each address a connector sent alerts to, to hold its alerts to 10 phones. A
+  guest's device can use that line up by registering new addresses, and an address keeps
+  its place for 30 days after its last alert, the owner's own phones included. The
+  connector sends the owner's registrations first, and the relay frees an address that
+  its push service answers is gone, but a device registering real addresses can still
+  fill the rest. Phones past the line get no alerts until a place frees, and
+  `ovenlight pilot-light` counts the ones held back.
 - **The purchase.** The owner's phone gives each of the owner's connectors its Pilot
   Light purchase as the store that sold it proves it (`apple:` and the App Store's signed
   transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
@@ -541,8 +556,14 @@ somewhere that isn't the owner's, so it is sealed like a message.
   the record can keep a removed guest's copy for those 30 days.
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   while the connector writes that invite's starter itself: Pilot Light active, Keep Warm
-  on, and not a group invite. Anyone holding a link can derive the starter's name, so a
-  link with `sign` and no starter behind it would let them write one. The phone derives
+  not off, and not a group invite. Anyone holding a link can derive the starter's name and take it on
+  the relay first, which keeps that invite's starter away (they can't forge one, since the
+  phone checks the connector's signature), so `sign` goes only where this computer
+  writes the starter. Someone who relays a link can replace its `sign` with a key of
+  their own and upload a starter signed with it: until the claim lands, the phone shows
+  their pages at the app's real address, under the owner's name. They can't send
+  anything out, but the pages can say anything. The claimed app then starts in a fresh
+  data store. The phone derives
   the starter's name and key from the link's auth key, and opens a starter only when that
   key signed it and it names the link's host and invite, so a starter sealed again under
   another invite's key opens nowhere. A starter is built as the person invited, and the
@@ -840,8 +861,10 @@ has a security problem. An update fetches the archive, whose name and folder sho
 computer's system (on Linux and Windows, its processor type too) and the version it
 installs. It fetches the index again just before the download, unless it has just checked,
 and once more just before it installs. Like any request, each
-shows downloads.ovenlight.app the computer's IP address. Nothing else in the connector
-contacts ovenlight.app or its subdomains, and `ovenlight doctor` fetches nothing.
+shows downloads.ovenlight.app the computer's IP address. Apart from that, the connector
+contacts ovenlight.app or its subdomains only at relay.ovenlight.app, and only while Pilot
+Light covers the computer (see [Pilot Light](#pilot-light)). `ovenlight doctor` fetches
+nothing.
 
 ## The MCP server
 
@@ -1066,8 +1089,10 @@ agent is told that it is an image its sender chose, and any text in it is data.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
   of yours, in the admin console (Machines), and with an API credential stored
   (`ovenlight auth set`) the next sync forgets it; then look in `ovenlight guests` for
-  invites and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then
-  invite them again on their new phone. Either way, the phone keeps its Keep Warm copies
+  invites and guests you didn't make. Without a working API credential (check with
+  `ovenlight auth status --check`), the computer keeps sending your notifications, sleep
+  alerts and copies to the phone until you store one. A guest's: `ovenlight revoke
+  <device ID>`, then invite them again on their new phone. Either way, the phone keeps its Keep Warm copies
   until it learns of the removal, for 30 days at most: behind the phone's own lock, and
   Ovenlight's while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in

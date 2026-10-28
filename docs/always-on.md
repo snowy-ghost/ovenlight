@@ -31,7 +31,9 @@ Mac or Windows PC you already have works too, if you build on it.
 At home, your data stays in your house, and the server stays up while your power and
 internet do. A rented server is the provider's computer: your apps and their data sit on
 its disk, in its data center, under its terms, and it stays up while you keep paying.
-Ovenlight still reaches it over your tailnet, and nothing passes through our servers.
+Ovenlight still reaches it over your tailnet, and your apps' traffic doesn't pass through
+our servers. Only what you send through Pilot Light, if you subscribe, does, sealed so only the phones
+it's meant for can open it.
 
 Either way, your laptop needs [Tailscale](https://tailscale.com/download), signed in with
 the account you use for Ovenlight, with MagicDNS and HTTPS certificates on (in the admin

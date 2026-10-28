@@ -239,7 +239,8 @@ connector makes each person's copy by sending the GET requests their devices mad
 it again, as that person, so each copy is that person's own view. The owner gets one, and
 guests get theirs once the owner allows it ([connector.md](connector.md#keep-warm)).
 With Pilot Light, the connector also makes copies on the mailbox's own schedule, and a
-starter copy for each open invite, asked for as the person invited before they join:
+starter copy for each open invite by name, unless Keep Warm is off, asked for as the person
+invited before they join, even when the app's copies are the owner's alone:
 the start page, and the owner's paths without a query that its answers name, such as
 its scripts and the data they load ([security.md](security.md#in-the-mailbox)).
 
@@ -271,7 +272,10 @@ What a copy keeps:
   30 days after either stops. Once the person hasn't opened the app for 30 days, they
   have no copy at all, and their phone deletes the one it has. A copy holds one answer
   for each path and query, asked with the `Accept` the person sent last, and answers
-  only those.
+  only those. With Pilot Light, the mailbox also holds at most 64 MiB of one app's
+  copies, and a computer's is full at 1 GiB or 155,000 files. The mailbox leaves out an
+  app whose copies pass 64 MiB or would fill the 155,000 files, and `ovenlight
+  pilot-light` says so.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that
@@ -304,8 +308,8 @@ as it does while the computer is away.
 ## Notifications
 
 With the owner's Pilot Light, an app can notify the people who use it. The connector seals
-each message for each of their iPhones, so the relay that carries it to Apple's push
-service reads none of it ([security.md](security.md#pilot-light)).
+each message for each of their phones, so the relay that carries it to Apple's or Google's
+push service reads none of it ([security.md](security.md#pilot-light)).
 
 - **From an app the connector runs** (`--run`): `POST $OVENLIGHT_NOTIFY_URL` with
   `Authorization: Bearer $OVENLIGHT_NOTIFY_TOKEN` and
@@ -334,6 +338,10 @@ service reads none of it ([security.md](security.md#pilot-light)).
 - **On the iPhone,** a notification shows under the app's name, and a tap opens the app at
   `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the connector of
   each app it has, and a person turns one app's notifications off in its menu.
+- **On Android,** a notification shows under the app's name, in a channel of that app's
+  own that a person turns off in Android's settings, and a tap opens the app at `path`,
+  behind Ovenlight's lock. Android 13 and later ask the person to allow notifications
+  first, and Ovenlight registers each phone with the connector of each app it has.
 
 ## Feedback
 
