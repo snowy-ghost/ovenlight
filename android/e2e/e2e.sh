@@ -83,8 +83,9 @@
 # alerts on once notifications are allowed; a notify reaches the fake at high priority with only
 # the sealed message, and shows on the app's channel; a write through Recipes reaches the relay
 # sealed at the connector's round; with the connector stopped and the phone's own copy deleted, a
-# look fetches the copy from the mailbox, which opens read-only at the app's address; once Pilot
-# Light lapses, the phone deletes its registration and registers without its address. Then a fresh
+# look fetches the copy from the mailbox, which opens read-only at the app's address; with the
+# connector gone without a word, the relay's sleep alert shows on the computers channel, and once it
+# checks in again the all-clear replaces it in the shade, quietly; once Pilot Light lapses, the phone deletes its registration and registers without its address. Then a fresh
 # guest opens an invite with the connector stopped and gets its starter copy, and the live app
 # starts in a fresh store once the claim lands; a message no key opens shows nothing; removed with Ovenlight in
 # the background and the network off, the guest's wake reaches the fake at normal priority with
@@ -141,9 +142,10 @@ a() { adb -s "$S" "$@"; }
 shot() { [[ -n $emulator_port ]] && a exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
 fail() { printf 'FAILED: %s\n' "$*"; printf 'FAILED: %s\n' "$*" >> "$OUT/gates.txt"; shot failed; exit 1; }
 
+# Stops the connector with signal $1, TERM by default: KILL stops it without a word to the relay.
 stop_connector() {
   [[ -n $connector_pid ]] || return 0
-  kill $connector_pid 2>/dev/null || true
+  kill -${1:-TERM} $connector_pid 2>/dev/null || true
   for i in $(seq 1 20); do kill -0 $connector_pid 2>/dev/null || break; sleep 1; done
   ! kill -0 $connector_pid 2>/dev/null || kill -9 $connector_pid 2>/dev/null || true
   wait $connector_pid 2>/dev/null || true
@@ -310,7 +312,9 @@ if [[ $SCENARIO == pilotlight ]]; then
   APNSPORT=$(port) FCMPORT=$(port) STOREPORT=$(port) RELAYPORT=$(port) INSPECTPORT=$(port)
   RELAYURL=http://127.0.0.1:$RELAYPORT/
   # The connector's own address for it, and the phone's, through adb reverse.
-  RELAY_ENV="OVENLIGHT_RELAY_URL=${RELAYURL%/}"
+  # Check-ins every minute, so the sleep alert comes 3 minutes after the last, and 30 s awake
+  # after a restart before the next one goes.
+  RELAY_ENV="OVENLIGHT_RELAY_URL=${RELAYURL%/} OVENLIGHT_HEARTBEAT_SECONDS=60 OVENLIGHT_WAKE_QUIET_SECONDS=30"
   PHONE_RELAY=http://localhost:$RELAYPORT/
   ( cd $D/relay && node scripts/dev-vars.mjs > $D/proof.txt )
   sed -i '' -e "s|^APNS_BASE=.*|APNS_BASE=\"http://127.0.0.1:$APNSPORT\"|" -e "s|^APPSTORE_BASE=.*|APPSTORE_BASE=\"http://127.0.0.1:$STOREPORT\"|" \
@@ -1144,6 +1148,69 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
   shareable_recipes Owen
   use_relay $owner_token
   owner_pass owner $owner_token
+
+  # The relay's check-ins, as wrangler logs each request.
+  beats() { LC_ALL=C grep -c "POST /v1/heartbeat " $D/relay.log || true; }
+  # Ovenlight's notifications on the computers channel: tag, title, text and group, one per line.
+  # A quiet one is in NotificationCompat's silent group.
+  computers() { a shell dumpsys notification --noredact | python3 -c '
+import re, sys
+for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
+    head = block.split("\n", 1)[0]
+    if " pkg=" + sys.argv[1] + " " not in head or not re.search(r"channel=computers\b", block):
+        continue
+    field = lambda pattern: (re.search(pattern, block) or [None, "?"])[1]
+    print("%s|%s|%s|%s" % (field(r" tag=(\S+)"), field(r"android\.title=\S+ \((.*)\)"), field(r"android\.text=\S+ \((.*)\)"), field(r"groupKey=(\S+)")))
+' $PKG; }
+
+  say "pilotlight: the computer goes away without a word, and the relay sends the sleep alert"
+  start_connector
+  c pilot-light --config $D/config.json --state $D/st alerts on > $D/alerts.txt 2>&1 || fail "pilot-light alerts on: $(cat $D/alerts.txt)"
+  before=$(beats)
+  checked_in() { (( $(beats) > before )); }
+  until_ok 90 checked_in || fail "the connector didn't check in: $(tail -5 $D/connector.log)"
+  n=$(sent_count)
+  stop_connector KILL
+  start=$SECONDS
+  # Two missed check-ins and a minute, or the relay's deploy hold, 15 minutes from its start.
+  until_ok 1080 send_to $n $owner_token s || fail "no sleep alert reached the fake FCM for the owner's phone: $(sends $n)"
+  send=$(send_to $n $owner_token s)
+  python3 -c 'import json, sys; m = json.loads(sys.argv[1]); assert str(m["priority"]).lower() == "high", m["priority"]; assert sorted(m["data"]) == ["s"], sorted(m["data"])' "$send" ||
+    fail "the sleep alert isn't a high-priority message holding only s: $send"
+  note "the sleep alert reached the fake FCM $((SECONDS - start)) s after the connector went away"
+  hand_over --es s "'$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["data"]["s"])' "$send")'"
+  alert_shows() { computers | grep -q '|.* can’t be reached|'; }
+  until_ok 10 alert_shows || fail "the sleep alert didn't show on the computers channel: $(shade)"
+  alert=$(computers)
+  [[ $(wc -l <<<"$alert" | tr -d ' ') == 1 ]] || fail "more than the sleep alert on the computers channel: $alert"
+  tag=${alert%%|*} computer=$(cut -d'|' -f2 <<<"$alert") computer=${computer% can’t be reached}
+  [[ $tag != "?" && $tag != null ]] || fail "the sleep alert has no tag: $alert"
+  note "the sleep alert shows: $alert"
+  a shell cmd statusbar expand-notifications; sleep 2
+  shot pilotlight-sleep-alert
+  a shell cmd statusbar collapse; sleep 1
+
+  say "pilotlight: the computer back, its check-in taken, and the all-clear replaces the alert, quietly"
+  n=$(sent_count)
+  start_connector
+  start=$SECONDS
+  # 30 s awake, a check-in whose reply says the relay alerted, and the all-clear sent at once.
+  until_ok 240 send_to $n $owner_token s || fail "no all-clear reached the fake FCM for the owner's phone: $(sends $n)"
+  send=$(send_to $n $owner_token s)
+  python3 -c 'import json, sys; m = json.loads(sys.argv[1]); assert sorted(m["data"]) == ["s"], sorted(m["data"])' "$send" ||
+    fail "the all-clear isn't a message holding only s: $send"
+  note "the all-clear reached the fake FCM $((SECONDS - start)) s after the connector served"
+  hand_over --es s "'$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["data"]["s"])' "$send")'"
+  back="$tag|$computer is back|Your apps on it are live again.|"
+  back_shows() { computers | grep -qF -- "$back"; }
+  until_ok 10 back_shows || fail "the all-clear didn't replace the sleep alert under its tag: $(computers)"
+  [[ $(computers | wc -l | tr -d ' ') == 1 ]] || fail "the sleep alert is still in the shade: $(computers)"
+  [[ $(computers) == *silent ]] || fail "the all-clear isn't quiet: $(computers)"
+  note "the all-clear replaced the sleep alert: $(computers)"
+  a shell cmd statusbar expand-notifications; sleep 2
+  shot pilotlight-all-clear
+  a shell cmd statusbar collapse; sleep 1
+  stop_connector
 
   say "pilotlight: Pilot Light lapses, no reply says push, and the phone deletes its registration and registers without its address"
   cp $D/st/pilot-light.json $D/pilot-light.saved
