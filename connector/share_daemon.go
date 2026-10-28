@@ -388,6 +388,10 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		d.sh.st.Invites = append(d.sh.st.Invites, inv)
 	}
 	err = d.sh.saveLocked()
+	if err != nil { // undone, so no one lists it as open or tags a device for it
+		mine := func(i Invite) bool { return i.ID == inv.ID }
+		d.sh.st.Invites, d.sh.st.Groups = slices.DeleteFunc(d.sh.st.Invites, mine), slices.DeleteFunc(d.sh.st.Groups, mine)
+	}
 	names := map[string]string{}
 	for _, g := range d.sh.st.Guests {
 		names[g.DeviceID] = g.DeviceName

@@ -2605,3 +2605,21 @@ func TestValidGuestName(t *testing.T) {
 		}
 	}
 }
+
+// An invite whose save failed is undone, so no one lists it as open or tags a device for it.
+func TestInviteUndoneWhenItsSaveFails(t *testing.T) {
+	d, _ := wireDaemon(t)
+	os.MkdirAll(d.stateDir, 0o700)
+	if err := os.Chmod(d.stateDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	_, err1 := d.createInvite(guestRef{To: "Eugene"}, "coach", "ovenlight", false)
+	_, err2 := d.createGroupInvite("Family chat", "coach", "ovenlight")
+	os.Chmod(d.stateDir, 0o700)
+	d.sh.mu.Lock()
+	invites, groups := len(d.sh.st.Invites), len(d.sh.st.Groups)
+	d.sh.mu.Unlock()
+	if err1 == nil || err2 == nil || invites != 0 || groups != 0 {
+		t.Errorf("%v, %v: %d invites, %d groups", err1, err2, invites, groups)
+	}
+}
