@@ -170,6 +170,22 @@ class KeepWarmTests {
     }
 
     /**
+     * A copy fetched while the phone's clock ran ahead goes once the clock is set back, or it
+     * would outlive the 30 days by the difference. One committed a moment after the time a
+     * reader took still shows.
+     */
+    @Test
+    fun testACopyFromAheadOfTheClockGoes() {
+        val store = temporaryStore()
+        val now = Instant.now()
+        val racing = saveCopy(recipeBox, store, fetched = now + java.time.Duration.ofSeconds(5))
+        assertNotNull(store.copy(racing, now))
+        val ahead = saveCopy(recipeBox, store, fetched = now + 1.hours.toJavaDuration())
+        assertNull(store.copy(ahead, now))
+        assertFalse(store.directory(ahead).exists())
+    }
+
+    /**
      * The bodies of a fetch cut off before its commit go once they're 30 days old, as a copy
      * does: no copy says when they came, so their own files do.
      */
@@ -797,10 +813,11 @@ class KeepWarmTests {
     fun testOpeningFindsACopyNotReadYet() = runTest {
         val app = sessionApp
         // Saved by an earlier launch.
-        saveCopy(recipeBox, CopyStore(shared.root, sharedSeal), app.dataStoreID)
+        val at = Instant.parse("2026-10-11T16:00:00Z")
+        saveCopy(recipeBox, CopyStore(shared.root, sharedSeal), app.dataStoreID, fetched = at)
         assertNull("read already", shared.stamp(app.dataStoreID))
         val session = KeepWarmSession(app, { null }, this)
-        assertNull("taken for no copy", session.miss(Instant.parse("2026-10-11T16:00:00Z")))
+        assertNull("taken for no copy", session.miss(at))
         assertNotNull("not read for the tiles", shared.stamp(app.dataStoreID))
     }
 

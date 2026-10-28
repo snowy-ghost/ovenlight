@@ -405,7 +405,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             // A fetch under way has new files, and its commit waits for the lock.
             locked(id) {
                 val aged = known is Known.Copy && !young(known.stamp.fetched, now) && stamps[id] == known
-                if (aged || folder.walk().all { !young(Instant.ofEpochMilli(it.lastModified()), now) }) remove(id)
+                if (aged || folder.walk().all { java.time.Duration.between(Instant.ofEpochMilli(it.lastModified()), now).toMillis() >= maxAge.inWholeMilliseconds }) remove(id)
             }
         }
         mutableStamped.update { it + 1 }
@@ -569,7 +569,12 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         }
     }
 
-    private fun young(fetched: Instant, now: Instant) = java.time.Duration.between(fetched, now).toMillis() < maxAge.inWholeMilliseconds
+    /**
+     * Whether a copy fetched at [fetched] may still show. One fetched while the clock ran ahead
+     * isn't, or it would outlive [maxAge] by the difference once the clock is set back; a minute
+     * ahead still is, for a commit that lands after a reader took [now].
+     */
+    private fun young(fetched: Instant, now: Instant) = java.time.Duration.between(fetched, now).toMillis() in -60_000L until maxAge.inWholeMilliseconds
 
     companion object {
         private const val COPY_FILE = "copy.json"
