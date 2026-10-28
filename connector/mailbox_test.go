@@ -4815,20 +4815,24 @@ func TestPilotCounts(t *testing.T) {
 		t.Fatalf("the next day: %+v", a)
 	}
 
-	// Saved, they come back, and a week on they're no longer shown.
+	// Saved, they come back with a save waiting for the next midnight, and a week on
+	// they're no longer shown.
 	d.pilot.counts.flush()
 	again := openCounts(d.stateDir, clock.now)
-	if got := again.view([]string{"coach"}); got[0].Missing != a.Missing {
-		t.Errorf("read back: %+v", got)
+	if got := again.view([]string{"coach"}); got[0].Missing != a.Missing || again.save == nil {
+		t.Errorf("read back: %+v, a save waiting: %v", got, again.save != nil)
 	}
 	clock.add(countsShown * 24 * time.Hour)
 	if got := again.view([]string{"coach"}); got[0].Missing != 0 || len(got[0].Waits) != 0 {
 		t.Errorf("a week on: %+v", got)
 	}
-	// Nor kept: each device's misses go with them.
-	again.flush()
-	if back := openCounts(d.stateDir, clock.now); len(back.days) != 0 {
+	// Nor kept, though nothing new was counted: opening them drops them from the file,
+	// each device's misses and the names that waited with them.
+	if back := openCounts(d.stateDir, clock.now); len(back.days) != 0 || back.save != nil {
 		t.Errorf("kept a week on: %+v", back.days)
+	}
+	if data, err := os.ReadFile(filepath.Join(d.stateDir, "pilot-counts.json")); err != nil || strings.Contains(string(data), "coach") {
+		t.Errorf("saved a week on: %s, %v", data, err)
 	}
 }
 

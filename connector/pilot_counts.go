@@ -66,7 +66,8 @@ type appCounts struct {
 	TooLarge bool `json:"tooLarge,omitempty"`
 }
 
-// pilotCounts is the counts, saved at most once every countsSave and at shutdown.
+// pilotCounts is the counts, saved within countsSave of a change, at each midnight while
+// any are kept, and at shutdown.
 type pilotCounts struct {
 	path string
 	now  func() time.Time
@@ -82,6 +83,9 @@ func openCounts(stateDir string, now func() time.Time) *pilotCounts {
 	// Counts that can't be read start over: they only inform.
 	if data, err := jsonfile.ReadFile(c.path); err == nil && json.Unmarshal(data, &c.days) != nil {
 		c.days = map[string]map[string]*dayCounts{}
+	}
+	if len(c.days) > 0 {
+		c.flush() // without the days no longer shown
 	}
 	return c
 }
@@ -100,9 +104,10 @@ func (c *pilotCounts) add(slug string, change func(*dayCounts)) {
 		c.days[slug][day] = &dayCounts{}
 	}
 	change(c.days[slug][day])
-	if c.save == nil {
-		c.save = time.AfterFunc(max(0, countsSave-time.Since(c.saved)), c.flush)
+	if c.save != nil {
+		c.save.Stop() // the midnight save, or this same one
 	}
+	c.save = time.AfterFunc(max(0, countsSave-time.Since(c.saved)), c.flush)
 }
 
 // refused counts a notification refused for want of a purchase.
@@ -150,7 +155,9 @@ func (c *pilotCounts) missed(slug, device string, none, old int, kept bool) {
 	})
 }
 
-// flush saves the counts, the ones no longer shown left out.
+// flush saves the counts, the ones no longer shown left out. While any are kept it saves
+// again at the next midnight, so a day leaves the file as it stops being shown, with
+// nothing new counted.
 func (c *pilotCounts) flush() {
 	if c == nil {
 		return
@@ -172,6 +179,11 @@ func (c *pilotCounts) flush() {
 		log.Printf("Pilot Light: saving the counts: %v", err)
 	}
 	c.saved = time.Now()
+	if len(c.days) > 0 {
+		now := c.now()
+		y, m, d := now.Date()
+		c.save = time.AfterFunc(time.Date(y, m, d+1, 0, 0, 0, 0, now.Location()).Sub(now), c.flush)
+	}
 }
 
 // view is the counts of each app over the last countsShown days, in the order given.
