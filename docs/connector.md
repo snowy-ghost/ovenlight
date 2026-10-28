@@ -458,10 +458,12 @@ with Pilot Light's relay every five minutes, and when two check-ins go missing (
 computer asleep or offline), your phone gets an alert. After that alert the connector
 checks in again once the computer has been awake for 10 minutes, so a Mac's short wakes
 while it sleeps (Power Nap) bring no more. A connector that stops on purpose, as for a
-restart, says so first, so no alert follows. If the relay refuses a check-in for good, as
-for a version it doesn't take, the connector tries again every 2 minutes for up to an
-hour, then hourly. For a computer that sleeps every night, turn
-it off:
+restart, says so first, so no alert follows. While the relay may hold this computer's
+sleep watch, a check-in it refuses is tried again every minute for a day and 15 minutes
+from the first refusal, then hourly. A refusal with no watch held, because another
+purchase is watching the computer, or because the 10-phone line is full, stays hourly. A
+relay failure is tried again every minute. For a computer that sleeps every night, turn it
+off:
 
 ```sh
 ovenlight pilot-light alerts off
