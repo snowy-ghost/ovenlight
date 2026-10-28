@@ -244,13 +244,11 @@ struct Mailbox: Sendable {
         let record = records[slot]
         guard let url = URL(string: "v1/box/m/\(slot)", relativeTo: relay) else { return .failed }
         var request = URLRequest(url: url)
-        // The ETag is that of the manifest staged while locked, or else the last one taken
-        // into this store: a seq already taken never comes back into it, even once its copy
-        // went (as when the computer's 404 deleted it). A new store, as after Clear Data, asks
-        // without one.
+        // The ETag says only that the copy here, or the one staged while locked, is that
+        // manifest's, so it's asked with only while that copy is still here.
         if !unlocked, let etag = stagedETag(target) {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
-        } else if let record, let etag = record.etag, record.store == nil || record.store == target.storeID {
+        } else if let record, let etag = record.etag, record.store == nil || (record.store == target.storeID && store.exists(target.storeID)) {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
         guard let (data, response) = try? await session.cappedData(for: request, limit: Self.maxObject, within: objectWithin),
@@ -360,7 +358,7 @@ struct Mailbox: Sendable {
             return manifest.kind == "removed" ? .removed : .off
         case "copy":
             guard let fetch else { return .refused }
-            if manifest.seq == last, record?.store == target.storeID {
+            if manifest.seq == last, record?.store == target.storeID, store.exists(target.storeID) {
                 ledger.set(.init(seq: manifest.seq, etag: etag, store: target.storeID), for: slot)
                 return .unchanged
             }

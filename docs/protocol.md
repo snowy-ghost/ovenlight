@@ -367,8 +367,8 @@ held, deletes it and fetches the new person's at once. A mailbox copy for anyone
 refused and deletes the copy held, since without the computer's clock a copy made before
 a move can't be told from one made after a move back. Its `seq` isn't spent, so it comes
 in if the phone's person later agrees. Within one person, a copy fetched directly
-replaces the one held, and a mailbox copy comes in only under a higher `seq` and when it
-wasn't made before the one held. The person ID is kept outside the copies, so a relaunch,
+replaces the one held, and a mailbox copy replaces it only under a higher `seq` and when
+it wasn't made before it. The person ID is kept outside the copies, so a relaunch,
 a 404 or an `off` leaves it, and it goes only with the app.
 
 When the device was its person's only one, the old name's open invites go to a fresh
