@@ -376,7 +376,7 @@ class TypingTests {
             waitFor("the page") { evaluate(view, "String(document.readyState === 'complete' && !!document.getElementById('frame').contentDocument?.getElementById('inner'))") == "true" }
             fun typing(after: String): Boolean {
                 evaluate(view, "$after; 0")
-                return evaluate(view, AppPage.typingScript) == "true"
+                return evaluate(view, AppPage.actingScript) == "true"
             }
             assertFalse(typing("document.activeElement?.blur()"))
             assertTrue(typing("document.getElementById('text').focus()"))

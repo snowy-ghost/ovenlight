@@ -905,8 +905,8 @@ class AppPage(
      * there is one: the page could only fail to change anything. The page stays on screen
      * meanwhile, so this gives up more slowly than the load gate: the node gets 30 seconds to
      * connect, or the phone to come online, and the computer 10 seconds of probes, from a second
-     * in. A page the person has touched since it came back stays, and so does one they're typing
-     * in, until the next return checks again.
+     * in. A page the person has touched since it came back stays, and so does one they're acting
+     * in ([actingScript]), until the next return checks again.
      */
     private fun checkStillLive() {
         val node = node ?: return
@@ -933,7 +933,7 @@ class AppPage(
                 }
             }
             val touched = view.lastTouch?.let { it >= back } == true
-            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || touched || isTyping()) return@launch
+            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || touched || isActing()) return@launch
             if (showCopy()) watchForLive()
         }
     }
@@ -949,18 +949,18 @@ class AppPage(
 
     /**
      * A change the copy turned down. Only one the person made says "Not saved": within a few
-     * seconds of their touch on the page, or while they type in it. The page's own requests pass
-     * without a word, such as a read an app sends as a POST.
+     * seconds of their touch on the page, or while they act in it ([actingScript]). The page's
+     * own requests pass without a word, such as a read an app sends as a POST.
      */
     private suspend fun refused() {
         val touched = view.lastTouch?.let { SystemClock.uptimeMillis() - it < TOUCH_WINDOW_MILLIS } == true
-        if (!touched && !isTyping()) return
+        if (!touched && !isActing()) return
         mutableRefusedWrites.value += 1
     }
 
-    /** Whether the person is typing in the page (see [typingScript]). */
-    private suspend fun isTyping(): Boolean = withTimeoutOrNull(2.seconds) {
-        suspendCancellableCoroutine { done -> view.evaluateJavascript(typingScript) { done.resume(it == "true") } }
+    /** Whether the person is acting in the page (see [actingScript]). */
+    private suspend fun isActing(): Boolean = withTimeoutOrNull(2.seconds) {
+        suspendCancellableCoroutine { done -> view.evaluateJavascript(actingScript) { done.resume(it == "true") } }
     } ?: false
 
     /**
@@ -1197,11 +1197,14 @@ class AppPage(
         fun withoutFragment(url: String): String = url.substringBefore('#')
 
         /**
-         * Whether a field that takes text has focus, in the page, a web component or a frame of
-         * its own. A frame from elsewhere with focus may hold one too.
+         * Whether the person is acting in the page: the page has their activation from the last
+         * few seconds, which TalkBack's clicks and key presses give as touches do, or a field
+         * that takes text has focus, in the page, a web component or a frame of its own. A frame
+         * from elsewhere with focus may hold one too.
          */
-        val typingScript = """
+        val actingScript = """
             (() => {
+                if (navigator.userActivation?.isActive) return true;
                 let e = document.activeElement;
                 while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') {
                     if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; }
