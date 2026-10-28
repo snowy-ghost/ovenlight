@@ -45,7 +45,7 @@ func (d *daemon) handlePilotControl(req controlRequest, reply controlReply) cont
 		if err != nil {
 			return controlReply{Error: err.Error()}
 		}
-		reply.Notified, reply.NotifyPhoneLimit = &sent.Devices, sent.PhoneLimit
+		reply.Notified = &sent
 	case "pilot-light":
 		if req.Alerts != nil {
 			if err := d.pilot.setAlerts(*req.Alerts); err != nil {
@@ -129,10 +129,7 @@ func cmdNotify(args []string) error {
 	if err != nil {
 		return daemonRequired(p, err)
 	}
-	sent := notified{PhoneLimit: reply.NotifyPhoneLimit}
-	if reply.Notified != nil {
-		sent.Devices = *reply.Notified
-	}
+	sent := *reply.Notified
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(sent)
 	}
