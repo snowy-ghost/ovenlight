@@ -260,10 +260,10 @@ func TestUpdaterRefreshesTheUninstallScript(t *testing.T) {
 	}
 
 	// Nothing is fetched where the installer put this release in place, with no script or
-	// a link in its place, with updates off, or while the index names a later release,
-	// which gives the folder its own script once it's in. Those two record nothing, so a
-	// later check can still give it.
-	for _, c := range []string{"installed", "no script", "updates off", "later", "a link"} {
+	// a link in its place, with updates off, during a trial, or while the index names a
+	// later release, which gives the folder its own script once it's in. The last three
+	// record nothing, so a later check can still give it.
+	for _, c := range []string{"installed", "no script", "updates off", "on trial", "later", "a link"} {
 		dir := t.TempDir()
 		if c == "updates off" {
 			os.WriteFile(filepath.Join(dir, updatesOffFile), nil, 0o600)
@@ -286,12 +286,15 @@ func TestUpdaterRefreshesTheUninstallScript(t *testing.T) {
 				old(path)
 			}
 		})
-		if c == "installed" {
+		switch c {
+		case "installed":
 			tu.st.Updated = nil
+		case "on trial":
+			tu.d.trial = &trial{}
 		}
 		tu.pollAt(at(0, 12, 1))
 		b, _ := os.ReadFile(filepath.Join(tu.unpacked, uninstallScript()))
-		recorded := c != "updates off" && c != "later"
+		recorded := c != "updates off" && c != "on trial" && c != "later"
 		if srv.count(archive) != 6 || srv.count(later) != 0 || (tu.st.Unpacked != "") != recorded || c != "no script" && string(b) != "uninstall 1.1.2" {
 			t.Errorf("%s: %d and %d downloads, record %q, script %q", c, srv.count(archive), srv.count(later), tu.st.Unpacked, b)
 		}
