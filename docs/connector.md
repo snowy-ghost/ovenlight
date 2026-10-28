@@ -487,7 +487,7 @@ ovenlight pilot-light alerts off
 
 Quiet hours are one daily window, in this computer's own time, when it can sleep without
 an alert, as overnight. If it still can't be reached when they end, the alert comes
-then. They can cross midnight, last up to 23 hours, and follow a change of time zone once
+about 11 minutes later, after two missed check-ins. They can cross midnight, last up to 23 hours, and follow a change of time zone once
 the connector restarts:
 
 ```sh
