@@ -487,7 +487,9 @@ serve your apps again within 10 minutes, the connector goes back to the one befo
 Unpublishing an app before the new release serves it again also makes the connector go
 back. On Windows, so does running Stop or Restart from [Start and stop](#start-and-stop)
 in those 10 minutes, or shutting down or signing out of a work, school or domain account.
-A restart of your computer in those 10 minutes starts the 10 minutes over. A failed
+A restart of your computer in those 10 minutes starts the 10 minutes over. The release
+that goes back doesn't know settings made in those 10 minutes, such as a Keep Warm
+choice or a group link, and may lose them, so make them after the update has settled. A failed
 update, whether it went back or its download broke off, is tried again at the start of the
 next night, busy or not.
 
@@ -567,7 +569,8 @@ you ran (`connector/uninstall.sh`, or `connector\uninstall.ps1` on Windows, in a
 since other services of yours may need it: `loginctl disable-linger` turns it off.
 
 `--purge` deletes node state, the config, the stored API credential, guest records, the
-feedback inbox, the policy backups, the updater's record and settings, and the logs.
+feedback inbox, the policy backups, Pilot Light's records (your phones' notification
+registrations), the updater's record and settings, and the logs.
 Without it, all of that stays, so a reinstall needs no new logins and keeps updates off if
 you turned them off. Either way, the Keep Warm copies on this computer go, since only a
 running connector deletes them as they age, and a reinstall needs none of them. Neither

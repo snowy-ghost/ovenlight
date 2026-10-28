@@ -480,7 +480,13 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   the message. To Google, only the sealed message as data, which the Android phone opens
   and shows itself.
   Never an app's name, the text or who it's from. The relay also keeps, for 30 days, a
-  hash of each address a connector sent alerts to, to hold its alerts to 10 phones.
+  hash of each address a connector sent alerts to, to hold its alerts to 10 phones. A
+  guest's device can use that line up by registering new addresses, and an address keeps
+  its place for 30 days after its last alert, the owner's own phones included. The
+  connector sends the owner's registrations first, and the relay frees an address that
+  its push service answers is gone, but a device registering real addresses can still
+  fill the rest. Phones past the line get no alerts until a place frees, and
+  `ovenlight pilot-light` counts the ones held back.
 - **The purchase.** The owner's phone gives each of the owner's connectors its Pilot
   Light purchase as the store that sold it proves it (`apple:` and the App Store's signed
   transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
