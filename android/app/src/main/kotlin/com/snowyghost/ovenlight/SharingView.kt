@@ -153,6 +153,27 @@ object SharingCopy {
         return "$kind, expires ${invite.expiresIn(now, zone)}"
     }
 
+    /**
+     * Whether a removal of these guest records leaves copies on their phones: one of their
+     * apps keeps copies for everyone.
+     */
+    fun keepsCopies(guests: List<AdminGuest>, apps: List<AdminApp>): Boolean {
+        val slugs = guests.map { it.app }.toSet()
+        return apps.any { it.guestsKeepCopies && it.slug in slugs }
+    }
+
+    /**
+     * What removing someone from one app says (their name, then the app's), which with guests'
+     * copies on includes the copy their phone keeps until Ovenlight on it next goes online.
+     */
+    fun removalFromApp(copies: Boolean) = if (copies) R.string.sharing_remove_from_app_copies_message else R.string.sharing_remove_from_app_message
+
+    /** Removing someone from every app. */
+    fun removal(copies: Boolean) = if (copies) R.string.people_remove_copies_message else R.string.people_remove_message
+
+    /** Removing one of someone's devices. */
+    fun removalOfDevice(copies: Boolean) = if (copies) R.string.person_remove_device_copies_message else R.string.person_remove_device_message
+
     /** Removing someone who joined through a group link that's still open. */
     fun removeAndStop(links: Int) = if (links == 1) "Remove and stop the link" else "Remove and stop the links"
     fun stopLinks(links: Int) = if (links == 1) "Stop the link" else "Stop the links"
@@ -771,11 +792,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
         val offered = openGroups(person)
         RemoveConfirmation(
             stringResource(R.string.remove_title, person.name),
-            // With guests' copies on, their phones keep the copy until Ovenlight on them next goes online.
-            stringResource(
-                if (app?.guestsKeepCopies == true) R.string.sharing_remove_from_app_copies_message else R.string.sharing_remove_from_app_message,
-                person.name, app?.name ?: page.slug,
-            ),
+            stringResource(SharingCopy.removalFromApp(app?.guestsKeepCopies == true), person.name, app?.name ?: page.slug),
             offered.size, onDismiss = { removing = null },
         ) { stopping ->
             scope.launch {

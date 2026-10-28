@@ -214,6 +214,37 @@ class SharingViewTests {
         assertEquals(listOf("DELETE /v1/invites/i3"), requests.map { it.line() })
     }
 
+    /**
+     * Every removal confirmation says a phone keeps its copy when an app the removal takes
+     * keeps copies for everyone, and promises no access on any device only when none does.
+     */
+    @Test
+    fun testRemovalsSayWhenPhonesKeepCopies() {
+        val coach = AdminApp("coach", "Coach", "https://coach.t.ts.net/", online = true, shareable = true, guests = 1, keepWarm = "everyone")
+        val notes = AdminApp("notes", "Notes", "https://notes.t.ts.net/", online = true, shareable = true, guests = 1)
+        val onCoach = AdminGuest("nPhone", "p1", "Sam", "coach", claimedAt = ago(1))
+        val onNotes = AdminGuest("nPhone", "p1", "Sam", "notes", claimedAt = ago(1))
+        assertTrue(SharingCopy.keepsCopies(listOf(onCoach, onNotes), listOf(coach, notes)))
+        assertFalse(SharingCopy.keepsCopies(listOf(onNotes), listOf(coach, notes)))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val kept = "Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most."
+        val devices = "Each of their devices is also removed from your Tailscale network unless it has another of your apps."
+        assertEquals("Sam can’t open Coach anymore. $kept $devices", context.getString(SharingCopy.removalFromApp(copies = true), "Sam", "Coach"))
+        assertEquals("Sam can’t open Notes anymore, on any device. $devices", context.getString(SharingCopy.removalFromApp(copies = false), "Sam", "Notes"))
+        assertEquals(
+            "Sam can’t open your apps anymore, and their devices are removed from your Tailscale network. $kept",
+            context.getString(SharingCopy.removal(copies = true), "Sam"),
+        )
+        assertEquals(
+            "Sam can’t open your apps anymore, on any device, and their devices are removed from your Tailscale network.",
+            context.getString(SharingCopy.removal(copies = false), "Sam"),
+        )
+        assertEquals(
+            "Sam can’t open your apps on this device anymore, and it’s removed from your Tailscale network. It keeps its read-only copy until Ovenlight on it next goes online, 30 days at most.",
+            context.getString(SharingCopy.removalOfDevice(copies = true), "Sam"),
+        )
+    }
+
     @Test
     fun testAnAppsPeopleAndTheirRemoval() {
         show(state(), SharingPage.App(machine.id, "book-club"))
