@@ -790,7 +790,7 @@ func relayRefusal(err error) error {
 	case e.Code == push.CodeTooManyConnectors:
 		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this Pilot Light purchase is in use on as many computers as it allows", 0}
 	}
-	return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "Pilot Light's relay: " + e.Error(), 0}
+	return &notifyError{http.StatusServiceUnavailable, codeUnavailable, strings.TrimSpace(fmt.Sprintf("Pilot Light's relay answered %d %s", e.Status, e.Code)), 0}
 }
 
 func (p *pilot) connectorID() string {

@@ -412,7 +412,7 @@ struct PilotLightStatus: Decodable, Equatable {
         var old: Int
         /// Openings that found no copy because the app keeps none for that person.
         var copiesOff: Int
-        /// The mailbox skips the app: its copies pass 64 MiB.
+        /// The mailbox skips the app: its copies pass 64 MiB or would fill the mailbox past its 155,000 files.
         var tooLarge: Bool
 
         struct Wait: Decodable, Equatable {
@@ -577,6 +577,10 @@ struct PilotLightComputers: View {
                         Label(PilotLightCopy.tooOld(apps: names(on: host)), systemImage: "exclamationmark.triangle.fill")
                             .labelStyle(.warning)
                     case .status(let status):
+                        if status.refused {
+                            Label(PilotLightCopy.refused(apps: names(on: host)), systemImage: "exclamationmark.triangle.fill")
+                                .labelStyle(.warning)
+                        }
                         ForEach(status.apps, id: \.slug) { counts in
                             PilotLightAppRow(name: name(of: counts.slug, on: host), counts: counts)
                         }
@@ -693,6 +697,12 @@ enum PilotLightCopy {
     static func tooOld(apps: [String]) -> String {
         let which = apps.isEmpty ? "One of your computers" : "The computer with \(apps.formatted(.list(type: .and)))"
         return "\(which) needs the latest Ovenlight for Pilot Light. Install it there."
+    }
+
+    /// A computer whose purchase the relay turned down: it ended, or the store couldn’t confirm it.
+    static func refused(apps: [String]) -> String {
+        let which = apps.isEmpty ? "One of your computers" : "The computer with \(apps.formatted(.list(type: .and)))"
+        return "\(which) has a Pilot Light subscription that ended or couldn’t be confirmed."
     }
 
     static func cardWaited(guest: String, app: String) -> String {

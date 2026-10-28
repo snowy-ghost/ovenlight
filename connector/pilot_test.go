@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1681,6 +1682,66 @@ func TestPilotLine(t *testing.T) {
 	} {
 		if got := pilotLine(v); !strings.Contains(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)
+		}
+	}
+}
+
+func TestPilotRelayLines(t *testing.T) {
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
+	at := func(h, m int) *time.Time {
+		t := time.Date(2026, 10, 27, h, m, 0, 0, time.Local)
+		return &t
+	}
+	tomorrow := time.Date(2026, 10, 28, 15, 40, 0, 0, time.Local)
+	for _, c := range []struct {
+		name string
+		v    *pilotView
+		want []string
+	}{
+		{"nothing set", &pilotView{Active: true}, nil},
+		{"nil view", nil, nil},
+		{"a full mailbox", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeOverQuota},
+			[]string{"Pilot Light's mailbox is paused until 3:40 PM: this computer's mailbox is full (1 GiB or 155,000 files)."}},
+		{"a pause asked for", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited},
+			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay asked for a pause."}},
+		{"another code", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeNotSubscribed},
+			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (not_subscribed)."}},
+		{"a hold past today", &pilotView{MailboxHeldUntil: &tomorrow, MailboxHeldFor: push.CodeRateLimited},
+			[]string{"Pilot Light's mailbox is paused until 3:40 PM on 28 Oct 2026: the relay asked for a pause."}},
+		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on as many computers as it allows."}},
+		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it didn't accept this computer's purchase."}},
+		{"rate limited", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12)},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it asked for a pause."}},
+		{"over quota", &pilotView{LastRefusal: push.CodeOverQuota, LastRefusalAt: at(15, 12)},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this computer's mailbox is full (1 GiB or 155,000 files)."}},
+		{"an HTTP status", &pilotView{LastRefusal: "502", LastRefusalAt: at(15, 12)},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM (502)."}},
+		{"a check-in", &pilotView{CheckedIn: at(14, 5)},
+			[]string{"Pilot Light's relay last took a sleep-alert check-in at 2:05 PM."}},
+		{"all three", &pilotView{CheckedIn: at(9, 30), LastRefusal: "502", LastRefusalAt: at(10, 0), MailboxHeldUntil: at(15, 40), MailboxHeldFor: "503"},
+			[]string{
+				"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (503).",
+				"Pilot Light's relay last refused this computer at 10:00 AM (502).",
+				"Pilot Light's relay last took a sleep-alert check-in at 9:30 AM.",
+			}},
+	} {
+		if got := pilotRelayLines(c.v, now); !slices.Equal(got, c.want) {
+			t.Errorf("%s: pilotRelayLines = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A refusal the connector has no words for says what the relay answered.
+func TestRelayRefusalFallback(t *testing.T) {
+	for e, want := range map[*push.Error]string{
+		{Status: 503, Code: "busy"}: "Pilot Light's relay answered 503 busy",
+		{Status: 502}:               "Pilot Light's relay answered 502",
+	} {
+		var ne *notifyError
+		if !errors.As(relayRefusal(e), &ne) || ne.Error() != want {
+			t.Errorf("relayRefusal(%+v) = %v, want %q", e, relayRefusal(e), want)
 		}
 	}
 }

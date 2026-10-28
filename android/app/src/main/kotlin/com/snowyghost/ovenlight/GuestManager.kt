@@ -85,9 +85,17 @@ class GuestManager(
         // Moving the phone to another person renames it there.
         node.onGuestName = { name -> if (store[id]?.let { it.guestName != name } == true) store.update(id) { it.copy(guestName = name) } }
         // As each whoami answers: whom each app's computer takes this phone for (CopyStore.person), whose copy a change brings.
-        node.onPersonID = { host, person ->
-            for (app in registry.apps) {
-                if (app.membershipID == id && Discovery.normalizedHost(app.host) == host && CopyStore.shared.see(person, app.dataStoreID)) scope.launch { nodes.dropCopy(app) }
+        // A change that closes the copy on screen says so, with the name the same answer gives.
+        node.onPersonID = { host, person, name ->
+            val moved = registry.apps.filter { app ->
+                app.membershipID == id && Discovery.normalizedHost(app.host) == host && CopyStore.shared.see(person, app.dataStoreID)
+            }
+            if (moved.isNotEmpty()) {
+                scope.launch {
+                    val closed = moved.filter(nodes::dropCopy).firstOrNull() ?: return@launch
+                    val notice = Notice.moved(closed, name)
+                    router.afterClear { this@GuestManager.notice.value = notice }
+                }
             }
         }
         // The connector can't say "not invited" through a path that's gone: the owner stopped
@@ -505,11 +513,13 @@ class GuestManager(
 
     /**
      * Closes the apps' pages, one on screen first: as access to them ends, and as a move makes the
-     * copy one shows another person's (KeepWarmSession.dropCopy).
+     * copy one shows another person's (KeepWarmSession.dropCopy). Whether one was on screen.
      */
-    fun closePages(apps: List<WebApp>) {
-        router.openApp.value?.let { open -> if (apps.any { it.id == open.id }) router.openApp.value = null }
+    fun closePages(apps: List<WebApp>): Boolean {
+        val onScreen = router.openApp.value?.let { open -> apps.any { it.id == open.id } } == true
+        if (onScreen) router.openApp.value = null
         for (app in apps) registry.discard(app.id)
+        return onScreen
     }
 
     /** Takes apps away whose owner stopped sharing them: closes them, wipes their data, and says so once. */

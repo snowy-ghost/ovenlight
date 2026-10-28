@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 // notifyRequest is the notify control command's message, and whom it's for: everyone
@@ -186,6 +188,9 @@ func cmdPilotLight(args []string) error {
 		return enc.Encode(reply.PilotLight)
 	}
 	fmt.Println(pilotLine(reply.PilotLight))
+	for _, line := range pilotRelayLines(reply.PilotLight, time.Now()) {
+		fmt.Println(line)
+	}
 	return nil
 }
 
@@ -194,6 +199,56 @@ func upperFirst(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// relayReasons are what the relay's refusal codes mean for this computer, as relayRefusal
+// words them.
+var relayReasons = map[string]string{
+	push.CodeTooManyConnectors: "this purchase is in use on as many computers as it allows",
+	push.CodeNotSubscribed:     "it didn't accept this computer's purchase",
+	push.CodeRateLimited:       "it asked for a pause",
+	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
+}
+
+// clockAt is a time as the pilot lines show it, "3:04 PM", with its date when it isn't
+// today at now.
+func clockAt(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	if y, m, d := t.Date(); y == now.Year() && m == now.Month() && d == now.Day() {
+		return t.Format("3:04 PM")
+	}
+	return t.Format("3:04 PM on 2 Jan 2006")
+}
+
+// pilotRelayLines are the relay's last answers that pilotLine leaves out, at now: a
+// paused mailbox, the last refusal and the last sleep-alert check-in. None for a field
+// that isn't set.
+func pilotRelayLines(v *pilotView, now time.Time) []string {
+	if v == nil {
+		return nil
+	}
+	var lines []string
+	if v.MailboxHeldUntil != nil {
+		why := fmt.Sprintf("the relay refused it (%s)", v.MailboxHeldFor)
+		switch v.MailboxHeldFor {
+		case push.CodeOverQuota:
+			why = relayReasons[push.CodeOverQuota]
+		case push.CodeRateLimited:
+			why = "the relay asked for a pause"
+		}
+		lines = append(lines, fmt.Sprintf("Pilot Light's mailbox is paused until %s: %s.", clockAt(*v.MailboxHeldUntil, now), why))
+	}
+	if v.LastRefusal != "" && v.LastRefusalAt != nil {
+		why := fmt.Sprintf(" (%s)", v.LastRefusal)
+		if r, ok := relayReasons[v.LastRefusal]; ok {
+			why = ": " + r
+		}
+		lines = append(lines, fmt.Sprintf("Pilot Light's relay last refused this computer at %s%s.", clockAt(*v.LastRefusalAt, now), why))
+	}
+	if v.CheckedIn != nil {
+		lines = append(lines, fmt.Sprintf("Pilot Light's relay last took a sleep-alert check-in at %s.", clockAt(*v.CheckedIn, now)))
+	}
+	return lines
 }
 
 // pilotLine is Pilot Light in a line, for status and pilot-light.
@@ -263,7 +318,7 @@ func countLines(v *pilotView, apps []appStatus) []string {
 				plural(a.CopiesOff, "time"), a.Slug))
 		}
 		if a.TooLarge {
-			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB", maxBoxApp>>20))
+			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB or would fill the mailbox past the 155,000 files it can hold", maxBoxApp>>20))
 		}
 		for j := 1; j < len(said); j++ {
 			said[j] = upperFirst(said[j])

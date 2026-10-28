@@ -196,6 +196,11 @@ enum ConnectionCopy {
         let them = apps.count == 1 ? "it and everything it" : "them and everything they"
         return "\(owner) stopped sharing \(names) with you, so Ovenlight removed \(them) stored on this \(device)."
     }
+    /// After a move closed the copy on screen. With no name from the connector, the person goes unnamed.
+    static func movedTitle(to name: String?) -> String { "Now Shared as \(name ?? "Another Person")" }
+    static func moved(app: String, owner: String, to name: String?) -> String {
+        "\(owner) moved this \(device) to \(name ?? "another person"), so Ovenlight closed \(app). Open it again to use it as \(name ?? "that person")."
+    }
     static let joinWithInvite = "Join with Invite"
     static let invitePrompt = "Paste the invite link you were sent, or scan its code."
     static let feedbackSent = "Feedback Sent"

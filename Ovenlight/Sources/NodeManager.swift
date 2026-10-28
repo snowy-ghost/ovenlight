@@ -254,8 +254,9 @@ final class MembershipNode: ObservableObject {
     /// For a guest: the name the app hosts that answered call this phone's person now.
     var onGuestName: (String) -> Void = { _ in }
     /// For a guest: as each whoami answers, at a look or an opening (`canReach`), an app host that
-    /// admitted it and the ID of the person it takes this phone for now (see `CopyStore.person(of:)`).
-    var onPersonID: (_ host: String, _ id: String) -> Void = { _, _ in }
+    /// admitted it and the ID of the person it takes this phone for now (see `CopyStore.person(of:)`),
+    /// with that person's name when the same answer gives one.
+    var onPersonID: (_ host: String, _ id: String, _ name: String?) -> Void = { _, _, _ in }
     /// For a guest: the backend has needed a login for a few polls in a row.
     var onLoginLost: () -> Void = {}
     /// For a guest: app hosts gone from the node's peers for a few minutes (see `PeerAbsence`).
@@ -604,7 +605,7 @@ final class MembershipNode: ObservableObject {
             outcome = await Discovery.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer)
         } else {
             let guest = await GuestProbe.probe(hosts: hosts, session: session(), firstAnswer: firstAnswer) { [weak self] in
-                self?.onPersonID($0, $1)
+                self?.onPersonID($0, $1, $2)
             }
             if !guest.notInvited.isEmpty { onNotInvited(guest.notInvited) }
             if !guest.appNames.isEmpty { onAppNames(guest.appNames) }
@@ -681,7 +682,7 @@ final class MembershipNode: ObservableObject {
             reach = (try? await session.cappedData(from: url)) != nil ? .reached : .unreachable
         } else {
             let answer = await GuestProbe.whoami(host: host, session: session)
-            if let id = answer.userID { onPersonID(host, id) }
+            if let id = answer.userID { onPersonID(host, id, answer.user) }
             reach = answer.reach
         }
         // A probe cut short says nothing about the host.
@@ -838,9 +839,9 @@ enum GuestProbe {
     }
 
     /// `firstAnswer` as in `Discovery.probe`. `person` hears, as each answer comes in, a host that
-    /// admitted the guest and the ID of the person it takes the guest for now.
+    /// admitted the guest and the ID of the person it takes the guest for now, with the name it gives them.
     static func probe(hosts: [String], session: URLSession?, firstAnswer: @MainActor () -> Void,
-                      person: @MainActor (_ host: String, _ id: String) -> Void) async -> Outcome {
+                      person: @MainActor (_ host: String, _ id: String, _ name: String?) -> Void) async -> Outcome {
         guard let session, !hosts.isEmpty else { return Outcome() }
         return await withTaskGroup(of: (String, Reach, String?, String?, String?).self) { group in
             for host in hosts {
@@ -858,7 +859,7 @@ enum GuestProbe {
                 if reach == .notInvited { outcome.notInvited.insert(host) }
                 if let appName { outcome.appNames[host] = appName }
                 if let user { outcome.user = user }
-                if let userID { await person(host, userID) }
+                if let userID { await person(host, userID, user) }
             }
             return outcome
         }
@@ -1262,10 +1263,15 @@ final class NodeManager: ObservableObject {
         }
     }
 
-    /// `app`'s computer takes this iPhone for someone else now: `KeepWarmSession.dropCopy`.
-    func dropCopy(of app: WebApp) {
-        guard KeepWarm.isAvailable(for: app), let node = node(for: app) else { return }
-        KeepWarmSession.dropCopy(of: app, close: { GuestManager.shared.closePages(of: [app]) }, makeSession: copySession(for: app, through: node))
+    /// `app`'s computer takes this iPhone for someone else now: `KeepWarmSession.dropCopy`. Whether
+    /// that closed the page on screen.
+    @discardableResult
+    func dropCopy(of app: WebApp) -> Bool {
+        guard KeepWarm.isAvailable(for: app), let node = node(for: app) else { return false }
+        var closedOnScreen = false
+        KeepWarmSession.dropCopy(of: app, close: { closedOnScreen = GuestManager.shared.closePages(of: [app]) },
+                                 makeSession: copySession(for: app, through: node))
+        return closedOnScreen
     }
 
     /// A session for `app`'s copy through `node`, none for the app open or opening: its page brings its own.
