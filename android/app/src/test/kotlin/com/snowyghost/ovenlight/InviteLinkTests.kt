@@ -234,7 +234,7 @@ class InviteLinkTests {
             assertNull("no visible character", InviteLink.guestName(invisible))
         }
         assertEquals("a joiner beside a visible one stays", "Ki\u200Bm", InviteLink.guestName("Ki\u200Bm"))
-        for (bidi in listOf(0x202A, 0x202E, 0x2066, 0x2069)) {
+        for (bidi in listOf(0x061C, 0x200E, 0x200F, 0x202A, 0x202E, 0x2066, 0x2069, 0x2028, 0x2029)) {
             assertNull(bidi.toString(16), InviteLink.guestName("Ann" + String(Character.toChars(bidi)) + "ie"))
         }
         val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
