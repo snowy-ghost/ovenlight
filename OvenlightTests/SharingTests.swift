@@ -1251,7 +1251,7 @@ final class AdminAPITests: XCTestCase {
     func testAMoveNamesSomeoneNewOrAPersonByID() throws {
         func body(_ target: AdminMoveTarget) throws -> [String: String] {
             let request = try XCTUnwrap(AdminAPI.request(host: "coach.tail1.ts.net", method: "POST",
-                                                         path: AdminAPI.path("/v1/guests/", "nAnnie") + "/move", body: target.body))
+                                                         path: AdminAPI.path("/v1/guests/", "nAnnie") + "/move", json: JSONEncoder().encode(target.body)))
             XCTAssertEqual(request.url?.path(), "/v1/guests/nAnnie/move")
             return try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
         }
@@ -1278,7 +1278,7 @@ final class AdminAPITests: XCTestCase {
         XCTAssertEqual(get.url?.absoluteString, "https://echo.e2e.ovenlight.test:8443/v1/apps")
         XCTAssertNil(get.value(forHTTPHeaderField: AdminAPI.header))
         let post = try XCTUnwrap(AdminAPI.request(host: "echo.e2e.ovenlight.test", method: "POST", path: "/v1/invites",
-                                                  body: ["to": "Sam", "app": "echo"]))
+                                                  json: JSONEncoder().encode(["to": "Sam", "app": "echo"])))
         XCTAssertEqual(post.value(forHTTPHeaderField: "X-Ovenlight-Request"), "1")
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: post.httpBody!), ["to": "Sam", "app": "echo"])
         let delete = try XCTUnwrap(AdminAPI.request(host: "h.test", method: "DELETE", path: AdminAPI.path("/v1/guests/", "Sam Lee/x")))
