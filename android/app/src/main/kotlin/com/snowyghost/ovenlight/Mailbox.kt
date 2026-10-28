@@ -280,11 +280,11 @@ class Mailbox(
                 }
                 // Aged from when its computer made it, not when it came: a copy the relay withheld
                 // or replays lasts no longer than one fetched from the computer that day would.
-                if (!bring(copy, manifest.sealedBodies, target.storeID, fetch) || !currentCoroutineContext().isActive ||
-                    runCatching { store.commit(plain, minOf(now, copy.made), target.storeID, direct = false) }.isFailure
-                ) {
-                    return Outcome.Failed
+                val committed = store.fetching(target.storeID) {
+                    bring(copy, manifest.sealedBodies, target.storeID, fetch) && currentCoroutineContext().isActive &&
+                        runCatching { store.commit(plain, minOf(now, copy.made), target.storeID, direct = false) }.isSuccess
                 }
+                if (!committed) return Outcome.Failed
                 ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
                 removeStaged(target.storeID)
                 return Outcome.Updated
@@ -321,7 +321,10 @@ class Mailbox(
         val storeID = UUID.randomUUID()
         // And due for a fresh copy at once, so the first live load brings the guest's own.
         val fetched = minOf(now.minusMillis(KeepWarm.refreshInterval.inWholeMilliseconds), copy.made)
-        if (!bring(copy, manifest.sealedBodies, storeID, ::fetchBody) || runCatching { store.commit(plain, fetched, storeID, names = false) }.isFailure) {
+        val committed = store.fetching(storeID) {
+            bring(copy, manifest.sealedBodies, storeID, ::fetchBody) && runCatching { store.commit(plain, fetched, storeID, names = false) }.isSuccess
+        }
+        if (!committed) {
             store.remove(storeID)
             return null
         }

@@ -233,6 +233,25 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     private inline fun <T> locked(storeID: UUID, work: () -> T): T = synchronized(locks.computeIfAbsent(storeID) { Any() }, work)
 
+    /** How many fetches may be writing to each store (see [fetching]): no age expiry takes one meanwhile. */
+    private val fetches = ConcurrentHashMap<UUID, Int>()
+
+    /**
+     * Runs [work], a fetch that may write to the store, with no age expiry taking the store
+     * meanwhile: it would take the bodies brought so far, or the copy just committed.
+     */
+    suspend fun <T> fetching(storeID: UUID, work: suspend () -> T): T {
+        locked(storeID) { fetches.merge(storeID, 1, Int::plus) }
+        try {
+            return work()
+        } finally {
+            locked(storeID) { fetches.computeIfPresent(storeID) { _, count -> (count - 1).takeIf { it > 0 } } }
+        }
+    }
+
+    /** Deletes a copy too old to show, as [discard] does, unless a fetch under way leaves the store to it. */
+    private fun expire(storeID: UUID, sealed: ByteArray) = locked(storeID) { if (fetches[storeID] == null) discard(storeID, sealed) }
+
     /** Held by a seal the key refused while it tries again, and makes a new key (see [sealed]), and by [warm] as it replaces an old key. Taken before any store's lock. */
     private val rekeying = Any()
 
@@ -312,7 +331,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         val raw = file["manifest"] as? JsonObject ?: return null
         val manifest = CopyManifest.decode(raw.toString().toByteArray()) ?: return null
         if (!young(fetched, now)) {
-            discard(storeID, opened.sealed)
+            expire(storeID, opened.sealed)
             return null
         }
         // For a copy warm couldn't read yet: a commit or removal meanwhile knows better.
@@ -376,8 +395,9 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             val id = runCatching { UUID.fromString(folder.name) }.getOrNull() ?: return@forEach
             // A commit or removal meanwhile knows better.
             val known = stamps[id] ?: read(id, now)?.also { stamps.putIfAbsent(id, it) }
-            // A fetch under way has new files, and its commit waits for the lock.
+            // A fetch under way has the store to itself, and its commit waits for the lock.
             locked(id) {
+                if (fetches[id] != null) return@locked
                 val aged = known is Known.Copy && !young(known.stamp.fetched, now) && stamps[id] == known
                 if (aged || folder.walk().all { java.time.Duration.between(Instant.ofEpochMilli(it.lastModified()), now).toMillis() >= maxAge.inWholeMilliseconds }) remove(id)
             }
@@ -393,7 +413,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
         val fetched = file?.fetched?.let(AdminAPI::parseDate)
         if (made == null || fetched == null) return Known.None
         if (!young(fetched, now)) {
-            discard(storeID, opened.sealed)
+            expire(storeID, opened.sealed)
             return Known.None
         }
         return Known.Copy(Stamp(made, fetched, (file.manifest.whoami as? JsonObject)?.string("userId")))

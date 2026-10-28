@@ -85,8 +85,12 @@ private class StubRelay {
     val answers = mutableMapOf<String, FetchResponse>()
     val seen = mutableListOf<Request>()
 
+    /** Runs as each request comes, before it's answered. */
+    var onRequest: ((Request) -> Unit)? = null
+
     val send: Send = { request ->
         seen += request
+        onRequest?.invoke(request)
         answers[request.url.encodedPath]?.takeIf { it.body.size <= (request.tag(CopyFetcher.Cap::class.java)?.bytes ?: Long.MAX_VALUE) }
     }
 }
@@ -965,6 +969,27 @@ class MailboxTests {
     }
 
     /** A copy brought from the computer (CopyFetcher), made at [made], which came at [at], built for [person]. */
+    /**
+     * An age expiry while the mailbox brings a newer copy leaves the store to it, as it does
+     * a direct fetch: it would take the bodies brought so far, or the copy just committed.
+     */
+    @Test
+    fun testAnExpiryWaitsForTheMailboxsFetch() = runTest {
+        val direct = commitDirect(made = "2026-10-23T10:00:00Z", into = storeID, at = now.minusMillis(CopyStore.maxAge.inWholeMilliseconds).plusSeconds(60))
+        assertEquals(CopyFetcher.Outcome.Updated, direct)
+        // The mailbox's copy brings its body, rather than finding it here.
+        assertTrue(File(store.directory(storeID), MailboxVectors.bodySHA256).delete())
+        var kept: Boolean? = null
+        relayStub.onRequest = { request ->
+            if (request.url.encodedPath.startsWith("/v1/box/c/")) {
+                store.warm(now.plusSeconds(120))
+                kept = store.directory(storeID).exists()
+            }
+        }
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals("the expiry took the store from under the fetch", true, kept)
+    }
+
     private suspend fun commitDirect(made: String, into: UUID, at: Instant = now, person: String = MailboxVectors.person): CopyFetcher.Outcome {
         val body = MailboxVectors.bodyPlain
         relayStub.answers["/__ovenlight/copy"] = FetchResponse(200, manifest(listOf(Answer("/", body = body)), made = made, person = person))

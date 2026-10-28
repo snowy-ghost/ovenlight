@@ -47,13 +47,20 @@ object CopyFetcher {
         }
         val manifest = CopyManifest.decode(answer.body)
         if (answer.status != 200 || manifest?.entry(start) == null) return Outcome.Failed
-        // Each body once, read up to the size its manifest gives it.
-        val missing = manifest.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
-            .filterKeys { !store.hasBody(it, storeID) }
-        val complete = eachBody(missing) { hash, size -> fetchBody(hash, size, host, storeID, send, store) }
-        // Cancelled: the store is going, and nothing may bring its copy back.
-        if (!complete || !currentCoroutineContext().isActive) return Outcome.Failed
-        return if (runCatching { store.commit(answer.body, now, storeID) }.isSuccess) Outcome.Updated else Outcome.Failed
+        return store.fetching(storeID) {
+            // Each body once, read up to the size its manifest gives it.
+            val missing = manifest.entries.groupBy { it.body }.mapValues { (_, entries) -> entries.maxOf { it.size } }
+                .filterKeys { !store.hasBody(it, storeID) }
+            val complete = eachBody(missing) { hash, size -> fetchBody(hash, size, host, storeID, send, store) }
+            // Cancelled: the store is going, and nothing may bring its copy back.
+            if (!complete || !currentCoroutineContext().isActive) {
+                Outcome.Failed
+            } else if (runCatching { store.commit(answer.body, now, storeID) }.isSuccess) {
+                Outcome.Updated
+            } else {
+                Outcome.Failed
+            }
+        }
     }
 
     /** Brings each of [bodies], a body's hash to the size it's read up to, [PARALLEL] at a time: false once one fails, and no more are started. */
