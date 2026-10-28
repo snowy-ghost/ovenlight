@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"golang.org/x/term"
@@ -310,11 +312,17 @@ func (c *Config) publishedAs(s string) string {
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// Validate checks the slug is a usable DNS label (it becomes the node's MagicDNS name),
-// the port is a real TCP port, and a command comes with an absolute directory.
+// Validate checks the name is plain text of at most 100 characters, the slug is a usable
+// DNS label (it becomes the node's MagicDNS name), the port is a real TCP port, and a
+// command comes with an absolute directory.
 func (a App) Validate() error {
-	if strings.TrimSpace(a.Name) == "" {
+	switch {
+	case strings.TrimSpace(a.Name) == "":
 		return errors.New("app name is empty")
+	case strings.ContainsFunc(a.Name, unicode.IsControl):
+		return errors.New("the app name can't contain control characters")
+	case utf8.RuneCountInString(a.Name) > 100:
+		return errors.New("the app name is longer than 100 characters")
 	}
 	if !slugPattern.MatchString(a.Slug) {
 		return fmt.Errorf("slug %q must be lowercase letters, digits and dashes (a DNS label, at most 63 characters)", a.Slug)

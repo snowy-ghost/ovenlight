@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // starterFiles is the app `ovenlight new` writes, with placeholders such as {{name}} that
@@ -75,9 +74,6 @@ func cmdNew(args []string) error {
 		}
 	}
 	app := starterApp{Name: strings.TrimSpace(strings.Join(pos, " "))}
-	if strings.ContainsFunc(app.Name, unicode.IsControl) {
-		return errors.New("the app name can't contain control characters")
-	}
 	app.Slug = Slugify(app.Name)
 	if app.Slug == "" {
 		return fmt.Errorf("%q has no letters a to z or digits to make its hostname from; name it with some", app.Name)
