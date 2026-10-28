@@ -1069,6 +1069,40 @@ class PushMessageTests {
         assertEquals("another computer's up, under its own key", "Zz9Zz9Zz9Zz9Zz9Zz9Zz9Z", notices.posted.single().id)
     }
 
+    /** FCM doesn't promise order: an alert that comes after its newer all-clear leaves the all-clear in the shade, and doesn't sound. */
+    @Test
+    fun testALateAlertDoesntReplaceItsAllClear() = runTest {
+        val notices = FakeNotices()
+        val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val now = Instant.ofEpochSecond(1_760_301_300)
+        val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":1760301200}"""
+        val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d1","at":1760300000}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(up, key)), now)
+        delivery.receive(mapOf("s" to sealing.sealPush(down, key)), now)
+        assertEquals("the older alert posts nothing", listOf(PushChannels.COMPUTERS to computerKey), notices.posted.map { it.channel to it.id })
+        assertTrue("the all-clear stays", notices.posted.single().shown.quiet)
+
+        val next = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d2","at":1760302000}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(next, key)), now.plusSeconds(800))
+        assertFalse("the next outage's alert still sounds", notices.posted.last().shown.quiet)
+        assertEquals(2, notices.posted.size)
+    }
+
+    @Test
+    fun testALateAllClearDoesntReplaceANewerAlert() = runTest {
+        val notices = FakeNotices()
+        val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val now = Instant.ofEpochSecond(1_760_302_100)
+        val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":1760301200}"""
+        val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d2","at":1760302000}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(down, key)), now)
+        delivery.receive(mapOf("s" to sealing.sealPush(up, key)), now)
+        assertEquals("the older all-clear posts nothing", 1, notices.posted.size)
+        assertFalse("the newer alert stays", notices.posted.single().shown.quiet)
+    }
+
     /** Like the sleep alert, the all-clear opens only with an owner's key: a shared app's computer sends neither. */
     @Test
     fun testAnUpOpensOnlyUnderAnOwnersKey() {
