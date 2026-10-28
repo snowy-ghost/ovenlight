@@ -200,3 +200,22 @@ func TestNewRefusesAnOldNode(t *testing.T) {
 		t.Error("new with Node 22.12.0 wrote the app")
 	}
 }
+
+// A name whose hostname is published already is refused, so the publish line new prints
+// can't move that app to the starter.
+func TestNewRefusesAPublishedName(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	dir := t.TempDir()
+	cfg := &Config{Apps: []App{{Name: "Recipes", Slug: "recipes", Port: 4317}}}
+	if err := cfg.Save(filepath.Join(dir, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdNew([]string{"Recipes!", "--config", filepath.Join(dir, "config.json"), "--state", filepath.Join(dir, "state"), "--dir", dir})
+	if err == nil || err.Error() != "Recipes is already published as recipes: choose another name" {
+		t.Errorf("new: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "recipes")); err == nil {
+		t.Error("new wrote the app")
+	}
+}
