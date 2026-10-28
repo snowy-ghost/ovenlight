@@ -652,6 +652,7 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertTrue(before.contains(found.dataStoreID))
 
         await nodes.disableOwner()
+        XCTAssertFalse(nodes.owner.forgetting, "signing in again can start it")
         XCTAssertEqual(registry.apps.map(\.id), [handAdded.id, shared.id])
         XCTAssertEqual(nodes.discovered, [], "what the node found goes with it, so nothing merges it back")
         // WebKit may still list a store for a moment after removing it.

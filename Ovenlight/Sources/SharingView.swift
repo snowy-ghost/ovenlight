@@ -422,7 +422,7 @@ struct SharingAppView: View {
                                 // Not for off, which the owner chose: the command would turn their own copy back on.
                                 VStack(alignment: .leading, spacing: 4) {
                                     // A personal invite's starter copy goes out while its computer has Pilot Light (mailbox.go).
-                                    Text("With Pilot Light, an invited guest’s phone can open a starter copy of \(app.name) while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer:")
+                                    Text("With Pilot Light, a guest you invite by name can open a starter copy of \(app.name) on their phone while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer:")
                                     Text(verbatim: "ovenlight publish --slug \(app.slug) --keep-warm everyone")
                                         .font(.footnote.monospaced())
                                         .textSelection(.enabled)
@@ -466,10 +466,12 @@ struct SharingAppView: View {
                             ForEach(invites) { invite in
                                 GuestPersonRow(name: SharingCopy.inviteTitle(invite), detail: SharingCopy.inviteDetail(invite))
                                     .swipeActions {
-                                        if invite.state == AdminInvite.sent {
-                                            Button("Cancel Invite", role: .destructive) {
-                                                if invite.review == true { cancelingReview = invite } else { Task { await cancel(invite) } }
-                                            }
+                                        if invite.state == AdminInvite.sent, invite.review == true {
+                                            // Not destructive, so the row stays while the owner answers.
+                                            Button("Cancel Invite") { cancelingReview = invite }
+                                                .tint(.red)
+                                        } else if invite.state == AdminInvite.sent {
+                                            Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
                                         }
                                     }
                             }
@@ -479,14 +481,6 @@ struct SharingAppView: View {
                             Text("Swipe to cancel an invite no one has used.")
                         }
                         .ovenlightRows()
-                        .alert(SharingCopy.cancelReviewTitle, isPresented: Binding(get: { cancelingReview != nil },
-                                                                                   set: { if !$0 { cancelingReview = nil } }),
-                               presenting: cancelingReview) { invite in
-                            Button("Keep", role: .cancel) {}
-                            Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
-                        } message: { _ in
-                            Text(SharingCopy.cancelReview)
-                        }
                     }
                 }
                 Section {
@@ -525,6 +519,13 @@ struct SharingAppView: View {
             }
         } message: { person in
             Text(SharingCopy.removal(person.name, from: app?.name ?? "the app", copies: app?.guestsKeepCopies == true))
+        }
+        .alert(SharingCopy.cancelReviewTitle, isPresented: Binding(get: { cancelingReview != nil }, set: { if !$0 { cancelingReview = nil } }),
+               presenting: cancelingReview) { invite in
+            Button("Keep", role: .cancel) {}
+            Button("Cancel Invite", role: .destructive) { Task { await cancel(invite) } }
+        } message: { _ in
+            Text(SharingCopy.cancelReview)
         }
         .offeringToStop($openLinks) { error = $0 }
     }

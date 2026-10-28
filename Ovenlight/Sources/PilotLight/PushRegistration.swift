@@ -46,10 +46,10 @@ final class PushRegistration: NSObject, ObservableObject {
         return PushRendering.target(of: userInfo, keys: keys).map { .app(host: $0.host, path: $0.path) }
     }
 
-    private func open(_ tap: Tap, with router: Router) {
+    func open(_ tap: Tap, with router: Router) {
         switch tap {
         case .app(let host, let path): router.openNotification(host: host, path: path, apps: apps())
-        case .pilotLight: router.present(.pilotLight)
+        case .pilotLight: router.openPilotLight()
         }
     }
 

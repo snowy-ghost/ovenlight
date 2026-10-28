@@ -204,6 +204,18 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertNil(PushRegistration.tap(of: [:], keys: []))
     }
 
+    /// The reminder's tap waits, like an app's, while an unsent invite link or a feedback
+    /// draft holds the screen.
+    func testTheTrialRemindersTapWaitsForAHold() {
+        let router = Router()
+        let hold = UUID()
+        router.hold(hold, true)
+        PushRegistration.shared.open(.pilotLight, with: router)
+        XCTAssertNil(router.sheet)
+        router.hold(hold, false)
+        guard case .pilotLight = router.sheet else { return XCTFail("\(String(describing: router.sheet))") }
+    }
+
     /// Only the relay's background pushes are wakes: an app's alert, which iOS also hands
     /// over while Ovenlight is in front, brings no mailbox pass.
     func testOnlyABackgroundPushIsAWake() {

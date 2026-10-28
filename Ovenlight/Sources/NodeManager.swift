@@ -495,9 +495,9 @@ final class MembershipNode: ObservableObject {
 
     /// Set from a `forget` on, so a start queued meanwhile can't bring the node back over the
     /// state being deleted, or for a membership being removed.
-    private var forgetting = false
+    private(set) var forgetting = false
 
-    /// Logs out and forgets for good: the node starts again only with `startAfresh`.
+    /// Logs out and forgets for good: the node starts again only after `startAfresh`.
     func forget() async {
         forgetting = true
         await logOutAndForget()
@@ -520,10 +520,10 @@ final class MembershipNode: ObservableObject {
         seenHosts = []
     }
 
-    /// Starts the node again after `forget`, as an owner turned on again meanwhile.
-    func startAfresh() async {
+    /// Ends a `forget`: the node may start again, and does now if `starting`.
+    func startAfresh(starting: Bool) async {
         forgetting = false
-        await start()
+        if starting { await start() }
     }
 
     // MARK: Status and reachability
@@ -1093,8 +1093,8 @@ final class NodeManager: ObservableObject {
         await owner.forget()
         // Once the node has stopped, so no discovery from before can bring them back.
         await forgetOwner()
-        // Turned on again meanwhile: its start waited for this.
-        if ownerEnabled { await owner.startAfresh() }
+        // A later sign-in starts it, and one turned on meanwhile waited for this.
+        await owner.startAfresh(starting: ownerEnabled)
     }
 
     private func forgetOwner() async {

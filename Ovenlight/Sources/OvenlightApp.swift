@@ -81,8 +81,9 @@ struct OvenlightApp: App {
         }
         .backgroundTask(.appRefresh(MailboxRefresh.taskID)) {
             await MailboxRefresh.schedule()
-            // First, so the task's expiry can't cut the entitlements read short.
-            await PilotLightStore.shared.refresh()
+            // First, so the task's expiry can't cut the entitlements read short. The hand-off
+            // waits for the front, so a computer that doesn't answer can't hold up the mailbox.
+            await PilotLightStore.shared.refresh(handingOff: false)
             _ = await MailboxRefresh.backgroundWork()
         }
     }
@@ -226,6 +227,15 @@ final class Router: ObservableObject {
                 .queryItems?.first(where: { $0.name == "app" })?.value else { return }
         pendingName = name
         appsChanged(apps)
+    }
+
+    /// The trial reminder's tap: the Pilot Light screen, once nothing holds the screen.
+    func openPilotLight() {
+        guard holds.isEmpty else {
+            held = { [weak self] in self?.openPilotLight() }
+            return
+        }
+        present(.pilotLight)
     }
 
     /// A tapped notification: its app, at its page. One for an app no longer listed opens
