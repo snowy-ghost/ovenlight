@@ -376,6 +376,13 @@ func TestAllClear(t *testing.T) {
 	if len(sends()) != n {
 		t.Fatalf("all-clears with the alert off: %d", len(sends())-n)
 	}
+	setAlerts(d.pilot, true)
+	for range 3 {
+		step(time.Minute)
+	}
+	if len(sends()) != n {
+		t.Fatalf("all-clears once the alert is back on: %d", len(sends())-n)
+	}
 }
 
 // PUT /v1/pilot-light/alerts takes any of on and quiet, null for the default or none, and
@@ -702,5 +709,98 @@ func TestAllClearResumesForThePhonesOwed(t *testing.T) {
 	}
 	if msgs := sends[1].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != pixel.token {
 		t.Fatalf("the resumed all-clear went to %v", msgs)
+	}
+}
+
+// A restart after the alert went: the first check-in finds no owner phone reachable yet,
+// so it carries no alert, and the relay answers it alertedAt. The all-clear is owed all
+// the same, and goes once the phones are reachable, just once.
+func TestAllClearAfterARestartWithNoPhonesYet(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ctx := context.Background()
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now = relay.URL, clock.now
+	d.pilot = again
+	d.mu.Lock()
+	cfg := d.cfg
+	d.cfg = Config{}
+	d.mu.Unlock()
+	relay.mu.Lock()
+	relay.alertedAt = wireT0.Unix() + 600
+	relay.mu.Unlock()
+	clock.add(20 * time.Minute)
+	d.heartbeat()
+	if beats := relay.calls("/v1/heartbeat"); len(beats) != 2 || len(beats[1].Body["down"].([]any)) != 0 {
+		t.Fatalf("check-ins %d, the last not a stop", len(beats))
+	}
+	d.allClear(ctx)
+	if n := len(relay.calls("/v1/send")); n != 0 {
+		t.Fatalf("all-clears with no phone reachable: %d", n)
+	}
+
+	d.mu.Lock()
+	d.cfg = cfg
+	d.mu.Unlock()
+	for range 3 {
+		clock.add(time.Minute)
+		d.heartbeat()
+		d.allClear(ctx)
+	}
+	sends := relay.calls("/v1/send")
+	if len(sends) != 1 {
+		t.Fatalf("all-clears once the phones are reachable: %d, not 1", len(sends))
+	}
+	var up push.UpMessage
+	openMessage(t, phone, sends[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &up)
+	if up.Kind != "up" {
+		t.Fatalf("sent %+v", up)
+	}
+}
+
+// At a start, the heartbeat loop waits for the config to be read before it decides who the
+// owner's phones are, so a watch the relay holds isn't stopped for want of them. A config
+// never read holds it up only so long.
+func TestHeartbeatWaitsForTheConfig(t *testing.T) {
+	for _, read := range []bool{true, false} {
+		d, relay, clock := pilotDaemon(t)
+		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+		d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+		d.heartbeat()
+		clock.add(heartbeatEvery)
+		d.mu.Lock()
+		cfg := d.cfg
+		d.cfg = Config{}
+		d.mu.Unlock()
+		d.configRead = make(chan struct{})
+		if !read {
+			defer func(was time.Duration) { configReadWait = was }(configReadWait)
+			configReadWait = 300 * time.Millisecond
+		}
+		go d.heartbeatLoop()
+		time.Sleep(100 * time.Millisecond)
+		if n := len(relay.calls("/v1/heartbeat")); n != 1 {
+			t.Fatalf("check-ins before the config is read: %d", n-1)
+		}
+		if read {
+			d.mu.Lock()
+			d.cfg = cfg
+			d.mu.Unlock()
+			d.markConfigRead()
+		}
+		waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) == 2 }, "a check-in")
+		down := len(relay.calls("/v1/heartbeat")[1].Body["down"].([]any))
+		if read && down != 1 || !read && down != 0 {
+			t.Fatalf("config read %v: the check-in carried %d alerts", read, down)
+		}
+		close(d.stopping())
+		d.awaitHeartbeatStop()
 	}
 }

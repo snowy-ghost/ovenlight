@@ -373,8 +373,9 @@ func (p *pilot) settleAllClearLocked(up *allClear) {
 
 // allClear sends the all-clear owed to the owner's phones through the relay's send, under
 // the purchase, and to a phone it failed for that may pass again, 5 minutes on and
-// doubling, for a day. It skips notify's limiter: it follows a sleep alert, one a check-in
-// at most. The sleep alert turned off drops what's owed.
+// doubling, for a day, waiting meanwhile while no phone owed it is reachable, as at a start
+// before the config is read. It skips notify's limiter: it follows a sleep alert, one a
+// check-in at most. The sleep alert turned off drops what's owed.
 func (d *daemon) allClear(ctx context.Context) {
 	p := d.pilot
 	now := p.now()
@@ -401,29 +402,30 @@ func (d *daemon) allClear(ctx context.Context) {
 		}
 		outs = append(outs, push.Outgoing{To: *reg.To, Sealed: sealed, Collapse: up.msg.Key})
 	}
+	if len(outs) == 0 {
+		return // no phone owed it is reachable yet: tried again next tick, within its day
+	}
 	var again []string
-	if len(outs) > 0 {
-		results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
-		var gone []push.Address
-		for i, out := range outs {
-			switch {
-			case i >= len(results):
-				if !refusedForGood(err) {
-					again = append(again, out.To.ID())
-				}
-			case results[i].Status == push.StatusGone:
-				gone = append(gone, out.To)
-			case results[i].Status == push.StatusFailed && results[i].Passing:
+	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
+	var gone []push.Address
+	for i, out := range outs {
+		switch {
+		case i >= len(results):
+			if !refusedForGood(err) {
 				again = append(again, out.To.ID())
 			}
+		case results[i].Status == push.StatusGone:
+			gone = append(gone, out.To)
+		case results[i].Status == push.StatusFailed && results[i].Passing:
+			again = append(again, out.To.ID())
 		}
-		if err != nil {
-			log.Printf("Pilot Light: sending the all-clear: %v", err)
-		}
-		if len(gone) > 0 {
-			if err := p.reg.DropAddresses(gone); err != nil {
-				log.Printf("notifications: forgetting phones their push service no longer takes: %v", err)
-			}
+	}
+	if err != nil {
+		log.Printf("Pilot Light: sending the all-clear: %v", err)
+	}
+	if len(gone) > 0 {
+		if err := p.reg.DropAddresses(gone); err != nil {
+			log.Printf("notifications: forgetting phones their push service no longer takes: %v", err)
 		}
 	}
 	p.mu.Lock()
