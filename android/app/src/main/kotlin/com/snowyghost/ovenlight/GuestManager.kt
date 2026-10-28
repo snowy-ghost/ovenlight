@@ -92,7 +92,8 @@ class GuestManager(
             }
             if (moved.isNotEmpty()) {
                 scope.launch {
-                    val notice = Notice.moved(moved.filter(nodes::dropCopy), name) ?: return@launch
+                    val closed = moved.filter(nodes::dropCopy).firstOrNull() ?: return@launch
+                    val notice = Notice.moved(closed, name)
                     router.afterClear { this@GuestManager.notice.value = notice }
                 }
             }

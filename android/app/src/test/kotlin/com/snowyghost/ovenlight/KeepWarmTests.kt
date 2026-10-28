@@ -1204,11 +1204,14 @@ class KeepWarmTests {
         assertNotNull(page.open(phone.app.name))
         phone.router.open(phone.app)
         phone.copy = appDown
+        phone.user = "Annie"
         phone.person = "guest:p-annie"
         assertEquals(Reach.Reached, phone.nodes.node(phone.app)!!.canReach(phone.app))
         assertEquals("the gate's whoami kept the phone Sam's", "guest:p-annie", CopyStore.shared.person(id))
         assertTrue("the gate asked for no copy of Annie's", phone.asked())
         assertNull("Sam's copy stayed on screen", phone.router.openApp.value)
+        assertEquals("the gate renamed the phone", "Sam", phone.nodes.memberships[phone.app.membershipID!!]?.guestName)
+        assertEquals("the notice didn't name the gate's whoami's person", "Now shared as Annie", phone.guests.notice.value?.title)
         assertFalse("the pool kept the page", page.isOpen)
         assertFalse("the page kept Sam's copy", shared.exists(id))
     }

@@ -222,10 +222,8 @@ object ConnectionCopy {
 
     /** After a move closed the copy on screen. With no name from the connector, the person goes unnamed. */
     fun movedTitle(name: String?) = "Now shared as ${name ?: "another person"}"
-    fun moved(apps: List<String>, owner: String, name: String?): String {
-        val them = if (apps.size == 1) "it" else "them"
-        return "$owner moved this phone to ${name ?: "another person"}, so Ovenlight closed ${listed(apps)}. Open $them again to use $them as ${name ?: "that person"}."
-    }
+    fun moved(app: String, owner: String, name: String?) =
+        "$owner moved this phone to ${name ?: "another person"}, so Ovenlight closed $app. Open it again to use it as ${name ?: "that person"}."
     const val joinWithInvite = "Join with invite"
     const val invitePrompt = "Paste the invite link you were sent, or scan its code."
     const val feedbackSent = "Feedback sent"
