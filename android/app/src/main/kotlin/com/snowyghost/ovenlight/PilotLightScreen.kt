@@ -250,7 +250,7 @@ private fun Computers(state: PilotLightScreenState) {
                 is PilotLightComputer.Status -> {
                     if (computer.status.refused) Warning(PilotLightCopy.refused(state.appsOn(host)), Modifier.padding(horizontal = 16.dp))
                     computer.status.sleepAlert?.takeIf { host in alerting }?.let { alert ->
-                        SettingsGroup(header = PilotLightCopy.computer(state.appsOn(host)).replaceFirstChar { it.uppercase() }.takeIf { alerting.size > 1 }) {
+                        SettingsGroup(header = PilotLightCopy.computerFirst(computer.status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }) {
                             row { shape ->
                                 SettingsRow(
                                     shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour), icon = R.drawable.ic_notifications,
@@ -286,14 +286,15 @@ private fun Computers(state: PilotLightScreenState) {
         }
     }
     sheetFor?.let { host ->
-        val alert = (state.computers[host] as? PilotLightComputer.Status)?.status?.sleepAlert
+        val status = (state.computers[host] as? PilotLightComputer.Status)?.status
+        val alert = status?.sleepAlert
         if (alert == null || !state.active) {
             sheetFor = null
             return@let
         }
         ModalBottomSheet(onDismissRequest = { sheetFor = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), dragHandle = { SheetDragHandle() }) {
             SleepAlertSheet(
-                PilotLightCopy.computer(state.appsOn(host)), alert, away = host in state.away, phoneOffset = state.phoneOffset, is24Hour = is24Hour,
+                PilotLightCopy.computer(status.computer, state.appsOn(host)), PilotLightCopy.computerFirst(status.computer, state.appsOn(host)), alert, away = host in state.away, phoneOffset = state.phoneOffset, is24Hour = is24Hour,
                 change = { state.changeAlert(host, it) },
             )
         }
@@ -307,7 +308,7 @@ private fun Computers(state: PilotLightScreenState) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SleepAlertSheet(computer: String, alert: SleepAlert, away: Boolean, phoneOffset: Int, is24Hour: Boolean, change: (SleepAlertChange) -> Unit) {
+private fun SleepAlertSheet(computer: String, computerFirst: String, alert: SleepAlert, away: Boolean, phoneOffset: Int, is24Hour: Boolean, change: (SleepAlertChange) -> Unit) {
     // A change shows at once. The computer's answer replaces it, and one it doesn't answer leaves the sheet read-only, as it was.
     var shown by remember(alert, away) { mutableStateOf(alert) }
     val take = { next: SleepAlertChange ->
@@ -346,7 +347,7 @@ private fun SleepAlertSheet(computer: String, alert: SleepAlert, away: Boolean, 
                 footer = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         shown.utcOffset?.takeIf { quiet != null && it != phoneOffset }?.let { Footer(PilotLightCopy.computersTime(it)) }
-                        Footer(PilotLightCopy.quietFooter(computer))
+                        Footer(PilotLightCopy.quietFooter(computerFirst))
                     }
                 },
             ) {

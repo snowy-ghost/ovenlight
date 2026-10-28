@@ -185,35 +185,46 @@ class PilotLightScreenTests {
         assertEquals(listOf(monthly), bought)
     }
     private val mac = "riley-mac.tail1.ts.net"
-    private val computer = PilotLightCopy.computer(listOf("Recipes"))
+    private val computer = PilotLightCopy.computer(null, listOf("Recipes"))
 
-    private fun alerting(alert: SleepAlert?) = mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = alert)))
+    private fun alerting(alert: SleepAlert?, name: String? = null) =
+        mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = alert, computer = name)))
 
     private fun openSheet() = composeRule.onNodeWithText(PilotLightCopy.SLEEP_ALERT).performScrollTo().performClick()
 
     /**
      * Each owner computer's Sleep alert row says On, Off or the quiet window, as the computer's
-     * view has it, while Pilot Light is on. A computer remembered from an earlier launch, which
+     * view has it, while Pilot Light is on. With more than one, each row's header names its
+     * computer, or without a name, its apps. A computer remembered from an earlier launch, which
      * hasn't answered in this one, has no row.
      */
     @Test
     fun testTheSleepAlertRowShowsTheSetting() {
         val view = PilotLightStatus.decode(
-            """{"active": true, "alerts": true, "alertsDefault": false, "quiet": {"from": "23:00", "to": "07:00"}, "utcOffset": -300, "apps": []}""".toByteArray(),
+            """{"active": true, "alerts": true, "alertsDefault": false, "quiet": {"from": "23:00", "to": "07:00"}, "utcOffset": -300, "computer": "riley-mini", "apps": []}""".toByteArray(),
         )
         assertEquals(SleepAlert(on = true, byDefault = false, quiet = QuietHours.NIGHT, utcOffset = -300), view.sleepAlert)
+        assertEquals("riley-mini", view.computer)
         assertEquals("a quiet window of no length is none", null, PilotLightStatus.decode("""{"alerts": true, "quiet": {"from": "07:00", "to": "07:00"}}""".toByteArray()).sleepAlert?.quiet)
         assertEquals("a view without alerts has none", null, PilotLightStatus.decode("""{"active": true}""".toByteArray()).sleepAlert)
 
         var state by mutableStateOf(PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(view))))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
-        inEveryLook { assertShows(PilotLightCopy.SLEEP_ALERT, "Quiet 11 PM–7 AM") }
+        inEveryLook { assertShows(PilotLightCopy.SLEEP_ALERT, "Quiet 11 PM to 7 AM") }
+        assertLacks("riley-mini")
+        val pantry = "pantry-pc.tail1.ts.net"
+        state = state.copy(
+            computers = state.computers + (pantry to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = SleepAlert(on = false)))),
+            appsOn = { if (it == pantry) listOf("Pantry") else listOf("Recipes") },
+        )
+        inEveryLook { assertShows("riley-mini", "The computer with Pantry") }
+        state = state.copy(computers = state.computers - pantry)
         state = state.copy(computers = alerting(SleepAlert(on = true)))
         assertShows(PilotLightCopy.ALERT_ON)
         state = state.copy(computers = alerting(SleepAlert(on = false, quiet = QuietHours.NIGHT)))
         assertShows(PilotLightCopy.ALERT_OFF)
         state = state.copy(computers = alerting(SleepAlert(on = true, quiet = QuietHours(java.time.LocalTime.of(22, 30), java.time.LocalTime.of(6, 0)))))
-        assertShows("Quiet 10:30 PM–6 AM")
+        assertShows("Quiet 10:30 PM to 6 AM")
         state = state.copy(computers = alerting(null))
         assertLacks(PilotLightCopy.SLEEP_ALERT)
         state = state.copy(computers = alerting(SleepAlert(on = true)), active = false)
@@ -221,23 +232,30 @@ class PilotLightScreenTests {
     }
 
     /**
-     * Each control in the sheet sends only what it changed through `PUT /v1/pilot-light/alerts`:
-     * quiet hours on, as a night's, then off, then the alert off.
+     * Each control in the sheet, which names the computer as its sleep alert does, sends only what
+     * it changed through `PUT /v1/pilot-light/alerts`: quiet hours on, as a night's, then off,
+     * then the alert off.
      */
     @Test
     fun testTheSleepAlertSheetSavesAPartialChange() {
         val changes = mutableListOf<Pair<String, SleepAlertChange>>()
+        val computer = "riley-mini"
         var alert = SleepAlert(on = true, utcOffset = 0)
-        var state by mutableStateOf(PilotLightScreenState(active = true, computers = alerting(alert), appsOn = { listOf("Recipes") }, phoneOffset = 0))
+        var state by mutableStateOf(PilotLightScreenState(active = true, computers = alerting(alert, computer), appsOn = { listOf("Recipes") }, phoneOffset = 0))
         // As the store does with the computer's answer.
         state = state.copy(changeAlert = { host, change ->
             changes += host to change
             alert = alert.taking(change)
-            state = state.copy(computers = alerting(alert))
+            state = state.copy(computers = alerting(alert, computer))
         })
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         openSheet()
-        inEveryLook { assertShows(PilotLightCopy.alertSwitch(computer), PilotLightCopy.QUIET_HOURS, PilotLightCopy.quietFooter(computer)) }
+        inEveryLook {
+            assertShows(
+                "Alert me when riley-mini can’t be reached", PilotLightCopy.QUIET_HOURS,
+                "riley-mini can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then.",
+            )
+        }
         assertLacks(PilotLightCopy.FROM, PilotLightCopy.computersTime(0))
         composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).performScrollTo().performClick()
         assertEquals(listOf(mac to SleepAlertChange.Quiet(QuietHours.NIGHT)), changes)

@@ -46,6 +46,8 @@ data class PilotLightStatus(
     val expires: Instant? = null,
     /** The computer's sleep alert: none for a computer remembered from an earlier launch, which hasn't answered in this one. */
     val sleepAlert: SleepAlert? = null,
+    /** The computer's name, as its sleep alert names it. */
+    val computer: String? = null,
 ) {
     /** What one published app missed for want of Pilot Light, over 7 days. */
     @Serializable
@@ -87,6 +89,7 @@ data class PilotLightStatus(
                         utcOffset = runCatching { fields.int("utcOffset")?.toInt() }.getOrNull(),
                     )
                 },
+                computer = fields.string("computer")?.takeIf { it.isNotBlank() },
             )
         }
 
@@ -969,13 +972,18 @@ object PilotLightCopy {
     const val DEFAULT_OFF = "Off, since it runs on a battery: closing a laptop puts it to sleep."
     const val DEFAULT_ON = "On, since it has no battery."
 
-    /** The computer the sleep alert's sheet speaks of, by its apps, since the phone has no name for it. */
-    fun computer(apps: List<String>) = if (apps.isEmpty()) "your computer" else "the computer with ${ConnectionCopy.listed(apps)}"
+    /** The computer the sleep alert's sheet speaks of: its [name], as the sleep alert gives it, or by its apps. */
+    fun computer(name: String?, apps: List<String>) = name?.takeIf { it.isNotBlank() } ?: byApps(apps)
+
+    /** [computer] at a sentence's start: a name as it is, the words by its apps capitalized. */
+    fun computerFirst(name: String?, apps: List<String>) = name?.takeIf { it.isNotBlank() } ?: byApps(apps).replaceFirstChar { it.uppercase() }
+
+    private fun byApps(apps: List<String>) = if (apps.isEmpty()) "your computer" else "the computer with ${ConnectionCopy.listed(apps)}"
 
     fun alertSwitch(computer: String) = "Alert me when $computer can’t be reached"
 
-    fun quietFooter(computer: String) =
-        "${computer.replaceFirstChar { it.uppercase() }} can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then."
+    /** [computer] as [computerFirst] gives it. */
+    fun quietFooter(computer: String) = "$computer can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then."
 
     /** The sheet, read-only while the computer can't be reached, since the connector holds its settings. */
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."
@@ -983,7 +991,7 @@ object PilotLightCopy {
     /** The Sleep alert row's value. */
     fun sleepAlert(alert: SleepAlert, is24Hour: Boolean): String = when {
         !alert.on -> ALERT_OFF
-        alert.quiet != null -> "Quiet ${time(alert.quiet.from, is24Hour)}–${time(alert.quiet.to, is24Hour)}"
+        alert.quiet != null -> "Quiet ${time(alert.quiet.from, is24Hour)} to ${time(alert.quiet.to, is24Hour)}"
         else -> ALERT_ON
     }
 
