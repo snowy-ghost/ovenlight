@@ -1172,8 +1172,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
   n=$(sent_count)
   stop_connector KILL
   start=$SECONDS
-  # Two missed check-ins and a minute, or the relay's deploy hold, 15 minutes from its start.
-  until_ok 1080 send_to $n $owner_token s || fail "no sleep alert reached the fake FCM for the owner's phone: $(sends $n)"
+  # Two missed check-ins and a minute, and room for a late alarm's 5 more.
+  until_ok 480 send_to $n $owner_token s || fail "no sleep alert reached the fake FCM for the owner's phone: $(sends $n)"
   send=$(send_to $n $owner_token s)
   python3 -c 'import json, sys; m = json.loads(sys.argv[1]); assert str(m["priority"]).lower() == "high", m["priority"]; assert sorted(m["data"]) == ["s"], sorted(m["data"])' "$send" ||
     fail "the sleep alert isn't a high-priority message holding only s: $send"
