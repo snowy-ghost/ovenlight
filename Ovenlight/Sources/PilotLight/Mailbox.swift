@@ -667,14 +667,7 @@ enum MailboxRefresh {
         guard UserDefaults.standard.bool(forKey: "mailboxNow") else { return }
         let outcomes = await backgroundWork()
         let lines = outcomes.sorted { $0.key < $1.key }.map { "\($0.key)\t\($0.value)\n" }.joined()
-        let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("mailbox-log.txt")
-        if let handle = try? FileHandle(forWritingTo: file) {
-            handle.seekToEndOfFile()
-            handle.write(Data(lines.utf8))
-            try? handle.close()
-        } else {
-            try? Data(lines.utf8).write(to: file)
-        }
+        SavedJSON.appendToDocuments(lines, file: "mailbox-log.txt")
     }
     #endif
 }

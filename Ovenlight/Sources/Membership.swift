@@ -172,6 +172,20 @@ enum SavedJSON {
 
     static let log = Logger(subsystem: "com.snowyghost.ovenlight", category: "storage")
 
+    #if DEBUG
+    /// Simulator testing: adds `text` to the end of Documents/`file`, for an e2e script to read.
+    static func appendToDocuments(_ text: String, file: String) {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(file)
+        guard let handle = try? FileHandle(forWritingTo: url) else {
+            try? Data(text.utf8).write(to: url)
+            return
+        }
+        handle.seekToEndOfFile()
+        handle.write(Data(text.utf8))
+        try? handle.close()
+    }
+    #endif
+
     /// A saved list as read.
     struct List<Element> {
         var elements: [Element] = []

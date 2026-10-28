@@ -486,14 +486,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
             let shown = PushRendering.content(for: notification.request.content, keys: PushKeys.all(),
                                               seen: PushSeen(defaults: .standard), now: .now)
             let line = [shown.title, shown.subtitle, shown.body, PushRendering.target(of: shown.userInfo, keys: PushKeys.all())?.path ?? ""].joined(separator: "\t") + "\n"
-            let log = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("push-log.txt")
-            if let handle = try? FileHandle(forWritingTo: log) {
-                handle.seekToEndOfFile()
-                handle.write(Data(line.utf8))
-                try? handle.close()
-            } else {
-                try? Data(line.utf8).write(to: log)
-            }
+            SavedJSON.appendToDocuments(line, file: "push-log.txt")
         }
         #endif
         return Self.presentation(of: notification.request.content)
