@@ -531,13 +531,15 @@ class MailboxRefresh(
         return outcome
     }
 
-    /** A wake's work: the staged copies, then every app's manifest, mostly 304s, ended after [within]. */
-    suspend fun backgroundWork(within: Duration) {
-        withTimeoutOrNull(within) {
-            finishStaged()
-            coroutineScope { for (app in apps()) launch { fetch(app) } }
-        }
-    }
+    /**
+     * A wake's work: the staged copies, then every app's copy, mostly 304s, ended after [within].
+     * False when that ended it: what's left resumes at the next try.
+     */
+    suspend fun backgroundWork(within: Duration): Boolean = withTimeoutOrNull(within) {
+        finishStaged()
+        coroutineScope { for (app in apps()) launch { fetch(app) } }
+        true
+    } ?: false
 
     override suspend fun open(claim: PendingClaim): Mailbox.Starter? = withContext(Dispatchers.IO) { mailbox.openStarter(claim) }
 

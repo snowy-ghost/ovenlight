@@ -26,6 +26,7 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -353,6 +354,19 @@ class MailboxTests {
         delivery.receive(mapOf("w" to "1", "r" to Base64.getEncoder().encodeToString(record)), now)
         assertNull("the copy is gone", store.copy(app.dataStoreID, now))
         assertEquals("and nothing shows", emptyList<FakeNotices.Posted>(), notices.posted)
+    }
+
+    /** A wake's work says whether it finished in its time, so what's left goes to a job (see BackgroundJobs). */
+    @Test
+    fun testAWakesWorkSaysWhetherItFinished() = runBlocking {
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley", dataStoreID = storeID)
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        keys.key(host, owner = false, create = true)
+        val hanging = Mailbox(relay, { awaitCancellation() }, store, MailboxLedger(File(root, "hanging.json")), File(root, "hanging"), sealing)
+        // On the clock: the fetches run on Dispatchers.IO.
+        fun refresh(mailbox: Mailbox) = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, this, hasPilotLight = { true })
+        assertTrue("finished", refresh(mailbox).backgroundWork(10.seconds))
+        assertFalse("ended by its time", refresh(hanging).backgroundWork(1.seconds))
     }
 
     /**
