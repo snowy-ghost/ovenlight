@@ -469,6 +469,30 @@ func TestConfigRoundTrip(t *testing.T) {
 	}
 }
 
+// A name 1.1.2 saved still loads: the name rules apply where a name is written, so an
+// update never takes a published app offline over its name.
+func TestOlderNamesStillLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	apps := []App{{Name: "Tab\there", Slug: "tab", Port: 4317}, {Name: strings.Repeat("é", 101), Slug: "long", Port: 4318}}
+	if err := (&Config{Apps: apps}).Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := LoadConfig(path); err != nil || !reflect.DeepEqual(cfg.Apps, apps) {
+		t.Errorf("loaded: %+v, %v", cfg, err)
+	}
+	// Changing something else keeps the name, and only a new name has to follow the rules.
+	p := &paths{config: path, state: filepath.Join(filepath.Dir(path), "state")}
+	moved := apps[1]
+	moved.Port = 4319
+	if _, err := publishApp(p, moved, nil, nil, false); err != nil {
+		t.Errorf("a new port under the old name: %v", err)
+	}
+	moved.Name = strings.Repeat("ê", 101)
+	if _, err := publishApp(p, moved, nil, nil, false); err == nil || !strings.Contains(err.Error(), "longer than 100") {
+		t.Errorf("a new long name: %v", err)
+	}
+}
+
 // The apps' commands live beside the config, readable only by the owner.
 func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	dir := t.TempDir()
@@ -500,14 +524,18 @@ func TestSlugAndValidation(t *testing.T) {
 			t.Errorf("Slugify(%q) = %q, want %q", in, got, want)
 		}
 	}
-	bad := []App{{Name: "X", Slug: "Bad_Slug", Port: 80}, {Name: "X", Slug: "-x", Port: 80}, {Name: "X", Slug: "x", Port: 0}, {Name: "", Slug: "x", Port: 80},
-		{Name: "Recipes\x1b[2K", Slug: "x", Port: 80}, {Name: "Two\nlines", Slug: "x", Port: 80}, {Name: strings.Repeat("é", 101), Slug: "x", Port: 80}}
+	bad := []App{{Name: "X", Slug: "Bad_Slug", Port: 80}, {Name: "X", Slug: "-x", Port: 80}, {Name: "X", Slug: "x", Port: 0}, {Name: "", Slug: "x", Port: 80}}
 	for _, app := range bad {
 		if app.Validate() == nil {
 			t.Errorf("%+v should be invalid", app)
 		}
 	}
-	if err := (App{Name: strings.Repeat("é", 100), Slug: "x", Port: 80}).Validate(); err != nil {
+	for _, name := range []string{"Recipes\x1b[2K", "Two\nlines", strings.Repeat("é", 101)} {
+		if validName(name, "") == nil {
+			t.Errorf("%q should be refused", name)
+		}
+	}
+	if err := validName(strings.Repeat("é", 100), ""); err != nil {
 		t.Error(err)
 	}
 }

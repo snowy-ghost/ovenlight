@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -104,7 +105,7 @@ func cmdNew(args []string) error {
 		app.Port = starterPort(app.Slug, taken)
 		chosen = " (chosen by its name; --port picks another)"
 	}
-	if err := (App{Name: app.Name, Slug: app.Slug, Port: app.Port}).Validate(); err != nil {
+	if err := cmp.Or((App{Name: app.Name, Slug: app.Slug, Port: app.Port}).Validate(), validName(app.Name, "")); err != nil {
 		return err
 	}
 	dir, err := filepath.Abs(filepath.Join(expandHome(*parent), app.Slug))

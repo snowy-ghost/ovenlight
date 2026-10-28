@@ -370,33 +370,38 @@ func (u *updater) advance(ctx context.Context, checked bool) {
 // refreshUninstall gives the one-line installers' folder this release's uninstall script,
 // from its archive as idx, just checked, lists it. An update swaps only the binary, while
 // owners uninstall with the script in that folder, which has to remove what this release
-// keeps. It's done once per release, while updates are on and no trial runs. A folder
-// with no uninstall script is left alone, and an index that names a later release leaves
-// the script to that one.
+// keeps. Only a release an update swapped in needs it, since an installer brings its own
+// script, and it's fetched once: a download that works settles it, even if the script
+// can't be written. It waits while updates are off or a trial runs. A folder with no
+// uninstall script is left alone, and an index that names a later release leaves the
+// script to that one.
 func (u *updater) refreshUninstall(ctx context.Context, idx *updateIndex) {
 	if u.unpacked == "" || u.st.Unpacked == u.v || idx.Latest != u.v || updatesOff(u.d.stateDir) || u.d.onTrial() {
 		return
 	}
 	script := filepath.Join(u.unpacked, uninstallScript())
-	if fi, err := os.Lstat(script); err == nil && fi.Mode().IsRegular() {
+	swapped := u.st.Updated != nil && u.st.Updated.To == u.v
+	if fi, err := os.Lstat(script); swapped && err == nil && fi.Mode().IsRegular() {
 		archive, err := downloadArchive(ctx, u.base, filepath.Dir(installedBinary(u.d.stateDir)), idx)
-		if err == nil {
-			defer os.Remove(archive)
-			next := script + ".next"
-			err = extractEntry(archive, strings.HasSuffix(archiveName(), ".zip"), "ovenlight-connector-"+u.v+"/"+uninstallScript(), next)
-			if err == nil {
-				if err = os.Rename(next, script); err != nil {
-					os.Remove(next)
-				}
-			}
-		}
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("updates: %s stays as it was: %v", script, err)
+				log.Printf("updates: %s stays as it was for now: %v", script, err)
 			}
 			return
 		}
-		log.Printf("updates: %s is now %s's", script, u.v)
+		defer os.Remove(archive)
+		next := script + ".next"
+		err = extractEntry(archive, strings.HasSuffix(archiveName(), ".zip"), "ovenlight-connector-"+u.v+"/"+uninstallScript(), next)
+		if err == nil {
+			if err = os.Rename(next, script); err != nil {
+				os.Remove(next)
+			}
+		}
+		if err != nil {
+			log.Printf("updates: %s stays as it was: %v", script, err)
+		} else {
+			log.Printf("updates: %s is now %s's", script, u.v)
+		}
 	}
 	u.st.Unpacked = u.v
 	u.save()

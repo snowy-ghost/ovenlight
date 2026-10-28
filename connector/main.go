@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -374,6 +375,9 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool) (*publishRe
 	hadRun, changedRun := false, false
 	err := UpdateConfig(p.config, func(cfg *Config) error {
 		existing, ok := cfg.Find(app.Slug)
+		if err := validName(app.Name, existing.Name); err != nil {
+			return err
+		}
 		var err error
 		if app.Run, app.Dir, err = resolveRun(existing, run, dir); err != nil {
 			return err
@@ -638,7 +642,7 @@ func cmdPublish(args []string) error {
 		fmt.Printf("Guests you invite to %s will reach whatever listens on 127.0.0.1:%d%s.\n", app.Name, app.Port, startedWith(app))
 	}
 	if *shareable {
-		if err := app.Validate(); err != nil {
+		if err := cmp.Or(app.Validate(), validName(app.Name, existing.Name)); err != nil {
 			return err
 		}
 		if !found {
