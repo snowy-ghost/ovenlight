@@ -2135,3 +2135,24 @@ func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 		t.Errorf("waits counted for %q, want only Kim's", names)
 	}
 }
+
+// A damaged pilot-light.json is moved aside and Pilot Light starts fresh, so every app
+// still comes up: the owner's phone sends the purchase again.
+func TestDamagedPilotLightStartsFresh(t *testing.T) {
+	for name, data := range map[string]string{"unreadable": "{not json", "a damaged key": `{"connector": "c1", "sign": "AAAA"}`} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "pilot-light.json")
+		os.WriteFile(path, []byte(data), 0o600)
+		p, err := openPilot(dir)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		p.counts.flush()
+		if aside, err := os.ReadFile(path + ".damaged"); err != nil || string(aside) != data {
+			t.Errorf("%s: set aside %q, %v", name, aside, err)
+		}
+		if _, err := p.signer(); err != nil || p.st.Connector == "" || p.st.Connector == "c1" {
+			t.Errorf("%s: started with %+v, %v", name, p.st, err)
+		}
+	}
+}

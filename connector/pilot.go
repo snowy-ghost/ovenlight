@@ -140,8 +140,19 @@ func openPilot(stateDir string) (*pilot, error) {
 	case err != nil:
 		return nil, err
 	default:
-		if err := json.Unmarshal(data, &p.st); err != nil {
-			return nil, fmt.Errorf("%s is damaged (%v); move it aside and restart, then open Ovenlight on your phone so it sends your Pilot Light purchase again", p.path, err)
+		err := json.Unmarshal(data, &p.st)
+		if err == nil && p.st.Sign != "" {
+			_, err = p.signer()
+		}
+		// The owner's phone sends the purchase again, so starting fresh beats keeping every
+		// app offline.
+		if err != nil {
+			if err := os.Rename(p.path, p.path+".damaged"); err != nil {
+				return nil, err
+			}
+			log.Printf("Pilot Light: %s is damaged (%v), so it's moved to %s.damaged and Pilot Light starts fresh: opening Ovenlight on your phone sends your purchase again",
+				p.path, err, filepath.Base(p.path))
+			p.st = pilotState{}
 		}
 	}
 	if p.st.Connector == "" || p.st.Sign == "" {
@@ -158,9 +169,6 @@ func openPilot(stateDir string) (*pilot, error) {
 		if err := jsonfile.Save(p.path, p.st); err != nil {
 			return nil, err
 		}
-	}
-	if _, err := p.signer(); err != nil {
-		return nil, fmt.Errorf("%s holds a damaged signing key (%v); move it aside and restart, then open Ovenlight on your phone so it sends your Pilot Light purchase again", p.path, err)
 	}
 	p.relay.Answered, p.relay.Hold, p.relay.Done = p.answered, p.hold, p.paid
 	if p.box, err = openMailbox(stateDir); err != nil {
