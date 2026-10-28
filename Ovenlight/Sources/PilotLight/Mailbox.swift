@@ -284,12 +284,26 @@ struct Mailbox: Sendable {
         return await apply(record, etag: nil, to: target, record: records[target.slot], unlocked: false, now: now, fetch: nil)
     }
 
-    /// Whether a wake's record is a `removed` or `off` no older than what this iPhone took,
-    /// which `revoke` would apply: checked before closing a copy on screen for it.
+    /// Whether a wake's record is a `removed` or `off` that `revoke` would take, wiping the
+    /// copy here: checked before closing a copy on screen for it.
     func ends(_ record: Data, for target: Target) -> Bool {
         guard let plain = try? MailboxSeal.openManifest(record, with: target.key), let manifest = MailboxManifest.decode(plain),
+              PushKeys.normalized(manifest.host) == PushKeys.normalized(target.host),
               manifest.kind == "removed" || manifest.kind == "off", let records = ledger.read() else { return false }
-        return manifest.seq >= records[target.slot]?.seq ?? 0
+        return untaken(manifest, record: records[target.slot], for: target) == nil
+    }
+
+    /// What a `removed` or `off` comes to when it isn't taken, or nil when it wipes the copy.
+    private func untaken(_ manifest: MailboxManifest, record: MailboxLedger.Record?, for target: Target) -> Outcome? {
+        let last = record?.seq ?? 0
+        guard manifest.seq >= last else { return .refused }
+        // A `removed` already taken answers again while the app is still shared here, as when
+        // Ovenlight was killed before ending access: ending it twice is harmless.
+        if manifest.seq == last, record?.store == nil { return manifest.kind == "removed" ? .removed : .unchanged }
+        // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
+        // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
+        if manifest.kind == "off", let made = store.made(of: target.storeID), made > manifest.made { return .refused }
+        return nil
     }
 
     func hasStaged(_ target: Target) -> Bool {
@@ -338,12 +352,7 @@ struct Mailbox: Sendable {
         let slot = target.slot
         switch manifest.kind {
         case "removed", "off":
-            // A `removed` already taken answers again while the app is still shared here, as when
-            // Ovenlight was killed before ending access: ending it twice is harmless.
-            if manifest.seq == last, record?.store == nil { return manifest.kind == "removed" ? .removed : .unchanged }
-            // `seq` alone orders a `removed`, though a clock set back makes it older than the copy here.
-            // An `off` made before the copy, as a move's before the new person's direct one, would wipe it.
-            if manifest.kind == "off", let made = store.made(of: target.storeID), made > manifest.made { return .refused }
+            if let outcome = untaken(manifest, record: record, for: target) { return outcome }
             store.remove(target.storeID)
             removeStaged(target.storeID)
             // A `removed` keeps no ETag, so the next ask isn't a conditional one the relay answers 304.
