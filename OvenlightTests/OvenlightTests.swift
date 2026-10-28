@@ -198,16 +198,18 @@ final class MediaCapturePolicyTests: XCTestCase {
         var shared = app
         shared.membershipID = "m1"
         func decide(_ type: WKMediaCaptureType, in app: WebApp, from origin: String = "https://Coach.tailabc123.ts.net",
-                    locked: Bool = false, onScreen: Bool = true) -> WKPermissionDecision {
+                    locked: Bool = false, onScreen: Bool = true, stopped: Bool = false) -> WKPermissionDecision {
             let url = URL(string: origin)!
             return MediaCapturePolicy.decide(type: type, scheme: url.scheme!, host: url.host!, app: app,
-                                             ownersHosts: ["coach.tailabc123.ts.net"], locked: locked, onScreen: onScreen)
+                                             ownersHosts: ["coach.tailabc123.ts.net"], locked: locked, onScreen: onScreen,
+                                             dialogsStopped: stopped)
         }
         XCTAssertEqual(decide(.microphone, in: app), .grant)
         XCTAssertEqual(decide(.microphone, in: app, locked: true), .deny, "nothing records under the lock screen")
         XCTAssertEqual(decide(.camera, in: app, locked: true), .deny)
         XCTAssertEqual(decide(.microphone, in: app, onScreen: false), .deny, "nor a page kept in the background")
         XCTAssertEqual(decide(.camera, in: shared, onScreen: false), .deny)
+        XCTAssertEqual(decide(.microphone, in: app, stopped: true), .deny, "nor a page whose dialogs the person stopped")
         XCTAssertEqual(decide(.camera, in: app), .prompt)
         XCTAssertEqual(decide(.cameraAndMicrophone, in: app), .prompt)
         XCTAssertEqual(decide(.microphone, in: shared), .prompt, "someone else's app asks")
@@ -489,6 +491,16 @@ final class CoverTests: XCTestCase {
             let read = await withCheckedContinuation { done in WebCoordinator.readCover(of: view) { done.resume(returning: $0) } }
             XCTAssertEqual(read, cover, head)
         }
+    }
+}
+
+final class StatusBarTintTests: XCTestCase {
+    /// A wide-gamut header color, past sRGB's range, is still remembered for the next launch.
+    func testAWideGamutHeaderIsRemembered() {
+        let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)
+        defer { StatusBarTint.forget(app) }
+        StatusBarTint.remember(UIColor(displayP3Red: 1, green: 0.2, blue: 0, alpha: 1), for: app, in: .dark)
+        XCTAssertNotNil(StatusBarTint.color(for: app, in: .dark))
     }
 }
 

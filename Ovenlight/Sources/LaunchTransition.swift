@@ -37,7 +37,9 @@ enum StatusBarTint {
     static func remember(_ color: UIColor?, for app: WebApp, in scheme: ColorScheme) {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a), a > 0.5 else { return }
-        let hex = String(format: "#%02x%02x%02x", Int(r * 255), Int(g * 255), Int(b * 255))
+        // A wide-gamut color reads past 0...1 in sRGB: its nearest sRGB color stands in.
+        func byte(_ component: CGFloat) -> Int { Int((min(max(component, 0), 1) * 255).rounded()) }
+        let hex = String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
         UserDefaults.standard.set(hex, forKey: key(app, scheme))
     }
 
