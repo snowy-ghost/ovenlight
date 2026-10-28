@@ -462,9 +462,11 @@ phone gets an all-clear that takes the alert's place. After that alert the conne
 checks in again once the computer has been awake for 10 minutes, so a Mac's short wakes
 while it sleeps (Power Nap) bring no more. When the connector stops for a restart or an
 update, its last check-in has the relay hold the alert for 15 minutes, or until quiet
-hours end, so a restart that comes back brings none. One that doesn't, such as a Mac
-waiting at its login window, brings the alert then. Uninstalling the connector ends the
-watch, so no alert follows. While the relay may hold this computer's
+hours end, and then wait for two check-ins and a minute, so a restart that comes back
+brings none. One that doesn't, such as a Mac waiting at its login window, brings the
+alert about 26 minutes after it stopped. On Windows, a restart or Stop ends the
+connector with no last check-in, so the alert comes on the usual schedule. Uninstalling
+the connector ends the watch, so no alert follows. While the relay may hold this computer's
 sleep watch, a check-in it refuses is tried again every minute for a day and 15 minutes
 from the first refusal, then hourly, or once to end the watch if the purchase has lapsed.
 A refusal with no watch held, because another purchase is watching the computer, or
@@ -621,7 +623,9 @@ running connector deletes them as they age, and a reinstall needs none of them. 
 connector replaces the uninstall script in `~/ovenlight-connector` (where the install
 command and Install by hand put it) with its release's own, within about a day of an
 update (with updates off, the old script may still be there), so after that it deletes
-the copies. If you ran the script from another folder, or from a clone, and it is older
+the copies. An uninstall script older than the running connector also leaves Pilot
+Light's watch in place, so run `ovenlight pilot-light alerts off` first or use the
+current release's script. If you ran the script from another folder, or from a clone, and it is older
 than the current release, use the current release's, or delete the `copies` folder
 yourself: in
 `~/Library/Application Support/ovenlight` on a Mac, in
@@ -1031,4 +1035,5 @@ that's only stopped starts again within a minute.
 
 Stopping the connector while the [sleep alert](#notifications) is on brings the alert,
 as a computer that sleeps does. To stop it without one, first run
-`ovenlight pilot-light alerts off` and give it two minutes to tell the relay.
+`ovenlight pilot-light alerts off` and give it two minutes to tell the relay. Once it's
+running again, `ovenlight pilot-light alerts on` turns the alert back on.
