@@ -26,6 +26,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -581,6 +582,20 @@ class PageScriptTests {
         waitFor("the document to open") { eval("document.title") == "opened" }
         offerAgain()
         assertEquals("[]", eval("JSON.stringify(window.seen)"))
+    }
+
+    /** A wide-gamut header color, past sRGB's range, is still remembered for the next launch. */
+    @Test
+    fun testAWideGamutHeaderIsRemembered() {
+        open(
+            "<!doctype html><meta charset=\"utf-8\"><meta name=\"theme-color\" content=\"color(display-p3 1 0.2 0)\">" +
+                "<title>page</title><body style=\"background: oklch(0.7 0.2 30)\">",
+        )
+        val look = PageLook.decoded(eval(PageLook.script))
+        val tint = StatusBarTint(MemoryStore())
+        tint.remember(look.header, app, dark = true)
+        assertNotNull("header ${look.header}", tint.color(app, dark = true))
+        assertNotNull("the background too: ${look.background}", look.background?.let(StatusBarTint::opaqueHex))
     }
 
     @Test

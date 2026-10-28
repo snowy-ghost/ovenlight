@@ -378,7 +378,9 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * page's theme color, else its background: the first `theme-color` whose `media`
          * matches, read through a canvas so any CSS color comes back as `#rrggbb` or `rgba()`
          * without touching the page's DOM. The background is the computed one of `html`, or of
-         * `body`, which paints the page when `html` has none.
+         * `body`, which paints the page when `html` has none. Either, past sRGB's range (Chromium
+         * keeps `color(display-p3 …)` or `oklch()` as written), is drawn on the canvas, which is
+         * sRGB, and its nearest sRGB color read back.
          *
          * The page shares this script's world and can replace anything it calls, so what comes back
          * is checked with operators alone: a color over 128 characters, or anything but a string,
@@ -399,9 +401,15 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   const viewport = [...document.querySelectorAll('meta[name="viewport" i]')].pop();
   const navigation = performance.getEntriesByType("navigation")[0];
   const down = navigation?.responseStatus === 502 && document.contentType === "text/plain";
+  const srgb = c => {
+    if (typeof c !== "string" || c.length > 128 || /^(#|rgba?\()/.test(c)) return c;
+    ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return `rgba(${'$'}{r}, ${'$'}{g}, ${'$'}{b}, ${'$'}{a / 255})`;
+  };
   const color = c => typeof c === "string" && c.length <= 128 ? c : null;
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
-    header: color(header ?? background), background: color(background), down: down === true,
+    header: color(srgb(header ?? background)), background: color(srgb(background)), down: down === true,
     blank: location.href === "about:blank" };
 })()"""
 
