@@ -1610,26 +1610,49 @@ func TestEveryWayOfEndingTheWatchReachesTheRelay(t *testing.T) {
 // A connector that stops, as its computer restarts or an update swaps it, sends no stop:
 // a restart can end at a login window and never come back. Its last check-in holds the
 // alert for restartGrace, or until quiet hours end if it would land in them, and the
-// watch stays.
+// watch stays. It goes however soon after the check-in before it, even one it cuts short.
 func TestStoppingHoldsTheAlertForARestart(t *testing.T) {
 	ny := zone(t, "America/New_York")
 	for _, c := range []struct {
 		name     string
 		at, want time.Time
+		gap      time.Duration // since the check-in before
+		cut      bool          // that check-in is under way at the stop
 	}{
-		{"by day", time.Date(2026, 10, 27, 15, 0, 0, 0, ny), time.Date(2026, 10, 27, 15, 15, 0, 0, ny)},
-		{"before quiet hours", time.Date(2026, 10, 27, 22, 40, 0, 0, ny), time.Date(2026, 10, 28, 7, 0, 0, 0, ny)},
+		{"by day", time.Date(2026, 10, 27, 15, 0, 0, 0, ny), time.Date(2026, 10, 27, 15, 15, 0, 0, ny), 2 * time.Minute, false},
+		{"before quiet hours", time.Date(2026, 10, 27, 22, 40, 0, 0, ny), time.Date(2026, 10, 28, 7, 0, 0, 0, ny), 2 * time.Minute, false},
+		{"30 seconds on", time.Date(2026, 10, 27, 15, 0, 0, 0, ny), time.Date(2026, 10, 27, 15, 15, 0, 0, ny), 30 * time.Second, false},
+		{"cutting a check-in", time.Date(2026, 10, 27, 15, 0, 0, 0, ny), time.Date(2026, 10, 27, 15, 15, 0, 0, ny), 0, true},
 	} {
 		d, relay, clock := pilotDaemon(t)
+		arrived := make(chan struct{})
+		var tries atomic.Int32
+		inner := relay.Config.Handler
+		relay.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/heartbeat" && c.cut && tries.Add(1) == 2 {
+				io.Copy(io.Discard, r.Body) // so the server sees the cut
+				close(arrived)
+				<-r.Context().Done()
+				return
+			}
+			inner.ServeHTTP(w, r)
+		})
 		d.pilot.loc = ny
-		clock.t = c.at.Add(-2 * time.Minute)
+		clock.t = c.at.Add(-c.gap)
+		if c.cut {
+			clock.t = c.at.Add(-d.pilot.every)
+		}
 		phone := newDevice(t, "a1")
 		register(d.nodes["coach"], ownerID, phone.body(true))
 		d.pilot.setProof(signedTransaction(monthly, c.at.Add(300*24*time.Hour)))
 		d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}})
 		go d.heartbeatLoop()
 		waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) > 0 }, "a check-in")
-		clock.add(2 * time.Minute)
+		clock.t = c.at
+		if c.cut {
+			d.pilot.pokeHeartbeat()
+			<-arrived
+		}
 		close(d.stopping())
 		d.awaitHeartbeatEnd()
 		beats := relay.calls("/v1/heartbeat")
