@@ -1112,11 +1112,16 @@ func TestMailboxScenarios(t *testing.T) {
 			if landed := s.current(owner) != s.current(tablet); landed != (limit.on == "") {
 				t.Fatalf("current after the refusal: owner %v, Sam %v", s.current(owner), s.current(tablet))
 			}
-			indexes := len(s.relay.calls("/v1/box/index"))
+			puts := func() int { return s.relay.putsOf(push.BoxManifest) + s.relay.putsOf(push.BoxBody) }
+			indexes, before := len(s.relay.calls("/v1/box/index")), puts()
 			if limit.hold > 0 {
 				s.round(limit.hold - time.Second)
-				if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 0 {
+				// A copy's rate limit holds copies and starters only (see "3 a copy's daily cap").
+				if got := len(s.relay.calls("/v1/box/index")) - indexes; got != 0 && limit.on != "" {
 					t.Fatalf("indexes within the hold: %d", got)
+				}
+				if got := puts() - before; got != 0 {
+					t.Fatalf("PUTs within the hold: %d", got)
 				}
 				s.round(time.Second)
 			} else if due := s.nextRound(); due.After(s.clock.now().Add(mailboxRetry)) {
@@ -1165,6 +1170,39 @@ func TestMailboxScenarios(t *testing.T) {
 		}})
 	}
 	cases = append(cases, []scenario{
+		{"3 a copy's daily cap", func(t *testing.T, s *scene) {
+			// The relay's daily cap on writes, answered to a copy, holds copies and starters
+			// for its Retry-After. A revocation still goes: the relay keeps it a budget of its
+			// own, and only one refused holds the whole mailbox.
+			s.keepWarm("coach", keepWarmEveryone)
+			owner := s.phone("coach", ownerID, "Alex", "a1", true)
+			sam := s.guest("coach", "Sam", samDev)
+			tablet := s.phone("coach", samDev, "Sam", "b2", true)
+			s.round(0)
+			s.refuseFor(func(path string) *push.Error {
+				if strings.HasPrefix(path, "/v1/box/"+push.BoxBody+"/") {
+					return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour}
+				}
+				return nil
+			})
+			s.write("coach")
+			s.round(mailboxPace)
+			s.remove(sam)
+			s.round(time.Minute)
+			tablet.want = mailbox.KindRemoved
+			if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+				t.Fatalf("Sam's slot within the hold: %+v", got)
+			}
+			s.refuseFor(nil)
+			s.round(time.Hour)
+			if s.current(owner) {
+				t.Fatal("the owner's copy went within the hold")
+			}
+			s.round(9 * time.Hour)
+			if !s.current(owner) {
+				t.Error("the owner's copy didn't go after the hold")
+			}
+		}},
 		{"4 manifests that don't land", func(t *testing.T, s *scene) {
 			owner := s.phone("coach", ownerID, "Alex", "a1", true)
 			s.round(0)
@@ -1953,6 +1991,42 @@ func TestMailboxScenarios(t *testing.T) {
 			// at 12 and 24 hours, and nothing else does.
 			if got := []int{s.relay.putsOf(push.BoxBody) - bodies, s.relay.putsOf(push.BoxManifest) - manifests, s.relay.putsOf(push.BoxStarter) - starters, len(s.relay.calls("/v1/wake")) - wakes}; !slices.Equal(got, []int{0, 6, 2, 0}) {
 				t.Errorf("a day of rounds sent bodies, manifests, starters and wakes: %v", got)
+			}
+		}},
+		{"18 writes that change nothing", func(t *testing.T, s *scene) {
+			// A page that posts every 10 seconds without changing what the copies hold, as a
+			// poll or a beacon does, builds a device's copy once a pace at most, and asks the
+			// relay nothing while nothing changes. So does a guest the app keeps no copy for
+			// yet, whose wait every write ends.
+			s.keepWarm("coach", keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.guest("coach", "Sam", samDev)
+			if rec := s.send("coach", samDev, http.MethodPost, pushPath, newDevice(t, "b2").body(true)); rec.Code != 200 {
+				t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+			}
+			s.round(0)
+			a := s.apps["coach"]
+			builds := func(user string) (n int) {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				for _, asked := range a.asked {
+					if asked == user+" /" {
+						n++
+					}
+				}
+				return n
+			}
+			alex, indexes, rounds := builds("Alex"), len(s.relay.calls("/v1/box/index")), 0
+			for range 180 {
+				s.write("coach")
+				a.writes.Add(-1) // the start page doesn't change
+				if s.tick(10 * time.Second) {
+					rounds++
+				}
+			}
+			// Both build at 15 and 30 minutes, the pace after the first round's.
+			if got := []int{builds("Alex") - alex, rounds, len(s.relay.calls("/v1/box/index")) - indexes}; got[0] > 2 || got[1] > 2 || got[2] != 0 {
+				t.Errorf("30 minutes of writes that change nothing built Alex's copy, ran rounds and indexed: %v", got)
 			}
 		}},
 		{"18 steady state, content changing at every build", func(t *testing.T, s *scene) {

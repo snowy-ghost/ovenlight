@@ -232,8 +232,8 @@ type pilotView struct {
 	// connector started, by its code (see refusalCode), and LastRefusalAt when.
 	LastRefusal   string     `json:"lastRefusal,omitempty"`
 	LastRefusalAt *time.Time `json:"lastRefusalAt,omitempty"`
-	// MailboxHeldUntil is while the mailbox sends nothing, as the relay asked for a pause
-	// or refused this computer, and MailboxHeldFor the relay's code.
+	// MailboxHeldUntil is while the mailbox sends nothing, or no copies, as the relay asked
+	// for a pause or refused this computer, and MailboxHeldFor the relay's code.
 	MailboxHeldUntil *time.Time `json:"mailboxHeldUntil,omitempty"`
 	MailboxHeldFor   string     `json:"mailboxHeldFor,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
