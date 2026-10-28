@@ -168,7 +168,8 @@ data class SleepAlertChange(val from: SleepAlert, val to: SleepAlert) {
     /** The request's body: only what differs, or null when nothing does, or the window is one the connector refuses. */
     val body: JsonObject? get() {
         val fields = buildMap {
-            if (to.on != from.on) put("on", JsonPrimitive(to.on))
+            // The sheet pins the switch and never resets it, so a default [to] (an edit made before another phone pinned it) leaves it alone.
+            if (!to.byDefault && (to.on != from.on || from.byDefault)) put("on", JsonPrimitive(to.on))
             if (to.quiet != from.quiet && to.quiet?.problem == null) put("quiet", to.quiet?.json ?: JsonNull)
         }
         return if (fields.isEmpty()) null else JsonObject(fields)
@@ -718,6 +719,7 @@ class PilotLightStore(
             when (answer) {
                 is PilotLightAnswer.Status -> {
                     mutableAway.value -= host
+                    mutableAlertProblems.value -= host
                     setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
                 }
                 is PilotLightAnswer.Refused -> mutableAlertProblems.value += host to answer.message

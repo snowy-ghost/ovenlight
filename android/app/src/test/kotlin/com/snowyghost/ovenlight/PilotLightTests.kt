@@ -1198,10 +1198,11 @@ class PilotLightTests {
         store.look(emptyList())
         val gate = CompletableDeferred<Unit>()
         computers.alertGates[mac] = gate
-        val night = SleepAlert(on = true, quiet = QuietHours.NIGHT)
+        // As the sheet makes them: quiet hours leave the default switch as it is, and the switch pins it.
+        val night = SleepAlert(on = true, byDefault = true, quiet = QuietHours.NIGHT)
         launch { store.changeAlert(mac, night) }
         runCurrent()
-        val off = night.copy(on = false)
+        val off = night.copy(on = false, byDefault = false)
         launch { store.changeAlert(mac, off) }
         runCurrent()
         assertEquals("one at a time", 1, computers.alertsInFlight)
@@ -1263,6 +1264,7 @@ class PilotLightTests {
         runCurrent()
         assertEquals("the edit made meanwhile still went", SleepAlert(on = true, quiet = QuietHours.NIGHT), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
         assertEquals(emptySet<String>(), store.away.value)
+        assertEquals("and the first one's words go", emptyMap<String, String>(), store.alertProblems.value)
     }
 
     /** A computer that doesn't answer a change holds up only its own changes: another computer's go at once. */

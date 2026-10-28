@@ -283,6 +283,17 @@ class PilotLightScreenTests {
         assertEquals("1", request.header(AdminAPI.header))
         assertEquals("application/json", request.header("Content-Type"))
         assertEquals("""{"on":true}""", okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+
+        val unset = SleepAlert(on = false, byDefault = true)
+        assertEquals("""{"on":true}""", SleepAlertChange(unset, SleepAlert(on = true)).body.toString())
+        assertEquals("set to what the default was", """{"on":false}""", SleepAlertChange(unset, SleepAlert(on = false)).body.toString())
+        // The sheet never resets the switch to the default, so an edit made while another phone pinned it leaves it.
+        assertEquals(null, SleepAlertChange(SleepAlert(on = true), SleepAlert(on = true, byDefault = true)).body)
+        assertEquals(null, SleepAlertChange(SleepAlert(on = false), SleepAlert(on = true, byDefault = true)).body)
+        assertEquals(
+            """{"quiet":{"from":"23:00","to":"07:00"}}""",
+            SleepAlertChange(SleepAlert(on = false), SleepAlert(on = true, byDefault = true, quiet = QuietHours.NIGHT)).body.toString(),
+        )
     }
 
     /** Under the switch, while the owner never set it, why it's on or off. Quiet hours name the computer's time when it isn't the phone's. */
