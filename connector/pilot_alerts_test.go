@@ -782,8 +782,8 @@ func TestAllClearAfterARestartWithNoPhonesYet(t *testing.T) {
 }
 
 // At a start, the heartbeat loop waits for the config to be read before it decides who the
-// owner's phones are, so a watch the relay holds isn't stopped for want of them. A config
-// never read holds it up only so long.
+// owner's phones are, so a watch the relay holds isn't stopped for want of them. Until a
+// config is read, it neither checks in nor stops the watch.
 func TestHeartbeatWaitsForTheConfig(t *testing.T) {
 	for _, read := range []bool{true, false} {
 		d, relay, clock := pilotDaemon(t)
@@ -797,24 +797,32 @@ func TestHeartbeatWaitsForTheConfig(t *testing.T) {
 		d.mu.Unlock()
 		d.configRead = make(chan struct{})
 		if !read {
-			defer func(was time.Duration) { configReadWait = was }(configReadWait)
-			configReadWait = 2 * time.Second
+			d.mu.Lock()
+			d.loaded = false // as when config.json can't be read
+			d.mu.Unlock()
 		}
 		go d.heartbeatLoop()
 		time.Sleep(100 * time.Millisecond)
 		if n := len(relay.calls("/v1/heartbeat")); n != 1 {
 			t.Fatalf("check-ins before the config is read: %d", n-1)
 		}
-		if read {
-			d.mu.Lock()
-			d.cfg = cfg
-			d.mu.Unlock()
+		if !read {
 			d.markConfigRead()
+			time.Sleep(2 * time.Second)
+			if n, stops := len(relay.calls("/v1/heartbeat")), len(relay.calls("/v1/heartbeat/stop")); n != 1 || stops != 0 {
+				t.Fatalf("with no config read: %d check-ins and %d stops after the first", n-1, stops)
+			}
+			close(d.stopping())
+			d.awaitHeartbeatEnd()
+			continue
 		}
+		d.mu.Lock()
+		d.cfg = cfg
+		d.mu.Unlock()
+		d.markConfigRead()
 		waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) == 2 }, "a check-in")
-		down := len(relay.calls("/v1/heartbeat")[1].Body["down"].([]any))
-		if read && down != 1 || !read && down != 0 {
-			t.Fatalf("config read %v: the check-in carried %d alerts", read, down)
+		if down := len(relay.calls("/v1/heartbeat")[1].Body["down"].([]any)); down != 1 {
+			t.Fatalf("the check-in carried %d alerts", down)
 		}
 		close(d.stopping())
 		d.awaitHeartbeatEnd()

@@ -1099,6 +1099,12 @@ func (d *daemon) heartbeat() { d.checkInFor(0) }
 // checkInFor is the heartbeat's check-in. With a grace, as the connector stops, it is
 // the last: one that holds the alert for that long, sent only while the watch is armed.
 func (d *daemon) checkInFor(grace time.Duration) {
+	d.mu.Lock()
+	loaded := d.loaded
+	d.mu.Unlock()
+	if !loaded {
+		return // with no config read, who the owner's phones are is unknown: the watch stays
+	}
 	p := d.pilot
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
 	p.mu.Lock()
