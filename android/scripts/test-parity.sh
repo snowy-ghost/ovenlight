@@ -52,6 +52,7 @@ testRememberedComputersOutlastALaunchBeforeTheFirstUnlock  # iPhone only: iOS pr
 testAnotherAppsViewReachesTheHostLiveWhileItsCopyShows  # iPhone only: no front proxy. Android routes per view by interception (shouldInterceptRequest)
 testARefusedWriteOverTheLimitGetsItsAnswer      # iPhone only: WebView never hands a copy a request's body, which the copy server reads and drops
 testALockedPageNeitherChecksNorLooks            # iPhone only: on Android the lock takes the page out of composition, which ends both
+testLockingSuspendsAPagesMedia                  # iPhone only: on Android the lock takes the page out of composition, and its offScreen's WebView.onPause pauses its audio and video
 testTheEmptyPageStaysOutOfTheBackForwardCache   # iPhone only: WebView keeps no back-forward cache
 testBackDoesntBringTheCopysOwnDocumentToTheLiveApp     # iPhone only, as above
 testForwardDoesntBringTheCopysOwnDocumentToTheLiveApp  # iPhone only, as above
@@ -64,6 +65,7 @@ testTheCopysPageComesAfterTheLivePageStepsBackAsItOpens  # iPhone only, as above
 testTheCopysPageComesAfterAStepBackAsItLoads           # iPhone only, as above, and WebView refuses no step
 testReloadLoadsACopysPageThatStepsBackAtEveryLoad      # iPhone only, as above
 testTheCopysPageComesAfterThePagesProcessEndsAsItOpens   # iPhone only: Android starts over in a new view when the renderer goes (onRenderProcessGone)
+testLaunchClearsTheSafariViewDataUnlessATailscaleSheetIsUp  # iPhone only: Ovenlight can't clear a browser's data on Android, so a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testPushKeysAreStoredUnderAHashOfTheHost       # iPhone only: the Keychain outlives Ovenlight; Android's push keys are a file in noBackupFilesDir, deleted with the app
 EOF
 }

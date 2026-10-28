@@ -1226,6 +1226,23 @@ class PilotLightTests {
     }
 
     /**
+     * An edit made from a default status goes nowhere once another phone pins the switch, and
+     * the computer's answer shows again rather than the edit.
+     */
+    @Test
+    fun testAnEditThatNoLongerSendsAnythingSettles() = runTest {
+        val mac = "mac.t.ts.net"
+        val pinned = SleepAlert(on = false)
+        val computers = FakeComputers(mac to PilotLightStatus(active = true, sleepAlert = pinned))
+        val store = PilotLightStore(MemoryStore(), computers, makeBilling = { error("no billing") }, scope = this)
+        store.look(emptyList())
+        store.changeAlert(mac, SleepAlert(on = true, byDefault = true))
+        assertEquals("a default switch is never sent", emptyList<Pair<String, SleepAlertChange>>(), computers.alertChanges)
+        assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
+        assertEquals(pinned, (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
+    }
+
+    /**
      * A change the computer doesn't answer says so, shows its last answer, and leaves the sheet
      * editable: the next change goes without reopening the page. A change made meanwhile goes next.
      */
