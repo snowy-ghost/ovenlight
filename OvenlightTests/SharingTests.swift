@@ -179,7 +179,7 @@ final class InviteLinkTests: XCTestCase {
         }
         XCTAssertNil(InviteLink.guestName("An\u{7}nie"), "a control character")
         XCTAssertNil(InviteLink.guestName("Annie =?utf-8?b?Qm9i?="), "read by apps as an encoded name")
-        for bidi in [0x202A, 0x202E, 0x2066, 0x2069] {
+        for bidi in [0x061C, 0x200E, 0x200F, 0x202A, 0x202E, 0x2066, 0x2069, 0x2028, 0x2029] {
             XCTAssertNil(InviteLink.guestName("Ann\(Character(Unicode.Scalar(bidi)!))ie"), String(bidi, radix: 16))
         }
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
