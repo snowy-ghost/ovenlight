@@ -860,23 +860,48 @@ private fun DialogLayer(model: AppModel) {
         }
         AddAppView(model, onClose = { if (router.sheet.value == RootSheet.AddApp) router.sheet.value = null })
     }
-    val prompt by model.notificationPrompt.collectAsState()
     val context = LocalContext.current
-    prompt?.let { line ->
-        AlertDialog(
-            onDismissRequest = model::notificationPromptDismissed,
-            text = { Text(line) },
-            dismissButton = { TextButton(onClick = model::notificationPromptDismissed) { Text(stringResource(R.string.not_now)) } },
-            confirmButton = {
-                TextButton(onClick = {
-                    model.notificationPromptAnswered()
-                    if (Build.VERSION.SDK_INT >= 33) RuntimePermissions.request(context, listOf(Manifest.permission.POST_NOTIFICATIONS)) { model.notificationsChanged() }
-                }) { Text(stringResource(R.string.continue_button)) }
-            },
-        )
+    val prompt = model.notificationPrompt.collectAsState().value
+    val rating = model.rating.shown.collectAsState().value
+    val shown = model.guests.notice.collectAsState().value
+    // One dialog at a time, in this order, as one app's close can queue all three: the others wait their turn.
+    when {
+        shown != null -> {
+            val done = { model.guests.notice.value = null }
+            AlertDialog(
+                onDismissRequest = done,
+                title = { Text(shown.title) },
+                text = { Text(shown.message) },
+                confirmButton = {
+                    // A join waiting for another name brings its screen back to the name field.
+                    val invite = shown.invite
+                    if (invite != null) {
+                        TextButton(onClick = {
+                            done()
+                            router.present(RootSheet.Join(JoinRequest(Result.success(invite))))
+                        }) { Text(ConnectionCopy.chooseName) }
+                    } else {
+                        TextButton(onClick = done) { Text(stringResource(R.string.ok)) }
+                    }
+                },
+                dismissButton = shown.invite?.let { { TextButton(onClick = done) { Text(stringResource(R.string.not_now)) } } },
+            )
+        }
+        prompt != null -> {
+            AlertDialog(
+                onDismissRequest = model::notificationPromptDismissed,
+                text = { Text(prompt) },
+                dismissButton = { TextButton(onClick = model::notificationPromptDismissed) { Text(stringResource(R.string.not_now)) } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        model.notificationPromptAnswered()
+                        if (Build.VERSION.SDK_INT >= 33) RuntimePermissions.request(context, listOf(Manifest.permission.POST_NOTIFICATIONS)) { model.notificationsChanged() }
+                    }) { Text(stringResource(R.string.continue_button)) }
+                },
+            )
+        }
+        rating -> RatingDialog(answered = model.rating::answered)
     }
-    val rating by model.rating.shown.collectAsState()
-    if (rating) RatingDialog(answered = model.rating::answered)
     // After a purchase, Android's own question, before Pilot Light's test notification, as the iPhone asks.
     val pilotLightQuestion by model.pilotLight.notificationQuestion.collectAsState()
     LaunchedEffect(pilotLightQuestion) {
@@ -889,27 +914,5 @@ private fun DialogLayer(model: AppModel) {
             model.notificationsChanged()
             model.pilotLight.notificationsAnswered(allowed)
         }
-    }
-    val notice by model.guests.notice.collectAsState()
-    notice?.let { shown ->
-        val done = { model.guests.notice.value = null }
-        AlertDialog(
-            onDismissRequest = done,
-            title = { Text(shown.title) },
-            text = { Text(shown.message) },
-            confirmButton = {
-                // A join waiting for another name brings its screen back to the name field.
-                val invite = shown.invite
-                if (invite != null) {
-                    TextButton(onClick = {
-                        done()
-                        router.present(RootSheet.Join(JoinRequest(Result.success(invite))))
-                    }) { Text(ConnectionCopy.chooseName) }
-                } else {
-                    TextButton(onClick = done) { Text(stringResource(R.string.ok)) }
-                }
-            },
-            dismissButton = shown.invite?.let { { TextButton(onClick = done) { Text(stringResource(R.string.not_now)) } } },
-        )
     }
 }
