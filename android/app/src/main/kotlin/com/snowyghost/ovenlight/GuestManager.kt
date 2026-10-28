@@ -259,7 +259,6 @@ class GuestManager(
 
     /** Finishes joins interrupted by a relaunch or a lost connection. */
     suspend fun resumePending() {
-        settleStarters()
         // A starter copy past its invite's expiry stops opening, once it's off screen.
         val now = wallClock()
         for (app in registry.apps) {
@@ -267,18 +266,6 @@ class GuestManager(
         }
         for (membership in store.memberships) {
             for (claim in membership.pendingClaims) resume(claim.invite.invite, membership.id)
-        }
-    }
-
-    /**
-     * After a build that can't read a starter app ran: it saw only the claim, which it may have
-     * finished or dropped. A starter whose claim is gone, or whose host that build claimed, goes
-     * ([GuestCleanup.claim]).
-     */
-    private suspend fun settleStarters() {
-        if (!registry.readInFull || !store.readInFull) return
-        for (app in registry.apps) {
-            if (app.isStarter && GuestCleanup.claim(app, registry.apps, store.memberships) == null) registry.remove(app.id)
         }
     }
 

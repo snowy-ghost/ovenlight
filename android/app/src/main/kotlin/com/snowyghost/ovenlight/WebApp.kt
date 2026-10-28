@@ -55,9 +55,7 @@ data class WebApp(
     /**
      * For an app added from an invite's starter copy while its claim waits (GuestManager's
      * openStarter): when the copy stops opening, the invite's expiry, and the invite it opened
-     * for, which only this entry records. A starter is saved with its address under `starterURL`,
-     * so a build that can't read one, which needs `startURL`, keeps the entry as it is and sees
-     * only the claim, as on iPhone.
+     * for, which only this entry records.
      */
     val starterExpires: Instant? = null,
     val starterInvite: String? = null,
@@ -89,14 +87,13 @@ data class WebApp(
             if (membership != null && membership != JsonNull && fields.string("membershipID") == null) {
                 throw SerializationException("membershipID")
             }
-            val starter = !fields.containsKey("startURL")
             return WebApp(
                 id = fields.uuid("id"),
                 // As WebView reports it, as Add App now writes it: one an older build saved as typed compares equal too.
-                startURL = uri(fields.requiredString(if (starter) "starterURL" else "startURL"))
+                startURL = uri(fields.requiredString("startURL"))
                     ?.let { runCatching { it.toString().toHttpUrlOrNull()?.toUri() }.getOrNull() ?: it } ?: throw SerializationException("startURL"),
-                starterExpires = if (starter) fields["starterExpires"]?.let(SavedDate::decode) ?: throw SerializationException("starterExpires") else null,
-                starterInvite = if (starter) fields.string("starterInvite") else null,
+                starterExpires = fields["starterExpires"]?.let { SavedDate.decode(it) ?: throw SerializationException("starterExpires") },
+                starterInvite = fields.string("starterInvite"),
                 dataStoreID = fields.uuid("dataStoreID"),
                 membershipID = fields.string("membershipID"),
                 name = fields.string("name") ?: "",
@@ -115,7 +112,7 @@ data class WebApp(
                 buildJsonObject {
                     put("id", value.id.toString().uppercase())
                     put("name", value.name)
-                    put(if (value.isStarter) "starterURL" else "startURL", value.startURL.toString())
+                    put("startURL", value.startURL.toString())
                     value.starterExpires?.let { put("starterExpires", SavedDate.encode(it)) }
                     value.starterInvite?.let { put("starterInvite", it) }
                     value.themeColorHex?.let { put("themeColorHex", it) }

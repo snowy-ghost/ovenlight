@@ -7,10 +7,6 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.double
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -143,35 +139,21 @@ class MembershipTests {
         assertEquals(listOf("Echo Board", "echo-board", "Riley Q"), listOf(claimed.name, claimed.slug, claimed.sharedBy))
     }
 
-    /**
-     * A starter app is saved without `startURL`, which an earlier build's WebApp reader requires,
-     * so that build keeps the entry unread and sees only the claim. Every other app is saved as
-     * that build reads it, with no key it doesn't know.
-     */
     @Test
-    fun testAStarterAppIsSavedWhere10SkipsIt() {
+    fun testAStarterAppIsSavedAsAStarter() {
         val registry = offlineRegistry(dir)
         val starter = registry.addShared(
             "Echo Board", "echo-board.taildef456.ts.net", "echo-board", "m1", "Riley", dataStoreID = UUID.randomUUID(),
             starterExpires = Instant.parse("2026-05-09T06:13:20Z"), starterInvite = "i0",
         )!!
         registry.addShared("Notes", "notes.taildef456.ts.net", "notes", "m1", "Riley")
-        val saved = ovenlightJSON.parseToJsonElement(File(dir, "apps.json").readText()).jsonArray.map { it.jsonObject }
-        assertNull(saved[0]["startURL"])
-        assertEquals("https://echo-board.taildef456.ts.net/", saved[0].string("starterURL"))
-        assertEquals("beside the address, which that build writes back as it was", 800_000_000.0, saved[0]["starterExpires"]?.jsonPrimitive?.double)
-        assertEquals("i0", saved[0].string("starterInvite"))
-        val known = setOf("id", "name", "startURL", "themeColorHex", "iconFile", "dataStoreID", "discovered", "manifestName", "slug", "membershipID", "sharedBy", "isNew")
-        assertTrue(saved[1].keys.toString(), known.containsAll(saved[1].keys))
-        assertNotNull(saved[1]["startURL"])
-
         val reloaded = offlineRegistry(dir)
         assertEquals(listOf(true, false), reloaded.apps.map { it.isStarter })
         assertEquals(starter, reloaded.apps.first())
         assertTrue(reloaded.readInFull)
     }
 
-    /** The claim landing, for whichever of the host's invites, makes the starter app an app like any other, saved as an earlier build reads it. */
+    /** The claim landing, for whichever of the host's invites, makes the starter app an app like any other. */
     @Test
     fun testAClaimEndsTheStarter() {
         val registry = offlineRegistry(dir)
