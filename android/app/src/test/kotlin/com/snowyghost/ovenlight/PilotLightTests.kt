@@ -8,6 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -36,15 +37,17 @@ internal class FakeBilling(
     private val preferences: KeyValueStore,
     private val owned: () -> List<PlayPurchase>?,
     val updated: (PurchaseUpdate) -> Unit,
+    /** Why Play can't give its plans, when it can't. */
+    private val plansProblem: () -> BillingProblem? = { null },
 ) : Billing {
-    var plans: List<PilotLightPlan>? = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"))
+    var plans = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"))
     var problem: BillingProblem? = null
     val bought = mutableListOf<PilotLightPlan>()
     val acknowledged = mutableListOf<Pair<String, Boolean>>()
     var acknowledges = true
     var restores = 0
 
-    override suspend fun plans() = plans
+    override suspend fun plans() = plansProblem()?.let { PlayPlans.Failed(it) } ?: PlayPlans.Found(plans)
 
     override suspend fun purchases(): List<PlayPurchase>? {
         restores++
@@ -112,6 +115,7 @@ class PilotLightTests {
     private var registeredAgain = 0
     private var wall = Instant.ofEpochSecond(1_800_000_000)
     private var managesOpened = 0
+    private var plansProblem: BillingProblem? = null
 
     private fun TestScope.store(
         computers: FakeComputers,
@@ -122,7 +126,7 @@ class PilotLightTests {
         preferences, computers,
         makeBilling = { updated ->
             billingsMade++
-            FakeBilling(preferences, { owned }, updated).also { billing = it }
+            FakeBilling(preferences, { owned }, updated, { plansProblem }).also { billing = it }
         },
         scope = this, sendTest = { tests += it; testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, now = { clock }, clock = { wall },
     )
@@ -763,6 +767,40 @@ class PilotLightTests {
         store.opened(emptyList())
         assertEquals(2, billing!!.restores)
         assertEquals("not handed again within the hour", 1, computers.puts.size)
+    }
+
+    /** Play out of reach isn't Play missing: the screen hears why there are no plans, and the next try finds them. */
+    @Test
+    fun testPlansPlayCouldNotGiveSayWhy() = runTest {
+        val store = store(FakeComputers())
+        plansProblem = BillingProblem.Offline
+        store.opened(emptyList())
+        assertNull(store.plans.value)
+        assertEquals(BillingProblem.Offline, store.plansProblem.value)
+        plansProblem = null
+        store.opened(emptyList())
+        assertNotNull(store.plans.value)
+        assertNull(store.plansProblem.value)
+    }
+
+    /** Callers asking Play at once share one connection attempt, and the next caller after it ends starts another. */
+    @Test
+    fun testCallersShareOneConnectionToPlay() = runTest {
+        val attempts = mutableListOf<(Int) -> Unit>()
+        val connection = SharedConnection { attempts += it }
+        val first = async { connection.await() }
+        val second = async { connection.await() }
+        runCurrent()
+        assertEquals(1, attempts.size)
+        attempts[0](0)
+        // Play reports a later disconnect on the same attempt.
+        attempts[0](-1)
+        assertEquals(listOf(0, 0), listOf(first.await(), second.await()))
+        val third = async { connection.await() }
+        runCurrent()
+        assertEquals(2, attempts.size)
+        attempts[1](2)
+        assertEquals(2, third.await())
     }
 
     /**

@@ -199,13 +199,20 @@ enum class BillingProblem(val message: String) {
     Failed("Google Play couldn’t finish the purchase. Try again in a moment."),
 }
 
+/** Play's plans for Pilot Light, or why it couldn't give them. */
+sealed interface PlayPlans {
+    data class Found(val plans: List<PilotLightPlan>) : PlayPlans
+
+    data class Failed(val problem: BillingProblem) : PlayPlans
+}
+
 /**
  * Google Play's billing, behind a seam the JVM tests fake (PlayBilling is the phone's). Made only
  * when the person opens Pilot Light or Ovenlight restores (rule 6), and connected on first use.
  */
 interface Billing {
-    /** The plans for Pilot Light, yearly first; null when Play can't be reached. */
-    suspend fun plans(): List<PilotLightPlan>?
+    /** The plans for Pilot Light, yearly first. */
+    suspend fun plans(): PlayPlans
 
     /** The subscriptions this Play account has; null when Play can't be reached. */
     suspend fun purchases(): List<PlayPurchase>?
@@ -256,9 +263,10 @@ class PilotLightStore(
     private val mutablePlans = MutableStateFlow<List<PilotLightPlan>?>(null)
     val plans: StateFlow<List<PilotLightPlan>?> = mutablePlans
 
-    /** The plans couldn't be read: Play isn't on this phone or can't be reached. */
-    private val mutablePlansFailed = MutableStateFlow(false)
-    val plansFailed: StateFlow<Boolean> = mutablePlansFailed
+    private val mutablePlansProblem = MutableStateFlow<BillingProblem?>(null)
+
+    /** Why the plans couldn't be read: Play can't take payments on this phone, or can't be reached. */
+    val plansProblem: StateFlow<BillingProblem?> = mutablePlansProblem
 
     private val mutablePurchase = MutableStateFlow<PlayPurchase?>(null)
 
@@ -383,8 +391,8 @@ class PilotLightStore(
     suspend fun opened(apps: List<WebApp>) {
         mutableReady.value = false
         val plans = billing().plans()
-        mutablePlans.value = plans
-        mutablePlansFailed.value = plans == null
+        mutablePlans.value = (plans as? PlayPlans.Found)?.plans
+        mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
         restore()
         // Its own purchase covers the owner, whatever the computers say.
         if (mutablePurchase.value != null) mutableReady.value = true

@@ -50,8 +50,10 @@ data class PilotLightScreenState(
     val ready: Boolean = true,
     /** Play's plans, null while they're asked for. */
     val plans: List<PilotLightPlan>? = null,
-    /** Play couldn't be asked: it isn't on this phone, or can't be reached. */
-    val plansFailed: Boolean = false,
+    /** Why Play couldn't give its plans: it can't take payments on this phone, or can't be reached. */
+    val plansProblem: BillingProblem? = null,
+    /** Asks Play and the computers again, as opening the screen does. */
+    val retry: () -> Unit = {},
     /** Pilot Light covers the owner, bought here or on a computer that has a purchase. */
     val active: Boolean = false,
     /** This phone's Play account has the subscription, which Manage subscription changes. */
@@ -87,7 +89,7 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
     val apps by model.registry.appsFlow.collectAsState()
     val machines by model.sharing.machines.collectAsState()
     val plans by store.plans.collectAsState()
-    val plansFailed by store.plansFailed.collectAsState()
+    val plansProblem by store.plansProblem.collectAsState()
     val purchase by store.purchase.collectAsState()
     val pending by store.pending.collectAsState()
     val computers by store.computerStates.collectAsState()
@@ -97,7 +99,7 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
     LaunchedEffect(Unit) { model.pilotLightOpened() }
     val coverage = PilotLightStore.coverage(purchase, computers)
     val state = PilotLightScreenState(
-        ready = ready, plans = plans, plansFailed = plansFailed,
+        ready = ready, plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
         willAutoRenew = purchase?.autoRenewing != false, pending = pending, computers = computers,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
@@ -143,7 +145,11 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
                         }
                     }
                 }
-                state.plansFailed -> Footer(PilotLightCopy.UNAVAILABLE)
+                state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
+                state.plansProblem != null -> Column {
+                    Footer(BillingProblem.Offline.message)
+                    TextButton(onClick = state.retry, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.try_again)) }
+                }
                 state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
                 else -> Plans(state.plans) { plan -> state.buy(plan, activity) }
             }

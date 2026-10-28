@@ -83,6 +83,23 @@ class PilotLightScreenTests {
         }
     }
 
+    /** Play out of reach says so, with Try again; only a phone whose Play can't take payments hears it's unavailable. */
+    @Test
+    fun testPlansPlayCouldNotGiveSayWhy() {
+        var retried = 0
+        val state = mutableStateOf(PilotLightScreenState(plansProblem = BillingProblem.Offline, retry = { retried++ }))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state.value, onBack = {}) } }
+        inEveryLook {
+            assertShows(BillingProblem.Offline.message, "Try again")
+            assertLacks(PilotLightCopy.UNAVAILABLE)
+        }
+        composeRule.onNodeWithText("Try again").performScrollTo().performClick()
+        assertEquals(1, retried)
+        state.value = state.value.copy(plansProblem = BillingProblem.Unavailable)
+        assertShows(PilotLightCopy.UNAVAILABLE)
+        assertLacks(BillingProblem.Offline.message, "Try again")
+    }
+
     /** Pilot Light on while Android blocks Ovenlight's notifications: one line says so, with the way to its settings. */
     @Test
     fun testBlockedNotificationsAreNamedWhilePilotLightIsOn() {
