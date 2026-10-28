@@ -272,7 +272,10 @@ What a copy keeps:
   30 days after either stops. Once the person hasn't opened the app for 30 days, they
   have no copy at all, and their phone deletes the one it has. A copy holds one answer
   for each path and query, asked with the `Accept` the person sent last, and answers
-  only those.
+  only those. With Pilot Light, the mailbox also holds at most 64 MiB of one app's
+  copies, and a computer's is full at 1 GiB or 155,000 files. The mailbox leaves out an
+  app whose copies pass 64 MiB or would fill the 155,000 files, and `ovenlight
+  pilot-light` says so.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that

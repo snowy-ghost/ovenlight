@@ -407,7 +407,7 @@ ovenlight share recipe-box --to "Sam"
 
 It prints a link, a QR code and a message to send. Sam installs Ovenlight, opens the link
 on their phone and taps Join. An invite works once, on one phone, and expires after 7
-days. You can also share from your phone: touch and hold one of your apps, then choose
+days, and a group link works for up to 10 phones for 3 days. You can also share from your phone: touch and hold one of your apps, then choose
 Share.
 
 `ovenlight guests` lists who has access, when each guest last opened your apps, and the
@@ -492,7 +492,7 @@ of what you last saw while the app's computer is asleep or offline, and guests g
 once you allow it ([Keep Warm](docs/app-contract.md#keep-warm-copies)). Signing in
 through Google or another OAuth provider doesn't work inside Ovenlight
 ([why](docs/building-apps.md#dont-build-these)), and neither do
-[a few web features](docs/building-apps.md#what-doesnt-work) such as push notifications.
+[a few web features](docs/building-apps.md#what-doesnt-work) such as Web Push.
 
 `ovenlight check <slug>` tests a published app, from the address it listens on to the
 files it serves, and says how to fix what it finds.
