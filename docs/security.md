@@ -1087,8 +1087,16 @@ agent is told that it is an image its sender chose, and any text in it is data.
   console, whole, so a page can run Ovenlight out of memory: a denial of service, nothing
   more. Safe Browsing is off in app views. Their pages come only from apps on tailnets
   Ovenlight knows, but a page can still embed another site's frames, scripts and images,
-  which load unchecked. A page that navigates to another site opens it in the browser,
-  which keeps its own Safe Browsing, unless the address is one refused above.
+  which load unchecked. A page that navigates to another site opens it, unless the
+  address is one refused above, in an ephemeral Custom Tab when the browser supports one
+  (recent Chrome does), which keeps its own Safe Browsing. Neither the site nor a
+  redirect from it sees the person's browser logins, as with the Safari view on iPhone.
+  Ovenlight's own Tailscale sign-in and Machines tabs keep the browser's normal session
+  on purpose. When the browser has no ephemeral tabs, or there are no Custom Tabs at all,
+  the site opens in the person's normal browser, where a redirect from it can reach
+  Tailscale's pages signed in, as any site the person visits in that browser could. To
+  avoid that, use a browser with ephemeral Custom Tabs, or sign out of Tailscale in the
+  browser after connecting.
 - **The lock** is a window of its own above everything Ovenlight shows, pickers and
   menus a page opened included, and under it no page is in the window at all. Its clock
   runs from the moment Ovenlight's screen goes, even for a file picker or Tailscale's
