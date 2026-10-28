@@ -381,7 +381,7 @@ class PilotLightScreenTests {
             store.changeAlert(mac, SleepAlert(on = false))
             assertEquals(last, (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
             assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
-            assertEquals(mapOf(mac to "Quiet hours can't be longer than 23 hours"), store.alertProblems.value)
+            assertEquals(mapOf(mac to AlertProblem.Refused("Quiet hours can't be longer than 23 hours")), store.alertProblems.value)
             assertEquals(emptySet<String>(), store.away.value)
             computers.alertRefusals.clear()
             store.changeAlert(mac, SleepAlert(on = false))
@@ -392,7 +392,7 @@ class PilotLightScreenTests {
             assertEquals("and so does closing its sheet", emptyMap<String, String>(), store.alertProblems.value)
         }
 
-        var problems by mutableStateOf(mapOf(mac to "Quiet hours can't be longer than 23 hours"))
+        var problems by mutableStateOf(mapOf<String, AlertProblem>(mac to AlertProblem.Refused("Quiet hours can't be longer than 23 hours")))
         composeRule.setContent {
             Looked(look.value) {
                 PilotLightScreen(
@@ -409,6 +409,23 @@ class PilotLightScreenTests {
         composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).assertDoesNotExist()
         openSheet()
         composeRule.onNodeWithText("Quiet hours can't be longer than 23 hours").assertDoesNotExist()
+    }
+
+    /** A change the computer didn't answer says to make it while the computer is online, once, away or not. */
+    @Test
+    fun testAnUnansweredChangeSaysSoOnce() {
+        var state by mutableStateOf(
+            PilotLightScreenState(
+                active = true, computers = alerting(SleepAlert(on = true)), alertProblems = mapOf(mac to AlertProblem.Unanswered), appsOn = { listOf("Recipes") },
+            ),
+        )
+        show(state)
+        openSheet()
+        inEveryLook { assertShows(PilotLightCopy.changeWhileOnline(computer)) }
+        composeRule.onAllNodesWithText(PilotLightCopy.changeWhileOnline(computer)).assertCountEquals(1)
+        state = state.copy(away = setOf(mac))
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(PilotLightCopy.changeWhileOnline(computer)).assertCountEquals(1)
     }
 
     /**

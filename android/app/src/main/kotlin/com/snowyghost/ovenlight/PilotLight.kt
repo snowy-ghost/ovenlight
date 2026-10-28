@@ -160,6 +160,12 @@ data class QuietHours(val from: LocalTime, val to: LocalTime) {
     }
 }
 
+/** Why a sleep alert change didn't take: the connector's words, or no answer. */
+sealed interface AlertProblem {
+    data class Refused(val message: String) : AlertProblem
+    data object Unanswered : AlertProblem
+}
+
 /**
  * A change to a computer's sleep alert, which `PUT /v1/pilot-light/alerts` takes: what differs
  * between [from], its last answer, and [to], the settings wanted. The rest stays as it is there.
@@ -677,10 +683,10 @@ class PilotLightStore(
     /** Sleep alerts as changed here, by host, ahead of the computer's answer. */
     val alertsWanted: StateFlow<Map<String, SleepAlert>> = mutableAlertsWanted
 
-    private val mutableAlertProblems = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val mutableAlertProblems = MutableStateFlow<Map<String, AlertProblem>>(emptyMap())
 
     /** The connector's words for the last change it refused, by host, until the next change or its sheet closes. */
-    val alertProblems: StateFlow<Map<String, String>> = mutableAlertProblems
+    val alertProblems: StateFlow<Map<String, AlertProblem>> = mutableAlertProblems
 
     /** Each computer's sleep alert changes go one at a time. */
     private val alertSending = mutableMapOf<String, Mutex>()
@@ -722,9 +728,9 @@ class PilotLightStore(
                     mutableAlertProblems.value -= host
                     setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
                 }
-                is PilotLightAnswer.Refused -> mutableAlertProblems.value += host to answer.message
+                is PilotLightAnswer.Refused -> mutableAlertProblems.value += host to AlertProblem.Refused(answer.message)
                 // No answer: its last settings show again, with why, and the sheet stays editable to try again.
-                PilotLightAnswer.Failed -> mutableAlertProblems.value += host to PilotLightCopy.CHANGE_NOT_SAVED
+                PilotLightAnswer.Failed -> mutableAlertProblems.value += host to AlertProblem.Unanswered
                 // A connector without the settings would answer 404, but has no row to change them.
                 PilotLightAnswer.TooOld -> mutableAway.value += host
             }
@@ -1076,9 +1082,6 @@ object PilotLightCopy {
 
     /** [computer] as [computerFirst] gives it. */
     fun quietFooter(computer: String) = "$computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes then."
-
-    /** A change the computer didn't answer, which shows its last settings again. */
-    const val CHANGE_NOT_SAVED = "Your computer didn’t answer, so the change wasn’t saved. Try again."
 
     /** The sheet, read-only while the computer can't be reached, since the connector holds its settings. */
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."

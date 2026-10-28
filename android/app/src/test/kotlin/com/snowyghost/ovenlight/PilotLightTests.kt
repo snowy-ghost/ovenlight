@@ -1238,7 +1238,7 @@ class PilotLightTests {
         computers.unreachable += mac
         store.changeAlert(mac, SleepAlert(on = false))
         assertEquals("not read-only", emptySet<String>(), store.away.value)
-        assertEquals(PilotLightCopy.CHANGE_NOT_SAVED, store.alertProblems.value[mac])
+        assertEquals(AlertProblem.Unanswered, store.alertProblems.value[mac])
         assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
         assertEquals(SleepAlert(on = true, byDefault = true), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
 
