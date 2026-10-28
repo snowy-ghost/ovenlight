@@ -466,6 +466,7 @@ struct PilotLightStatus: Decodable, Equatable {
 struct PilotLightView: View {
     @EnvironmentObject private var registry: AppRegistry
     @ObservedObject private var store = PilotLightStore.shared
+    @ObservedObject private var push = PushRegistration.shared
     /// A purchase that failed: with a completion action set, StoreKit shows no alert of its own.
     @State private var failure: String?
     @State private var mail: MailDraft?
@@ -498,6 +499,7 @@ struct PilotLightView: View {
                         }
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
+                        notificationsOff
                         // A purchase on this iPhone's App Store account, one a remembered
                         // computer covers meanwhile, still has a way back.
                         Button(PilotLightCopy.restore) {
@@ -524,6 +526,23 @@ struct PilotLightView: View {
         }
     }
 
+    /// Pilot Light on with notifications turned off for Ovenlight in iOS Settings: every
+    /// computer is told not to alert this iPhone, the sleep alert included.
+    @ViewBuilder
+    private var notificationsOff: some View {
+        if push.denied {
+            VStack(spacing: 8) {
+                ProblemLabel(PilotLightCopy.notificationsOff)
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                }
+                .buttonStyle(.bordered)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 24)
+        }
+    }
+
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             VStack(spacing: 16) {
@@ -531,6 +550,7 @@ struct PilotLightView: View {
                 if store.coverage == .own {
                     Button(PilotLightCopy.manage) { managing = true }
                         .buttonStyle(.bordered)
+                    notificationsOff
                 }
                 // Set not to renew: the one way to hear why, with no accounts.
                 if !store.willAutoRenew {
@@ -700,6 +720,8 @@ enum PilotLightCopy {
     static let seePilotLight = "See Pilot Light"
     static let isOn = "Pilot Light Is On"
     static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
+    static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
+    static let offInSettings = "Off in Settings"
     static let testTitle = isOn
     static let testBody = "Notifications from your apps arrive like this, and you’ll get one when your computer can’t be reached."
     static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"

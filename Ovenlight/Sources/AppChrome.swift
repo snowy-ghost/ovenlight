@@ -20,8 +20,9 @@ struct AppChromeActions {
     /// While a copy shows: what it is, and Try Again.
     var aboutCopy: () -> Void = {}
     /// Apps served by an Ovenlight connector: whether this iPhone takes the app's
-    /// notifications (Pilot Light), and the switch.
-    var notifications: (isOn: Bool, set: (Bool) -> Void)? = nil
+    /// notifications (Pilot Light), whether iOS Settings has them off for all of Ovenlight,
+    /// and the switch.
+    var notifications: (isOn: Bool, offInSettings: Bool, set: (Bool) -> Void)? = nil
 }
 
 /// The open app's only native chrome: a small glass capsule at the top with the way home
@@ -145,9 +146,14 @@ struct AppChrome: View {
                         .disabled(true)
                     }
                     if let notifications = actions.notifications {
-                        Toggle(isOn: Binding(get: { notifications.isOn }, set: notifications.set)) {
-                            Label("Notifications", systemImage: "bell")
+                        // Off for all of Ovenlight in iOS Settings: off here, and only Settings turns it on.
+                        Toggle(isOn: Binding(get: { notifications.isOn && !notifications.offInSettings }, set: notifications.set)) {
+                            Label {
+                                Text("Notifications")
+                                if notifications.offInSettings { Text(PilotLightCopy.offInSettings) }
+                            } icon: { Image(systemName: "bell") }
                         }
+                        .disabled(notifications.offInSettings)
                     }
                     Button(action: actions.reportProblem) { Label(ConnectionCopy.reportProblem, systemImage: "flag") }
                     if let leave = actions.leave {

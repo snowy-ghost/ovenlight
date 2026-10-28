@@ -154,7 +154,7 @@ private struct AppPage: View {
                     leave: leaveAction,
                     lock: { lock.lock() },
                     aboutCopy: { aboutCopy = true },
-                    notifications: app.hasConnector ? (push.isOn(app), { push.setOn($0, for: app) }) : nil
+                    notifications: app.hasConnector ? (push.isOn(app), push.denied, { push.setOn($0, for: app) }) : nil
                 ),
                 copy: copyLabel
             )

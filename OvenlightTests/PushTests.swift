@@ -403,6 +403,24 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertFalse(registration.isOn(app))
     }
 
+    /// Notifications turned off for Ovenlight in iOS Settings show on the Pilot Light screen
+    /// and in each app's menu, which redraw as it changes.
+    func testNotificationsOffInSettingsIsPublished() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defer { defaults.removePersistentDomain(forName: #function) }
+        let registration = PushRegistration(defaults: defaults)
+        var changes = 0
+        let watching = registration.objectWillChange.sink { changes += 1 }
+        defer { watching.cancel() }
+        registration.authorizationRead(.denied)
+        XCTAssertTrue(registration.denied)
+        XCTAssertEqual(changes, 1, "the screens that show it redraw")
+        registration.authorizationRead(.denied)
+        XCTAssertEqual(changes, 1)
+        registration.authorizationRead(.provisional)
+        XCTAssertFalse(registration.denied)
+    }
+
     func testEachAppGetsAKeyOfItsOwn() throws {
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }

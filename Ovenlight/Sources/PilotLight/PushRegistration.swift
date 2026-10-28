@@ -25,8 +25,9 @@ final class PushRegistration: NSObject, ObservableObject {
     /// read each time, since a launch prewarmed before the first unlock reads no defaults.
     var notifies: Set<String> { Set(defaults.stringArray(forKey: Self.notifiesKey) ?? []) }
     /// Notifications turned off for Ovenlight in iOS Settings: every app registers as off,
-    /// so connectors send nothing that would only be dropped.
-    private var denied = false
+    /// so connectors send nothing that would only be dropped, and the Pilot Light screen and
+    /// each app's menu say so.
+    @Published private(set) var denied = false
 
     private weak var router: Router?
     private var apps: () -> [WebApp] = { [] }
@@ -86,10 +87,13 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Whether iOS lets Ovenlight notify at all, read at launch and each time Ovenlight
     /// comes to the front, since the person may have changed it in Settings.
     func readAuthorization() async {
-        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-        let wasDenied = denied
+        authorizationRead(await UNUserNotificationCenter.current().notificationSettings().authorizationStatus)
+    }
+
+    func authorizationRead(_ status: UNAuthorizationStatus) {
+        guard (status == .denied) != denied else { return }
         denied = status == .denied
-        if denied != wasDenied { NodeManager.shared.registerForNotifications() }
+        NodeManager.shared.registerForNotifications()
     }
 
     static let guestAskedKey = "pilotLight.guestAsked"
