@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -17,7 +18,7 @@ import (
 
 // Pilot Light's tests never ask this computer whether it sleeps with its lid: a test that
 // cares says.
-func init() { lidCheck = func() bool { return false } }
+func init() { lidCheck = func() (bool, error) { return false, nil } }
 
 // setAlerts turns the sleep alert on or off, as the owner does.
 func setAlerts(p *pilot, on bool) error {
@@ -41,7 +42,7 @@ func TestSleepAlertDefaultByBatteryAndLid(t *testing.T) {
 	var laptop atomic.Bool
 	var checks atomic.Int32
 	laptop.Store(true)
-	d.pilot.lid.check = func() bool { checks.Add(1); return laptop.Load() }
+	d.pilot.lid.check = func() (bool, error) { checks.Add(1); return laptop.Load(), nil }
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
 	beats := func() int { return len(relay.calls("/v1/heartbeat")) }
@@ -115,7 +116,7 @@ func TestSleepsWithLidChecks(t *testing.T) {
 			"hidpp_battery_0/type": {Data: []byte("Battery\n")}, "hidpp_battery_0/scope": {Data: []byte("Device\n")}}, false},
 		{"a server", fstest.MapFS{}, false},
 	} {
-		if got := linuxBattery(c.fs); got != c.want {
+		if got, err := linuxBattery(c.fs); got != c.want || err != nil {
 			t.Errorf("%s: %v", c.name, got)
 		}
 	}
@@ -553,27 +554,123 @@ func TestAlertSettingsCheckInAtOnce(t *testing.T) {
 	}
 }
 
-// A lid check that hangs blocks no one but the caller that runs it, and a command that
-// hangs counts as a failed check.
-func TestLidCheckDoesNotHang(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	w := lidWatch{check: func() bool { close(started); <-release; return true }}
-	go w.sleepsWithLid(wireT0)
-	<-started
-	answered := make(chan bool)
-	go func() { answered <- w.sleepsWithLid(wireT0.Add(time.Minute)) }()
-	select {
-	case <-answered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("a second caller waited on a lid check under way")
+// The first lid check is waited for. A later one that's slow holds up only the caller
+// that runs it, the others answering from the last result. A check that fails, as a
+// command past lidCheckTimeout does, isn't kept: the next call tries again.
+func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
+	results := make(chan error)
+	started := make(chan struct{}, 1)
+	w := lidWatch{check: func() (bool, error) { started <- struct{}{}; return true, <-results }}
+	ask := func(at time.Time) chan bool {
+		answer := make(chan bool, 1)
+		go func() { answer <- w.sleepsWithLid(at) }()
+		return answer
 	}
-	close(release)
+	answered := func(answer chan bool) (bool, bool) {
+		select {
+		case got := <-answer:
+			return got, true
+		case <-time.After(200 * time.Millisecond):
+			return false, false
+		}
+	}
+
+	// The first check fails: the callers waiting on it hear no, and it isn't kept.
+	first := ask(wireT0)
+	<-started
+	waiting := ask(wireT0)
+	if _, ok := answered(waiting); ok {
+		t.Fatal("a caller didn't wait for the first lid check")
+	}
+	results <- errors.New("timed out")
+	if got, ok := answered(first); !ok || got {
+		t.Fatalf("a failed first check: %v %v", got, ok)
+	}
+	if got, ok := answered(waiting); !ok || got {
+		t.Fatalf("waiting on a failed first check: %v %v", got, ok)
+	}
+
+	// The next call tries again, and a caller meanwhile waits for it too.
+	again := ask(wireT0.Add(time.Minute))
+	<-started
+	waiting = ask(wireT0.Add(time.Minute))
+	if _, ok := answered(waiting); ok {
+		t.Fatal("a caller didn't wait for the first result")
+	}
+	results <- nil
+	if got, ok := answered(again); !ok || !got {
+		t.Fatalf("the check after a failure: %v %v", got, ok)
+	}
+	if got, ok := answered(waiting); !ok || !got {
+		t.Fatalf("waiting on the first result: %v %v", got, ok)
+	}
+
+	// An hour on, a slow check holds up no one else, and a failed one leaves the last
+	// result standing for now, asked again at the next call.
+	later := ask(wireT0.Add(2 * time.Hour))
+	<-started
+	if got, ok := answered(ask(wireT0.Add(2 * time.Hour))); !ok || !got {
+		t.Fatalf("a caller during a later check: %v %v", got, ok)
+	}
+	results <- errors.New("timed out")
+	if got, ok := answered(later); !ok || !got {
+		t.Fatalf("a failed later check: %v %v", got, ok)
+	}
+	retry := ask(wireT0.Add(2*time.Hour + time.Minute))
+	select {
+	case <-started:
+		results <- nil
+	case <-time.After(time.Second):
+		t.Fatal("a failed check was kept")
+	}
+	<-retry
 
 	if runtime.GOOS == "windows" {
 		return
 	}
+	if lidCheckTimeout != 10*time.Second {
+		t.Errorf("lidCheckTimeout = %v", lidCheckTimeout)
+	}
+	defer func(was time.Duration) { lidCheckTimeout = was }(lidCheckTimeout)
+	lidCheckTimeout = 100 * time.Millisecond
 	start := time.Now()
-	if _, err := lidCommand("sleep", "30"); err == nil || time.Since(start) > lidCheckTimeout+3*time.Second {
+	if _, err := lidCommand("sleep", "30"); err == nil || time.Since(start) > 3*time.Second {
 		t.Fatalf("a command that hangs: %v after %v", err, time.Since(start))
+	}
+}
+
+// A resumed all-clear goes only to the phones still owed it.
+func TestAllClearResumesForThePhonesOwed(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ctx := context.Background()
+	mac, pixel := newDevice(t, "a1"), newDevice(t, "c3")
+	register(d.nodes["coach"], ownerID, mac.body(true))
+	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPixel"}, pixel.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	relay.mu.Lock()
+	relay.alertedAt = wireT0.Unix() + 600
+	relay.mu.Unlock()
+	relay.setResult(pixel.token, push.Result{Status: push.StatusFailed, Passing: true})
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	d.allClear(ctx)
+	if msgs := relay.calls("/v1/send")[0].Body["messages"].([]any); len(msgs) != 2 {
+		t.Fatalf("the all-clear went to %d phones, not 2", len(msgs))
+	}
+
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now = relay.URL, clock.now
+	d.pilot = again
+	d.allClear(ctx)
+	sends := relay.calls("/v1/send")
+	if len(sends) != 2 {
+		t.Fatalf("all-clears after a restart: %d, not 2", len(sends))
+	}
+	if msgs := sends[1].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != pixel.token {
+		t.Fatalf("the resumed all-clear went to %v", msgs)
 	}
 }
