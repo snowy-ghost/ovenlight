@@ -205,6 +205,28 @@ class MailboxTests {
         assertEquals("asked with its ETag", "\"1\"", relayStub.seen.last().header("If-None-Match"))
     }
 
+    /** A ledger that reads but doesn't decode starts over, rather than leaving the mailbox shut for good. */
+    @Test
+    fun testALedgerThatDoesNotDecodeStartsOver() = runTest {
+        File(root, "mailbox.json").writeText("{not json")
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+    }
+
+    /** The records for push keys that are gone go at the launch sweep, the ones still kept stay. */
+    @Test
+    fun testTheLedgerKeepsOnlyTheSlotsOfKeysStillHere() = runTest {
+        val ledger = MailboxLedger(File(root, "sweep.json"))
+        ledger.set(MailboxLedger.Record(3), "kept")
+        ledger.set(MailboxLedger.Record(5), "gone")
+        ledger.keep(setOf("kept"))
+        assertEquals(setOf("kept"), MailboxLedger(File(root, "sweep.json")).read()?.keys)
+
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        val key = keys.key(host, owner = true, create = true)!!
+        assertEquals(setOf(sealing.slotName(sealing.publicKey(key))), keys.slots())
+    }
+
     /** A body is read only up to its manifest's size plus its nonce and tag. */
     @Test
     fun testReadsAreCapped() = runTest {

@@ -73,12 +73,20 @@ class MailboxLedger(private val file: File) {
 
     private var records: Map<String, Record>? = null
 
-    /** Every record, or null while the file can't be read: nothing may be taken then, since any `seq` would pass. */
+    /**
+     * Every record, or null while the file can't be read: nothing may be taken then, since any
+     * `seq` would pass. One that reads but doesn't decode starts over, giving up the check on
+     * `seq`s taken before once, which the copies' 30-day age still bounds.
+     */
     @Synchronized
     fun read(): Map<String, Record>? {
         records?.let { return it }
-        return runCatching { if (file.exists()) json.decodeFromString<Map<String, Record>>(file.readText()) else emptyMap() }.getOrNull()
-            ?.also { records = it }
+        val text = try {
+            if (file.exists()) file.readText() else null
+        } catch (_: IOException) {
+            return null
+        }
+        return (text?.let { runCatching { json.decodeFromString<Map<String, Record>>(it) }.getOrNull() } ?: emptyMap()).also { records = it }
     }
 
     @Synchronized
@@ -86,6 +94,16 @@ class MailboxLedger(private val file: File) {
         val all = (read() ?: return) + (slot to record)
         records = all
         runCatching { CopyStore.write(file, json.encodeToString(all).toByteArray()) }
+    }
+
+    /** Drops the records of push keys that are gone ([PushKeys.slots]): a new key makes a new slot, so theirs never come back. */
+    @Synchronized
+    fun keep(slots: Set<String>) {
+        val all = read() ?: return
+        if (all.keys.all { it in slots }) return
+        val kept = all.filterKeys { it in slots }
+        records = kept
+        runCatching { CopyStore.write(file, json.encodeToString(kept).toByteArray()) }
     }
 
     private companion object {

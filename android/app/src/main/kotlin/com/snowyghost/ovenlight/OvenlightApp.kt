@@ -158,9 +158,8 @@ class AppModel(context: Context) {
     /** The line before Android's notification question, while it shows (see [askForNotifications]). */
     val notificationPrompt = MutableStateFlow<String?>(null)
     private val relay = PilotLightRelay.url(preferences, BuildConfig.DEBUG)
-    private val box = Mailbox(
-        relay, PilotLightRelay.session(relay), CopyStore.shared, MailboxLedger(File(pilotLightFiles, "mailbox.json")), File(pilotLightFiles, "mailbox"), Sealing.GoCore,
-    )
+    private val ledger = MailboxLedger(File(pilotLightFiles, "mailbox.json"))
+    private val box = Mailbox(relay, PilotLightRelay.session(relay), CopyStore.shared, ledger, File(pilotLightFiles, "mailbox"), Sealing.GoCore)
 
     val registry: AppRegistry = AppRegistry(
         ovenlight, session = nodes::fetch,
@@ -448,7 +447,10 @@ class AppModel(context: Context) {
             // Leftovers from apps removed while their web view was still closing.
             delay(5.seconds)
             registry.sweepUnusedDataStores()
-            if (registry.readInFull && nodes.memberships.readInFull) push.sweep(registry.apps, nodes.memberships.memberships)
+            if (registry.readInFull && nodes.memberships.readInFull) {
+                push.sweep(registry.apps, nodes.memberships.memberships)
+                withContext(Dispatchers.IO) { pushKeys.slots()?.let(ledger::keep) }
+            }
         }
     }
 
