@@ -711,6 +711,13 @@ To build and sign your own copy, change to your own:
   site's installers verify `SHA256SUMS.sig` and `latest.json.sig` with, and
   `connector/keys_test.go` wants in `allowed_signers` and the installers.
 
+Pilot Light's relay is not in this repo, and `relay.ovenlight.app` accepts only purchases
+of Ovenlight's own apps, so a fork that wants Pilot Light runs a relay of its own and
+points `PilotLightRelay.production` in `Ovenlight/Sources/PilotLight/Mailbox.swift`,
+`PRODUCTION` in `android/app/src/main/kotlin/com/snowyghost/ovenlight/Mailbox.kt` and
+`DefaultRelay` in `connector/internal/push/relay.go` at it. `OVENLIGHT_RELAY_URL` replaces
+the connector's only with `OVENLIGHT_DEV=1`, for development.
+
 ### Invite links
 
 Invite links point at `https://ovenlight.app/join`, set in
