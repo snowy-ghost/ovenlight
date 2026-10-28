@@ -229,7 +229,7 @@ func TestUpdaterRefreshesTheUninstallScript(t *testing.T) {
 		t.Errorf("the next day: %v, %d downloads", err, srv.count(archive))
 	}
 
-	// With no folder, nothing is fetched; nor while the index names a later release, which
+	// Nothing is fetched with no folder, or while the index names a later release, which
 	// gives the folder its own script once it's in.
 	for _, latest := range []string{"1.2.0", "1.3.0"} {
 		srv.publish(latest, "1.1.0", "1.1.0", 2)
