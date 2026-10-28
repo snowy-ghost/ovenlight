@@ -1647,8 +1647,8 @@ func TestStoppingHoldsTheAlertForARestart(t *testing.T) {
 		d.pilot.setProof(signedTransaction(monthly, c.at.Add(300*24*time.Hour)))
 		d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}})
 		go d.heartbeatLoop()
-		waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) > 0 }, "a check-in")
-		clock.t = c.at
+		waitFor(t, func() bool { d.pilot.mu.Lock(); defer d.pilot.mu.Unlock(); return d.pilot.st.Watched != "" }, "a check-in taken")
+		clock.step(c.at.Sub(clock.now()))
 		if c.cut {
 			d.pilot.pokeHeartbeat()
 			<-arrived
