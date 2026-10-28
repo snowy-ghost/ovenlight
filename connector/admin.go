@@ -130,7 +130,7 @@ func (n *appNode) adminHandler() http.Handler {
 		}
 		writeError(w, http.StatusNotFound, codeNotFound, "no such screenshot")
 	})
-	if d != nil && d.pilot != nil {
+	if d != nil {
 		d.pilotRoutes(mux)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { // any other path or method

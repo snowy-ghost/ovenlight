@@ -3,8 +3,9 @@
 # its binaries (the updater's too), its ~/.local/bin link and the Keep Warm copies.
 # Node state, the app list, the updater's state (update.json, updates-off) and the logs
 # stay, so a reinstall needs no new logins; --purge deletes them too, with the stored API
-# credential, the guest records, the feedback inbox and the policy backups (the nodes then
-# stay in your tailnet, offline, until you remove them in the admin console).
+# credential, the guest records, Pilot Light's records (your phones' notification
+# registrations), the feedback inbox and the policy backups (the nodes then stay in your
+# tailnet, offline, until you remove them in the admin console).
 set -euo pipefail
 
 case "$(uname -s)" in
@@ -49,5 +50,5 @@ echo "removed $label and the Keep Warm copies"
 if [ "${1:-}" = "--purge" ]; then
   # The logs name guests, devices and your login.
   rm -rf "${data[@]}"
-  echo "deleted node state, config, the stored API credential, guest records, the feedback inbox, policy backups, the updater's record and settings, and logs"
+  echo "deleted node state, config, the stored API credential, guest records, Pilot Light's records (your phones' notification registrations), the feedback inbox, policy backups, the updater's record and settings, and logs"
 fi

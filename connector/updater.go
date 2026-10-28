@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,6 +72,9 @@ type updateState struct {
 	// failed: a download, a swap, or a trial that rolled back.
 	Updated *updateEvent   `json:"updated,omitempty"`
 	Failed  *updateFailure `json:"failed,omitempty"`
+	// Unpacked is the release whose uninstall script the one-line installers' folder was
+	// last given (refreshUninstall).
+	Unpacked string `json:"unpacked,omitempty"`
 }
 
 // updateEvent is an update from one version to another, and when.
@@ -145,15 +149,18 @@ type updater struct {
 	v    string // the running version
 	now  func() time.Time
 	swap func(pendingSwap) error
+	// unpacked is the folder the one-line installers unpack a release into,
+	// ~/ovenlight-connector, or "" for none.
+	unpacked string
 
 	mu    sync.Mutex // serializes checks, downloads and swaps: the loop's and update now's
 	st    updateState
 	ready string // the release extracted into next, waiting for its moment
 	next  string
-	// awake is since when the connector has been up and awake, and lastRan when the
-	// updater last looked. polls counts its looks, which a trial watches.
-	awake, lastRan time.Time
-	polls          atomic.Int64
+	// wake is when the updater last looked, and since when the connector has been up and
+	// awake. polls counts its looks, which a trial watches.
+	wake  wakeWatch
+	polls atomic.Int64
 }
 
 // newUpdater starts the updater from update.json. One it can't read would stop updates
@@ -171,6 +178,9 @@ func newUpdater(d *daemon) *updater {
 	}
 	u := &updater{d: d, base: updateBase, v: version(),
 		now: func() time.Time { return time.Now().Round(0) }, swap: d.swapIn, st: *st}
+	if home, err := os.UserHomeDir(); err == nil {
+		u.unpacked = filepath.Join(home, "ovenlight-connector")
+	}
 	u.start()
 	return u
 }
@@ -179,7 +189,7 @@ func newUpdater(d *daemon) *updater {
 // so a new release's first check comes within its trial.
 func (u *updater) start() {
 	now := u.now()
-	u.awake, u.lastRan = now, now
+	u.wake = wakeWatch{ran: now, awake: now}
 	if u.st.Since.IsZero() {
 		u.st.Since, u.st.Minute = now, rand.N(24*60)
 	}
@@ -205,18 +215,27 @@ func (u *updater) run(stop <-chan struct{}) {
 	}
 }
 
-// noteAwake notes that the updater runs at now, and returns since when the connector has
-// been up and awake. A poll that comes three minutes after the last, or before it, means
-// the computer slept (or its clock moved) in between, and it has been awake only since. A
-// poll that held u.mu that long looks the same, which only delays a swap. Go's timers stop
-// while the computer sleeps, so only the wall clock shows a sleep. u.mu is held.
-func (u *updater) noteAwake(now time.Time) time.Time {
-	if gap := now.Sub(u.lastRan); gap > 3*updateMinute || gap < 0 {
-		u.awake = now
+// wakeWatch tells, from a loop that runs every few minutes or more often, since when the
+// computer has been awake. Go's timers stop while the computer sleeps, so only the wall
+// clock shows a sleep: a run more than gap after the last, or before it, means the
+// computer slept (or its clock moved) in between, and has been awake only since.
+type wakeWatch struct{ ran, awake time.Time }
+
+// note notes a run at now and returns since when the computer has been awake.
+func (w *wakeWatch) note(now time.Time, gap time.Duration) time.Time {
+	if since := now.Sub(w.ran); !w.ran.IsZero() && (since > gap || since < 0) {
+		w.awake = now
 	}
-	u.lastRan = now
+	w.ran = now
+	return w.awake
+}
+
+// noteAwake notes that the updater runs at now, and returns since when the connector has
+// been up and awake. A poll that held u.mu three minutes looks like a sleep, which only
+// delays a swap. u.mu is held.
+func (u *updater) noteAwake(now time.Time) time.Time {
 	u.polls.Add(1)
-	return u.awake
+	return u.wake.note(now, 3*updateMinute)
 }
 
 // poll checks when a check is due, then takes the update the index held names a step
@@ -250,8 +269,10 @@ func (u *updater) poll(ctx context.Context) {
 	}
 	checked := false
 	if !now.Before(u.st.NextCheck) {
-		_, _, _, err := u.check(ctx)
-		checked = err == nil
+		_, _, idx, err := u.check(ctx)
+		if checked = err == nil; checked {
+			u.refreshUninstall(ctx, idx)
+		}
 	}
 	u.advance(ctx, checked)
 }
@@ -312,7 +333,7 @@ func (u *updater) advance(ctx context.Context, checked bool) {
 	if u.ready != p.target {
 		// A download waits as long after a start or a wake as the swap does, so a computer's
 		// short wakes in its sleep (a Mac's Power Nap) don't spend each night's try.
-		if now.Sub(u.awake) < quietFor {
+		if now.Sub(u.wake.awake) < quietFor {
 			return
 		}
 		// A failed download waits for the night, so it follows a check that worked: a start or
@@ -328,7 +349,7 @@ func (u *updater) advance(ctx context.Context, checked bool) {
 		}
 		return // its swap comes at a later poll
 	}
-	if !swapNow(now, p, u.d.lastRequestTime(now), u.awake) {
+	if !swapNow(now, p, u.d.lastRequestTime(now), u.wake.awake) {
 		return
 	}
 	data, sig, idx, err := u.check(ctx)
@@ -344,6 +365,49 @@ func (u *updater) advance(ctx context.Context, checked bool) {
 		return
 	}
 	u.apply(pendingSwap{Version: p.target, Next: u.next, Index: data, Sig: sig, Namespace: nsLatest})
+}
+
+// refreshUninstall gives the one-line installers' folder this release's uninstall script,
+// from its archive as idx, just checked, lists it. An update swaps only the binary, while
+// owners uninstall with the script in that folder, which has to remove what this release
+// keeps. It's done once per release, while updates are on and no trial runs. A folder
+// with no uninstall script is left alone, and an index that names a later release leaves
+// the script to that one.
+func (u *updater) refreshUninstall(ctx context.Context, idx *updateIndex) {
+	if u.unpacked == "" || u.st.Unpacked == u.v || idx.Latest != u.v || updatesOff(u.d.stateDir) || u.d.onTrial() {
+		return
+	}
+	script := filepath.Join(u.unpacked, uninstallScript())
+	if fi, err := os.Lstat(script); err == nil && fi.Mode().IsRegular() {
+		archive, err := downloadArchive(ctx, u.base, filepath.Dir(installedBinary(u.d.stateDir)), idx)
+		if err == nil {
+			defer os.Remove(archive)
+			next := script + ".next"
+			err = extractEntry(archive, strings.HasSuffix(archiveName(), ".zip"), "ovenlight-connector-"+u.v+"/"+uninstallScript(), next)
+			if err == nil {
+				if err = os.Rename(next, script); err != nil {
+					os.Remove(next)
+				}
+			}
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("updates: %s stays as it was: %v", script, err)
+			}
+			return
+		}
+		log.Printf("updates: %s is now %s's", script, u.v)
+	}
+	u.st.Unpacked = u.v
+	u.save()
+}
+
+// uninstallScript is this system's uninstall script, as a release ships it.
+func uninstallScript() string {
+	if runtime.GOOS == "windows" {
+		return "uninstall.ps1"
+	}
+	return "uninstall.sh"
 }
 
 // download fetches idx's latest release and takes its binary out into bin/ovenlight.next.

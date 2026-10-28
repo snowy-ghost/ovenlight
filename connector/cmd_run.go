@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -573,7 +574,8 @@ func tailLog(path string, n int) (string, error) {
 	return strings.Join(lines[max(0, len(lines)-n):], "\n") + "\n", nil
 }
 
-// readEnd reads the last limit bytes of a file, from the first whole line in them.
+// readEnd reads the last limit bytes of a file, from the first whole line in them, or
+// all of them when they hold part of one line.
 func readEnd(path string, limit int) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -588,14 +590,15 @@ func readEnd(path string, limit int) ([]byte, error) {
 	if from <= 0 {
 		return io.ReadAll(f)
 	}
-	data := make([]byte, limit)
-	if _, err := f.ReadAt(data, from); err != nil && err != io.EOF {
+	data := make([]byte, limit+1) // with the byte before, which says whether a line starts the window
+	if _, err := f.ReadAt(data, from-1); err != nil && err != io.EOF {
 		return nil, err
 	}
-	if i := strings.IndexByte(string(data), '\n'); i >= 0 {
-		return data[i+1:], nil
+	before, data := data[0], data[1:]
+	if i := bytes.IndexByte(data, '\n'); before != '\n' && i >= 0 && i+1 < len(data) {
+		data = data[i+1:]
 	}
-	return nil, nil
+	return data, nil
 }
 
 // followLog copies what is added to the log to w until stop closes, moving on to the new

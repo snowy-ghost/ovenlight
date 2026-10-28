@@ -26,9 +26,6 @@ type notifyRequest struct {
 
 // handlePilotControl answers the notify and pilot-light control commands.
 func (d *daemon) handlePilotControl(req controlRequest, reply controlReply) controlReply {
-	if d.pilot == nil {
-		return controlReply{Error: "this connector has no Pilot Light"}
-	}
 	switch req.Cmd {
 	case "notify":
 		if req.Notify == nil {
@@ -48,7 +45,7 @@ func (d *daemon) handlePilotControl(req controlRequest, reply controlReply) cont
 		if err != nil {
 			return controlReply{Error: err.Error()}
 		}
-		reply.Notified, reply.NotifyPhoneLimit = &sent.Devices, sent.PhoneLimit
+		reply.Notified = &sent
 	case "pilot-light":
 		if req.Alerts != nil {
 			if err := d.pilot.setAlerts(*req.Alerts); err != nil {
@@ -132,10 +129,7 @@ func cmdNotify(args []string) error {
 	if err != nil {
 		return daemonRequired(p, err)
 	}
-	sent := notified{PhoneLimit: reply.NotifyPhoneLimit}
-	if reply.Notified != nil {
-		sent.Devices = *reply.Notified
-	}
+	sent := *reply.Notified
 	if *asJSON {
 		return json.NewEncoder(os.Stdout).Encode(sent)
 	}
@@ -201,14 +195,17 @@ func upperFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// relayReasons are what the relay's refusal codes mean for this computer, as relayRefusal
-// words them.
+// relayReasons are what the relay's refusal codes mean for this computer, for status's
+// lines. relayRefusal words its errors from the same facts.
 var relayReasons = map[string]string{
-	push.CodeTooManyConnectors: "this purchase is in use on as many computers as it allows",
+	push.CodeTooManyConnectors: "this purchase is " + connectorLimit,
 	push.CodeNotSubscribed:     "it didn't accept this computer's purchase",
 	push.CodeRateLimited:       "it asked for a pause",
 	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
 }
+
+// connectorLimit is the relay's limit on the computers one purchase covers.
+const connectorLimit = "in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay"
 
 // clockAt is a time as the pilot lines show it, "3:04 PM", with its date when it isn't
 // today at now.
@@ -230,10 +227,7 @@ func pilotRelayLines(v *pilotView, now time.Time) []string {
 	var lines []string
 	if v.MailboxHeldUntil != nil {
 		why := fmt.Sprintf("the relay refused it (%s)", v.MailboxHeldFor)
-		switch v.MailboxHeldFor {
-		case push.CodeOverQuota:
-			why = relayReasons[push.CodeOverQuota]
-		case push.CodeRateLimited:
+		if v.MailboxHeldFor == push.CodeRateLimited {
 			why = "the relay asked for a pause"
 		}
 		lines = append(lines, fmt.Sprintf("Pilot Light's mailbox is paused until %s: %s.", clockAt(*v.MailboxHeldUntil, now), why))

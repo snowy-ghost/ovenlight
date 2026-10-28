@@ -27,6 +27,7 @@ const (
 	codeUnknownCaller = "unknown_caller" // the node doesn't know the device yet; worth another try
 	codeInternal      = "internal"
 	codeUnavailable   = "unavailable"
+	codeNotSubscribed = "not_subscribed" // notifications need Pilot Light
 )
 
 const errorHeader = "Ovenlight-Error"

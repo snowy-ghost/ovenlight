@@ -258,9 +258,7 @@ func (d *daemon) shutdown() {
 	}
 	d.mu.Unlock()
 	procs.Wait()
-	if d.pilot != nil {
-		d.pilot.counts.flush()
-	}
+	d.pilot.counts.flush()
 	if err := d.sh.saveOpened(); err != nil {
 		log.Printf("saving when guests last opened apps: %v", err)
 	}
@@ -500,9 +498,7 @@ type controlReply struct {
 	EnvError string `json:"envError,omitempty"`
 	// PilotLight is in the status, notify and pilot-light replies.
 	PilotLight *pilotView `json:"pilotLight,omitempty"`
-	Notified   *int       `json:"notified,omitempty"` // phones a notify went to
-	// NotifyPhoneLimit is the phones a notify is for that the relay held it back from.
-	NotifyPhoneLimit int `json:"notifyPhoneLimit,omitempty"`
+	Notified   *notified  `json:"notified,omitempty"` // where a notify went
 	// SelfUpdating is set when the connector updates itself (see selfUpdating).
 	SelfUpdating bool `json:"selfUpdating,omitempty"`
 }
@@ -574,10 +570,8 @@ func (d *daemon) handleControl(conn net.Conn) {
 		d.sh.mu.Unlock()
 		reply.Processes = d.procs.status()
 		reply.EnvError = d.procs.envError()
-		if d.pilot != nil {
-			v := d.pilotView()
-			reply.PilotLight = &v
-		}
+		v := d.pilotView()
+		reply.PilotLight = &v
 	case "notify", "pilot-light":
 		reply = d.handlePilotControl(req, reply)
 	case "share", "share-cancel", "guests", "guests-move", "revoke", "make-shareable", "health", "sync":

@@ -175,14 +175,7 @@ type sharing struct {
 	// a group link can't be asked about names without end. Memory is enough: a restart
 	// lets a few more.
 	nameTaken map[[2]string]int
-	now       func() time.Time // the clock the guest list is read by; time.Now when nil
-}
-
-func (sh *sharing) clock() time.Time {
-	if sh.now != nil {
-		return sh.now()
-	}
-	return time.Now()
+	now       func() time.Time // the clock the guest list is read by
 }
 
 func sharingPath(stateDir string) string { return filepath.Join(stateDir, sharingFileName) }
@@ -219,7 +212,7 @@ func openSharing(stateDir string) (*sharing, error) {
 	if err != nil {
 		return nil, err
 	}
-	sh := &sharing{path: sharingPath(stateDir), st: st}
+	sh := &sharing{path: sharingPath(stateDir), st: st, now: time.Now}
 	if st.OpenedSince.IsZero() {
 		// Saved with the first sync when there are guests to note, else with the first change.
 		sh.st.OpenedSince, sh.opened = time.Now(), len(st.Guests) > 0

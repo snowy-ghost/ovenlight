@@ -166,6 +166,10 @@ func requestTimeout(size int) time.Duration {
 	return 20*time.Second + time.Duration(size)*time.Second/(32<<10)
 }
 
+// relayClient follows no redirect, so the proof in a request's body goes to the relay
+// alone: a redirect is an answer like any other.
+var relayClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 // do sends one request carrying proof, reads up to max of the answer, hands Answered what
 // it says of the proof, and Done how it ended.
 func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any, max int64) (err error) {
@@ -189,7 +193,7 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 	if r.UserAgent != "" {
 		req.Header.Set("User-Agent", r.UserAgent)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := relayClient.Do(req)
 	if err != nil {
 		return err
 	}
