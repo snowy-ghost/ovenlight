@@ -1167,9 +1167,9 @@ final class PilotLightActivationTests: XCTestCase {
         let app = WebApp(name: "Chores", startURL: URL(string: "https://\(host)/")!, discovered: true)
         let body = try XCTUnwrap(registration.due(app)?.body)
         registration.answered(.registered(notifies: false), for: app.host, body: body, misses: nil)
-        store.took(["a.ts.net": try status(active: false), "b.ts.net": .tooOld], proof: "apple:jws")
+        store.took(["a.ts.net": try status(active: false), "b.ts.net": .tooOld], proof: "apple:jws", asked: store.alertAnswers)
         XCTAssertNil(registration.due(app), "no computer turned on")
-        store.took(["a.ts.net": try status(active: true)], proof: "apple:jws")
+        store.took(["a.ts.net": try status(active: true)], proof: "apple:jws", asked: store.alertAnswers)
         XCTAssertEqual(registration.due(app)?.body, body, "registered again")
     }
 
@@ -1442,7 +1442,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
         // A read sent before a change's answer doesn't put the older settings back.
         let store = PilotLightStore(), host = "a.ts.net"
         let before = try status(["active": false, "alerts": true, "alertsDefault": true])
-        store.took([host: .status(before)], proof: "apple:jws")
+        store.took([host: .status(before)], proof: "apple:jws", asked: store.alertAnswers)
         let asked = store.alertAnswers
         StubProtocol.answers = ["/v1/pilot-light/alerts": (200, [:], Data(#"{"active": false, "apps": [], "alerts": false, "alertsDefault": false, "quiet": {"from": "23:00", "to": "07:00"}, "utcOffset": -300}"#.utf8))]
         let wanted = SleepAlert(on: false, isDefault: false, quiet: night)
@@ -1539,7 +1539,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
     func testARefusedChangeShowsTheComputersWords() async throws {
         let store = PilotLightStore(), host = "a.ts.net"
         let last = try status(["active": false, "alerts": true, "alertsDefault": true])
-        store.took([host: .status(last)], proof: "apple:jws")
+        store.took([host: .status(last)], proof: "apple:jws", asked: store.alertAnswers)
         StubProtocol.answers = ["/v1/pilot-light/alerts": (400, ["Ovenlight-Error": "bad_request"],
                                                           Data(#"{"error":"quiet hours can't be longer than 23 hours","code":"bad_request"}"#.utf8))]
         let change = try XCTUnwrap(SleepAlert.change(from: SleepAlert(last), to: SleepAlert(on: false, isDefault: false, quiet: nil)))

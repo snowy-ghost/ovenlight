@@ -318,10 +318,10 @@ final class PilotLightStore: ObservableObject {
     /// computers next answer. Once one has Pilot Light on, every app registers again, as at a
     /// return to the front, and its connector's answer says `notifies`, which the mailbox and
     /// background refresh go by.
-    func took(_ answers: [String: Computer], proof: String, asked: [String: Int]? = nil) {
+    func took(_ answers: [String: Computer], proof: String, asked: [String: Int]) {
         for (host, computer) in answers {
             if case .status = computer { sent[host] = proof }
-            computers[host] = asked.map { newer(computer, on: host, asked: $0) } ?? computer
+            computers[host] = newer(computer, on: host, asked: asked)
         }
         guard answers.values.contains(where: { if case .status(let status) = $0 { status.active } else { false } }) else { return }
         PushRegistration.shared.cameToFront()
