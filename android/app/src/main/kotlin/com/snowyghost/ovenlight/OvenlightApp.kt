@@ -314,8 +314,8 @@ class AppModel(context: Context) {
     }
 
     /** A change to a computer's sleep alert, from the Pilot Light screen. */
-    fun changeSleepAlert(host: String, change: SleepAlertChange) {
-        scope.launch { pilotLight.changeAlert(host, change) }
+    fun changeSleepAlert(host: String, wanted: SleepAlert) {
+        scope.launch { pilotLight.changeAlert(host, wanted) }
     }
 
     /** Restore purchases. */

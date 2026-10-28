@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -79,13 +81,15 @@ data class PilotLightStatus(
         fun decode(json: JsonElement): PilotLightStatus {
             val fields = json.jsonObject
             fun flag(key: String) = (fields[key] as? JsonPrimitive)?.content == "true"
+            fun bool(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
             val apps = runCatching { EachDecoded.decode(fields.getValue("apps"), AppEntry).elements }.getOrDefault(emptyList())
             return PilotLightStatus(
                 flag("active"), flag("refused"), fields.string("proof")?.takeIf { it.isNotEmpty() }, apps,
                 expires = runCatching { fields.date("expires") }.getOrNull(),
-                sleepAlert = (fields["alerts"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull?.let { on ->
+                // A connector from before the settings could change sends `alerts` without `alertsDefault`: it has none.
+                sleepAlert = bool("alerts")?.let { on ->
                     SleepAlert(
-                        on, byDefault = flag("alertsDefault"), quiet = QuietHours.decode(fields["quiet"]),
+                        on, byDefault = bool("alertsDefault") ?: return@let null, quiet = QuietHours.decode(fields["quiet"]),
                         utcOffset = runCatching { fields.int("utcOffset")?.toInt() }.getOrNull(),
                     )
                 },
@@ -120,16 +124,20 @@ data class SleepAlert(
     val byDefault: Boolean = false,
     val quiet: QuietHours? = null,
     val utcOffset: Int? = null,
-) {
-    /** As it will be once the computer takes [change]. */
-    fun taking(change: SleepAlertChange): SleepAlert = when (change) {
-        is SleepAlertChange.Alert -> copy(on = change.on, byDefault = false)
-        is SleepAlertChange.Quiet -> copy(quiet = change.hours)
-    }
-}
+)
 
 /** Quiet hours: one daily window, which may cross midnight. */
 data class QuietHours(val from: LocalTime, val to: LocalTime) {
+    /** Why the connector would refuse the window, which then isn't sent. */
+    val problem: String? get() {
+        val minutes = Math.floorMod(Duration.between(from, to).toMinutes(), 24 * 60L)
+        return when {
+            minutes == 0L -> PilotLightCopy.QUIET_SAME_TIME
+            minutes > 23 * 60 -> PilotLightCopy.QUIET_TOO_LONG
+            else -> null
+        }
+    }
+
     val json: JsonObject get() = JsonObject(mapOf("from" to JsonPrimitive(wire(from)), "to" to JsonPrimitive(wire(to))))
 
     companion object {
@@ -151,17 +159,18 @@ data class QuietHours(val from: LocalTime, val to: LocalTime) {
     }
 }
 
-/** One change to a computer's sleep alert, which `PUT /v1/pilot-light/alerts` takes on its own, leaving the rest. */
-sealed interface SleepAlertChange {
-    data class Alert(val on: Boolean) : SleepAlertChange
-
-    /** Quiet hours set, or off when [hours] is null. */
-    data class Quiet(val hours: QuietHours?) : SleepAlertChange
-
-    /** The request's body: only what changed. */
-    val body: JsonObject get() = when (this) {
-        is Alert -> JsonObject(mapOf("on" to JsonPrimitive(on)))
-        is Quiet -> JsonObject(mapOf("quiet" to (hours?.json ?: JsonNull)))
+/**
+ * A change to a computer's sleep alert, which `PUT /v1/pilot-light/alerts` takes: what differs
+ * between [from], its last answer, and [to], the settings wanted. The rest stays as it is there.
+ */
+data class SleepAlertChange(val from: SleepAlert, val to: SleepAlert) {
+    /** The request's body: only what differs, or null when nothing does, or the window is one the connector refuses. */
+    val body: JsonObject? get() {
+        val fields = buildMap {
+            if (to.on != from.on) put("on", JsonPrimitive(to.on))
+            if (to.quiet != from.quiet && to.quiet?.problem == null) put("quiet", to.quiet?.json ?: JsonNull)
+        }
+        return if (fields.isEmpty()) null else JsonObject(fields)
     }
 }
 
@@ -179,7 +188,10 @@ sealed interface PilotLightAnswer {
 
     data object TooOld : PilotLightAnswer
 
-    /** Not reached, or an answer this version can't use. */
+    /** The computer answered with an error, or a reply this version can't read: [message] says so, as the app shows a connector's words. */
+    data class Refused(val message: String) : PilotLightAnswer
+
+    /** Not reached. */
     data object Failed : PilotLightAnswer
 }
 
@@ -610,13 +622,14 @@ class PilotLightStore(
      */
     suspend fun look(apps: List<WebApp>) {
         lastLook = now()
+        val asked = alertAnswers.toMap()
         val answers = coroutineScope { computers.hosts(apps).map { host -> async { host to computers.pilotLight(host) } }.awaitAll() }
         val found = mutableMapOf<String, PilotLightComputer>()
         for ((host, answer) in answers) {
             when (answer) {
-                is PilotLightAnswer.Status -> found[host] = PilotLightComputer.Status(answer.status)
+                is PilotLightAnswer.Status -> found[host] = PilotLightComputer.Status(newer(host, answer.status, asked))
                 PilotLightAnswer.TooOld -> found[host] = PilotLightComputer.TooOld
-                PilotLightAnswer.Failed -> mutableComputers.value[host]?.let { found[host] = it }
+                is PilotLightAnswer.Refused, PilotLightAnswer.Failed -> mutableComputers.value[host]?.let { found[host] = it }
             }
         }
         // One that didn't answer, asleep since before this launch say, stays on if it was when it
@@ -627,7 +640,10 @@ class PilotLightStore(
             if (host !in found && isOn(computer) && !lapsed(computer, clock()) && owned?.contains(host) != false) found[host] = computer
         }
         setComputers(found)
-        mutableAway.value = found.keys - answers.filter { it.second != PilotLightAnswer.Failed }.map { it.first }.toSet()
+        // A computer whose change answered meanwhile is as that answer left it.
+        val changed = found.keys.filter { alertAnswers[it] != asked[it] }.toSet()
+        val answered = answers.filter { it.second is PilotLightAnswer.Status || it.second == PilotLightAnswer.TooOld }.map { it.first }.toSet()
+        mutableAway.value = (found.keys - answered - changed) + (mutableAway.value intersect changed)
         forward()
         val hadOne = boughtHere || mutableComputers.value.values.any { computer ->
             (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof?.startsWith("play:") == true } == true
@@ -644,15 +660,60 @@ class PilotLightStore(
         look(apps)
     }
 
-    /** Changes a computer's sleep alert: its answer shows, and one that doesn't answer is away. */
-    suspend fun changeAlert(host: String, change: SleepAlertChange) {
-        when (val answer = computers.alerts(host, change)) {
-            is PilotLightAnswer.Status -> {
-                mutableAway.value -= host
-                setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
+    private val mutableAlertsWanted = MutableStateFlow<Map<String, SleepAlert>>(emptyMap())
+
+    /** Sleep alerts as changed here, by host, ahead of the computer's answer. */
+    val alertsWanted: StateFlow<Map<String, SleepAlert>> = mutableAlertsWanted
+
+    private val mutableAlertProblems = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** The connector's words for the last change it refused, by host, until the next change. */
+    val alertProblems: StateFlow<Map<String, String>> = mutableAlertProblems
+
+    /** Sleep alert changes go one at a time. */
+    private val alertSending = Mutex()
+
+    /** How many changes each computer has answered: an answer to a request sent before the last of them has older settings. */
+    private val alertAnswers = mutableMapOf<String, Int>()
+
+    /**
+     * Changes a computer's sleep alert to [wanted], which shows at once. Changes go one after
+     * another, each sending only what differs from the computer's last answer by then. One it
+     * refuses puts its last answer back and shows its words, and one it doesn't answer marks it
+     * away.
+     */
+    suspend fun changeAlert(host: String, wanted: SleepAlert) {
+        mutableAlertsWanted.value += host to wanted
+        mutableAlertProblems.value -= host
+        alertSending.withLock {
+            val want = mutableAlertsWanted.value[host] ?: return
+            val last = (mutableComputers.value[host] as? PilotLightComputer.Status)?.status?.sleepAlert
+            val change = last?.let { SleepAlertChange(it, want) }?.takeIf { it.body != null }
+            if (change == null) {
+                mutableAlertsWanted.value -= host
+                return
             }
-            else -> mutableAway.value += host
+            val answer = computers.alerts(host, change)
+            alertAnswers[host] = (alertAnswers[host] ?: 0) + 1
+            // A change made meanwhile goes next; one the computer didn't take goes with this one.
+            if (answer !is PilotLightAnswer.Status || mutableAlertsWanted.value[host] == want) mutableAlertsWanted.value -= host
+            when (answer) {
+                is PilotLightAnswer.Status -> {
+                    mutableAway.value -= host
+                    setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
+                }
+                is PilotLightAnswer.Refused -> mutableAlertProblems.value += host to answer.message
+                // No answer. (A connector without the settings would answer 404, but has no row to change them.)
+                PilotLightAnswer.Failed, PilotLightAnswer.TooOld -> mutableAway.value += host
+            }
         }
+    }
+
+    /** [status], answered to a request sent before a sleep alert change's answer, with that answer's newer settings. */
+    private fun newer(host: String, status: PilotLightStatus, asked: Map<String, Int>): PilotLightStatus {
+        if (alertAnswers[host] == asked[host]) return status
+        val changed = (mutableComputers.value[host] as? PilotLightComputer.Status)?.status ?: return status
+        return status.copy(sleepAlert = changed.sleepAlert)
     }
 
     /** The computers that take a purchase and have none the relay takes. */
@@ -674,14 +735,15 @@ class PilotLightStore(
         for ((host, computer) in mutableComputers.value) {
             val status = (computer as? PilotLightComputer.Status)?.status ?: continue
             if (status.active || sent[host]?.let { (handed, at) -> handed == proof && now() - at < HAND_AGAIN_EVERY } == true) continue
+            val asked = alertAnswers.toMap()
             when (val answer = computers.pilotLight(host, proof)) {
                 is PilotLightAnswer.Status -> {
                     sent[host] = proof to now()
-                    setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
+                    setComputers(mutableComputers.value + (host to PilotLightComputer.Status(newer(host, answer.status, asked))))
                     if (answer.status.active) turnedOnOne = true
                 }
                 PilotLightAnswer.TooOld -> setComputers(mutableComputers.value + (host to PilotLightComputer.TooOld))
-                PilotLightAnswer.Failed -> {}
+                is PilotLightAnswer.Refused, PilotLightAnswer.Failed -> {}
             }
         }
         if (turnedOnOne) turnedOn()
@@ -853,7 +915,7 @@ object PilotLightCopy {
     const val MANAGE = "Manage subscription"
     const val SEE_PILOT_LIGHT = "See Pilot Light"
     const val TEST_TITLE = "Pilot Light is on"
-    const val TEST_BODY = "Notifications from your apps arrive like this, and you’ll get one when your computer can’t be reached."
+    const val TEST_BODY = "Notifications from your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     const val HEADLINE = "When your computer sleeps, Pilot Light stays lit."
     val pitch = listOf(
         "Even while your computer sleeps, your apps open as you left them, and so do invites you send to someone.",
@@ -970,7 +1032,9 @@ object PilotLightCopy {
 
     /** Under the sleep alert's switch while the owner never set it: why it's on or off. */
     const val DEFAULT_OFF = "Off, since it runs on a battery: closing a laptop puts it to sleep."
-    const val DEFAULT_ON = "On, since it has no battery."
+    const val DEFAULT_ON = "On, since it isn’t a laptop that sleeps when closed."
+    const val QUIET_SAME_TIME = "Quiet hours can’t start and end at the same time."
+    const val QUIET_TOO_LONG = "Quiet hours can’t be longer than 23 hours."
 
     /** The computer the sleep alert's sheet speaks of: its [name], as the sleep alert gives it, or by its apps. */
     fun computer(name: String?, apps: List<String>) = name?.takeIf { it.isNotBlank() } ?: byApps(apps)

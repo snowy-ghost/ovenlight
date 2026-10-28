@@ -100,12 +100,38 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     /** Each change to a sleep alert, by host. */
     val alertChanges = mutableListOf<Pair<String, SleepAlertChange>>()
 
+    /** The connector's words for a change it refuses, by host. */
+    val alertRefusals = mutableMapOf<String, String>()
+
+    /** Holds each change until it completes, when set. */
+    var alertGate: CompletableDeferred<Unit>? = null
+
+    /** Changes sent and not yet answered. */
+    var alertsInFlight = 0
+
     override suspend fun alerts(host: String, change: SleepAlertChange): PilotLightAnswer {
+        alertsInFlight += 1
+        try {
+            alertGate?.await()
+        } finally {
+            alertsInFlight -= 1
+        }
         if (host in unreachable) return PilotLightAnswer.Failed
+        alertRefusals[host]?.let { return PilotLightAnswer.Refused(it) }
         val status = statuses[host] ?: return PilotLightAnswer.Failed
         alertChanges += host to change
         return PilotLightAnswer.Status(status.copy(sleepAlert = (status.sleepAlert ?: SleepAlert(on = true)).taking(change))).also { statuses[host] = it.status }
     }
+}
+
+/** As a connector takes [change]: the fields its body names, and an `on` it names is the owner's own. */
+internal fun SleepAlert.taking(change: SleepAlertChange): SleepAlert {
+    val body = change.body ?: return this
+    return copy(
+        on = (body["on"] as? JsonPrimitive)?.content?.toBooleanStrict() ?: on,
+        byDefault = byDefault && "on" !in body,
+        quiet = if ("quiet" in body) change.to.quiet else quiet,
+    )
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1076,7 +1102,10 @@ class PilotLightTests {
         val client = AdminClient("chores.example.ts.net") { requests += it; answer }
         assertEquals(PilotLightAnswer.TooOld, client.pilotLight())
         answer = FetchResponse(404, "Not Found".toByteArray())
-        assertEquals("a 404 that isn't the connector's", PilotLightAnswer.Failed, client.pilotLight())
+        assertEquals(
+            "a 404 that isn't the connector's",
+            PilotLightAnswer.Refused("The Ovenlight connector on this computer returned an error (404). Run ovenlight doctor there."), client.pilotLight(),
+        )
         answer = FetchResponse(200, """{"active":true,"proof":"apple:jws","apps":[]}""".toByteArray())
         assertEquals(PilotLightAnswer.Status(PilotLightStatus(active = true, proof = "apple:jws")), client.pilotLight("play:t1"))
         assertEquals(listOf("GET", "GET", "PUT"), requests.map { it.method })
@@ -1108,5 +1137,44 @@ class PilotLightTests {
     fun testAShortWaitIsLessThanAMinute() {
         val decoded = status("""[{"slug":"recipes","waits":[{"name":"Sam","seconds":25,"at":"2026-10-23T18:30:00Z"}]}]""")
         assertEquals("Sam waited less than a minute to join.", PilotLightCopy.counts(decoded.status.apps[0]))
+    }
+
+    /**
+     * Changes from the sheet go one after another, each sending only what differs from the
+     * computer's last answer by then, while the settings wanted show at once. A look sent before
+     * a change's answer doesn't put the older settings back.
+     */
+    @Test
+    fun testSleepAlertChangesGoOneAfterAnother() = runTest {
+        val mac = "mac.t.ts.net"
+        val computers = FakeComputers(mac to PilotLightStatus(active = true, sleepAlert = SleepAlert(on = true, byDefault = true)))
+        val store = PilotLightStore(MemoryStore(), computers, makeBilling = { error("no billing") }, scope = this)
+        store.look(emptyList())
+        val gate = CompletableDeferred<Unit>()
+        computers.alertGate = gate
+        val night = SleepAlert(on = true, quiet = QuietHours.NIGHT)
+        launch { store.changeAlert(mac, night) }
+        runCurrent()
+        val off = night.copy(on = false)
+        launch { store.changeAlert(mac, off) }
+        runCurrent()
+        assertEquals("one at a time", 1, computers.alertsInFlight)
+        assertEquals("the latest shows at once", off, store.alertsWanted.value[mac])
+        // A look sent now is answered with the settings from before.
+        computers.gate = CompletableDeferred()
+        val looking = launch { store.look(emptyList()) }
+        runCurrent()
+        computers.alertGate = null
+        gate.complete(Unit)
+        runCurrent()
+        computers.gate!!.complete(Unit)
+        looking.join()
+        assertEquals(
+            listOf("""{"quiet":{"from":"23:00","to":"07:00"}}""", """{"on":false}"""),
+            computers.alertChanges.map { (_, change) -> change.body.toString() },
+        )
+        assertEquals(SleepAlert(on = false, quiet = QuietHours.NIGHT), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
+        assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
+        assertEquals(emptySet<String>(), store.away.value)
     }
 }

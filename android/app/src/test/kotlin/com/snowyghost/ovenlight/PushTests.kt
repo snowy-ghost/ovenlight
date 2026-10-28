@@ -1111,4 +1111,31 @@ class PushMessageTests {
         assertTrue(PushPresentation.of(down, sealedAt.plusSeconds(46 * 60), seenBefore = false)!!.quiet)
         assertTrue("shown already", PushPresentation.of(down, sealedAt.plusSeconds(60), seenBefore = true)!!.quiet)
     }
+
+    /**
+     * The phone keeps the owner's quiet hours too: an alert that arrives more than 5 minutes
+     * before its `until`, from a relay that didn't hold it, comes quietly. Within 5 minutes of
+     * it, it sounds.
+     */
+    @Test
+    fun testAnAlertBeforeTheEndOfQuietHoursComesQuietly() {
+        val at = 1_760_300_000L
+        val until = at + 8 * 3600
+        val alert = message("""{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "$computerKey", "id": "d", "at": $at, "until": $until}""")
+        assertTrue("an hour into quiet hours", PushPresentation.of(alert, Instant.ofEpochSecond(at + 3600), seenBefore = false)!!.quiet)
+        assertTrue("6 minutes before they end", PushPresentation.of(alert, Instant.ofEpochSecond(until - 6 * 60), seenBefore = false)!!.quiet)
+        assertFalse("4 minutes before they end", PushPresentation.of(alert, Instant.ofEpochSecond(until - 4 * 60), seenBefore = false)!!.quiet)
+        assertFalse("as they end", PushPresentation.of(alert, Instant.ofEpochSecond(until), seenBefore = false)!!.quiet)
+    }
+
+    /** An all-clear with no key would replace nothing: it shows nothing. */
+    @Test
+    fun testAnUpWithoutAKeyShowsNothing() {
+        val at = Instant.ofEpochSecond(1_760_300_000)
+        for (key in listOf("", ""","key":""""")) {
+            val up = message("""{"v":1,"kind":"up","computer":"Riley’s Mac"$key,"id":"u1","at":1760300000}""")
+            assertEquals(null, PushPresentation.of(up, at, seenBefore = false))
+        }
+        assertEquals(PushCopy.backTitle("Riley’s Mac"), PushPresentation.of(message("""{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":1760300000}"""), at, seenBefore = false)?.title)
+    }
 }

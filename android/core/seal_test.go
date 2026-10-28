@@ -46,10 +46,38 @@ func TestOpensThePushVectors(t *testing.T) {
 		t.Fatal("no vectors")
 	}
 	priv := decode(t, f.PrivateKey)
+	// The sleep alert's key and until, and its all-clear under the same key, as the phones read them.
+	type message struct {
+		Kind     string `json:"kind"`
+		Computer string `json:"computer"`
+		Key      string `json:"key"`
+		ID       string `json:"id"`
+		At       int64  `json:"at"`
+		Until    int64  `json:"until"`
+	}
+	var down, up *message
 	for i, v := range f.Vectors {
-		if got, err := OpenPush(priv, v.Sealed); err != nil || string(got) != v.Plain {
+		got, err := OpenPush(priv, v.Sealed)
+		if err != nil || string(got) != v.Plain {
 			t.Errorf("vector %d opened as %s, %v", i, got, err)
+			continue
 		}
+		var m message
+		if err := json.Unmarshal(got, &m); err != nil {
+			t.Fatalf("vector %d: %v", i, err)
+		}
+		switch {
+		case m.Kind == "down" && m.Key != "":
+			down = &m
+		case m.Kind == "up":
+			up = &m
+		}
+	}
+	if down == nil || len(down.Key) != 22 || down.Until <= down.At {
+		t.Errorf("no down with a 22-character key and an until after its at: %+v", down)
+	}
+	if up == nil || down == nil || up.Key != down.Key || up.Computer != down.Computer || up.ID == "" || up.ID == down.ID || up.At <= down.At {
+		t.Errorf("no up under the down's key, for its computer, with its own id and a later at: %+v", up)
 	}
 }
 

@@ -23,7 +23,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDialog
+import androidx.compose.material3.TimePickerDialogDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.Button
@@ -47,11 +50,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -84,8 +90,12 @@ data class PilotLightScreenState(
     val computers: Map<String, PilotLightComputer> = emptyMap(),
     /** The computers that didn't answer: their sleep alert shows read-only, since the connector holds it. */
     val away: Set<String> = emptySet(),
-    /** Sends one change to a computer's sleep alert. */
-    val changeAlert: (host: String, change: SleepAlertChange) -> Unit = { _, _ -> },
+    /** Changes a computer's sleep alert to the settings wanted. */
+    val changeAlert: (host: String, wanted: SleepAlert) -> Unit = { _, _ -> },
+    /** Sleep alerts as changed here, by host, ahead of the computer's answer. */
+    val alertsWanted: Map<String, SleepAlert> = emptyMap(),
+    /** The connector's words for a change it refused, by host. */
+    val alertProblems: Map<String, String> = emptyMap(),
     /** The phone's offset from UTC now, in minutes, so quiet hours say when the computer's time differs. */
     val phoneOffset: Int = ZoneId.systemDefault().rules.getOffset(Instant.now()).totalSeconds / 60,
     /** The owner's apps on a computer, by its admin host. */
@@ -115,6 +125,8 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
     val pending by store.pending.collectAsState()
     val computers by store.computerStates.collectAsState()
     val away by store.away.collectAsState()
+    val alertsWanted by store.alertsWanted.collectAsState()
+    val alertProblems by store.alertProblems.collectAsState()
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     val problem by store.problem.collectAsState()
     val ready by store.ready.collectAsState()
@@ -124,6 +136,7 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
         ready = ready, plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
         willAutoRenew = purchase?.autoRenewing != false, pending = pending, computers = computers, away = away, changeAlert = model::changeSleepAlert,
+        alertsWanted = alertsWanted, alertProblems = alertProblems,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
         appsOn = { host -> machines.firstOrNull { it.adminHost == host }?.apps?.map { it.name }.orEmpty() },
         name = { slug, host ->
@@ -294,8 +307,9 @@ private fun Computers(state: PilotLightScreenState) {
         }
         ModalBottomSheet(onDismissRequest = { sheetFor = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), dragHandle = { SheetDragHandle() }) {
             SleepAlertSheet(
-                PilotLightCopy.computer(status.computer, state.appsOn(host)), PilotLightCopy.computerFirst(status.computer, state.appsOn(host)), alert, away = host in state.away, phoneOffset = state.phoneOffset, is24Hour = is24Hour,
-                change = { state.changeAlert(host, it) },
+                PilotLightCopy.computer(status.computer, state.appsOn(host)), PilotLightCopy.computerFirst(status.computer, state.appsOn(host)),
+                state.alertsWanted[host] ?: alert, state.alertProblems[host], away = host in state.away, phoneOffset = state.phoneOffset, is24Hour = is24Hour,
+                take = { state.changeAlert(host, it) },
             )
         }
     }
@@ -303,18 +317,16 @@ private fun Computers(state: PilotLightScreenState) {
 
 /**
  * A computer's sleep alert: the switch, with why it's on or off while the owner never set it,
- * and while it's on, quiet hours, in the computer's own time. Each change goes to the computer
- * on its own; read-only while the computer can't be reached, since its connector holds them.
+ * and while it's on, quiet hours, in the computer's own time. [shown]: as changed here, ahead
+ * of the computer's answer, and [problem]: its words for a change it refused. Read-only while
+ * the computer can't be reached, since its connector holds them.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SleepAlertSheet(computer: String, computerFirst: String, alert: SleepAlert, away: Boolean, phoneOffset: Int, is24Hour: Boolean, change: (SleepAlertChange) -> Unit) {
-    // A change shows at once. The computer's answer replaces it, and one it doesn't answer leaves the sheet read-only, as it was.
-    var shown by remember(alert, away) { mutableStateOf(alert) }
-    val take = { next: SleepAlertChange ->
-        shown = shown.taking(next)
-        change(next)
-    }
+private fun SleepAlertSheet(
+    computer: String, computerFirst: String, shown: SleepAlert, problem: String?, away: Boolean, phoneOffset: Int, is24Hour: Boolean,
+    take: (SleepAlert) -> Unit,
+) {
     // The end of the window being picked: true for From.
     var picking by remember { mutableStateOf<Boolean?>(null) }
     val rowColors = ListItemDefaults.colors(containerColor = LocalOvenColors.current.groupedRow)
@@ -326,6 +338,7 @@ private fun SleepAlertSheet(computer: String, computerFirst: String, alert: Slee
             Text(PilotLightCopy.SLEEP_ALERT, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() })
             if (away) Footer(PilotLightCopy.changeWhileOnline(computer))
         }
+        problem?.let { SharingError(it) }
         SettingsGroup {
             row { shape ->
                 ListItem(
@@ -337,7 +350,7 @@ private fun SleepAlertSheet(computer: String, computerFirst: String, alert: Slee
                     },
                     trailingContent = { Switch(checked = shown.on, onCheckedChange = null, enabled = !away) },
                     colors = rowColors,
-                    modifier = Modifier.clip(shape).toggleable(shown.on, enabled = !away, role = Role.Switch) { take(SleepAlertChange.Alert(it)) },
+                    modifier = Modifier.clip(shape).toggleable(shown.on, enabled = !away, role = Role.Switch) { take(shown.copy(on = it, byDefault = false)) },
                 )
             }
         }
@@ -357,7 +370,7 @@ private fun SleepAlertSheet(computer: String, computerFirst: String, alert: Slee
                         trailingContent = { Switch(checked = quiet != null, onCheckedChange = null, enabled = !away) },
                         colors = rowColors,
                         modifier = Modifier.clip(shape).toggleable(quiet != null, enabled = !away, role = Role.Switch) {
-                            take(SleepAlertChange.Quiet(if (it) QuietHours.NIGHT else null))
+                            take(shown.copy(quiet = if (it) QuietHours.NIGHT else null))
                         },
                     )
                 }
@@ -381,21 +394,24 @@ private fun SleepAlertSheet(computer: String, computerFirst: String, alert: Slee
     if (quiet != null && from != null) {
         val start = if (from) quiet.from else quiet.to
         val picker = rememberTimePickerState(start.hour, start.minute, is24Hour)
-        AlertDialog(
+        val time = LocalTime.of(picker.hour, picker.minute)
+        val hours = if (from) quiet.copy(from = time) else quiet.copy(to = time)
+        TimePickerDialog(
             onDismissRequest = { picking = null },
             title = { Text(if (from) PilotLightCopy.FROM else PilotLightCopy.TO) },
-            text = { TimePicker(picker) },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = hours.problem == null, onClick = {
                     picking = null
-                    val time = LocalTime.of(picker.hour, picker.minute)
-                    val hours = if (from) quiet.copy(from = time) else quiet.copy(to = time)
-                    // A window of no length is none: the connector refuses it.
-                    if (hours != quiet && hours.from != hours.to) take(SleepAlertChange.Quiet(hours))
+                    if (hours != quiet) take(shown.copy(quiet = hours))
                 }) { Text(stringResource(R.string.ok)) }
             },
             dismissButton = { TextButton(onClick = { picking = null }) { Text(stringResource(R.string.cancel)) } },
-        )
+        ) {
+            // Above the picker, which large text can push past the dialog's end.
+            hours.problem?.let { Warning(it, Modifier.padding(bottom = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
+            // The dial needs the height: a phone on its side types the time.
+            if (LocalConfiguration.current.screenHeightDp.dp < TimePickerDialogDefaults.MinHeightForTimePicker) TimeInput(picker) else TimePicker(picker)
+        }
     }
 }
 
