@@ -358,7 +358,7 @@ const askRenewalEvery = time.Hour
 // on grace, is asked about again hourly. A refused one is asked about only once a phone
 // hands it on again (see setProof), as a Play purchase back from account hold keeps its
 // token.
-func (p *pilot) askRenewal() {
+func (p *pilot) askRenewal(ctx context.Context) {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now()
 	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
@@ -373,8 +373,6 @@ func (p *pilot) askRenewal() {
 	if !due {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	_, err := p.relay.Send(ctx, proof, p.connectorID(), nil)
 	if err != nil {
 		log.Printf("Pilot Light: asking the relay whether the purchase renewed: %v", err)
@@ -894,7 +892,9 @@ func (d *daemon) heartbeatLoop() {
 	for {
 		p.noteAwake()
 		d.heartbeat()
-		p.askRenewal() // after the check-in, whose answer may have said it renewed
+		ctx, cancel := d.untilStop(30 * time.Second)
+		p.askRenewal(ctx) // after the check-in, whose answer may have said it renewed
+		cancel()
 		select {
 		case <-d.stopping():
 			d.stopHeartbeat()
@@ -903,6 +903,20 @@ func (d *daemon) heartbeatLoop() {
 		case <-p.poke:
 		}
 	}
+}
+
+// untilStop is a context for one of the loop's requests to the relay, which ends as the
+// connector stops, so the loop goes on to send the stop before the process exits.
+func (d *daemon) untilStop(timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	go func() {
+		select {
+		case <-d.stopping():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 // noteAwake notes that the heartbeat loop runs now. A run more than 3 minutes after the
@@ -958,7 +972,7 @@ func (d *daemon) heartbeat() {
 		return
 	}
 	p.dirty.Store(false)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := d.untilStop(30 * time.Second)
 	defer cancel()
 	// A watch no longer wanted (the alert off, the purchase forgotten) stops under the
 	// proof that holds it.

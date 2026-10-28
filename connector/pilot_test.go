@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1565,6 +1567,54 @@ func TestTheLoopStopsLast(t *testing.T) {
 	}
 }
 
+// A check-in under way as the connector stops ends with the stop, so the loop still sends
+// the stop itself, and a deliberate stop brings no sleep alert.
+func TestStoppingCutsASlowCheckIn(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	if d.pilot.st.Watched == "" {
+		t.Fatal("the relay isn't watching")
+	}
+	arrived, done := make(chan struct{}, 1), make(chan struct{})
+	var stops atomic.Int32
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/heartbeat/stop" {
+			stops.Add(1)
+			w.Write([]byte(`{}`))
+			return
+		}
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-done:
+		}
+	}))
+	defer slow.Close()
+	defer close(done) // first, so Close needn't wait on the check-in
+	d.pilot.relay.Base = slow.URL
+	clock.add(d.pilot.every)
+	go d.heartbeatLoop()
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no check-in")
+	}
+	close(d.stopping())
+	select {
+	case <-d.pilot.loopDone:
+	case <-time.After(6 * time.Second):
+		t.Fatal("the loop is still in its check-in")
+	}
+	if stops.Load() != 1 {
+		t.Errorf("%d stops", stops.Load())
+	}
+}
+
 func samDevAfterClaim(t *testing.T, d *daemon) Identity {
 	claimSam(t, d)
 	return samDev
@@ -1839,7 +1889,7 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	clock.add(day(0).Sub(clock.now()))
 	d.pilot.setProof("play:a")
 	d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if asks() != 0 {
 		t.Fatal("asked while the purchase counts")
 	}
@@ -1847,20 +1897,20 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	// Past its until, before anyone has asked, it's still on, and the next pass asks.
 	clock.add(day(30).Sub(clock.now()))
 	covered("at its until", true)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if asks() != 1 || relay.calls("/v1/send")[1].Body["proof"] != "play:a" {
 		t.Fatalf("asks %d", asks())
 	}
 	// The relay counting it on grace answers the same until: asked again only hourly.
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	clock.add(59 * time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if asks() != 1 {
 		t.Fatalf("grace answers asked %d times", asks())
 	}
 	covered("on grace", true)
 	clock.add(time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if asks() != 2 {
 		t.Fatalf("not asked again after an hour: %d", asks())
 	}
@@ -1868,9 +1918,9 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	// A renewal's later until stops the asking.
 	setUntil(day(60))
 	clock.add(time.Hour)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	clock.add(2 * time.Hour)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if asks() != 3 || !d.pilotView().Expires.Equal(day(60)) {
 		t.Fatalf("after the renewal: asks %d, %+v", asks(), d.pilotView())
 	}
@@ -1887,7 +1937,7 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	d.pilot = again
 	d.nodes["coach"].host.pilot = again
 	covered("restarted, not yet asked", true)
-	again.askRenewal()
+	again.askRenewal(context.Background())
 	if asks() != 4 {
 		t.Fatalf("not asked at startup: %d", asks())
 	}
@@ -1895,7 +1945,7 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	// A refused purchase isn't asked about again: a renewal comes from the phones.
 	relay.setRefuse(nil)
 	clock.add(3 * time.Hour)
-	again.askRenewal()
+	again.askRenewal(context.Background())
 	if asks() != 4 {
 		t.Fatalf("a refused purchase was asked about again: %d", asks())
 	}
@@ -1927,12 +1977,12 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 	d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
 	d.notify(t.Context(), "coach", nil, true, "On hold", "", "")
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if v := d.pilotView(); v.Active || !v.Refused || emptySends(relay) != 0 {
 		t.Fatalf("on hold: %+v, %d asks", v, emptySends(relay))
 	}
 	clock.add(3 * time.Hour)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if emptySends(relay) != 0 {
 		t.Fatal("a refused purchase was asked about unprompted")
 	}
@@ -1946,17 +1996,17 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 	if v := d.pilotView(); v.Active || !v.Refused {
 		t.Fatalf("on before the relay agreed: %+v", v)
 	}
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	relay.setRefuse(&push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited})
 	clock.add(time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	relay.setRefuse(nil)
 	clock.add(time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if v := d.pilotView(); emptySends(relay) != 3 || !v.Active || v.Refused || !v.Expires.Equal(day(30)) {
 		t.Fatalf("after the asks: %+v, %d asks", v, emptySends(relay))
 	}
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if emptySends(relay) != 3 {
 		t.Fatal("asked again")
 	}
@@ -1989,7 +2039,7 @@ func TestHeldRequestAsThePurchaseIsHandedOn(t *testing.T) {
 	if _, err := d.pilot.relay.Send(t.Context(), "play:held", d.pilot.connectorID(), nil); err == nil {
 		t.Fatal("a request under the refused purchase went")
 	}
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if v := d.pilotView(); emptySends(relay) != asks+1 || !v.LastRefusalAt.Equal(*refused) {
 		t.Errorf("after a request held as the purchase was handed on: %d asks, the last refusal at %v, not %v", emptySends(relay)-asks, v.LastRefusalAt, refused)
 	}
@@ -2000,15 +2050,15 @@ func TestHeldRequestAsThePurchaseIsHandedOn(t *testing.T) {
 func TestProofWithNoUntilAsked(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	d.pilot.setProof("play:quiet")
-	d.pilot.askRenewal()
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
+	d.pilot.askRenewal(context.Background())
 	if emptySends(relay) != 1 {
 		t.Fatalf("asks %d, want 1", emptySends(relay))
 	}
 	clock.add(59 * time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	clock.add(time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if emptySends(relay) != 2 {
 		t.Fatalf("asks %d after an hour, want 2", emptySends(relay))
 	}
@@ -2017,16 +2067,16 @@ func TestProofWithNoUntilAsked(t *testing.T) {
 	relay.until["play:quiet"] = until
 	relay.mu.Unlock()
 	clock.add(time.Hour)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	clock.add(2 * time.Hour)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if v := d.pilotView(); emptySends(relay) != 3 || !v.Active || !v.Expires.Equal(until) {
 		t.Fatalf("with an until: %+v, %d asks", v, emptySends(relay))
 	}
 	// A lapse the relay answers turns it off.
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
 	clock.add(until.Sub(clock.now()))
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if v := d.pilotView(); v.Active || !v.Refused {
 		t.Fatalf("lapsed: %+v", v)
 	}
