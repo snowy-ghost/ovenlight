@@ -27,7 +27,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -816,19 +815,12 @@ class PushTests {
     /**
      * Android only: a key that fails to open once is not missing: it waits for the next try
      * rather than being replaced, which would leave what was sealed to it unopenable. One the
-     * Keystore key never sealed, or a Keystore key that's gone, is replaced.
+     * Keystore key never sealed, a Keystore key that's gone or invalid, and one Keystore refuses
+     * without saying the refusal may pass are replaced.
      */
     @Test
     fun testAKeyThatFailsToOpenOnceIsNotReplaced() {
-        class Flaky(key: SecretKey) : KeySeal(key) {
-            var failure: Exception? = null
-
-            override fun open(sealed: ByteArray, name: String): ByteArray {
-                failure?.let { throw it }
-                return super.open(sealed, name)
-            }
-        }
-        val seal = Flaky(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val seal = FlakySeal()
         val file = File(temp.root, "flaky.json")
         val keys = PushKeys(file, seal, sealing)
         val host = "chores.example.ts.net"
@@ -840,14 +832,17 @@ class PushTests {
         seal.failure = null
         assertArrayEquals("the next try opens it", key, keys.key(host, owner = true, create = true))
 
-        // Keystore's passing failures at Cipher.init come as a plain InvalidKeyException.
+        // Keystore's refusals come as an InvalidKeyException. Before Android 13, which can't say
+        // whether one may pass, it's replaced, or a key blob KeyMint refuses for good would leave
+        // push silent (from 13: testAKeyKeystoreSaysMayPassWaits).
         seal.failure = InvalidKeyException("Keystore operation failed")
-        assertNull("it waits", keys.key(host, owner = true, create = true))
-        assertEquals("and the saved key is kept", onDisk, file.readText())
+        val refused = keys.key(host, owner = true, create = true)
+        assertNotNull("a key Keystore refuses with no word that it may pass is replaced", refused)
+        assertFalse(key.contentEquals(refused))
         seal.failure = KeyPermanentlyInvalidatedException()
         val invalidated = keys.key(host, owner = true, create = true)
         assertNotNull("a Keystore key made invalid for good is replaced", invalidated)
-        assertFalse(key.contentEquals(invalidated))
+        assertFalse(refused.contentEquals(invalidated))
 
         seal.failure = MissingKeyException()
         val replaced = keys.key(host, owner = true, create = true)
@@ -921,9 +916,47 @@ class PushTests {
     }
 }
 
+/** A seal whose open fails with [failure] while it's set. */
+private class FlakySeal : KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()) {
+    var failure: Exception? = null
+
+    override fun open(sealed: ByteArray, name: String): ByteArray {
+        failure?.let { throw it }
+        return super.open(sealed, name)
+    }
+}
+
 /** Android only: the push keys' Keystore key, through a stand-in for Keystore. */
 @RunWith(AndroidJUnit4::class)
 class PushKeySealTests {
+    /**
+     * From Android 13, Keystore says whether a refusal may pass: a key it refuses that way waits
+     * for the next try, and one it refuses without saying so is replaced.
+     */
+    @Test
+    fun testAKeyKeystoreSaysMayPassWaits() {
+        val file = File.createTempFile("push-keys", ".json").also { it.delete() }
+        try {
+            val seal = FlakySeal()
+            val keys = PushKeys(file, seal, FakeSealing())
+            val host = "chores.example.ts.net"
+            val key = keys.key(host, owner = true, create = true)!!
+            val onDisk = file.readText()
+            val busy = android.security.KeyStoreException::class.java.getDeclaredConstructor(Int::class.javaPrimitiveType, String::class.java)
+                .apply { isAccessible = true }.newInstance(-28, "Keystore operation failed")
+            assertTrue("a KeyMint code Keystore calls transient", busy.isTransientFailure)
+            seal.failure = InvalidKeyException("Keystore operation failed", busy)
+            assertNull("it waits", keys.key(host, owner = true, create = true))
+            assertEquals("and the saved key is kept", onDisk, file.readText())
+            seal.failure = InvalidKeyException("Keystore operation failed")
+            val replaced = keys.key(host, owner = true, create = true)
+            assertNotNull("one with no word that it may pass is replaced", replaced)
+            assertFalse(key.contentEquals(replaced))
+        } finally {
+            file.delete()
+        }
+    }
+
     /** It has no lock limit, so a locked phone opens a wake's revocation, and it's made once there is none, under the alias phones have. */
     @Test
     fun testThePushKeysKeyWorksWhileLocked() = StandInKeystore().use { keystore ->
