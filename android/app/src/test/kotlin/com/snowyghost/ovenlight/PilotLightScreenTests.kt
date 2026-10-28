@@ -153,7 +153,7 @@ class PilotLightScreenTests {
      * meanwhile (testAlertsFollowTheMenuAndAndroid).
      */
     @Test
-    fun testNotificationsOffInSettingsIsPublished() {
+    fun testBlockedNotificationsAreNamedWhilePilotLightIsOn() {
         var opened = 0
         val state = mutableStateOf(PilotLightScreenState(active = true, boughtHere = true, notificationsOff = true, openNotificationSettings = { opened++ }))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state.value, onBack = {}) } }

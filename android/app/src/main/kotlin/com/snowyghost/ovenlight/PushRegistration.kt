@@ -6,6 +6,8 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -55,6 +57,11 @@ class PushRegistration(
     /** Registrations on their way, by [slot], that say something out of date: each is sent again once it's done. */
     private val stale = mutableSetOf<String>()
     private val misses = CopyMisses(preferences)
+
+    private val enabled = MutableStateFlow(notices.enabled)
+
+    /** Android shows Ovenlight's notifications at all, as it said at the last return or change. */
+    val notificationsEnabled: StateFlow<Boolean> = enabled
 
     /** The channels made, by ID, with their names, so a look makes none again. */
     private var channels: Map<String, String>? = null
@@ -133,6 +140,8 @@ class PushRegistration(
      * [sent]), and what Firebase last failed at is tried again ([failed]).
      */
     fun cameToFront() {
+        // Back from Android's settings, say.
+        enabled.value = notices.enabled
         sent.clear()
         failed = null
     }
@@ -142,6 +151,7 @@ class PushRegistration(
      * again, as at a launch, so `alerts`, `sleep` and the address follow.
      */
     fun registerAgain() {
+        enabled.value = notices.enabled
         sent.clear()
         stale += sending
         registerAll()

@@ -263,16 +263,11 @@ class AppModel(context: Context) {
         if (!firebase.registered(address)) push.addressChanged(address)
     }
 
-    private val mutableNotificationsEnabled = MutableStateFlow(notices.enabled)
-
     /** Android shows Ovenlight's notifications at all, as it last said. */
-    val notificationsEnabled: StateFlow<Boolean> = mutableNotificationsEnabled
+    val notificationsEnabled: StateFlow<Boolean> get() = push.notificationsEnabled
 
     /** Android blocked or allowed Ovenlight's notifications or a channel, or the person answered its question. */
-    fun notificationsChanged() {
-        mutableNotificationsEnabled.value = notices.enabled
-        push.registerAgain()
-    }
+    fun notificationsChanged() = push.registerAgain()
 
     /**
      * An app menu's Notifications switch. Turned on while Android blocks them, it asks Android
@@ -473,8 +468,6 @@ class AppModel(context: Context) {
         registry.reloadIfFailed()
         nodes.memberships.reloadIfFailed()
         TailnetCore.reportNetwork()
-        // Back from Android's settings, say.
-        mutableNotificationsEnabled.value = notices.enabled
         // Before the looks that follow, whose answers register each app again.
         push.cameToFront()
         nodes.didBecomeActive()

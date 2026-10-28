@@ -171,6 +171,19 @@ class PushTests {
         assertNull("not reached", PushRegistration.post(body, "chores.example.ts.net", send = { null }))
     }
 
+    /** Back from Android's settings, or told they changed, the registration publishes whether its notifications show. */
+    @Test
+    fun testNotificationsOffInSettingsIsPublished() {
+        val registration = registration()
+        assertTrue(registration.notificationsEnabled.value)
+        notices.enabled = false
+        registration.cameToFront()
+        assertFalse("the screens that show it redraw", registration.notificationsEnabled.value)
+        notices.enabled = true
+        registration.registerAgain()
+        assertTrue(registration.notificationsEnabled.value)
+    }
+
     @Test
     fun testEachAppGetsAKeyOfItsOwn() {
         assertNull("none made unasked", keys.key("chores.example.ts.net", owner = true, create = false))
