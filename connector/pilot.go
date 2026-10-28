@@ -683,9 +683,12 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)
-	sleepOn, _ := p.alertsOn()
+	sleepOn := false
+	if reg.Sleep { // only a phone that takes the sleep alert waits on the lid check
+		sleepOn, _ = p.alertsOn()
+	}
 	active := p.active()
-	writeJSON(w, http.StatusOK, map[string]bool{"notifies": active, "push": active && (reg.Alerts || reg.Sleep && sleepOn || reg.Wakes && copies)})
+	writeJSON(w, http.StatusOK, map[string]bool{"notifies": active, "push": active && (reg.Alerts || sleepOn || reg.Wakes && copies)})
 }
 
 // active is whether this computer has Pilot Light, as the view's Active.
@@ -1008,12 +1011,33 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 // short any check-in under way and sends the stop itself, under that check-in's purchase
 // if it may have armed the watch. The stop waits a moment for that check-in, but nothing
 // makes the relay take them in order.
+// configReadWait bounds heartbeatLoop's wait for the config at a start.
+var configReadWait = time.Minute
+
+// markConfigRead notes that the first reload read the config, or failed to.
+func (d *daemon) markConfigRead() {
+	if d.configRead != nil {
+		d.configReadOnce.Do(func() { close(d.configRead) })
+	}
+}
+
 func (d *daemon) heartbeatLoop() {
 	p := d.pilot
 	p.mu.Lock()
 	p.loopDone = make(chan struct{})
 	p.mu.Unlock()
 	defer close(p.loopDone)
+	// Until the config is read, no app lists the owner's phones: a check-in then would
+	// stop a watch the relay holds for want of them.
+	if d.configRead != nil {
+		select {
+		case <-d.configRead:
+		case <-time.After(configReadWait):
+		case <-d.stopping():
+			d.stopHeartbeat()
+			return
+		}
+	}
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for {
@@ -1218,12 +1242,9 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			st.Watched, p.took, p.quietUntil = proof, now, quietUntil
 		}
 		// The relay delivered the sleep alert since: an all-clear follows, once each,
-		// unless the alert is being stopped.
-		if len(down) > 0 {
-			p.oweAllClearLocked(&st, beat.AlertedAt, now)
-		} else {
-			st.AlertedAt = max(st.AlertedAt, beat.AlertedAt)
-		}
+		// whatever this check-in carried, as a stop at a start that finds no owner phone
+		// yet. allClear drops it with the alert off or the purchase gone.
+		p.oweAllClearLocked(&st, beat.AlertedAt, now)
 	case refusedForGood(err):
 		var e *push.Error
 		elsewhere := errors.As(err, &e) && e.Code == push.CodeNotYours

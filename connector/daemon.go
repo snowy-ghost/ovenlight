@@ -59,6 +59,10 @@ type daemon struct {
 	trial *trial   // the last update's trial, while this binary is on it
 
 	synced chan struct{} // closed once the first guest sync ends (see mailboxLoop)
+	// configRead is closed once the first reload has read the config, or failed to (see
+	// heartbeatLoop). Nil is read.
+	configRead     chan struct{}
+	configReadOnce sync.Once
 
 	// exits takes why the connector exits through its normal shutdown for the service to
 	// start the binary in bin, after a swap or a rollback.
@@ -137,7 +141,8 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 		return err
 	}
 	d := &daemon{configPath: configPath, stateDir: stateDir, dev: dev, sh: sh, nodes: map[string]*appNode{},
-		procs: newSupervisors(appLogDir(stateDir)), trial: serviceTrial, exits: make(chan string, 1), synced: make(chan struct{}), pilot: pl}
+		procs: newSupervisors(appLogDir(stateDir)), trial: serviceTrial, exits: make(chan string, 1), synced: make(chan struct{}), pilot: pl,
+		configRead: make(chan struct{})}
 	if err := d.serveNotify(); err != nil {
 		log.Printf("notifications: apps the connector runs can't notify, since the local server can't start: %v", err)
 	}
@@ -165,7 +170,10 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 			log.Printf("%s: %v", what, err)
 		}
 	}
-	go reload("config")
+	go func() {
+		reload("config")
+		d.markConfigRead() // a config that can't be read holds nothing up
+	}()
 	for {
 		restart := false
 		select {
@@ -319,6 +327,7 @@ func (d *daemon) reload() error {
 	}
 	owner := d.appOwner(*cfg)
 	d.mu.Unlock()
+	d.markConfigRead() // before the nodes start, which can take a while
 	if logMissing {
 		log.Printf("no config at %s: serving no apps, and keeping every app's guests until there is one", d.configPath)
 	}

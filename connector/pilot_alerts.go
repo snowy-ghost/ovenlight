@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -167,10 +168,11 @@ type lidWatch struct {
 	at      time.Time     // when the last good check started, zero before one
 	sleeps  bool          // its answer
 	running chan struct{} // closed when the check under way ends, nil when none is
+	tried   bool          // the first check ended, failed or not
 	failing bool          // the last check failed, logged once until one succeeds
 }
 
-// sleepsWithLid waits for the first good check. After that a check under way holds up
+// sleepsWithLid waits for the first check to end. After that a check under way holds up
 // only the caller that runs it, the others answering from the last good one, and a check
 // that fails leaves that answer standing until the next call tries again. With no good
 // check yet, the answer is no: the sleep alert stays on.
@@ -178,7 +180,7 @@ func (w *lidWatch) sleepsWithLid(now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if running := w.running; running != nil {
-		if w.at.IsZero() {
+		if !w.tried {
 			w.mu.Unlock()
 			<-running
 			w.mu.Lock()
@@ -198,7 +200,7 @@ func (w *lidWatch) sleepsWithLid(now time.Time) bool {
 	} else if !w.failing {
 		log.Printf("Pilot Light: checking whether this computer sleeps when its lid closes: %v", err)
 	}
-	w.failing = err != nil
+	w.failing, w.tried = err != nil, true
 	w.running = nil
 	close(running)
 	return w.sleeps
@@ -242,66 +244,105 @@ func linuxBattery(fsys fs.FS) (bool, error) {
 	return false, nil
 }
 
+// linuxSuspends is whether systemd lets closing a laptop's lid suspend this computer: no
+// with suspend.target or sleep.target masked, AllowSuspend=no in sleep.conf (as
+// always-on.md has a server do), or logind ignoring the lid on battery and plugged in.
+// fsys is the root.
+func linuxSuspends(fsys fs.FS) (bool, error) {
+	for _, unit := range []string{"etc/systemd/system/", "run/systemd/system/"} {
+		for _, target := range []string{"suspend.target", "sleep.target"} {
+			if dest, err := fs.ReadLink(fsys, unit+target); err == nil && dest == "/dev/null" {
+				return false, nil
+			}
+		}
+	}
+	sleep, err := systemdConf(fsys, "sleep.conf", "[Sleep]")
+	if err != nil {
+		return true, err
+	}
+	suspends := true
+	for _, kv := range sleep {
+		if kv[0] != "AllowSuspend" {
+			continue
+		}
+		switch strings.ToLower(kv[1]) {
+		case "1", "yes", "y", "true", "t", "on":
+			suspends = true
+		case "0", "no", "n", "false", "f", "off":
+			suspends = false
+		}
+	}
+	if !suspends {
+		return false, nil
+	}
+	login, err := systemdConf(fsys, "logind.conf", "[Login]")
+	if err != nil {
+		return true, err
+	}
+	lid, plugged := "suspend", "" // plugged in, the lid does as on battery unless set
+	for _, kv := range login {
+		switch kv[0] {
+		case "HandleLidSwitch":
+			lid = kv[1]
+		case "HandleLidSwitchExternalPower":
+			plugged = kv[1]
+		}
+	}
+	return lid != "ignore" || cmp.Or(plugged, lid) != "ignore", nil
+}
+
 // systemdConfDirs are where systemd looks for its configuration, first one first: a main
 // file in an earlier one is used in place of a later one's, and so is a drop-in of the same
 // name.
 var systemdConfDirs = []string{"etc", "run", "usr/local/lib", "usr/lib"}
 
-// linuxSuspends is whether systemd lets this computer suspend, as closing a laptop's lid
-// asks it to: no once sleep.conf sets AllowSuspend=no, as always-on.md has a server do.
-// fsys is the root. It reads the main file and then its drop-ins in filename order, the
-// last value systemd takes winning, as systemd merges them.
-func linuxSuspends(fsys fs.FS) (bool, error) {
+// systemdConf is the settings in section of one of systemd's configuration files (such as
+// sleep.conf), as key and value in the order systemd reads them, so the last of a key
+// wins: the main file, then its drop-ins in filename order.
+func systemdConf(fsys fs.FS, conf, section string) ([][2]string, error) {
 	var files []string
 	for _, dir := range systemdConfDirs {
-		name := dir + "/systemd/sleep.conf"
+		name := dir + "/systemd/" + conf
 		if _, err := fs.Stat(fsys, name); err == nil {
 			files = append(files, name)
 			break
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return true, err
+			return nil, err
 		}
 	}
 	dropIns := map[string]string{}
 	for _, dir := range systemdConfDirs {
-		entries, err := fs.ReadDir(fsys, dir+"/systemd/sleep.conf.d")
+		entries, err := fs.ReadDir(fsys, dir+"/systemd/"+conf+".d")
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return true, err
+			return nil, err
 		}
 		for _, e := range entries {
 			if _, seen := dropIns[e.Name()]; !seen && strings.HasSuffix(e.Name(), ".conf") {
-				dropIns[e.Name()] = dir + "/systemd/sleep.conf.d/" + e.Name()
+				dropIns[e.Name()] = dir + "/systemd/" + conf + ".d/" + e.Name()
 			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(dropIns)) {
 		files = append(files, dropIns[name])
 	}
-	suspends := true
+	var settings [][2]string
 	for _, name := range files {
 		data, err := fs.ReadFile(fsys, name)
 		if err != nil {
-			return true, err
+			return nil, err
 		}
-		section := ""
+		in := ""
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
 			if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-				section = line
+				in = line
 			}
-			key, value, ok := strings.Cut(line, "=")
-			if !ok || section != "[Sleep]" || strings.TrimSpace(key) != "AllowSuspend" {
-				continue
-			}
-			switch strings.ToLower(strings.TrimSpace(value)) {
-			case "1", "yes", "y", "true", "t", "on":
-				suspends = true
-			case "0", "no", "n", "false", "f", "off":
-				suspends = false
+			if key, value, ok := strings.Cut(line, "="); ok && in == section {
+				settings = append(settings, [2]string{strings.TrimSpace(key), strings.TrimSpace(value)})
 			}
 		}
 	}
-	return suspends, nil
+	return settings, nil
 }
 
 // windowsLidSleeps reads `powercfg /query SCHEME_CURRENT SUB_BUTTONS LIDACTION`: whether
@@ -373,8 +414,9 @@ func (p *pilot) settleAllClearLocked(up *allClear) {
 
 // allClear sends the all-clear owed to the owner's phones through the relay's send, under
 // the purchase, and to a phone it failed for that may pass again, 5 minutes on and
-// doubling, for a day. It skips notify's limiter: it follows a sleep alert, one a check-in
-// at most. The sleep alert turned off drops what's owed.
+// doubling, for a day, waiting meanwhile while no phone owed it is reachable, as at a start
+// before the config is read. It skips notify's limiter: it follows a sleep alert, one a
+// check-in at most. The sleep alert turned off drops what's owed.
 func (d *daemon) allClear(ctx context.Context) {
 	p := d.pilot
 	now := p.now()
@@ -401,29 +443,30 @@ func (d *daemon) allClear(ctx context.Context) {
 		}
 		outs = append(outs, push.Outgoing{To: *reg.To, Sealed: sealed, Collapse: up.msg.Key})
 	}
+	if len(outs) == 0 {
+		return // no phone owed it is reachable yet: tried again next tick, within its day
+	}
 	var again []string
-	if len(outs) > 0 {
-		results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
-		var gone []push.Address
-		for i, out := range outs {
-			switch {
-			case i >= len(results):
-				if !refusedForGood(err) {
-					again = append(again, out.To.ID())
-				}
-			case results[i].Status == push.StatusGone:
-				gone = append(gone, out.To)
-			case results[i].Status == push.StatusFailed && results[i].Passing:
+	results, err := p.relay.Send(ctx, proof, p.connectorID(), outs)
+	var gone []push.Address
+	for i, out := range outs {
+		switch {
+		case i >= len(results):
+			if !refusedForGood(err) {
 				again = append(again, out.To.ID())
 			}
+		case results[i].Status == push.StatusGone:
+			gone = append(gone, out.To)
+		case results[i].Status == push.StatusFailed && results[i].Passing:
+			again = append(again, out.To.ID())
 		}
-		if err != nil {
-			log.Printf("Pilot Light: sending the all-clear: %v", err)
-		}
-		if len(gone) > 0 {
-			if err := p.reg.DropAddresses(gone); err != nil {
-				log.Printf("notifications: forgetting phones their push service no longer takes: %v", err)
-			}
+	}
+	if err != nil {
+		log.Printf("Pilot Light: sending the all-clear: %v", err)
+	}
+	if len(gone) > 0 {
+		if err := p.reg.DropAddresses(gone); err != nil {
+			log.Printf("notifications: forgetting phones their push service no longer takes: %v", err)
 		}
 	}
 	p.mu.Lock()
