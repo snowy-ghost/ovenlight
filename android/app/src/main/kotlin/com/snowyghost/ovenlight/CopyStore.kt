@@ -564,11 +564,13 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     }
 
     /**
-     * Whether a copy fetched at [fetched] may still show. One fetched while the clock ran ahead
-     * isn't, or it would outlive [maxAge] by the difference once the clock is set back; a minute
-     * ahead still is, for a commit that lands after a reader took [now].
+     * Whether a copy fetched at [fetched] may still show. One fetched while the clock ran more
+     * than a day ahead isn't, or it would outlive [maxAge] by the difference once the clock is
+     * set back. Less is allowed, so a small correction keeps a copy, which can then outlive
+     * [maxAge] by as much, as can one committed after a reader took [now].
      */
-    private fun young(fetched: Instant, now: Instant) = java.time.Duration.between(fetched, now).toMillis() in -60_000L until maxAge.inWholeMilliseconds
+    private fun young(fetched: Instant, now: Instant) =
+        java.time.Duration.between(fetched, now).toMillis() in -java.time.Duration.ofDays(1).toMillis() until maxAge.inWholeMilliseconds
 
     companion object {
         private const val COPY_FILE = "copy.json"

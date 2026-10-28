@@ -168,17 +168,18 @@ class KeepWarmTests {
     }
 
     /**
-     * A copy fetched while the phone's clock ran ahead goes once the clock is set back, or it
-     * would outlive the 30 days by the difference. One committed a moment after the time a
-     * reader took still shows.
+     * A copy fetched while the phone's clock ran more than a day ahead isn't young once the
+     * clock is set back, or it would outlive its 30 days by the difference. One just fetched
+     * before the clock stepped back a little stays.
      */
     @Test
-    fun testACopyFromAheadOfTheClockGoes() {
+    fun testACopyFetchedAheadOfTheClockGoes() {
         val store = temporaryStore()
         val now = Instant.now()
-        val racing = saveCopy(recipeBox, store, fetched = now + java.time.Duration.ofSeconds(5))
-        assertNotNull(store.copy(racing, now))
-        val ahead = saveCopy(recipeBox, store, fetched = now + 1.hours.toJavaDuration())
+        val stepped = saveCopy(recipeBox, store, fetched = now + java.time.Duration.ofMinutes(10))
+        assertNotNull(store.copy(stepped, now))
+        val ahead = saveCopy(recipeBox, store, fetched = now + java.time.Duration.ofDays(2))
+        assertNull(store.stamp(ahead, now))
         assertNull(store.copy(ahead, now))
         assertFalse(store.directory(ahead).exists())
     }
