@@ -51,10 +51,6 @@ final class PilotLightStore: ObservableObject {
     /// a read sent before the count moved is older than the change's answer (`newer`).
     private(set) var alertAnswers: [String: Int] = [:]
 
-    /// The computers a sleep alert change got no answer from, by admin host, until they next
-    /// answer: their settings show read-only meanwhile.
-    @Published private(set) var away: Set<String> = []
-
     enum Computer: Equatable {
         case status(PilotLightStatus)
         /// Its connector predates Pilot Light: every released connector before it answers 404.
@@ -121,7 +117,6 @@ final class PilotLightStore: ObservableObject {
     /// Stop Using My Own Computers and Sign Out: none of the owner's computers is remembered.
     func ownerForgotten() {
         computers = [:]
-        away = []
         remembered = [:]
         UserDefaults.standard.removeObject(forKey: Self.rememberedKey)
     }
@@ -255,8 +250,6 @@ final class PilotLightStore: ObservableObject {
             }
             for await (host, computer) in group {
                 found[host] = computer ?? computers[host]
-                // One whose change answered meanwhile is as that answer left it.
-                if computer != nil, alertAnswers[host] == asked[host] { away.remove(host) }
             }
         }
         for (host, computer) in found { found[host] = newer(computer, on: host, asked: asked) }
@@ -280,19 +273,13 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Changes a computer's sleep alert by a body `SleepAlert.change` made. The connector
-    /// answers with its view, which shows from then on. One it doesn't answer is away.
+    /// answers with its view, which shows from then on.
     func changeAlerts(_ body: Data, on host: String, session given: URLSession? = nil) async throws {
         guard let session = given ?? NodeManager.shared.owner.makeSession(timeout: 20) else { throw AdminError.unreachable }
         defer { session.finishTasksAndInvalidate() }
         defer { alertAnswers[host, default: 0] += 1 }
-        do {
-            computers[host] = .status(try await AdminClient(host: host, session: session)
-                .send("PUT", "/v1/pilot-light/alerts", json: body, as: PilotLightStatus.self))
-            away.remove(host)
-        } catch {
-            if SleepAlertSheet.unanswered(error) { away.insert(host) } else { away.remove(host) }
-            throw error
-        }
+        computers[host] = .status(try await AdminClient(host: host, session: session)
+            .send("PUT", "/v1/pilot-light/alerts", json: body, as: PilotLightStatus.self))
     }
 
     /// `computer` as a read sent when the counts were `asked` answered it, with the sleep alert
@@ -335,8 +322,6 @@ final class PilotLightStore: ObservableObject {
         for (host, computer) in answers {
             if case .status = computer { sent[host] = proof }
             computers[host] = asked.map { newer(computer, on: host, asked: $0) } ?? computer
-            // One whose change answered meanwhile is as that answer left it.
-            if asked?[host] == alertAnswers[host] || asked == nil { away.remove(host) }
         }
         guard answers.values.contains(where: { if case .status(let status) = $0 { status.active } else { false } }) else { return }
         PushRegistration.shared.cameToFront()
@@ -1107,10 +1092,14 @@ struct SleepAlertSheet: View {
     @State private var saving: Task<Void, Never>?
     @State private var failure: String?
 
-    /// Away: listed offline, or it didn't answer a save, until it next answers (`PilotLightStore.away`).
-    static func isReadOnly(host: String, online: Set<String>, unanswered: Bool) -> Bool { unanswered || !online.contains(host) }
+    /// Away: listed offline. A save it didn't answer shows why and leaves the settings as editable as before.
+    static func isReadOnly(host: String, online: Set<String>) -> Bool { !online.contains(host) }
     /// A save the computer didn't answer, rather than one it refused.
     static func unanswered(_ error: Error) -> Bool { (error as? AdminError ?? .unreachable) == .unreachable }
+
+    /// The settings as changed here once a save of `wanted` has ended: the computer's answer
+    /// shows, unless an edit made since is still to be saved.
+    static func settled(_ changed: SleepAlert?, after wanted: SleepAlert) -> SleepAlert? { changed == wanted ? nil : changed }
 
     private var status: PilotLightStatus? {
         if case .status(let status) = store.computers[host] { status } else { nil }
@@ -1130,7 +1119,8 @@ struct SleepAlertSheet: View {
 
     private func form(_ status: PilotLightStatus) -> some View {
         let alert = changed ?? SleepAlert(status)
-        let readOnly = Self.isReadOnly(host: host, online: node.ownersOnlineHosts, unanswered: store.away.contains(host))
+        let readOnly = Self.isReadOnly(host: host, online: node.ownersOnlineHosts)
+        let offline = PilotLightCopy.changeWhileOnline(status.computer, apps: apps)
         return Form {
             Section {
                 Toggle(PilotLightCopy.alertMe(status.computer, apps: apps), isOn: Binding(get: { alert.on }) { on in
@@ -1139,7 +1129,7 @@ struct SleepAlertSheet: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
                     if let failure { ProblemLabel(failure) }
-                    if readOnly { Text(PilotLightCopy.changeWhileOnline(status.computer, apps: apps)) }
+                    if readOnly, failure != offline { Text(offline) }
                     if let note = alert.defaultNote { Text(note) }
                 }
             }
@@ -1189,8 +1179,8 @@ struct SleepAlertSheet: View {
     }
 
     /// Shows a change at once and sends it after any before it. What goes is what differs
-    /// from the computer's last answer by then. One it refuses puts its answer back, and one
-    /// it doesn't answer marks it away.
+    /// from the computer's last answer by then. One it refuses or doesn't answer puts its answer
+    /// back and says why, unless a later edit is waiting, which the next save sends with it.
     private func change(_ edit: (inout SleepAlert) -> Void) {
         guard let status else { return }
         var alert = changed ?? SleepAlert(status)
@@ -1210,11 +1200,11 @@ struct SleepAlertSheet: View {
             }
             do {
                 try await store.changeAlerts(body, on: host)
-                if changed == wanted { changed = nil }
+                failure = nil
             } catch {
-                changed = nil
-                if !Self.unanswered(error) { failure = AdminError.message(for: error) }
+                failure = Self.unanswered(error) ? PilotLightCopy.changeWhileOnline(status.computer, apps: apps) : AdminError.message(for: error)
             }
+            changed = Self.settled(changed, after: wanted)
         }
     }
 }
