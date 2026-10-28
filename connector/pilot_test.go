@@ -1637,6 +1637,49 @@ func TestStoppingCutsASlowCheckIn(t *testing.T) {
 	}
 }
 
+// While the relay may hold a watch, a check-in it refuses (a relay fault, say) is sent
+// again every 2 minutes for an hour from the first refusal, inside the relay's grace
+// after an outage, then hourly.
+func TestRefusedCheckInRetriedWhileWatched(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	if d.pilot.st.Watched == "" {
+		t.Fatal("the relay isn't watching")
+	}
+	beats := func() int { return len(relay.calls("/v1/heartbeat")) }
+	clock.add(d.pilot.every)
+	relay.setRefuse(&push.Error{Status: 400, Code: "bad_request"})
+	d.heartbeat()
+	n0 := beats()
+	clock.add(time.Minute)
+	d.heartbeat()
+	if beats() != n0 {
+		t.Fatal("sent again within 2 minutes")
+	}
+	for range 29 {
+		clock.add(time.Minute)
+		d.heartbeat()
+		clock.add(time.Minute)
+	}
+	d.heartbeat()
+	if beats() != n0+29 || d.pilot.st.Watched == "" {
+		t.Fatalf("%d check-ins in the hour, watched %q", beats()-n0, d.pilot.st.Watched)
+	}
+	clock.add(2 * time.Minute)
+	d.heartbeat()
+	if beats() != n0+29 {
+		t.Fatal("still every 2 minutes past the hour")
+	}
+	clock.add(time.Hour)
+	relay.setRefuse(nil)
+	d.heartbeat()
+	if beats() != n0+30 || d.pilot.st.Watched == "" {
+		t.Fatalf("not asked again hourly: %d, watched %q", beats()-n0, d.pilot.st.Watched)
+	}
+}
+
 func samDevAfterClaim(t *testing.T, d *daemon) Identity {
 	claimSam(t, d)
 	return samDev
