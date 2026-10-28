@@ -246,8 +246,8 @@ func linuxBattery(fsys fs.FS) (bool, error) {
 
 // linuxSuspends is whether systemd lets closing a laptop's lid suspend this computer: no
 // with suspend.target or sleep.target masked, AllowSuspend=no in sleep.conf (as
-// always-on.md has a server do), or logind ignoring the lid on battery and plugged in.
-// fsys is the root.
+// always-on.md has a server do), or logind doing anything but sleep when the lid closes
+// while plugged in, as Windows is judged. fsys is the root.
 func linuxSuspends(fsys fs.FS) (bool, error) {
 	for _, unit := range []string{"etc/systemd/system/", "run/systemd/system/"} {
 		for _, target := range []string{"suspend.target", "sleep.target"} {
@@ -288,7 +288,11 @@ func linuxSuspends(fsys fs.FS) (bool, error) {
 			plugged = kv[1]
 		}
 	}
-	return lid != "ignore" || cmp.Or(plugged, lid) != "ignore", nil
+	switch cmp.Or(plugged, lid) {
+	case "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate":
+		return true, nil
+	}
+	return false, nil
 }
 
 // systemdConfDirs are where systemd looks for its configuration, first one first: a main

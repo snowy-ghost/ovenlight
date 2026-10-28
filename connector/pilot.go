@@ -1004,13 +1004,6 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	}
 }
 
-// heartbeatLoop keeps the relay watching for the sleep alert while Pilot Light covers
-// it, the alert is on and an owner's device takes it. It checks every 30 seconds on the
-// wall clock, so after the computer wakes it checks in within half a minute, or once
-// awake wakeQuiet if the watch sent its alert meanwhile. As the connector stops, it cuts
-// short any check-in under way and sends the stop itself, under that check-in's purchase
-// if it may have armed the watch. The stop waits a moment for that check-in, but nothing
-// makes the relay take them in order.
 // configReadWait bounds heartbeatLoop's wait for the config at a start.
 var configReadWait = time.Minute
 
@@ -1021,6 +1014,13 @@ func (d *daemon) markConfigRead() {
 	}
 }
 
+// heartbeatLoop keeps the relay watching for the sleep alert while Pilot Light covers
+// it, the alert is on and an owner's device takes it. It checks every 30 seconds on the
+// wall clock, so after the computer wakes it checks in within half a minute, or once
+// awake wakeQuiet if the watch sent its alert meanwhile. As the connector stops, it cuts
+// short any check-in under way and sends the stop itself, under that check-in's purchase
+// if it may have armed the watch. The stop waits a moment for that check-in, but nothing
+// makes the relay take them in order.
 func (d *daemon) heartbeatLoop() {
 	p := d.pilot
 	p.mu.Lock()
