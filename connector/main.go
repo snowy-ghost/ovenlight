@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -367,7 +368,7 @@ func portTaken(cfg *Config, app App) error {
 // shareable makes it a tagged app node; an app that is already shareable stays shareable.
 func publishApp(p *paths, app App, run, dir *string, shareable bool) (*publishResult, error) {
 	app.Run, app.Dir = "", ""
-	if err := app.Validate(); err != nil {
+	if err := cmp.Or(app.Validate(), validName(app.Name)); err != nil {
 		return nil, err
 	}
 	res := &publishResult{}
@@ -638,7 +639,7 @@ func cmdPublish(args []string) error {
 		fmt.Printf("Guests you invite to %s will reach whatever listens on 127.0.0.1:%d%s.\n", app.Name, app.Port, startedWith(app))
 	}
 	if *shareable {
-		if err := app.Validate(); err != nil {
+		if err := cmp.Or(app.Validate(), validName(app.Name)); err != nil {
 			return err
 		}
 		if !found {
