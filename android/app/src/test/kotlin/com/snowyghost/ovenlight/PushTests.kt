@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
 import java.security.GeneralSecurityException
+import java.security.InvalidKeyException
 import java.security.ProviderException
 import java.time.Instant
 import java.util.Base64
@@ -24,6 +25,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -809,6 +812,39 @@ class PushTests {
         assertNull("under another Keystore key, none", PushKeys(file, KeySeal.random(), sealing).key("chores.example.ts.net", owner = true, create = false))
     }
 
+    /**
+     * Android only: a key that fails to open once is not missing: it waits for the next try
+     * rather than being replaced, which would leave what was sealed to it unopenable. One the
+     * Keystore key never sealed, or a Keystore key that's gone, is replaced.
+     */
+    @Test
+    fun testAKeyThatFailsToOpenOnceIsNotReplaced() {
+        class Flaky(key: SecretKey) : KeySeal(key) {
+            var failure: Exception? = null
+
+            override fun open(sealed: ByteArray, name: String): ByteArray {
+                failure?.let { throw it }
+                return super.open(sealed, name)
+            }
+        }
+        val seal = Flaky(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val file = File(temp.root, "flaky.json")
+        val keys = PushKeys(file, seal, sealing)
+        val host = "chores.example.ts.net"
+        val key = keys.key(host, owner = true, create = true)!!
+        val onDisk = file.readText()
+        seal.failure = GeneralSecurityException("Keystore busy")
+        assertNull("it waits", keys.key(host, owner = true, create = true))
+        assertEquals("and the saved key is kept", onDisk, file.readText())
+        seal.failure = null
+        assertArrayEquals("the next try opens it", key, keys.key(host, owner = true, create = true))
+
+        seal.failure = InvalidKeyException("no key")
+        val replaced = keys.key(host, owner = true, create = true)
+        assertNotNull("a Keystore key that's gone is replaced", replaced)
+        assertFalse(key.contentEquals(replaced))
+    }
+
     /** Android only: a keys file that can't be read is never written over, which would lose every key in it. */
     @Test
     fun testAnUnreadableKeysFileIsKept() {
@@ -1069,6 +1105,40 @@ class PushMessageTests {
         assertEquals("another computer's up, under its own key", "Zz9Zz9Zz9Zz9Zz9Zz9Zz9Z", notices.posted.single().id)
     }
 
+    /** FCM doesn't promise order: an alert that comes after its newer all-clear leaves the all-clear in the shade, and doesn't sound. */
+    @Test
+    fun testALateAlertDoesntReplaceItsAllClear() = runTest {
+        val notices = FakeNotices()
+        val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val now = Instant.ofEpochSecond(1_760_301_300)
+        val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":1760301200}"""
+        val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d1","at":1760300000}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(up, key)), now)
+        delivery.receive(mapOf("s" to sealing.sealPush(down, key)), now)
+        assertEquals("the older alert posts nothing", listOf(PushChannels.COMPUTERS to computerKey), notices.posted.map { it.channel to it.id })
+        assertTrue("the all-clear stays", notices.posted.single().shown.quiet)
+
+        val next = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d2","at":1760302000}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(next, key)), now.plusSeconds(800))
+        assertFalse("the next outage's alert still sounds", notices.posted.last().shown.quiet)
+        assertEquals(2, notices.posted.size)
+    }
+
+    @Test
+    fun testALateAllClearDoesntReplaceANewerAlert() = runTest {
+        val notices = FakeNotices()
+        val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val now = Instant.ofEpochSecond(1_760_302_100)
+        val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":1760301200}"""
+        val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d2","at":1760302000}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(down, key)), now)
+        delivery.receive(mapOf("s" to sealing.sealPush(up, key)), now)
+        assertEquals("the older all-clear posts nothing", 1, notices.posted.size)
+        assertFalse("the newer alert stays", notices.posted.single().shown.quiet)
+    }
+
     /** Like the sleep alert, the all-clear opens only with an owner's key: a shared app's computer sends neither. */
     @Test
     fun testAnUpOpensOnlyUnderAnOwnersKey() {
@@ -1097,6 +1167,18 @@ class PushMessageTests {
         assertTrue("past until by more than 45 minutes", PushPresentation.of(alert(until), Instant.ofEpochSecond(until + 46 * 60), seenBefore = false)!!.quiet)
         assertTrue("an until before at counts from at", PushPresentation.of(alert(at - 3600), Instant.ofEpochSecond(at + 46 * 60), seenBefore = false)!!.quiet)
         assertFalse(PushPresentation.of(alert(at - 3600), Instant.ofEpochSecond(at + 44 * 60), seenBefore = false)!!.quiet)
+    }
+
+    /** As on the iPhone, only the sleep alert counts from its `until`: another message's far-future one doesn't keep it news. */
+    @Test
+    fun testOnlyTheSleepAlertCountsFromUntil() {
+        val at = 1_760_300_000L
+        val later = Instant.ofEpochSecond(at + 25 * 3600)
+        val farOn = at + 30 * 24 * 3600
+        val app = message("""{"v": 1, "kind": "app", "host": "chores.tailabc123.ts.net", "title": "Chores", "id": "a", "at": $at, "until": $farOn}""")
+        val test = message("""{"v": 1, "kind": "test", "title": "Test", "id": "t", "at": $at, "until": $farOn}""")
+        assertTrue("an app's message is news from its at", PushPresentation.of(app, later, seenBefore = false)!!.quiet)
+        assertTrue("so is a test's", PushPresentation.of(test, later, seenBefore = false)!!.quiet)
     }
 
     /**

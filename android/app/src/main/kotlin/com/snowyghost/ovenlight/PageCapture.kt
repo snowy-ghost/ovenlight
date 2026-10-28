@@ -334,7 +334,7 @@ fun CapturePrompt(capture: PageCapture, edges: PageEdges, appName: String) {
         AlertDialog(
             onDismissRequest = done,
             title = { Text(stringResource(if (type == MediaCaptureType.Camera) R.string.capture_refused_camera else R.string.capture_refused_microphone)) },
-            text = { Text(stringResource(R.string.capture_refused_body, appName)) },
+            text = { DialogText(stringResource(R.string.capture_refused_body, appName)) },
             confirmButton = {
                 TextButton(onClick = {
                     done()

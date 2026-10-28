@@ -553,6 +553,39 @@ class PilotLightTests {
         assertEquals(1, billingsMade)
     }
 
+    /**
+     * A purchase whose acknowledgment Play didn't take stays owed through one answer with no
+     * purchase, so the background job goes on to acknowledge it before Play refunds it; a second
+     * such answer in a row means it is gone.
+     */
+    @Test
+    fun testAnEmptyAnswerDoesntEndAnUnacknowledgedPurchase() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.acknowledges = false
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertTrue(store.unsettled)
+        owned = emptyList()
+        assertFalse("the job goes again", store.settle())
+        assertTrue(store.unsettled)
+        assertEquals("play:t1", store.ownProof)
+        owned = listOf(purchase("t1"))
+        billing!!.acknowledges = true
+        assertTrue("Play has it again: acknowledged", store.settle())
+        assertEquals(listOf("t1" to true, "t1" to true), billing!!.acknowledged)
+        assertFalse(store.unsettled)
+
+        billing!!.acknowledges = false
+        owned = listOf(purchase("t2"))
+        store.restore()
+        owned = emptyList()
+        assertFalse(store.settle())
+        assertTrue(store.settle())
+        assertNull("two in a row: gone", store.ownProof)
+        assertFalse(store.unsettled)
+    }
+
     /** Restore purchases finds the account's subscription and hands it on; one acknowledged already isn't again. */
     @Test
     fun testRestoreHandsOnTheAccountsPurchase() = runTest {
@@ -1139,6 +1172,19 @@ class PilotLightTests {
         assertEquals("Sam waited less than a minute to join.", PilotLightCopy.counts(decoded.status.apps[0]))
     }
 
+    /** The connector reads HH:MM in ASCII digits only, whatever the phone's language writes. */
+    @Test
+    fun testQuietHoursGoOutInASCIIDigitsInEveryLocale() {
+        val saved = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
+            val body = SleepAlertChange(SleepAlert(on = true), SleepAlert(on = true, quiet = QuietHours.NIGHT)).body
+            assertEquals("""{"quiet":{"from":"23:00","to":"07:00"}}""", body.toString())
+        } finally {
+            java.util.Locale.setDefault(saved)
+        }
+    }
+
     /**
      * Changes from the sheet go one after another, each sending only what differs from the
      * computer's last answer by then, while the settings wanted show at once. A look sent before
@@ -1178,6 +1224,47 @@ class PilotLightTests {
         assertEquals(emptySet<String>(), store.away.value)
     }
 
+    /**
+     * A change the computer doesn't answer says so, shows its last answer, and leaves the sheet
+     * editable: the next change goes without reopening the page. A change made meanwhile goes next.
+     */
+    @Test
+    fun testASaveWithNoAnswerLeavesTheSleepAlertEditable() = runTest {
+        val mac = "mac.t.ts.net"
+        val computers = FakeComputers(mac to PilotLightStatus(active = true, sleepAlert = SleepAlert(on = true, byDefault = true)))
+        val store = PilotLightStore(MemoryStore(), computers, makeBilling = { error("no billing") }, scope = this)
+        store.look(emptyList())
+        computers.unreachable += mac
+        store.changeAlert(mac, SleepAlert(on = false))
+        assertEquals("not read-only", emptySet<String>(), store.away.value)
+        assertEquals(PilotLightCopy.CHANGE_NOT_SAVED, store.alertProblems.value[mac])
+        assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
+        assertEquals(SleepAlert(on = true, byDefault = true), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
+
+        computers.unreachable.clear()
+        store.changeAlert(mac, SleepAlert(on = false))
+        assertEquals(emptyMap<String, String>(), store.alertProblems.value)
+        assertEquals(SleepAlert(on = false), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
+
+        val gate = CompletableDeferred<Unit>()
+        computers.unreachable += mac
+        computers.alertGates[mac] = gate
+        launch { store.changeAlert(mac, SleepAlert(on = true)) }
+        runCurrent()
+        launch { store.changeAlert(mac, SleepAlert(on = true, quiet = QuietHours.NIGHT)) }
+        runCurrent()
+        val next = CompletableDeferred<Unit>()
+        computers.alertGates[mac] = next
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("the first got no answer and the edit made meanwhile is on its way", 1, computers.alertsInFlight)
+        computers.unreachable.clear()
+        next.complete(Unit)
+        runCurrent()
+        assertEquals("the edit made meanwhile still went", SleepAlert(on = true, quiet = QuietHours.NIGHT), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
+        assertEquals(emptySet<String>(), store.away.value)
+    }
+
     /** A computer that doesn't answer a change holds up only its own changes: another computer's go at once. */
     @Test
     fun testOneComputersChangeWaitsOnlyForItsOwn() = runTest {
@@ -1214,7 +1301,7 @@ class PilotLightTests {
         computers.alertRefusals[mac] = "Quiet hours can't be longer than 23 hours"
         store.changeAlert(mac, SleepAlert(on = false))
         computers.unreachable += pc
-        store.changeAlert(pc, SleepAlert(on = false))
+        store.look(emptyList())
         val gate = CompletableDeferred<Unit>()
         computers.alertGates[mini] = gate
         launch { store.changeAlert(mini, SleepAlert(on = false)) }

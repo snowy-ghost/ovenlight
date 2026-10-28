@@ -142,7 +142,7 @@ fun NoEmailAppDialog(draft: MailDraft, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.mail_no_app_title)) },
-        text = { Text(stringResource(R.string.mail_no_app_body, AppLinks.supportEmail)) },
+        text = { DialogText(stringResource(R.string.mail_no_app_body, AppLinks.supportEmail)) },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } },
         dismissButton = {
             TextButton(onClick = { copy(AppLinks.supportEmail, AppLinks.supportEmail) }) { Text(stringResource(R.string.mail_copy_address)) }

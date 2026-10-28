@@ -121,6 +121,8 @@ class PageEdges(
     private val home: () -> Unit,
     /** Stops the page's downloads under way and drops its waiting files, as the person stops the page ([quietDialogs]). */
     private val stopDownloads: () -> Unit,
+    /** The control server of the app's network when it isn't Tailscale's: a page never sends the person to its sign-in. */
+    private val controlHost: () -> String? = { null },
 ) {
     /** A dialog the page or Ovenlight shows over the page, one at a time. */
     sealed class Dialog {
@@ -152,8 +154,11 @@ class PageEdges(
             override fun dropped() = answer.dropped()
         }
 
-        /** "Open in another app?", naming the link as [NavigationPolicy.target] cuts it. */
-        class OpenElsewhere(val target: String, val intent: Intent) : Dialog() {
+        /**
+         * "Open in another app?", naming the link as [NavigationPolicy.target] cuts it, and the
+         * [app] an intent: link opens by name (see [openedApp]), which the cut link may not show.
+         */
+        class OpenElsewhere(val target: String, val intent: Intent, val app: String? = null) : Dialog() {
             override fun dropped() = Unit
         }
     }
@@ -182,7 +187,7 @@ class PageEdges(
     /** The page's client's shouldOverrideUrlLoading: true stops the navigation. */
     fun shouldOverrideUrlLoading(request: WebResourceRequest): Boolean {
         val url = NavigationPolicy.pageURI(request.url.toString()) ?: return true
-        return when (val decision = NavigationPolicy.decide(url, app.host, request.isForMainFrame, request.hasGesture())) {
+        return when (val decision = NavigationPolicy.decide(url, app.host, request.isForMainFrame, request.hasGesture(), controlHost())) {
             NavigationPolicy.Decision.Allow -> false
             NavigationPolicy.Decision.Refuse -> {
                 OvenlightLog.i("${app.host}: refused a ${url.scheme ?: "schemeless"} link")
@@ -199,7 +204,7 @@ class PageEdges(
 
     /** A main-frame address as the policy judges one the page went to by itself; one that can't be read is refused. */
     private fun judge(url: String): NavigationPolicy.Decision =
-        NavigationPolicy.pageURI(url)?.let { NavigationPolicy.decide(it, app.host, isMainFrame = true, tapped = false) } ?: NavigationPolicy.Decision.Refuse
+        NavigationPolicy.pageURI(url)?.let { NavigationPolicy.decide(it, app.host, isMainFrame = true, tapped = false, controlHost()) } ?: NavigationPolicy.Decision.Refuse
 
     /** What the view shows (not what a callback names) is an app's own page. */
     private fun showsAppPage(): Boolean = view.url?.let(::judge) == NavigationPolicy.Decision.Allow
@@ -299,7 +304,14 @@ class PageEdges(
             OvenlightLog.i("${app.host}: refused a $scheme link to another app")
             return
         }
-        if (NavigationPolicy.asksBeforeOpening(url)) show(Dialog.OpenElsewhere(NavigationPolicy.target(url), intent)) else start(intent)
+        if (!NavigationPolicy.asksBeforeOpening(url)) return start(intent)
+        val pm = context.packageManager
+        val app = openedApp(intent) { name ->
+            systemCall("look up a link's app name", null) {
+                pm.queryIntentActivities(intent, 0).firstOrNull { it.activityInfo.packageName == name }?.loadLabel(pm)?.toString()
+            }
+        }
+        show(Dialog.OpenElsewhere(NavigationPolicy.target(url), intent, app))
     }
 
     /** A web page in a Custom Tab, an excursion; true when it opened. */
@@ -657,6 +669,13 @@ class PageEdges(
         private const val LOOP_MILLIS = 30_000L
 
         /**
+         * The app an intent: link opens, by name for the dialog: its label ([label], given the
+         * package), else the package. Null when the link names none and the system chooses.
+         */
+        fun openedApp(intent: Intent, label: (String) -> String?): String? =
+            intent.`package`?.let { pkg -> label(pkg)?.takeIf { it.isNotBlank() } ?: pkg }
+
+        /**
          * An `intent:` link as another app may receive it, or null. Parsed without
          * URI_ALLOW_UNSAFE; only a view of something goes ahead; never one for Ovenlight's own
          * package, nor one carrying the phone's files or Ovenlight's own link. Its component
@@ -900,11 +919,11 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
     val quiet: @Composable () -> Unit = { if ((dialog as? PageEdges.Dialog.FromPage)?.offersQuiet == true) QuietChoice(stopMore) { stopMore = it } }
     when (dialog) {
         is PageEdges.Dialog.Alert -> AlertDialog(
-            onDismissRequest = dismiss, title = title, text = { PageDialogText(dialog.message, quiet) },
+            onDismissRequest = dismiss, title = title, text = { DialogText(dialog.message, quiet) },
             confirmButton = { TextButton(onClick = { dialog.answer(Unit); dismiss() }) { Text(stringResource(R.string.ok)) } },
         )
         is PageEdges.Dialog.Confirm -> AlertDialog(
-            onDismissRequest = dismiss, title = title, text = { PageDialogText(dialog.message, quiet) },
+            onDismissRequest = dismiss, title = title, text = { DialogText(dialog.message, quiet) },
             confirmButton = { TextButton(onClick = { dialog.answer(true); dismiss() }) { Text(stringResource(R.string.ok)) } },
             dismissButton = { TextButton(onClick = { dialog.answer(false); dismiss() }) { Text(stringResource(R.string.cancel)) } },
         )
@@ -913,7 +932,7 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
             AlertDialog(
                 onDismissRequest = dismiss, title = title,
                 text = {
-                    PageDialogText(dialog.message) {
+                    DialogText(dialog.message) {
                         OutlinedTextField(
                             value = text, onValueChange = { text = it }, singleLine = true,
                             label = { Text(stringResource(R.string.page_prompt_field)) },
@@ -931,7 +950,7 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
             title = { Text(stringResource(R.string.page_open_elsewhere_title)) },
             text = {
                 GuardedFromOverlays()
-                PageDialogText(stringResource(R.string.page_open_elsewhere_body, appName, dialog.message), quiet)
+                DialogText(stringResource(R.string.page_open_elsewhere_body, appName, dialog.message), quiet)
             },
             confirmButton = {
                 GoAheadButton(dialog, stringResource(R.string.open)) {
@@ -947,7 +966,10 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
             title = { Text(stringResource(R.string.page_open_elsewhere_title)) },
             text = {
                 GuardedFromOverlays()
-                Text(stringResource(R.string.page_open_elsewhere_body, appName, dialog.target))
+                DialogText(
+                    dialog.app?.let { stringResource(R.string.page_open_elsewhere_app_body, appName, dialog.target, it) }
+                        ?: stringResource(R.string.page_open_elsewhere_body, appName, dialog.target),
+                )
             },
             confirmButton = { GoAheadButton(dialog, stringResource(R.string.open)) { edges.open(dialog) } },
             dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
@@ -982,16 +1004,6 @@ internal const val PROMPT_DELAY_MILLIS = 500L
 internal fun GoAheadButton(prompt: Any, label: String, onClick: () -> Unit) {
     val shownAt = remember(prompt) { SystemClock.uptimeMillis() }
     TextButton(onClick = { if (SystemClock.uptimeMillis() - shownAt >= PROMPT_DELAY_MILLIS) onClick() }) { Text(label) }
-}
-
-/** A page's message, which can run long. */
-@Composable
-private fun PageDialogText(message: String, below: @Composable () -> Unit = {}) {
-    Column {
-        // Scrolls in what's left once what goes below it has its room.
-        if (message.isNotEmpty()) Text(message, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
-        below()
-    }
 }
 
 /** Chrome's way out of a page's dialog loop, on each dialog in its run ([PageEdges.nextInRun], [PageEdges.quietDialogs]). */

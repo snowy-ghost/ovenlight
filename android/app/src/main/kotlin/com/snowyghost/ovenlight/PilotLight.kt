@@ -9,6 +9,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
 import java.util.Base64
+import java.util.Locale
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -155,7 +156,7 @@ data class QuietHours(val from: LocalTime, val to: LocalTime) {
         private fun time(text: String): LocalTime? =
             Regex("([01][0-9]|2[0-3]):([0-5][0-9])").matchEntire(text)?.let { LocalTime.of(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
 
-        private fun wire(time: LocalTime) = "%02d:%02d".format(time.hour, time.minute)
+        private fun wire(time: LocalTime) = String.format(Locale.ROOT, "%02d:%02d", time.hour, time.minute)
     }
 }
 
@@ -375,8 +376,8 @@ class PilotLightStore(
     private val mutableAway = MutableStateFlow<Set<String>>(emptySet())
 
     /**
-     * The computers in [computerStates] that didn't answer at the last look, or a change since:
-     * what they show is from before, and their settings can't change, since the connector holds them.
+     * The computers in [computerStates] that didn't answer at the last look: what they show is
+     * from before, and their settings can't change, since the connector holds them.
      */
     val away: StateFlow<Set<String>> = mutableAway
 
@@ -461,6 +462,11 @@ class PilotLightStore(
     private var acknowledged: String?
         get() = preferences.getString(ACKNOWLEDGED_KEY)
         set(value) = if (value == null) preferences.remove(ACKNOWLEDGED_KEY) else preferences.putString(ACKNOWLEDGED_KEY, value)
+
+    /** Play's last answer had no purchase of ours (see [take]). */
+    private var heardNone: Boolean
+        get() = preferences.getBoolean(HEARD_NONE_KEY)
+        set(value) = if (value) preferences.putBoolean(HEARD_NONE_KEY, true) else preferences.remove(HEARD_NONE_KEY)
 
     /** A purchase this phone made isn't settled: its payment waits, or Play didn't take its acknowledgment. */
     val unsettled: Boolean get() = holdsOne && (token == null || acknowledged != token)
@@ -569,7 +575,8 @@ class PilotLightStore(
     /**
      * Play's word on the account's subscription. A purchase is saved before anything else, so
      * it can be handed on, then acknowledged once; a pending one hands nothing over. When Play
-     * has none, the saved token goes: the subscription ended, or was bought on another account.
+     * has none twice in a row, or none after the token was acknowledged, the saved token goes: the
+     * subscription ended, or was bought on another account.
      */
     internal suspend fun take(purchases: List<PlayPurchase>) {
         buying = false
@@ -585,9 +592,13 @@ class PilotLightStore(
         // A launch asks Play only while it holds one of ours: a payment that comes through
         // while Ovenlight is closed is found then, and once the subscription ends, or the phone
         // is on another Play account, no launch starts billing.
-        holdsOne = bought != null || mutablePending.value
+        // An acknowledgment Play didn't take stays owed through one answer with no purchase: Play
+        // refunds one not acknowledged in 3 days, and the job that asks again ends once it's taken.
+        val owed = bought == null && token.let { it != null && acknowledged != it } && !heardNone
+        heardNone = bought == null
+        holdsOne = bought != null || mutablePending.value || owed
         if (holdsOne) boughtHere = true
-        token = bought?.token
+        token = if (owed) token else bought?.token
         when {
             bought == null -> {}
             bought.acknowledged -> acknowledged = bought.token
@@ -684,8 +695,8 @@ class PilotLightStore(
     /**
      * Changes a computer's sleep alert to [wanted], which shows at once. Its changes go one after
      * another, each sending only what differs from its last answer by then. One it
-     * refuses puts its last answer back and shows its words, and one it doesn't answer marks it
-     * away.
+     * refuses puts its last answer back and shows its words, and one it doesn't answer does the
+     * same with words of its own, leaving the sheet editable.
      */
     suspend fun changeAlert(host: String, wanted: SleepAlert) {
         mutableAlertsWanted.value += host to wanted
@@ -700,8 +711,8 @@ class PilotLightStore(
             }
             val answer = computers.alerts(host, change)
             alertAnswers[host] = (alertAnswers[host] ?: 0) + 1
-            // A change made meanwhile goes next; one the computer didn't take goes with this one.
-            if (answer !is PilotLightAnswer.Status || mutableAlertsWanted.value[host] == want) mutableAlertsWanted.value -= host
+            // A change made meanwhile goes next, unless the computer refused this one, which takes it along.
+            if (answer is PilotLightAnswer.Refused || answer == PilotLightAnswer.TooOld || mutableAlertsWanted.value[host] == want) mutableAlertsWanted.value -= host
             // The owner forgot their computers meanwhile.
             if (host !in mutableComputers.value) return
             when (answer) {
@@ -710,8 +721,10 @@ class PilotLightStore(
                     setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
                 }
                 is PilotLightAnswer.Refused -> mutableAlertProblems.value += host to answer.message
-                // No answer. (A connector without the settings would answer 404, but has no row to change them.)
-                PilotLightAnswer.Failed, PilotLightAnswer.TooOld -> mutableAway.value += host
+                // No answer: its last settings show again, with why, and the sheet stays editable to try again.
+                PilotLightAnswer.Failed -> mutableAlertProblems.value += host to PilotLightCopy.CHANGE_NOT_SAVED
+                // A connector without the settings would answer 404, but has no row to change them.
+                PilotLightAnswer.TooOld -> mutableAway.value += host
             }
         }
     }
@@ -790,6 +803,7 @@ class PilotLightStore(
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
         const val CARD_KEY = "pilotLight.cardShown"
         const val BUYING_KEY = "pilotLight.playBuying"
+        const val HEARD_NONE_KEY = "pilotLight.playHeardNone"
         const val BOUGHT_HERE_KEY = "pilotLight.playBoughtHere"
         const val TEST_OWED_KEY = "pilotLight.testOwed"
         const val ACTIVE_KEY = "pilotLight.activeComputers"
@@ -1060,6 +1074,9 @@ object PilotLightCopy {
 
     /** [computer] as [computerFirst] gives it. */
     fun quietFooter(computer: String) = "$computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes then."
+
+    /** A change the computer didn't answer, which shows its last settings again. */
+    const val CHANGE_NOT_SAVED = "Your computer didn’t answer, so the change wasn’t saved. Try again."
 
     /** The sheet, read-only while the computer can't be reached, since the connector holds its settings. */
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."

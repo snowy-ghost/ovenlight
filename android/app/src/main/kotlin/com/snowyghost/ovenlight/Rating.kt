@@ -87,7 +87,7 @@ fun RatingDialog(answered: () -> Unit) {
     AlertDialog(
         onDismissRequest = answered,
         title = { Text(stringResource(R.string.rate_ovenlight)) },
-        text = { Text(stringResource(R.string.rating_prompt_body)) },
+        text = { DialogText(stringResource(R.string.rating_prompt_body)) },
         confirmButton = {
             TextButton(onClick = {
                 answered()

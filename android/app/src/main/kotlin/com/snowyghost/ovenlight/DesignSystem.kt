@@ -479,3 +479,16 @@ fun Context.englishQuantity(@PluralsRes id: Int, count: Int, vararg args: Any): 
 /** [englishQuantity] in a composable. */
 @Composable
 fun englishPluralResource(@PluralsRes id: Int, count: Int, vararg args: Any): String = LocalContext.current.englishQuantity(id, count, *args)
+
+/**
+ * A dialog's message, which scrolls in what the title and buttons leave, as at the largest text
+ * or in landscape. Every AlertDialog's text goes through it, with [below] under the message.
+ */
+@Composable
+internal fun DialogText(message: String, below: @Composable () -> Unit = {}) {
+    Column {
+        // Scrolls in what's left once what goes below it has its room.
+        if (message.isNotEmpty()) Text(message, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
+        below()
+    }
+}

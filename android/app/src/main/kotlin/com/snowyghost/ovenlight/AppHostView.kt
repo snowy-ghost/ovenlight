@@ -242,7 +242,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
         AlertDialog(
             onDismissRequest = { page.cantReachAlert.value = false },
             title = { Text(ConnectionCopy.cantReach(app.name)) },
-            text = { Text(ConnectionCopy.cantReachDetail(app, neverConnected = neverConnected)) },
+            text = { DialogText(ConnectionCopy.cantReachDetail(app, neverConnected = neverConnected)) },
             confirmButton = { TextButton(onClick = { page.cantReachAlert.value = false }) { Text(stringResource(R.string.ok)) } },
         )
     }

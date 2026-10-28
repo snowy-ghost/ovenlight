@@ -760,7 +760,7 @@ internal fun Confirmation(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = message?.let { { Text(it) } },
+        text = message?.let { { DialogText(it) } },
         confirmButton = {
             TextButton(
                 // The action first, so a dismiss can tell a confirm it started from a cancel.

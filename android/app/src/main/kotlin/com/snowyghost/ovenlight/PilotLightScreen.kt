@@ -213,7 +213,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = state.problemShown,
             title = { Text(PilotLightCopy.COULDNT_SUBSCRIBE) },
-            text = { Text(problem) },
+            text = { DialogText(problem) },
             confirmButton = { TextButton(onClick = state.problemShown) { Text(stringResource(R.string.ok)) } },
         )
     }

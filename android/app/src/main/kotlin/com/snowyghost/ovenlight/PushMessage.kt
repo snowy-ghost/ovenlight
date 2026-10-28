@@ -37,9 +37,7 @@ data class PushMessage(
     /** The end of the owner's quiet hours the relay held the alert to, in Unix seconds. */
     val until: Long? = null,
 ) {
-    val sealedAt: Instant get() = Instant.ofEpochSecond(at)
-
-    /** When the message is news from: its [at], or for an alert held to the end of quiet hours, its [until]. */
+    /** When a sleep alert is news from: its [at], or for one held to the end of quiet hours, its [until]. */
     val newsFrom: Instant get() = Instant.ofEpochSecond(maxOf(at, until ?: at))
 
     companion object {
@@ -82,7 +80,8 @@ data class PushPresentation(
         /** Null for a message this version doesn't know how to show: nothing shows. */
         fun of(message: PushMessage, now: Instant, seenBefore: Boolean): PushPresentation? {
             if (message.v != 1) return null
-            val age = java.time.Duration.between(message.newsFrom, now).toMillis()
+            fun ageFrom(sent: Instant) = java.time.Duration.between(sent, now).toMillis()
+            val age = ageFrom(Instant.ofEpochSecond(message.at))
             return when (message.kind) {
                 "app" -> {
                     val host = message.host ?: return null
@@ -94,7 +93,7 @@ data class PushPresentation(
                     val computer = message.computer?.takeIf { it.isNotEmpty() } ?: "Your computer"
                     PushPresentation(
                         PushCopy.unreachableTitle(computer), "", PushCopy.unreachableBody(message.apps.orEmpty(), message.more ?: 0), "computers",
-                        seenBefore || age > alertNews.inWholeMilliseconds || early,
+                        seenBefore || ageFrom(message.newsFrom) > alertNews.inWholeMilliseconds || early,
                     )
                 }
                 // Always quiet: it only ever follows an alert, which it replaces.
@@ -124,8 +123,24 @@ class PushSeen(private val preferences: KeyValueStore) {
         id in seen
     }
 
+    /** Whether a newer message than [at] was shown for [key] in the last day, so this one is out of order and shows nothing. */
+    fun superseded(key: String, at: Long, now: Instant): Boolean = synchronized(PushSeen) { (newest(now)[key] ?: Long.MIN_VALUE) > at }
+
+    /** Notes that a message sent at [at] was shown for [key]. */
+    fun shown(key: String, at: Long, now: Instant) = synchronized(PushSeen) {
+        val newest = newest(now)
+        preferences.putString(NEWEST_KEY, json.encodeToString(newest + (key to maxOf(at, newest[key] ?: at))))
+    }
+
+    private fun newest(now: Instant): Map<String, Long> {
+        val since = now.epochSecond - PushPresentation.appNews.inWholeSeconds
+        return preferences.getString(NEWEST_KEY)?.let { runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty()
+            .filterValues { it > since }
+    }
+
     companion object {
         const val KEY = "pilotLight.seen"
+        private const val NEWEST_KEY = "pilotLight.newest"
         private val json = Json { ignoreUnknownKeys = true }
     }
 }
@@ -284,9 +299,12 @@ class PushDelivery(
             else -> return
         }
         if (!notices.enabled || !notices.allows(channel)) return
-        val shown = PushPresentation.of(message, now, seen.note(message.id, now)) ?: return
         // A computer's alert and its all-clear go under the computer's key, so the second replaces the first.
-        val tag = message.key?.takeIf { it.isNotEmpty() && (message.kind == "down" || message.kind == "up") } ?: message.id
-        notices.post(channel, tag, shown, sealed.takeIf { message.kind == "app" })
+        val key = message.key?.takeIf { it.isNotEmpty() && (message.kind == "down" || message.kind == "up") }
+        // FCM may hand them over out of order: the older one shows nothing.
+        if (key != null && seen.superseded(key, message.at, now)) return
+        val shown = PushPresentation.of(message, now, seen.note(message.id, now)) ?: return
+        notices.post(channel, key ?: message.id, shown, sealed.takeIf { message.kind == "app" })
+        key?.let { seen.shown(it, message.at, now) }
     }
 }
