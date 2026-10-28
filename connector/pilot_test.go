@@ -1668,6 +1668,32 @@ func TestStoppingHoldsTheAlertForARestart(t *testing.T) {
 	}
 }
 
+// A new process, as after an update swaps the binary, waits out the relay's minute since
+// the last check-in the connector sent, the stop's included, rather than draw a 429.
+func TestARestartWaitsOutTheRelaysMinute(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	clock.add(2 * time.Minute)
+	d.endHeartbeat()
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now = relay.URL, clock.now
+	d.pilot = again
+	var beats []int
+	for _, wait := range []time.Duration{5 * time.Second, time.Minute} {
+		clock.add(wait)
+		d.heartbeat()
+		beats = append(beats, len(relay.calls("/v1/heartbeat")))
+	}
+	if fmt.Sprint(beats) != "[2 3]" {
+		t.Fatalf("check-ins 5 seconds and a minute after the restart: %v, want [2 3]", beats)
+	}
+}
+
 // Uninstalling cuts short a check-in under way and ends with the stop, so the loop still
 // sends the stop itself, and an uninstall brings no sleep alert, nor does the shutdown
 // after it. That holds for a check-in that would arm the watch too: it may have reached

@@ -98,6 +98,9 @@ type pilotState struct {
 	// it stops watching: a stop must name the same purchase, even after the stored one is
 	// forgotten or replaced, and one a crash left watching is stopped at the next start.
 	Watched string `json:"watched,omitempty"`
+	// Sent is when the connector sent its last check-in, kept as it stops, so the next
+	// process waits out the relay's minute since (see openPilot).
+	Sent time.Time `json:"sent,omitzero"`
 	// Refusal is the run of refusals the purchase is in: a 402 to any request or a refused
 	// check-in began it, and only a request the relay takes under the purchase ends it,
 	// never a failure or a restart. The connector asks on for refusedWhile from its start
@@ -236,6 +239,9 @@ func openPilot(stateDir string) (*pilot, error) {
 	}
 	p.counts = openCounts(stateDir, func() time.Time { return p.now() })
 	p.up = resumeAllClear(p.st)
+	// The first check-in waits out the relay's minute since the last one sent, and no more.
+	p.lastBeat = p.st.Sent
+	p.dirty.Store(true)
 	return p, nil
 }
 
@@ -1332,6 +1338,18 @@ func (d *daemon) endHeartbeat() {
 		d.stopHeartbeat()
 	default:
 		d.checkInFor(restartGrace)
+		d.pilot.keepSent()
+	}
+}
+
+// keepSent saves when the last check-in went, for the next process.
+func (p *pilot) keepSent() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if sent := p.lastBeat; !sent.Equal(p.st.Sent) {
+		if err := p.saveLocked(func(st *pilotState) { st.Sent = sent }); err != nil {
+			log.Printf("Pilot Light: %v", err)
+		}
 	}
 }
 
