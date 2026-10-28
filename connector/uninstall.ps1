@@ -1,5 +1,5 @@
-# Stops and removes the ovenlight scheduled task, its binaries (the updater's too), its
-# PATH entry and the Keep Warm copies.
+# Stops and removes the ovenlight scheduled task, its binaries (the updater's too) and its
+# PATH entry, and the Keep Warm copies.
 # Node state, the app list, the updater's state (update.json, updates-off) and the log
 # stay, so a reinstall needs no new logins; --purge deletes them too, with the stored API
 # credential, the guest records, the feedback inbox and the policy backups (the nodes then
