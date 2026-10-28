@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -207,6 +208,10 @@ class PilotLightScreenTests {
         assertEquals("riley-mini", view.computer)
         assertEquals("a quiet window of no length is none", null, PilotLightStatus.decode("""{"alerts": true, "quiet": {"from": "07:00", "to": "07:00"}}""".toByteArray()).sleepAlert?.quiet)
         assertEquals("a view without alerts has none", null, PilotLightStatus.decode("""{"active": true}""".toByteArray()).sleepAlert)
+        assertEquals(
+            "nor does an older connector's, without alertsDefault",
+            null, PilotLightStatus.decode("""{"active": true, "alerts": true}""".toByteArray()).sleepAlert,
+        )
 
         var state by mutableStateOf(PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(view))))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
@@ -243,7 +248,8 @@ class PilotLightScreenTests {
         var alert = SleepAlert(on = true, utcOffset = 0)
         var state by mutableStateOf(PilotLightScreenState(active = true, computers = alerting(alert, computer), appsOn = { listOf("Recipes") }, phoneOffset = 0))
         // As the store does with the computer's answer.
-        state = state.copy(changeAlert = { host, change ->
+        state = state.copy(changeAlert = { host, wanted ->
+            val change = SleepAlertChange(alert, wanted)
             changes += host to change
             alert = alert.taking(change)
             state = state.copy(computers = alerting(alert, computer))
@@ -258,7 +264,7 @@ class PilotLightScreenTests {
         }
         assertLacks(PilotLightCopy.FROM, PilotLightCopy.computersTime(0))
         composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).performScrollTo().performClick()
-        assertEquals(listOf(mac to SleepAlertChange.Quiet(QuietHours.NIGHT)), changes)
+        assertEquals(listOf("""{"quiet":{"from":"23:00","to":"07:00"}}"""), changes.map { (_, change) -> change.body.toString() })
         inEveryLook { assertShows(PilotLightCopy.FROM, "11 PM", PilotLightCopy.TO, "7 AM") }
         composeRule.onNodeWithText(PilotLightCopy.QUIET_HOURS).performScrollTo().performClick()
         composeRule.onNodeWithText(PilotLightCopy.alertSwitch(computer)).performScrollTo().performClick()
@@ -266,9 +272,10 @@ class PilotLightScreenTests {
             listOf("""{"quiet":{"from":"23:00","to":"07:00"}}""", """{"quiet":null}""", """{"on":false}"""),
             changes.map { (_, change) -> change.body.toString() },
         )
+        assertEquals(listOf(mac, mac, mac), changes.map { it.first })
         assertLacks(PilotLightCopy.QUIET_HOURS)
 
-        val request = AdminAPI.request(mac, "PUT", "/v1/pilot-light/alerts", SleepAlertChange.Alert(true).body)!!
+        val request = AdminAPI.request(mac, "PUT", "/v1/pilot-light/alerts", SleepAlertChange(SleepAlert(on = false), SleepAlert(on = true)).body!!)!!
         assertEquals("https://$mac:8443/v1/pilot-light/alerts", request.url.toString())
         assertEquals("1", request.header(AdminAPI.header))
         assertEquals("application/json", request.header("Content-Type"))
@@ -297,11 +304,11 @@ class PilotLightScreenTests {
      */
     @Test
     fun testTheSheetIsReadOnlyWhileTheComputerIsAway() {
-        val changes = mutableListOf<SleepAlertChange>()
+        val changes = mutableListOf<SleepAlert>()
         show(
             PilotLightScreenState(
                 active = true, computers = alerting(SleepAlert(on = true, quiet = QuietHours.NIGHT)), away = setOf(mac),
-                appsOn = { listOf("Recipes") }, changeAlert = { _, change -> changes += change },
+                appsOn = { listOf("Recipes") }, changeAlert = { _, wanted -> changes += wanted },
             ),
         )
         openSheet()
@@ -309,7 +316,7 @@ class PilotLightScreenTests {
         for (control in listOf(PilotLightCopy.alertSwitch(computer), PilotLightCopy.QUIET_HOURS, PilotLightCopy.FROM)) {
             composeRule.onNodeWithText(control).performScrollTo().assertIsNotEnabled().performClick()
         }
-        assertEquals(emptyList<SleepAlertChange>(), changes)
+        assertEquals(emptyList<SleepAlert>(), changes)
 
         kotlinx.coroutines.test.runTest {
             val computers = FakeComputers(mac to PilotLightStatus(active = true, sleepAlert = SleepAlert(on = true)))
@@ -323,12 +330,105 @@ class PilotLightScreenTests {
             computers.unreachable.clear()
             store.look(emptyList())
             computers.unreachable += mac
-            store.changeAlert(mac, SleepAlertChange.Alert(false))
+            store.changeAlert(mac, SleepAlert(on = false))
             assertEquals("a change it didn't answer", setOf(mac), store.away.value)
+            assertEquals("its last answer shows", SleepAlert(on = true), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
             computers.unreachable.clear()
-            store.changeAlert(mac, SleepAlertChange.Alert(false))
-            assertEquals(emptySet<String>(), store.away.value)
+            store.look(emptyList())
+            assertEquals("its next answer clears it", emptySet<String>(), store.away.value)
+            computers.unreachable += mac
+            store.changeAlert(mac, SleepAlert(on = false))
+            computers.unreachable.clear()
+            store.changeAlert(mac, SleepAlert(on = false))
+            assertEquals("and so does a change's", emptySet<String>(), store.away.value)
             assertEquals(SleepAlert(on = false), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
         }
+    }
+
+    /**
+     * A change the computer refuses puts its last answer back and shows its words, as the app
+     * shows a connector's, without counting it away: it answered. A change it doesn't answer
+     * counts it away.
+     */
+    @Test
+    fun testARefusedChangeShowsTheComputersWords() {
+        var answer: FetchResponse? = FetchResponse(400, """{"error":"quiet hours can't be longer than 23 hours","code":"bad_request"}""".toByteArray())
+        val client = AdminClient(mac) { answer }
+        val change = SleepAlertChange(SleepAlert(on = true), SleepAlert(on = false))
+        kotlinx.coroutines.test.runTest {
+            assertEquals(PilotLightAnswer.Refused("Quiet hours can't be longer than 23 hours"), client.pilotLightAlerts(change))
+            answer = FetchResponse(200, "<html>".toByteArray())
+            assertEquals(
+                PilotLightAnswer.Refused("The Ovenlight connector on this computer sent a reply this version of the app doesn’t understand. Update both to the latest version."),
+                client.pilotLightAlerts(change),
+            )
+            answer = null
+            assertEquals(PilotLightAnswer.Failed, client.pilotLightAlerts(change))
+
+            val last = SleepAlert(on = true, byDefault = true)
+            val computers = FakeComputers(mac to PilotLightStatus(active = true, sleepAlert = last))
+            val store = PilotLightStore(MemoryStore(), computers, makeBilling = { error("no billing") }, scope = this)
+            store.look(emptyList())
+            computers.alertRefusals[mac] = "Quiet hours can't be longer than 23 hours"
+            store.changeAlert(mac, SleepAlert(on = false))
+            assertEquals(last, (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
+            assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
+            assertEquals(mapOf(mac to "Quiet hours can't be longer than 23 hours"), store.alertProblems.value)
+            assertEquals(emptySet<String>(), store.away.value)
+            computers.alertRefusals.clear()
+            store.changeAlert(mac, SleepAlert(on = false))
+            assertEquals("the next change clears it", emptyMap<String, String>(), store.alertProblems.value)
+        }
+
+        show(PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true)), alertProblems = mapOf(mac to "Quiet hours can't be longer than 23 hours")))
+        openSheet()
+        inEveryLook { assertShows("Quiet hours can't be longer than 23 hours") }
+    }
+
+    /**
+     * A window the connector would refuse isn't sent: the picker says why, and OK waits for one
+     * it takes. 23 hours is the most.
+     */
+    @Test
+    fun testTheSheetSaysWhyAQuietWindowWontSave() {
+        fun at(time: String) = java.time.LocalTime.parse(time)
+        val on = SleepAlert(on = true, byDefault = true)
+        for ((from, to, problem) in listOf(
+            Triple("07:00", "07:00", "Quiet hours can’t start and end at the same time."),
+            Triple("07:00", "06:59", "Quiet hours can’t be longer than 23 hours."),
+            Triple("22:00", "21:30", "Quiet hours can’t be longer than 23 hours."),
+        )) {
+            val quiet = QuietHours(at(from), at(to))
+            assertEquals("$from to $to", problem, quiet.problem)
+            assertEquals(null, SleepAlertChange(on, on.copy(quiet = quiet)).body)
+        }
+        for ((from, to) in listOf("07:00" to "06:00", "23:00" to "07:00", "00:00" to "23:00")) {
+            assertEquals("$from to $to: 23 hours at most", null, QuietHours(at(from), at(to)).problem)
+        }
+
+        val wanted = mutableListOf<SleepAlert>()
+        show(
+            PilotLightScreenState(
+                active = true, computers = alerting(SleepAlert(on = true, quiet = QuietHours(at("07:30"), at("08:00")))),
+                changeAlert = { _, alert -> wanted += alert },
+            ),
+        )
+        openSheet()
+        // Each look opens the picker anew: a look's new configuration closes a dialog.
+        for (each in Look.entries) {
+            look.value = each
+            composeRule.onNodeWithText(PilotLightCopy.TO).performScrollTo().performClick()
+            composeRule.onNodeWithContentDescription("7 o'clock", substring = true).performClick()
+            composeRule.onNodeWithText("Quiet hours can’t be longer than 23 hours.").assertIsDisplayed()
+            composeRule.checkAccessibility()
+            if (each != Look.entries.last()) composeRule.onNodeWithText("Cancel").performClick()
+        }
+        composeRule.onNodeWithText("OK").assertIsNotEnabled()
+        // Picking the hour moves the dial on to the minutes: back to the hours.
+        composeRule.onNodeWithContentDescription("Select hour").performClick()
+        composeRule.onNodeWithContentDescription("6 o'clock", substring = true).performClick()
+        assertLacks("Quiet hours can’t be longer than 23 hours.")
+        composeRule.onNodeWithText("OK").performClick()
+        assertEquals(listOf(SleepAlert(on = true, quiet = QuietHours(at("07:30"), at("06:00")))), wanted)
     }
 }

@@ -677,8 +677,16 @@ class AdminClient(val host: String, private val session: Send) {
         return try {
             decode(data)
         } catch (_: Exception) {
-            throw AdminError.Failed("The Ovenlight connector on this computer sent a reply this version of the app doesn’t understand. Update both to the latest version.")
+            throw AdminError.Failed(UNREADABLE)
         }
+    }
+
+    /** What the connector's error answer says, as [raw] throws it. */
+    private fun refusal(response: FetchResponse): AdminError = when {
+        response.status == 403 && ConnectorError(response.header(ConnectorError.header), response.body) == ConnectorError.OwnerOnly -> AdminError.NotOwner
+        else -> AdminError.Failed(
+            AdminAPI.errorMessage(response.body) ?: "The Ovenlight connector on this computer returned an error (${response.status}). Run ovenlight doctor there.",
+        )
     }
 
     /**
@@ -702,13 +710,8 @@ class AdminClient(val host: String, private val session: Send) {
                 }
                 throw AdminError.Unreachable
             }
-            when {
-                response.status == 200 -> return response.body
-                response.status == 403 && ConnectorError(response.header(ConnectorError.header), response.body) == ConnectorError.OwnerOnly -> throw AdminError.NotOwner
-                else -> throw AdminError.Failed(
-                    AdminAPI.errorMessage(response.body) ?: "The Ovenlight connector on this computer returned an error (${response.status}). Run ovenlight doctor there.",
-                )
-            }
+            if (response.status == 200) return response.body
+            throw refusal(response)
         }
     }
 
@@ -720,14 +723,14 @@ class AdminClient(val host: String, private val session: Send) {
         pilotLight(AdminAPI.request(host, if (proof == null) "GET" else "PUT", "/v1/pilot-light", proof?.let { mapOf("proof" to it) }))
 
     /** `PUT /v1/pilot-light/alerts`: one change to the computer's sleep alert, answered with its Pilot Light as `GET` does. */
-    suspend fun pilotLightAlerts(change: SleepAlertChange): PilotLightAnswer = pilotLight(AdminAPI.request(host, "PUT", "/v1/pilot-light/alerts", change.body))
+    suspend fun pilotLightAlerts(change: SleepAlertChange): PilotLightAnswer = pilotLight(change.body?.let { AdminAPI.request(host, "PUT", "/v1/pilot-light/alerts", it) })
 
     private suspend fun pilotLight(request: Request?): PilotLightAnswer {
         val response = session(request ?: return PilotLightAnswer.Failed) ?: return PilotLightAnswer.Failed
         return when {
-            response.status == 200 -> runCatching { PilotLightAnswer.Status(PilotLightStatus.decode(response.body)) }.getOrDefault(PilotLightAnswer.Failed)
+            response.status == 200 -> runCatching { PilotLightAnswer.Status(PilotLightStatus.decode(response.body)) }.getOrDefault(PilotLightAnswer.Refused(UNREADABLE))
             response.status == 404 && ConnectorError(response.header(ConnectorError.header), response.body) == ConnectorError.NotFound -> PilotLightAnswer.TooOld
-            else -> PilotLightAnswer.Failed
+            else -> PilotLightAnswer.Refused(refusal(response).message)
         }
     }
 
@@ -761,6 +764,10 @@ class AdminClient(val host: String, private val session: Send) {
     private fun shareResult(data: ByteArray) = AdminAPI.decode(AdminShareResult.decoder, data)
 
     private suspend fun revoke(path: String) = send("DELETE", path) { AdminAPI.decode(AdminRevokeResult.decoder, it) }
+
+    private companion object {
+        const val UNREADABLE = "The Ovenlight connector on this computer sent a reply this version of the app doesn’t understand. Update both to the latest version."
+    }
 }
 
 /**
