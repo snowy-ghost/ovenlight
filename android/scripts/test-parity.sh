@@ -47,7 +47,6 @@ testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a pur
 testTheTrialRemindersTapOpensPilotLight        # StoreKit only, as above: Android has no trial reminder to tap
 testTheTrialRemindersTapWaitsForAHold          # StoreKit only, as above
 testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only: Play Console holds the plans, which the phone reads from Play (testThePlansComeFromPlaysOffers)
-testThePoliciesLinkToTheTermsAndThePrivacyPolicy  # StoreKit only: its subscription page's own policy links push Safari under the page's Back, so ours stand in
 testThePrivacyManifestDeclaresWhatLeavesThePhone  # iPhone only: Apple's privacy manifest. Play's Data safety answers live in Play Console
 testRememberedComputersOutlastALaunchBeforeTheFirstUnlock  # iPhone only: iOS prewarms Ovenlight before the first unlock, when UserDefaults reads nothing; Android starts no app that isn't direct-boot aware
 testAnotherAppsViewReachesTheHostLiveWhileItsCopyShows  # iPhone only: no front proxy. Android routes per view by interception (shouldInterceptRequest)

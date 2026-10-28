@@ -643,11 +643,10 @@ struct PilotLightView: View {
     /// This opening has read the owner's computers.
     @State private var loaded = false
 
-    static let privacyPolicy = URL(string: "https://ovenlight.app/privacy")!
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
     /// each interpolation into a placeholder, and the links would carry that instead.
-    static let policies = "[Terms of Service](\(terms.absoluteString)) and [Privacy Policy](\(privacyPolicy.absoluteString))"
+    static let policies = "[Terms of Service](\(terms.absoluteString)) and [Privacy Policy](\(AppLinks.privacyPolicy.absoluteString))"
 
     /// What the screen shows: this iPhone's own purchase at once, else nothing until this
     /// opening has read the owner's computers, so an owner covered through another store is
