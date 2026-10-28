@@ -962,7 +962,9 @@ func (d *daemon) heartbeat() {
 	if last.After(now) {
 		last = time.Time{} // the wall clock was set back: a check-in is due
 	}
-	since := now.Sub(last)
+	// The loop's ticks come a little early or late, so a wait of whole ticks ends on the
+	// tick it's due. The relay takes a check-in 55 seconds after the last.
+	since := now.Sub(last.Add(-time.Second)) // Sub saturates where adding would overflow
 	owners := sealable(d.ownerDevices())
 	want := usable && !alertsOff && len(owners) > 0
 	line := lineKey(proof, owners)

@@ -1697,6 +1697,24 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 	}
 }
 
+// The loop's ticks come a little early or late, and a wait of whole ticks still ends on
+// the tick it's due, not the one after.
+func TestCheckInOnTheTickItsDue(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	clock.add(d.pilot.every)
+	relay.setRefuse(&push.Error{Status: 503, Code: "unavailable"})
+	d.heartbeat()
+	n := len(relay.calls("/v1/heartbeat"))
+	clock.add(time.Minute - 5*time.Millisecond)
+	d.heartbeat()
+	if len(relay.calls("/v1/heartbeat")) == n {
+		t.Error("a tick a little early waited for the next")
+	}
+}
+
 func samDevAfterClaim(t *testing.T, d *daemon) Identity {
 	claimSam(t, d)
 	return samDev
