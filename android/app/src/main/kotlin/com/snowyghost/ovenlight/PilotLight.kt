@@ -1043,7 +1043,7 @@ object PilotLightCopy {
     const val TO = "To"
 
     /** Under the sleep alert's switch while the owner never set it: why it's on or off. */
-    const val DEFAULT_OFF = "Off, since it runs on a battery: closing a laptop puts it to sleep."
+    const val DEFAULT_OFF = "Off, since it’s a laptop that sleeps when closed."
     const val DEFAULT_ON = "On, since it isn’t a laptop that sleeps when closed."
     const val QUIET_SAME_TIME = "Quiet hours can’t start and end at the same time."
     const val QUIET_TOO_LONG = "Quiet hours can’t be longer than 23 hours."
@@ -1059,7 +1059,7 @@ object PilotLightCopy {
     fun alertSwitch(computer: String) = "Alert me when $computer can’t be reached"
 
     /** [computer] as [computerFirst] gives it. */
-    fun quietFooter(computer: String) = "$computer can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then."
+    fun quietFooter(computer: String) = "$computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes then."
 
     /** The sheet, read-only while the computer can't be reached, since the connector holds its settings. */
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."

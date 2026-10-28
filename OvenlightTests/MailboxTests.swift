@@ -1457,7 +1457,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
     /// Under the switch, while nobody has set it: why the default is what it is.
     func testTheDefaultSaysWhy() throws {
         XCTAssertEqual(SleepAlert(try status(["alerts": false, "alertsDefault": true])).defaultNote,
-                       "Off, since it runs on a battery: closing a laptop puts it to sleep.")
+                       "Off, since it’s a laptop that sleeps when closed.")
         XCTAssertEqual(SleepAlert(try status(["alerts": true, "alertsDefault": true])).defaultNote, "On, since it isn’t a laptop that sleeps when closed.")
         XCTAssertNil(SleepAlert(try status(["alerts": true, "alertsDefault": false])).defaultNote, "set by the owner")
         XCTAssertEqual(PilotLightCopy.alertMe("Riley’s Mac", apps: ["Chores"]), "Alert me when Riley’s Mac can’t be reached")
@@ -1465,11 +1465,11 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.alertMe(nil, apps: ["Chores"]), "Alert me when the computer with Chores can’t be reached")
         XCTAssertEqual(PilotLightCopy.alertMe(nil, apps: []), "Alert me when your computer can’t be reached")
         XCTAssertEqual(PilotLightCopy.quietFooter("riley-mbp", apps: []),
-                       "riley-mbp can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then.")
+                       "riley-mbp can sleep then without an alert. If it still can’t be reached when they end, the alert comes then.")
         XCTAssertEqual(PilotLightCopy.quietFooter(nil, apps: ["Chores"]),
-                       "The computer with Chores can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then.")
+                       "The computer with Chores can sleep then without an alert. If it still can’t be reached when they end, the alert comes then.")
         XCTAssertEqual(PilotLightCopy.quietFooter(nil, apps: []),
-                       "Your computer can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then.")
+                       "Your computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes then.")
     }
 
     /// The connector holds the settings, so they change only while it answers: a computer

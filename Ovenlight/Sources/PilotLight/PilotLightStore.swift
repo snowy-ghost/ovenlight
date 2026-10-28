@@ -972,7 +972,7 @@ enum PilotLightCopy {
     static let quietTo = "To"
     static let quietSameTime = "Quiet hours can’t start and end at the same time."
     static let quietTooLong = "Quiet hours can’t be longer than 23 hours."
-    static let offOnBattery = "Off, since it runs on a battery: closing a laptop puts it to sleep."
+    static let offOnBattery = "Off, since it’s a laptop that sleeps when closed."
     static let onNotALaptop = "On, since it isn’t a laptop that sleeps when closed."
 
     static func quietRow(from: String, to: String) -> String { "Quiet \(from) to \(to)" }
@@ -989,7 +989,7 @@ enum PilotLightCopy {
         "Alert me when \(Self.computer(computer, apps: apps)) can’t be reached"
     }
     static func quietFooter(_ computer: String?, apps: [String]) -> String {
-        "\(Self.computer(computer, apps: apps, start: true)) can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then."
+        "\(Self.computer(computer, apps: apps, start: true)) can sleep then without an alert. If it still can’t be reached when they end, the alert comes then."
     }
     static func changeWhileOnline(_ computer: String?, apps: [String]) -> String {
         "Change these while \(Self.computer(computer, apps: apps)) is online."

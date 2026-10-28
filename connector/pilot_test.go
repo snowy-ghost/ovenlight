@@ -1993,7 +1993,7 @@ func TestPilotLine(t *testing.T) {
 		{Refused: true, Devices: 1}:                                  "no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
 		// The sleep alert's default says why, and quiet hours show as this computer's time.
 		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the sleep alert is on (the default, since this computer isn't a laptop that sleeps when closed), 1 phone registered.",
-		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the sleep alert is off (the default, since this computer runs on a battery and sleeps when its lid closes: ovenlight pilot-light alerts on), 1 phone registered.",
+		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the sleep alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on), 1 phone registered.",
 		{Active: true, Alerts: true, Quiet: &quietHours{"23:00", "07:00"}, Devices: 1}: "Pilot Light: on, the sleep alert is on, quiet hours 23:00 to 07:00 (this computer's time), 1 phone registered.",
 	} {
 		if got := pilotLine(v); !strings.Contains(got, want) {

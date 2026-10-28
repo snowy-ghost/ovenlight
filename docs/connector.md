@@ -467,14 +467,19 @@ because the 10-phone line is full, stays hourly. A relay failure is tried again 
 minute.
 
 The alert is on unless the computer runs on a battery and sleeps when its lid closes, as
-a laptop does, which the connector checks hourly. On a Mac that's an internal battery
-with sleep not turned off (`sudo pmset -a disablesleep 1`), on Windows a battery that
-isn't a UPS with the plugged-in lid action anything but Do nothing, and on Linux any
-battery that isn't a device's, such as a mouse's, unless systemd is set never to suspend:
-`AllowSuspend=no` in its sleep.conf, as [a home server](always-on.md#a-computer-you-have)
-has it, `suspend.target` masked, or logind not sleeping when the lid closes while plugged
-in. Change it in Ovenlight on your phone (Settings, Pilot Light, then this computer's
-Sleep alert), or here:
+a laptop does. The connector checks this hourly:
+
+- **Mac:** an internal battery, unless sleep is turned off
+  (`sudo pmset -a disablesleep 1`).
+- **Windows:** a battery that isn't a UPS, unless the lid action when plugged in is Do
+  nothing.
+- **Linux:** any battery that isn't a device's, such as a mouse's, unless systemd is set
+  never to suspend: `AllowSuspend=no` in its sleep.conf, as
+  [a home server](always-on.md#a-computer-you-have) has it, `suspend.target` masked, or
+  logind not sleeping when the lid closes while plugged in.
+
+Change it in Ovenlight on your phone (Settings, Pilot Light, then this computer's Sleep
+alert), or here:
 
 ```sh
 ovenlight pilot-light alerts off
