@@ -32,9 +32,9 @@ const (
 // claimWait is one claim that waited for this computer: whose, how long, and when it
 // landed.
 type claimWait struct {
-	Name    string    `json:"name"`
+	Name    string    `json:"name,omitempty"`
 	Seconds int64     `json:"seconds"`
-	At      time.Time `json:"at"`
+	At      time.Time `json:"at,omitzero"`
 }
 
 type dayCounts struct {
