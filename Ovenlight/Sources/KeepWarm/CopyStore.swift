@@ -108,7 +108,8 @@ struct CopyStore: Sendable {
 
     /// Whether a copy fetched at `fetched` may still show. One fetched while the clock ran
     /// more than a day ahead isn't, or it would outlive `maxAge` by the difference once the
-    /// clock is set back. Less is taken as fetched now, so a small correction keeps a copy.
+    /// clock is set back. Less is allowed, so a small correction keeps a copy, which can then
+    /// outlive `maxAge` by as much.
     static func young(_ fetched: Date, now: Date) -> Bool {
         (-24 * 60 * 60..<maxAge).contains(now.timeIntervalSince(fetched))
     }
