@@ -63,8 +63,8 @@ type fakeRelay struct {
 	// replaced the newer proof the relay holds for a proof, which answers under it add.
 	until    map[string]time.Time
 	replaced map[string]string
-	// alertedAt, when set, is the relay's alertedAt on every check-in it takes, stops
-	// included.
+	// alertedAt, when set, is the relay's alertedAt on every check-in it takes with down
+	// messages. One with none forgets it, as the relay does.
 	alertedAt int64
 }
 
@@ -137,7 +137,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			if refused != nil {
 				reply["refused"] = refused
 			}
-			if f.alertedAt != 0 {
+			if len(down) == 0 {
+				f.alertedAt = 0
+			} else if f.alertedAt != 0 {
 				reply["alertedAt"] = f.alertedAt
 			}
 			json.NewEncoder(w).Encode(reply)
@@ -2549,8 +2551,8 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 		}
 	}
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
-	if got := d.ownerDevices(); len(got) != 0 {
-		t.Errorf("the sleep alert goes to %d devices of two people", len(got))
+	if got, known := d.ownerDevices(); len(got) != 0 || !known {
+		t.Errorf("the sleep alert goes to %d devices of two people (known %v)", len(got), known)
 	}
 	d.heartbeat()
 	if n := len(relay.calls("/v1/heartbeat")); n != 0 {
@@ -2567,7 +2569,7 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 	if rec := adminCall(notes, http.MethodGet, "/v1/pilot-light", ""); rec.Code != http.StatusOK {
 		t.Errorf("Pilot Light for the one owner: %d %s", rec.Code, rec.Body)
 	}
-	if got := d.ownerDevices(); len(got) != 1 || got[0].UserID != sam.Login {
+	if got, _ := d.ownerDevices(); len(got) != 1 || got[0].UserID != sam.Login {
 		t.Errorf("the sleep alert goes to %+v", got)
 	}
 }

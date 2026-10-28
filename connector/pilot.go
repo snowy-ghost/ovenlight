@@ -1099,12 +1099,6 @@ func (d *daemon) heartbeat() { d.checkInFor(0) }
 // checkInFor is the heartbeat's check-in. With a grace, as the connector stops, it is
 // the last: one that holds the alert for that long, sent only while the watch is armed.
 func (d *daemon) checkInFor(grace time.Duration) {
-	d.mu.Lock()
-	loaded := d.loaded
-	d.mu.Unlock()
-	if !loaded {
-		return // with no config read, who the owner's phones are is unknown: the watch stays
-	}
 	p := d.pilot
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
 	p.mu.Lock()
@@ -1128,8 +1122,12 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	// The loop's ticks come a little early or late, so a wait of whole ticks ends on the
 	// tick it's due. The relay takes a check-in 55 seconds after the last.
 	since := now.Sub(last.Add(-time.Second)) // Sub saturates where adding would overflow
-	owners := sealable(d.ownerDevices())
+	devices, known := d.ownerDevices()
 	on, _ := p.alertsOn()
+	if usable && on && !known {
+		return // who the owner's phones are isn't known yet: the relay's watch stands
+	}
+	owners := sealable(devices)
 	want := usable && on && len(owners) > 0
 	line := lineKey(proof, owners)
 	dirty := p.dirty.Load()
@@ -1276,9 +1274,9 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if watching {
 			st.Watched, p.took, p.quietUntil = proof, now, quietUntil
 		}
-		// The relay delivered the sleep alert since: an all-clear follows, once each,
-		// whatever this check-in carried, as a stop at a start that finds no owner phone
-		// yet. allClear drops it with the alert off or the purchase gone.
+		// The relay delivered the sleep alert since, as it answers a check-in that
+		// watches: an all-clear follows, once each. allClear drops it with the alert off
+		// or the purchase gone.
 		p.oweAllClearLocked(&st, beat.AlertedAt, now)
 	case refusedForGood(err):
 		var e *push.Error
@@ -1393,17 +1391,43 @@ func (d *daemon) awaitHeartbeatEnd() {
 	}
 }
 
-// ownerDevices is the owner's phones that take the sleep alert, from any app here.
-func (d *daemon) ownerDevices() []push.Registration {
+// ownerDevices is the owner's phones that take the sleep alert, from any app here, and
+// whether they're known yet: not before the config is read, nor, with no owner recorded,
+// while an app's node may yet name its user.
+func (d *daemon) ownerDevices() (devices []push.Registration, known bool) {
 	d.mu.Lock()
-	cfg := d.cfg
+	cfg, loaded := d.cfg, d.loaded
 	owner := d.appOwner(cfg)
+	pending := !loaded || owner == "" && d.ownerPendingLocked(cfg)
 	d.mu.Unlock()
-	if owner == "" {
-		return nil // no one owner: Pilot Light is no one's
+	switch {
+	case pending:
+		return nil, false
+	case owner == "":
+		return nil, true // no one owner: Pilot Light is no one's
 	}
 	reaches := d.reachesApp(cfg)
-	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) || !sameUser(reg.UserID, owner) })
+	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) || !sameUser(reg.UserID, owner) }), true
+}
+
+// ownerPendingLocked reports whether an app's node may yet name its user, as after a
+// start: one not running yet, or with no network map this run while it waits for no
+// person to sign it in. One that waits never names it, and if it had a login, signedOut
+// holds the check-ins, so the relay's watch sends the alert. d.mu is held.
+func (d *daemon) ownerPendingLocked(cfg Config) bool {
+	for _, app := range cfg.Apps {
+		n := d.nodes[app.Slug]
+		if n == nil {
+			return true
+		}
+		n.mu.Lock()
+		pending := n.owner == "" && !n.reached && n.backend != "NeedsLogin" && n.backend != "NeedsMachineAuth"
+		n.mu.Unlock()
+		if pending {
+			return true
+		}
+	}
+	return false
 }
 
 // pilotOwner reports whether login is the computer's one owner, whose Pilot Light it is.

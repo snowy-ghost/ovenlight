@@ -436,7 +436,8 @@ func (d *daemon) allClear(ctx context.Context) {
 		return
 	}
 	var outs []push.Outgoing
-	for _, reg := range sealable(d.ownerDevices()) {
+	devices, _ := d.ownerDevices()
+	for _, reg := range sealable(devices) {
 		if up.to != nil && !slices.Contains(up.to, reg.To.ID()) {
 			continue
 		}
