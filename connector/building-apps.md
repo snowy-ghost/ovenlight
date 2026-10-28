@@ -52,7 +52,8 @@ public files, and not in `/tmp`. A new version sent to an always-on computer lea
 - **Location.** Ovenlight doesn't ask the phone for location, so `navigator.geolocation`
   always fails with a permission error.
 - **Speech recognition and barcode detection.** On Android, `SpeechRecognition` and
-  `BarcodeDetector` aren't available.
+  `BarcodeDetector` aren't available, though a frame's first, empty document has them
+  until its own page loads.
 
 The microphone and camera work. The phone asks once whether Ovenlight may use them. The
 owner's own apps then get the microphone without a second prompt, while for the camera,
