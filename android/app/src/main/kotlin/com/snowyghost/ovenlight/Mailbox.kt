@@ -459,6 +459,8 @@ class MailboxRefresh(
     private val hasPilotLight: (String) -> Boolean,
     /** The phone has a network (see TailnetCore.online). */
     private val online: () -> Boolean = { true },
+    /** Closes the app's pages, on screen or kept by the pool, as when access ends (GuestManager.closePages). */
+    private val closePages: (WebApp) -> Unit = {},
     private val log: (String) -> Unit = {},
 ) : Starters {
     /** When each store last asked the mailbox, this launch: a 304 or a 404 leaves its copy's time as it was. */
@@ -509,14 +511,21 @@ class MailboxRefresh(
 
     /**
      * A wake's record, opened with the key of each app that keeps copies: nothing in the wake says
-     * which app it's for. Null when no key opens it, or while its store is busy
-     * (KeepWarmSession.fetch): the record is already its manifest object, for the next fetch.
+     * which app it's for. A copy on screen or kept by the pool closes first ([closePages]), as when
+     * access ends, since the wake may be the only word of it while the phone is offline. Null when
+     * no key opens it, or while another fetch holds its store (KeepWarmSession.fetch): the record
+     * is already its manifest object, for that fetch.
      */
     suspend fun revoke(record: ByteArray): Mailbox.Outcome? {
         val apps = apps()
         val (app, target) = withContext(Dispatchers.IO) {
             apps.firstNotNullOfOrNull { app -> target(app)?.takeIf { runCatching { sealing.openManifest(it.key, record) }.isSuccess }?.let { app to it } }
         } ?: return null
+        if (KeepWarmSession.isShowing(app.dataStoreID)) {
+            closePages(app)
+            // What the closed page's copy may still send goes first (see KeepWarmSession.drop).
+            KeepWarmSession.untilLive(app.dataStoreID)
+        }
         val outcome = KeepWarmSession.fetch(app.dataStoreID, scope) { mailbox.revoke(record, target) } ?: return null
         handle(outcome, app)
         return outcome

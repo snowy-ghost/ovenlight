@@ -356,6 +356,42 @@ class MailboxTests {
     }
 
     /**
+     * A wake's record is taken while the copy is on screen: its pages close first, as when access
+     * ends, rather than the record waiting for a fetch that may never come while the phone is offline.
+     */
+    @Test
+    fun testAWakesRevocationClosesTheOpenCopy() = runTest {
+        val host = "wake.tailabc123.ts.net"
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley")
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        CopyStore.shared = store
+        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
+        val page = KeepWarmSession(app, { null }, backgroundScope)
+        assertNotNull(page.open(app.name))
+        val closed = mutableListOf<String>()
+        val refresh = MailboxRefresh(
+            mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, backgroundScope, hasPilotLight = { true },
+            closePages = {
+                closed += it.name
+                page.drop()
+            },
+        )
+        val key = keys.key(host, owner = false, create = true)!!
+        val record = sealing.seal(
+            JsonObject(
+                mapOf(
+                    "version" to JsonPrimitive(1), "kind" to JsonPrimitive("off"), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(1),
+                    "made" to JsonPrimitive("2026-10-23T18:45:00Z"), "entries" to JsonArray(emptyList()),
+                ),
+            ).toString().toByteArray(),
+            key,
+        )
+        assertEquals(Mailbox.Outcome.Off, refresh.revoke(record))
+        assertEquals(listOf("Chores"), closed)
+        assertNull("the copy is gone", store.copy(app.dataStoreID, now))
+    }
+
+    /**
      * A wake's `removed` record is taken, with what was staged for the copy, for an app whose
      * computer this phone doesn't remember as having Pilot Light: only asks of the mailbox wait
      * for that ([testTheMailboxIsAskedOnlyForAComputerWithPilotLight]), never what a wake brings.
