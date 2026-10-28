@@ -686,6 +686,16 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	if len(devices) == 0 {
 		return notified{}, nil
 	}
+	// The owner's go first, so a crowded 10-phone line turns guests away before the owner.
+	slices.SortStableFunc(devices, func(a, b push.Registration) int {
+		switch {
+		case a.Owner == b.Owner:
+			return 0
+		case a.Owner:
+			return -1
+		}
+		return 1
+	})
 	var people []string
 	for _, reg := range devices {
 		if person := d.personOf(reg); !slices.Contains(people, person) {

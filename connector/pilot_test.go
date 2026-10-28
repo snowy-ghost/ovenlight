@@ -977,6 +977,28 @@ func asNotify(err error, ne **notifyError) bool {
 	return ok
 }
 
+// The owner's phones go first in a notify, so when the relay's 10-phone line is crowded it
+// turns guests away before the owner.
+func TestNotifyOwnerFirst(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	claimSam(t, d)
+	tablet, phone := newDevice(t, "b2"), newDevice(t, "a1")
+	register(n, samDev, tablet.body(true))
+	register(n, ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Bins", "", ""); err != nil || sent.Devices != 2 {
+		t.Fatalf("%+v, %v", sent, err)
+	}
+	var tokens []string
+	for _, m := range relay.calls("/v1/send")[0].Body["messages"].([]any) {
+		tokens = append(tokens, tokenOf(m))
+	}
+	if !slices.Equal(tokens, []string{phone.token, tablet.token}) {
+		t.Errorf("sent the owner's %s", map[bool]string{true: "first", false: "last"}[tokens[0] == phone.token])
+	}
+}
+
 func TestNotifyLimits(t *testing.T) {
 	d, _, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
