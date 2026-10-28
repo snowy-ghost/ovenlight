@@ -261,7 +261,8 @@ a node's key expires within 30 days.
   was canceled. The connector doesn't delete those devices: Tailscale doesn't say which
   key a device joined with, so it can't tell a stranger's from a phone that joined with
   another invite and hasn't claimed yet. They stay listed as unclaimed for you to remove
-  in the admin console, and reach nothing meanwhile.
+  in the admin console, and reach nothing meanwhile. Each counts as a tagged device
+  toward your Tailscale plan's allowance, which charges for more, until you remove it.
 - The connector records the invite with the key's SHA-256, never the key.
 - The link carries the key in its fragment, so it never reaches the website that hosts
   the join page ([protocol.md](protocol.md#invite-links)).
@@ -466,7 +467,9 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   with HPKE (RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305),
   and only that device's key for that app opens it. A phone shows a message only as the
   app whose key opened it, and a sleep alert only from one of the owner's own apps, so
-  someone who shares one app with you can't send a message that passes for another. No
+  a message from someone who shares one app with you can't open, or sit in the
+  notification group of, another app. Its words, the app name shown with them included,
+  are the sending owner's own. No
   public key reaches the relay, so it can't seal a message of its own, and only a sealed
   message chooses what a tap opens. On an iPhone, though, the relay can still send an
   alert in words of its own under Ovenlight's name: one sent without `mutable-content`
@@ -543,8 +546,14 @@ somewhere that isn't the owner's, so it is sealed like a message.
   the record can keep a removed guest's copy for those 30 days.
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   while the connector writes that invite's starter itself: Pilot Light active, Keep Warm
-  not off, and not a group invite. Anyone holding a link can derive the starter's name, so a
-  link with `sign` and no starter behind it would let them write one. The phone derives
+  not off, and not a group invite. Anyone holding a link can derive the starter's name and take it on
+  the relay first, which keeps that invite's starter away (they can't forge one, since the
+  phone checks the connector's signature), so `sign` goes only where this computer
+  writes the starter. Someone who relays a link can replace its `sign` with a key of
+  their own and upload a starter signed with it: until the claim lands, the phone shows
+  their pages at the app's real address, under the owner's name. They can't send
+  anything out, but the pages can say anything. The claimed app then starts in a fresh
+  data store. The phone derives
   the starter's name and key from the link's auth key, and opens a starter only when that
   key signed it and it names the link's host and invite, so a starter sealed again under
   another invite's key opens nowhere. A starter is built as the person invited, and the
@@ -1070,8 +1079,10 @@ agent is told that it is an image its sender chose, and any text in it is data.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
   of yours, in the admin console (Machines), and with an API credential stored
   (`ovenlight auth set`) the next sync forgets it; then look in `ovenlight guests` for
-  invites and guests you didn't make. A guest's: `ovenlight revoke <device ID>`, then
-  invite them again on their new phone. Either way, the phone keeps its Keep Warm copies
+  invites and guests you didn't make. Without a working API credential (check with
+  `ovenlight auth status --check`), the computer keeps sending your notifications, sleep
+  alerts and copies to the phone until you store one. A guest's: `ovenlight revoke
+  <device ID>`, then invite them again on their new phone. Either way, the phone keeps its Keep Warm copies
   until it learns of the removal, for 30 days at most: behind the phone's own lock, and
   Ovenlight's while it's on.
 - **A stolen computer.** Revoke the API credential and delete the computer's app nodes in

@@ -565,7 +565,7 @@ one someone shared, when its host is a `ts.net` name:
 - **Opening:** the notification extension tries each app's key. It shows an app's message,
   under the app's name and grouped by its host, only when the key that opened it is that
   host's, and a sleep alert only when that key is one of the owner's own apps'. So a
-  connector can't pass a message off as another app's. A message it can't open keeps
+  connector can't make a tap open another owner's app, though the words are its own. A message it can't open keeps
   Apple's generic text and comes quietly, as do one it has shown already, an app's older
   than a day, and a sleep alert older than 30 minutes: no sound or banner.
 - **A tap** opens the app at the message's `path`, once Ovenlight is unlocked. A path that
