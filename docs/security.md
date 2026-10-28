@@ -503,16 +503,18 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
   two check-ins go missing. A phone shows a sleep alert older than 45 minutes (counted
-  from the end of the quiet hours it waited for, if any), an app's message older than a
-  day, or any message it has already shown, quietly, with no sound or banner, so a replay
+  from the end of the quiet hours it waited for, if any) or arriving more than 5 minutes
+  before those hours end, an app's message older than a day, or any message it has
+  already shown, quietly, with no sound or banner, so a replay or an alert sent early
   interrupts nobody. The all-clear that follows the alert is sealed the same way.
 - **What else the relay learns from the sleep alert:** the end of the owner's quiet
-  hours, as one time, on each check-in whose alert would land in them, never the
-  schedule, and that it sent this computer's alert, which it keeps for up to 30 days to
-  answer the check-in after with `alertedAt`. Each computer has a random ID that the alert
-  and its all-clear carry in the clear as their collapse key, so the relay and Apple can
-  tell that two messages concern the same computer, but not which computer it is. Google
-  never gets it.
+  hours, as a time, on each check-in whose alert would land in them, and roughly when
+  they start: a computer awake then starts sending that time about 11 minutes before they
+  begin. It also learns that it sent this computer's alert, which it keeps for up to 30
+  days to answer the check-in after with `alertedAt`. Each computer has a random ID that
+  the alert and its all-clear carry in the clear as their collapse key, so the relay and
+  Apple can tell that two messages concern the same computer, but not which computer it
+  is. Google never gets it.
 - **Apps on the computer** notify through a server on `127.0.0.1` with a token of their
   own, which the connector puts in the environment of each app it runs, new each time it
   starts. A token reaches only its own app's people. The server checks `Host` and answers

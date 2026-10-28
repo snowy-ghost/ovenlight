@@ -568,10 +568,10 @@ one someone shared, when its host is a `ts.net` name:
   apps'. So a connector can't make a tap open another owner's app, though the words are
   its own. A message it can't open keeps Apple's generic text and comes quietly, as do one
   it has shown already, an app's older than a day, a sleep alert older than 45 minutes
-  (counted from `until` when that's later than `at`), and every all-clear: no sound or
-  banner. A sleep alert or all-clear takes the place of the last one shown for the same
-  computer (`key`): APNs replaces it by the collapse ID, and the extension also removes
-  any left with that key.
+  (counted from `until` when that's later than `at`) or one that arrives more than 5
+  minutes before its `until`, and every all-clear: no sound or banner. A sleep alert or
+  all-clear takes the place of the last one shown for the same computer (`key`): APNs
+  replaces it by the collapse ID, and the extension also removes any left with that key.
 - **A tap** opens the app at the message's `path`, once Ovenlight is unlocked. A path that
   isn't on the app's own origin opens the app where it was.
 - **The sleep alert:** each check-in the connector sends Pilot Light's relay
@@ -602,7 +602,8 @@ On Android:
 - **Opening:** a message arrives as a Firebase data message, so Google draws nothing from
   it. Ovenlight tries each app's key, and shows an app's message only when the key that
   opened it is that host's, in that app's channel, with the same quiet cases as above. A
-  message it can't open is dropped.
+  computer's sleep alert and its all-clear go up under one tag, the computer's `key`, so
+  the all-clear takes the alert's place. A message it can't open is dropped.
 - **Channels:** one for each app with a connector, named after the app, and on the
   owner's phone one for the sleep alert and one for Pilot Light. A channel turned off in
   Android's settings, or all of Ovenlight's notifications turned off, sends `alerts` (or
