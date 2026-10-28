@@ -56,6 +56,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -261,8 +262,33 @@ class AppModel(context: Context) {
         if (!firebase.registered(address)) push.addressChanged(address)
     }
 
+    private val mutableNotificationsEnabled = MutableStateFlow(notices.enabled)
+
+    /** Android shows Ovenlight's notifications at all, as it last said. */
+    val notificationsEnabled: StateFlow<Boolean> = mutableNotificationsEnabled
+
     /** Android blocked or allowed Ovenlight's notifications or a channel, or the person answered its question. */
-    fun notificationsChanged() = push.registerAgain()
+    fun notificationsChanged() {
+        mutableNotificationsEnabled.value = notices.enabled
+        push.registerAgain()
+    }
+
+    /**
+     * An app menu's Notifications switch. Turned on while Android blocks them, it asks Android
+     * where it still can, else opens Ovenlight's notification settings there.
+     */
+    fun setNotifications(on: Boolean, app: WebApp, context: Context) {
+        push.setOn(on, app)
+        if (!on || push.alerts(app)) return
+        if (!notices.enabled && Build.VERSION.SDK_INT >= 33 && !RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS)) {
+            push.asked()
+            RuntimePermissions.request(context, listOf(Manifest.permission.POST_NOTIFICATIONS), refusedForGood = { RuntimePermissions.openNotificationSettings(context) }) {
+                notificationsChanged()
+            }
+        } else {
+            RuntimePermissions.openNotificationSettings(context, PushChannels.app(app.host).takeIf { notices.enabled })
+        }
+    }
 
     /**
      * The person closed an app, [opened] or not. Once it has finished closing, the rating prompt
@@ -310,7 +336,7 @@ class AppModel(context: Context) {
      * iPhone's question for a guest does.
      */
     private fun askForNotifications() {
-        if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || notificationPrompt.value != null) return
+        if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || notificationPrompt.value != null || notificationPromptPutAside) return
         push.askWhenClear({ registry.apps }, Build.VERSION.SDK_INT, router::afterClear) { app -> notificationPrompt.value = PushCopy.prompt(app.sharedBy, app.name) }
     }
 
@@ -319,6 +345,14 @@ class AppModel(context: Context) {
         notificationPrompt.value = null
         push.asked()
     }
+
+    /** The line was put aside without Android's question, which it asks again at the next launch. */
+    fun notificationPromptDismissed() {
+        notificationPrompt.value = null
+        notificationPromptPutAside = true
+    }
+
+    private var notificationPromptPutAside = false
 
     init {
         // A message that starts the process finds Firebase started, while this phone has an address.
@@ -435,6 +469,8 @@ class AppModel(context: Context) {
         registry.reloadIfFailed()
         nodes.memberships.reloadIfFailed()
         TailnetCore.reportNetwork()
+        // Back from Android's settings, say.
+        mutableNotificationsEnabled.value = notices.enabled
         // Before the looks that follow, whose answers register each app again.
         push.cameToFront()
         nodes.didBecomeActive()
@@ -823,8 +859,9 @@ private fun DialogLayer(model: AppModel) {
     val context = LocalContext.current
     prompt?.let { line ->
         AlertDialog(
-            onDismissRequest = model::notificationPromptAnswered,
+            onDismissRequest = model::notificationPromptDismissed,
             text = { Text(line) },
+            dismissButton = { TextButton(onClick = model::notificationPromptDismissed) { Text(stringResource(R.string.not_now)) } },
             confirmButton = {
                 TextButton(onClick = {
                     model.notificationPromptAnswered()

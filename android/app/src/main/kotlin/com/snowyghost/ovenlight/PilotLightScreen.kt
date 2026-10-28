@@ -60,6 +60,10 @@ data class PilotLightScreenState(
     val boughtOnPlay: Boolean = false,
     val willAutoRenew: Boolean = true,
     val pending: Boolean = false,
+    /** Android blocks Ovenlight's notifications, which Pilot Light's are. */
+    val notificationsOff: Boolean = false,
+    /** Ovenlight's notification settings in the phone's Settings. */
+    val openNotificationSettings: () -> Unit = {},
     val computers: Map<String, PilotLightComputer> = emptyMap(),
     /** The owner's apps on a computer, by its admin host. */
     val appsOn: (host: String) -> List<String> = { emptyList() },
@@ -87,6 +91,7 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
     val purchase by store.purchase.collectAsState()
     val pending by store.pending.collectAsState()
     val computers by store.computerStates.collectAsState()
+    val notificationsEnabled by model.notificationsEnabled.collectAsState()
     val problem by store.problem.collectAsState()
     val ready by store.ready.collectAsState()
     LaunchedEffect(Unit) { model.pilotLightOpened() }
@@ -95,6 +100,7 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
         ready = ready, plans = plans, plansFailed = plansFailed,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
         willAutoRenew = purchase?.autoRenewing != false, pending = pending, computers = computers,
+        notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
         appsOn = { host -> machines.firstOrNull { it.adminHost == host }?.apps?.map { it.name }.orEmpty() },
         name = { slug, host ->
             machines.firstOrNull { it.adminHost == host }?.apps?.firstOrNull { it.slug == slug }?.name
@@ -130,6 +136,12 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
                     Footer(PilotLightCopy.ON)
                     // Manage subscription opens Play's page, which only a Play purchase is on.
                     if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
+                    if (state.notificationsOff) {
+                        Column(Modifier.padding(horizontal = 16.dp)) {
+                            Warning(PilotLightCopy.NOTIFICATIONS_OFF)
+                            TextButton(onClick = state.openNotificationSettings) { Text(stringResource(R.string.open_settings)) }
+                        }
+                    }
                 }
                 state.plansFailed -> Footer(PilotLightCopy.UNAVAILABLE)
                 state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))

@@ -83,6 +83,21 @@ class PilotLightScreenTests {
         }
     }
 
+    /** Pilot Light on while Android blocks Ovenlight's notifications: one line says so, with the way to its settings. */
+    @Test
+    fun testBlockedNotificationsAreNamedWhilePilotLightIsOn() {
+        var opened = 0
+        val state = mutableStateOf(PilotLightScreenState(active = true, boughtHere = true, notificationsOff = true, openNotificationSettings = { opened++ }))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state.value, onBack = {}) } }
+        inEveryLook { assertShows(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings") }
+        composeRule.onNodeWithText("Open settings").performScrollTo().performClick()
+        assertEquals(1, opened)
+        state.value = state.value.copy(notificationsOff = false)
+        assertLacks(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings")
+        state.value = PilotLightScreenState(notificationsOff = true, plans = listOf(yearly, monthly))
+        assertLacks(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings")
+    }
+
     @Test
     fun testWithoutPilotLightThePlansAreOffered() {
         val bought = mutableListOf<PilotLightPlan>()

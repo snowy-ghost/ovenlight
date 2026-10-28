@@ -290,6 +290,12 @@ object RuntimePermissions {
     fun openSettings(context: Context) =
         context.startOrFalse(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
 
+    /** Ovenlight's notification settings in the phone's Settings, at [channel]'s when there is one. */
+    fun openNotificationSettings(context: Context, channel: String? = null) {
+        val intent = if (channel == null) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS) else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+        if (!context.startOrFalse(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))) openSettings(context)
+    }
+
     private fun askedKey(permission: String) = "askedPermission.$permission"
 }
 

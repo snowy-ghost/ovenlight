@@ -13,7 +13,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -283,6 +289,29 @@ class AppChromeTests {
             composeRule.waitForIdle()
         }
         assertEquals(listOf("leave", "leave", "leave"), done)
+    }
+
+    /**
+     * The Notifications item is a switch to TalkBack that reads whether the app's notifications
+     * show each time the menu opens: off while Android blocks them, whatever the switch last set.
+     */
+    @Test
+    fun testTheNotificationsSwitchReadsItsStateAtEachOpening() {
+        var shown = true
+        val set = mutableListOf<Boolean>()
+        val controller = controller()
+        controller.reveal()
+        show(recipes, controller, actions().copy(notifications = AppChromeActions.Notifications({ shown }) { set += it }))
+        val item = hasText("Notifications") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
+        openMenu(recipes)
+        composeRule.onNode(item).assertIsOn().performClick()
+        composeRule.waitForIdle()
+        // Android's settings turned them off meanwhile.
+        shown = false
+        openMenu(recipes)
+        composeRule.onNode(item).assertIsOff().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(false, true), set)
     }
 
     /** The handle's tag keeps to the band the handle has, at any font size. */
