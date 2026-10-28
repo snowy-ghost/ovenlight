@@ -103,8 +103,8 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     /** The connector's words for a change it refuses, by host. */
     val alertRefusals = mutableMapOf<String, String>()
 
-    /** Holds each change until it completes, when set. */
-    var alertGate: CompletableDeferred<Unit>? = null
+    /** Holds each change to a computer until its gate completes. */
+    val alertGates = mutableMapOf<String, CompletableDeferred<Unit>>()
 
     /** Changes sent and not yet answered. */
     var alertsInFlight = 0
@@ -112,7 +112,7 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     override suspend fun alerts(host: String, change: SleepAlertChange): PilotLightAnswer {
         alertsInFlight += 1
         try {
-            alertGate?.await()
+            alertGates[host]?.await()
         } finally {
             alertsInFlight -= 1
         }
@@ -1151,7 +1151,7 @@ class PilotLightTests {
         val store = PilotLightStore(MemoryStore(), computers, makeBilling = { error("no billing") }, scope = this)
         store.look(emptyList())
         val gate = CompletableDeferred<Unit>()
-        computers.alertGate = gate
+        computers.alertGates[mac] = gate
         val night = SleepAlert(on = true, quiet = QuietHours.NIGHT)
         launch { store.changeAlert(mac, night) }
         runCurrent()
@@ -1164,7 +1164,7 @@ class PilotLightTests {
         computers.gate = CompletableDeferred()
         val looking = launch { store.look(emptyList()) }
         runCurrent()
-        computers.alertGate = null
+        computers.alertGates.clear()
         gate.complete(Unit)
         runCurrent()
         computers.gate!!.complete(Unit)
@@ -1176,5 +1176,59 @@ class PilotLightTests {
         assertEquals(SleepAlert(on = false, quiet = QuietHours.NIGHT), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
         assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
         assertEquals(emptySet<String>(), store.away.value)
+    }
+
+    /** A computer that doesn't answer a change holds up only its own changes: another computer's go at once. */
+    @Test
+    fun testOneComputersChangeWaitsOnlyForItsOwn() = runTest {
+        val mac = "mac.t.ts.net"
+        val pc = "pc.t.ts.net"
+        val alert = SleepAlert(on = true, byDefault = true)
+        val computers = FakeComputers(mac to PilotLightStatus(active = true, sleepAlert = alert), pc to PilotLightStatus(active = true, sleepAlert = alert))
+        val store = PilotLightStore(MemoryStore(), computers, makeBilling = { error("no billing") }, scope = this)
+        store.look(emptyList())
+        val gate = CompletableDeferred<Unit>()
+        computers.alertGates[mac] = gate
+        launch { store.changeAlert(mac, SleepAlert(on = false)) }
+        runCurrent()
+        val changing = launch { store.changeAlert(pc, SleepAlert(on = false)) }
+        runCurrent()
+        assertTrue("the PC's went", changing.isCompleted)
+        assertEquals(SleepAlert(on = false), (store.computerStates.value[pc] as PilotLightComputer.Status).status.sleepAlert)
+        gate.complete(Unit)
+    }
+
+    /**
+     * Forgetting the owner forgets their computers' sleep alerts too: changes still wanted,
+     * refusals and which were away. An answer that comes after doesn't bring any back.
+     */
+    @Test
+    fun testForgettingTheOwnerForgetsTheirSleepAlerts() = runTest {
+        val mac = "mac.t.ts.net"
+        val pc = "pc.t.ts.net"
+        val mini = "mini.t.ts.net"
+        val alert = SleepAlert(on = true, byDefault = true)
+        val computers = FakeComputers(*listOf(mac, pc, mini).map { it to PilotLightStatus(active = true, sleepAlert = alert) }.toTypedArray())
+        val store = PilotLightStore(MemoryStore(), computers, makeBilling = { error("no billing") }, scope = this)
+        store.look(emptyList())
+        computers.alertRefusals[mac] = "Quiet hours can't be longer than 23 hours"
+        store.changeAlert(mac, SleepAlert(on = false))
+        computers.unreachable += pc
+        store.changeAlert(pc, SleepAlert(on = false))
+        val gate = CompletableDeferred<Unit>()
+        computers.alertGates[mini] = gate
+        launch { store.changeAlert(mini, SleepAlert(on = false)) }
+        runCurrent()
+        assertEquals(setOf(mac), store.alertProblems.value.keys)
+        assertEquals(setOf(pc), store.away.value)
+        assertEquals(setOf(mini), store.alertsWanted.value.keys)
+
+        store.ownerForgotten()
+        assertEquals(emptyMap<String, String>(), store.alertProblems.value)
+        assertEquals(emptySet<String>(), store.away.value)
+        assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("the late answer", emptyMap<String, PilotLightComputer>(), store.computerStates.value)
     }
 }

@@ -667,25 +667,30 @@ class PilotLightStore(
 
     private val mutableAlertProblems = MutableStateFlow<Map<String, String>>(emptyMap())
 
-    /** The connector's words for the last change it refused, by host, until the next change. */
+    /** The connector's words for the last change it refused, by host, until the next change or its sheet closes. */
     val alertProblems: StateFlow<Map<String, String>> = mutableAlertProblems
 
-    /** Sleep alert changes go one at a time. */
-    private val alertSending = Mutex()
+    /** Each computer's sleep alert changes go one at a time. */
+    private val alertSending = mutableMapOf<String, Mutex>()
+
+    /** A computer's sleep alert sheet closed: the words for a change it refused go with it. */
+    fun alertSheetClosed(host: String) {
+        mutableAlertProblems.value -= host
+    }
 
     /** How many changes each computer has answered: an answer to a request sent before the last of them has older settings. */
     private val alertAnswers = mutableMapOf<String, Int>()
 
     /**
-     * Changes a computer's sleep alert to [wanted], which shows at once. Changes go one after
-     * another, each sending only what differs from the computer's last answer by then. One it
+     * Changes a computer's sleep alert to [wanted], which shows at once. Its changes go one after
+     * another, each sending only what differs from its last answer by then. One it
      * refuses puts its last answer back and shows its words, and one it doesn't answer marks it
      * away.
      */
     suspend fun changeAlert(host: String, wanted: SleepAlert) {
         mutableAlertsWanted.value += host to wanted
         mutableAlertProblems.value -= host
-        alertSending.withLock {
+        alertSending.getOrPut(host) { Mutex() }.withLock {
             val want = mutableAlertsWanted.value[host] ?: return
             val last = (mutableComputers.value[host] as? PilotLightComputer.Status)?.status?.sleepAlert
             val change = last?.let { SleepAlertChange(it, want) }?.takeIf { it.body != null }
@@ -697,6 +702,8 @@ class PilotLightStore(
             alertAnswers[host] = (alertAnswers[host] ?: 0) + 1
             // A change made meanwhile goes next; one the computer didn't take goes with this one.
             if (answer !is PilotLightAnswer.Status || mutableAlertsWanted.value[host] == want) mutableAlertsWanted.value -= host
+            // The owner forgot their computers meanwhile.
+            if (host !in mutableComputers.value) return
             when (answer) {
                 is PilotLightAnswer.Status -> {
                     mutableAway.value -= host
@@ -763,7 +770,12 @@ class PilotLightStore(
     }
 
     /** The owner stopped using their own computers: none of theirs is remembered. */
-    fun ownerForgotten() = setComputers(emptyMap())
+    fun ownerForgotten() {
+        setComputers(emptyMap())
+        mutableAway.value = emptySet()
+        mutableAlertsWanted.value = emptyMap()
+        mutableAlertProblems.value = emptyMap()
+    }
 
     /** A purchase one of the owner's computers holds that the relay takes. */
     private fun handedOn(): String? = mutableComputers.value.values.firstNotNullOfOrNull { computer ->
