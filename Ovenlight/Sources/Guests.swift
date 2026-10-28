@@ -270,6 +270,11 @@ struct GuestNotice: Identifiable, Equatable {
         GuestNotice(title: ConnectionCopy.noLongerSharedTitle, message: ConnectionCopy.noLongerShared(apps: apps, owner: owner))
     }
 
+    /// A move closed `apps` on screen: `name` is the new person, as the moving whoami gives them.
+    static func moved(owner: String, to name: String?, apps: [String]) -> GuestNotice {
+        GuestNotice(title: ConnectionCopy.movedTitle(to: name), message: ConnectionCopy.moved(apps: apps, owner: owner, to: name))
+    }
+
     /// The join that brings its screen back to the name field, when there's one to bring back.
     var invite: InviteLink?
 
@@ -334,10 +339,16 @@ final class GuestManager: ObservableObject {
             store.update(id) { $0.guestName = name }
         }
         // As each whoami answers: whom each app's computer takes this phone for (`CopyStore.person(of:)`), whose copy a change brings.
-        node.onPersonID = { [weak self] host, person in
-            for app in self?.registry?.apps ?? [] where app.membershipID == id && Discovery.normalizedHost(app.host) == host {
-                if CopyStore.shared.see(person, for: app.dataStoreID) { self?.nodes.dropCopy(of: app) }
+        // A change that closes the copy on screen says so, with the name the same answer gives.
+        node.onPersonID = { [weak self] host, person, name in
+            guard let self else { return }
+            var closed: [WebApp] = []
+            for app in registry?.apps ?? [] where app.membershipID == id && Discovery.normalizedHost(app.host) == host {
+                if CopyStore.shared.see(person, for: app.dataStoreID), nodes.dropCopy(of: app) { closed.append(app) }
             }
+            guard let first = closed.first else { return }
+            let notice = GuestNotice.moved(owner: first.sharedBy ?? "Its owner", to: name, apps: closed.map(\.name))
+            router?.afterClear { self.notice = notice }
         }
         // The connector can't say "not invited" through a path that's gone: the owner
         // stopped sharing an app with a guest who keeps another (see `GuestProbe.absentHosts`).
@@ -815,12 +826,13 @@ final class GuestManager: ObservableObject {
     }
 
     /// Closes the apps' pages, one on screen first: as access to them ends, and as a move
-    /// makes the copy one shows another person's (`KeepWarmSession.dropCopy`).
-    func closePages(of apps: [WebApp]) {
-        if let open = router?.openApp, apps.contains(where: { $0.id == open.id }) {
-            router?.closeForGood()
-        }
+    /// makes the copy one shows another person's (`KeepWarmSession.dropCopy`). Whether one was on screen.
+    @discardableResult
+    func closePages(of apps: [WebApp]) -> Bool {
+        let onScreen = router?.openApp.map { open in apps.contains { $0.id == open.id } } ?? false
+        if onScreen { router?.closeForGood() }
         for app in apps { WebViewPool.shared.discard(app.id) }
+        return onScreen
     }
 
     /// Leaves someone's network on purpose: removes their apps and data, and logs out once

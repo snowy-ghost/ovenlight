@@ -1808,7 +1808,7 @@ final class KeepWarmSessionTests: XCTestCase {
         return (app, node, { id in
             // A fetch through the node goes nowhere, and counts.
             node.pretend(readyWith: StubProtocol.session(), answering: [host: true])
-            node.onPersonID(host, id)
+            node.onPersonID(host, id, nil)
             nodes.refreshCopies()
         })
     }
@@ -1920,6 +1920,43 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(CopyStore.shared.exists(app.dataStoreID), "the page kept Sam's copy")
         XCTAssertNil(webView.superview, "the pool kept the page")
         XCTAssertNotNil(KeepWarmSession.fetches[app.dataStoreID], "the gate asked for no copy of Annie's")
+    }
+
+    /// A move that closes Sam's copy on screen says so once the page has closed, with the name
+    /// the moving whoami gives, though the look renames the phone only after its answers. The
+    /// whoamis that repeat the move say nothing more.
+    func testAMoveClosingTheCopyOnScreenSaysSoOnce() async throws {
+        let (app, node, _, _) = try await samsCopyInAPage()
+        let router = try onScreen(app)
+        router.appAppeared(app)
+        let guests = GuestManager.shared
+        guests.notice = nil
+        addTeardownBlock { @MainActor in guests.notice = nil }
+        node.pretend(readyWith: StubProtocol.session(), answering: [Discovery.normalizedHost(app.host): true])
+        StubProtocol.answers["/__ovenlight/whoami"] = (200, [:], Data(#"{"role":"guest","user":"Annie","userId":"guest:p-annie"}"#.utf8))
+        await node.rediscover()
+        XCTAssertNil(router.openApp, "Sam's copy stayed on screen")
+        XCTAssertNil(guests.notice, "the notice came before the page closed")
+        router.appDismissed()
+        XCTAssertEqual(guests.notice?.title, "Now Shared as Annie")
+        XCTAssertEqual(guests.notice?.message, "Riley moved this iPhone to Annie, so Ovenlight closed Recipe Box. Open it again to use it as Annie.")
+        guests.notice = nil
+        await node.rediscover()
+        _ = await node.canReach(app)
+        XCTAssertNil(guests.notice, "a whoami repeating the move said so again")
+    }
+
+    /// A move with no page of the copy on screen says nothing, though it closes the page the
+    /// pool kept.
+    func testAMoveWithNothingOnScreenSaysNothing() async throws {
+        let (app, _, webView, look) = try await samsCopyInAPage()
+        let guests = GuestManager.shared
+        guests.notice = nil
+        addTeardownBlock { @MainActor in guests.notice = nil }
+        look("guest:p-annie")
+        XCTAssertNil(webView.superview, "the pool kept the page")
+        for _ in 0..<50 where CopyStore.shared.exists(app.dataStoreID) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(guests.notice, "a move with nothing on screen said so")
     }
 
     /// A starter's copy, as an invite's mailbox copy comes, on screen in a page: its claim may

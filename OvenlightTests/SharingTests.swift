@@ -620,7 +620,7 @@ final class GuestCleanupTests: XCTestCase {
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         var ids: [String: String] = [:]
-        _ = await GuestProbe.probe(hosts: Array(WhoamiProtocol.answers.keys), session: session, firstAnswer: {}) { ids[$0] = $1 }
+        _ = await GuestProbe.probe(hosts: Array(WhoamiProtocol.answers.keys), session: session, firstAnswer: {}) { host, id, _ in ids[host] = id }
         XCTAssertEqual(ids, ["coach.tailabc123.ts.net": "guest:7c2e91a4d0", "recipes.tailabc123.ts.net": "guest:p-sam"])
     }
 
