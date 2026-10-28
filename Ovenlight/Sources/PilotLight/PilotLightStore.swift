@@ -1164,6 +1164,8 @@ struct SleepAlertSheet: View {
         }
         .ovenlightGroupedBackground()
         .disabled(readOnly)
+        .announcing(failure)
+        .announcing(readOnly ? offline : nil)
     }
 
     /// A picker's time of day, "HH:MM", as a date on 1 January 1970 in UTC.
