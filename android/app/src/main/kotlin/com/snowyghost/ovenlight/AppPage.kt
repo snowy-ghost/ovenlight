@@ -138,7 +138,7 @@ class AppPage(
     var copyLooksForLive = true
         private set
 
-    /** Answers the page's requests ahead of the copy, for device tests' pages that arrive late. */
+    /** Answers the page's requests ahead of the copy, for device tests' pages that arrive late. Debug builds only: a release leaves it out. */
     @Volatile
     internal var testAnswers: ((WebResourceRequest) -> WebResourceResponse?)? = null
 
@@ -1009,7 +1009,7 @@ class AppPage(
     private inner class Client : WebViewClient() {
         /** The copy, while it shows: off the main thread, so the server is read as it is now. */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-            emptyPage(request) ?: testAnswers?.invoke(request) ?: keepWarm?.server?.answer(request)
+            emptyPage(request) ?: (if (BuildConfig.DEBUG) testAnswers?.invoke(request) else null) ?: keepWarm?.server?.answer(request)
 
         /**
          * The empty page of an opening that gave up on it finished after all: the page from
