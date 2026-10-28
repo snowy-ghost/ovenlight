@@ -236,8 +236,7 @@ final class AppRegistry: ObservableObject {
                 try? FileManager.default.removeItem(at: iconsDirectory.appendingPathComponent(file))
             }
             StatusBarTint.forget(app)
-            // A key is the host's: another app at the host keeps it, such as the one a build
-            // before 1.1 added when it claimed a starter's invite.
+            // A key is the host's: another app at the host keeps it.
             if !apps.contains(where: { Discovery.normalizedHost($0.host) == Discovery.normalizedHost(app.host) }) {
                 PushRegistration.shared.forget(app)
             }

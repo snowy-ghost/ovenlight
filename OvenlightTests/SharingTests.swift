@@ -333,10 +333,9 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(claimed.id, starter.id)
         XCTAssertEqual([claimed.name, claimed.slug, claimed.sharedBy], ["Echo Board", "echo-board", "Riley Q"])
     }
-    /// A starter app is saved without `startURL`, which 1.0's WebApp decoder requires
-    /// (origin/master's `WebApp.init(from:)`), so 1.0 keeps the entry unread and sees only
-    /// the claim. Every other app is saved as 1.0 reads it, with no key 1.0 doesn't know.
-    func testAStarterAppIsSavedWhere10SkipsIt() throws {
+
+    /// A starter app keeps what makes it one across a relaunch.
+    func testAStarterAppIsSavedAsOne() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
@@ -344,15 +343,6 @@ final class MembershipTests: XCTestCase {
                                          membershipID: "m1", sharedBy: "Riley", dataStoreID: UUID(),
                                          starterExpires: Date(timeIntervalSinceReferenceDate: 800_000_000), starterInvite: "i0")
         registry.addShared(name: "Notes", host: "notes.taildef456.ts.net", slug: "notes", membershipID: "m1", sharedBy: "Riley")
-        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("apps.json"))) as? [[String: Any]])
-        XCTAssertNil(saved[0]["startURL"])
-        XCTAssertEqual(saved[0]["starterURL"] as? String, "https://echo-board.taildef456.ts.net/")
-        XCTAssertEqual(saved[0]["starterExpires"] as? Double, 800_000_000, "beside the address, which 1.0 writes back as it was")
-        XCTAssertEqual(saved[0]["starterInvite"] as? String, "i0")
-        let known: Set = ["id", "name", "startURL", "themeColorHex", "iconFile", "dataStoreID", "discovered", "manifestName", "slug",
-                          "membershipID", "sharedBy", "isNew"]
-        XCTAssertTrue(Set(saved[1].keys).isSubset(of: known), "\(saved[1].keys)")
-        XCTAssertNotNil(saved[1]["startURL"])
 
         let reloaded = AppRegistry(directory: dir, session: { _ in nil })
         XCTAssertEqual(reloaded.apps.map(\.isStarter), [true, false])
@@ -361,7 +351,7 @@ final class MembershipTests: XCTestCase {
     }
 
     /// The claim landing, for whichever of the host's invites, makes the starter app an app
-    /// like any other, saved as 1.0 reads it.
+    /// like any other.
     func testAClaimEndsTheStarter() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -416,50 +406,6 @@ final class GuestCleanupTests: XCTestCase {
         var app = WebApp(name: host, startURL: URL(string: "https://\(host)/")!)
         app.membershipID = membershipID
         return app
-    }
-
-    func testAStarterWaitsOnItsInvitesClaim() {
-        var starter = app(notes, in: "a")
-        starter.starterExpires = .now + 3600
-        starter.starterInvite = "i1"
-        XCTAssertEqual(GuestCleanup.claim(of: starter, apps: [starter], in: [membership("b", claiming: [notes, notes]), membership("a", claiming: [echo, notes])])?
-            .invite.invite, "i1", "its own membership's claim for the invite it opened for")
-        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter], in: [membership("a", claiming: [echo]), membership("b", claiming: [notes, notes])]),
-                     "a build before 1.1 finished or dropped it")
-        // That build dropped its claim, and another invite for the host still waits: never that one's.
-        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter], in: [membership("a", claiming: [notes])]))
-        starter.starterInvite = nil
-        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter], in: [membership("a", claiming: [notes, notes])]))
-
-        // A build before 1.1 claimed one invite for the host, while this one still waits.
-        starter.starterInvite = "i0"
-        XCTAssertNil(GuestCleanup.claim(of: starter, apps: [starter, app(notes, in: "a")], in: [membership("a", claiming: [notes])]),
-                     "the app it added holds the host")
-        XCTAssertNotNil(GuestCleanup.claim(of: starter, apps: [starter, app(notes, in: "b")], in: [membership("a", claiming: [notes])]))
-    }
-
-    /// 1.0 writes a starter's entry back as it was and saves the memberships with only the
-    /// fields its PendingClaim has: the starter still finds its claim.
-    @MainActor
-    func testAStarterFindsItsClaimAfter10SavesTheMemberships() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        AppRegistry(directory: dir, session: { _ in nil }).addShared(name: "Notes", host: notes, slug: "notes", membershipID: "a",
-                                                                     sharedBy: "Riley", dataStoreID: UUID(),
-                                                                     starterExpires: .now + 3600, starterInvite: "i1")
-        var m = membership("a", claiming: [notes, notes])
-        m.pendingClaims[1].registeredNode = true
-        func savedBy10(_ m: Membership) throws -> [Membership] {
-            var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode([m])) as? [[String: Any]])
-            let claims = try XCTUnwrap(saved[0]["pendingClaims"] as? [[String: Any]])
-            saved[0]["pendingClaims"] = claims.map { $0.filter { ["invite", "accepted"].contains($0.key) } }
-            return try JSONDecoder().decode([Membership].self, from: JSONSerialization.data(withJSONObject: saved))
-        }
-        let apps = AppRegistry(directory: dir, session: { _ in nil }).apps
-        XCTAssertEqual(GuestCleanup.claim(of: apps[0], apps: apps, in: try savedBy10(m))?.invite.invite, "i1")
-        // 1.0 dropped its claim and kept the host's other: the starter has none, so it goes.
-        m.pendingClaims.remove(at: 1)
-        XCTAssertNil(GuestCleanup.claim(of: apps[0], apps: apps, in: try savedBy10(m)))
     }
 
     func testOrphansHaveNoAppsAndNoInviteWaiting() {

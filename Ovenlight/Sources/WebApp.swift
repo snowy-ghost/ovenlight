@@ -27,10 +27,7 @@ struct WebApp: Codable, Identifiable, Hashable {
     var isNew: Bool
     /// For an app added from an invite's starter copy while its claim waits
     /// (`GuestManager.openStarter`): when the copy stops opening, the invite's expiry, and
-    /// the invite it opened for, which only this entry records. A starter is saved with its
-    /// address under `starterURL`, so a build before 1.1, which needs `startURL`, keeps the
-    /// entry as it is, these two with it, and sees only the claim: it would take an app
-    /// already listed for the host as claimed, and drop the claim.
+    /// the invite it opened for, which only this entry records.
     var starterExpires: Date?
     var starterInvite: String?
 
@@ -65,13 +62,9 @@ extension WebApp {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
-        if c.contains(.startURL) {
-            startURL = try c.decode(URL.self, forKey: .startURL)
-        } else {
-            startURL = try c.decode(URL.self, forKey: .starterURL)
-            starterExpires = try c.decode(Date.self, forKey: .starterExpires)
-            starterInvite = try? c.decodeIfPresent(String.self, forKey: .starterInvite)
-        }
+        startURL = try c.decode(URL.self, forKey: .startURL)
+        starterExpires = try? c.decodeIfPresent(Date.self, forKey: .starterExpires)
+        starterInvite = try? c.decodeIfPresent(String.self, forKey: .starterInvite)
         dataStoreID = try c.decode(UUID.self, forKey: .dataStoreID)
         // A shared app without its membership would count as the owner's own.
         membershipID = try c.decodeIfPresent(String.self, forKey: .membershipID)
@@ -83,29 +76,6 @@ extension WebApp {
         slug = try? c.decodeIfPresent(String.self, forKey: .slug)
         sharedBy = try? c.decodeIfPresent(String.self, forKey: .sharedBy)
         isNew = (try? c.decodeIfPresent(Bool.self, forKey: .isNew)) ?? false
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(name, forKey: .name)
-        try c.encode(startURL, forKey: isStarter ? .starterURL : .startURL)
-        try c.encodeIfPresent(starterExpires, forKey: .starterExpires)
-        try c.encodeIfPresent(starterInvite, forKey: .starterInvite)
-        try c.encodeIfPresent(themeColorHex, forKey: .themeColorHex)
-        try c.encodeIfPresent(iconFile, forKey: .iconFile)
-        try c.encode(dataStoreID, forKey: .dataStoreID)
-        try c.encode(discovered, forKey: .discovered)
-        try c.encodeIfPresent(manifestName, forKey: .manifestName)
-        try c.encodeIfPresent(slug, forKey: .slug)
-        try c.encodeIfPresent(membershipID, forKey: .membershipID)
-        try c.encodeIfPresent(sharedBy, forKey: .sharedBy)
-        try c.encode(isNew, forKey: .isNew)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case id, name, startURL, starterURL, starterExpires, starterInvite, themeColorHex, iconFile, dataStoreID, discovered,
-             manifestName, slug, membershipID, sharedBy, isNew
     }
 }
 

@@ -547,7 +547,6 @@ final class GuestManager: ObservableObject {
 
     /// Finishes joins interrupted by a relaunch or a lost connection.
     func resumePending() async {
-        await settleStarters()
         // A starter copy past its invite's expiry stops opening, once it's off screen.
         for app in registry?.apps ?? [] {
             guard let expires = app.starterExpires, expires < .now, KeepWarmSession.showing[app.dataStoreID] == nil else { continue }
@@ -856,16 +855,6 @@ final class GuestManager: ObservableObject {
         }
         if !PushRegistration.shared.owes(through: membershipID) { await nodes.removeGuest(membershipID) }
         await collectOrphans()
-    }
-
-    /// After a build before 1.1 ran: it can't read a starter app (`WebApp.isStarter`), so it
-    /// saw only the claim, which it may have finished or dropped. A starter whose claim is
-    /// gone, or whose host that build claimed, goes (`GuestCleanup.claim(of:apps:in:)`).
-    private func settleStarters() async {
-        guard let registry, registry.readInFull, store.readInFull else { return }
-        for app in registry.apps where app.isStarter && GuestCleanup.claim(of: app, apps: registry.apps, in: store.memberships) == nil {
-            await registry.remove(app.id)
-        }
     }
 
     /// Memberships left with no app and no invite waiting log out and delete their state. One

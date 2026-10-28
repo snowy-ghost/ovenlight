@@ -185,8 +185,8 @@ final class PushRegistration: NSObject, ObservableObject {
         forget(host: app.host, telling: registered, through: app.membershipID)
     }
 
-    /// Forgets, as `forget` does, each key whose app is gone: a build before 1.1 removes an
-    /// app without either, and its connector's notifications would go on opening as the app.
+    /// Forgets, as `forget` does, each key whose app is gone without it (Ovenlight quit partway
+    /// through a removal), whose connector's notifications would go on opening as the app.
     /// A key names no host (PushKeys), so its connector is told only when it's a computer
     /// remembered as having Pilot Light (`notifies`), the only kind with this iPhone's token
     /// or copies in the mailbox. A guest's key is told through the membership of its
