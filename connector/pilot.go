@@ -49,6 +49,9 @@ const (
 	// Mac's short wakes in its sleep (Power Nap, maintenance) end sooner, so after one
 	// sleep's alert they bring no other.
 	wakeQuiet = 10 * time.Minute
+	// stopAfterCut is how long the stop waits after a check-in it cut short, within
+	// awaitHeartbeatStop's 8 seconds with the stop's own 5.
+	stopAfterCut = 2 * time.Second
 )
 
 // errNotSubscribed is a notify without an active Pilot Light purchase.
@@ -98,8 +101,10 @@ type pilot struct {
 	// awake: zero while it has been since the connector started.
 	wake wakeWatch
 	// refused is a purchase the relay turned down (403 or 402, say): asked again only
-	// hourly, or once it changes or the owner's devices do.
-	refused string
+	// hourly, or once it changes or the owner's devices do, and refusedAt when it first
+	// did. While the relay may hold a watch, it's asked every 2 minutes for that hour.
+	refused   string
+	refusedAt time.Time
 	// lineFull is the check-in (see lineKey) whose every phone the relay refused, past its
 	// 10-phone line: sent again only hourly, or once the purchase or the phones change.
 	lineFull string
@@ -892,7 +897,8 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 // wall clock, so after the computer wakes it checks in within half a minute, or once
 // awake wakeQuiet if the watch sent its alert meanwhile. As the connector stops, it cuts
 // short any check-in under way and sends the stop itself, under that check-in's purchase
-// if it may have armed the watch.
+// if it may have armed the watch. The stop waits a moment for that check-in, but nothing
+// makes the relay take them in order.
 func (d *daemon) heartbeatLoop() {
 	p := d.pilot
 	p.mu.Lock()
@@ -945,7 +951,7 @@ func (d *daemon) heartbeat() {
 	usable := proof != "" && !held
 	p.mu.Lock()
 	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
-	took, awake := p.took, p.wake.awake
+	took, awake, refusedAt, elsewhere := p.took, p.wake.awake, p.refusedAt, p.watchedElsewhere
 	p.mu.Unlock()
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
 	if last.After(now) {
@@ -959,6 +965,12 @@ func (d *daemon) heartbeat() {
 	// armed is whether the relay's watch has yet to send its alert, which it does two
 	// check-ins and a minute after the last it took.
 	armed := watched != "" && now.Sub(took) < 2*p.every+time.Minute
+	// A refusal while the relay may hold a watch can be its own fault, a bad version or
+	// one rolled back, so it's asked again inside the relay's grace for an hour.
+	again := time.Hour
+	if watched != "" && !elsewhere && now.Sub(refusedAt) < time.Hour {
+		again = 2 * time.Minute
+	}
 	switch {
 	case !want && watched == "":
 		// Nothing to check in, so no answer will say the line holds any phone back.
@@ -970,11 +982,11 @@ func (d *daemon) heartbeat() {
 		return // the relay takes one check-in a minute
 	case want && !armed && now.Sub(awake) < wakeQuiet:
 		return // a short wake in a sleep whose alert went arms no other
-	case want && proof == refused && !dirty && since < time.Hour:
+	case want && proof == refused && !dirty && since < again:
 		return // asked again hourly: a place can free up, as when another connector stops
 	case want && line == full && !dirty && since < time.Hour:
 		return // asked again hourly: a place on the 10-phone line frees up 30 days after its phone's last alert
-	case want && watched == proof && since < p.every && !dirty:
+	case want && watched == proof && since < p.every && !dirty && refused != proof:
 		return
 	}
 	p.dirty.Store(false)
@@ -1007,7 +1019,7 @@ func (d *daemon) heartbeat() {
 		return
 	}
 	p.mu.Lock()
-	elsewhere := p.watchedElsewhere
+	elsewhere = p.watchedElsewhere
 	p.mu.Unlock()
 	if elsewhere && p.checkIn(ctx, watched, nil, "", now) {
 		p.checkIn(ctx, proof, down, line, now)
@@ -1059,6 +1071,9 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			// for one that doesn't count.
 			st.Watched = ""
 		} else {
+			if p.refused != proof {
+				p.refusedAt = now
+			}
 			p.refused, p.watchedElsewhere = proof, elsewhere
 		}
 	default:
@@ -1091,10 +1106,15 @@ func refusedForGood(err error) bool {
 func (d *daemon) stopHeartbeat() {
 	p := d.pilot
 	p.mu.Lock()
-	watched := cmp.Or(p.st.Watched, p.unanswered)
+	watched, cut := cmp.Or(p.st.Watched, p.unanswered), p.unanswered != ""
 	p.mu.Unlock()
 	if watched == "" {
 		return
+	}
+	if cut {
+		// A check-in with no answer may still be on its way: a moment makes it likelier,
+		// not certain, to reach the relay before the stop, which refuses it then.
+		time.Sleep(stopAfterCut)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

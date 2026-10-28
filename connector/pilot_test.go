@@ -1585,7 +1585,8 @@ func TestTheLoopStopsLast(t *testing.T) {
 
 // A check-in under way as the connector stops ends with the stop, so the loop still sends
 // the stop itself, and a deliberate stop brings no sleep alert. That holds for a check-in
-// that would arm the watch too: it may have reached the relay, so the stop goes under it.
+// that would arm the watch too: it may have reached the relay, so the stop goes under it,
+// a moment later, so the check-in likely gets there first.
 func TestStoppingCutsASlowCheckIn(t *testing.T) {
 	for _, arming := range []bool{false, true} {
 		d, _, clock := pilotDaemon(t)
@@ -1600,9 +1601,11 @@ func TestStoppingCutsASlowCheckIn(t *testing.T) {
 		}
 		arrived, done := make(chan struct{}, 1), make(chan struct{})
 		var stops atomic.Int32
+		var stopAt atomic.Int64
 		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/v1/heartbeat/stop" {
 				stops.Add(1)
+				stopAt.Store(time.Now().UnixNano())
 				w.Write([]byte(`{}`))
 				return
 			}
@@ -1623,17 +1626,67 @@ func TestStoppingCutsASlowCheckIn(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("no check-in")
 		}
+		stopped := time.Now()
 		close(d.stopping())
 		select {
 		case <-d.pilot.loopDone:
 		case <-time.After(6 * time.Second):
 			t.Fatal("the loop is still in its check-in")
 		}
-		if stops.Load() != 1 {
-			t.Errorf("arming %v: %d stops", arming, stops.Load())
+		if wait := time.Duration(stopAt.Load() - stopped.UnixNano()); stops.Load() != 1 || wait < 1500*time.Millisecond {
+			t.Errorf("arming %v: %d stops, %v after the cut", arming, stops.Load(), wait)
 		}
 		close(done) // first, so Close needn't wait on the check-in
 		slow.Close()
+	}
+}
+
+// The minutes, from the first that fails, at which check-ins go out: every minute while
+// the relay fails (5xx), every 2 minutes for an hour from a refusal while the relay may
+// hold a watch (inside its grace after an outage) and hourly after that, and hourly for
+// a refusal with no watch held.
+func TestRefusedCheckInTimeline(t *testing.T) {
+	every := func(from, to, step int) []int {
+		var m []int
+		for i := from; i <= to; i += step {
+			m = append(m, i)
+		}
+		return m
+	}
+	for _, c := range []struct {
+		name    string
+		err     *push.Error
+		watched bool
+		want    []int
+	}{
+		{"relay failing", &push.Error{Status: 503, Code: "unavailable"}, true, every(0, 125, 1)},
+		{"refused, watched", &push.Error{Status: 400, Code: "bad_request"}, true, append(every(0, 58, 2), 118)},
+		{"refused, not watched", &push.Error{Status: 400, Code: "bad_request"}, false, []int{0, 60, 120}},
+	} {
+		d, relay, clock := pilotDaemon(t)
+		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+		d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+		d.heartbeat()
+		if d.pilot.st.Watched == "" {
+			t.Fatal("the relay isn't watching")
+		}
+		if !c.watched {
+			d.pilot.st.Watched = "" // as after a stop and a restart
+		}
+		clock.add(d.pilot.every)
+		relay.setRefuse(c.err)
+		var got []int
+		for m := range 126 {
+			n := len(relay.calls("/v1/heartbeat"))
+			d.heartbeat()
+			if len(relay.calls("/v1/heartbeat")) > n {
+				got = append(got, m)
+			}
+			clock.add(time.Minute)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: check-ins at minutes %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

@@ -73,8 +73,10 @@ type updateState struct {
 	Updated *updateEvent   `json:"updated,omitempty"`
 	Failed  *updateFailure `json:"failed,omitempty"`
 	// Unpacked is the release whose uninstall script the one-line installers' folder was
-	// last given (refreshUninstall).
-	Unpacked string `json:"unpacked,omitempty"`
+	// last given (refreshUninstall), and UnpackTries how many times writing the script has
+	// failed for the release since.
+	Unpacked    string `json:"unpacked,omitempty"`
+	UnpackTries int    `json:"unpackTries,omitempty"`
 }
 
 // updateEvent is an update from one version to another, and when.
@@ -371,10 +373,10 @@ func (u *updater) advance(ctx context.Context, checked bool) {
 // from its archive as idx, just checked, lists it. An update swaps only the binary, while
 // owners uninstall with the script in that folder, which has to remove what this release
 // keeps. Only a release an update swapped in needs it, since an installer brings its own
-// script, and it's fetched once: a download that works settles it, even if the script
-// can't be written. It waits while updates are off or a trial runs. A folder with no
-// uninstall script is left alone, and an index that names a later release leaves the
-// script to that one.
+// script. A failed download is tried at the next check, and a script that can't be
+// written at the next 2 (unpackTries in all), so the downloads stay bounded. It waits
+// while updates are off or a trial runs. A folder with no uninstall script is left
+// alone, and an index that names a later release leaves the script to that one.
 func (u *updater) refreshUninstall(ctx context.Context, idx *updateIndex) {
 	if u.unpacked == "" || u.st.Unpacked == u.v || idx.Latest != u.v || updatesOff(u.d.stateDir) || u.d.onTrial() {
 		return
@@ -398,14 +400,22 @@ func (u *updater) refreshUninstall(ctx context.Context, idx *updateIndex) {
 			}
 		}
 		if err != nil {
+			if u.st.UnpackTries++; u.st.UnpackTries < unpackTries {
+				log.Printf("updates: %s stays as it was for now: %v", script, err)
+				u.save()
+				return
+			}
 			log.Printf("updates: %s stays as it was: %v", script, err)
 		} else {
 			log.Printf("updates: %s is now %s's", script, u.v)
 		}
 	}
-	u.st.Unpacked = u.v
+	u.st.Unpacked, u.st.UnpackTries = u.v, 0
 	u.save()
 }
+
+// unpackTries is how many checks try to write a release's uninstall script.
+const unpackTries = 3
 
 // uninstallScript is this system's uninstall script, as a release ships it.
 func uninstallScript() string {
