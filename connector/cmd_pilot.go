@@ -278,7 +278,7 @@ func pilotLine(v *pilotView) string {
 	var alert string
 	switch {
 	case v.Alerts && v.AlertsDefault:
-		alert = "the sleep alert is on (the default, since this computer has no battery)"
+		alert = "the sleep alert is on (the default, since this computer isn't a laptop that sleeps when closed)"
 	case v.Alerts:
 		alert = "the sleep alert is on"
 	case v.AlertsDefault:
