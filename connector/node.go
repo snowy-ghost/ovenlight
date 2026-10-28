@@ -130,13 +130,13 @@ func clearNodeState(dir string) error {
 
 // nodeLoggedIn reports whether the app's node has logged in: its state holds a login
 // profile, which tsnet saves once the node has one, not before.
-func nodeLoggedIn(stateDir, slug string) bool { return len(nodeIDs(stateDir, slug)) > 0 }
+func nodeLoggedIn(stateDir, slug string) bool { return len(nodeIDs(nodeDir(stateDir, slug))) > 0 }
 
-// nodeIDs lists the stable IDs of the devices the app's node has logged in as, from the
+// nodeIDs lists the stable IDs of the devices the node in dir has logged in as, from the
 // login profiles in its state. They tell this computer's node from another connector's
 // node for an app of the same slug, which carries the same tag.
-func nodeIDs(stateDir, slug string) []string {
-	data, err := jsonfile.ReadFile(filepath.Join(nodeDir(stateDir, slug), "tailscaled.state"))
+func nodeIDs(dir string) []string {
+	data, err := jsonfile.ReadFile(filepath.Join(dir, "tailscaled.state"))
 	var state map[string][]byte
 	var profiles map[string]struct{ NodeID string }
 	if err != nil || json.Unmarshal(data, &state) != nil || json.Unmarshal(state["_profiles"], &profiles) != nil {
@@ -206,11 +206,9 @@ func (n *appNode) setOwner(login string) {
 	n.cfgOwner = login
 }
 
-// hasState reports whether the node has logged in before (its state file exists).
-func (n *appNode) hasState() bool {
-	_, err := os.Stat(filepath.Join(n.dir, "tailscaled.state"))
-	return err == nil
-}
+// hasState reports whether the node has logged in before: its state holds a login
+// profile, not just the machine key tsnet saves as it starts.
+func (n *appNode) hasState() bool { return len(nodeIDs(n.dir)) > 0 }
 
 func (n *appNode) upstream() *url.URL {
 	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(n.App().Port))}
@@ -793,7 +791,8 @@ func (s NodeStatus) keyExpired(now time.Time) bool {
 
 // signedOut reports whether the node waits for a person to sign it in again: its key
 // expired, or it lost its login or its device approval. A node waiting for its first
-// approval, or still starting, doesn't.
+// login, or still starting, doesn't, nor one waiting for its first approval until a
+// restart: its saved login can't tell that wait from a lost approval.
 func (n *appNode) signedOut(now time.Time) bool {
 	s := n.status()
 	n.mu.Lock()

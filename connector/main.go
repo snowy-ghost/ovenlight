@@ -863,7 +863,7 @@ func forgetAppNode(p *paths, slug string) string {
 // with the stored API credential. Not every device with the app's tag: another
 // connector's node for an app of the same slug carries it too.
 func deleteAppNode(p *paths, slug string) error {
-	ids := nodeIDs(p.state, slug)
+	ids := nodeIDs(nodeDir(p.state, slug))
 	if len(ids) == 0 {
 		return nil // it never logged in
 	}

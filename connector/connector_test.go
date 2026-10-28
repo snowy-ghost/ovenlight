@@ -1037,6 +1037,9 @@ func TestNodeLoggedIn(t *testing.T) {
 		if got := nodeLoggedIn(state, slug); got != want {
 			t.Errorf("%s: %v", slug, got)
 		}
+		if got := (&appNode{dir: nodeDir(state, slug)}).hasState(); got != want {
+			t.Errorf("%s: hasState %v", slug, got)
+		}
 	}
 	// Without a login link yet, doctor says where it will be.
 	reply := &controlReply{Apps: []NodeStatus{{appInfo: appInfo{Slug: "coach"}, State: "needs-login"}}}
