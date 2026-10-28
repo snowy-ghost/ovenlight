@@ -1151,8 +1151,9 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
 
   # The relay's check-ins, as wrangler logs each request.
   beats() { LC_ALL=C grep -c "POST /v1/heartbeat " $D/relay.log || true; }
-  # Ovenlight's notifications on the computers channel: tag, title, text and group, one per line.
-  # A quiet one is in NotificationCompat's silent group.
+  # Ovenlight's notifications on the computers channel: tag, title, text and group alert behavior,
+  # one per line. Each has a group, so setSilent posts a quiet one as GROUP_ALERT_SUMMARY (1), and
+  # the system sounds no child that has it. One that sounds is GROUP_ALERT_ALL (0).
   computers() { a shell dumpsys notification --noredact | python3 -c '
 import re, sys
 for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
@@ -1160,7 +1161,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
     if " pkg=" + sys.argv[1] + " " not in head or not re.search(r"channel=computers\b", block):
         continue
     field = lambda pattern: (re.search(pattern, block) or [None, "?"])[1]
-    print("%s|%s|%s|%s" % (field(r" tag=(\S+)"), field(r"android\.title=\S+ \((.*)\)"), field(r"android\.text=\S+ \((.*)\)"), field(r"groupKey=(\S+)")))
+    print("%s|%s|%s|%s" % (field(r" tag=(\S+)"), field(r"android\.title=\S+ \((.*)\)"), field(r"android\.text=\S+ \((.*)\)"), field(r"groupAlertBehavior=(\d+)")))
 ' $PKG; }
 
   say "pilotlight: the computer goes away without a word, and the relay sends the sleep alert"
@@ -1185,6 +1186,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
   [[ $(wc -l <<<"$alert" | tr -d ' ') == 1 ]] || fail "more than the sleep alert on the computers channel: $alert"
   tag=${alert%%|*} computer=$(cut -d'|' -f2 <<<"$alert") computer=${computer% can’t be reached}
   [[ $tag != "?" && $tag != null ]] || fail "the sleep alert has no tag: $alert"
+  [[ $alert == *\|0 ]] || fail "the sleep alert came quietly: $alert"
   note "the sleep alert shows: $alert"
   a shell cmd statusbar expand-notifications; sleep 2
   shot pilotlight-sleep-alert
@@ -1205,7 +1207,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read())[1:]:
   back_shows() { computers | grep -qF -- "$back"; }
   until_ok 10 back_shows || fail "the all-clear didn't replace the sleep alert under its tag: $(computers)"
   [[ $(computers | wc -l | tr -d ' ') == 1 ]] || fail "the sleep alert is still in the shade: $(computers)"
-  [[ $(computers) == *silent ]] || fail "the all-clear isn't quiet: $(computers)"
+  [[ $(computers) == *\|1 ]] || fail "the all-clear isn't quiet: $(computers)"
   note "the all-clear replaced the sleep alert: $(computers)"
   a shell cmd statusbar expand-notifications; sleep 2
   shot pilotlight-all-clear
