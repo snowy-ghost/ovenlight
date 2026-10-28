@@ -148,9 +148,9 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
                     // Manage subscription opens Play's page, which only a Play purchase is on.
                     if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
                     if (state.notificationsOff) {
-                        Column(Modifier.padding(horizontal = 16.dp)) {
-                            Warning(PilotLightCopy.NOTIFICATIONS_OFF)
-                            TextButton(onClick = state.openNotificationSettings) { Text(stringResource(R.string.open_settings)) }
+                        Column {
+                            Warning(PilotLightCopy.NOTIFICATIONS_OFF, Modifier.padding(horizontal = 16.dp))
+                            TextButton(onClick = state.openNotificationSettings, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.open_settings)) }
                         }
                     }
                 }
@@ -253,8 +253,8 @@ private fun Computers(state: PilotLightScreenState) {
 }
 
 @Composable
-private fun Warning(text: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun Warning(text: String, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = MaterialTheme.colorScheme.error)
         Text(text, style = MaterialTheme.typography.bodyMedium)
     }

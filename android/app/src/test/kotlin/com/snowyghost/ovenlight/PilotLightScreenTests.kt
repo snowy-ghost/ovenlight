@@ -5,6 +5,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -146,6 +147,11 @@ class PilotLightScreenTests {
         val state = mutableStateOf(PilotLightScreenState(active = true, boughtHere = true, notificationsOff = true, openNotificationSettings = { opened++ }))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state.value, onBack = {}) } }
         inEveryLook { assertShows(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings") }
+        assertEquals(
+            "lined up with the screen's other text buttons",
+            composeRule.onNodeWithText(PilotLightCopy.RESTORE).performScrollTo().getBoundsInRoot().left,
+            composeRule.onNodeWithText("Open settings").performScrollTo().getBoundsInRoot().left,
+        )
         composeRule.onNodeWithText("Open settings").performScrollTo().performClick()
         assertEquals(1, opened)
         state.value = state.value.copy(notificationsOff = false)
