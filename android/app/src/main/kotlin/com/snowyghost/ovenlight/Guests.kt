@@ -216,15 +216,21 @@ object Claim {
         memberships.firstOrNull { it.matches(invite) }?.guestName?.takeIf { it.isNotEmpty() }
 
     /**
-     * Whether a group invite's claim waits for one accepted before it in its membership: it goes
-     * once that one lands, through the app this phone then holds, or once it ends. A claim waiting
-     * for the computer is never dropped for a group link.
+     * The claims accepted before a group invite's in its membership that it waits for: it goes
+     * once they land, through the app this phone then holds, or once they end. A claim waiting
+     * for the computer is never dropped for a group link. Not one for an app already here, which
+     * the node holds already: such a claim can wait for its computer for days.
      */
-    fun waits(inviteID: String, membership: Membership?): Boolean {
-        val claims = membership?.pendingClaims ?: return false
+    fun ahead(inviteID: String, membership: Membership?, apps: List<WebApp>): List<PendingClaim> {
+        val claims = membership?.pendingClaims ?: return emptyList()
         val index = claims.indexOfFirst { it.invite.invite == inviteID }
-        return index > 0 && claims[index].invite.isGroup
+        if (index <= 0 || !claims[index].invite.isGroup) return emptyList()
+        return claims.take(index).filter { claim ->
+            apps.none { !it.isStarter && it.membershipID == membership.id && Discovery.normalizedHost(it.host) == Discovery.normalizedHost(claim.invite.host) }
+        }
     }
+
+    fun waits(inviteID: String, membership: Membership?, apps: List<WebApp>): Boolean = ahead(inviteID, membership, apps).isNotEmpty()
 
     /**
      * Whether a group invite's claim registers the membership's node again, with the group's key,
