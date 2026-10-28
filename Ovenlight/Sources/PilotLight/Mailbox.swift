@@ -596,8 +596,8 @@ enum MailboxRefresh {
         let mailbox = Mailbox.shared
         for app in apps() where !Task.isCancelled {
             guard let target = target(for: app), mailbox.hasStaged(target),
-                  let outcome = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.finishStaged(target) }) else { continue }
-            if let outcome { handle(outcome, for: app) }
+                  case let outcome?? = await KeepWarmSession.fetch(for: app.dataStoreID, { await mailbox.finishStaged(target) }) else { continue }
+            handle(outcome, for: app)
         }
     }
 

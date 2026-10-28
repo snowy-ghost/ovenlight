@@ -627,7 +627,7 @@ struct PilotLightComputers: View {
                             ProblemLabel(PilotLightCopy.refused(apps: names(on: host)))
                         }
                         ForEach(status.apps, id: \.slug) { counts in
-                            PilotLightAppRow(name: name(of: counts.slug, on: host), counts: counts,
+                            PilotLightAppRow(name: Self.name(of: counts.slug, on: host, apps: apps), counts: counts,
                                              offersAgentLine: PilotLightAppRow.offersAgentLine(counts, covered: covered))
                         }
                     case nil:
@@ -647,7 +647,8 @@ struct PilotLightComputers: View {
         OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.map(\.name) ?? []
     }
 
-    private func name(of slug: String, on host: String) -> String {
+    /// An app's name: as its computer's connector lists it, else as the launcher has it.
+    static func name(of slug: String, on host: String, apps: [WebApp]) -> String {
         OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.first { $0.slug == slug }?.name
             ?? apps.first { !$0.isShared && $0.slug == slug }?.name ?? slug
     }
@@ -724,7 +725,7 @@ struct PilotLightCard: View {
 
     var body: some View {
         if !store.isActive, !store.isLapsing, let line = PilotLightTip.line(for: store.computers, name: { slug, host in
-            OwnerSharing.shared.machines.first { $0.adminHost == host }?.apps.first { $0.slug == slug }?.name ?? slug
+            PilotLightComputers.name(of: slug, on: host, apps: registry.apps)
         }) {
             TipView(PilotLightTip(line: line)) { _ in router.present(.pilotLight) }
                 .padding(.horizontal, 26)
@@ -788,7 +789,9 @@ enum PilotLightCopy {
         if counts.old > 0 { parts.append(times(counts.old, "opening with an old copy", "openings with an old copy")) }
         if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by a guest without a copy", "openings by guests without a copy")) }
         if counts.tooLarge { parts.append("too large to keep a copy of") }
-        return parts.isEmpty ? "Nothing missed this week." : parts.joined(separator: ", ").prefix(1).uppercased() + parts.joined(separator: ", ").dropFirst() + "."
+        guard !parts.isEmpty else { return "Nothing missed this week." }
+        let line = parts.joined(separator: ", ")
+        return line.prefix(1).uppercased() + line.dropFirst() + "."
     }
 
     /// For an app that doesn't notify yet, the line the owner gives their agent.
