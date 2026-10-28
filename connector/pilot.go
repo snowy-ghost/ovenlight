@@ -87,6 +87,9 @@ type pilotState struct {
 	// AlertedAt is the relay's alertedAt the connector last sent an all-clear for, in Unix
 	// seconds: one each (see allClear).
 	AlertedAt int64 `json:"alertedAt,omitempty"`
+	// AllClear is the all-clear still owed to the owner's phones, if any, so a restart
+	// resumes it (see allClear).
+	AllClear *owedAllClear `json:"allClear,omitempty"`
 	// Watched is the purchase the relay last took a watch for the sleep alert under, until
 	// it stops watching: a stop must name the same purchase, even after the stored one is
 	// forgotten or replaced, and one a crash left watching is stopped at the next start.
@@ -224,6 +227,7 @@ func openPilot(stateDir string) (*pilot, error) {
 		return nil, err
 	}
 	p.counts = openCounts(stateDir, func() time.Time { return p.now() })
+	p.up = resumeAllClear(p.st)
 	return p, nil
 }
 

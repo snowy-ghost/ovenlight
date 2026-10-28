@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -445,5 +446,134 @@ func TestWakeQuietForDevelopment(t *testing.T) {
 		if err != nil || p.wakeQuiet != c.want {
 			t.Errorf("the pilot's wakeQuiet: %v (%v)", p.wakeQuiet, err)
 		}
+	}
+}
+
+// An all-clear still owed survives a restart: the connector seals it again, with the same
+// ID and time, for every owner phone, until it's delivered or its day of tries ends.
+func TestAllClearOwedAcrossRestarts(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ctx := context.Background()
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	sends := func() []relayCall { return relay.calls("/v1/send") }
+	restart := func() {
+		t.Helper()
+		again, err := openPilot(d.stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again.relay.Base, again.now = relay.URL, clock.now
+		d.pilot = again
+	}
+	opened := func(i int) push.UpMessage {
+		t.Helper()
+		var up push.UpMessage
+		openMessage(t, phone, sends()[i].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &up)
+		return up
+	}
+
+	d.heartbeat()
+	relay.mu.Lock()
+	relay.alertedAt = wireT0.Unix() + 600
+	relay.mu.Unlock()
+	relay.setResult(phone.token, push.Result{Status: push.StatusFailed, Passing: true})
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	d.allClear(ctx)
+	first := opened(0)
+
+	// Restarted before the retry, it sends the same all-clear again once it's due.
+	clock.add(time.Minute)
+	restart()
+	d.allClear(ctx)
+	if n := len(sends()); n != 2 {
+		t.Fatalf("all-clears after a restart: %d, not 2", n)
+	}
+	if again := opened(1); again != first {
+		t.Fatalf("the all-clear after a restart = %+v, was %+v", again, first)
+	}
+
+	// Delivered, it's owed no more, even after another restart.
+	relay.setResult(phone.token, push.Result{Status: push.StatusSent})
+	clock.add(5 * time.Minute)
+	d.allClear(ctx)
+	restart()
+	for range 30 {
+		clock.add(time.Minute)
+		d.allClear(ctx)
+	}
+	if n := len(sends()); n != 3 {
+		t.Fatalf("all-clears once delivered: %d, not 3", n)
+	}
+
+	// One past its day of tries isn't resumed.
+	relay.mu.Lock()
+	relay.alertedAt += 3600
+	relay.mu.Unlock()
+	relay.setResult(phone.token, push.Result{Status: push.StatusFailed, Passing: true})
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	d.allClear(ctx)
+	clock.add(25 * time.Hour)
+	restart()
+	d.allClear(ctx)
+	if n := len(sends()); n != 4 {
+		t.Fatalf("all-clears after their day: %d, not 4", n)
+	}
+	if d.pilot.st.AllClear != nil {
+		t.Fatalf("still owed after its day: %+v", d.pilot.st.AllClear)
+	}
+}
+
+// A change to the settings checks in once the relay takes one, so it no longer holds an
+// alert to quiet hours just turned off.
+func TestAlertSettingsCheckInAtOnce(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ny := zone(t, "America/New_York")
+	d.pilot.loc = ny
+	clock.t = time.Date(2026, 10, 27, 23, 30, 0, 0, ny)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}})
+	d.heartbeat()
+	<-d.pilot.poke
+	clock.add(time.Minute)
+	if err := d.pilot.setAlertSettings(alertSettings{setQuiet: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.pilot.poke) != 1 {
+		t.Error("the heartbeat loop wasn't poked")
+	}
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	if len(beats) != 2 || beats[1].Body["quietUntil"] != nil {
+		t.Fatalf("after quiet hours were turned off: %d check-ins, quietUntil %v", len(beats), beats[len(beats)-1].Body["quietUntil"])
+	}
+}
+
+// A lid check that hangs blocks no one but the caller that runs it, and a command that
+// hangs counts as a failed check.
+func TestLidCheckDoesNotHang(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	w := lidWatch{check: func() bool { close(started); <-release; return true }}
+	go w.sleepsWithLid(wireT0)
+	<-started
+	answered := make(chan bool)
+	go func() { answered <- w.sleepsWithLid(wireT0.Add(time.Minute)) }()
+	select {
+	case <-answered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a second caller waited on a lid check under way")
+	}
+	close(release)
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	start := time.Now()
+	if _, err := lidCommand("sleep", "30"); err == nil || time.Since(start) > lidCheckTimeout+3*time.Second {
+		t.Fatalf("a command that hangs: %v after %v", err, time.Since(start))
 	}
 }

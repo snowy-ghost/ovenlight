@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os/exec"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -22,6 +21,6 @@ func sleepsWithLid() bool {
 	if ok, _, _ := getPwrCapabilities.Call(uintptr(unsafe.Pointer(&caps[0]))); ok == 0 || caps[2] == 0 || caps[30] == 0 || caps[31] != 0 {
 		return false
 	}
-	out, err := exec.Command("powercfg", "/query", "SCHEME_CURRENT", "SUB_BUTTONS", "LIDACTION").Output()
-	return err == nil && windowsLidSleeps(string(out))
+	out, err := lidCommand("powercfg", "/query", "SCHEME_CURRENT", "SUB_BUTTONS", "LIDACTION")
+	return err == nil && windowsLidSleeps(out)
 }
