@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -154,7 +156,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 					delete(f.seqs, name)
 				}
 			}
-			json.NewEncoder(w).Encode(map[string]any{"missing": missing, "used": 0, "quota": 1 << 30})
+			json.NewEncoder(w).Encode(map[string]any{"missing": missing})
 		case "/v1/wake":
 			var results []push.Result
 			for _, d := range body["devices"].([]any) {
@@ -180,7 +182,7 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				if f.lose {
 					panic(http.ErrAbortHandler)
 				}
-				w.Write([]byte(`{"used": 0, "quota": 1073741824}`))
+				w.Write([]byte(`{}`))
 				return
 			}
 			w.Write([]byte("{}"))
@@ -280,15 +282,9 @@ func pilotDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock) {
 	d, _ := testDaemon(t)
 	d.nodes["coach"].setOwner(d.cfg.Owner)
 	d.loaded = true
-	p, err := openPilot(d.stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	relay := newFakeRelay(t)
 	clock := &testClock{t: wireT0}
-	p.relay.Base, p.now = relay.URL, clock.now
-	d.pilot = p
-	t.Cleanup(p.counts.flush) // before the state directory goes
+	d.pilot.relay.Base, d.pilot.now = relay.URL, clock.now
 	return d, relay, clock
 }
 
@@ -981,6 +977,28 @@ func asNotify(err error, ne **notifyError) bool {
 	return ok
 }
 
+// The owner's phones go first in a notify, so when the relay's 10-phone line is crowded it
+// turns guests away before the owner.
+func TestNotifyOwnerFirst(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	claimSam(t, d)
+	tablet, phone := newDevice(t, "b2"), newDevice(t, "a1")
+	register(n, samDev, tablet.body(true))
+	register(n, ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	if sent, err := d.notify(t.Context(), "coach", nil, true, "Bins", "", ""); err != nil || sent.Devices != 2 {
+		t.Fatalf("%+v, %v", sent, err)
+	}
+	var tokens []string
+	for _, m := range relay.calls("/v1/send")[0].Body["messages"].([]any) {
+		tokens = append(tokens, tokenOf(m))
+	}
+	if !slices.Equal(tokens, []string{phone.token, tablet.token}) {
+		t.Errorf("sent the owner's %s", map[bool]string{true: "first", false: "last"}[tokens[0] == phone.token])
+	}
+}
+
 func TestNotifyLimits(t *testing.T) {
 	d, _, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
@@ -1565,6 +1583,54 @@ func TestTheLoopStopsLast(t *testing.T) {
 	}
 }
 
+// A check-in under way as the connector stops ends with the stop, so the loop still sends
+// the stop itself, and a deliberate stop brings no sleep alert.
+func TestStoppingCutsASlowCheckIn(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	if d.pilot.st.Watched == "" {
+		t.Fatal("the relay isn't watching")
+	}
+	arrived, done := make(chan struct{}, 1), make(chan struct{})
+	var stops atomic.Int32
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/heartbeat/stop" {
+			stops.Add(1)
+			w.Write([]byte(`{}`))
+			return
+		}
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-done:
+		}
+	}))
+	defer slow.Close()
+	defer close(done) // first, so Close needn't wait on the check-in
+	d.pilot.relay.Base = slow.URL
+	clock.add(d.pilot.every)
+	go d.heartbeatLoop()
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no check-in")
+	}
+	close(d.stopping())
+	select {
+	case <-d.pilot.loopDone:
+	case <-time.After(6 * time.Second):
+		t.Fatal("the loop is still in its check-in")
+	}
+	if stops.Load() != 1 {
+		t.Errorf("%d stops", stops.Load())
+	}
+}
+
 func samDevAfterClaim(t *testing.T, d *daemon) Identity {
 	claimSam(t, d)
 	return samDev
@@ -1701,29 +1767,29 @@ func TestPilotRelayLines(t *testing.T) {
 		{"nothing set", &pilotView{Active: true}, nil},
 		{"nil view", nil, nil},
 		{"a full mailbox", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeOverQuota},
-			[]string{"Pilot Light's mailbox is paused until 3:40 PM: this computer's mailbox is full (1 GiB or 155,000 files)."}},
+			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay turned this computer away: its mailbox is full (1 GiB or 155,000 files)."}},
 		{"a pause asked for", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited},
 			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay asked for a pause."}},
-		{"another code", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeNotSubscribed},
-			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (not_subscribed)."}},
+		{"another code", &pilotView{MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeBusy},
+			[]string{"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (busy)."}},
 		{"a hold past today", &pilotView{MailboxHeldUntil: &tomorrow, MailboxHeldFor: push.CodeRateLimited},
 			[]string{"Pilot Light's mailbox is paused until 3:40 PM on 28 Oct 2026: the relay asked for a pause."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on as many computers as it allows."}},
+			[]string{"At 3:12 PM, Pilot Light's relay turned this computer away: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
 		{"not subscribed", &pilotView{LastRefusal: push.CodeNotSubscribed, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it didn't accept this computer's purchase."}},
+			[]string{"At 3:12 PM, Pilot Light's relay didn't accept this computer's purchase."}},
 		{"rate limited", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it asked for a pause."}},
+			[]string{"At 3:12 PM, Pilot Light's relay asked for a pause."}},
 		{"over quota", &pilotView{LastRefusal: push.CodeOverQuota, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this computer's mailbox is full (1 GiB or 155,000 files)."}},
+			[]string{"At 3:12 PM, Pilot Light's relay turned this computer away: its mailbox is full (1 GiB or 155,000 files)."}},
 		{"an HTTP status", &pilotView{LastRefusal: "502", LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM (502)."}},
+			[]string{"At 3:12 PM, Pilot Light's relay refused this computer (502)."}},
 		{"a check-in", &pilotView{CheckedIn: at(14, 5)},
 			[]string{"Pilot Light's relay last took a sleep-alert check-in at 2:05 PM."}},
 		{"all three", &pilotView{CheckedIn: at(9, 30), LastRefusal: "502", LastRefusalAt: at(10, 0), MailboxHeldUntil: at(15, 40), MailboxHeldFor: "503"},
 			[]string{
 				"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (503).",
-				"Pilot Light's relay last refused this computer at 10:00 AM (502).",
+				"At 10:00 AM, Pilot Light's relay refused this computer (502).",
 				"Pilot Light's relay last took a sleep-alert check-in at 9:30 AM.",
 			}},
 	} {
@@ -1733,11 +1799,15 @@ func TestPilotRelayLines(t *testing.T) {
 	}
 }
 
-// A refusal the connector has no words for says what the relay answered.
+// A refusal says what it means in relayReasons' words, or, with none, what the relay
+// answered.
 func TestRelayRefusalFallback(t *testing.T) {
 	for e, want := range map[*push.Error]string{
-		{Status: 503, Code: "busy"}: "Pilot Light's relay answered 503 busy",
-		{Status: 502}:               "Pilot Light's relay answered 502",
+		{Status: 403, Code: push.CodeTooManyConnectors}:                       "Pilot Light's relay turned this computer away: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
+		{Status: 402, Code: push.CodeNotSubscribed}:                           "Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.",
+		{Status: 429, Code: push.CodeRateLimited, Message: "try in a minute"}: "Pilot Light's relay asked for a pause: try in a minute",
+		{Status: 503, Code: "busy"}:                                           "Pilot Light's relay answered 503 busy",
+		{Status: 502}:                                                         "Pilot Light's relay answered 502",
 	} {
 		var ne *notifyError
 		if !errors.As(relayRefusal(e), &ne) || ne.Error() != want {
@@ -1835,7 +1905,7 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	clock.add(day(0).Sub(clock.now()))
 	d.pilot.setProof("play:a")
 	d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if asks() != 0 {
 		t.Fatal("asked while the purchase counts")
 	}
@@ -1843,20 +1913,20 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	// Past its until, before anyone has asked, it's still on, and the next pass asks.
 	clock.add(day(30).Sub(clock.now()))
 	covered("at its until", true)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if asks() != 1 || relay.calls("/v1/send")[1].Body["proof"] != "play:a" {
 		t.Fatalf("asks %d", asks())
 	}
 	// The relay counting it on grace answers the same until: asked again only hourly.
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	clock.add(59 * time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if asks() != 1 {
 		t.Fatalf("grace answers asked %d times", asks())
 	}
 	covered("on grace", true)
 	clock.add(time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if asks() != 2 {
 		t.Fatalf("not asked again after an hour: %d", asks())
 	}
@@ -1864,9 +1934,9 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	// A renewal's later until stops the asking.
 	setUntil(day(60))
 	clock.add(time.Hour)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	clock.add(2 * time.Hour)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if asks() != 3 || !d.pilotView().Expires.Equal(day(60)) {
 		t.Fatalf("after the renewal: asks %d, %+v", asks(), d.pilotView())
 	}
@@ -1883,7 +1953,7 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	d.pilot = again
 	d.nodes["coach"].host.pilot = again
 	covered("restarted, not yet asked", true)
-	again.askRenewal()
+	again.askRenewal(context.Background())
 	if asks() != 4 {
 		t.Fatalf("not asked at startup: %d", asks())
 	}
@@ -1891,7 +1961,7 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	// A refused purchase isn't asked about again: a renewal comes from the phones.
 	relay.setRefuse(nil)
 	clock.add(3 * time.Hour)
-	again.askRenewal()
+	again.askRenewal(context.Background())
 	if asks() != 4 {
 		t.Fatalf("a refused purchase was asked about again: %d", asks())
 	}
@@ -1923,12 +1993,12 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 	d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
 	d.notify(t.Context(), "coach", nil, true, "On hold", "", "")
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if v := d.pilotView(); v.Active || !v.Refused || emptySends(relay) != 0 {
 		t.Fatalf("on hold: %+v, %d asks", v, emptySends(relay))
 	}
 	clock.add(3 * time.Hour)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if emptySends(relay) != 0 {
 		t.Fatal("a refused purchase was asked about unprompted")
 	}
@@ -1942,17 +2012,17 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 	if v := d.pilotView(); v.Active || !v.Refused {
 		t.Fatalf("on before the relay agreed: %+v", v)
 	}
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	relay.setRefuse(&push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited})
 	clock.add(time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	relay.setRefuse(nil)
 	clock.add(time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if v := d.pilotView(); emptySends(relay) != 3 || !v.Active || v.Refused || !v.Expires.Equal(day(30)) {
 		t.Fatalf("after the asks: %+v, %d asks", v, emptySends(relay))
 	}
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if emptySends(relay) != 3 {
 		t.Fatal("asked again")
 	}
@@ -1985,7 +2055,7 @@ func TestHeldRequestAsThePurchaseIsHandedOn(t *testing.T) {
 	if _, err := d.pilot.relay.Send(t.Context(), "play:held", d.pilot.connectorID(), nil); err == nil {
 		t.Fatal("a request under the refused purchase went")
 	}
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if v := d.pilotView(); emptySends(relay) != asks+1 || !v.LastRefusalAt.Equal(*refused) {
 		t.Errorf("after a request held as the purchase was handed on: %d asks, the last refusal at %v, not %v", emptySends(relay)-asks, v.LastRefusalAt, refused)
 	}
@@ -1996,15 +2066,15 @@ func TestHeldRequestAsThePurchaseIsHandedOn(t *testing.T) {
 func TestProofWithNoUntilAsked(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	d.pilot.setProof("play:quiet")
-	d.pilot.askRenewal()
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
+	d.pilot.askRenewal(context.Background())
 	if emptySends(relay) != 1 {
 		t.Fatalf("asks %d, want 1", emptySends(relay))
 	}
 	clock.add(59 * time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	clock.add(time.Minute)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if emptySends(relay) != 2 {
 		t.Fatalf("asks %d after an hour, want 2", emptySends(relay))
 	}
@@ -2013,17 +2083,76 @@ func TestProofWithNoUntilAsked(t *testing.T) {
 	relay.until["play:quiet"] = until
 	relay.mu.Unlock()
 	clock.add(time.Hour)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	clock.add(2 * time.Hour)
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if v := d.pilotView(); emptySends(relay) != 3 || !v.Active || !v.Expires.Equal(until) {
 		t.Fatalf("with an until: %+v, %d asks", v, emptySends(relay))
 	}
 	// A lapse the relay answers turns it off.
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
 	clock.add(until.Sub(clock.now()))
-	d.pilot.askRenewal()
+	d.pilot.askRenewal(context.Background())
 	if v := d.pilotView(); v.Active || !v.Refused {
 		t.Fatalf("lapsed: %+v", v)
+	}
+}
+
+// A claim counts its wait only where Pilot Light gives a starter copy: on a personal
+// invite to an app whose Keep Warm isn't off.
+func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
+	d, _, _, _ := mailboxDaemon(t)
+	claim := func(res shareResult, err error, who, name string, app App) {
+		t.Helper()
+		l, perr := parseInviteLink(res.Link)
+		if err != nil || perr != nil {
+			t.Fatal(err, perr)
+		}
+		body, _ := json.Marshal(map[string]any{"key": l.Key, "name": name, "waited": 600})
+		rec := httptest.NewRecorder()
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: who, DeviceName: "phone"}
+		d.handleClaim(rec, httptest.NewRequest(http.MethodPost, claimPath, strings.NewReader(string(body))), dev, app)
+		if rec.Code != 200 {
+			t.Fatalf("%s's claim: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	app := d.cfg.Apps[0]
+	res, err := d.createGroupInvite("Family chat", "coach", "terminal")
+	claim(res, err, "n-lee", "Lee", app)
+	res, err = d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
+	claim(res, err, "n-kim", "", app)
+	off := app
+	off.KeepWarm = keepWarmOff
+	res, err = d.createInvite(guestRef{To: "Pat"}, "coach", "terminal", false)
+	claim(res, err, "n-pat", "", off)
+	var names []string
+	for _, a := range d.pilotView().Apps {
+		for _, w := range a.Waits {
+			names = append(names, w.Name)
+		}
+	}
+	if !slices.Equal(names, []string{"Kim"}) {
+		t.Errorf("waits counted for %q, want only Kim's", names)
+	}
+}
+
+// A damaged pilot-light.json is moved aside and Pilot Light starts fresh, so every app
+// still comes up: the owner's phone sends the purchase again.
+func TestDamagedPilotLightStartsFresh(t *testing.T) {
+	for name, data := range map[string]string{"unreadable": "{not json", "a damaged key": `{"connector": "c1", "sign": "AAAA"}`} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "pilot-light.json")
+		os.WriteFile(path, []byte(data), 0o600)
+		p, err := openPilot(dir)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		p.counts.flush()
+		if aside, err := os.ReadFile(path + ".damaged"); err != nil || string(aside) != data {
+			t.Errorf("%s: set aside %q, %v", name, aside, err)
+		}
+		if _, err := p.signer(); err != nil || p.st.Connector == "" || p.st.Connector == "c1" {
+			t.Errorf("%s: started with %+v, %v", name, p.st, err)
+		}
 	}
 }

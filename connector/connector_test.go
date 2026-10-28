@@ -500,13 +500,14 @@ func TestSlugAndValidation(t *testing.T) {
 			t.Errorf("Slugify(%q) = %q, want %q", in, got, want)
 		}
 	}
-	bad := []App{{Name: "X", Slug: "Bad_Slug", Port: 80}, {Name: "X", Slug: "-x", Port: 80}, {Name: "X", Slug: "x", Port: 0}, {Name: "", Slug: "x", Port: 80}}
+	bad := []App{{Name: "X", Slug: "Bad_Slug", Port: 80}, {Name: "X", Slug: "-x", Port: 80}, {Name: "X", Slug: "x", Port: 0}, {Name: "", Slug: "x", Port: 80},
+		{Name: "Recipes\x1b[2K", Slug: "x", Port: 80}, {Name: "Two\nlines", Slug: "x", Port: 80}, {Name: strings.Repeat("é", 101), Slug: "x", Port: 80}}
 	for _, app := range bad {
 		if app.Validate() == nil {
 			t.Errorf("%+v should be invalid", app)
 		}
 	}
-	if err := (App{Name: "X", Slug: "x", Port: 80}).Validate(); err != nil {
+	if err := (App{Name: strings.Repeat("é", 100), Slug: "x", Port: 80}).Validate(); err != nil {
 		t.Error(err)
 	}
 }

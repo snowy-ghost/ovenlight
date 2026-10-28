@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -114,7 +115,8 @@ func (s *releaseServer) release(version string) string {
 		exe += ".exe"
 	}
 	path := writeArchive(s.t, s.t.TempDir(), strings.HasSuffix(archiveName(), ".zip"),
-		entry{name: "ovenlight-connector-" + version + "/" + exe, body: "connector " + version})
+		entry{name: "ovenlight-connector-" + version + "/" + exe, body: "connector " + version},
+		entry{name: "ovenlight-connector-" + version + "/" + uninstallScript(), body: "uninstall " + version})
 	body, err := os.ReadFile(path)
 	if err != nil {
 		s.t.Fatal(err)
@@ -199,6 +201,48 @@ func (tu *testUpdater) sleepUntil(t time.Time) {
 func (tu *testUpdater) pollAt(t time.Time) {
 	tu.pass(t.Sub(tu.clock.t))
 	tu.poll(context.Background())
+}
+
+// A connector that updated itself gives the one-line installer's folder its own release's
+// uninstall script, once, after a check that names it as the latest.
+func TestUpdaterRefreshesTheUninstallScript(t *testing.T) {
+	srv := newReleaseServer(t)
+	srv.publish("1.2.0", "1.1.0", "1.1.0", 1)
+	archive := "/1.2.0/" + archiveName()
+	tu := newTestUpdater(t, srv, t.TempDir(), "1.2.0", at(0, 12, 0), false)
+	tu.unpacked = t.TempDir()
+	script := filepath.Join(tu.unpacked, uninstallScript())
+	if err := os.WriteFile(script, []byte("uninstall 1.1.2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tu.pollAt(at(0, 12, 1))
+	if b, _ := os.ReadFile(script); string(b) != "uninstall 1.2.0" || srv.count(archive) != 1 {
+		t.Fatalf("after the first check: %q, %d downloads", b, srv.count(archive))
+	}
+	if fi, err := os.Stat(script); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm()&0o100 == 0 {
+		t.Errorf("the script isn't runnable: %v %v", fi.Mode(), err)
+	}
+	// Once given, it isn't fetched again, nor once the owner deletes the folder.
+	os.Remove(script)
+	tu.pollAt(at(1, 13, 0))
+	if _, err := os.Stat(script); !errors.Is(err, os.ErrNotExist) || srv.count(archive) != 1 {
+		t.Errorf("the next day: %v, %d downloads", err, srv.count(archive))
+	}
+
+	// Nothing is fetched with no folder, or while the index names a later release, which
+	// gives the folder its own script once it's in.
+	for _, latest := range []string{"1.2.0", "1.3.0"} {
+		srv.publish(latest, "1.1.0", "1.1.0", 2)
+		tu := newTestUpdater(t, srv, t.TempDir(), "1.2.0", at(0, 12, 0), false)
+		tu.unpacked = t.TempDir()
+		if latest == "1.3.0" {
+			os.WriteFile(filepath.Join(tu.unpacked, uninstallScript()), []byte("uninstall 1.1.2"), 0o755)
+		}
+		tu.pollAt(at(0, 12, 1))
+		if srv.count(archive) != 1 || tu.st.Unpacked == "" != (latest == "1.3.0") {
+			t.Errorf("latest %s: %d downloads, record %q", latest, srv.count(archive), tu.st.Unpacked)
+		}
+	}
 }
 
 func TestSelfUpdating(t *testing.T) {
@@ -847,7 +891,7 @@ func TestUpdaterCap(t *testing.T) {
 func TestNoteAwake(t *testing.T) {
 	u := &updater{}
 	start := at(0, 9, 0)
-	u.awake, u.lastRan = start, start
+	u.wake = wakeWatch{ran: start, awake: start}
 	u.noteAwake(start.Add(updateMinute))
 	if !u.noteAwake(start.Add(4 * updateMinute)).Equal(start) {
 		t.Error("polls on time")

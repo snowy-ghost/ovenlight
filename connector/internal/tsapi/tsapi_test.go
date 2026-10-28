@@ -104,7 +104,7 @@ func TestDevicesTagDeleteAndAuthorize(t *testing.T) {
 	if err != nil || len(devices) != 2 {
 		t.Fatalf("devices = %v, %v", devices, err)
 	}
-	if !devices[1].HasTag("tag:ovenlight-guest-coach") || devices[0].Tagged() || len(devices[1].AdvertisedRoutes) != 1 {
+	if !slices.Contains(devices[1].Tags, "tag:ovenlight-guest-coach") || devices[0].Tagged() || len(devices[1].AdvertisedRoutes) != 1 {
 		t.Errorf("device helpers wrong: %+v", devices)
 	}
 	// Tags are replaced as a whole on a device that is already tagged.

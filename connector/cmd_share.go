@@ -140,7 +140,7 @@ func cmdShare(args []string) error {
 	printInvite(reply.Share)
 	if cfg, err := LoadConfig(p.config); err == nil {
 		if app, ok := cfg.Find(pos[0]); ok {
-			if line := keepWarmShareLine(app); line != "" {
+			if line := keepWarmShareLine(app, reply.Share.Link); line != "" {
 				fmt.Printf("\n%s\n", line)
 			}
 		}

@@ -309,9 +309,6 @@ type Device struct {
 // Tagged reports whether the device has any tag (and so no user behind it).
 func (d Device) Tagged() bool { return len(d.Tags) > 0 }
 
-// HasTag reports whether the device carries tag.
-func (d Device) HasTag(tag string) bool { return slices.Contains(d.Tags, tag) }
-
 // Devices lists every device in the tailnet.
 func (c *Client) Devices(ctx context.Context) ([]Device, error) {
 	_, data, err := c.do(ctx, http.MethodGet, c.tailnetPath("/devices?fields=all"), nil, nil)

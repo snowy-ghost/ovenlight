@@ -56,6 +56,30 @@ func TestInstallersListAllowedSigners(t *testing.T) {
 	}
 }
 
+// The site's Windows installer, when it can't check the release index's signature, knows
+// each signed script by its first line, so those lines stay as it has them.
+func TestSiteInstallerKnowsScriptsFirstLines(t *testing.T) {
+	site, err := os.ReadFile("../site/install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := regexp.MustCompile(`(?m)^\s*'([a-z]+\.ps1)' = '((?:[^']|'')*)'\s*$`)
+	found := entry.FindAllStringSubmatch(string(site), -1)
+	if len(found) != 2 {
+		t.Fatalf("site/install.ps1 has %d first lines, want install.ps1's and uninstall.ps1's", len(found))
+	}
+	for _, m := range found {
+		script, err := os.ReadFile(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, _, _ := strings.Cut(strings.ReplaceAll(string(script), "\r\n", "\n"), "\n")
+		if want := strings.ReplaceAll(m[2], "''", "'"); first != want {
+			t.Errorf("%s starts %q, but site/install.ps1 expects %q", m[1], first, want)
+		}
+	}
+}
+
 func TestParseKeys(t *testing.T) {
 	pub, err := os.ReadFile("testdata/releasekey/test-key.pub")
 	if err != nil {

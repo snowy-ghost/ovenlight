@@ -223,13 +223,18 @@ func validGuestName(name string) (string, error) {
 		return "", errors.New(`the name has "=?", which apps would read as an encoded name`)
 	}
 	for _, r := range name {
-		if unicode.IsControl(r) {
+		switch {
+		case unicode.IsControl(r):
 			return "", errors.New("the name has control characters")
-		}
-		// Bidi controls can make a name read as another; zero-width joiners stay, for emoji.
-		if r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069' {
+		// Bidi controls can make a name read as another. Zero-width joiners stay, for emoji.
+		case unicode.Is(unicode.Bidi_Control, r):
 			return "", errors.New("the name has characters that change the direction of text")
+		case unicode.In(r, unicode.Zl, unicode.Zp):
+			return "", errors.New("the name has a character that breaks a line")
 		}
+	}
+	if nameKey(name) == "" {
+		return "", errors.New("the name has no visible characters")
 	}
 	return name, nil
 }
@@ -329,6 +334,10 @@ func (d *daemon) createGroupInvite(label, slug, by string) (shareResult, error) 
 	return d.mintInvite(Invite{ID: newID(), To: label, App: slug, RequestedBy: by, Created: time.Now(), Group: true})
 }
 
+// startsWarm reports whether an invite gets a starter copy while Pilot Light is active:
+// a personal invite to an app whose Keep Warm isn't off.
+func startsWarm(inv Invite, app App) bool { return !inv.Group && app.KeepWarm != keepWarmOff }
+
 // mintInvite creates the invite's guest key and records the invite. The key is
 // preauthorized whatever the tailnet's device approval setting; docs/security.md
 // (Invites) says why.
@@ -379,6 +388,10 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 		d.sh.st.Invites = append(d.sh.st.Invites, inv)
 	}
 	err = d.sh.saveLocked()
+	if err != nil { // undone, so no one lists it as open or tags a device for it
+		mine := func(i Invite) bool { return i.ID == inv.ID }
+		d.sh.st.Invites, d.sh.st.Groups = slices.DeleteFunc(d.sh.st.Invites, mine), slices.DeleteFunc(d.sh.st.Groups, mine)
+	}
 	names := map[string]string{}
 	for _, g := range d.sh.st.Guests {
 		names[g.DeviceID] = g.DeviceName
@@ -404,7 +417,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	// derived from the link. Whoever holds the link can write there, so it goes only
 	// where this computer writes the starter itself (see boxRound.plan): while Pilot Light
 	// is active, and Keep Warm is on, for an invite that isn't a group's.
-	if d.pilot != nil && !inv.Group && app.KeepWarm != keepWarmOff && d.pilot.active() {
+	if startsWarm(inv, app) && d.pilot.active() {
 		if signer, err := d.pilot.signer(); err == nil {
 			link.Sign = mailbox.SigningKeyText(signer.Public().(ed25519.PublicKey))
 		}
@@ -579,11 +592,13 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		} else {
 			log.Printf("[%s] %s (%s, %s) claimed invite %s", invCopy.App, guestCopy.Name, caller.DeviceName, caller.DeviceID, invCopy.ID)
 		}
-		if d.pilot != nil {
+		// A wait counts toward Pilot Light's card only where Pilot Light would have given
+		// the person a starter copy.
+		if startsWarm(invCopy, app) {
 			d.pilot.counts.waited(invCopy.App, guestCopy.Name, time.Duration(min(max(body.Waited, 0), int64(maxWait/time.Second)))*time.Second)
-			d.sweepCopies() // the invite's starter copy, once it's used up
-			d.pilot.pokeMailbox()
 		}
+		d.sweepCopies() // the invite's starter copy, once it's used up
+		d.pilot.pokeMailbox()
 		// The key is spent if this device joined with it. If it joined with another
 		// one, deleting this key keeps it from adding a second device. A review or
 		// group invite's reusable key stays until its last device claims.
@@ -637,7 +652,7 @@ type guestList struct {
 func (d *daemon) guestList() guestList {
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
-	return buildGuestList(d.sh.st, d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr, d.sh.clock())
+	return buildGuestList(d.sh.st, d.sh.unclaimed, d.sh.tagged, d.sh.lastSync, d.sh.syncErr, d.sh.now())
 }
 
 func buildGuestList(st sharingState, unclaimed []tsapi.Device, tagged *taggedDevices, lastSync time.Time, syncErr string, now time.Time) guestList {

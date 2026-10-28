@@ -50,8 +50,6 @@ const (
 	wakeQuiet = 10 * time.Minute
 )
 
-const codeNotSubscribed = "not_subscribed"
-
 // errNotSubscribed is a notify without an active Pilot Light purchase.
 var errNotSubscribed = errors.New("notifications need Pilot Light, which the owner subscribes to in Ovenlight on their phone (Settings, Pilot Light)")
 
@@ -95,9 +93,9 @@ type pilot struct {
 	notifyURL string
 	lastBeat  time.Time // the last check-in tried, on the wall clock
 	took      time.Time // the last check-in the relay took that watches
-	// ran is when the heartbeat loop last ran, and awake since when the computer has been
-	// awake, as ran shows it: zero while it has been since the connector started.
-	ran, awake time.Time
+	// wake is when the heartbeat loop last ran, and since when the computer has been
+	// awake: zero while it has been since the connector started.
+	wake wakeWatch
 	// refused is a purchase the relay turned down (403 or 402, say): asked again only
 	// hourly, or once it changes or the owner's devices do.
 	refused string
@@ -142,8 +140,19 @@ func openPilot(stateDir string) (*pilot, error) {
 	case err != nil:
 		return nil, err
 	default:
-		if err := json.Unmarshal(data, &p.st); err != nil {
-			return nil, fmt.Errorf("%s is damaged (%v); move it aside and restart, then open Ovenlight on your phone so it sends your Pilot Light purchase again", p.path, err)
+		err := json.Unmarshal(data, &p.st)
+		if err == nil && p.st.Sign != "" {
+			_, err = p.signer()
+		}
+		// The owner's phone sends the purchase again, so starting fresh beats keeping every
+		// app offline.
+		if err != nil {
+			if err := os.Rename(p.path, p.path+".damaged"); err != nil {
+				return nil, err
+			}
+			log.Printf("Pilot Light: %s is damaged (%v), so it's moved to %s.damaged and Pilot Light starts fresh: opening Ovenlight on your phone sends your purchase again",
+				p.path, err, filepath.Base(p.path))
+			p.st = pilotState{}
 		}
 	}
 	if p.st.Connector == "" || p.st.Sign == "" {
@@ -153,14 +162,13 @@ func openPilot(stateDir string) (*pilot, error) {
 			p.st.Connector = base64.RawURLEncoding.EncodeToString(b)
 		}
 		if p.st.Sign == "" {
-			p.st.Sign = base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(randomSeed()).Seed())
+			seed := make([]byte, ed25519.SeedSize)
+			rand.Read(seed)
+			p.st.Sign = base64.StdEncoding.EncodeToString(seed)
 		}
 		if err := jsonfile.Save(p.path, p.st); err != nil {
 			return nil, err
 		}
-	}
-	if _, err := p.signer(); err != nil {
-		return nil, fmt.Errorf("%s holds a damaged signing key (%v); move it aside and restart, then open Ovenlight on your phone so it sends your Pilot Light purchase again", p.path, err)
 	}
 	p.relay.Answered, p.relay.Hold, p.relay.Done = p.answered, p.hold, p.paid
 	if p.box, err = openMailbox(stateDir); err != nil {
@@ -168,12 +176,6 @@ func openPilot(stateDir string) (*pilot, error) {
 	}
 	p.counts = openCounts(stateDir, func() time.Time { return p.now() })
 	return p, nil
-}
-
-func randomSeed() []byte {
-	b := make([]byte, ed25519.SeedSize)
-	rand.Read(b)
-	return b
 }
 
 // signer is the connector's Ed25519 key, whose public half every invite link carries.
@@ -360,7 +362,7 @@ const askRenewalEvery = time.Hour
 // on grace, is asked about again hourly. A refused one is asked about only once a phone
 // hands it on again (see setProof), as a Play purchase back from account hold keeps its
 // token.
-func (p *pilot) askRenewal() {
+func (p *pilot) askRenewal(ctx context.Context) {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now()
 	lapsed := p.st.Until == nil || !now.Before(*p.st.Until)
@@ -375,8 +377,6 @@ func (p *pilot) askRenewal() {
 	if !due {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	_, err := p.relay.Send(ctx, proof, p.connectorID(), nil)
 	if err != nil {
 		log.Printf("Pilot Light: asking the relay whether the purchase renewed: %v", err)
@@ -487,10 +487,6 @@ func (p *pilot) pokeHeartbeat() {
 // reaches the phone at its next registration, which comes at each launch of Ovenlight and
 // each time it comes back to the front, on either phone.
 func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
-	if n.host == nil || n.host.pilot == nil {
-		writeError(w, http.StatusNotFound, codeNotFound, "404 page not found")
-		return
-	}
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, codeBadRequest, "POST only")
 		return
@@ -663,7 +659,7 @@ type notified struct {
 func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone bool, title, body, path string) (notified, error) {
 	p := d.pilot
 	n := d.node(slug)
-	if p == nil || n == nil {
+	if n == nil {
 		return notified{}, &notifyError{http.StatusNotFound, codeNotFound, fmt.Sprintf("no app %q is published here", slug), 0}
 	}
 	title, body = push.Cut(push.Clean(title, false), push.MaxTitle), push.Cut(push.Clean(body, true), push.MaxBody)
@@ -698,6 +694,16 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	if len(devices) == 0 {
 		return notified{}, nil
 	}
+	// The owner's go first, so a crowded 10-phone line turns guests away before the owner.
+	slices.SortStableFunc(devices, func(a, b push.Registration) int {
+		switch {
+		case a.Owner == b.Owner:
+			return 0
+		case a.Owner:
+			return -1
+		}
+		return 1
+	})
 	var people []string
 	for _, reg := range devices {
 		if person := d.personOf(reg); !slices.Contains(people, person) {
@@ -784,11 +790,11 @@ func relayRefusal(err error) error {
 		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "Pilot Light's relay can't be reached right now: " + err.Error(), 0}
 	case e.Code == push.CodeNotSubscribed:
 		return &notifyError{http.StatusPaymentRequired, codeNotSubscribed,
-			"Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.", 0}
+			"Pilot Light's relay " + relayReasons[e.Code] + ". Opening Ovenlight on the owner's phone sends it the latest one.", 0}
 	case e.Code == push.CodeRateLimited:
-		return &notifyError{http.StatusTooManyRequests, codeRateLimited, "Pilot Light's relay asks for a pause: " + e.Error(), e.RetryAfter}
-	case e.Code == push.CodeTooManyConnectors:
-		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this Pilot Light purchase is in use on as many computers as it allows", 0}
+		return &notifyError{http.StatusTooManyRequests, codeRateLimited, "Pilot Light's relay " + relayReasons[e.Code] + ": " + e.Error(), e.RetryAfter}
+	case relayReasons[e.Code] != "":
+		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "Pilot Light's relay " + relayReasons[e.Code], 0}
 	}
 	return &notifyError{http.StatusServiceUnavailable, codeUnavailable, strings.TrimSpace(fmt.Sprintf("Pilot Light's relay answered %d %s", e.Status, e.Code)), 0}
 }
@@ -848,9 +854,6 @@ func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
 // forgets none. Forgetting is the whole of a removal: pushes stop at once, saved or not,
 // and the mailbox finds the phone gone from what decides access (see reachesAs).
 func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
-	if d.pilot == nil {
-		return
-	}
 	d.mu.Lock()
 	cfg, loaded := d.cfg, d.loaded
 	d.mu.Unlock()
@@ -896,7 +899,9 @@ func (d *daemon) heartbeatLoop() {
 	for {
 		p.noteAwake()
 		d.heartbeat()
-		p.askRenewal() // after the check-in, whose answer may have said it renewed
+		ctx, cancel := d.untilStop(30 * time.Second)
+		p.askRenewal(ctx) // after the check-in, whose answer may have said it renewed
+		cancel()
 		select {
 		case <-d.stopping():
 			d.stopHeartbeat()
@@ -907,18 +912,26 @@ func (d *daemon) heartbeatLoop() {
 	}
 }
 
-// noteAwake notes that the heartbeat loop runs now. A run more than 3 minutes after the
-// last, or before it, means the computer slept (or its clock moved) in between, and has
-// been awake only since. Go's timers stop while the computer sleeps, so only the wall
-// clock shows a sleep.
+// untilStop is a context for one of the loop's requests to the relay, which ends as the
+// connector stops, so the loop goes on to send the stop before the process exits.
+func (d *daemon) untilStop(timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	go func() {
+		select {
+		case <-d.stopping():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// noteAwake notes that the heartbeat loop runs now.
 func (p *pilot) noteAwake() {
 	now := p.now().Round(0)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if gap := now.Sub(p.ran); !p.ran.IsZero() && (gap > 3*time.Minute || gap < 0) {
-		p.awake = now
-	}
-	p.ran = now
+	p.wake.note(now, 3*time.Minute)
 }
 
 func (d *daemon) heartbeat() {
@@ -927,7 +940,7 @@ func (d *daemon) heartbeat() {
 	usable := proof != "" && !held
 	p.mu.Lock()
 	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
-	took, awake := p.took, p.awake
+	took, awake := p.took, p.wake.awake
 	p.mu.Unlock()
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
 	if last.After(now) {
@@ -960,7 +973,7 @@ func (d *daemon) heartbeat() {
 		return
 	}
 	p.dirty.Store(false)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := d.untilStop(30 * time.Second)
 	defer cancel()
 	// A watch no longer wanted (the alert off, the purchase forgotten) stops under the
 	// proof that holds it.
@@ -1067,9 +1080,6 @@ func refusedForGood(err error) bool {
 // stopHeartbeat tells the relay the connector is stopping on purpose, so no sleep alert
 // follows. The heartbeat loop calls it as it ends.
 func (d *daemon) stopHeartbeat() {
-	if d.pilot == nil {
-		return
-	}
 	p := d.pilot
 	p.mu.Lock()
 	watched := p.st.Watched
@@ -1097,9 +1107,6 @@ func (d *daemon) stopHeartbeat() {
 // awaitHeartbeatStop waits, a few seconds at most, for the heartbeat loop's stop, or
 // sends it here when no loop runs.
 func (d *daemon) awaitHeartbeatStop() {
-	if d.pilot == nil {
-		return
-	}
 	d.pilot.mu.Lock()
 	done := d.pilot.loopDone
 	d.pilot.mu.Unlock()

@@ -22,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // starterFiles is the app `ovenlight new` writes, with placeholders such as {{name}} that
@@ -75,18 +74,21 @@ func cmdNew(args []string) error {
 		}
 	}
 	app := starterApp{Name: strings.TrimSpace(strings.Join(pos, " "))}
-	if strings.ContainsFunc(app.Name, unicode.IsControl) {
-		return errors.New("the app name can't contain control characters")
-	}
 	app.Slug = Slugify(app.Name)
 	if app.Slug == "" {
 		return fmt.Errorf("%q has no letters a to z or digits to make its hostname from; name it with some", app.Name)
+	}
+	cfg, cfgErr := LoadConfig(p.config)
+	if cfgErr == nil {
+		if a, found := cfg.Find(app.Slug); found { // its publish line would move that app to the starter
+			return fmt.Errorf("%s is already published as %s: choose another name", a.Name, a.Slug)
+		}
 	}
 	if v := oldNode(); v != "" {
 		return fmt.Errorf("Node %s is too old: the starter needs Node 22.13 or later, from https://nodejs.org (a distribution's own package may be older)", v)
 	}
 	taken := map[int]bool{}
-	if cfg, err := LoadConfig(p.config); err == nil {
+	if cfgErr == nil {
 		for _, a := range cfg.Apps {
 			taken[a.Port] = true
 		}

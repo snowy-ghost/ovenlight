@@ -454,18 +454,26 @@ func TestASettingChangedMidBuildIsNoCopy(t *testing.T) {
 	}
 }
 
-// An invite says whose phones keep a copy, and how to let guests' keep one.
+// An invite says whose phones keep a copy, and how to let guests' keep one. One whose link
+// carries a starter copy says so.
 func TestKeepWarmShareLine(t *testing.T) {
 	app := App{Name: "Coach", Slug: "coach"}
-	if line := keepWarmShareLine(app); !strings.Contains(line, "only your phone") || !strings.Contains(line, "ovenlight publish --slug coach --keep-warm everyone") {
+	starter := "Keep Warm: until they join, their phone can open a starter copy while this computer is asleep. After that, only your phone keeps a copy of Coach"
+	if line := keepWarmShareLine(app, ""); !strings.HasPrefix(line, "Keep Warm: only your phone") || !strings.Contains(line, "ovenlight publish --slug coach --keep-warm everyone") {
 		t.Errorf("owner only: %q", line)
 	}
+	signed := InviteLink{App: "coach", Sign: "key"}.String()
+	if line := keepWarmShareLine(app, signed); !strings.HasPrefix(line, starter) || !strings.Contains(line, "ovenlight publish --slug coach --keep-warm everyone") {
+		t.Errorf("owner only, with a starter: %q", line)
+	}
 	app.KeepWarm = keepWarmEveryone
-	if line := keepWarmShareLine(app); !strings.Contains(line, "their phone keeps a copy of Coach") {
-		t.Errorf("everyone: %q", line)
+	for _, link := range []string{"", signed} {
+		if line := keepWarmShareLine(app, link); !strings.Contains(line, "their phone keeps a copy of Coach") {
+			t.Errorf("everyone: %q", line)
+		}
 	}
 	app.KeepWarm = keepWarmOff
-	if line := keepWarmShareLine(app); line != "" {
+	if line := keepWarmShareLine(app, ""); line != "" {
 		t.Errorf("off: %q", line)
 	}
 }
