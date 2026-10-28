@@ -37,9 +37,7 @@ data class PushMessage(
     /** The end of the owner's quiet hours the relay held the alert to, in Unix seconds. */
     val until: Long? = null,
 ) {
-    val sealedAt: Instant get() = Instant.ofEpochSecond(at)
-
-    /** When the message is news from: its [at], or for an alert held to the end of quiet hours, its [until]. */
+    /** When a sleep alert is news from: its [at], or for one held to the end of quiet hours, its [until]. */
     val newsFrom: Instant get() = Instant.ofEpochSecond(maxOf(at, until ?: at))
 
     companion object {
@@ -82,7 +80,8 @@ data class PushPresentation(
         /** Null for a message this version doesn't know how to show: nothing shows. */
         fun of(message: PushMessage, now: Instant, seenBefore: Boolean): PushPresentation? {
             if (message.v != 1) return null
-            val age = java.time.Duration.between(message.newsFrom, now).toMillis()
+            fun ageFrom(sent: Instant) = java.time.Duration.between(sent, now).toMillis()
+            val age = ageFrom(Instant.ofEpochSecond(message.at))
             return when (message.kind) {
                 "app" -> {
                     val host = message.host ?: return null
@@ -94,7 +93,7 @@ data class PushPresentation(
                     val computer = message.computer?.takeIf { it.isNotEmpty() } ?: "Your computer"
                     PushPresentation(
                         PushCopy.unreachableTitle(computer), "", PushCopy.unreachableBody(message.apps.orEmpty(), message.more ?: 0), "computers",
-                        seenBefore || age > alertNews.inWholeMilliseconds || early,
+                        seenBefore || ageFrom(message.newsFrom) > alertNews.inWholeMilliseconds || early,
                     )
                 }
                 // Always quiet: it only ever follows an alert, which it replaces.

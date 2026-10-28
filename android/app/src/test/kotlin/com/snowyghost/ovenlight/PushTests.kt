@@ -1133,6 +1133,18 @@ class PushMessageTests {
         assertFalse(PushPresentation.of(alert(at - 3600), Instant.ofEpochSecond(at + 44 * 60), seenBefore = false)!!.quiet)
     }
 
+    /** As on the iPhone, only the sleep alert counts from its `until`: another message's far-future one doesn't keep it news. */
+    @Test
+    fun testOnlyTheSleepAlertCountsFromUntil() {
+        val at = 1_760_300_000L
+        val later = Instant.ofEpochSecond(at + 25 * 3600)
+        val farOn = at + 30 * 24 * 3600
+        val app = message("""{"v": 1, "kind": "app", "host": "chores.tailabc123.ts.net", "title": "Chores", "id": "a", "at": $at, "until": $farOn}""")
+        val test = message("""{"v": 1, "kind": "test", "title": "Test", "id": "t", "at": $at, "until": $farOn}""")
+        assertTrue("an app's message is news from its at", PushPresentation.of(app, later, seenBefore = false)!!.quiet)
+        assertTrue("so is a test's", PushPresentation.of(test, later, seenBefore = false)!!.quiet)
+    }
+
     /**
      * The sleep alert sounds for 45 minutes from its `at`: two missed check-ins at 600 s, the
      * relay's deploy hold and its late wait, the worst case for a real alert.
