@@ -161,35 +161,51 @@ var lidCheck = sleepsWithLid
 // lidWatch is whether the computer has a battery and sleeps when its lid closes, asked of
 // check at most hourly, so a change after install counts.
 type lidWatch struct {
-	mu     sync.Mutex
-	check  func() bool
-	at     time.Time
-	sleeps bool
+	mu      sync.Mutex
+	check   func() (bool, error)
+	at      time.Time     // when the last good check started, zero before one
+	sleeps  bool          // its answer
+	running chan struct{} // closed when the check under way ends, nil when none is
+	failing bool          // the last check failed, logged once until one succeeds
 }
 
-// sleepsWithLid answers from the last check while one is under way, so a slow check
-// holds up only the caller that runs it.
+// sleepsWithLid waits for the first good check. After that a check under way holds up
+// only the caller that runs it, the others answering from the last good one, and a check
+// that fails leaves that answer standing until the next call tries again. With no good
+// check yet, the answer is no: the sleep alert stays on.
 func (w *lidWatch) sleepsWithLid(now time.Time) bool {
 	w.mu.Lock()
-	due := w.at.IsZero() || now.Sub(w.at) >= time.Hour || now.Before(w.at)
-	if due {
-		w.at = now
+	defer w.mu.Unlock()
+	if running := w.running; running != nil {
+		if w.at.IsZero() {
+			w.mu.Unlock()
+			<-running
+			w.mu.Lock()
+		}
+		return w.sleeps
 	}
-	sleeps := w.sleeps
+	if !w.at.IsZero() && now.Sub(w.at) < time.Hour && !now.Before(w.at) {
+		return w.sleeps
+	}
+	running := make(chan struct{})
+	w.running = running
 	w.mu.Unlock()
-	if !due {
-		return sleeps
-	}
-	sleeps = w.check()
+	sleeps, err := w.check()
 	w.mu.Lock()
-	w.sleeps = sleeps
-	w.mu.Unlock()
-	return sleeps
+	if err == nil {
+		w.at, w.sleeps = now, sleeps
+	} else if !w.failing {
+		log.Printf("Pilot Light: checking whether this computer sleeps when its lid closes: %v", err)
+	}
+	w.failing = err != nil
+	w.running = nil
+	close(running)
+	return w.sleeps
 }
 
 // lidCheckTimeout is how long a command the lid check runs may take: one that takes
 // longer counts as a failed check.
-const lidCheckTimeout = 2 * time.Second
+var lidCheckTimeout = 10 * time.Second
 
 // lidCommand runs a command for the lid check and gives its output.
 func lidCommand(name string, args ...string) (string, error) {
@@ -210,16 +226,19 @@ func macSleepsWithLid(pmsetOutput, battOutput string) bool {
 
 // linuxBattery is whether fsys, /sys/class/power_supply, holds a battery that powers the
 // computer: of type Battery, with a scope that isn't Device, as a wireless mouse's is.
-func linuxBattery(fsys fs.FS) bool {
-	supplies, _ := fs.ReadDir(fsys, ".")
+func linuxBattery(fsys fs.FS) (bool, error) {
+	supplies, err := fs.ReadDir(fsys, ".")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
 	for _, s := range supplies {
 		kind, _ := fs.ReadFile(fsys, s.Name()+"/type")
 		scope, _ := fs.ReadFile(fsys, s.Name()+"/scope")
 		if strings.TrimSpace(string(kind)) == "Battery" && strings.TrimSpace(string(scope)) != "Device" {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // windowsLidSleeps reads `powercfg /query SCHEME_CURRENT SUB_BUTTONS LIDACTION`: whether
@@ -238,22 +257,23 @@ func windowsLidSleeps(powercfgOutput string) bool {
 const allClearWait, allClearFor = 5 * time.Minute, 24 * time.Hour
 
 // owedAllClear is an all-clear still owed, as pilot-light.json keeps it so a restart
-// resumes it: its message's ID and time, and when its day of tries ends.
+// resumes it: its message's ID and time, when its day of tries ends, and the phones still
+// owed it by address (none for all of them).
 type owedAllClear struct {
 	ID    string    `json:"id"`
 	At    int64     `json:"at"`
 	Until time.Time `json:"until"`
+	To    []string  `json:"to,omitempty"`
 }
 
-// resumeAllClear is what's owed, sent again to every owner phone: one that already has
-// it replaces it in place.
+// resumeAllClear is what's owed, sent again to the phones still owed it.
 func resumeAllClear(st pilotState) *allClear {
 	o := st.AllClear
 	if o == nil {
 		return nil
 	}
 	return &allClear{msg: push.UpMessage{V: 1, Kind: "up", Computer: computerName(), Key: st.AlertKey, ID: o.ID, At: o.At},
-		since: o.Until.Add(-allClearFor), wait: allClearWait}
+		to: o.To, since: o.Until.Add(-allClearFor), wait: allClearWait}
 }
 
 // allClear is an all-clear owed to the owner's phones: its message, the phones still owed
@@ -353,4 +373,13 @@ func (d *daemon) allClear(ctx context.Context) {
 		return
 	}
 	up.to, up.next, up.wait = again, now.Add(up.wait), 2*up.wait
+	if err := p.saveLocked(func(st *pilotState) {
+		if st.AllClear != nil {
+			owed := *st.AllClear
+			owed.To = again
+			st.AllClear = &owed
+		}
+	}); err != nil {
+		log.Printf("Pilot Light: %v", err)
+	}
 }
