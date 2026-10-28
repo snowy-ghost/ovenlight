@@ -1068,6 +1068,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(message.kind, "test")
         let shown = try XCTUnwrap(PushPresentation.of(message, now: now, seenBefore: false))
         XCTAssertEqual(shown.title, PilotLightCopy.testTitle)
+        XCTAssertEqual(shown.body, "Notifications from your apps arrive like this, and so does an alert when a computer you leave on can’t be reached.")
         XCTAssertFalse(shown.quiet)
         let byApp = try PilotLightTest.seal(PilotLightTest.message(now: now), to: app.publicKey)
         XCTAssertNil(PushRendering.open(byApp, keys: [PushKeys.AppKey(account: PushKeys.account(host), owner: true, key: app)]), "a test sealed to an app's key")
@@ -1370,10 +1371,17 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(quiet.utcOffset, -300)
         XCTAssertEqual(quiet.computer, "Riley’s Mac")
         XCTAssertNil(try status(["computer": ""]).computer)
-        // The row shows while Pilot Light is on and the computer's connector has the alert.
+        // The row shows while Pilot Light is on and the computer's connector has the alert's
+        // settings: `alertsDefault` came with them, while `alerts` is older.
         XCTAssertTrue(PilotLightComputers.showsSleepAlert(quiet, covered: true))
         XCTAssertFalse(PilotLightComputers.showsSleepAlert(quiet, covered: false))
         XCTAssertFalse(PilotLightComputers.showsSleepAlert(try status([:]), covered: true), "a connector before the alert's settings")
+        XCTAssertFalse(PilotLightComputers.showsSleepAlert(try status(["alerts": true]), covered: true), "a connector before the alert's settings")
+        // Rows are named only when more than one computer has one.
+        let old = PilotLightStore.Computer.status(try status(["alerts": true])), new = PilotLightStore.Computer.status(quiet)
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "b": old, "c": .tooOld], covered: true), ["a"])
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "b": new], covered: true), ["a", "b"])
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "b": new], covered: false), [])
         // Each row's header, with several computers.
         XCTAssertEqual(PilotLightCopy.computer("Riley’s Mac", apps: ["Chores"], start: true), "Riley’s Mac")
         XCTAssertEqual(PilotLightCopy.computer(nil, apps: ["Chores", "Recipes"], start: true), "The computer with Chores and Recipes")
@@ -1432,7 +1440,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
     func testTheDefaultSaysWhy() throws {
         XCTAssertEqual(SleepAlert(try status(["alerts": false, "alertsDefault": true])).defaultNote,
                        "Off, since it runs on a battery: closing a laptop puts it to sleep.")
-        XCTAssertEqual(SleepAlert(try status(["alerts": true, "alertsDefault": true])).defaultNote, "On, since it has no battery.")
+        XCTAssertEqual(SleepAlert(try status(["alerts": true, "alertsDefault": true])).defaultNote, "On, since it isn’t a laptop that sleeps when closed.")
         XCTAssertNil(SleepAlert(try status(["alerts": true, "alertsDefault": false])).defaultNote, "set by the owner")
         XCTAssertEqual(PilotLightCopy.alertMe("Riley’s Mac", apps: ["Chores"]), "Alert me when Riley’s Mac can’t be reached")
         // A view with no name: the computer by its apps, as the screen's other lines name it.
@@ -1449,7 +1457,8 @@ final class PilotLightSleepAlertTests: XCTestCase {
     /// The connector holds the settings, so they change only while it answers: a computer
     /// listed offline, or one that didn't answer a save, shows them read-only, and says when
     /// they can change. One that answered with an error is still there.
-    func testTheSheetIsReadOnlyWhileTheComputerIsAway() {
+    @MainActor
+    func testTheSheetIsReadOnlyWhileTheComputerIsAway() async throws {
         XCTAssertTrue(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["b.ts.net"], unanswered: false))
         XCTAssertFalse(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["a.ts.net", "b.ts.net"], unanswered: false))
         XCTAssertTrue(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["a.ts.net"], unanswered: true))
@@ -1459,6 +1468,64 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.changeWhileOnline(nil, apps: ["Chores", "Recipes"]),
                        "Change these while the computer with Chores and Recipes is online.")
         XCTAssertEqual(PilotLightCopy.changeWhileOnline(nil, apps: []), "Change these while your computer is online.")
+        // A computer a change got no answer from is away until the store next hears from it.
+        let store = PilotLightStore(), host = "a.ts.net"
+        let change = try XCTUnwrap(SleepAlert.change(from: SleepAlert(on: false, isDefault: true, quiet: nil), to: SleepAlert(on: true, isDefault: false, quiet: nil)))
+        let lost = URLSessionConfiguration.ephemeral
+        lost.protocolClasses = [TimedOutProtocol.self]
+        do {
+            try await store.changeAlerts(change, on: host, session: URLSession(configuration: lost))
+            XCTFail("an unanswered change went through")
+        } catch {
+            XCTAssertTrue(SleepAlertSheet.unanswered(error))
+        }
+        XCTAssertEqual(store.away, [host])
+        store.took([host: .status(try status(["active": false, "alerts": true, "alertsDefault": false]))], proof: "apple:jws")
+        XCTAssertEqual(store.away, [], "it answered")
+    }
+
+    /// Times out every request, as a computer that went to sleep.
+    private final class TimedOutProtocol: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)) }
+        override func stopLoading() {}
+    }
+
+    /// A change the computer refuses keeps its last answer, shows its words as the app shows a
+    /// connector's, and doesn't count it away: it answered.
+    @MainActor
+    func testARefusedChangeShowsTheComputersWords() async throws {
+        let store = PilotLightStore(), host = "a.ts.net"
+        let last = try status(["active": false, "alerts": true, "alertsDefault": true])
+        store.took([host: .status(last)], proof: "apple:jws")
+        StubProtocol.answers = ["/v1/pilot-light/alerts": (400, ["Ovenlight-Error": "bad_request"],
+                                                          Data(#"{"error":"quiet hours can't be longer than 23 hours","code":"bad_request"}"#.utf8))]
+        let change = try XCTUnwrap(SleepAlert.change(from: SleepAlert(last), to: SleepAlert(on: false, isDefault: false, quiet: nil)))
+        do {
+            try await store.changeAlerts(change, on: host, session: StubProtocol.session())
+            XCTFail("a refused change went through")
+        } catch {
+            XCTAssertFalse(SleepAlertSheet.unanswered(error))
+            XCTAssertEqual(AdminError.message(for: error), "Quiet hours can't be longer than 23 hours")
+        }
+        XCTAssertEqual(store.computers[host], .status(last))
+        XCTAssertEqual(store.away, [])
+    }
+
+    /// A window the connector would refuse isn't sent, and the sheet says why.
+    func testTheSheetSaysWhyAQuietWindowWontSave() {
+        let on = SleepAlert(on: true, isDefault: true, quiet: nil)
+        for (from, to, problem) in [("07:00", "07:00", "Quiet hours can’t start and end at the same time."),
+                                    ("07:00", "06:59", "Quiet hours can’t be longer than 23 hours."),
+                                    ("22:00", "21:30", "Quiet hours can’t be longer than 23 hours.")] {
+            let quiet = QuietHours(from: from, to: to)
+            XCTAssertEqual(quiet.problem, problem, "\(from) to \(to)")
+            XCTAssertNil(SleepAlert.change(from: on, to: SleepAlert(on: true, isDefault: true, quiet: quiet)))
+        }
+        for (from, to) in [("07:00", "06:00"), ("23:00", "07:00"), ("00:00", "23:00")] {
+            XCTAssertNil(QuietHours(from: from, to: to).problem, "\(from) to \(to): 23 hours at most")
+        }
     }
 }
 

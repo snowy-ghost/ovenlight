@@ -88,6 +88,10 @@ struct PushPresentation: Equatable {
     static let appNews: TimeInterval = 24 * 3600
     static let alertNews: TimeInterval = 45 * 60
 
+    /// How far ahead of the end of its quiet hours an alert may come and still interrupt, for
+    /// a relay's clock a little ahead of the phone's.
+    static let quietSlack: TimeInterval = 5 * 60
+
     /// Nil for a message this version doesn't know how to show: Apple's generic text
     /// stays.
     static func of(_ message: PushMessage, now: Date, seenBefore: Bool) -> PushPresentation? {
@@ -99,11 +103,15 @@ struct PushPresentation: Equatable {
             return PushPresentation(title: title, subtitle: message.app ?? "", body: message.body ?? "", thread: host,
                                     quiet: seenBefore || age > appNews)
         case "down":
-            let news = max(message.at, message.until ?? message.at)
+            // One that comes well before the end of the quiet hours it was held to comes
+            // quietly, so a relay that sends it early wakes nobody.
+            let news = max(message.at, message.until ?? message.at), early = (message.until ?? now).timeIntervalSince(now) > quietSlack
             return PushPresentation(title: PushCopy.unreachableTitle(computer(message)),
                                     subtitle: "", body: PushCopy.unreachableBody(apps: message.apps ?? [], more: message.more ?? 0),
-                                    thread: Self.computers, quiet: seenBefore || now.timeIntervalSince(news) > alertNews)
+                                    thread: Self.computers, quiet: seenBefore || early || now.timeIntervalSince(news) > alertNews)
         case "up":
+            // Without a key it can't say which alert it clears.
+            guard message.key?.isEmpty == false else { return nil }
             return PushPresentation(title: PushCopy.backTitle(computer(message)), subtitle: "", body: PushCopy.backBody,
                                     thread: Self.computers, quiet: true)
         case "test":
@@ -169,26 +177,28 @@ enum PushRendering {
         return (host, message.path)
     }
 
-    /// The notification as it shows: the sealed message opened and laid out, or what Apple
-    /// delivered when it can't be (no key yet, before the first unlock, or a message from
-    /// a newer connector). That one comes quietly and opens nothing: anyone holding this
-    /// iPhone's token, a subscriber it once took notifications from among them, could send
-    /// it. The sealed form stays with a message that opens, for a tap to open again.
     /// Takes out of Notification Center what a computer's alert or all-clear replaces: the
     /// last one shown for the same computer (`key`). APNs replaces it already by the relay's
     /// collapse ID, but a delivery without one, as on the simulator, relies on this. Then
-    /// `done`, which shows the new one.
-    static func replace(with content: UNNotificationContent, center: UNUserNotificationCenter, then done: @escaping () -> Void) {
+    /// `done`, which shows the new one. The one under the incoming request's `identifier`
+    /// stays: on a device that's the collapse ID, which the new one takes the place of.
+    static func replace(with content: UNNotificationContent, identifier: String, center: UNUserNotificationCenter, then done: @escaping () -> Void) {
         guard content.threadIdentifier == PushPresentation.computers, let key = content.userInfo["key"] as? String else { return done() }
         center.getDeliveredNotifications { shown in
             let ids = shown.map(\.request).filter {
-                $0.content.threadIdentifier == PushPresentation.computers && $0.content.userInfo["key"] as? String == key
+                $0.identifier != identifier && $0.content.threadIdentifier == PushPresentation.computers
+                    && $0.content.userInfo["key"] as? String == key
             }.map(\.identifier)
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
             done()
         }
     }
 
+    /// The notification as it shows: the sealed message opened and laid out, or what Apple
+    /// delivered when it can't be (no key yet, before the first unlock, or a message from
+    /// a newer connector). That one comes quietly and opens nothing: anyone holding this
+    /// iPhone's token, a subscriber it once took notifications from among them, could send
+    /// it. The sealed form stays with a message that opens, for a tap to open again.
     static func content(for delivered: UNNotificationContent, keys: [PushKeys.AppKey], seen: PushSeen,
                         now: Date) -> UNNotificationContent {
         let content = (delivered.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()

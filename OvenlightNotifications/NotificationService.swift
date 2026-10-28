@@ -7,6 +7,6 @@ import UserNotifications
 final class NotificationService: UNNotificationServiceExtension {
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         let content = PushRendering.content(for: request.content, keys: PushKeys.all(), seen: PushSeen(defaults: .standard), now: .now)
-        PushRendering.replace(with: content, center: .current()) { contentHandler(content) }
+        PushRendering.replace(with: content, identifier: request.identifier, center: .current()) { contentHandler(content) }
     }
 }

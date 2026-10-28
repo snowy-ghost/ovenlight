@@ -47,6 +47,10 @@ final class PilotLightStore: ObservableObject {
     /// Set once notifications that interrupt have been asked for (see `coverageChanged`).
     static let askedKey = "pilotLightAskedForAlerts"
 
+    /// The computers a sleep alert change got no answer from, by admin host, until they next
+    /// answer: their settings show read-only meanwhile.
+    @Published private(set) var away: Set<String> = []
+
     enum Computer: Equatable {
         case status(PilotLightStatus)
         /// Its connector predates Pilot Light: every released connector before it answers 404.
@@ -113,6 +117,7 @@ final class PilotLightStore: ObservableObject {
     /// Stop Using My Own Computers and Sign Out: none of the owner's computers is remembered.
     func ownerForgotten() {
         computers = [:]
+        away = []
         remembered = [:]
         UserDefaults.standard.removeObject(forKey: Self.rememberedKey)
     }
@@ -243,7 +248,10 @@ final class PilotLightStore: ObservableObject {
                     }
                 }
             }
-            for await (host, computer) in group { found[host] = computer ?? computers[host] }
+            for await (host, computer) in group {
+                found[host] = computer ?? computers[host]
+                if computer != nil { away.remove(host) }
+            }
         }
         if found != computers { computers = found } else { remember() }
         await forward()
@@ -265,12 +273,18 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Changes a computer's sleep alert by a body `SleepAlert.change` made. The connector
-    /// answers with its view, which shows from then on.
-    func changeAlerts(_ body: Data, on host: String) async throws {
-        guard let session = NodeManager.shared.owner.makeSession(timeout: 20) else { throw AdminError.unreachable }
+    /// answers with its view, which shows from then on. One it doesn't answer is away.
+    func changeAlerts(_ body: Data, on host: String, session given: URLSession? = nil) async throws {
+        guard let session = given ?? NodeManager.shared.owner.makeSession(timeout: 20) else { throw AdminError.unreachable }
         defer { session.finishTasksAndInvalidate() }
-        computers[host] = .status(try await AdminClient(host: host, session: session)
-            .send("PUT", "/v1/pilot-light/alerts", json: body, as: PilotLightStatus.self))
+        do {
+            computers[host] = .status(try await AdminClient(host: host, session: session)
+                .send("PUT", "/v1/pilot-light/alerts", json: body, as: PilotLightStatus.self))
+            away.remove(host)
+        } catch {
+            if SleepAlertSheet.unanswered(error) { away.insert(host) } else { away.remove(host) }
+            throw error
+        }
     }
 
     /// Hands each computer what `handOffs` says, and takes their answers (`took`).
@@ -300,6 +314,7 @@ final class PilotLightStore: ObservableObject {
         for (host, computer) in answers {
             if case .status = computer { sent[host] = proof }
             computers[host] = computer
+            away.remove(host)
         }
         guard answers.values.contains(where: { if case .status(let status) = $0 { status.active } else { false } }) else { return }
         PushRegistration.shared.cameToFront()
@@ -437,7 +452,7 @@ struct PilotLightStatus: Decodable, Equatable {
     /// whether that follows the computer's battery and lid because nobody set it, and the
     /// quiet hours, in the computer's local time.
     var alerts: Bool?
-    var alertsDefault: Bool
+    var alertsDefault: Bool?
     var quiet: QuietHours?
     /// The computer's current offset from UTC, in minutes.
     var utcOffset: Int?
@@ -489,7 +504,7 @@ struct PilotLightStatus: Decodable, Equatable {
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
         expires = (try? c.decodeIfPresent(Date.self, forKey: .expires)).flatMap { $0 }
         alerts = (try? c.decodeIfPresent(Bool.self, forKey: .alerts)).flatMap { $0 }
-        alertsDefault = (try? c.decodeIfPresent(Bool.self, forKey: .alertsDefault)) ?? false
+        alertsDefault = try? c.decodeIfPresent(Bool.self, forKey: .alertsDefault)
         quiet = (try? c.decodeIfPresent(QuietHours.self, forKey: .quiet)).flatMap { $0 }
         utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }
         computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
@@ -513,6 +528,14 @@ struct QuietHours: Codable, Equatable {
         guard parts.count == 2, parts.allSatisfy({ $0.count == 2 }), let hour = Int(parts[0]), let minute = Int(parts[1]),
               (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
         return hour * 60 + minute
+    }
+
+    /// Why the connector would refuse these, in its own words: it takes neither an empty
+    /// window nor one longer than 23 hours, which keeps the relay's hold under its cap.
+    var problem: String? {
+        guard let from = Self.minutes(from), let to = Self.minutes(to) else { return nil }
+        if from == to { return PilotLightCopy.quietSameTime }
+        return (to - from + 24 * 60) % (24 * 60) > 23 * 60 ? PilotLightCopy.quietTooLong : nil
     }
 
     static func time(_ minutes: Int) -> String { String(format: "%02d:%02d", minutes / 60 % 24, minutes % 60) }
@@ -542,7 +565,7 @@ struct SleepAlert: Equatable {
 
     init(_ status: PilotLightStatus) {
         let quiet = status.quiet.flatMap { QuietHours.minutes($0.from) != nil && QuietHours.minutes($0.to) != nil ? $0 : nil }
-        self.init(on: status.alerts ?? false, isDefault: status.alertsDefault, quiet: quiet)
+        self.init(on: status.alerts ?? false, isDefault: status.alertsDefault ?? false, quiet: quiet)
     }
 
     /// "On", "Off" or the quiet hours, in the phone's locale.
@@ -555,18 +578,18 @@ struct SleepAlert: Equatable {
     /// Why the alert is on or off, while that's the default.
     var defaultNote: String? {
         guard isDefault else { return nil }
-        return on ? PilotLightCopy.onNoBattery : PilotLightCopy.offOnBattery
+        return on ? PilotLightCopy.onNotALaptop : PilotLightCopy.offOnBattery
     }
 
     /// The body of `PUT /v1/pilot-light/alerts` for a change from `old`: only the settings
     /// that differ, so a change on another phone meanwhile stays, and nil when none does.
-    /// Quiet hours from and to the same time wait, since the connector refuses them.
+    /// Quiet hours the connector would refuse (`QuietHours.problem`) wait.
     static func change(from old: SleepAlert, to new: SleepAlert) -> Data? {
         var fields: [String: Any] = [:]
         if new.on != old.on || new.isDefault != old.isDefault { fields["on"] = new.isDefault ? NSNull() : new.on }
         if new.quiet != old.quiet {
             if let quiet = new.quiet {
-                if quiet.from != quiet.to { fields["quiet"] = ["from": quiet.from, "to": quiet.to] }
+                if quiet.problem == nil { fields["quiet"] = ["from": quiet.from, "to": quiet.to] }
             } else {
                 fields["quiet"] = NSNull()
             }
@@ -732,7 +755,7 @@ struct PilotLightComputers: View {
     }
 
     var body: some View {
-        let hosts = computers.keys.sorted()
+        let hosts = computers.keys.sorted(), withAlert = Self.withSleepAlert(computers, covered: covered)
         if !hosts.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(hosts, id: \.self) { host in
@@ -743,8 +766,8 @@ struct PilotLightComputers: View {
                         if status.refused {
                             ProblemLabel(PilotLightCopy.refused(apps: names(on: host)))
                         }
-                        if Self.showsSleepAlert(status, covered: covered) {
-                            sleepAlertRow(status, host: host, named: hosts.count > 1)
+                        if withAlert.contains(host) {
+                            sleepAlertRow(status, host: host, named: withAlert.count > 1)
                         }
                         ForEach(status.apps, id: \.slug) { counts in
                             PilotLightAppRow(name: Self.name(of: counts.slug, on: host, apps: apps), counts: counts,
@@ -762,8 +785,13 @@ struct PilotLightComputers: View {
         }
     }
 
-    /// The sleep alert's row: while Pilot Light is on, for a connector that has its settings.
-    static func showsSleepAlert(_ status: PilotLightStatus, covered: Bool) -> Bool { covered && status.alerts != nil }
+    /// The sleep alert's row: while Pilot Light is on, for a connector that has its settings,
+    /// which brought `alertsDefault`.
+    static func showsSleepAlert(_ status: PilotLightStatus, covered: Bool) -> Bool { covered && status.alertsDefault != nil }
+    /// The computers that show the row, by admin host: with more than one, each is named.
+    static func withSleepAlert(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [String] {
+        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { showsSleepAlert(status, covered: covered) } else { false } }
+    }
 
     /// With several computers, a header names the one it's for.
     private func sleepAlertRow(_ status: PilotLightStatus, host: String, named: Bool) -> some View {
@@ -779,13 +807,24 @@ struct PilotLightComputers: View {
     }
 
     private func sleepAlertButton(_ status: PilotLightStatus, host: String) -> some View {
-        Button { alertSheet = AlertSheet(id: host) } label: {
-            HStack(alignment: .firstTextBaseline) {
-                Text(PilotLightCopy.sleepAlert).font(.subheadline.weight(.semibold))
-                Spacer(minLength: 12)
-                Text(SleepAlert(status).row()).foregroundStyle(Color.secondaryText)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondaryText)
-                    .accessibilityHidden(true)
+        let label = Text(PilotLightCopy.sleepAlert).font(.subheadline.weight(.semibold))
+        let value = Text(SleepAlert(status).row()).foregroundStyle(Color.secondaryText)
+        let chevron = Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondaryText)
+            .accessibilityHidden(true)
+        return Button { alertSheet = AlertSheet(id: host) } label: {
+            // The value beside the label while it fits, under it after, as `SecondaryValueStyle`.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    label
+                    Spacer(minLength: 12)
+                    value
+                    chevron
+                }
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) { label; value }
+                    Spacer(minLength: 12)
+                    chevron
+                }
             }
             .contentShape(.rect)
             .minimumHitArea()
@@ -898,7 +937,7 @@ enum PilotLightCopy {
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     static let offInSettings = "Off in Settings"
     static let testTitle = isOn
-    static let testBody = "Notifications from your apps arrive like this, and you’ll get one when your computer can’t be reached."
+    static let testBody = "Notifications from your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     static let trialEndsTitle = "Your Pilot Light Trial Ends in 2 Days"
     static let trialEndsBody = "Your subscription starts then and renews until you cancel. To avoid a charge, cancel in Settings at least a day before the trial ends."
 
@@ -909,8 +948,10 @@ enum PilotLightCopy {
     static let quietHours = "Quiet hours"
     static let quietFrom = "From"
     static let quietTo = "To"
+    static let quietSameTime = "Quiet hours can’t start and end at the same time."
+    static let quietTooLong = "Quiet hours can’t be longer than 23 hours."
     static let offOnBattery = "Off, since it runs on a battery: closing a laptop puts it to sleep."
-    static let onNoBattery = "On, since it has no battery."
+    static let onNotALaptop = "On, since it isn’t a laptop that sleeps when closed."
 
     static func quietRow(from: String, to: String) -> String { "Quiet \(from) to \(to)" }
     static func computersZone(_ zone: String) -> String { "In the computer’s own time (\(zone))" }
@@ -1026,10 +1067,8 @@ struct SleepAlertSheet: View {
     @State private var changed: SleepAlert?
     @State private var saving: Task<Void, Never>?
     @State private var failure: String?
-    /// A save here the computer didn't answer.
-    @State private var unanswered = false
 
-    /// Away: listed offline, or it didn't answer a save here.
+    /// Away: listed offline, or it didn't answer a save, until it next answers (`PilotLightStore.away`).
     static func isReadOnly(host: String, online: Set<String>, unanswered: Bool) -> Bool { unanswered || !online.contains(host) }
     /// A save the computer didn't answer, rather than one it refused.
     static func unanswered(_ error: Error) -> Bool { (error as? AdminError ?? .unreachable) == .unreachable }
@@ -1052,7 +1091,7 @@ struct SleepAlertSheet: View {
 
     private func form(_ status: PilotLightStatus) -> some View {
         let alert = changed ?? SleepAlert(status)
-        let readOnly = Self.isReadOnly(host: host, online: node.ownersOnlineHosts, unanswered: unanswered)
+        let readOnly = Self.isReadOnly(host: host, online: node.ownersOnlineHosts, unanswered: store.away.contains(host))
         return Form {
             Section {
                 Toggle(PilotLightCopy.alertMe(status.computer, apps: apps), isOn: Binding(get: { alert.on }) { on in
@@ -1081,6 +1120,7 @@ struct SleepAlertSheet: View {
                     }
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
+                        if let problem = alert.quiet?.problem { ProblemLabel(problem) }
                         if alert.quiet != nil, let zone = SleepAlert.zone(utcOffset: status.utcOffset) {
                             Text(PilotLightCopy.computersZone(zone))
                         }
@@ -1131,7 +1171,7 @@ struct SleepAlertSheet: View {
                 if changed == wanted { changed = nil }
             } catch {
                 changed = nil
-                if Self.unanswered(error) { unanswered = true } else { failure = AdminError.message(for: error) }
+                if !Self.unanswered(error) { failure = AdminError.message(for: error) }
             }
         }
     }
