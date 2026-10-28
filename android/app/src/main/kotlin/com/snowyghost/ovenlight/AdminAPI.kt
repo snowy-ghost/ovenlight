@@ -582,13 +582,18 @@ object AdminAPI {
      * Builds a request. Anything that changes something carries the header the connector
      * requires, which a web page can't add without a CORS preflight.
      */
-    fun request(host: String, method: String, path: String, body: Map<String, String>? = null): Request? {
+    fun request(host: String, method: String, path: String, body: Map<String, String>? = null): Request? =
+        request(host, method, path, body?.let { ovenlightJSON.encodeToString(MapSerializer(String.serializer(), String.serializer()), it).toByteArray() })
+
+    /** A request whose body is any JSON. */
+    fun request(host: String, method: String, path: String, body: JsonObject): Request? = request(host, method, path, body.toString().toByteArray())
+
+    private fun request(host: String, method: String, path: String, bytes: ByteArray?): Request? {
         val url = url(host, path) ?: return null
-        val bytes = body?.let { ovenlightJSON.encodeToString(MapSerializer(String.serializer(), String.serializer()), it).toByteArray() }
         return runCatching {
             val request = Request.Builder().url(url.toString()).method(method, bytes?.toRequestBody())
             if (method != "GET") request.header(header, "1")
-            if (body != null) request.header("Content-Type", "application/json")
+            if (bytes != null) request.header("Content-Type", "application/json")
             request.build()
         }.getOrNull()
     }
@@ -711,10 +716,14 @@ class AdminClient(val host: String, private val session: Send) {
      * `GET /v1/pilot-light`, or with [proof] `PUT`, which hands the computer a purchase: its
      * Pilot Light as it answers. A connector from before Pilot Light answers 404 `not_found`.
      */
-    suspend fun pilotLight(proof: String? = null): PilotLightAnswer {
-        val request = AdminAPI.request(host, if (proof == null) "GET" else "PUT", "/v1/pilot-light", proof?.let { mapOf("proof" to it) })
-            ?: return PilotLightAnswer.Failed
-        val response = session(request) ?: return PilotLightAnswer.Failed
+    suspend fun pilotLight(proof: String? = null): PilotLightAnswer =
+        pilotLight(AdminAPI.request(host, if (proof == null) "GET" else "PUT", "/v1/pilot-light", proof?.let { mapOf("proof" to it) }))
+
+    /** `PUT /v1/pilot-light/alerts`: one change to the computer's sleep alert, answered with its Pilot Light as `GET` does. */
+    suspend fun pilotLightAlerts(change: SleepAlertChange): PilotLightAnswer = pilotLight(AdminAPI.request(host, "PUT", "/v1/pilot-light/alerts", change.body))
+
+    private suspend fun pilotLight(request: Request?): PilotLightAnswer {
+        val response = session(request ?: return PilotLightAnswer.Failed) ?: return PilotLightAnswer.Failed
         return when {
             response.status == 200 -> runCatching { PilotLightAnswer.Status(PilotLightStatus.decode(response.body)) }.getOrDefault(PilotLightAnswer.Failed)
             response.status == 404 && ConnectorError(response.header(ConnectorError.header), response.body) == ConnectorError.NotFound -> PilotLightAnswer.TooOld

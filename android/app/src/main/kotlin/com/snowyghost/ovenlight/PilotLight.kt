@@ -7,6 +7,7 @@ import androidx.core.net.toUri
 import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalTime
 import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -21,8 +22,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -41,6 +44,8 @@ data class PilotLightStatus(
     val apps: List<AppCounts> = emptyList(),
     /** When the purchase stops counting, as the relay last told the connector: none before its first answer. */
     val expires: Instant? = null,
+    /** The computer's sleep alert: none for a computer remembered from an earlier launch, which hasn't answered in this one. */
+    val sleepAlert: SleepAlert? = null,
 ) {
     /** What one published app missed for want of Pilot Light, over 7 days. */
     @Serializable
@@ -76,6 +81,12 @@ data class PilotLightStatus(
             return PilotLightStatus(
                 flag("active"), flag("refused"), fields.string("proof")?.takeIf { it.isNotEmpty() }, apps,
                 expires = runCatching { fields.date("expires") }.getOrNull(),
+                sleepAlert = (fields["alerts"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull?.let { on ->
+                    SleepAlert(
+                        on, byDefault = flag("alertsDefault"), quiet = QuietHours.decode(fields["quiet"]),
+                        utcOffset = runCatching { fields.int("utcOffset")?.toInt() }.getOrNull(),
+                    )
+                },
             )
         }
 
@@ -92,6 +103,62 @@ data class PilotLightStatus(
                 tooLarge = (fields["tooLarge"] as? JsonPrimitive)?.content == "true",
             )
         }
+    }
+}
+
+/**
+ * A computer's sleep alert, as `GET /v1/pilot-light` shows it: [on] now, and [byDefault] when
+ * the owner never set it, so it follows the battery rule (off on a laptop that sleeps with its
+ * lid). [quiet]: the daily window it never sounds in, in the computer's own time, whose offset
+ * from UTC is [utcOffset] minutes.
+ */
+data class SleepAlert(
+    val on: Boolean,
+    val byDefault: Boolean = false,
+    val quiet: QuietHours? = null,
+    val utcOffset: Int? = null,
+) {
+    /** As it will be once the computer takes [change]. */
+    fun taking(change: SleepAlertChange): SleepAlert = when (change) {
+        is SleepAlertChange.Alert -> copy(on = change.on, byDefault = false)
+        is SleepAlertChange.Quiet -> copy(quiet = change.hours)
+    }
+}
+
+/** Quiet hours: one daily window, which may cross midnight. */
+data class QuietHours(val from: LocalTime, val to: LocalTime) {
+    val json: JsonObject get() = JsonObject(mapOf("from" to JsonPrimitive(wire(from)), "to" to JsonPrimitive(wire(to))))
+
+    companion object {
+        /** What the switch turns on: a night's sleep. */
+        val NIGHT = QuietHours(LocalTime.of(23, 0), LocalTime.of(7, 0))
+
+        /** `{"from": "23:00", "to": "07:00"}`, or null for anything else, a window of no length included. */
+        fun decode(json: JsonElement?): QuietHours? {
+            val fields = json as? JsonObject ?: return null
+            val from = fields.string("from")?.let(::time) ?: return null
+            val to = fields.string("to")?.let(::time) ?: return null
+            return QuietHours(from, to).takeIf { from != to }
+        }
+
+        private fun time(text: String): LocalTime? =
+            Regex("([01][0-9]|2[0-3]):([0-5][0-9])").matchEntire(text)?.let { LocalTime.of(it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
+
+        private fun wire(time: LocalTime) = "%02d:%02d".format(time.hour, time.minute)
+    }
+}
+
+/** One change to a computer's sleep alert, which `PUT /v1/pilot-light/alerts` takes on its own, leaving the rest. */
+sealed interface SleepAlertChange {
+    data class Alert(val on: Boolean) : SleepAlertChange
+
+    /** Quiet hours set, or off when [hours] is null. */
+    data class Quiet(val hours: QuietHours?) : SleepAlertChange
+
+    /** The request's body: only what changed. */
+    val body: JsonObject get() = when (this) {
+        is Alert -> JsonObject(mapOf("on" to JsonPrimitive(on)))
+        is Quiet -> JsonObject(mapOf("quiet" to (hours?.json ?: JsonNull)))
     }
 }
 
@@ -120,6 +187,9 @@ interface PilotLightComputers {
 
     /** `GET /v1/pilot-light`, or `PUT` with [proof]. */
     suspend fun pilotLight(host: String, proof: String? = null): PilotLightAnswer
+
+    /** `PUT /v1/pilot-light/alerts`, which answers as `GET` does. */
+    suspend fun alerts(host: String, change: SleepAlertChange): PilotLightAnswer
 
     /** Every host of the owner's computers the tailnet lists now, asleep ones too, or null while that isn't known. */
     fun owned(): Set<String>? = null
@@ -286,6 +356,14 @@ class PilotLightStore(
 
     /** Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered. */
     val computerStates: StateFlow<Map<String, PilotLightComputer>> = mutableComputers
+
+    private val mutableAway = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * The computers in [computerStates] that didn't answer at the last look, or a change since:
+     * what they show is from before, and their settings can't change, since the connector holds them.
+     */
+    val away: StateFlow<Set<String>> = mutableAway
 
     private val mutableProblem = MutableStateFlow<String?>(null)
 
@@ -546,6 +624,7 @@ class PilotLightStore(
             if (host !in found && isOn(computer) && !lapsed(computer, clock()) && owned?.contains(host) != false) found[host] = computer
         }
         setComputers(found)
+        mutableAway.value = found.keys - answers.filter { it.second != PilotLightAnswer.Failed }.map { it.first }.toSet()
         forward()
         val hadOne = boughtHere || mutableComputers.value.values.any { computer ->
             (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof?.startsWith("play:") == true } == true
@@ -560,6 +639,17 @@ class PilotLightStore(
     suspend fun computersAnswered(apps: List<WebApp>) {
         lastLook?.let { if (now() - it < LOOK_EVERY) return }
         look(apps)
+    }
+
+    /** Changes a computer's sleep alert: its answer shows, and one that doesn't answer is away. */
+    suspend fun changeAlert(host: String, change: SleepAlertChange) {
+        when (val answer = computers.alerts(host, change)) {
+            is PilotLightAnswer.Status -> {
+                mutableAway.value -= host
+                setComputers(mutableComputers.value + (host to PilotLightComputer.Status(answer.status)))
+            }
+            else -> mutableAway.value += host
+        }
     }
 
     /** The computers that take a purchase and have none the relay takes. */
@@ -866,6 +956,52 @@ object PilotLightCopy {
             duration.inWholeHours > 0 -> named(duration.inWholeHours, "hour")
             else -> named(duration.inWholeMinutes, "minute")
         }
+    }
+
+    const val SLEEP_ALERT = "Sleep alert"
+    const val ALERT_ON = "On"
+    const val ALERT_OFF = "Off"
+    const val QUIET_HOURS = "Quiet hours"
+    const val FROM = "From"
+    const val TO = "To"
+
+    /** Under the sleep alert's switch while the owner never set it: why it's on or off. */
+    const val DEFAULT_OFF = "Off, since it runs on a battery: closing a laptop puts it to sleep."
+    const val DEFAULT_ON = "On, since it has no battery."
+
+    /** The computer the sleep alert's sheet speaks of, by its apps, since the phone has no name for it. */
+    fun computer(apps: List<String>) = if (apps.isEmpty()) "your computer" else "the computer with ${ConnectionCopy.listed(apps)}"
+
+    fun alertSwitch(computer: String) = "Alert me when $computer can’t be reached"
+
+    fun quietFooter(computer: String) =
+        "${computer.replaceFirstChar { it.uppercase() }} can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then."
+
+    /** The sheet, read-only while the computer can't be reached, since the connector holds its settings. */
+    fun changeWhileOnline(computer: String) = "Change these while $computer is online."
+
+    /** The Sleep alert row's value. */
+    fun sleepAlert(alert: SleepAlert, is24Hour: Boolean): String = when {
+        !alert.on -> ALERT_OFF
+        alert.quiet != null -> "Quiet ${time(alert.quiet.from, is24Hour)}–${time(alert.quiet.to, is24Hour)}"
+        else -> ALERT_ON
+    }
+
+    /** "11 PM" or "6:30 AM", or on a phone set to 24-hour time, "23:00". */
+    fun time(time: java.time.LocalTime, is24Hour: Boolean): String {
+        if (is24Hour) return "%02d:%02d".format(time.hour, time.minute)
+        val hour = (time.hour + 11) % 12 + 1
+        val minutes = if (time.minute == 0) "" else ":%02d".format(time.minute)
+        return "$hour$minutes ${if (time.hour < 12) "AM" else "PM"}"
+    }
+
+    /** Quiet hours' times are the computer's: said when its offset from UTC isn't the phone's. */
+    fun computersTime(utcOffset: Int): String {
+        val sign = if (utcOffset < 0) "-" else "+"
+        val hours = kotlin.math.abs(utcOffset) / 60
+        val minutes = kotlin.math.abs(utcOffset) % 60
+        val offset = if (utcOffset == 0) "UTC" else "UTC$sign$hours${if (minutes == 0) "" else ":%02d".format(minutes)}"
+        return "In the computer’s own time ($offset)"
     }
 
     /** For an app that doesn't notify yet, the line the owner gives their agent. */
