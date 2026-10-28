@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,6 +72,9 @@ type updateState struct {
 	// failed: a download, a swap, or a trial that rolled back.
 	Updated *updateEvent   `json:"updated,omitempty"`
 	Failed  *updateFailure `json:"failed,omitempty"`
+	// Unpacked is the release whose uninstall script the one-line installers' folder was
+	// last given (refreshUninstall).
+	Unpacked string `json:"unpacked,omitempty"`
 }
 
 // updateEvent is an update from one version to another, and when.
@@ -145,6 +149,9 @@ type updater struct {
 	v    string // the running version
 	now  func() time.Time
 	swap func(pendingSwap) error
+	// unpacked is the folder the one-line installers unpack a release into,
+	// ~/ovenlight-connector, or "" for none.
+	unpacked string
 
 	mu    sync.Mutex // serializes checks, downloads and swaps: the loop's and update now's
 	st    updateState
@@ -171,6 +178,9 @@ func newUpdater(d *daemon) *updater {
 	}
 	u := &updater{d: d, base: updateBase, v: version(),
 		now: func() time.Time { return time.Now().Round(0) }, swap: d.swapIn, st: *st}
+	if home, err := os.UserHomeDir(); err == nil {
+		u.unpacked = filepath.Join(home, "ovenlight-connector")
+	}
 	u.start()
 	return u
 }
@@ -250,8 +260,10 @@ func (u *updater) poll(ctx context.Context) {
 	}
 	checked := false
 	if !now.Before(u.st.NextCheck) {
-		_, _, _, err := u.check(ctx)
-		checked = err == nil
+		_, _, idx, err := u.check(ctx)
+		if checked = err == nil; checked {
+			u.refreshUninstall(ctx, idx)
+		}
 	}
 	u.advance(ctx, checked)
 }
@@ -344,6 +356,49 @@ func (u *updater) advance(ctx context.Context, checked bool) {
 		return
 	}
 	u.apply(pendingSwap{Version: p.target, Next: u.next, Index: data, Sig: sig, Namespace: nsLatest})
+}
+
+// refreshUninstall gives the one-line installers' folder this release's uninstall script,
+// from its archive as idx, just checked, lists it. An update swaps only the binary, while
+// owners uninstall with the script in that folder, which has to remove what this release
+// keeps. It's done once per release, while updates are on and no trial runs. A folder
+// with no uninstall script is left alone, and an index that names a later release leaves
+// the script to that one.
+func (u *updater) refreshUninstall(ctx context.Context, idx *updateIndex) {
+	if u.unpacked == "" || u.st.Unpacked == u.v || idx.Latest != u.v || updatesOff(u.d.stateDir) || u.d.onTrial() {
+		return
+	}
+	script := filepath.Join(u.unpacked, uninstallScript())
+	if fi, err := os.Lstat(script); err == nil && fi.Mode().IsRegular() {
+		archive, err := downloadArchive(ctx, u.base, filepath.Dir(installedBinary(u.d.stateDir)), idx)
+		if err == nil {
+			defer os.Remove(archive)
+			next := script + ".next"
+			err = extractEntry(archive, strings.HasSuffix(archiveName(), ".zip"), "ovenlight-connector-"+u.v+"/"+uninstallScript(), next)
+			if err == nil {
+				if err = os.Rename(next, script); err != nil {
+					os.Remove(next)
+				}
+			}
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("updates: %s stays as it was: %v", script, err)
+			}
+			return
+		}
+		log.Printf("updates: %s is now %s's", script, u.v)
+	}
+	u.st.Unpacked = u.v
+	u.save()
+}
+
+// uninstallScript is this system's uninstall script, as a release ships it.
+func uninstallScript() string {
+	if runtime.GOOS == "windows" {
+		return "uninstall.ps1"
+	}
+	return "uninstall.sh"
 }
 
 // download fetches idx's latest release and takes its binary out into bin/ovenlight.next.
