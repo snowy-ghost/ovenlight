@@ -69,7 +69,7 @@ internal class FakeNotices : Notices {
  * installation IDs ([fid]). [gives]: whether a start gives its address in time. [deletes]:
  * whether a deletion goes through.
  */
-internal class FakeAddress(override val available: Boolean = true) : PushAddress {
+internal class FakeAddress(override var available: Boolean = true) : PushAddress {
     var started = 0
     var deleted = 0
     var gives = true
@@ -307,6 +307,23 @@ class PushTests {
         without.replied(chores.host, push = true)
         assertEquals("no project settings, no Firebase", 0, unavailable.started)
         assertNull(without.fcmAddress)
+    }
+
+    /** Google Play services gone for a moment, while it updates say, keeps the address: only no connector wanting one deletes it. */
+    @Test
+    fun testPlayServicesAMomentAwayKeepsTheAddress() = runTest {
+        val address = FakeAddress()
+        val push = registration(MemoryStore(), address)
+        push.replied("chores.example.ts.net", push = true)
+        assertEquals(FakeAddress.fid(1), push.fcmAddress)
+        address.available = false
+        push.replied("chores.example.ts.net", push = true)
+        push.retryDelete()
+        assertEquals(0, address.deleted)
+        assertEquals(FakeAddress.fid(1), push.fcmAddress)
+        address.available = true
+        push.replied("chores.example.ts.net", push = true)
+        assertEquals("nothing started again", 1, address.started)
     }
 
     /**
