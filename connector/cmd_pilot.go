@@ -195,14 +195,17 @@ func upperFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// relayReasons say what the relay's refusal codes mean for this computer, each following
-// "Pilot Light's relay" or "the relay": in status's lines and relayRefusal's errors alike.
+// relayReasons are what the relay's refusal codes mean for this computer, for status's
+// lines. relayRefusal words its errors from the same facts.
 var relayReasons = map[string]string{
-	push.CodeTooManyConnectors: "turned this computer away: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
-	push.CodeNotSubscribed:     "didn't accept this computer's purchase",
-	push.CodeRateLimited:       "asked for a pause",
-	push.CodeOverQuota:         "turned this computer away: its mailbox is full (1 GiB or 155,000 files)",
+	push.CodeTooManyConnectors: "this purchase is " + connectorLimit,
+	push.CodeNotSubscribed:     "it didn't accept this computer's purchase",
+	push.CodeRateLimited:       "it asked for a pause",
+	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
 }
+
+// connectorLimit is the relay's limit on the computers one purchase covers.
+const connectorLimit = "in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay"
 
 // clockAt is a time as the pilot lines show it, "3:04 PM", with its date when it isn't
 // today at now.
@@ -223,18 +226,18 @@ func pilotRelayLines(v *pilotView, now time.Time) []string {
 	}
 	var lines []string
 	if v.MailboxHeldUntil != nil {
-		why := fmt.Sprintf("refused it (%s)", v.MailboxHeldFor)
-		if r, ok := relayReasons[v.MailboxHeldFor]; ok {
-			why = r
+		why := fmt.Sprintf("the relay refused it (%s)", v.MailboxHeldFor)
+		if v.MailboxHeldFor == push.CodeRateLimited {
+			why = "the relay asked for a pause"
 		}
-		lines = append(lines, fmt.Sprintf("Pilot Light's mailbox is paused until %s: the relay %s.", clockAt(*v.MailboxHeldUntil, now), why))
+		lines = append(lines, fmt.Sprintf("Pilot Light's mailbox is paused until %s: %s.", clockAt(*v.MailboxHeldUntil, now), why))
 	}
 	if v.LastRefusal != "" && v.LastRefusalAt != nil {
-		why := fmt.Sprintf("refused this computer (%s)", v.LastRefusal)
+		why := fmt.Sprintf(" (%s)", v.LastRefusal)
 		if r, ok := relayReasons[v.LastRefusal]; ok {
-			why = r
+			why = ": " + r
 		}
-		lines = append(lines, fmt.Sprintf("At %s, Pilot Light's relay %s.", clockAt(*v.LastRefusalAt, now), why))
+		lines = append(lines, fmt.Sprintf("Pilot Light's relay last refused this computer at %s%s.", clockAt(*v.LastRefusalAt, now), why))
 	}
 	if v.CheckedIn != nil {
 		lines = append(lines, fmt.Sprintf("Pilot Light's relay last took a sleep-alert check-in at %s.", clockAt(*v.CheckedIn, now)))
