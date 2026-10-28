@@ -459,12 +459,12 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 if (choices.isNotEmpty()) {
-                    SettingsGroup(header = SharingCopy.someoneYouShareWith) {
+                    SettingsGroup(header = SharingCopy.someoneYouShareWith, choices = true) {
                         for (choice in choices) {
                             row { shape ->
                                 val picked = chosen?.id == choice.id
                                 SettingsRow(
-                                    shape, choice.name, leading = { RadioButton(selected = picked, onClick = null) }, selected = picked,
+                                    shape, choice.name, leading = { RadioButton(selected = picked, onClick = null) }, picked = picked,
                                     onClick = {
                                         chosen = choice
                                         name.clearText()

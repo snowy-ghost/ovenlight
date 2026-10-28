@@ -575,7 +575,7 @@ internal class GroupRows {
  * SegmentedListItem yet, so it is built from ListItem.
  */
 @Composable
-internal fun SettingsGroup(header: String? = null, footer: (@Composable () -> Unit)? = null, rows: GroupRows.() -> Unit) {
+internal fun SettingsGroup(header: String? = null, footer: (@Composable () -> Unit)? = null, choices: Boolean = false, rows: GroupRows.() -> Unit) {
     val items = GroupRows().apply(rows).rows
     Column {
         header?.let {
@@ -586,7 +586,8 @@ internal fun SettingsGroup(header: String? = null, footer: (@Composable () -> Un
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics { heading() },
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // Rows that are one choice of several read to TalkBack as one group.
+        Column(if (choices) Modifier.selectableGroup() else Modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val outer = MaterialTheme.shapes.large
             val inner = MaterialTheme.shapes.extraSmall
             items.forEachIndexed { index, row -> row(segmentShape(index, items.size, outer, inner)) }
@@ -623,9 +624,12 @@ internal fun SettingsRow(
     onLongClick: (() -> Unit)? = null,
     /** A row that's selected or not, read as a checkbox; [onClick] toggles it, and without one it can't be. */
     selected: Boolean? = null,
+    /** A row that's one choice of several, read as a radio button, in a group of [SettingsGroup]'s choices. */
+    picked: Boolean? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val action = when {
+        picked != null -> Modifier.selectable(picked, enabled = onClick != null, role = Role.RadioButton) { onClick?.invoke() }
         selected != null -> Modifier.toggleable(selected, enabled = onClick != null, role = Role.Checkbox) { onClick?.invoke() }
         onClick != null && onLongClick != null -> Modifier.combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick)
         onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)

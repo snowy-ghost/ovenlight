@@ -14,10 +14,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -500,6 +504,9 @@ class SharingViewTests {
         inDialog("Kim’s device moves with all its apps. Apps see the new name from now on, and keep what was done on this device.").assertIsDisplayed()
         inDialog("Move").assertIsNotEnabled()
         inDialog("Sam").performClick()
+        // One choice of several, as TalkBack reads it.
+        inDialog("Sam").assertIsSelected().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assert(hasParent(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)))
         inDialog("Kim’s device moves with all its apps. Apps see Sam from now on. What was done in an app on this device stays behind.").assertIsDisplayed()
         composeRule.onNodeWithText("Their name, like Sam").performTextInput("Lee")
         inDialog("Move").performClick()
