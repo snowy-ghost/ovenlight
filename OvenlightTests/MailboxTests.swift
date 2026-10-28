@@ -391,7 +391,8 @@ final class MailboxFetchTests: XCTestCase {
     }
 
     /// A wake's revocation is taken while the copy is open: its pages close first, as when
-    /// access ends, rather than the record waiting for a fetch that may never come.
+    /// access ends, rather than the record waiting for a fetch that may never come. A late
+    /// one, older than the copy this iPhone took since, leaves it open.
     @MainActor
     func testAWakesRevocationClosesTheOpenCopy() async throws {
         // Its own, so no other test's ending access deletes its key meanwhile.
@@ -417,7 +418,14 @@ final class MailboxFetchTests: XCTestCase {
         let opened = await page.open(appName: app.name)
         XCTAssertNotNil(opened)
         var closed: [String] = []
-        let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 1, made: "2026-10-23T18:45:00Z", to: key.publicKey),
+        let slot = try XCTUnwrap(MailboxRefresh.target(for: app)).slot
+        XCTAssertNotNil(mailbox.ledger.read())
+        mailbox.ledger.set(.init(seq: 2, etag: nil, store: app.dataStoreID), for: slot)
+        let late = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 1, made: "2026-10-23T18:45:00Z", to: key.publicKey),
+                                               mailbox: mailbox) { closed.append($0.name); page.close() }
+        XCTAssertNotEqual(late, .off)
+        XCTAssertEqual(closed, [], "a late wake leaves the copy open")
+        let off = await MailboxRefresh.revoke(try sealedRecord("off", host: host, seq: 2, made: "2026-10-23T18:45:00Z", to: key.publicKey),
                                               mailbox: mailbox) { closed.append($0.name); page.close() }
         XCTAssertEqual(off, .off)
         XCTAssertEqual(closed, ["Chores"])
