@@ -370,7 +370,7 @@ final class GuestManager: ObservableObject {
             if !membership.pendingClaims.isEmpty {
                 store.update(id) { $0.joined = false }
                 Task { [weak node] in
-                    await self.accessEnded(for: apps)?.value
+                    await self.accessEnded(for: apps, deviceRemoved: true)?.value
                     PushRegistration.shared.settle(through: id)
                     await node?.logOutAndForget()
                     await node?.start()
@@ -811,8 +811,11 @@ final class GuestManager: ObservableObject {
 
     /// Takes apps away whose owner stopped sharing them: closes them, wipes their data,
     /// and says so once. The task that removes them, when there are any to remove.
+    /// `deviceRemoved`, as a lost login with an invite waiting: an app a waiting invite names
+    /// goes too, without a word, since its data is the removed device's and the claim adds it
+    /// afresh. Only a waiting invite's starter copy stays.
     @discardableResult
-    func accessEnded(for apps: [WebApp]) -> Task<Void, Never>? {
+    func accessEnded(for apps: [WebApp], deviceRemoved: Bool = false) -> Task<Void, Never>? {
         // Until its claim lands, an invite's computer says this iPhone isn't invited: the
         // claim goes on instead.
         for app in apps where isClaiming(app) {
@@ -821,17 +824,26 @@ final class GuestManager: ObservableObject {
             }) else { continue }
             resume(claim.invite.invite, in: id)
         }
-        let apps = apps.filter { app in !isClaiming(app) && registry?.apps.contains { $0.id == app.id } == true }
-        guard let first = apps.first else { return nil }
+        let apps = apps.filter { app in
+            (deviceRemoved ? !isWaitingStarter(app) : !isClaiming(app)) && registry?.apps.contains { $0.id == app.id } == true
+        }
+        guard !apps.isEmpty else { return nil }
         log.notice("access ended for \(apps.map(\.host).joined(separator: ", "), privacy: .public)")
         closePages(of: apps)
-        let notice = GuestNotice.accessEnded(owner: first.sharedBy ?? "Its owner", apps: apps.map(\.name))
+        let told = apps.filter { !isClaiming($0) }
+        let notice = told.first.map { GuestNotice.accessEnded(owner: $0.sharedBy ?? "Its owner", apps: told.map(\.name)) }
         return Task {
             for app in apps { await registry?.remove(app.id) }
             await collectOrphans()
             // An alert can't present over the app's cover or a sheet.
-            router?.afterClear { self.notice = notice }
+            if let notice { router?.afterClear { self.notice = notice } }
         }
+    }
+
+    /// An app added from the starter copy of an invite still waiting in its membership.
+    private func isWaitingStarter(_ app: WebApp) -> Bool {
+        guard let invite = app.starterInvite, let id = app.membershipID else { return false }
+        return store[id]?.pendingClaims.contains { $0.invite.invite == invite } == true
     }
 
     /// Closes the apps' pages, one on screen first: as access to them ends, and as a move

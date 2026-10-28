@@ -806,9 +806,14 @@ final class GuestCleanupTests: XCTestCase {
         await guests.accept(invite)
         XCTAssertEqual(guests.phases[invite.invite], .failed(.network))
         let membershipID = try XCTUnwrap(guests.membershipID(for: invite.invite))
-        // Joined before, with this invite failed for the network: then the owner removed the device.
+        // Joined before, with this invite, for an app already here, failed for the network:
+        // then the owner removed the device.
+        let registry = try XCTUnwrap(guests.registry, "the test host's launcher set it")
+        let app = try XCTUnwrap(registry.addShared(name: "Notes", host: notes, slug: "notes", membershipID: membershipID, sharedBy: "Riley"))
         NodeManager.shared.memberships.update(membershipID) { $0.joined = true }
         try XCTUnwrap(NodeManager.shared.guestNode(membershipID)).onLoginLost()
+        for _ in 0..<50 where registry.apps.contains(where: { $0.id == app.id }) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(registry.apps.contains { $0.id == app.id }, "its data is the removed device's: the claim adds it afresh")
         XCTAssertEqual(guests.phases[invite.invite], .failed(.network))
         XCTAssertEqual(guests.membershipID(for: invite.invite), membershipID)
         XCTAssertEqual(NodeManager.shared.memberships[membershipID]?.joined, false, "it registers with the invite's key")
