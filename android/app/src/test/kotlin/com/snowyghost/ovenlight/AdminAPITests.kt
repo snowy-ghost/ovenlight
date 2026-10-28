@@ -120,11 +120,21 @@ class AdminAPITests {
                     assertEquals(listOf("/", "/app.js"), manifest.entries.map { it.path })
                     assertEquals("owner", (json(data).jsonObject["whoami"]!!.jsonObject["role"] as JsonPrimitive).content)
                 }
-                // Pilot Light's state, which only the iPhone reads for now: its shape stays put.
+                // Pilot Light's state: its shape stays put, and the sleep alert's settings decode.
                 name == "pilot-light" -> {
                     val state = json(data).jsonObject
-                    assertEquals(listOf("active", "alerts", "apps", "devices", "expires", "proof", "sleepPhoneLimit"), state.keys.sorted())
+                    assertEquals(
+                        listOf(
+                            "active", "alerts", "alertsDefault", "apps", "computer", "devices", "expires", "proof", "quiet",
+                            "sleepPhoneLimit", "utcOffset",
+                        ),
+                        state.keys.sorted(),
+                    )
                     assertNotNull(string(data, "expires"))
+                    val status = PilotLightStatus.decode(data)
+                    assertEquals(SleepAlert(true, byDefault = true, quiet = QuietHours.decode(state["quiet"]), utcOffset = -420), status.sleepAlert)
+                    assertNotNull(status.sleepAlert?.quiet)
+                    assertEquals("Studio Mac", status.computer)
                     val apps = state["apps"] as JsonArray
                     assertEquals(listOf("coach", "chores"), apps.map { (it.jsonObject["slug"] as JsonPrimitive).content })
                     assertEquals(
