@@ -425,6 +425,7 @@ struct RootView: View {
         .onChange(of: lock.isLocked) { _, locked in
             overlay.update(isLocked: locked, isActive: Self.countsAsActive(scenePhase))
             if locked { WebViewPool.shared.stopCapture() }
+            WebViewPool.shared.setMediaSuspended(locked)
             // Only the page on top shows its files. One a pending link opens shows them as it
             // appears; the page it replaces is going, and its files wait for it.
             if !locked, !router.appsChanged(registry.apps) { WebViewPool.shared.presentWaitingDownloads() }

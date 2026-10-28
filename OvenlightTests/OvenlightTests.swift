@@ -217,7 +217,40 @@ final class NavigationPolicyTests: XCTestCase {
     }
 }
 
+/// Ends once the page it's the delegate of has loaded.
+private final class PageLoaded: NSObject, WKNavigationDelegate {
+    private var done: CheckedContinuation<Void, Error>?
+    func wait() async throws { try await withCheckedThrowingContinuation { done = $0 } }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done?.resume(); done = nil }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { done?.resume(throwing: error); done = nil }
+}
+
 final class MediaCapturePolicyTests: XCTestCase {
+    /// Locking pauses a page's sound and keeps it from starting any, until the unlock.
+    @MainActor
+    func testLockingSuspendsAPagesMedia() async throws {
+        let config = WKWebViewConfiguration()
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let view = WKWebView(frame: .zero, configuration: config)
+        let loaded = PageLoaded()
+        view.navigationDelegate = loaded
+        var wav = Data("RIFF".utf8) + withUnsafeBytes(of: UInt32(36 + 16000).littleEndian) { Data($0) } + Data("WAVEfmt ".utf8)
+        wav += withUnsafeBytes(of: [UInt32(16), 0x0001_0001, 8000, 8000, 0x0008_0001].map { $0.littleEndian }) { Data($0) }
+        wav += Data("data".utf8) + withUnsafeBytes(of: UInt32(16000).littleEndian) { Data($0) } + Data(repeating: 128, count: 16000)
+        view.loadHTMLString("<audio id=a loop src=\"data:audio/wav;base64,\(wav.base64EncodedString())\"></audio>",
+                            baseURL: URL(string: "https://app.tail1.ts.net/"))
+        try await loaded.wait()
+        _ = try await view.evaluateJavaScript("document.getElementById('a').play().catch(() => {}); 0")
+        let before = await view.requestMediaPlaybackState()
+        XCTAssertEqual(before, .playing, "a page's sound plays on its own")
+        WebViewPool.setMediaSuspended(true, in: view)
+        let locked = await view.requestMediaPlaybackState()
+        XCTAssertEqual(locked, .suspended)
+        WebViewPool.setMediaSuspended(false, in: view)
+        let unlocked = await view.requestMediaPlaybackState()
+        XCTAssertNotEqual(unlocked, .playing, "and nothing resumes by itself")
+    }
+
     func testOnlyTheOwnersOwnAppsGetTheMicrophone() {
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)
         var shared = app

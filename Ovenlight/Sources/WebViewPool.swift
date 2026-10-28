@@ -156,6 +156,17 @@ final class WebViewPool: ObservableObject {
         views.values.forEach(Self.stopCapture)
     }
 
+    /// Pauses every page's sound and keeps pages from starting any, as the lock goes up (`configure`
+    /// lets them autoplay). Paused first, so the unlock resumes nothing: only the person starts it again.
+    func setMediaSuspended(_ suspended: Bool) {
+        views.values.forEach { Self.setMediaSuspended(suspended, in: $0) }
+    }
+
+    static func setMediaSuspended(_ suspended: Bool, in view: WKWebView) {
+        if suspended { view.pauseAllMediaPlayback() }
+        view.setAllMediaPlaybackSuspended(suspended)
+    }
+
     /// Ends one page's microphone and camera streams, as its app closes to the launcher.
     static func stopCapture(in view: WKWebView) {
         view.setMicrophoneCaptureState(.none)
