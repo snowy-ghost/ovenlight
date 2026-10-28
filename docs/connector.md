@@ -455,7 +455,8 @@ ovenlight pilot-light
 
 says whether Pilot Light covers this computer. While it does, the connector checks in
 with Pilot Light's relay every five minutes, and when two check-ins go missing (the
-computer asleep or offline), your phone gets an alert. After that alert the connector
+computer asleep or offline), your phone gets an alert. Once the computer is back, your
+phone gets an all-clear that takes the alert's place. After that alert the connector
 checks in again once the computer has been awake for 10 minutes, so a Mac's short wakes
 while it sleeps (Power Nap) bring no more. A connector that stops on purpose, as for a
 restart, says so first, so no alert follows. While the relay may hold this computer's
@@ -463,11 +464,29 @@ sleep watch, a check-in it refuses is tried again every minute for a day and 15 
 from the first refusal, then hourly, or once to end the watch if the purchase has lapsed.
 A refusal with no watch held, because another purchase is watching the computer, or
 because the 10-phone line is full, stays hourly. A relay failure is tried again every
-minute. For a computer that sleeps every night, turn it off:
+minute.
+
+The alert is on unless the computer runs on a battery and sleeps when its lid closes, as
+a laptop does, which the connector checks hourly. On a Mac that's an internal battery
+with sleep not turned off (`sudo pmset -a disablesleep 1`), on Windows a battery that
+isn't a UPS with the plugged-in lid action anything but Do nothing, and on Linux any
+battery that isn't a device's, such as a mouse's. Change it in Ovenlight on your phone
+(Settings, Pilot Light, then this computer's Sleep alert), or here:
 
 ```sh
 ovenlight pilot-light alerts off
 ```
+
+Quiet hours are one daily window, in this computer's own time, when it can sleep without
+an alert, as overnight. If it still can't be reached when they end, the alert comes
+then. They can cross midnight, and last up to 23 hours:
+
+```sh
+ovenlight pilot-light alerts quiet 23:00-07:00
+```
+
+`ovenlight pilot-light alerts quiet off` ends them. Both settings change only while the
+computer is online, since the connector holds them.
 
 One Pilot Light purchase covers 10 computers. A computer takes a place the first time it
 uses the purchase, and the place frees 30 days after that computer last reached the relay.
@@ -749,6 +768,8 @@ to use an app list and state directory other than the installed connector's
 - `ovenlight pilot-light [alerts on|off] [--json]`: whether Pilot Light covers this
   computer, and turns its alert for when the computer can't be reached on or off
   ([Notifications](#notifications)).
+- `ovenlight pilot-light alerts quiet 23:00-07:00` and `ovenlight pilot-light alerts
+  quiet off`: sets the alert's quiet hours, in this computer's time, and ends them.
 - `ovenlight run`: runs the connector. Its background service does this, so use the
   commands in [Start and stop](#start-and-stop) instead.
 
