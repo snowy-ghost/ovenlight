@@ -365,7 +365,7 @@ private fun SleepAlertSheet(computer: String, alert: SleepAlert, away: Boolean, 
                         row { shape ->
                             ListItem(
                                 headlineContent = { Text(if (from) PilotLightCopy.FROM else PilotLightCopy.TO) },
-                                trailingContent = { Text(PilotLightCopy.time(if (from) quiet.from else quiet.to, is24Hour)) },
+                                trailingContent = { Text(PilotLightCopy.time(if (from) quiet.from else quiet.to, is24Hour), style = MaterialTheme.typography.bodyLarge) },
                                 colors = rowColors,
                                 modifier = Modifier.clip(shape).clickable(enabled = !away, role = Role.Button) { picking = from },
                             )
