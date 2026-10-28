@@ -424,7 +424,7 @@ func TestRelayClient(t *testing.T) {
 			// The second phone is past the 10-phone line.
 			reply := map[string]any{"watching": len(body["down"].([]any)) > 0}
 			if len(body["down"].([]any)) > 1 {
-				reply["refused"] = []int{1}
+				reply["refused"], reply["alertedAt"] = []int{1}, 1760300000
 			}
 			json.NewEncoder(w).Encode(reply)
 		case "/v1/heartbeat/stop":
@@ -475,15 +475,24 @@ func TestRelayClient(t *testing.T) {
 		t.Fatalf("a message's address: %s", to)
 	}
 
-	if watching, refused, err := r.Heartbeat(ctx, "apple:jws", "conn", 5*time.Minute, nil); err != nil || watching || refused != nil {
-		t.Fatalf("empty heartbeat: watching %v, refused %v, %v", watching, refused, err)
+	if beat, err := r.Heartbeat(ctx, "apple:jws", "conn", 5*time.Minute, time.Time{}, nil); err != nil || beat.Watching || beat.Refused != nil || beat.AlertedAt != 0 {
+		t.Fatalf("empty heartbeat: %+v, %v", beat, err)
 	}
 	if hb := got[len(got)-1]; hb["every"] != float64(300) || hb["down"] == nil {
 		t.Fatalf("heartbeat body = %v", hb)
+	} else if _, ok := hb["quietUntil"]; ok {
+		t.Fatalf("a check-in outside quiet hours sent quietUntil: %v", hb)
 	}
-	down := []Outgoing{{To: *apns("01"), Sealed: "s"}, {To: *apns("02"), Sealed: "s"}}
-	if watching, refused, err := r.Heartbeat(ctx, "apple:jws", "conn", time.Minute, down); err != nil || !watching || !slices.Equal(refused, []int{1}) {
-		t.Fatalf("heartbeat: watching %v, refused %v, %v", watching, refused, err)
+	// Quiet hours go as Unix seconds, a down message's collapse key as given, and the
+	// relay's alertedAt comes back.
+	down := []Outgoing{{To: *apns("01"), Sealed: "s", Collapse: "AAECAwQFBgcICQoLDA0ODw"}, {To: *apns("02"), Sealed: "s"}}
+	if beat, err := r.Heartbeat(ctx, "apple:jws", "conn", time.Minute, until, down); err != nil || !beat.Watching || !slices.Equal(beat.Refused, []int{1}) || beat.AlertedAt != 1760300000 {
+		t.Fatalf("heartbeat: %+v, %v", beat, err)
+	}
+	hb := got[len(got)-1]
+	sent := hb["down"].([]any)
+	if hb["quietUntil"] != float64(until.Unix()) || sent[0].(map[string]any)["collapse"] != "AAECAwQFBgcICQoLDA0ODw" || sent[1].(map[string]any)["collapse"] != nil {
+		t.Fatalf("heartbeat body = %v", hb)
 	}
 
 	err = r.Stop(ctx, "apple:jws", "conn")
@@ -565,6 +574,8 @@ func TestVectorsForThePhone(t *testing.T) {
 			AppMessage{V: 1, Kind: "app", Host: "chores.tailabc123.ts.net", App: "Chores", Title: "Bins tonight", Body: "Green bin out by 8. Thanks!", Path: "/today", ID: "AAECAwQFBgcICQoLDA0ODw", At: 1760300000},
 			DownMessage{V: 1, Kind: "down", Computer: "Riley's MacBook Pro", Apps: []string{"Chores", "House Guide"}, ID: "EBESExQVFhcYGRobHB0eHw", At: 1760300300},
 			DownMessage{V: 1, Kind: "down", Computer: "Studio Mac", Apps: []string{"A", "B", "C"}, More: 2, ID: "ICEiIyQlJicoKSorLC0uLw", At: 1760300600},
+			DownMessage{V: 1, Kind: "down", Computer: "Studio Mac", Apps: []string{"Chores"}, Key: "MDEyMzQ1Njc4OTo7PD0-Pw", ID: "QEFCQ0RFRkdISUpLTE1OTw", At: 1760300900, Until: 1760328000},
+			UpMessage{V: 1, Kind: "up", Computer: "Studio Mac", Key: "MDEyMzQ1Njc4OTo7PD0-Pw", ID: "UFFSU1RVVldYWVpbXF1eXw", At: 1760329200},
 		} {
 			sealed, err := Seal(pub, msg)
 			if err != nil {
@@ -584,7 +595,7 @@ func TestVectorsForThePhone(t *testing.T) {
 		t.Fatalf("%v (go test ./internal/push -run TestVectorsForThePhone -update writes it)", err)
 	}
 	var f file
-	if err := json.Unmarshal(data, &f); err != nil || len(f.Vectors) == 0 {
+	if err := json.Unmarshal(data, &f); err != nil || len(f.Vectors) != 5 {
 		t.Fatalf("vectors: %v", err)
 	}
 	if f.PublicKey != base64.StdEncoding.EncodeToString(pub) {

@@ -23,6 +23,9 @@ const MaxBatch = 100
 type Outgoing struct {
 	To     Address `json:"to"`
 	Sealed string  `json:"sealed"`
+	// Collapse is the computer's alert key on its sleep alert and its all-clear, which the
+	// relay gives APNs as apns-collapse-id, so the all-clear replaces the alert in place.
+	Collapse string `json:"collapse,omitempty"`
 }
 
 // Result is what became of one Outgoing: StatusSent, StatusGone (the push service no
@@ -128,20 +131,31 @@ func batched[T any](ctx context.Context, r *Relay, path, proof, connector, field
 	return results, nil
 }
 
+// Beat is the relay's answer to a check-in.
+type Beat struct {
+	Watching bool `json:"watching"`
+	// Refused is the down messages, by index, the relay won't send: phones past the
+	// 10-phone line.
+	Refused []int `json:"refused"`
+	// AlertedAt is when the relay delivered this computer's sleep alert, in Unix seconds,
+	// on the check-in it takes after that and the one after it: none otherwise.
+	AlertedAt int64 `json:"alertedAt"`
+}
+
 // Heartbeat checks in for the next every, with the sleep alert the relay sends if no
-// check-in follows in time. With no down messages the relay stops watching. Refused is
-// the down messages, by index, the relay won't send: phones past the 10-phone line.
-func (r *Relay) Heartbeat(ctx context.Context, proof, connector string, every time.Duration, down []Outgoing) (watching bool, refused []int, err error) {
+// check-in follows in time. With no down messages the relay stops watching. A quietUntil
+// that isn't zero holds the alert until every twice and a minute after it.
+func (r *Relay) Heartbeat(ctx context.Context, proof, connector string, every time.Duration, quietUntil time.Time, down []Outgoing) (Beat, error) {
 	if down == nil {
 		down = []Outgoing{}
 	}
-	var reply struct {
-		Watching bool  `json:"watching"`
-		Refused  []int `json:"refused"`
+	body := map[string]any{"connector": connector, "every": int(every / time.Second), "down": down}
+	if !quietUntil.IsZero() {
+		body["quietUntil"] = quietUntil.Unix()
 	}
-	err = r.post(ctx, "/v1/heartbeat", proof, map[string]any{"connector": connector,
-		"every": int(every / time.Second), "down": down}, &reply)
-	return reply.Watching, reply.Refused, err
+	var beat Beat
+	err := r.post(ctx, "/v1/heartbeat", proof, body, &beat)
+	return beat, err
 }
 
 // Stop tells the relay the connector is stopping on purpose, so no sleep alert follows.

@@ -5,15 +5,23 @@
   "vectors": [
     {
       "plain": "{\"v\":1,\"kind\":\"app\",\"host\":\"chores.tailabc123.ts.net\",\"app\":\"Chores\",\"title\":\"Bins tonight\",\"body\":\"Green bin out by 8. Thanks!\",\"path\":\"/today\",\"id\":\"AAECAwQFBgcICQoLDA0ODw\",\"at\":1760300000}",
-      "sealed": "/Q05YqBP2ykLyKEbdnyhaK5Bv6EohSXh/mc0poUq6RKoUAuhxyOS+ayi/J68uxne7Qowf0Ry+uDZ6zUTzsiOmYf08hF2d+T8jUnDGKmAVnmXHsqCGqoDLhK2jnc2IJjoIvz/JC81OUFg1X+2GE55UcsSo2s9x4qw2ax9PLDawlznMPnmLERgP3ZP8IuIQjrSL8EUfmBQqCHkjwQxeSy45Z11U42Tb91VnYbx92t/stJ4GCwjzmT9ADR/uXXk13pzX5ck7YOOi002hNLujAze/WGxLFbw8DrbcJ/t2+OuOZ41FhNpDFl2XziFq5j/bh8="
+      "sealed": "xv4L/T96VvqGlLMYCdi2GS0ujM3+56nLcZ3U4wX7BiIq16GmOQXsp0VaDCgttmxAGNqv7RjYect3SHQANRLpJsJZ1BXEvXRLH6wHjCsISE63CtE5yfzjze0wDjYStJ5cBnIC3vm+e2cesFPfGMWQjlQjsAlHBSDnLiH+AWc7uNAapCGPwS7fFxLruG4KTamDU0tjG3Fi+Z+eRzG9KQGwWAvcl2FxIGMb096ixpOwhumQn4JzWRTus5bUojhWDz79L/Nx5/LGxhWjGS3r+bvZDZXKTQfjdrwptQ1Or4hRvrtibIs1btoIF45oRBxiwjU="
     },
     {
       "plain": "{\"v\":1,\"kind\":\"down\",\"computer\":\"Riley's MacBook Pro\",\"apps\":[\"Chores\",\"House Guide\"],\"id\":\"EBESExQVFhcYGRobHB0eHw\",\"at\":1760300300}",
-      "sealed": "3hsMutkBZDAshYB/EmaQREgEVVoUo7Px4bXSnPyT2TsnoldO0zwLidfU+uq5+9O0XYbzmSegAh4JzNqJN1pflGAq6qep/SswdMI4FN/NaqbFNX93PDshu1oGzKATsMgzi9f9FP0NU2ptDpvcTNkXTcdaGGaFsIW0L4LJGprClPeKgJi9lhDF4bsh7iFNQOh3O+EdeCigQwNva4KWEePNyn2c+pjIvkRf9ZLzbc9qS/13y9+t"
+      "sealed": "tN22KjV0MXdsh50jZnIBccGtiJOyTZriMpfxkmOnhnZMQswvu+dJOF7PxECdI278HKJaqeIgS7QhPD3xl3pdgdEMLjmLtEtD9JbZg9TDO3gwY+q4foW2x9c/zH6vam2NUYL4bMq3HC15ckoE19T0jpOQTt9mSEFDmI8UAN4cBwF+NMhcvxPx7v1pB7sAKhFnxCvR8PSzyL5OSAezz2zi6N+wcZ14P9WC6zhHNauO3jIpwedW"
     },
     {
       "plain": "{\"v\":1,\"kind\":\"down\",\"computer\":\"Studio Mac\",\"apps\":[\"A\",\"B\",\"C\"],\"more\":2,\"id\":\"ICEiIyQlJicoKSorLC0uLw\",\"at\":1760300600}",
-      "sealed": "euW7olvqVOX1z6AqwDN6ynF89AsjfEdaIWwZOC0Sy2+ydAOKdolsUG0vbfRkHeaBhirJx6FQtafkmmREjNGpcJD8KVEkoilGg0escAwNr+QaBLyuQWQXcF0h7t1u+61udrbXku37axJEBZtiLchlRs+WetBuayaW3+8FstJGilj9l5uLh2WMvZ3atEG36L8MtXvOVYiUfidxjjiM2pnFKs1xhzEMIthpHQ=="
+      "sealed": "N5kWcxRoEMTJBIwo7xANAX/ldC5KYiJlsFUcqguWoTXDYGWj8o2oxU7IGzuipCVT8XVYyZBJt32S9Ac4POKjtu48yBL5fx0+3qdtmUV1wwQXUr6z9vny7XM2BkLWApJtSlxNvynivlVKEiS1tMULDFpJnsn0knId6ONotF0B/gRdWm+CUwSM1nPsCwSXyggjyAE2HCCcwNrq9dVveMWAe2eHPBQXx2380Q=="
+    },
+    {
+      "plain": "{\"v\":1,\"kind\":\"down\",\"computer\":\"Studio Mac\",\"apps\":[\"Chores\"],\"key\":\"MDEyMzQ1Njc4OTo7PD0-Pw\",\"id\":\"QEFCQ0RFRkdISUpLTE1OTw\",\"at\":1760300900,\"until\":1760328000}",
+      "sealed": "gkewhAAukSWpA52Xn33gs72lWplizpRDmR7pv1QNN1Wf4lj3Y+Cf6kSiFmmg4nc9+lmDCFNfwwj0Wn20xROoGIZonMCi+jpahNWa7FfVOfEBsccSjw3ew1+h+79SQnF8OoDutE15mQEqnmxli+BFl3okgxTzg5Sne9jw05N7PxEZvK+c6/5CayAXejmQu5AK8ECJQuNRFhKHgV/sumSlQa2+JzMDdqLeaJw5YW2VejDYKTBcTfZlE8XW/cN63+8ErpJEJT1QaUwV5wbs5tqw"
+    },
+    {
+      "plain": "{\"v\":1,\"kind\":\"up\",\"computer\":\"Studio Mac\",\"key\":\"MDEyMzQ1Njc4OTo7PD0-Pw\",\"id\":\"UFFSU1RVVldYWVpbXF1eXw\",\"at\":1760329200}",
+      "sealed": "tpiwFfpl9CQlQaK9rQJYa3innEHyGV1fD2isBr09eVcZcs8Q7TbsGAbaH2GCkCqnF7ZfD+ZMOzaAoxzzkXNcoAnKhEmbJ9YacGEGyZX791IOeQ4FA8IQwQLGmNTPd74BHT6DYCoq0oDWS74Rke5Ch7s+GjrqFt4WB6vMRF6cq7S0WP81B5ADw5djt39JgWeomdQoTZtW0h1Y6PjzzndkuSUb9NfpO+n5"
     }
   ]
 }

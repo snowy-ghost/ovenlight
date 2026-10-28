@@ -78,8 +78,25 @@ type DownMessage struct {
 	Computer string   `json:"computer"`
 	Apps     []string `json:"apps"`
 	More     int      `json:"more,omitempty"` // apps beyond those named
-	ID       string   `json:"id"`
-	At       int64    `json:"at"`
+	// Key is the computer's alert key, which its all-clear carries too, so the phone
+	// replaces the one with the other.
+	Key string `json:"key,omitempty"`
+	ID  string `json:"id"`
+	At  int64  `json:"at"`
+	// Until is the end of the owner's quiet hours the relay holds this alert to, in Unix
+	// seconds, when the check-in that carried it said one.
+	Until int64 `json:"until,omitempty"`
+}
+
+// UpMessage is the all-clear: the computer is back after its sleep alert went, which
+// this replaces on the phone, quietly.
+type UpMessage struct {
+	V        int    `json:"v"`
+	Kind     string `json:"kind"` // "up"
+	Computer string `json:"computer"`
+	Key      string `json:"key"`
+	ID       string `json:"id"`
+	At       int64  `json:"at"`
 }
 
 // MaxDownApps is how many apps the sleep alert names, as many as the phone shows.

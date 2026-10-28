@@ -2,6 +2,13 @@
   "active": true,
   "expires": "2026-10-28T12:04:05.123-07:00",
   "alerts": true,
+  "alertsDefault": true,
+  "quiet": {
+    "from": "23:00",
+    "to": "07:00"
+  },
+  "utcOffset": -420,
+  "computer": "Studio Mac",
   "devices": 2,
   "sleepPhoneLimit": 1,
   "apps": [

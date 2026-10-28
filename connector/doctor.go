@@ -408,18 +408,15 @@ func hostRejection(status int, body string) (server, fix string) {
 // otherwise still sleeps when its lid closes.
 func sleepCheck(pmsetOutput, battOutput string) Check {
 	c := Check{ID: "sleep", Status: statusWarn}
-	lines := strings.Split(pmsetOutput, "\n")
-	laptop := strings.Contains(battOutput, "InternalBattery")
-	if slices.ContainsFunc(lines, func(line string) bool {
-		return slices.Equal(strings.Fields(line), []string{"SleepDisabled", "1"})
-	}) {
+	laptop := internalBattery(battOutput)
+	if sleepDisabled(pmsetOutput) {
 		c.Status, c.Message = statusOK, "sleep is turned off, so the Mac never sleeps"
 		if laptop {
 			c.Message += ", even with its lid closed"
 		}
 		return c
 	}
-	for _, line := range lines {
+	for _, line := range strings.Split(pmsetOutput, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 || fields[0] != "sleep" {
 			continue
@@ -448,18 +445,37 @@ func sleepCheck(pmsetOutput, battOutput string) Check {
 	return c
 }
 
-// windowsSleepCheck reads `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE` output and
-// warns when the computer sleeps on its own while plugged in. powercfg's labels are in the
-// system's language, so it reads only the values: the last two hex numbers are the setting
-// on power and on battery, in seconds.
-func windowsSleepCheck(powercfgOutput string) Check {
-	c := Check{ID: "sleep", Status: statusWarn}
+// sleepDisabled is whether `pmset -g` output shows sleep turned off outright (`pmset -a
+// disablesleep 1`).
+func sleepDisabled(pmsetOutput string) bool {
+	return slices.ContainsFunc(strings.Split(pmsetOutput, "\n"), func(line string) bool {
+		return slices.Equal(strings.Fields(line), []string{"SleepDisabled", "1"})
+	})
+}
+
+// internalBattery is whether `pmset -g batt` output shows a laptop's battery.
+func internalBattery(battOutput string) bool { return strings.Contains(battOutput, "InternalBattery") }
+
+// powercfgValues is the hex numbers in `powercfg /query` output for one setting, whose
+// last two are its value on power and on battery. Its labels are in the system's
+// language.
+func powercfgValues(powercfgOutput string) []string {
 	var values []string
 	for _, field := range strings.Fields(powercfgOutput) {
 		if strings.HasPrefix(field, "0x") {
 			values = append(values, field)
 		}
 	}
+	return values
+}
+
+// windowsSleepCheck reads `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE` output and
+// warns when the computer sleeps on its own while plugged in. powercfg's labels are in the
+// system's language, so it reads only the values: the last two hex numbers are the setting
+// on power and on battery, in seconds.
+func windowsSleepCheck(powercfgOutput string) Check {
+	c := Check{ID: "sleep", Status: statusWarn}
+	values := powercfgValues(powercfgOutput)
 	if len(values) < 2 {
 		c.Message = "couldn't find the sleep setting in powercfg's output"
 		return c

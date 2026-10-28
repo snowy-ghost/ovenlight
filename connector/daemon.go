@@ -466,8 +466,9 @@ type controlRequest struct {
 	Group  string `json:"group,omitempty"`
 	// Notify is the notify command's message (cmd_pilot.go).
 	Notify *notifyRequest `json:"notify,omitempty"`
-	// Alerts turns this computer's sleep alert on or off, for pilot-light; nil only reads.
-	Alerts *bool `json:"alerts,omitempty"`
+	// Alerts changes this computer's sleep alert, for pilot-light, as `PUT
+	// /v1/pilot-light/alerts` takes it; nil only reads.
+	Alerts json.RawMessage `json:"alerts,omitempty"`
 	// Index and Sig are the canary index update-now applies, and its signature.
 	Index []byte `json:"index,omitempty"`
 	Sig   []byte `json:"sig,omitempty"`

@@ -75,8 +75,18 @@ type pilotState struct {
 	Connector string `json:"connector"`
 	// Sign is the seed of this connector's Ed25519 key, made once, which signs the
 	// starter copies its invite links open (see mailbox.go).
-	Sign      string `json:"sign"`
-	AlertsOff bool   `json:"alertsOff,omitempty"`
+	Sign string `json:"sign"`
+	// Alerts is the sleep alert's setting, nil for its default: on, unless the computer has
+	// a battery and sleeps when its lid closes (see alertsOn).
+	Alerts *bool `json:"alerts,omitempty"`
+	// Quiet is the owner's quiet hours, in which the sleep alert waits (see quietHours).
+	Quiet *quietHours `json:"quiet,omitempty"`
+	// AlertKey is this computer's key for its sleep alert and its all-clear, made on first
+	// need: the phones match the two by it, and APNs replaces the one with the other.
+	AlertKey string `json:"alertKey,omitempty"`
+	// AlertedAt is the relay's alertedAt the connector last sent an all-clear for, in Unix
+	// seconds: one each (see allClear).
+	AlertedAt int64 `json:"alertedAt,omitempty"`
 	// Watched is the purchase the relay last took a watch for the sleep alert under, until
 	// it stops watching: a stop must name the same purchase, even after the stored one is
 	// forgotten or replaced, and one a crash left watching is stopped at the next start.
@@ -96,12 +106,13 @@ type refusal struct {
 
 // pilot is the daemon's Pilot Light.
 type pilot struct {
-	path  string
-	reg   *push.Registry
-	relay *push.Relay
-	limit *push.Limiter
-	now   func() time.Time
-	every time.Duration // between check-ins: heartbeatEvery, but for development
+	path      string
+	reg       *push.Registry
+	relay     *push.Relay
+	limit     *push.Limiter
+	now       func() time.Time
+	every     time.Duration // between check-ins: heartbeatEvery, but for development
+	wakeQuiet time.Duration // wakeQuiet, but for development
 	// poke asks the heartbeat loop to check in now, after something it depends on
 	// changed, which dirty records until a check-in carries it.
 	poke  chan struct{}
@@ -113,6 +124,15 @@ type pilot struct {
 	notifyURL string
 	lastBeat  time.Time // the last check-in tried, on the wall clock
 	took      time.Time // the last check-in the relay took that watches
+	// quietUntil is the end of quiet hours that check-in sent, which holds the relay's
+	// alert until twice every and a minute after it: zero for none.
+	quietUntil time.Time
+	// lid is whether the computer sleeps when its lid closes, for the sleep alert's
+	// default, and loc the zone quiet hours are in: time.Local, but for tests.
+	lid lidWatch
+	loc *time.Location
+	// up is the all-clear owed to the owner's phones, if any.
+	up *allClear
 	// wake is when the heartbeat loop last ran, and since when the computer has been
 	// awake: zero while it has been since the connector started.
 	wake wakeWatch
@@ -160,8 +180,8 @@ func openPilot(stateDir string) (*pilot, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(),
-		poke: make(chan struct{}, 1), tokens: map[string]string{},
+	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(), wakeQuiet: wakeQuietFor(),
+		poke: make(chan struct{}, 1), tokens: map[string]string{}, lid: lidWatch{check: lidCheck}, loc: time.Local,
 		relay: &push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector/" + version()}}
 	data, err := jsonfile.ReadFile(p.path)
 	switch {
@@ -236,6 +256,15 @@ func checkInEvery() time.Duration {
 	return heartbeatEvery
 }
 
+// wakeQuietFor is wakeQuiet, or with OVENLIGHT_DEV=1 OVENLIGHT_WAKE_QUIET_SECONDS (0 to
+// 600), so a test sees the all-clear soon after a restart that follows the alert.
+func wakeQuietFor() time.Duration {
+	if s, err := strconv.Atoi(os.Getenv("OVENLIGHT_WAKE_QUIET_SECONDS")); err == nil && os.Getenv("OVENLIGHT_DEV") == "1" {
+		return time.Duration(min(max(s, 0), 600)) * time.Second
+	}
+	return wakeQuiet
+}
+
 // pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
 // show it.
 type pilotView struct {
@@ -248,8 +277,17 @@ type pilotView struct {
 	// Expires is when the stored purchase stops counting, as the relay last said, for any
 	// store: none before its first answer.
 	Expires *time.Time `json:"expires,omitempty"`
-	Alerts  bool       `json:"alerts"`  // this computer's sleep alert
-	Devices int        `json:"devices"` // devices registered for any app's notifications or copies
+	// Alerts is whether this computer's sleep alert is on, and AlertsDefault whether that's
+	// its default, which a battery and a lid that sleeps turn off.
+	Alerts        bool        `json:"alerts"`
+	AlertsDefault bool        `json:"alertsDefault"`
+	Quiet         *quietHours `json:"quiet,omitempty"` // the sleep alert's quiet hours
+	// UTCOffset is this computer's offset from UTC now, in minutes, so a phone elsewhere
+	// shows quiet hours as this computer's time.
+	UTCOffset int `json:"utcOffset"`
+	// Computer is this computer's name, as its sleep alert names it.
+	Computer string `json:"computer"`
+	Devices  int    `json:"devices"` // devices registered for any app's notifications or copies
 	// SleepPhoneLimit is how many of the owner's phones the sleep alert can't reach, past
 	// the relay's 10 phones, as of the last check-in.
 	SleepPhoneLimit int `json:"sleepPhoneLimit,omitempty"`
@@ -272,8 +310,10 @@ type pilotView struct {
 }
 
 func (p *pilot) view() pilotView {
+	on, byDefault := p.alertsOn()
+	_, offset := p.now().In(p.loc).Zone()
 	p.mu.Lock()
-	v := pilotView{Alerts: !p.st.AlertsOff, Expires: p.st.Until, Apps: []appCounts{}}
+	v := pilotView{Alerts: on, AlertsDefault: byDefault, Quiet: p.st.Quiet, UTCOffset: offset / 60, Computer: computerName(), Expires: p.st.Until, Apps: []appCounts{}}
 	v.Active, v.Refused = p.standing()
 	if v.Alerts {
 		v.SleepPhoneLimit = p.sleepHeld // an alert that's off reaches no phone, held back or not
@@ -531,10 +571,6 @@ func (p *pilot) forgetProof() error {
 	return p.update(func(st *pilotState) { st.Proof, st.Until = "", nil })
 }
 
-func (p *pilot) setAlerts(on bool) error {
-	return p.update(func(st *pilotState) { st.AlertsOff = !on })
-}
-
 func (p *pilot) update(change func(*pilotState)) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -643,9 +679,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)
-	p.mu.Lock()
-	sleepOn := !p.st.AlertsOff
-	p.mu.Unlock()
+	sleepOn, _ := p.alertsOn()
 	active := p.active()
 	writeJSON(w, http.StatusOK, map[string]bool{"notifies": active, "push": active && (reg.Alerts || reg.Sleep && sleepOn || reg.Wakes && copies)})
 }
@@ -704,14 +738,16 @@ func (d *daemon) pilotRoutes(mux *http.ServeMux) {
 		answer(w, d.pilot.forgetProof())
 	})
 	mux.HandleFunc("PUT /v1/pilot-light/alerts", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			On *bool `json:"on"`
+		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<10))
+		var change alertSettings
+		if err == nil {
+			change, err = parseAlertSettings(body)
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil || body.On == nil {
-			writeError(w, http.StatusBadRequest, codeBadRequest, `send {"on": true} or {"on": false}`)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
 			return
 		}
-		answer(w, d.pilot.setAlerts(*body.On))
+		answer(w, d.pilot.setAlertSettings(change))
 	})
 }
 
@@ -980,6 +1016,7 @@ func (d *daemon) heartbeatLoop() {
 		p.noteAwake()
 		d.heartbeat()
 		ctx, cancel := d.untilStop(30 * time.Second)
+		d.allClear(ctx)   // after the check-in, whose answer may have said the alert went
 		p.askRenewal(ctx) // after the check-in, whose answer may have said it renewed
 		cancel()
 		select {
@@ -1019,8 +1056,12 @@ func (d *daemon) heartbeat() {
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
 	p.mu.Lock()
 	proof, held := p.st.Proof, p.heldLocked(p.st.Proof)
-	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
+	watched, last, refused, full := p.st.Watched, p.lastBeat, p.refused, p.lineFull
 	took, awake, stopFailed := p.took, p.wake.awake, p.stopFailed
+	if p.quietUntil.After(took) {
+		took = p.quietUntil // the relay waits from there
+	}
+	quiet := p.st.Quiet
 	// A refusal while the relay may hold a watch can be its own fault, a bad version or
 	// one rolled back, a 402 included, so it's asked again a minute on, as a failure is,
 	// inside the relay's grace, and the purchase's hold waits. That goes on until the
@@ -1035,11 +1076,14 @@ func (d *daemon) heartbeat() {
 	// tick it's due. The relay takes a check-in 55 seconds after the last.
 	since := now.Sub(last.Add(-time.Second)) // Sub saturates where adding would overflow
 	owners := sealable(d.ownerDevices())
-	want := usable && !alertsOff && len(owners) > 0
+	on, _ := p.alertsOn()
+	want := usable && on && len(owners) > 0
 	line := lineKey(proof, owners)
 	dirty := p.dirty.Load()
 	// armed is whether the relay's watch has yet to send its alert, which it does two
-	// check-ins and a minute after the last it took.
+	// check-ins and a minute after the last it took, or after the end of quiet hours that
+	// check-in sent: a computer that sleeps through them and wakes just after checks in at
+	// once.
 	armed := watched != "" && now.Sub(took) < 2*p.every+time.Minute
 	again := time.Hour
 	if mayHold {
@@ -1056,7 +1100,7 @@ func (d *daemon) heartbeat() {
 		return // the relay takes one check-in a minute
 	case !want && !mayHold && stopFailed && since < time.Hour:
 		return // the relay holds no alert from this watch by now: its stop goes hourly
-	case want && !armed && now.Sub(awake) < wakeQuiet:
+	case want && !armed && now.Sub(awake) < p.wakeQuiet:
 		return // a short wake in a sleep whose alert went arms no other
 	case want && proof == refused && !dirty && since < again:
 		return // asked again hourly: a place can free up, as when another connector stops
@@ -1071,10 +1115,24 @@ func (d *daemon) heartbeat() {
 	// A watch no longer wanted (the alert off, the purchase forgotten) stops under the
 	// proof that holds it.
 	if watched != "" && !want {
-		p.checkIn(ctx, watched, nil, "", now)
+		p.checkIn(ctx, watched, nil, "", now, time.Time{})
 		return
 	}
-	msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), ID: push.NewID(), At: now.Unix()}
+	key, err := p.alertKey()
+	if err != nil {
+		log.Printf("Pilot Light: %v", err)
+		return
+	}
+	// The alert would land two check-ins and a minute on. In quiet hours, the relay holds
+	// it until they end.
+	var quietUntil time.Time
+	if quiet != nil {
+		quietUntil = quiet.end(now.Add(2*p.every + time.Minute).In(p.loc))
+	}
+	msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), Key: key, ID: push.NewID(), At: now.Unix()}
+	if !quietUntil.IsZero() {
+		msg.Until = quietUntil.Unix()
+	}
 	msg.Apps, msg.More = d.publishedNames(push.MaxDownApps)
 	var down []push.Outgoing
 	for _, reg := range owners {
@@ -1083,7 +1141,7 @@ func (d *daemon) heartbeat() {
 			log.Printf("Pilot Light: sealing the sleep alert for a device: %v", err)
 			continue
 		}
-		down = append(down, push.Outgoing{To: *reg.To, Sealed: sealed})
+		down = append(down, push.Outgoing{To: *reg.To, Sealed: sealed, Collapse: key})
 	}
 	if len(down) == 0 {
 		return
@@ -1091,15 +1149,28 @@ func (d *daemon) heartbeat() {
 	// The relay takes a beat under a renewal or a successor of the purchase that holds the
 	// watch. One under another purchase it answers not_yours while that purchase counts:
 	// the watch stops under the proof that holds it, and the beat goes again.
-	if p.checkIn(ctx, proof, down, line, now) || watched == "" || watched == proof {
+	if p.checkIn(ctx, proof, down, line, now, quietUntil) || watched == "" || watched == proof {
 		return
 	}
 	p.mu.Lock()
 	elsewhere := p.watchedElsewhere
 	p.mu.Unlock()
-	if elsewhere && p.checkIn(ctx, watched, nil, "", now) {
-		p.checkIn(ctx, proof, down, line, now)
+	if elsewhere && p.checkIn(ctx, watched, nil, "", now, time.Time{}) {
+		p.checkIn(ctx, proof, down, line, now, quietUntil)
 	}
+}
+
+// alertKey is this computer's key for its sleep alert and its all-clear, made on first
+// need.
+func (p *pilot) alertKey() (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.st.AlertKey == "" {
+		if err := p.saveLocked(func(st *pilotState) { st.AlertKey = push.NewID() }); err != nil {
+			return "", err
+		}
+	}
+	return p.st.AlertKey, nil
 }
 
 // mayHoldLocked is whether the relay may hold a watch for this computer that a check-in
@@ -1120,8 +1191,9 @@ func lineKey(proof string, phones []keyed) string {
 
 // checkIn sends one check-in, or with no down messages asks the relay to stop watching,
 // and records the outcome, line naming the check-in. It reports whether the relay took it.
-func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, line string, now time.Time) bool {
-	watching, held, err := p.relay.Heartbeat(ctx, proof, p.connectorID(), p.every, down)
+func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, line string, now, quietUntil time.Time) bool {
+	beat, err := p.relay.Heartbeat(ctx, proof, p.connectorID(), p.every, quietUntil, down)
+	watching, held := beat.Watching, beat.Refused
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastBeat = now
@@ -1139,7 +1211,14 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		}
 		st.Watched = ""
 		if watching {
-			st.Watched, p.took = proof, now
+			st.Watched, p.took, p.quietUntil = proof, now, quietUntil
+		}
+		// The relay delivered the sleep alert since: an all-clear follows, once each,
+		// unless the alert is being stopped.
+		if len(down) > 0 {
+			p.oweAllClearLocked(&st, beat.AlertedAt, now)
+		} else {
+			st.AlertedAt = max(st.AlertedAt, beat.AlertedAt)
 		}
 	case refusedForGood(err):
 		var e *push.Error
