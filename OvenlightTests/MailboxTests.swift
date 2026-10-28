@@ -1502,6 +1502,21 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(store.away, [], "it answered")
     }
 
+    /// The locale decides how a phone shows times, never how it sends them: Arabic and Persian
+    /// phones write native digits, which the connector refuses.
+    func testQuietHoursGoOutInASCIIDigitsInEveryLocale() throws {
+        for minutes in 0..<24 * 60 {
+            let time = QuietHours.time(minutes)
+            XCTAssertTrue(time.allSatisfy { $0.isASCII }, time)
+            XCTAssertEqual(time.count, 5)
+            XCTAssertEqual(QuietHours.minutes(time), minutes)
+        }
+        let night = QuietHours(from: QuietHours.time(23 * 60), to: QuietHours.time(7 * 60))
+        let on = SleepAlert(on: true, isDefault: false, quiet: nil)
+        let body = try XCTUnwrap(SleepAlert.change(from: on, to: SleepAlert(on: true, isDefault: false, quiet: night)))
+        XCTAssertEqual(String(decoding: body, as: UTF8.self), #"{"quiet":{"from":"23:00","to":"07:00"}}"#)
+    }
+
     /// Times out every request, as a computer that went to sleep.
     private final class TimedOutProtocol: URLProtocol {
         override class func canInit(with request: URLRequest) -> Bool { true }
