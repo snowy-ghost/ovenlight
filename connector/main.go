@@ -31,6 +31,7 @@ Usage:
   ovenlight publish --port <n> --name "<App>" [--slug <slug>] [--shareable]
   ovenlight publish --slug <slug> --shareable     make a published app shareable
   ovenlight publish ... --run '<command>' [--dir <path>]   keep the app running (--run= stops)
+  ovenlight publish --slug <slug> --keep-warm owner|everyone|off   whose phones keep a copy for when this computer can't be reached
   ovenlight logs <slug> [-n <lines>] [-f]         output of an app published with --run
   ovenlight restart <slug>                        stop an app published with --run and start it again
   ovenlight unpublish <slug>
@@ -66,7 +67,7 @@ Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which
   ovenlight mcp                                   MCP server on stdio, for coding agents
 
 Pilot Light (the owner subscribes in Ovenlight on their phone):
-  ovenlight notify <slug> (--to <person> ... | --everyone) --title <text> [--body <text>] [--path </p>]
+  ovenlight notify <slug> (--to <person> ... | --everyone) --title <text> [--body <text>] [--path <path>] [--json]
   ovenlight pilot-light [--json]                  whether Pilot Light covers this computer, and until when
   ovenlight pilot-light alerts on|off             the alert when this computer can't be reached
 
