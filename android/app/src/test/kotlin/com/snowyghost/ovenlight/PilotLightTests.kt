@@ -96,6 +96,16 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
         val taken = proof !in refusedProofs
         return PilotLightAnswer.Status(status.copy(active = taken, refused = !taken, proof = proof)).also { statuses[host] = it.status }
     }
+
+    /** Each change to a sleep alert, by host. */
+    val alertChanges = mutableListOf<Pair<String, SleepAlertChange>>()
+
+    override suspend fun alerts(host: String, change: SleepAlertChange): PilotLightAnswer {
+        if (host in unreachable) return PilotLightAnswer.Failed
+        val status = statuses[host] ?: return PilotLightAnswer.Failed
+        alertChanges += host to change
+        return PilotLightAnswer.Status(status.copy(sleepAlert = (status.sleepAlert ?: SleepAlert(on = true)).taking(change))).also { statuses[host] = it.status }
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

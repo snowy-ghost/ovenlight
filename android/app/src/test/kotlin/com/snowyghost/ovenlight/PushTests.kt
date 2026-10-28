@@ -969,7 +969,7 @@ class PushMessageTests {
         assertEquals("a count past 999", "It may be asleep or offline. A and 999 more aren’t live until it’s back.", alert(listOf("A"), more = Int.MAX_VALUE).body)
 
         val old = message("""{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}""")
-        assertTrue("an alert the relay sends again later interrupts nobody", PushPresentation.of(old, sealedAt.plusSeconds(31 * 60), seenBefore = false)!!.quiet)
+        assertTrue("an alert the relay sends again later interrupts nobody", PushPresentation.of(old, sealedAt.plusSeconds(46 * 60), seenBefore = false)!!.quiet)
     }
 
     /** The iPhone's content extension, as Android's handler: it opens, shows under the app, comes quietly the second time, and shows nothing it can't open. */
@@ -1030,5 +1030,85 @@ class PushMessageTests {
         assertTrue(seen.note("a", now.plusSeconds(60)))
         assertFalse(seen.note("b", now))
         assertFalse("a day on, its ID is forgotten", seen.note("a", now.plusSeconds(PushPresentation.appNews.inWholeSeconds + 120)))
+    }
+
+    /** The computer's own ID, which its `down` and `up` both carry. */
+    private val computerKey = "k7Qm2xR9vT4nB8wZ1cY5aE"
+
+    /**
+     * The all-clear takes its computer's alert's place in the shade, quietly: both post under the
+     * computer's key, with id 0, on the sleep alert's channel. One without a key shows nothing,
+     * and another computer's leaves this one's alert alone.
+     */
+    @Test
+    fun testAnUpReplacesItsComputersAlert() = runTest {
+        val notices = FakeNotices()
+        val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val now = Instant.ofEpochSecond(1_760_300_660)
+        val down = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d1","at":1760300000}"""
+        val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":1760301200}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(down, key)), now)
+        assertFalse("the alert sounds", notices.posted.single().shown.quiet)
+        delivery.receive(mapOf("s" to sealing.sealPush(up, key)), now.plusSeconds(600))
+        assertEquals(
+            "both under the computer's key, so the up replaces the alert",
+            listOf(PushChannels.COMPUTERS to computerKey, PushChannels.COMPUTERS to computerKey), notices.posted.map { it.channel to it.id },
+        )
+        assertEquals(
+            PushPresentation("Riley’s Mac is back", "", "Your apps on it are live again.", "computers", quiet = true),
+            notices.posted.last().shown,
+        )
+        assertNull("opening no app", notices.posted.last().tap)
+
+        notices.posted.clear()
+        delivery.receive(mapOf("s" to sealing.sealPush("""{"v":1,"kind":"up","computer":"Riley’s Mac","id":"u2","at":1760301200}""", key)), now)
+        assertEquals("an up with no key replaces nothing, so it shows nothing", emptyList<FakeNotices.Posted>(), notices.posted)
+        val other = """{"v":1,"kind":"up","computer":"Studio","key":"Zz9Zz9Zz9Zz9Zz9Zz9Zz9Z","id":"u3","at":1760301200}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(other, key)), now)
+        assertEquals("another computer's up, under its own key", "Zz9Zz9Zz9Zz9Zz9Zz9Zz9Z", notices.posted.single().id)
+    }
+
+    /** Like the sleep alert, the all-clear opens only with an owner's key: a shared app's computer sends neither. */
+    @Test
+    fun testAnUpOpensOnlyUnderAnOwnersKey() {
+        val up = sealing.sealPush("""{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":1760300000}""", key)
+        fun keys(owner: Boolean) = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner, key))
+        assertEquals("up", PushRendering.open(up, keys(owner = true), sealing)?.kind)
+        assertNull("a shared app's key", PushRendering.open(up, keys(owner = false), sealing))
+        assertNull("a tap on it opens no app", PushRendering.target(up, keys(owner = true), sealing))
+    }
+
+    /**
+     * An alert the relay held to the end of the owner's quiet hours is sealed at the last check-in,
+     * hours before: it's news from its `until`, so it sounds. One whose `until` is before its `at`
+     * counts from its `at`.
+     */
+    @Test
+    fun testAnAlertHeldToTheEndOfQuietHoursSounds() {
+        val at = 1_760_300_000L
+        val until = at + 8 * 3600
+        fun alert(until: Long?) = message(
+            """{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "$computerKey", "id": "d", "at": $at${until?.let { ", \"until\": $it" }.orEmpty()}}""",
+        )
+        val sounds = Instant.ofEpochSecond(until + 11 * 60)
+        assertFalse("held to the end of quiet hours", PushPresentation.of(alert(until), sounds, seenBefore = false)!!.quiet)
+        assertTrue("without until, the same alert is old", PushPresentation.of(alert(null), sounds, seenBefore = false)!!.quiet)
+        assertTrue("past until by more than 45 minutes", PushPresentation.of(alert(until), Instant.ofEpochSecond(until + 46 * 60), seenBefore = false)!!.quiet)
+        assertTrue("an until before at counts from at", PushPresentation.of(alert(at - 3600), Instant.ofEpochSecond(at + 46 * 60), seenBefore = false)!!.quiet)
+        assertFalse(PushPresentation.of(alert(at - 3600), Instant.ofEpochSecond(at + 44 * 60), seenBefore = false)!!.quiet)
+    }
+
+    /**
+     * The sleep alert sounds for 45 minutes from its `at`: two missed check-ins at 600 s, the
+     * relay's deploy hold and its late wait, the worst case for a real alert.
+     */
+    @Test
+    fun testAnAlertIsFreshForFortyFiveMinutes() {
+        val sealedAt = Instant.ofEpochSecond(1_760_300_000)
+        val down = message("""{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "$computerKey", "id": "d", "at": 1760300000}""")
+        assertFalse(PushPresentation.of(down, sealedAt.plusSeconds(44 * 60), seenBefore = false)!!.quiet)
+        assertTrue(PushPresentation.of(down, sealedAt.plusSeconds(46 * 60), seenBefore = false)!!.quiet)
+        assertTrue("shown already", PushPresentation.of(down, sealedAt.plusSeconds(60), seenBefore = true)!!.quiet)
     }
 }

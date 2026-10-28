@@ -186,6 +186,7 @@ class AppModel(context: Context) {
         object : PilotLightComputers {
             override suspend fun hosts(apps: List<WebApp>) = PilotLightStore.asking(sharing.machines.value)
             override suspend fun pilotLight(host: String, proof: String?) = sharing.client(host)?.pilotLight(proof) ?: PilotLightAnswer.Failed
+            override suspend fun alerts(host: String, change: SleepAlertChange) = sharing.client(host)?.pilotLightAlerts(change) ?: PilotLightAnswer.Failed
             // An empty list says only that the tailnet status isn't in yet.
             override fun owned() = nodes.ownersHosts.takeIf { nodes.ownerIsConnected && it.isNotEmpty() }
         },
@@ -310,6 +311,11 @@ class AppModel(context: Context) {
             if (nodes.ownerIsConnected) sharing.refreshIfStale(registry.apps)
             pilotLight.opened(registry.apps)
         }
+    }
+
+    /** A change to a computer's sleep alert, from the Pilot Light screen. */
+    fun changeSleepAlert(host: String, change: SleepAlertChange) {
+        scope.launch { pilotLight.changeAlert(host, change) }
     }
 
     /** Restore purchases. */
