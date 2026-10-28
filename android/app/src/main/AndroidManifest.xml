@@ -114,6 +114,13 @@
             </intent-filter>
         </service>
 
+        <!-- Settling a Pilot Light purchase with Ovenlight closed (BackgroundJobs.kt): only
+             Android's JobScheduler can bind it. -->
+        <service
+            android:name=".BackgroundJobs"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Android sends these only to Ovenlight itself: each app registers again, so its
              computer sends what will show. -->
         <receiver

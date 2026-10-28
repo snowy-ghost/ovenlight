@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -522,7 +523,7 @@ internal fun LauncherCard(
                 }
             }
             body?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) }
-            Button(onClick = action, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Button(onClick = action, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(button, style = MaterialTheme.typography.titleMedium)
             }
             below()
@@ -762,9 +763,10 @@ internal fun Confirmation(
         text = message?.let { { Text(it) } },
         confirmButton = {
             TextButton(
+                // The action first, so a dismiss can tell a confirm it started from a cancel.
                 onClick = {
-                    onDismiss()
                     action()
+                    onDismiss()
                 },
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text(confirm) }

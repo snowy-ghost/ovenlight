@@ -108,6 +108,13 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     @Synchronized
     fun all(): List<AppKey> = read().orEmpty().mapNotNull { (host, saved) -> opened(host, saved)?.let { AppKey(host, saved.owner, it) } }
 
+    /** The mailbox slot of every key, or null unless each one opens, so a key that won't open just now keeps its ledger record. */
+    @Synchronized
+    fun slots(): Set<String>? {
+        val saved = read() ?: return null
+        return saved.map { (host, found) -> opened(host, found) ?: return null }.map { sealing.slotName(sealing.publicKey(it)) }.toSet()
+    }
+
     /** The public half, as connectors take it: its raw 32 bytes in standard base64. */
     fun publicKey(key: ByteArray): String = Base64.getEncoder().encodeToString(sealing.publicKey(key))
 

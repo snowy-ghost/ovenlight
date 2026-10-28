@@ -8,6 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -36,15 +37,17 @@ internal class FakeBilling(
     private val preferences: KeyValueStore,
     private val owned: () -> List<PlayPurchase>?,
     val updated: (PurchaseUpdate) -> Unit,
+    /** Why Play can't give its plans, when it can't. */
+    private val plansProblem: () -> BillingProblem? = { null },
 ) : Billing {
-    var plans: List<PilotLightPlan>? = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"))
+    var plans = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"))
     var problem: BillingProblem? = null
     val bought = mutableListOf<PilotLightPlan>()
     val acknowledged = mutableListOf<Pair<String, Boolean>>()
     var acknowledges = true
     var restores = 0
 
-    override suspend fun plans() = plans
+    override suspend fun plans() = plansProblem()?.let { PlayPlans.Failed(it) } ?: PlayPlans.Found(plans)
 
     override suspend fun purchases(): List<PlayPurchase>? {
         restores++
@@ -112,6 +115,8 @@ class PilotLightTests {
     private var registeredAgain = 0
     private var wall = Instant.ofEpochSecond(1_800_000_000)
     private var managesOpened = 0
+    private var plansProblem: BillingProblem? = null
+    private var settlesScheduled = 0
 
     private fun TestScope.store(
         computers: FakeComputers,
@@ -122,9 +127,9 @@ class PilotLightTests {
         preferences, computers,
         makeBilling = { updated ->
             billingsMade++
-            FakeBilling(preferences, { owned }, updated).also { billing = it }
+            FakeBilling(preferences, { owned }, updated, { plansProblem }).also { billing = it }
         },
-        scope = this, sendTest = { tests += it; testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, now = { clock }, clock = { wall },
+        scope = this, sendTest = { tests += it; testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -190,7 +195,7 @@ class PilotLightTests {
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val push = PushRegistration(PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing), MemoryStore(), nodes, backgroundScope, FakeNotices(), FakeAddress())
+        val push = PushRegistration(PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing), MemoryStore(), nodes, backgroundScope, FakeNotices(), FakeAddress(), { emptyList() })
         val apps = listOf(
             WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true),
             WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley"),
@@ -420,6 +425,37 @@ class PilotLightTests {
         store(computers).computersAnswered(emptyList())
         assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
         assertEquals(listOf("t1" to true), billing!!.acknowledged)
+    }
+
+    /**
+     * A purchase this phone made that isn't settled, its payment waiting or its acknowledgment
+     * not taken, is settled by a background job without Ovenlight being opened: Play refunds
+     * one not acknowledged in 3 days.
+     */
+    @Test
+    fun testAnUnsettledPurchaseIsSettledInTheBackground() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        assertEquals("nothing bought, nothing to settle", 0, settlesScheduled)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", PlayPurchase.State.Pending))))
+        runCurrent()
+        assertEquals(1, settlesScheduled)
+        owned = listOf(purchase("t1", PlayPurchase.State.Pending))
+        assertFalse("the payment still waits: the job goes again", store.settle())
+        // The payment came through while Ovenlight was closed, and Play didn't take the acknowledgment.
+        billing!!.acknowledges = false
+        owned = listOf(purchase("t1"))
+        assertFalse(store.settle())
+        assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
+        billing!!.acknowledges = true
+        assertTrue(store.settle())
+        assertEquals(listOf("t1" to true, "t1" to true), billing!!.acknowledged)
+        val restores = billing!!.restores
+        assertTrue("settled: Play isn't asked", store.settle())
+        assertEquals(restores, billing!!.restores)
+        // The next launch has nothing to settle.
+        assertFalse(store(computers).unsettled)
     }
 
     /**
@@ -683,6 +719,20 @@ class PilotLightTests {
     }
 
     /**
+     * A phone that never bought Pilot Light, a new one say, finds a resubscribe made in the Play
+     * Store once a computer's purchase is refused, and acknowledges it.
+     */
+    @Test
+    fun testAResubscribeIsFoundOnAPhoneThatNeverBought() = runTest {
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "play:t1"))
+        computers.refusedProofs += "play:t1"
+        owned = listOf(purchase("t2"))
+        store(computers).computersAnswered(emptyList())
+        assertEquals(listOf("t2" to true), billing!!.acknowledged)
+        assertEquals("a.ts.net" to "play:t2", computers.puts.last())
+    }
+
+    /**
      * A resubscribe made in the Play Store hours after the lapse, with Ovenlight's process
      * running all along, is found at a look within four hours, handed on and acknowledged, so
      * Play doesn't refund it after 3 days.
@@ -763,6 +813,40 @@ class PilotLightTests {
         store.opened(emptyList())
         assertEquals(2, billing!!.restores)
         assertEquals("not handed again within the hour", 1, computers.puts.size)
+    }
+
+    /** Play out of reach isn't Play missing: the screen hears why there are no plans, and the next try finds them. */
+    @Test
+    fun testPlansPlayCouldNotGiveSayWhy() = runTest {
+        val store = store(FakeComputers())
+        plansProblem = BillingProblem.Offline
+        store.opened(emptyList())
+        assertNull(store.plans.value)
+        assertEquals(BillingProblem.Offline, store.plansProblem.value)
+        plansProblem = null
+        store.opened(emptyList())
+        assertNotNull(store.plans.value)
+        assertNull(store.plansProblem.value)
+    }
+
+    /** Callers asking Play at once share one connection attempt, and the next caller after it ends starts another. */
+    @Test
+    fun testCallersShareOneConnectionToPlay() = runTest {
+        val attempts = mutableListOf<(Int) -> Unit>()
+        val connection = SharedConnection { attempts += it }
+        val first = async { connection.await() }
+        val second = async { connection.await() }
+        runCurrent()
+        assertEquals(1, attempts.size)
+        attempts[0](0)
+        // Play reports a later disconnect on the same attempt.
+        attempts[0](-1)
+        assertEquals(listOf(0, 0), listOf(first.await(), second.await()))
+        val third = async { connection.await() }
+        runCurrent()
+        assertEquals(2, attempts.size)
+        attempts[1](2)
+        assertEquals(2, third.await())
     }
 
     /**

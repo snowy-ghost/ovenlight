@@ -93,12 +93,12 @@ class GuestManagerTests {
     private fun TestScope.setup(
         clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow,
         renewPushKey: suspend (WebApp) -> Unit = {}, forgetPush: suspend (WebApp) -> Unit = {}, owesRemoval: (String) -> Boolean = { false },
-        deviceRemoved: (String) -> Unit = {},
+        deviceRemoved: (String) -> Unit = {}, preferences: KeyValueStore = MemoryStore(),
     ): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
         val nodes = NodeManager(
-            clients, MemoryStore(), MembershipStore(ovenlight), File(folder, "tailscale"),
+            clients, preferences, MembershipStore(ovenlight), File(folder, "tailscale"),
             backgroundScope, dispatcher, { testScheduler.currentTime }, {},
         )
         val registry = offlineRegistry(ovenlight, forgetPush)
@@ -125,7 +125,7 @@ class GuestManagerTests {
             },
             owesRemoval = { push.owes(it) }, deviceRemoved = { push.deviceRemoved(it) },
         )
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), now = now)
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps }, now = now)
         push.onRemovalSettled = { backgroundScope.launch { s.guests.collectOrphans() } }
         backgroundScope.launch { s.registry.appsFlow.drop(1).collect { launch { s.guests.collectOrphans() } } }
         return s to push
@@ -286,6 +286,18 @@ class GuestManagerTests {
         s.guests.accept(echoInvite)
         assertEquals(JoinPhase.Failed(JoinError.OwnApp), s.guests.phases.value[echoInvite.invite])
         assertTrue(s.nodes.memberships.memberships.isEmpty())
+    }
+
+    /** Before the owner's node reports, as at a cold start, the tailnet it last reported is still the owner's own. */
+    @Test
+    fun testTheOwnersOwnTailnetIsKnownBeforeTheNodeReports() = runTest {
+        val preferences = MemoryStore().apply {
+            putBoolean(NodeManager.OWNER_ENABLED_KEY, true)
+            putString(NodeManager.OWNER_SUFFIX_KEY, "taildef456.ts.net")
+        }
+        val s = setup(preferences = preferences)
+        assertNull(s.nodes.owner.status.value)
+        assertEquals(Preflight.Refused(JoinError.OwnApp), s.guests.preflight(echoInvite))
     }
 
     /** A link naming the address of another owner's app on this phone is refused before joining: one host belongs to one membership. */
@@ -498,7 +510,7 @@ class GuestManagerTests {
         lateinit var push: PushRegistration
         val renewed = mutableListOf<String>()
         val s = setup(renewPushKey = { app -> renewed += app.host; push.renew(app) })
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress())
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps })
         s.clients.anyStatus = guestRunning
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
         val posted = Channel<String>(Channel.UNLIMITED)
@@ -559,7 +571,7 @@ class GuestManagerTests {
 
         // A later look, with the computer awake.
         asleep = false
-        push.registerAll(s.registry.apps)
+        push.registerAll()
         runCurrent()
         assertEquals(JsonPrimitive(true), removals.last()["remove"])
         assertNull("then it logs out", s.nodes.guestNode(left))
@@ -577,7 +589,7 @@ class GuestManagerTests {
         assertEquals(emptyList<Membership>(), s.nodes.memberships.memberships)
         assertNotNull(s.nodes.guestNode(emptied))
         clock += 30.days.toJavaDuration()
-        push.registerAll(s.registry.apps)
+        push.registerAll()
         runCurrent()
         assertNull("given up on after 30 days", s.nodes.guestNode(emptied))
         assertTrue(s.clients.nodes.last().loggedOut)
@@ -594,7 +606,7 @@ class GuestManagerTests {
         lateinit var push: PushRegistration
         lateinit var s: Setup
         s = setup(forgetPush = { push.forget(it, s.registry.apps) }, owesRemoval = { push.owes(it) })
-        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress())
+        push = PushRegistration(keys, MemoryStore(), s.nodes, backgroundScope, FakeNotices(), FakeAddress(), { s.registry.apps })
         s.clients.anyStatus = guestRunning
         // The computer takes claims but is asleep to the removal.
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, "{}") else null }
@@ -769,11 +781,12 @@ class GuestManagerTests {
     }
 
     /**
-     * The owner removing a joined device drops its invites still waiting, and how their joins
-     * went: one opened again asks to join, not Try Again with nothing left to try.
+     * A lost login with an invite still waiting, as when the owner removed this phone and then
+     * invited it again: the apps go, and the node logs out and registers again with the waiting
+     * invite's key, so the invite isn't dropped as if the person had canceled it.
      */
     @Test
-    fun testALostLoginClearsItsJoinPhases() = runTest {
+    fun testALostLoginKeepsTheInvitesWaiting() = runTest {
         val s = setup()
         val notesInvite = echoInvite.copy(app = "notes", invite = "8b2d4e6f1a", host = "notes.taildef456.ts.net", name = "Notes", key = "tskey-auth-" + "kGuest2-NotReal")
         val notesPeer = """"k3":{"HostName":"notes","DNSName":"notes.taildef456.ts.net.","OS":"linux","Online":true,"UserID":1}"""
@@ -788,11 +801,14 @@ class GuestManagerTests {
         s.guests.accept(echoInvite)
         s.guests.accept(notesInvite)
         assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phases.value[notesInvite.invite])
+        val membership = s.nodes.memberships.memberships.single().id
 
         s.clients.anyStatus = status("NeedsLogin", suffix = "")
         advanceTimeBy(30_000)
-        assertTrue("the owner removed this device", s.registry.apps.isEmpty())
-        assertNull(s.guests.phases.value[notesInvite.invite])
+        assertTrue("the owner removed this device", s.registry.apps.none { it.host == echoInvite.host })
+        assertEquals("the invite still waits", membership, s.guests.membershipID(notesInvite.invite))
+        assertTrue("the removed device logs out", s.clients.nodes.first().loggedOut)
+        assertEquals("registers again with the waiting invite's key", notesInvite.key, s.clients.nodes.last().authKey)
     }
 
     /** Sam's phone, joined for House Guide. Echo Board's invite names "Sam Lee", so the node can't reach Echo Board yet. */

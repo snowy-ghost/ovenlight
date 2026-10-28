@@ -34,6 +34,8 @@ class PushRegistration(
     private val scope: CoroutineScope,
     private val notices: Notices,
     private val address: PushAddress,
+    /** The apps as they are now, read at each registration, so a fresh process never takes the list for empty. */
+    private val apps: () -> List<WebApp>,
     private val now: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
 ) {
@@ -51,9 +53,6 @@ class PushRegistration(
     /** Registrations on their way, by [slot], that say something out of date: each is sent again once it's done. */
     private val stale = mutableSetOf<String>()
     private val misses = CopyMisses(preferences)
-
-    /** The apps the last [registerAll] was for, for registering again when the address or Android's settings change. */
-    private var apps: List<WebApp> = emptyList()
 
     /** The channels made, by ID, with their names, so a look makes none again. */
     private var channels: Map<String, String>? = null
@@ -87,8 +86,8 @@ class PushRegistration(
         get() = preferences.getBoolean(DELETE_OWED_KEY)
         set(value) = if (value) preferences.putBoolean(DELETE_OWED_KEY, true) else preferences.remove(DELETE_OWED_KEY)
 
-    /** A connector has something to send this phone, and Firebase can run here. */
-    private val wantsAddress: Boolean get() = wanted.isNotEmpty() && address.available
+    /** A connector has something to send this phone. Whether Firebase can run now decides only when it starts (see [followWanted]). */
+    private val wantsAddress: Boolean get() = wanted.isNotEmpty()
 
     /**
      * What Firebase last failed at since Ovenlight came to the front: a start that gave no
@@ -114,8 +113,8 @@ class PushRegistration(
      * removal still owed. A start of Firebase that gave no address, or a deletion Google didn't
      * confirm, is tried again first, once after each return to the front ([failed]).
      */
-    fun registerAll(apps: List<WebApp>) {
-        this.apps = apps
+    fun registerAll() {
+        val apps = apps()
         makeChannels(apps)
         followWanted()
         retryPending()
@@ -143,7 +142,7 @@ class PushRegistration(
     fun registerAgain() {
         sent.clear()
         stale += sending
-        registerAll(apps)
+        registerAll()
     }
 
     /** Sends this phone's registration to the app's connector, when due. */
@@ -290,6 +289,8 @@ class PushRegistration(
         val want = wantsAddress
         val due = if (want) fcmAddress == null else fcmAddress != null || deleteOwed
         if (changingAddress || !due || want == failed) return
+        // Google Play services missing, or away while it updates: a start waits for the next reply, and an address here stays.
+        if (want && !address.available) return
         changingAddress = true
         val before = fcmAddress
         scope.launch {

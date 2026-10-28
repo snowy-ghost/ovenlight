@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -135,7 +135,7 @@ fun LockScreen(isLocked: Boolean, isAuthenticating: Boolean, lastError: String?,
                 Box(Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
                     FilledTonalButton(
                         onClick = onUnlock,
-                        modifier = Modifier.padding(horizontal = 40.dp).widthIn(max = 400.dp).fillMaxWidth().height(56.dp),
+                        modifier = Modifier.padding(horizontal = 40.dp).widthIn(max = 400.dp).fillMaxWidth().heightIn(min = 56.dp),
                         contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                     ) {
                         Icon(painterResource(R.drawable.ic_lock_open_right), contentDescription = null, tint = LocalOvenColors.current.ember)

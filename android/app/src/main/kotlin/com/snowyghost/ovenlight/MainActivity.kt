@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (givesWayToAnotherOvenlight()) return finishAndRemoveTask()
+        WebViewSetup.start(applicationContext)
         // As Ovenlight opens, not as its process starts: Android starts it to serve a file another
         // app still reads from the shelf, too.
         if (!model.shelfEmptied) {

@@ -416,17 +416,6 @@ internal fun JsonObject.boolean(key: String): Boolean? =
 
 /** What to clean up when access ends. Pure, so the rules are tested apart from the web view. */
 object GuestCleanup {
-    /**
-     * The claim a starter app ([WebApp.isStarter]) waits on: its membership's for the invite it
-     * opened for ([WebApp.starterInvite]). None once another app holds the host, which a build
-     * that can't read a starter adds when it claims one of the host's invites.
-     */
-    fun claim(of: WebApp, apps: List<WebApp>, memberships: List<Membership>): PendingClaim? {
-        val host = Discovery.normalizedHost(of.host)
-        if (apps.any { !it.isStarter && it.membershipID == of.membershipID && Discovery.normalizedHost(it.host) == host }) return null
-        return memberships.firstOrNull { it.id == of.membershipID }?.pendingClaims?.firstOrNull { it.invite.invite == of.starterInvite }
-    }
-
     /** Memberships with no app left and no invite waiting: their node leaves. */
     fun orphans(memberships: List<Membership>, apps: List<WebApp>): List<String> =
         memberships.filter { m -> m.pendingClaims.isEmpty() && apps.none { it.membershipID == m.id } }.map { it.id }

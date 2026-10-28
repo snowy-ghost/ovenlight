@@ -25,8 +25,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.toJavaDuration
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
@@ -42,7 +42,12 @@ import org.junit.runner.RunWith
 
 /** Waits for WebView's set-up, as every page does before its first load. */
 private fun webViewReady() {
-    runBlocking { withTimeout(30_000) { WebViewSetup.state.first { it == WebViewSetup.State.Ready } } }
+    check(
+        runBlocking {
+            withContext(Dispatchers.Main) { WebViewSetup.start(ApplicationProvider.getApplicationContext()) }
+            withTimeout(30_000) { WebViewSetup.ready() }
+        },
+    )
 }
 
 /**
@@ -376,7 +381,7 @@ class TypingTests {
             waitFor("the page") { evaluate(view, "String(document.readyState === 'complete' && !!document.getElementById('frame').contentDocument?.getElementById('inner'))") == "true" }
             fun typing(after: String): Boolean {
                 evaluate(view, "$after; 0")
-                return evaluate(view, AppPage.typingScript) == "true"
+                return evaluate(view, AppPage.actingScript) == "true"
             }
             assertFalse(typing("document.activeElement?.blur()"))
             assertTrue(typing("document.getElementById('text').focus()"))

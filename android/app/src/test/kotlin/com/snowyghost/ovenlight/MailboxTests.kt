@@ -26,6 +26,7 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -204,6 +205,28 @@ class MailboxTests {
         assertEquals("asked with its ETag", "\"1\"", relayStub.seen.last().header("If-None-Match"))
     }
 
+    /** A ledger that reads but doesn't decode starts over, rather than leaving the mailbox shut for good. */
+    @Test
+    fun testALedgerThatDoesNotDecodeStartsOver() = runTest {
+        File(root, "mailbox.json").writeText("{not json")
+        assertEquals(Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(MailboxVectors.bodyPlain, bodyText())
+    }
+
+    /** The records for push keys that are gone go at the launch sweep, the ones still kept stay. */
+    @Test
+    fun testTheLedgerKeepsOnlyTheSlotsOfKeysStillHere() = runTest {
+        val ledger = MailboxLedger(File(root, "sweep.json"))
+        ledger.set(MailboxLedger.Record(3), "kept")
+        ledger.set(MailboxLedger.Record(5), "gone")
+        ledger.keep(setOf("kept"))
+        assertEquals(setOf("kept"), MailboxLedger(File(root, "sweep.json")).read()?.keys)
+
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        val key = keys.key(host, owner = true, create = true)!!
+        assertEquals(setOf(sealing.slotName(sealing.publicKey(key))), keys.slots())
+    }
+
     /** A body is read only up to its manifest's size plus its nonce and tag. */
     @Test
     fun testReadsAreCapped() = runTest {
@@ -355,6 +378,55 @@ class MailboxTests {
         assertEquals("and nothing shows", emptyList<FakeNotices.Posted>(), notices.posted)
     }
 
+    /** A wake's work says whether it finished in its time, so what's left goes to a job (see BackgroundJobs). */
+    @Test
+    fun testAWakesWorkSaysWhetherItFinished() = runBlocking {
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley", dataStoreID = storeID)
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        keys.key(host, owner = false, create = true)
+        val hanging = Mailbox(relay, { awaitCancellation() }, store, MailboxLedger(File(root, "hanging.json")), File(root, "hanging"), sealing)
+        // On the clock: the fetches run on Dispatchers.IO.
+        fun refresh(mailbox: Mailbox) = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, this, hasPilotLight = { true })
+        assertTrue("finished", refresh(mailbox).backgroundWork(10.seconds))
+        assertFalse("ended by its time", refresh(hanging).backgroundWork(1.seconds))
+    }
+
+    /**
+     * A wake's record is taken while the copy is on screen: its pages close first, as when access
+     * ends, rather than the record waiting for a fetch that may never come while the phone is offline.
+     */
+    @Test
+    fun testAWakesRevocationClosesTheOpenCopy() = runTest {
+        val host = "wake.tailabc123.ts.net"
+        val app = WebApp("Chores", URI("https://$host/"), membershipID = "m1", sharedBy = "Riley")
+        val keys = PushKeys(File(root, "push-keys.json"), KeySeal.random(), sealing)
+        CopyStore.shared = store
+        commitDirect(made = "2026-10-23T18:40:00Z", into = app.dataStoreID)
+        val page = KeepWarmSession(app, { null }, backgroundScope)
+        assertNotNull(page.open(app.name))
+        val closed = mutableListOf<String>()
+        val refresh = MailboxRefresh(
+            mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, backgroundScope, hasPilotLight = { true },
+            closePages = {
+                closed += it.name
+                page.drop()
+            },
+        )
+        val key = keys.key(host, owner = false, create = true)!!
+        val record = sealing.seal(
+            JsonObject(
+                mapOf(
+                    "version" to JsonPrimitive(1), "kind" to JsonPrimitive("off"), "host" to JsonPrimitive(host), "seq" to JsonPrimitive(1),
+                    "made" to JsonPrimitive("2026-10-23T18:45:00Z"), "entries" to JsonArray(emptyList()),
+                ),
+            ).toString().toByteArray(),
+            key,
+        )
+        assertEquals(Mailbox.Outcome.Off, refresh.revoke(record))
+        assertEquals(listOf("Chores"), closed)
+        assertNull("the copy is gone", store.copy(app.dataStoreID, now))
+    }
+
     /**
      * A wake's `removed` record is taken, with what was staged for the copy, for an app whose
      * computer this phone doesn't remember as having Pilot Light: only asks of the mailbox wait
@@ -394,7 +466,7 @@ class MailboxTests {
             FakeClients(), MemoryStore(), MembershipStore(File(root, "Ovenlight")), File(root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        fun registration() = PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), FakeNotices(), FakeAddress())
+        fun registration() = PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), FakeNotices(), FakeAddress(), { emptyList() })
         fun refresh(push: PushRegistration) = MailboxRefresh(mailbox, keys, sealing, store, apps = { listOf(app) }, accessEnded = {}, backgroundScope, push::hasPilotLight)
         val push = registration()
         // Its registration made the key its connector seals copies to.
@@ -410,7 +482,7 @@ class MailboxTests {
         // No answer, or the connector's own failure, says nothing of its Pilot Light.
         for (answer in listOf(null, FetchResponse(500))) {
             val answered = CompletableDeferred<Unit>()
-            PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress()).registerIfDue(app) { { answer.also { answered.complete(Unit) } } }
+            PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress(), { emptyList() }).registerIfDue(app) { { answer.also { answered.complete(Unit) } } }
             answered.await()
             assertNotNull(answer?.status?.toString() ?: "no answer", refresh(push).fetch(app))
         }
@@ -423,7 +495,7 @@ class MailboxTests {
         push.replied(host, push = false, notifies = true)
         val answered = CompletableDeferred<Unit>()
         val notFound = FetchResponse(404, """{"error":"404 page not found","code":"not_found"}""".toByteArray(), mapOf("Ovenlight-Error" to "not_found"))
-        PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress()).registerIfDue(app) { { notFound.also { answered.complete(Unit) } } }
+        PushRegistration(keys, preferences, nodes, backgroundScope, FakeNotices(), FakeAddress(), { emptyList() }).registerIfDue(app) { { notFound.also { answered.complete(Unit) } } }
         answered.await()
         assertNull("a computer without Pilot Light at all", refresh(push).fetch(app))
         assertEquals(4, relayStub.seen.size)

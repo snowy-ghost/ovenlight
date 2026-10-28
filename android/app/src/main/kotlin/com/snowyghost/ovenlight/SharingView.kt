@@ -1,9 +1,12 @@
 package com.snowyghost.ovenlight
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.os.PersistableBundle
 import android.text.format.DateFormat
@@ -68,6 +71,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -87,7 +91,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -106,6 +109,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.WriterException
@@ -263,18 +267,24 @@ internal fun RemoveConfirmation(title: String, message: String, links: Int, onDi
     )
 }
 
-/** After a removal, offers to stop the group links it left open that weren't offered with it. */
+/**
+ * After a removal, offers to stop the group links it left open that weren't offered with it.
+ * Stopping them is done only once they're stopped, so a failure shows on the page that asked.
+ */
 @Composable
 internal fun OfferToStopLinks(links: List<OpenLinks>, state: SharingState, scope: CoroutineScope, onDone: () -> Unit, failed: (String) -> Unit) {
-    if (links.isEmpty()) return
+    var stopping by remember(links) { mutableStateOf(false) }
+    if (links.isEmpty() || stopping) return
     val labels = links.flatMap { it.groups }.map { it.label }
     Confirmation(
-        SharingCopy.openLinksTitle(labels.size), SharingCopy.openLinks(labels), SharingCopy.stopLinks(labels.size), onDismiss = onDone,
+        SharingCopy.openLinksTitle(labels.size), SharingCopy.openLinks(labels), SharingCopy.stopLinks(labels.size), onDismiss = { if (!stopping) onDone() },
         cancel = stringResource(R.string.not_now),
     ) {
+        stopping = true
         scope.launch {
             for (open in links) state.send(open.machine) { listOfNotNull(OpenLinks.stop(open.groups, it)) }?.let(failed)
             state.refresh()
+            onDone()
         }
     }
 }
@@ -515,7 +525,7 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
             for (machine in machines) {
                 SettingsGroup(header = if (machines.size > 1) machine.adminHost else stringResource(R.string.sharing_apps), footer = machine.problem?.let { { Footer(it) } }) {
                     for (app in machine.apps) {
-                        row { shape ->
+                        row(app.slug) { shape ->
                             SettingsRow(
                                 shape, app.name, supporting = appSummary(app), leading = { AdminAppIcon(state, app) },
                                 onClick = { open(SharingPage.App(machine.id, app.slug)) },
@@ -570,7 +580,7 @@ private fun appSummary(app: AdminApp): String {
     return when {
         !app.shareable -> stringResource(R.string.sharing_only_you, state)
         app.guests == 0L -> stringResource(R.string.sharing_not_shared_yet, state)
-        else -> pluralStringResource(R.plurals.sharing_people_count, app.guests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), state, app.guests)
+        else -> englishPluralResource(R.plurals.sharing_people_count, app.guests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), state, app.guests)
     }
 }
 
@@ -649,12 +659,23 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     val machine = machines.firstOrNull { it.id == page.machineID }
     val app = machine?.apps?.firstOrNull { it.slug == page.slug }
     var removing by remember { mutableStateOf<GuestPerson?>(null) }
+    var cancelingReview by remember { mutableStateOf<AdminInvite?>(null) }
     var openLinks by remember { mutableStateOf(emptyList<OpenLinks>()) }
     var error by remember { mutableStateOf<String?>(null) }
     val resources = LocalResources.current
 
     /** The group links still open that [person] joined this app through. */
     fun openGroups(person: GuestPerson) = machine?.guests?.openGroups(person.guests.filter { it.app == page.slug }).orEmpty()
+
+    fun cancel(invite: AdminInvite) {
+        val on = machine ?: return
+        scope.launch {
+            error = state.change(on) {
+                it.cancelInvite(invite.id)
+                null
+            }
+        }
+    }
     LaunchedEffect(Unit) { state.refreshIfStale() }
     GroupedScreen(app?.name ?: stringResource(R.string.sharing_app), onBack = back, scroll = scroll, refresh = state.refresh) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -677,7 +698,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                                 Footer(stringResource(R.string.sharing_guests_keep_copies_footer, app.name))
                             } else if (app.keepWarm == "owner") {
                                 // Never for off, the owner's own choice, which the command would undo.
-                                CommandFooter(stringResource(R.string.sharing_guests_keep_no_copies_footer, app.name, app.slug), SharingList.keepWarmCommand(app.slug))
+                                CommandFooter(stringResource(R.string.sharing_owner_keeps_copies_footer, app.name, app.slug), SharingList.keepWarmCommand(app.slug))
                             }
                         }
                     }
@@ -698,7 +719,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                 SettingsGroup(header = stringResource(R.string.sharing_people)) {
                     if (people.isEmpty()) row { shape -> SettingsRow(shape, stringResource(R.string.sharing_no_one_yet), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     for (person in people) {
-                        row { shape ->
+                        row(person.id) { shape ->
                             SettingsRow(
                                 shape, person.name, supporting = person.summary(machine.guests.openedSince),
                                 trailing = {
@@ -715,7 +736,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                 if (invites.isNotEmpty()) {
                     SettingsGroup(header = stringResource(R.string.sharing_open_invites)) {
                         for (invite in invites) {
-                            row { shape ->
+                            row(invite.id) { shape ->
                                 val title = SharingCopy.inviteTitle(invite)
                                 SettingsRow(
                                     shape, title, supporting = SharingCopy.inviteDetail(invite),
@@ -723,12 +744,8 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                                     trailing = if (invite.state != AdminInvite.sent) null else ({
                                         RowMenu(title) { close ->
                                             AppMenuItem(close, stringResource(R.string.sharing_cancel_invite), R.drawable.ic_close, destructive = true) {
-                                                scope.launch {
-                                                    error = state.change(machine) {
-                                                        it.cancelInvite(invite.id)
-                                                        null
-                                                    }
-                                                }
+                                                // Canceling a store review's invite would stall it: never in passing.
+                                                if (invite.review == true) cancelingReview = invite else cancel(invite)
                                             }
                                         }
                                     }),
@@ -767,6 +784,12 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                 }
             }
         }
+    }
+    cancelingReview?.let { invite ->
+        Confirmation(
+            stringResource(R.string.sharing_cancel_review_title), stringResource(R.string.sharing_cancel_review_message, app?.name ?: page.slug),
+            stringResource(R.string.sharing_cancel_invite), onDismiss = { cancelingReview = null }, cancel = stringResource(R.string.sharing_keep),
+        ) { cancel(invite) }
     }
     OfferToStopLinks(openLinks, state, scope, onDone = { openLinks = emptyList() }, failed = { error = it })
 }
@@ -926,7 +949,7 @@ private fun InviteForm(composer: InviteComposer, sharing: SharingState, scope: C
             if (choices.isNotEmpty()) {
                 SettingsGroup(header = stringResource(R.string.sharing_shared_with), footer = { Footer(stringResource(R.string.sharing_shared_with_footer)) }) {
                     for (person in choices) {
-                        row { shape ->
+                        row(person.id) { shape ->
                             val value = when {
                                 person.guests.any { it.app == app.slug } -> stringResource(R.string.sharing_add_a_device)
                                 person.guests.isEmpty() -> stringResource(R.string.sharing_invited)
@@ -1035,6 +1058,16 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
     val subject = stringResource(R.string.sharing_invite_subject, appName)
     val clipLabel = stringResource(R.string.invite_link)
     val code = remember(result.link) { result.link?.let(QRCode::image) }
+    // The Sharesheet answers only for an app picked there: backing out of it sends nothing.
+    val currentUsed by rememberUpdatedState(used)
+    DisposableEffect(Unit) {
+        val app = context.applicationContext
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = currentUsed()
+        }
+        ContextCompat.registerReceiver(app, receiver, IntentFilter(inviteSent(app)), ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { app.unregisterReceiver(receiver) }
+    }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     // No title in the bar, which the display title says below; TalkBack still hears it as the pane changes.
     GroupedScreen(
@@ -1067,10 +1100,7 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
             }
             Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
-                    onClick = {
-                        used()
-                        sendInvite(context, result.message, subject)
-                    },
+                    onClick = { sendInvite(context, result.message, subject) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1100,6 +1130,9 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
     }
 }
 
+/** What the Sharesheet broadcasts, to this app alone, once an app is picked there. */
+private fun inviteSent(context: Context) = "${context.packageName}.INVITE_SENT"
+
 /**
  * The invite through the Android Sharesheet: the connector's message, which ends with the link,
  * as its text, in a task of its own, since a target takes the person to another app. The link
@@ -1108,7 +1141,10 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
 private fun sendInvite(context: Context, message: String, subject: String) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message)
         .putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TITLE, subject)
-    context.startOrFalse(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    val picked = PendingIntent.getBroadcast(
+        context, 0, Intent(inviteSent(context)).setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    context.startOrFalse(Intent.createChooser(send, null, picked.intentSender).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 /**

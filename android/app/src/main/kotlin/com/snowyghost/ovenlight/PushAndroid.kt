@@ -155,7 +155,8 @@ class OvenlightMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
-        runBlocking { withTimeoutOrNull(18.seconds) { withContext(Dispatchers.Main) { OvenlightApp.model.pushReceived(data) } } }
+        // Inside the 10 seconds Firebase gives a message: a wake hands longer work to a job.
+        runBlocking { withTimeoutOrNull(9.seconds) { withContext(Dispatchers.Main) { OvenlightApp.model.pushReceived(data) } } }
     }
 
     /** Firebase's address, after each register() and whenever Firebase replaces it. */

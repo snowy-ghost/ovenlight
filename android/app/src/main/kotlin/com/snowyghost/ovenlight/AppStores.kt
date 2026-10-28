@@ -7,7 +7,6 @@ import android.graphics.BitmapFactory
 import androidx.core.graphics.scale
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebStorageCompat
-import com.snowyghost.ovenlight.core.Core
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
@@ -15,7 +14,6 @@ import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
@@ -45,7 +43,7 @@ class WebProfiles(
     override suspend fun clear(store: UUID) {
         val name = profileName(store)
         // A view still showing it routes nowhere from now on.
-        Core.clearRoute(ProxyChallenge.routeKey(name))
+        TailnetCore.clearRoute(ProxyChallenge.routeKey(name))
         // Its copy goes with it, and anything the mailbox staged, with no fetch under way that could bring it back.
         mailbox.removeCopy(store)
         ProfileDeletions.enqueue(context, name)
@@ -74,8 +72,7 @@ class WebProfiles(
         return ProfileStore.getInstance().allProfileNames.mapNotNull { name -> runCatching { UUID.fromString(name) }.getOrNull() }
     }
 
-    /** Waits for WebView to start; false when it can't run Ovenlight's pages. */
-    private suspend fun ready(): Boolean = WebViewSetup.state.first { it != WebViewSetup.State.Starting } == WebViewSetup.State.Ready
+    private suspend fun ready(): Boolean = WebViewSetup.ready()
 
     companion object {
         fun profileName(store: UUID): String = store.toString()

@@ -2,7 +2,6 @@ package com.snowyghost.ovenlight
 
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
-import android.icu.text.ListFormatter
 import android.provider.Settings as SystemSettings
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
@@ -17,10 +16,12 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -52,6 +53,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -281,10 +283,10 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                     footer = { Footer(stringResource(R.string.settings_shared_footer)) },
                 ) {
                     for (owner in state.shared) {
-                        row { shape ->
+                        row(owner.membershipID) { shape ->
                             val joining = stringResource(R.string.settings_joining)
                             val supporting = when {
-                                owner.appNames.isNotEmpty() -> ListFormatter.getInstance().format(owner.appNames)
+                                owner.appNames.isNotEmpty() -> ConnectionCopy.listed(owner.appNames)
                                 owner.joining.isEmpty() -> joining
                                 else -> owner.joining.map { (app, failed) -> stringResource(R.string.settings_joining_app, app, failed ?: joining) }.joinToString("\n")
                             }
@@ -513,7 +515,8 @@ internal fun GroupedScreen(
             // Below the bar, where the pull's indicator shows.
             return@Scaffold Refreshable(refresh, Modifier.fillMaxSize().padding(top = top)) { content(PaddingValues(start = start, top = 8.dp, end = end, bottom = bottom)) }
         }
-        val modifier = Modifier.fillMaxSize().padding(start = start, top = top, end = end)
+        // The keyboard shrinks the scrolling area, so the field being typed in scrolls into view above it.
+        val modifier = Modifier.fillMaxSize().consumeWindowInsets(bars).imePadding().padding(start = start, top = top, end = end)
         val column = @Composable {
             Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp)) {
                 Spacer(Modifier.height(8.dp))
@@ -558,12 +561,15 @@ private fun Refreshable(refresh: suspend () -> Unit, modifier: Modifier, content
 internal fun scrollingBarColors(background: Color) =
     TopAppBarDefaults.topAppBarColors(containerColor = background, scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-/** Collects a group's rows, so each can take its place's shape. */
+/**
+ * Collects a group's rows, so each can take its place's shape. A row of a list that can change
+ * under it takes a [key], so what it remembers, like an open menu, stays with it.
+ */
 internal class GroupRows {
-    val rows = mutableListOf<@Composable (Shape) -> Unit>()
+    val rows = mutableListOf<Pair<Any?, @Composable (Shape) -> Unit>>()
 
-    fun row(content: @Composable (Shape) -> Unit) {
-        rows += content
+    fun row(key: Any? = null, content: @Composable (Shape) -> Unit) {
+        rows += key to content
     }
 }
 
@@ -573,7 +579,7 @@ internal class GroupRows {
  * SegmentedListItem yet, so it is built from ListItem.
  */
 @Composable
-internal fun SettingsGroup(header: String? = null, footer: (@Composable () -> Unit)? = null, rows: GroupRows.() -> Unit) {
+internal fun SettingsGroup(header: String? = null, footer: (@Composable () -> Unit)? = null, choices: Boolean = false, rows: GroupRows.() -> Unit) {
     val items = GroupRows().apply(rows).rows
     Column {
         header?.let {
@@ -584,10 +590,11 @@ internal fun SettingsGroup(header: String? = null, footer: (@Composable () -> Un
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics { heading() },
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // Rows that are one choice of several read to TalkBack as one group.
+        Column(if (choices) Modifier.selectableGroup() else Modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val outer = MaterialTheme.shapes.large
             val inner = MaterialTheme.shapes.extraSmall
-            items.forEachIndexed { index, row -> row(segmentShape(index, items.size, outer, inner)) }
+            items.forEachIndexed { index, (id, row) -> key(id ?: index) { row(segmentShape(index, items.size, outer, inner)) } }
         }
         footer?.let { Column(Modifier.padding(top = 8.dp)) { it() } }
     }
@@ -621,9 +628,12 @@ internal fun SettingsRow(
     onLongClick: (() -> Unit)? = null,
     /** A row that's selected or not, read as a checkbox; [onClick] toggles it, and without one it can't be. */
     selected: Boolean? = null,
+    /** A row that's one choice of several, read as a radio button, in a group of [SettingsGroup]'s choices. */
+    picked: Boolean? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val action = when {
+        picked != null -> Modifier.selectable(picked, enabled = onClick != null, role = Role.RadioButton) { onClick?.invoke() }
         selected != null -> Modifier.toggleable(selected, enabled = onClick != null, role = Role.Checkbox) { onClick?.invoke() }
         onClick != null && onLongClick != null -> Modifier.combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick)
         onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)

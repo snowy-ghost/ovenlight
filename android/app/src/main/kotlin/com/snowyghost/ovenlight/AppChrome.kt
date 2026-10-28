@@ -110,6 +110,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
@@ -150,12 +151,12 @@ data class AppChromeActions(
     val lock: () -> Unit = {},
     /** While a copy shows: what it is, and Try again. */
     val aboutCopy: () -> Unit = {},
-    /** Apps served by an Ovenlight connector: whether this phone takes the app's notifications (Pilot Light), and the switch. */
+    /** Apps served by an Ovenlight connector: whether the app's notifications show on this phone (Pilot Light), read as the menu opens, and the switch. */
     val notifications: Notifications? = null,
 ) {
     data class Leave(val owner: String, val action: () -> Unit)
 
-    data class Notifications(val isOn: Boolean, val set: (Boolean) -> Unit)
+    data class Notifications(val isOn: () -> Boolean, val set: (Boolean) -> Unit)
 }
 
 /**
@@ -697,15 +698,19 @@ private fun AppMenuItems(app: WebApp, actions: AppChromeActions, close: () -> Un
         }
     }
     actions.notifications?.let { notifications ->
+        val isOn = notifications.isOn()
         DropdownMenuItem(
             text = { Text(stringResource(R.string.notifications)) },
             leadingIcon = { Icon(painterResource(R.drawable.ic_notifications), contentDescription = null) },
-            trailingIcon = { Switch(checked = notifications.isOn, onCheckedChange = null) },
+            trailingIcon = { Switch(checked = isOn, onCheckedChange = null) },
             onClick = {
                 close()
-                notifications.set(!notifications.isOn)
+                notifications.set(!isOn)
             },
-            modifier = Modifier.semantics { toggleableState = ToggleableState(notifications.isOn) },
+            modifier = Modifier.semantics {
+                role = Role.Switch
+                toggleableState = ToggleableState(isOn)
+            },
         )
     }
     AppMenuItem(close, ConnectionCopy.reportProblem, R.drawable.ic_flag, action = actions.reportProblem)
@@ -845,7 +850,6 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     val online by TailnetCore.online.collectAsState()
     var notSaved by remember { mutableStateOf(false) }
     var aboutCopy by remember { mutableStateOf(false) }
-    var notificationsOn by remember(app.host) { mutableStateOf(model.push.isOn(app)) }
     val haptics = LocalHapticFeedback.current
     val announcer = remember(page) { CopyAnnouncer() }
 
@@ -863,10 +867,11 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     }
     // TalkBack hears the switch, as a reader sees the label: to the copy as it opens, and back
     // once a live page has loaded.
+    val hours24 = hours24()
     LaunchedEffect(page) {
         var was = page.copyMade.value
         page.copyMade.collect { made ->
-            if (made != null && was == null) launch { announcer.say(ConnectionCopy.showingCopy(made)) }
+            if (made != null && was == null) launch { announcer.say(ConnectionCopy.showingCopy(made, hours24 = hours24)) }
             if (made == null) aboutCopy = false
             was = made
         }
@@ -919,10 +924,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
             lock = model.lock::lock,
             aboutCopy = { aboutCopy = true },
             notifications = if (app.hasConnector) {
-                AppChromeActions.Notifications(notificationsOn) {
-                    notificationsOn = it
-                    model.push.setOn(it, app)
-                }
+                AppChromeActions.Notifications({ model.push.alerts(app) }) { model.setNotifications(it, app, context) }
             } else {
                 null
             },
@@ -930,7 +932,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
         controller,
         header,
         copy = copyMade?.takeIf { loaded }?.let { made ->
-            CopyLabel.of(made, app.sharedBy, looking, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive })
+            CopyLabel.of(made, app.sharedBy, looking, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24)
         },
     )
     val made = copyMade
@@ -938,7 +940,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
         AlertDialog(
             onDismissRequest = { aboutCopy = false },
             title = { Text(ConnectionCopy.copyTitle) },
-            text = { Text(ConnectionCopy.copyDetail(app.name, app.sharedBy, made, offline = !online, appDown = !page.copyLooksForLive)) },
+            text = { Text(ConnectionCopy.copyDetail(app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive)) },
             confirmButton = { TextButton(onClick = { aboutCopy = false }) { Text(stringResource(R.string.ok)) } },
             dismissButton = {
                 TextButton(onClick = {

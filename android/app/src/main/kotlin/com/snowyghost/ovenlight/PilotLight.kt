@@ -199,13 +199,20 @@ enum class BillingProblem(val message: String) {
     Failed("Google Play couldn’t finish the purchase. Try again in a moment."),
 }
 
+/** Play's plans for Pilot Light, or why it couldn't give them. */
+sealed interface PlayPlans {
+    data class Found(val plans: List<PilotLightPlan>) : PlayPlans
+
+    data class Failed(val problem: BillingProblem) : PlayPlans
+}
+
 /**
  * Google Play's billing, behind a seam the JVM tests fake (PlayBilling is the phone's). Made only
  * when the person opens Pilot Light or Ovenlight restores (rule 6), and connected on first use.
  */
 interface Billing {
-    /** The plans for Pilot Light, yearly first; null when Play can't be reached. */
-    suspend fun plans(): List<PilotLightPlan>?
+    /** The plans for Pilot Light, yearly first. */
+    suspend fun plans(): PlayPlans
 
     /** The subscriptions this Play account has; null when Play can't be reached. */
     suspend fun purchases(): List<PlayPurchase>?
@@ -243,6 +250,8 @@ class PilotLightStore(
     private val turnedOn: () -> Unit = {},
     /** Opens Play's page for the subscription (see [openManage]). */
     private val openManage: () -> Unit = {},
+    /** Has [settle] run in the background once there's a network, with Ovenlight closed too. */
+    private val settleLater: () -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
     /** The time of day, for a remembered computer's expiry. */
     private val clock: () -> Instant = Instant::now,
@@ -256,9 +265,10 @@ class PilotLightStore(
     private val mutablePlans = MutableStateFlow<List<PilotLightPlan>?>(null)
     val plans: StateFlow<List<PilotLightPlan>?> = mutablePlans
 
-    /** The plans couldn't be read: Play isn't on this phone or can't be reached. */
-    private val mutablePlansFailed = MutableStateFlow(false)
-    val plansFailed: StateFlow<Boolean> = mutablePlansFailed
+    private val mutablePlansProblem = MutableStateFlow<BillingProblem?>(null)
+
+    /** Why the plans couldn't be read: Play can't take payments on this phone, or can't be reached. */
+    val plansProblem: StateFlow<BillingProblem?> = mutablePlansProblem
 
     private val mutablePurchase = MutableStateFlow<PlayPurchase?>(null)
 
@@ -359,6 +369,18 @@ class PilotLightStore(
         get() = preferences.getString(ACKNOWLEDGED_KEY)
         set(value) = if (value == null) preferences.remove(ACKNOWLEDGED_KEY) else preferences.putString(ACKNOWLEDGED_KEY, value)
 
+    /** A purchase this phone made isn't settled: its payment waits, or Play didn't take its acknowledgment. */
+    val unsettled: Boolean get() = holdsOne && (token == null || acknowledged != token)
+
+    /**
+     * The background job's turn (see [settleLater]): Play is asked again, for a purchase the
+     * person made (rule 6). True once it's settled or gone, else the job goes again later.
+     */
+    suspend fun settle(): Boolean {
+        if (unsettled) restore()
+        return !unsettled
+    }
+
     /** This phone's own purchase as connectors and the relay take it. */
     val ownProof: String? get() = token?.let { "play:$it" }
 
@@ -383,8 +405,8 @@ class PilotLightStore(
     suspend fun opened(apps: List<WebApp>) {
         mutableReady.value = false
         val plans = billing().plans()
-        mutablePlans.value = plans
-        mutablePlansFailed.value = plans == null
+        mutablePlans.value = (plans as? PlayPlans.Found)?.plans
+        mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
         restore()
         // Its own purchase covers the owner, whatever the computers say.
         if (mutablePurchase.value != null) mutableReady.value = true
@@ -472,15 +494,13 @@ class PilotLightStore(
         // is on another Play account, no launch starts billing.
         holdsOne = bought != null || mutablePending.value
         if (holdsOne) boughtHere = true
-        if (bought == null) {
-            token = null
-            return
-        }
-        token = bought.token
+        token = bought?.token
         when {
+            bought == null -> {}
             bought.acknowledged -> acknowledged = bought.token
             acknowledged != bought.token -> if (billing().acknowledge(bought.token)) acknowledged = bought.token
         }
+        if (unsettled) settleLater()
     }
 
     /**
@@ -502,9 +522,10 @@ class PilotLightStore(
     /**
      * Each of the owner's computers' Pilot Light, then what each lacks: the purchase this phone
      * holds, or one another computer holds. While a computer has none the relay takes, a phone
-     * that bought on Play here asks Play at most every four hours, in case the purchase changed
-     * (a resubscribe in the Play Store, which Play refunds unless it's acknowledged within 3
-     * days, or a payment that came through, say). The computers are asked all at once.
+     * that bought on Play here, or one a computer's refused Play purchase shows the owner had, asks
+     * Play at most every four hours, in case the purchase changed (a resubscribe in the Play
+     * Store, which Play refunds unless it's acknowledged within 3 days, or a payment that came
+     * through, say). The computers are asked all at once.
      */
     suspend fun look(apps: List<WebApp>) {
         lastLook = now()
@@ -526,7 +547,10 @@ class PilotLightStore(
         }
         setComputers(found)
         forward()
-        if (boughtHere && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore()
+        val hadOne = boughtHere || mutableComputers.value.values.any { computer ->
+            (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof?.startsWith("play:") == true } == true
+        }
+        if (hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore()
     }
 
     /**
@@ -741,9 +765,10 @@ object PilotLightCopy {
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore purchases"
-    const val ON = "Pilot Light is on. Your computers have your subscription."
+    const val ON = "Pilot Light is on."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
+    const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"

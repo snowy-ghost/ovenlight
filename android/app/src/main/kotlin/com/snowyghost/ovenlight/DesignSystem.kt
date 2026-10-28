@@ -1,8 +1,10 @@
 package com.snowyghost.ovenlight
 
 import android.app.UiModeManager
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.SystemClock
+import androidx.annotation.PluralsRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -34,6 +36,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
+import java.util.Locale
 import kotlin.math.min
 import android.content.Context
 import android.os.Build
@@ -438,12 +441,11 @@ fun View.dialogWindow(): Window? = generateSequence(parent) { it.parent }.firstN
 /**
  * For a full-screen dialog that draws behind the bars (`decorFitsSystemWindows = false`): its
  * window sets the bars' icons for the theme, as the activity's does, or light mode would get
- * white icons on cream.
+ * white icons on cream. A screen that's [dark] whatever the theme gets light icons.
  */
 @Composable
-fun FullScreenDialogBars() {
+fun FullScreenDialogBars(dark: Boolean = isSystemInDarkTheme()) {
     val view = LocalView.current
-    val dark = isSystemInDarkTheme()
     DisposableEffect(view, dark) {
         view.dialogWindow()?.let { window ->
             WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -466,3 +468,14 @@ fun FieldWarning(message: String) {
         Text(message)
     }
 }
+
+/**
+ * A plural by English's rules whatever the phone's language, since the words are English only:
+ * Android otherwise picks by the phone's, where 21 can be "one".
+ */
+fun Context.englishQuantity(@PluralsRes id: Int, count: Int, vararg args: Any): String =
+    createConfigurationContext(Configuration(resources.configuration).apply { setLocale(Locale.US) }).resources.getQuantityString(id, count, *args)
+
+/** [englishQuantity] in a composable. */
+@Composable
+fun englishPluralResource(@PluralsRes id: Int, count: Int, vararg args: Any): String = LocalContext.current.englishQuantity(id, count, *args)

@@ -31,42 +31,44 @@ class PlayBilling(context: Context, private val updated: (PurchaseUpdate) -> Uni
     @Volatile
     private var details: ProductDetails? = null
 
-    private suspend fun connected(): Boolean {
-        if (client.isReady) return true
-        val done = CompletableDeferred<Boolean>()
+    private val connection = SharedConnection { done ->
         client.startConnection(object : BillingClientStateListener {
-            override fun onBillingSetupFinished(result: BillingResult) {
-                done.complete(result.responseCode == BillingResponseCode.OK)
-            }
+            override fun onBillingSetupFinished(result: BillingResult) = done(result.responseCode)
 
-            override fun onBillingServiceDisconnected() {
-                done.complete(false)
-            }
+            override fun onBillingServiceDisconnected() = done(BillingResponseCode.SERVICE_DISCONNECTED)
         })
-        return done.await()
     }
 
-    override suspend fun plans(): List<PilotLightPlan>? {
-        if (!connected()) return null
+    /** Why Play can't be asked, or null once it's connected. */
+    private suspend fun connected(): BillingProblem? {
+        if (client.isReady) return null
+        return connection.await().takeIf { it != BillingResponseCode.OK }?.let(::problem)
+    }
+
+    override suspend fun plans(): PlayPlans {
+        connected()?.let { return PlayPlans.Failed(it) }
         val product = QueryProductDetailsParams.Product.newBuilder().setProductId(PilotLightStore.PRODUCT).setProductType(BillingClient.ProductType.SUBS).build()
-        val answer = CompletableDeferred<ProductDetails?>()
+        val answer = CompletableDeferred<Pair<Int, ProductDetails?>>()
         client.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(listOf(product)).build()) { result, found ->
-            answer.complete(found.productDetailsList.firstOrNull().takeIf { result.responseCode == BillingResponseCode.OK })
+            answer.complete(result.responseCode to found.productDetailsList.firstOrNull())
         }
-        val details = answer.await() ?: return null
+        val (code, details) = answer.await()
+        if (code != BillingResponseCode.OK) return PlayPlans.Failed(problem(code))
+        // Play answered without the product: it isn't sold to this phone's account.
+        details ?: return PlayPlans.Failed(BillingProblem.Unavailable)
         this.details = details
-        return PilotLightPlans.from(
+        return PlayPlans.Found(PilotLightPlans.from(
             details.subscriptionOfferDetails.orEmpty().map { offer ->
                 PilotLightPlans.Offer(
                     offer.basePlanId, offer.offerId, offer.offerToken,
                     offer.pricingPhases.pricingPhaseList.map { PilotLightPlans.Phase(it.formattedPrice, it.priceAmountMicros, it.billingPeriod) },
                 )
             },
-        )
+        ))
     }
 
     override suspend fun purchases(): List<PlayPurchase>? {
-        if (!connected()) return null
+        if (connected() != null) return null
         val answer = CompletableDeferred<List<PlayPurchase>?>()
         client.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build()) { result, purchases ->
             answer.complete(purchases.map(::purchase).takeIf { result.responseCode == BillingResponseCode.OK })
@@ -86,7 +88,7 @@ class PlayBilling(context: Context, private val updated: (PurchaseUpdate) -> Uni
     }
 
     override suspend fun acknowledge(token: String): Boolean {
-        if (!connected()) return false
+        if (connected() != null) return false
         val answer = CompletableDeferred<Boolean>()
         client.acknowledgePurchase(AcknowledgePurchaseParams.newBuilder().setPurchaseToken(token).build()) { result ->
             answer.complete(result.responseCode == BillingResponseCode.OK)
@@ -119,4 +121,22 @@ class PlayBilling(context: Context, private val updated: (PurchaseUpdate) -> Uni
             purchase.isAcknowledged, purchase.isAutoRenewing,
         )
     }
+}
+
+/**
+ * One attempt to connect at a time, which every caller meanwhile waits on, and a new one once it
+ * ends. [start] begins an attempt and reports its response code, maybe more than once.
+ */
+internal class SharedConnection(private val start: (done: (Int) -> Unit) -> Unit) {
+    private var attempt: CompletableDeferred<Int>? = null
+
+    suspend fun await(): Int = synchronized(this) {
+        attempt ?: CompletableDeferred<Int>().also { mine ->
+            attempt = mine
+            start { code ->
+                synchronized(this) { if (attempt === mine) attempt = null }
+                mine.complete(code)
+            }
+        }
+    }.await()
 }

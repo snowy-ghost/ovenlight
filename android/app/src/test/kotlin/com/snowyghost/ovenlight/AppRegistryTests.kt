@@ -159,6 +159,13 @@ class AppRegistryTests {
         }
     }
 
+    /** An address saved as it was typed, before Add App wrote it as WebView reports it, reads as WebView would report it. */
+    @Test
+    fun testAStartPageSavedAsTypedReadsAsWebViewWritesIt() {
+        File(dir, "apps.json").writeText("""[{"id":"${UUID.randomUUID()}","name":"Notes","startURL":"https://Notes.tail1234.ts.net","dataStoreID":"${UUID.randomUUID()}"}]""")
+        assertEquals(URI("https://notes.tail1234.ts.net/"), offlineRegistry(dir).apps.single().startURL)
+    }
+
     @Test
     fun testDecodesEachAppOnItsOwnAndFillsInWhatsMissing() {
         val json = """

@@ -56,6 +56,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -69,9 +70,8 @@ import kotlinx.coroutines.withContext
 class OvenlightApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        // The core's proxy listens before any WebView exists.
+        // WebView and the core start for Ovenlight's screen or the work that needs them, not for every push.
         TailnetCore.start(this)
-        WebViewSetup.start(this)
         CopyStore.start(this)
         model = AppModel(this)
     }
@@ -147,18 +147,18 @@ class AppModel(context: Context) {
     )
     private val notices = AndroidNotices(context)
     private val firebase = FirebasePush(context)
-    val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), log = { OvenlightLog.i(it) })
+    val push = PushRegistration(pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, log = { OvenlightLog.i(it) })
     private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences)) { record ->
         record?.let { mailbox.revoke(it) }
-        mailbox.backgroundWork(15.seconds)
+        // Firebase gives a message about 10 seconds (OvenlightMessagingService): a job finishes what doesn't fit.
+        if (!mailbox.backgroundWork(6.seconds)) BackgroundJobs.fetchCopies(context)
     }
 
     /** The line before Android's notification question, while it shows (see [askForNotifications]). */
     val notificationPrompt = MutableStateFlow<String?>(null)
     private val relay = PilotLightRelay.url(preferences, BuildConfig.DEBUG)
-    private val box = Mailbox(
-        relay, PilotLightRelay.session(relay), CopyStore.shared, MailboxLedger(File(pilotLightFiles, "mailbox.json")), File(pilotLightFiles, "mailbox"), Sealing.GoCore,
-    )
+    private val ledger = MailboxLedger(File(pilotLightFiles, "mailbox.json"))
+    private val box = Mailbox(relay, PilotLightRelay.session(relay), CopyStore.shared, ledger, File(pilotLightFiles, "mailbox"), Sealing.GoCore)
 
     val registry: AppRegistry = AppRegistry(
         ovenlight, session = nodes::fetch,
@@ -173,7 +173,7 @@ class AppModel(context: Context) {
     /** The mailbox's fetches, which phase 2's wakes call too (see [MailboxRefresh]). */
     val mailbox = MailboxRefresh(
         box, pushKeys, Sealing.GoCore, CopyStore.shared, apps = { registry.apps }, accessEnded = guests::accessEnded, scope,
-        hasPilotLight = push::hasPilotLight, online = { TailnetCore.online.value }, log = { OvenlightLog.i(it) },
+        hasPilotLight = push::hasPilotLight, online = { TailnetCore.online.value }, closePages = { guests.closePages(listOf(it)) }, log = { OvenlightLog.i(it) },
     ).also {
         pool.mailbox = it
         guests.starters = it
@@ -198,9 +198,11 @@ class AppModel(context: Context) {
         notificationsAllowed = { Build.VERSION.SDK_INT < 33 || RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS) },
         turnedOn = { push.registerAgain() },
         openManage = { PilotLightStore.openManage(context) },
+        settleLater = { BackgroundJobs.settle(context) },
         now = SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) },
-    )
+    // A restart forgets the job; the next process asks for it again.
+    ).also { if (it.unsettled) BackgroundJobs.settle(context) }
 
     /** Ovenlight's own rating question at a moment of success, in the phone's local days (see [RatingPrompt]). */
     val rating = RatingPrompt(preferences, BuildConfig.VERSION_NAME) { LocalDate.now().toEpochDay() }
@@ -261,8 +263,33 @@ class AppModel(context: Context) {
         if (!firebase.registered(address)) push.addressChanged(address)
     }
 
+    private val mutableNotificationsEnabled = MutableStateFlow(notices.enabled)
+
+    /** Android shows Ovenlight's notifications at all, as it last said. */
+    val notificationsEnabled: StateFlow<Boolean> = mutableNotificationsEnabled
+
     /** Android blocked or allowed Ovenlight's notifications or a channel, or the person answered its question. */
-    fun notificationsChanged() = push.registerAgain()
+    fun notificationsChanged() {
+        mutableNotificationsEnabled.value = notices.enabled
+        push.registerAgain()
+    }
+
+    /**
+     * An app menu's Notifications switch. Turned on while Android blocks them, it asks Android
+     * where it still can, else opens Ovenlight's notification settings there.
+     */
+    fun setNotifications(on: Boolean, app: WebApp, context: Context) {
+        push.setOn(on, app)
+        if (!on || push.alerts(app)) return
+        if (!notices.enabled && Build.VERSION.SDK_INT >= 33 && !RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS)) {
+            push.asked()
+            RuntimePermissions.request(context, listOf(Manifest.permission.POST_NOTIFICATIONS), refusedForGood = { RuntimePermissions.openNotificationSettings(context) }) {
+                notificationsChanged()
+            }
+        } else {
+            RuntimePermissions.openNotificationSettings(context, PushChannels.app(app.host).takeIf { notices.enabled })
+        }
+    }
 
     /**
      * The person closed an app, [opened] or not. Once it has finished closing, the rating prompt
@@ -310,7 +337,7 @@ class AppModel(context: Context) {
      * iPhone's question for a guest does.
      */
     private fun askForNotifications() {
-        if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || notificationPrompt.value != null) return
+        if (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || notificationPrompt.value != null || notificationPromptPutAside) return
         push.askWhenClear({ registry.apps }, Build.VERSION.SDK_INT, router::afterClear) { app -> notificationPrompt.value = PushCopy.prompt(app.sharedBy, app.name) }
     }
 
@@ -319,6 +346,14 @@ class AppModel(context: Context) {
         notificationPrompt.value = null
         push.asked()
     }
+
+    /** The line was put aside without Android's question, which it asks again at the next launch. */
+    fun notificationPromptDismissed() {
+        notificationPrompt.value = null
+        notificationPromptPutAside = true
+    }
+
+    private var notificationPromptPutAside = false
 
     init {
         // A message that starts the process finds Firebase started, while this phone has an address.
@@ -334,7 +369,7 @@ class AppModel(context: Context) {
         nodes.owner.launcherApps = { registry.apps }
         nodes.appsForCopies = { registry.apps }
         nodes.openApp = { router.openOrOpening }
-        nodes.onAnswered = { push.registerAll(registry.apps) }
+        nodes.onAnswered = { push.registerAll() }
         nodes.onLooked = { node, answered ->
             mailbox.afterLook(registry.apps.filter { nodes.node(it) === node }, answered)
             // A claim waiting for its computer goes on once the computer answers.
@@ -345,7 +380,7 @@ class AppModel(context: Context) {
                 router.appsChanged(apps)
                 launch { guests.collectOrphans() }
                 // An app discovered or shared after its computer answered registers now, not at the next look.
-                push.registerAll(apps)
+                push.registerAll()
             }
         }
         // Copies the mailbox staged while the phone was locked open once it's unlocked.
@@ -411,7 +446,10 @@ class AppModel(context: Context) {
             // Leftovers from apps removed while their web view was still closing.
             delay(5.seconds)
             registry.sweepUnusedDataStores()
-            if (registry.readInFull && nodes.memberships.readInFull) push.sweep(registry.apps, nodes.memberships.memberships)
+            if (registry.readInFull && nodes.memberships.readInFull) {
+                push.sweep(registry.apps, nodes.memberships.memberships)
+                withContext(Dispatchers.IO) { pushKeys.slots()?.let(ledger::keep) }
+            }
         }
     }
 
@@ -435,6 +473,8 @@ class AppModel(context: Context) {
         registry.reloadIfFailed()
         nodes.memberships.reloadIfFailed()
         TailnetCore.reportNetwork()
+        // Back from Android's settings, say.
+        mutableNotificationsEnabled.value = notices.enabled
         // Before the looks that follow, whose answers register each app again.
         push.cameToFront()
         nodes.didBecomeActive()
@@ -819,22 +859,48 @@ private fun DialogLayer(model: AppModel) {
         }
         AddAppView(model, onClose = { if (router.sheet.value == RootSheet.AddApp) router.sheet.value = null })
     }
-    val prompt by model.notificationPrompt.collectAsState()
     val context = LocalContext.current
-    prompt?.let { line ->
-        AlertDialog(
-            onDismissRequest = model::notificationPromptAnswered,
-            text = { Text(line) },
-            confirmButton = {
-                TextButton(onClick = {
-                    model.notificationPromptAnswered()
-                    if (Build.VERSION.SDK_INT >= 33) RuntimePermissions.request(context, listOf(Manifest.permission.POST_NOTIFICATIONS)) { model.notificationsChanged() }
-                }) { Text(stringResource(R.string.continue_button)) }
-            },
-        )
+    val prompt = model.notificationPrompt.collectAsState().value
+    val rating = model.rating.shown.collectAsState().value
+    val shown = model.guests.notice.collectAsState().value
+    // One dialog at a time, in this order, as one app's close can queue all three: the others wait their turn.
+    when {
+        shown != null -> {
+            val done = { model.guests.notice.value = null }
+            AlertDialog(
+                onDismissRequest = done,
+                title = { Text(shown.title) },
+                text = { Text(shown.message) },
+                confirmButton = {
+                    // A join waiting for another name brings its screen back to the name field.
+                    val invite = shown.invite
+                    if (invite != null) {
+                        TextButton(onClick = {
+                            done()
+                            router.present(RootSheet.Join(JoinRequest(Result.success(invite))))
+                        }) { Text(ConnectionCopy.chooseName) }
+                    } else {
+                        TextButton(onClick = done) { Text(stringResource(R.string.ok)) }
+                    }
+                },
+                dismissButton = shown.invite?.let { { TextButton(onClick = done) { Text(stringResource(R.string.not_now)) } } },
+            )
+        }
+        prompt != null -> {
+            AlertDialog(
+                onDismissRequest = model::notificationPromptDismissed,
+                text = { Text(prompt) },
+                dismissButton = { TextButton(onClick = model::notificationPromptDismissed) { Text(stringResource(R.string.not_now)) } },
+                confirmButton = {
+                    TextButton(onClick = {
+                        model.notificationPromptAnswered()
+                        if (Build.VERSION.SDK_INT >= 33) RuntimePermissions.request(context, listOf(Manifest.permission.POST_NOTIFICATIONS)) { model.notificationsChanged() }
+                    }) { Text(stringResource(R.string.continue_button)) }
+                },
+            )
+        }
+        rating -> RatingDialog(answered = model.rating::answered)
     }
-    val rating by model.rating.shown.collectAsState()
-    if (rating) RatingDialog(answered = model.rating::answered)
     // After a purchase, Android's own question, before Pilot Light's test notification, as the iPhone asks.
     val pilotLightQuestion by model.pilotLight.notificationQuestion.collectAsState()
     LaunchedEffect(pilotLightQuestion) {
@@ -847,27 +913,5 @@ private fun DialogLayer(model: AppModel) {
             model.notificationsChanged()
             model.pilotLight.notificationsAnswered(allowed)
         }
-    }
-    val notice by model.guests.notice.collectAsState()
-    notice?.let { shown ->
-        val done = { model.guests.notice.value = null }
-        AlertDialog(
-            onDismissRequest = done,
-            title = { Text(shown.title) },
-            text = { Text(shown.message) },
-            confirmButton = {
-                // A join waiting for another name brings its screen back to the name field.
-                val invite = shown.invite
-                if (invite != null) {
-                    TextButton(onClick = {
-                        done()
-                        router.present(RootSheet.Join(JoinRequest(Result.success(invite))))
-                    }) { Text(ConnectionCopy.chooseName) }
-                } else {
-                    TextButton(onClick = done) { Text(stringResource(R.string.ok)) }
-                }
-            },
-            dismissButton = shown.invite?.let { { TextButton(onClick = done) { Text(stringResource(R.string.not_now)) } } },
-        )
     }
 }

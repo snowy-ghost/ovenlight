@@ -32,6 +32,10 @@ import java.net.URI
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -207,6 +211,17 @@ class JoinViewsTests {
         // Gone since, however it went (Remove app, or its access ended), the same invite asks again.
         state = state.copy(apps = emptyList())
         inEveryLook(ConnectionCopy.joinTitle("Riley", "Echo Board"), "Join")
+    }
+
+    /** A label that wraps, at twice the text size, grows its button rather than losing its second line. */
+    @Test
+    fun testALongButtonLabelGrowsItsButton() {
+        val name = "Echo Board for the Whole Neighborhood"
+        state = JoinState(preflight = { Preflight.AlreadyAdded(echo.copy(name = name)) })
+        look.value = Look.LargeText
+        show(JoinRequest(Result.success(invite.copy(name = name))))
+        val button = composeRule.onNode(hasClickAction() and hasText("Open $name")).getBoundsInRoot()
+        assertTrue("${button.height}", button.height > 56.dp)
     }
 
     @Test

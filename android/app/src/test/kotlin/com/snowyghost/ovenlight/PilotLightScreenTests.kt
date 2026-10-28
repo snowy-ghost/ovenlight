@@ -1,11 +1,18 @@
 package com.snowyghost.ovenlight
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -38,12 +45,44 @@ class PilotLightScreenTests {
 
     private fun inEveryLook(check: () -> Unit) = composeRule.inEveryLook(look) { check(); composeRule.checkAccessibility() }
 
+    /** The line for the owner's agent asks for notifications only while Pilot Light is off: once on, none are refused. */
+    @Test
+    fun testTheAgentLineShowsOnlyWhilePilotLightIsOff() {
+        val computers = mapOf("book-club.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = listOf(PilotLightStatus.AppCounts("book-club")))))
+        var active by mutableStateOf(false)
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = active, boughtHere = true, plans = listOf(yearly), computers = computers), onBack = {}) } }
+        assertShows(PilotLightCopy.COPY_LINE)
+        active = true
+        assertLacks(PilotLightCopy.COPY_LINE)
+    }
+
+    /** Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did. */
+    @Test
+    fun testComingBackToTheScreenAsksPlayAgain() {
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }
+            override val lifecycle get() = registry
+        }
+        var restored = 0
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, restore = { restored++ }), onBack = {}) }
+            }
+        }
+        composeRule.runOnIdle { assertEquals(0, restored) }
+        composeRule.runOnIdle {
+            owner.registry.currentState = Lifecycle.State.STARTED
+            owner.registry.currentState = Lifecycle.State.RESUMED
+        }
+        composeRule.runOnIdle { assertEquals(1, restored) }
+    }
+
     @Test
     fun testAPlayPurchaseHereCanBeManaged() {
         var managed = 0
         show(PilotLightScreenState(active = true, boughtHere = true, plans = listOf(yearly, monthly), manage = { managed++ }))
         inEveryLook {
-            assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE)
+            assertShows("Pilot Light is on.", PilotLightCopy.MANAGE)
             assertLacks(PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, "Yearly")
         }
         composeRule.onNodeWithText(PilotLightCopy.MANAGE).performScrollTo().performClick()
@@ -81,6 +120,38 @@ class PilotLightScreenTests {
             assertShows(PilotLightCopy.HEADLINE, PilotLightCopy.RESTORE)
             assertLacks("Yearly", PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.ON, PilotLightCopy.MANAGED_ELSEWHERE)
         }
+    }
+
+    /** Play out of reach says so, with Try again; only a phone whose Play can't take payments hears it's unavailable. */
+    @Test
+    fun testPlansPlayCouldNotGiveSayWhy() {
+        var retried = 0
+        val state = mutableStateOf(PilotLightScreenState(plansProblem = BillingProblem.Offline, retry = { retried++ }))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state.value, onBack = {}) } }
+        inEveryLook {
+            assertShows(BillingProblem.Offline.message, "Try again")
+            assertLacks(PilotLightCopy.UNAVAILABLE)
+        }
+        composeRule.onNodeWithText("Try again").performScrollTo().performClick()
+        assertEquals(1, retried)
+        state.value = state.value.copy(plansProblem = BillingProblem.Unavailable)
+        assertShows(PilotLightCopy.UNAVAILABLE)
+        assertLacks(BillingProblem.Offline.message, "Try again")
+    }
+
+    /** Pilot Light on while Android blocks Ovenlight's notifications: one line says so, with the way to its settings. */
+    @Test
+    fun testBlockedNotificationsAreNamedWhilePilotLightIsOn() {
+        var opened = 0
+        val state = mutableStateOf(PilotLightScreenState(active = true, boughtHere = true, notificationsOff = true, openNotificationSettings = { opened++ }))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state.value, onBack = {}) } }
+        inEveryLook { assertShows(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings") }
+        composeRule.onNodeWithText("Open settings").performScrollTo().performClick()
+        assertEquals(1, opened)
+        state.value = state.value.copy(notificationsOff = false)
+        assertLacks(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings")
+        state.value = PilotLightScreenState(notificationsOff = true, plans = listOf(yearly, monthly))
+        assertLacks(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings")
     }
 
     @Test

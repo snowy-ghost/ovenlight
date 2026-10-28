@@ -38,11 +38,13 @@ import java.net.URI
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -96,7 +98,12 @@ class PageEdgesTests {
 
     @Before
     fun setUp() {
-        runBlocking { withTimeout(30_000) { WebViewSetup.state.first { it == WebViewSetup.State.Ready } } }
+        check(
+        runBlocking {
+            withContext(Dispatchers.Main) { WebViewSetup.start(InstrumentationRegistry.getInstrumentation().targetContext) }
+            withTimeout(30_000) { WebViewSetup.ready() }
+        },
+    )
         instrumentation.addMonitor(started)
         composeRule.runOnUiThread {
             val activity = composeRule.activity
@@ -106,7 +113,7 @@ class PageEdgesTests {
             // No camera or microphone for these pages: Android's permission is never held.
             val capture = PageCapture(
                 app, ownersHosts = { emptySet() }, isLocked = { locked.value }, isOnScreen = { shown }, scope = scope,
-                permissions = { _, _, done -> done(false) }, holds = { false }, stillCapturing = { false }, destroy = {},
+                permissions = { _, _, done -> done(false) }, holds = { false }, stillCapturing = { _ -> false }, destroy = {},
             )
             edges = PageEdges(
                 app, view, activity, scope, locked, lifecycle, capture, isShown = { shown },

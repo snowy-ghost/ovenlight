@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -94,7 +95,12 @@ class OpenPageTests {
 
     @Before
     fun setUp() {
-        runBlocking { withTimeout(30_000) { WebViewSetup.state.first { it == WebViewSetup.State.Ready } } }
+        check(
+        runBlocking {
+            withContext(Dispatchers.Main) { WebViewSetup.start(InstrumentationRegistry.getInstrumentation().targetContext) }
+            withTimeout(30_000) { WebViewSetup.ready() }
+        },
+    )
         runBlocking { model.lock.unlock(fingerprint) }
         lockAfter = model.lock.lockAfterSeconds
         model.lock.lockAfterSeconds = 300

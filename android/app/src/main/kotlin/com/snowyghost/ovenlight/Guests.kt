@@ -325,9 +325,9 @@ sealed class Preflight {
 
 /**
  * What a failed join leaves: the phase to show, and whether the invite stops waiting
- * (`GuestManager.fail` on iOS). An invite for an app already here that couldn't be claimed
- * again (an old link) still leaves the app, so it reads as joined rather than failed. Only a
- * retryable failure with no such app keeps the invite for Try Again.
+ * (`GuestManager.fail` on iOS). An invite for an app already here still leaves the app, so it
+ * reads as joined rather than failed. A retryable failure keeps the invite: for Try Again, or,
+ * with the app here, for its claim to go on once the computer wakes ([GuestManager.accessEnded]).
  */
 data class JoinFailure(val phase: JoinPhase, val dropsInvite: Boolean) {
     companion object {
@@ -340,7 +340,7 @@ data class JoinFailure(val phase: JoinPhase, val dropsInvite: Boolean) {
                 apps.firstOrNull { !it.isStarter && it.membershipID == membershipID && Discovery.normalizedHost(it.host) == host }
             }
             val phase = existing?.let { JoinPhase.Joined(it.id) } ?: JoinPhase.Failed(error)
-            return JoinFailure(phase, dropsInvite = !(error.isRetryable && existing == null))
+            return JoinFailure(phase, dropsInvite = !error.isRetryable)
         }
     }
 }

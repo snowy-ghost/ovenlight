@@ -10,6 +10,8 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import android.provider.Settings
 import android.webkit.PermissionRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,8 +60,8 @@ class PageCapture(
     private val permissions: (List<String>, (List<String>) -> Unit, (Boolean) -> Unit) -> Unit,
     /** Whether Ovenlight holds this runtime permission now, without asking. */
     private val holds: (String) -> Boolean,
-    /** Whether Ovenlight still records or holds a camera ([CaptureMonitor]). */
-    private val stillCapturing: () -> Boolean,
+    /** Whether Ovenlight still records, or with [camera] holds a camera ([CaptureMonitor]). */
+    private val stillCapturing: (camera: Boolean) -> Boolean,
     /** Ends the page's view for good: the pool drops it. */
     private val destroy: () -> Unit,
 ) {
@@ -98,8 +100,8 @@ class PageCapture(
     /** Reaches the page script, which stops its tracks and its frames' (see [PageBridge]). */
     private var stopTracks: (() -> Unit)? = null
 
-    /** Granted capture since the page's last load, so it may hold a stream. */
-    private var granted = false
+    /** What capture was granted since the page's last load, so what stream it may hold. */
+    private var granted = emptySet<String>()
 
     fun onPermissionRequest(request: PermissionRequest) {
         val resources = request.resources.filter { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE || it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }.toSet()
@@ -163,7 +165,7 @@ class PageCapture(
         denied.clear()
         deniedByAndroid.clear()
         stopTracks = null
-        granted = false
+        granted = emptySet()
         dropPending()
     }
 
@@ -179,13 +181,14 @@ class PageCapture(
         offInSettings.clear()
         refused.value = null
         dropPending()
-        if (!granted) return
+        if (granted.isEmpty()) return
+        val camera = PermissionRequest.RESOURCE_VIDEO_CAPTURE in granted
         scope.launch {
             // A camera takes a moment to close once its tracks stop (half a second on the
             // emulator), and the system lists it until then.
             repeat((STOP_WAIT_MILLIS / CHECK_EVERY_MILLIS).toInt()) {
                 delay(CHECK_EVERY_MILLIS)
-                if (isOnScreen() || !stillCapturing()) return@launch
+                if (isOnScreen() || !stillCapturing(camera)) return@launch
             }
             OvenlightLog.w("${app.host}: still capturing after the stop, so its view goes")
             destroy()
@@ -202,7 +205,7 @@ class PageCapture(
     private fun finish(request: PermissionRequest, resources: Set<String>?) {
         pending = null
         if (resources == null) return request.deny()
-        granted = true
+        granted += resources
         request.grant(resources.toTypedArray())
     }
 
@@ -233,8 +236,8 @@ class PageCapture(
 
 /**
  * Whether Ovenlight still records or holds a camera. Android lists only the calling app's own
- * recordings; a camera is unavailable while any app holds it, and while Ovenlight is in front
- * that is Ovenlight.
+ * recordings. A camera is unavailable while any app holds it, so only one taken while Ovenlight
+ * was in front counts as Ovenlight's: another app's, taken while Ovenlight was away, doesn't.
  */
 object CaptureMonitor {
     private val unavailable = mutableSetOf<String>()
@@ -250,13 +253,13 @@ object CaptureMonitor {
             }
 
             override fun onCameraUnavailable(cameraId: String) {
-                unavailable += cameraId
+                if (ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) unavailable += cameraId
             }
         }, Handler(Looper.getMainLooper()))
     }
 
-    fun capturing(context: Context): Boolean =
-        context.getSystemService(AudioManager::class.java)?.activeRecordingConfigurations?.isNotEmpty() == true || unavailable.isNotEmpty()
+    fun capturing(context: Context, camera: Boolean): Boolean =
+        context.getSystemService(AudioManager::class.java)?.activeRecordingConfigurations?.isNotEmpty() == true || (camera && unavailable.isNotEmpty())
 }
 
 /**
@@ -289,6 +292,12 @@ object RuntimePermissions {
     /** Ovenlight's page in the phone's Settings, where its permissions are. */
     fun openSettings(context: Context) =
         context.startOrFalse(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+
+    /** Ovenlight's notification settings in the phone's Settings, at [channel]'s when there is one. */
+    fun openNotificationSettings(context: Context, channel: String? = null) {
+        val intent = if (channel == null) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS) else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+        if (!context.startOrFalse(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))) openSettings(context)
+    }
 
     private fun askedKey(permission: String) = "askedPermission.$permission"
 }

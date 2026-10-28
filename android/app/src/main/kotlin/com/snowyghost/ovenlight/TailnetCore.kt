@@ -49,17 +49,23 @@ class ProxyAuth(private val routeKey: String, private val secret: String) : Auth
 }
 
 /**
- * The Go core's Android side: it starts the core and its local proxy, answers its
- * questions about the phone's network, and tells it when the default network changes.
+ * The Go core's Android side: it starts the core and its local proxy on first use (WebView's
+ * proxy override, a node, a fetch), answers its questions about the phone's network, and tells
+ * it when the default network changes.
  */
 object TailnetCore : Platform, TailnetClients {
+    private class Listener(val address: String, val secret: String, val realm: String)
+
+    private val started = lazy {
+        Core.init(this, BuildConfig.DEBUG)
+        Listener(Core.proxyAddress(), Core.proxySecret(), Core.proxyRealm()).also { reportNetwork() }
+    }
+    private val listener by started
+
     /** "127.0.0.1:<port>", for the WebView proxy override and OkHttp. */
-    lateinit var proxyAddress: String
-        private set
-    lateinit var proxySecret: String
-        private set
-    lateinit var proxyRealm: String
-        private set
+    val proxyAddress: String get() = listener.address
+    val proxySecret: String get() = listener.secret
+    val proxyRealm: String get() = listener.realm
 
     private lateinit var connectivity: ConnectivityManager
 
@@ -68,11 +74,8 @@ object TailnetCore : Platform, TailnetClients {
     /** The phone has a default network that offers the internet, as iOS's satisfied path: not in airplane mode or with no signal. */
     val online: StateFlow<Boolean> = mutableOnline
 
+    /** Watches the phone's network; the core itself waits for its first use. */
     fun start(context: Context) {
-        Core.init(this, BuildConfig.DEBUG)
-        proxyAddress = Core.proxyAddress()
-        proxySecret = Core.proxySecret()
-        proxyRealm = Core.proxyRealm()
         connectivity = context.getSystemService(ConnectivityManager::class.java)
         mutableOnline.value = hasInternet(connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities))
         connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -83,7 +86,7 @@ object TailnetCore : Platform, TailnetClients {
             // Only when no network takes over: a new default arrives with its own capabilities.
             override fun onLost(network: Network) {
                 mutableOnline.value = false
-                reports.execute { Core.networkChanged("", "", "") }
+                reports.execute { report(null) }
             }
         })
     }
@@ -96,15 +99,15 @@ object TailnetCore : Platform, TailnetClients {
      * thread as the network callback's own reports, so they arrive in order.
      */
     fun reportNetwork() {
-        reports.execute {
-            val properties = connectivity.activeNetwork?.let(connectivity::getLinkProperties)
-            if (properties == null) Core.networkChanged("", "", "") else report(properties)
-        }
+        reports.execute { report(connectivity.activeNetwork?.let(connectivity::getLinkProperties)) }
     }
 
     private val reports = Executors.newSingleThreadExecutor()
 
-    private fun report(properties: LinkProperties) {
+    /** Only to a core that has started, whose start reports the network then. */
+    private fun report(properties: LinkProperties?) {
+        if (!started.isInitialized()) return
+        if (properties == null) return Core.networkChanged("", "", "")
         // A directly connected default route, as cellular often has, reports 0.0.0.0 or :: as
         // its gateway, which the port mapper would then probe: only a real next hop counts.
         val defaults = properties.routes.filter { it.isDefaultRoute && it.hasGateway() }
@@ -154,6 +157,7 @@ object TailnetCore : Platform, TailnetClients {
     }
 
     override fun newNode(id: String, directory: File, hostName: String, controlURL: String, authKey: String): TailnetNode {
+        started.value // The core starts with its first node.
         val node = Core.newNode(id, directory.path, hostName, controlURL, authKey)
         return object : TailnetNode {
             override fun start() = node.start()
@@ -165,7 +169,12 @@ object TailnetCore : Platform, TailnetClients {
         }
     }
 
-    override fun forget(membershipID: String) = Core.clearRoute("node-$membershipID")
+    override fun forget(membershipID: String) = clearRoute("node-$membershipID")
+
+    /** A core that hasn't started has no routes to clear. */
+    fun clearRoute(routeKey: String) {
+        if (started.isInitialized()) Core.clearRoute(routeKey)
+    }
 
     /**
      * Fetches through the proxy with [routeKey], answering its challenge up front. Null when

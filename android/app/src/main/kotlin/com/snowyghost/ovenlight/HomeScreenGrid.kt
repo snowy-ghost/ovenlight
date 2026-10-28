@@ -418,6 +418,7 @@ fun HomeScreenGrid(
                     val menuLabel = stringResource(R.string.launcher_show_menu)
                     val newLabel = stringResource(R.string.launcher_new)
                     val offlineLabel = stringResource(R.string.launcher_offline)
+                    val hours24 = hours24()
                     order.forEachIndexed { index, app ->
                         key(app.id) {
                             val slot = center(index) - half
@@ -461,7 +462,7 @@ fun HomeScreenGrid(
                                     .focusable()
                                     .clearAndSetSemantics {
                                         contentDescription = app.sharedBy?.let { "${app.name}, ${ConnectionCopy.sharedBy(it)}" } ?: app.name
-                                        val states = listOfNotNull(if (app.isNew) newLabel else null, if (isOffline) copyMade?.let { ConnectionCopy.copyFrom(it) } ?: offlineLabel else null)
+                                        val states = listOfNotNull(if (app.isNew) newLabel else null, if (isOffline) copyMade?.let { ConnectionCopy.copyFrom(it, hours24 = hours24) } ?: offlineLabel else null)
                                         if (states.isNotEmpty()) stateDescription = states.joinToString(", ")
                                         onClick(label = openLabel) { open(app); true }
                                         onLongClick(label = menuLabel) { menuFor = app.id; true }

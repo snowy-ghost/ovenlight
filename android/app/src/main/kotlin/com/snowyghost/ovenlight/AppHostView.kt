@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -180,6 +181,9 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     }
     // Behind three-button navigation: the page's background, or the covers' until it shows.
     val behindButtons = if (showing == Cover.None) color(look.background) ?: plain else plain
+    // The page takes nothing until it has loaded, or while sign-in or approval covers its copy:
+    // no touches, and TalkBack doesn't reach it either. The placeholder or overlay over it does.
+    val covered = !loaded || showing is Cover.Node
     SystemBarIcons(band, behindButtons)
     Box(Modifier.backShrink(back, origin).fillMaxSize().background(color(look.background) ?: plain)) {
         // No page runs under the status bar or the handle, which lives in this band.
@@ -192,11 +196,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 // keyboard reaches the page without a tap first.
                 factory = { page.attach(activity); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
                 modifier = if (look.cover) Modifier.fillMaxSize() else Modifier.fillMaxSize().windowInsetsPadding(insideBars),
+                update = { it.importantForAccessibility = if (covered) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO },
             )
-            // The page takes no touches until it has loaded, or while sign-in or approval covers its
-            // copy; the placeholder or overlay over it does. Its background keeps an empty web
-            // view's white from showing as the covers fade.
-            if (!loaded || showing is Cover.Node) Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
+            // Its background keeps an empty web view's white from showing as the covers fade.
+            if (covered) Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
             AnimatedContent(
                 targetState = showing,
                 transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) },
@@ -326,7 +329,7 @@ private fun LoadErrorView(icon: Int, title: String, message: String, retry: (() 
         Text(title, Modifier.padding(top = 16.dp).semantics { heading() }, style = OvenType.displayTitle, textAlign = TextAlign.Center)
         Text(message, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         retry?.let {
-            Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 640.dp).fillMaxWidth().height(56.dp)) {
+            Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 640.dp).fillMaxWidth().heightIn(min = 56.dp)) {
                 Text(stringResource(R.string.try_again), style = MaterialTheme.typography.titleMedium)
             }
         }

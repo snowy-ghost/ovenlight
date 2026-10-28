@@ -22,9 +22,11 @@ import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 
 /**
- * Starts WebView behind the lock and readies it for apps: nothing else touches WebView
+ * Starts WebView behind the lock and readies it for apps, once Ovenlight's screen or work that
+ * needs WebView asks: a process Android starts for a push alone loads none. Nothing else touches WebView
  * before startUpWebView's callback, where the requirement check, the queued profile
  * deletions and the proxy override run, and no WebView is made until the override's own
  * callback has run.
@@ -65,24 +67,48 @@ object WebViewSetup {
     /** Start found no WebView, so none is loaded, and Android won't restart Ovenlight once one is there. */
     private var missing = false
 
+    @Volatile private var started = false
+
+    /** Starts WebView, once: for Ovenlight's screen. Main thread only. */
     fun start(context: Context) {
+        if (started) return
+        started = true
+        startUp(context.applicationContext)
+    }
+
+    /**
+     * Waits for the start under way: false when there's none, as in a process Android started
+     * for a push alone (its queued profile deletions run at the start), or when WebView can't run
+     * Ovenlight's pages.
+     */
+    suspend fun ready(): Boolean = started && state.first { it != State.Starting } == State.Ready
+
+    private fun startUp(context: Context) {
         // No WebView at all (disabled, or none installed): starting one throws on the start-up
         // thread, past onError, so go straight to asking for it.
         missing = WebViewCompat.getCurrentWebViewPackage(context) == null
         if (missing) return afterStartUp(context)
         val main = ContextCompat.getMainExecutor(context)
-        val config = WebViewStartUpConfig.Builder(Executors.newSingleThreadExecutor()).build()
+        // Its thread ends with the start-up: shutdown lets the work under way finish.
+        val background = Executors.newSingleThreadExecutor()
+        val config = WebViewStartUpConfig.Builder(background).build()
         WebViewCompat.startUpWebView(context, config, object : WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException> {
-            override fun onResult(result: WebViewStartUpResult) = main.execute { afterStartUp(context) }
+            override fun onResult(result: WebViewStartUpResult) {
+                background.shutdown()
+                main.execute { afterStartUp(context) }
+            }
 
             // A start-up that fails in the background leaves WebView to start on first use.
-            override fun onError(error: WebViewStartupException) = main.execute { afterStartUp(context) }
+            override fun onError(error: WebViewStartupException) {
+                background.shutdown()
+                main.execute { afterStartUp(context) }
+            }
         })
     }
 
     /** Starts as at launch once the WebView that was missing then has been enabled or installed. */
     fun startIfFound(context: Context) {
-        if (missing && WebViewCompat.getCurrentWebViewPackage(context) != null) start(context)
+        if (missing && WebViewCompat.getCurrentWebViewPackage(context) != null) startUp(context)
     }
 
     private fun afterStartUp(context: Context) {

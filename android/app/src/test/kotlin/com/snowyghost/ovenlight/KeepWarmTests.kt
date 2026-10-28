@@ -12,8 +12,6 @@ import java.nio.file.Files
 import java.security.InvalidKeyException
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.UUID
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -167,6 +165,22 @@ class KeepWarmTests {
         val id = saveCopy(recipeBox, store, fetched = Instant.now() - CopyStore.maxAge.toJavaDuration() - java.time.Duration.ofMinutes(1))
         assertNull(store.copy(id))
         assertFalse(store.directory(id).exists())
+    }
+
+    /**
+     * A copy fetched while the phone's clock ran ahead goes once the clock is set back, or it
+     * would outlive the 30 days by the difference. One committed a moment after the time a
+     * reader took still shows.
+     */
+    @Test
+    fun testACopyFromAheadOfTheClockGoes() {
+        val store = temporaryStore()
+        val now = Instant.now()
+        val racing = saveCopy(recipeBox, store, fetched = now + java.time.Duration.ofSeconds(5))
+        assertNotNull(store.copy(racing, now))
+        val ahead = saveCopy(recipeBox, store, fetched = now + 1.hours.toJavaDuration())
+        assertNull(store.copy(ahead, now))
+        assertFalse(store.directory(ahead).exists())
     }
 
     /**
@@ -735,29 +749,30 @@ class KeepWarmTests {
     @Test
     fun testTheLabelSaysWhen() {
         val now = Instant.ofEpochSecond(1_791_727_327)
-        val minuteAgo = now.minusSeconds(60)
-        assertEquals(
-            "Copy from " + DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(minuteAgo),
-            ConnectionCopy.copyFrom(minuteAgo, now),
-        )
-        assertFalse("an older copy gives its day", ConnectionCopy.copyFrom(now.minusSeconds(3 * 86_400), now).contains(":"))
-        assertTrue(ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now).startsWith("Riley’s computer can’t be reached"))
-        assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now).startsWith("Your computer"))
-        assertTrue("an offline phone doesn't blame the computer", ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now, offline = true).startsWith("This phone is offline"))
+        // The time as the phone's clock is set, 12 or 24 hours.
+        val afternoon = now.atZone(ZoneId.systemDefault()).withHour(15).withMinute(15).toInstant()
+        val evening = afternoon.plusSeconds(3_600)
+        assertEquals("Copy from 15:15", ConnectionCopy.copyFrom(afternoon, evening, hours24 = true))
+        assertEquals("Copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false).replace('\u202F', ' '))
+        assertEquals("Copy 15:15", ConnectionCopy.copyTag(afternoon, evening, hours24 = true))
+        assertFalse("an older copy gives its day", ConnectionCopy.copyFrom(now.minusSeconds(3 * 86_400), now, hours24 = false).contains(":"))
+        assertTrue(ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now, hours24 = false).startsWith("Riley’s computer can’t be reached"))
+        assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false).startsWith("Your computer"))
+        assertTrue("an offline phone doesn't blame the computer", ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now, hours24 = false, offline = true).startsWith("This phone is offline"))
         assertTrue(
             "a computer that answers isn't blamed either",
-            ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now, appDown = true).startsWith("Recipe Box isn’t responding on Riley’s computer"),
+            ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now, hours24 = false, appDown = true).startsWith("Recipe Box isn’t responding on Riley’s computer"),
         )
-        assertEquals("Trying Recipe Box again…", CopyLabel.of(now, "Riley", looking = true, notSaved = false, downApp = "Recipe Box", now = now).text)
+        assertEquals("Trying Recipe Box again…", CopyLabel.of(now, "Riley", looking = true, notSaved = false, downApp = "Recipe Box", now = now, hours24 = false).text)
         // The chrome says it in full, and its handle in short.
-        val copy = CopyLabel.of(now, "Riley", looking = false, notSaved = false, now = now)
-        assertEquals(ConnectionCopy.copyFrom(now, now), copy.text)
+        val copy = CopyLabel.of(now, "Riley", looking = false, notSaved = false, now = now, hours24 = false)
+        assertEquals(ConnectionCopy.copyFrom(now, now, hours24 = false), copy.text)
         assertTrue(copy.tag.startsWith("Copy "))
-        assertEquals("Looking for Riley’s computer…", CopyLabel.of(now, "Riley", looking = true, notSaved = false, now = now).text)
-        assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(now, null, looking = false, notSaved = true, now = now).tag)
+        assertEquals("Looking for Riley’s computer…", CopyLabel.of(now, "Riley", looking = true, notSaved = false, now = now, hours24 = false).text)
+        assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(now, null, looking = false, notSaved = true, now = now, hours24 = false).tag)
         val lastYear = now.minusSeconds(400L * 86_400)
-        assertFalse("the handle gives an older copy's day without its year", ConnectionCopy.copyTag(lastYear, now).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
-        assertTrue("the pill gives it with its year", ConnectionCopy.copyFrom(lastYear, now).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
+        assertFalse("the handle gives an older copy's day without its year", ConnectionCopy.copyTag(lastYear, now, hours24 = false).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
+        assertTrue("the pill gives it with its year", ConnectionCopy.copyFrom(lastYear, now, hours24 = false).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
     }
 
     // One app's session
@@ -797,10 +812,11 @@ class KeepWarmTests {
     fun testOpeningFindsACopyNotReadYet() = runTest {
         val app = sessionApp
         // Saved by an earlier launch.
-        saveCopy(recipeBox, CopyStore(shared.root, sharedSeal), app.dataStoreID)
+        val at = Instant.parse("2026-10-11T16:00:00Z")
+        saveCopy(recipeBox, CopyStore(shared.root, sharedSeal), app.dataStoreID, fetched = at)
         assertNull("read already", shared.stamp(app.dataStoreID))
         val session = KeepWarmSession(app, { null }, this)
-        assertNull("taken for no copy", session.miss(Instant.parse("2026-10-11T16:00:00Z")))
+        assertNull("taken for no copy", session.miss(at))
         assertNotNull("not read for the tiles", shared.stamp(app.dataStoreID))
     }
 

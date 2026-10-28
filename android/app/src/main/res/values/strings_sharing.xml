@@ -26,13 +26,16 @@
     <string name="sharing_only_for_you">%1$s is only for you.</string>
     <string name="sharing_share_footer">Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.</string>
     <string name="sharing_guests_keep_copies_footer">Guests’ phones keep a read-only copy of %1$s, with what each of them opened, for when your computer is asleep.</string>
-    <string name="sharing_guests_keep_no_copies_footer" tools:ignore="TypographyDashes">Guests’ phones don’t keep a copy of %1$s for when your computer is asleep. To let them, run this on its computer: ovenlight publish --slug %2$s --keep-warm everyone</string>
+    <!-- A personal invite's starter copy goes out while its computer has Pilot Light (mailbox.go). -->
+    <string name="sharing_owner_keeps_copies_footer" tools:ignore="TypographyDashes">With Pilot Light, an invited guest’s phone can open a starter copy of %1$s while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer: ovenlight publish --slug %2$s --keep-warm everyone</string>
     <string name="sharing_not_shareable_footer" tools:ignore="TypographyDashes">To share it, run this on its computer: ovenlight publish --slug %1$s --shareable</string>
     <string name="sharing_no_one_yet">No one yet</string>
     <string name="sharing_add_device_for">Add a device for %1$s</string>
     <string name="sharing_remove_person">Remove %1$s</string>
     <string name="sharing_open_invites">Open invites</string>
     <string name="sharing_cancel_invite">Cancel invite</string>
+    <string name="sharing_cancel_review_title">Cancel the review invite?</string>
+    <string name="sharing_cancel_review_message">Store reviewers use this invite to try %1$s. Canceling it can stall a review in progress.</string>
     <string name="sharing_remove_from_app_message">%1$s can’t open %2$s anymore, on any device. Each of their devices is also removed from your Tailscale network unless it has another of your apps.</string>
     <string name="sharing_remove_from_app_copies_message">%1$s can’t open %2$s anymore. Each of their phones keeps its read-only copy until Ovenlight on it next goes online, 30 days at most. Each of their devices is also removed from your Tailscale network unless it has another of your apps.</string>
 

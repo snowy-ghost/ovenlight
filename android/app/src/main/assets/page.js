@@ -1,6 +1,6 @@
 // Ovenlight's page script, added at document start to every frame of an app's pages
-// (PageBridge.kt). It hides service workers and speech recognition, which iOS doesn't run
-// either (WebView's would hand the microphone to Google's recognizer); removes WebRTC; keeps
+// (PageBridge.kt). It hides service workers, speech recognition, BarcodeDetector and WebRTC
+// (see hide); keeps
 // the tracks getUserMedia hands out, so Ovenlight can stop them on lock and on close; and
 // reports clicks on <a download>, with the name they give, and a blob's bytes, read at the
 // click since pages often revoke a blob URL right after it.
@@ -10,11 +10,6 @@
 // so a frame of the app's origin passes its reports up to the main frame, whose send() checks
 // each one. Nothing a page sends grants anything: Ovenlight checks each download and stream.
 (() => {
-  delete Navigator.prototype.serviceWorker;
-  // APIs that hand a page's data to Google rather than the app's computer: speech recognition
-  // streams the microphone to Google's recognizer, BarcodeDetector runs on Google's Vision
-  // library, which reports usage. iOS offers neither.
-  for (const name of ["SpeechRecognition", "webkitSpeechRecognition", "SpeechGrammarList", "webkitSpeechGrammarList", "BarcodeDetector"]) delete window[name];
   const LIMIT = __LIMIT__, HREF_LIMIT = __HREF_LIMIT__, HEADER_LIMIT = __HEADER_LIMIT__;
 
   // The built-ins a report passes through, taken now, before any page script runs, and called
@@ -42,22 +37,28 @@
   const ownNames = Object.getOwnPropertyNames, eventTarget = getter(Event, "target");
   const frameWindow = getter(HTMLIFrameElement, "contentWindow");
 
-  // WebRTC opens connections of its own, its UDP around Ovenlight's proxy, and nothing in
-  // Ovenlight needs it, so every RTC interface goes. This script doesn't run in a frame's first,
-  // empty document, so a fresh about:blank frame loses them as it loads, during the insertion
-  // that makes it (listenFirst). A page that reaches a frame's empty document any other way
-  // (before its src loads, say) still finds them there.
-  const withoutWebRTC = frame => {
+  // What goes from every frame. Service workers, which iOS doesn't run either. APIs that hand a
+  // page's data to Google rather than the app's computer: speech recognition streams the
+  // microphone to Google's recognizer, BarcodeDetector runs on Google's Vision library, which
+  // reports usage, and iOS offers neither. And WebRTC, which opens connections of its own, its
+  // UDP around Ovenlight's proxy, and which nothing in Ovenlight needs. This script doesn't run
+  // in a frame's first, empty document, so a fresh about:blank frame loses them as it loads,
+  // during the insertion that makes it (listenFirst). A page that reaches a frame's empty
+  // document any other way (before its src loads, say) still finds them there.
+  const GOOGLE = ["SpeechRecognition", "webkitSpeechRecognition", "SpeechGrammarList", "webkitSpeechGrammarList", "BarcodeDetector"];
+  const hide = frame => {
+    delete frame.Navigator.prototype.serviceWorker;
+    for (let i = 0; i < GOOGLE.length; i++) delete frame[GOOGLE[i]];
     const names = ownNames(frame);
     for (let i = 0; i < names.length; i++) {
       const name = names[i];
       if (apply(startsWith, name, ["RTC"]) || apply(startsWith, name, ["webkitRTC"])) delete frame[name];
     }
   };
-  withoutWebRTC(window);
+  hide(window);
   const frameLoaded = event => {
     try {
-      withoutWebRTC(apply(frameWindow, apply(eventTarget, event, []), []));
+      hide(apply(frameWindow, apply(eventTarget, event, []), []));
     } catch (e) {}
   };
   const top = window.top, isMain = window === top, ownOrigin = location.origin;

@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,9 +37,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -66,6 +68,7 @@ internal data class PersonRef(val machineID: String, val person: String)
 @Composable
 internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll: ScrollState, open: (SharingPage) -> Unit, back: () -> Unit, scope: CoroutineScope) {
     val resources = LocalResources.current
+    val context = LocalContext.current
     val machines by state.machines.collectAsState()
     val groups = machines.map { it to GuestPerson.byActivity(it.guests) }.filter { it.second.isNotEmpty() }
     // On the screen's place, so the lock keeps a selection.
@@ -100,7 +103,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         val reason = if (refs.size == 1) {
             resources.getString(R.string.sharing_remove_person, name(refs[0]))
         } else {
-            resources.getQuantityString(R.plurals.people_reason_several, refs.size, refs.size)
+            context.englishQuantity(R.plurals.people_reason_several, refs.size, refs.size)
         }
         if (refs.isEmpty() || !state.confirm(reason)) return
         working = true
@@ -132,7 +135,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         stopSelecting()
     }
 
-    val title = if (selecting && selection.isNotEmpty()) pluralStringResource(R.plurals.people_selected, selection.size, selection.size) else stringResource(R.string.sharing_people)
+    val title = if (selecting && selection.isNotEmpty()) englishPluralResource(R.plurals.people_selected, selection.size, selection.size) else stringResource(R.string.sharing_people)
     GroupedScreen(
         title, onBack = if (selecting) stopSelecting else back, scroll = scroll, refresh = state.refresh,
         navigationIcon = if (selecting) R.drawable.ic_close else R.drawable.ic_arrow_back,
@@ -181,7 +184,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
                         // Removing them would cancel App Review's open review invites: never in passing.
                         val selectable = !machine.guests.hasOpenInvites(person.id, review = true)
                         val selected = ref in selection
-                        row { shape ->
+                        row(person.id) { shape ->
                             SettingsRow(
                                 shape, person.name, supporting = person.summary(machine.guests.openedSince),
                                 leading = if (selecting) ({ Checkbox(checked = selected, onCheckedChange = null, enabled = selectable) }) else null,
@@ -221,7 +224,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
         val message = stringResource(R.string.people_remove_message, who) + if (invited) " " + stringResource(R.string.people_invites_canceled) else ""
         val links = machines.flatMap { openGroups(refs, it) }.toSet().size
         RemoveConfirmation(
-            if (refs.size == 1) stringResource(R.string.remove_title, name(refs[0])) else pluralStringResource(R.plurals.people_remove_several_title, refs.size, refs.size),
+            if (refs.size == 1) stringResource(R.string.remove_title, name(refs[0])) else englishPluralResource(R.plurals.people_remove_several_title, refs.size, refs.size),
             message, links, onDismiss = { removing = emptyList() },
         ) { stopping -> scope.launch { remove(refs, stopping) } }
     }
@@ -300,7 +303,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
             val since = machine.guests.openedSince
             SettingsGroup(header = stringResource(R.string.sharing_apps)) {
                 for (app in machine.apps.filter { app -> person.guests.any { it.app == app.slug } }) {
-                    row { shape ->
+                    row(app.slug) { shape ->
                         SettingsRow(
                             shape, app.name, supporting = GuestActivity(person.guests.filter { it.app == app.slug }, since).caption,
                             leading = { AdminAppIcon(state, app) },
@@ -318,7 +321,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
             if (devices.size > 1) {
                 SettingsGroup(header = stringResource(R.string.person_devices), footer = { Footer(stringResource(R.string.person_devices_footer)) }) {
                     for (guests in devices) {
-                        row { shape ->
+                        row(guests.first().deviceId) { shape ->
                             val joined = stringResource(R.string.person_joined, joinedDay.format(guests.minOf { it.claimedAt }.atZone(ZoneId.systemDefault())))
                             SettingsRow(
                                 shape, joined, supporting = GuestActivity(guests, since).caption,
@@ -404,6 +407,9 @@ private data class Moving(val machine: OwnerSharing.Machine, val person: GuestPe
 @Composable
 private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, person: GuestPerson, moving: Moving, scope: CoroutineScope, onDismiss: () -> Unit) {
     val name = remember { TextFieldState() }
+    // Gone with the keyboard up, say at the lock, its stale back callback would swallow the next Back.
+    val keyboard = LocalSoftwareKeyboardController.current
+    DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
     var chosen by remember { mutableStateOf<GuestPerson?>(null) }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -453,12 +459,12 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 if (choices.isNotEmpty()) {
-                    SettingsGroup(header = SharingCopy.someoneYouShareWith) {
+                    SettingsGroup(header = SharingCopy.someoneYouShareWith, choices = true) {
                         for (choice in choices) {
-                            row { shape ->
+                            row(choice.id) { shape ->
                                 val picked = chosen?.id == choice.id
                                 SettingsRow(
-                                    shape, choice.name, leading = { RadioButton(selected = picked, onClick = null) }, selected = picked,
+                                    shape, choice.name, leading = { RadioButton(selected = picked, onClick = null) }, picked = picked,
                                     onClick = {
                                         chosen = choice
                                         name.clearText()

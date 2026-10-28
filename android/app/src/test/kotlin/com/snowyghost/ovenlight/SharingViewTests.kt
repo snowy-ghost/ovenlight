@@ -4,6 +4,8 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
+import android.os.Looper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -12,10 +14,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -59,6 +65,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -126,6 +133,25 @@ class SharingViewTests {
 
     private fun Request.line() = "$method ${url.encodedPath}${url.encodedQuery?.let { "?$it" }.orEmpty()}"
 
+    /** The words are English only, so counts follow English's rules whatever the phone's language: 21 isn't "one". */
+    @Test
+    @Config(qualifiers = "ru-w411dp-h891dp")
+    fun testCountsFollowEnglishOnAPhoneInAnotherLanguage() {
+        show(state(listOf(machine.copy(apps = listOf(club.copy(guests = 21), budget)))))
+        text("Online · 21 people").assertIsDisplayed()
+    }
+
+    /** A refresh that reorders the people keeps an open menu with the person it was opened for. */
+    @Test
+    fun testAnOpenRowMenuStaysWithItsPerson() {
+        val machines = MutableStateFlow(listOf(machine))
+        show(state(flow = machines), SharingPage.People)
+        composeRule.onNodeWithContentDescription("Kim options").performClick()
+        val lee = AdminGuest("n9", "p9", "Lee", "book-club", claimedAt = ago(2), lastOpened = now.plusSeconds(60))
+        machines.value = listOf(machine.copy(guests = machine.guests.copy(guests = machine.guests.guests + lee)))
+        composeRule.onNodeWithText("Remove Kim").assertIsDisplayed()
+    }
+
     @Test
     fun testPeopleAndSharingListsEachComputersApps() {
         show(state())
@@ -160,6 +186,31 @@ class SharingViewTests {
         text("No computers answered").assertIsDisplayed()
         text(AdminError.Unreachable.message).assertIsDisplayed()
         composeRule.onNodeWithText("App not found").assertDoesNotExist()
+    }
+
+    /** App Review's invite cancels only once asked, as People keeps it out of selection; others cancel at once. */
+    @Test
+    fun testCancelingTheReviewInviteAsksFirst() {
+        answer = { FetchResponse(200, """{"id":"i4","to":"App Review","person":"p4","app":"book-club","state":"canceled","expires":"${now.plusSeconds(60)}"}""".toByteArray()) }
+        show(state(), SharingPage.App(machine.id, "book-club"))
+        composeRule.onNodeWithContentDescription("For App Review options").performScrollTo().performClick()
+        composeRule.onNodeWithText("Cancel invite").performClick()
+        inDialog("Cancel the review invite?").assertIsDisplayed()
+        inDialog("Store reviewers use this invite to try Book Club. Canceling it can stall a review in progress.").assertIsDisplayed()
+        inDialog("Keep").performClick()
+        composeRule.waitForIdle()
+        assertEquals(emptyList<String>(), requests.map { it.line() })
+        composeRule.onNodeWithContentDescription("For App Review options").performClick()
+        composeRule.onNodeWithText("Cancel invite").performClick()
+        inDialog("Cancel invite").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("DELETE /v1/invites/i4"), requests.map { it.line() })
+
+        requests.clear()
+        composeRule.onNodeWithContentDescription("For Lee options").performClick()
+        composeRule.onNodeWithText("Cancel invite").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("DELETE /v1/invites/i3"), requests.map { it.line() })
     }
 
     @Test
@@ -228,7 +279,7 @@ class SharingViewTests {
             machines.value = listOf(machine.copy(apps = listOf(club.copy(keepWarm = who), budget)))
             composeRule.waitForIdle()
         }
-        val nudge = "Guests’ phones don’t keep a copy of Book Club for when your computer is asleep. To let them, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
+        val nudge = "With Pilot Light, an invited guest’s phone can open a starter copy of Book Club while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer: ovenlight publish --slug book-club --keep-warm everyone"
         keepWarm("owner")
         show(state(flow = machines), SharingPage.App(machine.id, "book-club"))
         text(nudge).assertIsDisplayed()
@@ -474,6 +525,30 @@ class SharingViewTests {
         assertEquals(listOf("DELETE /v1/guests/p1?app=book-club&by=person", "DELETE /v1/invites/g3"), requests.map { it.line() })
     }
 
+    /** A link that fails to stop after someone's last app went says so on their page, which stays open to show it. */
+    @Test
+    fun testALinkThatFailsToStopSaysSoOnThePersonsPage() {
+        val machines = MutableStateFlow(listOf(machine))
+        answer = { request ->
+            if (request.url.encodedPath.startsWith("/v1/guests/")) {
+                machines.value = listOf(machine.copy(guests = machine.guests.copy(guests = machine.guests.guests.filter { it.person != "p2" })))
+                FetchResponse(200, """{"removed":[],"openGroups":[{"id":"g3","label":"Team"}]}""".toByteArray())
+            } else {
+                FetchResponse(400, """{"error":"the link was not stopped","code":"bad_request"}""".toByteArray())
+            }
+        }
+        val place = SharingPlace(SharingPage.People).apply { pages += SharingPage.Person(machine.id, "p2") }
+        show(state(flow = machines), place)
+        composeRule.onNodeWithContentDescription("Book Club options").performClick()
+        composeRule.onNodeWithText("Remove").performClick()
+        inDialog("Remove").performClick()
+        composeRule.waitForIdle()
+        inDialog("Stop the link").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("The link was not stopped", substring = true).assertIsDisplayed()
+        assertEquals(SharingPage.Person(machine.id, "p2"), place.pages.last())
+    }
+
     /** Android only: "This is someone else" moves a device to someone new or someone shared with, and shows the connector's refusal. */
     @Test
     fun testADeviceMovesToSomeoneElse() {
@@ -489,6 +564,9 @@ class SharingViewTests {
         inDialog("Kim’s device moves with all its apps. Apps see the new name from now on, and keep what was done on this device.").assertIsDisplayed()
         inDialog("Move").assertIsNotEnabled()
         inDialog("Sam").performClick()
+        // One choice of several, as TalkBack reads it.
+        inDialog("Sam").assertIsSelected().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assert(hasParent(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)))
         inDialog("Kim’s device moves with all its apps. Apps see Sam from now on. What was done in an app on this device stays behind.").assertIsDisplayed()
         composeRule.onNodeWithText("Their name, like Sam").performTextInput("Lee")
         inDialog("Move").performClick()
@@ -591,6 +669,35 @@ class SharingViewTests {
         close.performClick()
         inDialog("Close without sending?").assertDoesNotExist()
         assertEquals(2, dismissed)
+    }
+
+    /** Backing out of the Sharesheet sends nothing, so the link still counts as unsent; an app picked there sends it. */
+    @Test
+    fun testOnlyAnAppPickedInTheSharesheetSendsTheLink() {
+        val link = "https://ovenlight.app/join#v=1&invite=i9"
+        answer = {
+            FetchResponse(
+                200,
+                """{"invite":{"id":"i9","to":"Jo","person":"p9","app":"book-club","state":"sent","expires":"${now.plusSeconds(86_400)}"},"link":"$link","message":"$link"}""".toByteArray(),
+            )
+        }
+        var dismissed = 0
+        composeRule.setContent { OvenlightTheme { InviteComposerDialog(InviteComposer(machine, club), state(), rememberCoroutineScope(), onDismiss = { dismissed += 1 }) } }
+        composeRule.onNodeWithText("Their name, like Sam").performTextInput("Jo")
+        inDialog("Create").performClick()
+        inDialog("Send invite").performClick()
+        val close = composeRule.onNodeWithContentDescription("Close")
+        close.performClick()
+        inDialog("Close without sending?").assertIsDisplayed()
+        inDialog("Keep").performClick()
+
+        val application = RuntimeEnvironment.getApplication()
+        val chooser = shadowOf(application).nextStartedActivity
+        chooser.getParcelableExtra(Intent.EXTRA_CHOOSER_RESULT_INTENT_SENDER, IntentSender::class.java)!!.sendIntent(application, 0, null, null, null)
+        shadowOf(Looper.getMainLooper()).idle()
+        close.performClick()
+        inDialog("Close without sending?").assertDoesNotExist()
+        assertEquals(1, dismissed)
     }
 
     /**

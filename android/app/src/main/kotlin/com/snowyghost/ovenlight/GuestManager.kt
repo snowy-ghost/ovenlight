@@ -112,15 +112,26 @@ class GuestManager(
         // A lost login means the owner removed this phone only once it had joined: a first join
         // passes through NeedsLogin briefly.
         node.onLoginLost = {
-            if (store[id]?.joined == true) {
+            val membership = store[id]
+            if (membership?.joined == true) {
                 log("$id: the owner removed this device")
-                // Their connector forgot this phone with the device, so the membership owes it nothing and goes at once.
+                // Their connector forgot this phone with the device, so the membership owes it nothing.
                 deviceRemoved(id)
-                // Its waiting invites' phases go with them, as in leave.
-                mutablePhases.value -= store[id]?.pendingClaims.orEmpty().map { it.invite.invite }.toSet()
-                store.update(id) { it.copy(pendingClaims = emptyList()) }
                 val apps = registry.apps.filter { it.membershipID == id }
-                if (apps.isEmpty()) scope.launch { nodes.removeGuest(id) } else accessEnded(apps)
+                val waiting = membership.pendingClaims.firstOrNull()
+                if (waiting == null) {
+                    if (apps.isEmpty()) scope.launch { nodes.removeGuest(id) } else accessEnded(apps)
+                } else {
+                    // An invite accepted since, as after the owner invited this phone again: the
+                    // node registers again with its key (Membership.joinKey), and only the apps go.
+                    store.update(id) { it.copy(joined = false) }
+                    scope.launch {
+                        node.logOutAndForget()
+                        node.start()
+                        resume(waiting.invite.invite, id)
+                        accessEnded(apps.filter { !isClaiming(it) })
+                    }
+                }
             }
         }
     }
@@ -158,8 +169,8 @@ class GuestManager(
 
     /** What accepting this invite would do, for the confirmation sheet. */
     fun preflight(invite: InviteLink): Preflight {
-        val status = nodes.owner.status.value
-        val ownerSuffix = if (nodes.ownerEnabled.value && status?.account != null) status.tailnet?.magicDNSSuffix else null
+        // As last seen, so an owner's own link opened before the node reports isn't joined as a guest's.
+        val ownerSuffix = if (nodes.ownerEnabled.value) nodes.owner.magicDNSSuffixSeen else null
         return Preflight.of(invite, ownerSuffix, registry.apps, store.membership(invite)?.id, store::get)
     }
 
@@ -248,7 +259,6 @@ class GuestManager(
 
     /** Finishes joins interrupted by a relaunch or a lost connection. */
     suspend fun resumePending() {
-        settleStarters()
         // A starter copy past its invite's expiry stops opening, once it's off screen.
         val now = wallClock()
         for (app in registry.apps) {
@@ -256,18 +266,6 @@ class GuestManager(
         }
         for (membership in store.memberships) {
             for (claim in membership.pendingClaims) resume(claim.invite.invite, membership.id)
-        }
-    }
-
-    /**
-     * After a build that can't read a starter app ran: it saw only the claim, which it may have
-     * finished or dropped. A starter whose claim is gone, or whose host that build claimed, goes
-     * ([GuestCleanup.claim]).
-     */
-    private suspend fun settleStarters() {
-        if (!registry.readInFull || !store.readInFull) return
-        for (app in registry.apps) {
-            if (app.isStarter && GuestCleanup.claim(app, registry.apps, store.memberships) == null) registry.remove(app.id)
         }
     }
 

@@ -32,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 /** What the Pilot Light screen shows and what its controls do, so tests can drive it without a store. */
 data class PilotLightScreenState(
@@ -50,8 +52,10 @@ data class PilotLightScreenState(
     val ready: Boolean = true,
     /** Play's plans, null while they're asked for. */
     val plans: List<PilotLightPlan>? = null,
-    /** Play couldn't be asked: it isn't on this phone, or can't be reached. */
-    val plansFailed: Boolean = false,
+    /** Why Play couldn't give its plans: it can't take payments on this phone, or can't be reached. */
+    val plansProblem: BillingProblem? = null,
+    /** Asks Play and the computers again, as opening the screen does. */
+    val retry: () -> Unit = {},
     /** Pilot Light covers the owner, bought here or on a computer that has a purchase. */
     val active: Boolean = false,
     /** This phone's Play account has the subscription, which Manage subscription changes. */
@@ -60,6 +64,10 @@ data class PilotLightScreenState(
     val boughtOnPlay: Boolean = false,
     val willAutoRenew: Boolean = true,
     val pending: Boolean = false,
+    /** Android blocks Ovenlight's notifications, which Pilot Light's are. */
+    val notificationsOff: Boolean = false,
+    /** Ovenlight's notification settings in the phone's Settings. */
+    val openNotificationSettings: () -> Unit = {},
     val computers: Map<String, PilotLightComputer> = emptyMap(),
     /** The owner's apps on a computer, by its admin host. */
     val appsOn: (host: String) -> List<String> = { emptyList() },
@@ -83,18 +91,20 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
     val apps by model.registry.appsFlow.collectAsState()
     val machines by model.sharing.machines.collectAsState()
     val plans by store.plans.collectAsState()
-    val plansFailed by store.plansFailed.collectAsState()
+    val plansProblem by store.plansProblem.collectAsState()
     val purchase by store.purchase.collectAsState()
     val pending by store.pending.collectAsState()
     val computers by store.computerStates.collectAsState()
+    val notificationsEnabled by model.notificationsEnabled.collectAsState()
     val problem by store.problem.collectAsState()
     val ready by store.ready.collectAsState()
     LaunchedEffect(Unit) { model.pilotLightOpened() }
     val coverage = PilotLightStore.coverage(purchase, computers)
     val state = PilotLightScreenState(
-        ready = ready, plans = plans, plansFailed = plansFailed,
+        ready = ready, plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
         willAutoRenew = purchase?.autoRenewing != false, pending = pending, computers = computers,
+        notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
         appsOn = { host -> machines.firstOrNull { it.adminHost == host }?.apps?.map { it.name }.orEmpty() },
         name = { slug, host ->
             machines.firstOrNull { it.adminHost == host }?.apps?.firstOrNull { it.slug == slug }?.name
@@ -116,6 +126,13 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
     val activity = LocalActivity.current
     val primary = MaterialTheme.colorScheme.primary
     var noEmailApp by remember { mutableStateOf<MailDraft?>(null) }
+    // Back from Play's page, where a cancel turns renewal off, it asks Play again; opening the screen already did.
+    val restore by rememberUpdatedState(state.restore)
+    var shown by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        if (shown) restore() else shown = true
+        onPauseOrDispose {}
+    }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState()) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -130,8 +147,18 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
                     Footer(PilotLightCopy.ON)
                     // Manage subscription opens Play's page, which only a Play purchase is on.
                     if (!state.boughtHere) Footer(PilotLightCopy.MANAGED_ELSEWHERE)
+                    if (state.notificationsOff) {
+                        Column(Modifier.padding(horizontal = 16.dp)) {
+                            Warning(PilotLightCopy.NOTIFICATIONS_OFF)
+                            TextButton(onClick = state.openNotificationSettings) { Text(stringResource(R.string.open_settings)) }
+                        }
+                    }
                 }
-                state.plansFailed -> Footer(PilotLightCopy.UNAVAILABLE)
+                state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
+                state.plansProblem != null -> Column {
+                    Footer(BillingProblem.Offline.message)
+                    TextButton(onClick = state.retry, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.try_again)) }
+                }
                 state.plans == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
                 else -> Plans(state.plans) { plan -> state.buy(plan, activity) }
             }
@@ -203,9 +230,9 @@ private fun Computers(state: PilotLightScreenState) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(name, style = MaterialTheme.typography.titleSmall)
                             Text(PilotLightCopy.counts(counts), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            // What to ask the owner's agent for, unless notifications from the app
-                            // were refused this week, so it already sends them.
-                            if (counts.refused == 0) {
+                            // What to ask the owner's agent for, while Pilot Light is off, unless
+                            // notifications from the app were refused this week, so it already sends them.
+                            if (!state.active && counts.refused == 0) {
                                 OutlinedButton(onClick = {
                                     context.getSystemService(ClipboardManager::class.java)
                                         .setPrimaryClip(ClipData.newPlainText(name, PilotLightCopy.agentLine(name)))

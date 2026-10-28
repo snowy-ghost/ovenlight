@@ -3,7 +3,7 @@ package com.snowyghost.ovenlight
 import android.content.Intent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
@@ -45,7 +45,7 @@ fun WebViewUpdateScreen(update: WebViewSetup.State.NeedsUpdate, contactUs: () ->
                     context.startOrFalse(Intent(Intent.ACTION_VIEW, "market://details?id=${update.webViewPackage}".toUri())) ||
                         context.startOrFalse(Intent(Intent.ACTION_VIEW, "https://play.google.com/store/apps/details?id=${update.webViewPackage}".toUri()))
                 },
-                modifier = Modifier.padding(top = 16.dp).widthIn(max = 640.dp).fillMaxWidth().height(56.dp),
+                modifier = Modifier.padding(top = 16.dp).widthIn(max = 640.dp).fillMaxWidth().heightIn(min = 56.dp),
             ) { Text(stringResource(R.string.webview_update_button), style = MaterialTheme.typography.titleMedium) }
             TextButton(onClick = { noEmailApp = contactUs().takeUnless { it.send(context) } }) { Text(stringResource(R.string.contact_us)) }
         }
