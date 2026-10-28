@@ -3,7 +3,9 @@ package com.snowyghost.ovenlight
 import com.snowyghost.ovenlight.core.Core
 import java.io.File
 import java.security.GeneralSecurityException
+import java.security.InvalidKeyException
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -84,14 +86,22 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     /**
      * The app's key, which the app makes and keeps on first use ([create]). [owner]: the owner's
      * own app, whose connector's sleep alert opens with it. Null while one can't be kept, as
-     * while Keystore refuses or the file can't be written: what needs it waits for the next try.
+     * while Keystore refuses or the file can't be written, and while the saved one won't open
+     * just now: what needs it waits for the next try. Only a key Keystore confirms broken (one
+     * its key never sealed, or a Keystore key that's gone) is replaced.
      */
     @Synchronized
     fun key(host: String, owner: Boolean, create: Boolean): ByteArray? {
         val name = Discovery.normalizedHost(host)
         val saved = read() ?: return null
         saved[name]?.let { found ->
-            opened(name, found)?.let { key ->
+            // A refusal that may pass waits for the next try: a new key would leave what was sealed to this one unopened.
+            val key = try {
+                open(name, found)
+            } catch (e: Exception) {
+                if (e is AEADBadTagException || e is InvalidKeyException || e is IllegalArgumentException) null else return null
+            }
+            if (key != null) {
                 if (found.owner != owner) runCatching { write(saved + (name to Saved(owner, found.key))) }
                 return key
             }
@@ -129,7 +139,9 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         if (name in saved) runCatching { write(saved - name) }
     }
 
-    private fun opened(host: String, saved: Saved): ByteArray? = runCatching { seal.open(Base64.getDecoder().decode(saved.key), host) }.getOrNull()
+    private fun open(host: String, saved: Saved): ByteArray = seal.open(Base64.getDecoder().decode(saved.key), host)
+
+    private fun opened(host: String, saved: Saved): ByteArray? = runCatching { open(host, saved) }.getOrNull()
 
     /**
      * [key] sealed under [host]. A key refused twice is missing (as before the first key) or

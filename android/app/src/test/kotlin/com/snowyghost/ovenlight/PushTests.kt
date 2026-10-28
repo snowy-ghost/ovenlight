@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.net.URI
 import java.security.GeneralSecurityException
+import java.security.InvalidKeyException
 import java.security.ProviderException
 import java.time.Instant
 import java.util.Base64
@@ -24,6 +25,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -807,6 +810,39 @@ class PushTests {
         assertFalse("sealed", onDisk.contains(Base64.getEncoder().encodeToString(key)))
         assertArrayEquals("after a restart", key, PushKeys(file, seal, sealing).key("chores.example.ts.net", owner = true, create = false))
         assertNull("under another Keystore key, none", PushKeys(file, KeySeal.random(), sealing).key("chores.example.ts.net", owner = true, create = false))
+    }
+
+    /**
+     * Android only: a key that fails to open once is not missing: it waits for the next try
+     * rather than being replaced, which would leave what was sealed to it unopenable. One the
+     * Keystore key never sealed, or a Keystore key that's gone, is replaced.
+     */
+    @Test
+    fun testAKeyThatFailsToOpenOnceIsNotReplaced() {
+        class Flaky(key: SecretKey) : KeySeal(key) {
+            var failure: Exception? = null
+
+            override fun open(sealed: ByteArray, name: String): ByteArray {
+                failure?.let { throw it }
+                return super.open(sealed, name)
+            }
+        }
+        val seal = Flaky(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+        val file = File(temp.root, "flaky.json")
+        val keys = PushKeys(file, seal, sealing)
+        val host = "chores.example.ts.net"
+        val key = keys.key(host, owner = true, create = true)!!
+        val onDisk = file.readText()
+        seal.failure = GeneralSecurityException("Keystore busy")
+        assertNull("it waits", keys.key(host, owner = true, create = true))
+        assertEquals("and the saved key is kept", onDisk, file.readText())
+        seal.failure = null
+        assertArrayEquals("the next try opens it", key, keys.key(host, owner = true, create = true))
+
+        seal.failure = InvalidKeyException("no key")
+        val replaced = keys.key(host, owner = true, create = true)
+        assertNotNull("a Keystore key that's gone is replaced", replaced)
+        assertFalse(key.contentEquals(replaced))
     }
 
     /** Android only: a keys file that can't be read is never written over, which would lose every key in it. */
