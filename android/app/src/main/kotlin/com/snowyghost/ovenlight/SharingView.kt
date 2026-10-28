@@ -271,7 +271,7 @@ internal fun RemoveConfirmation(title: String, message: String, links: Int, onDi
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Text(message) },
+        text = { DialogText(message) },
         // Stacked, as three choices with a long one don't fit side by side.
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {

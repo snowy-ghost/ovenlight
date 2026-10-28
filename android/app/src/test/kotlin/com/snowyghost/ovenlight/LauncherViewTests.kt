@@ -26,6 +26,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
@@ -36,6 +37,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
@@ -215,6 +217,36 @@ class LauncherViewTests {
         tile(sharedTile).assert(SemanticsMatcher("click label Open") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open" })
         tile("Recipe Box").performClick()
         assertEquals(listOf(recipes), opened)
+    }
+
+    /** A confirmation's message, the warning about what the step does, scrolls when the largest text leaves it too little room. */
+    @Test
+    @Config(qualifiers = "w700dp-h320dp-land")
+    fun testAConfirmationScrollsAtTheLargestText() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val removal = context.getString(R.string.sharing_remove_from_app_copies_message, "Sam", "Recipe Box")
+        var showing by mutableStateOf(0)
+        composeRule.setContent {
+            OvenlightTheme {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                    when (showing) {
+                        0 -> RemoveConfirmation("Remove Sam from Recipe Box?", removal, links = 1, onDismiss = {}) {}
+                        else -> LeaveConfirmation("Riley", onDismiss = {}) {}
+                    }
+                }
+            }
+        }
+        for ((dialog, last) in listOf(0 to "30 days at most", 1 to ConnectionCopy.leaveDetail("Riley").takeLast(24))) {
+            showing = dialog
+            composeRule.waitForIdle()
+            val message = composeRule.onNode(hasScrollAction() and hasText(last, substring = true))
+            message.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+            val range = message.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            // The leave message is short enough to fit here, but sits in the same scroll.
+            if (dialog == 0) assertTrue("the removal message is cut off until it scrolls", range.maxValue() > 0f)
+            assertEquals("and scrolls to its last words", range.maxValue(), range.value(), 0.5f)
+        }
     }
 
     @Test

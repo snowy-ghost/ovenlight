@@ -902,11 +902,11 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
     val quiet: @Composable () -> Unit = { if ((dialog as? PageEdges.Dialog.FromPage)?.offersQuiet == true) QuietChoice(stopMore) { stopMore = it } }
     when (dialog) {
         is PageEdges.Dialog.Alert -> AlertDialog(
-            onDismissRequest = dismiss, title = title, text = { PageDialogText(dialog.message, quiet) },
+            onDismissRequest = dismiss, title = title, text = { DialogText(dialog.message, quiet) },
             confirmButton = { TextButton(onClick = { dialog.answer(Unit); dismiss() }) { Text(stringResource(R.string.ok)) } },
         )
         is PageEdges.Dialog.Confirm -> AlertDialog(
-            onDismissRequest = dismiss, title = title, text = { PageDialogText(dialog.message, quiet) },
+            onDismissRequest = dismiss, title = title, text = { DialogText(dialog.message, quiet) },
             confirmButton = { TextButton(onClick = { dialog.answer(true); dismiss() }) { Text(stringResource(R.string.ok)) } },
             dismissButton = { TextButton(onClick = { dialog.answer(false); dismiss() }) { Text(stringResource(R.string.cancel)) } },
         )
@@ -915,7 +915,7 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
             AlertDialog(
                 onDismissRequest = dismiss, title = title,
                 text = {
-                    PageDialogText(dialog.message) {
+                    DialogText(dialog.message) {
                         OutlinedTextField(
                             value = text, onValueChange = { text = it }, singleLine = true,
                             label = { Text(stringResource(R.string.page_prompt_field)) },
@@ -933,7 +933,7 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
             title = { Text(stringResource(R.string.page_open_elsewhere_title)) },
             text = {
                 GuardedFromOverlays()
-                PageDialogText(stringResource(R.string.page_open_elsewhere_body, appName, dialog.message), quiet)
+                DialogText(stringResource(R.string.page_open_elsewhere_body, appName, dialog.message), quiet)
             },
             confirmButton = {
                 GoAheadButton(dialog, stringResource(R.string.open)) {
@@ -949,7 +949,7 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
             title = { Text(stringResource(R.string.page_open_elsewhere_title)) },
             text = {
                 GuardedFromOverlays()
-                Text(stringResource(R.string.page_open_elsewhere_body, appName, dialog.target))
+                DialogText(stringResource(R.string.page_open_elsewhere_body, appName, dialog.target))
             },
             confirmButton = { GoAheadButton(dialog, stringResource(R.string.open)) { edges.open(dialog) } },
             dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
@@ -984,16 +984,6 @@ internal const val PROMPT_DELAY_MILLIS = 500L
 internal fun GoAheadButton(prompt: Any, label: String, onClick: () -> Unit) {
     val shownAt = remember(prompt) { SystemClock.uptimeMillis() }
     TextButton(onClick = { if (SystemClock.uptimeMillis() - shownAt >= PROMPT_DELAY_MILLIS) onClick() }) { Text(label) }
-}
-
-/** A page's message, which can run long. */
-@Composable
-private fun PageDialogText(message: String, below: @Composable () -> Unit = {}) {
-    Column {
-        // Scrolls in what's left once what goes below it has its room.
-        if (message.isNotEmpty()) Text(message, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
-        below()
-    }
 }
 
 /** Chrome's way out of a page's dialog loop, on each dialog in its run ([PageEdges.nextInRun], [PageEdges.quietDialogs]). */

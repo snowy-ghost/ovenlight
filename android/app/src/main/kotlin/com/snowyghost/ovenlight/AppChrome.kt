@@ -948,7 +948,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
         AlertDialog(
             onDismissRequest = { aboutCopy = false },
             title = { Text(ConnectionCopy.copyTitle) },
-            text = { Text(ConnectionCopy.copyDetail(app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive)) },
+            text = { DialogText(ConnectionCopy.copyDetail(app.name, app.sharedBy, made, hours24 = hours24, offline = !online, appDown = !page.copyLooksForLive)) },
             confirmButton = { TextButton(onClick = { aboutCopy = false }) { Text(stringResource(R.string.ok)) } },
             dismissButton = {
                 TextButton(onClick = {

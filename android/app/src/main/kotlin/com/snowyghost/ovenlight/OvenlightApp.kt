@@ -869,7 +869,7 @@ private fun DialogLayer(model: AppModel) {
             AlertDialog(
                 onDismissRequest = done,
                 title = { Text(shown.title) },
-                text = { Text(shown.message) },
+                text = { DialogText(shown.message) },
                 confirmButton = {
                     // A join waiting for another name brings its screen back to the name field.
                     val invite = shown.invite
@@ -888,7 +888,7 @@ private fun DialogLayer(model: AppModel) {
         prompt != null -> {
             AlertDialog(
                 onDismissRequest = model::notificationPromptDismissed,
-                text = { Text(prompt) },
+                text = { DialogText(prompt) },
                 dismissButton = { TextButton(onClick = model::notificationPromptDismissed) { Text(stringResource(R.string.not_now)) } },
                 confirmButton = {
                     TextButton(onClick = {
