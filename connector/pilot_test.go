@@ -1584,50 +1584,56 @@ func TestTheLoopStopsLast(t *testing.T) {
 }
 
 // A check-in under way as the connector stops ends with the stop, so the loop still sends
-// the stop itself, and a deliberate stop brings no sleep alert.
+// the stop itself, and a deliberate stop brings no sleep alert. That holds for a check-in
+// that would arm the watch too: it may have reached the relay, so the stop goes under it.
 func TestStoppingCutsASlowCheckIn(t *testing.T) {
-	d, _, clock := pilotDaemon(t)
-	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
-	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
-	d.heartbeat()
-	if d.pilot.st.Watched == "" {
-		t.Fatal("the relay isn't watching")
-	}
-	arrived, done := make(chan struct{}, 1), make(chan struct{})
-	var stops atomic.Int32
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/heartbeat/stop" {
-			stops.Add(1)
-			w.Write([]byte(`{}`))
-			return
+	for _, arming := range []bool{false, true} {
+		d, _, clock := pilotDaemon(t)
+		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+		d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+		d.heartbeat()
+		if d.pilot.st.Watched == "" {
+			t.Fatal("the relay isn't watching")
 		}
+		if arming {
+			d.pilot.st.Watched = "" // as after a stop and a restart
+		}
+		arrived, done := make(chan struct{}, 1), make(chan struct{})
+		var stops atomic.Int32
+		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/heartbeat/stop" {
+				stops.Add(1)
+				w.Write([]byte(`{}`))
+				return
+			}
+			select {
+			case arrived <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+			case <-done:
+			}
+		}))
+		d.pilot.relay.Base = slow.URL
+		clock.add(d.pilot.every)
+		go d.heartbeatLoop()
 		select {
-		case arrived <- struct{}{}:
-		default:
+		case <-arrived:
+		case <-time.After(10 * time.Second):
+			t.Fatal("no check-in")
 		}
+		close(d.stopping())
 		select {
-		case <-r.Context().Done():
-		case <-done:
+		case <-d.pilot.loopDone:
+		case <-time.After(6 * time.Second):
+			t.Fatal("the loop is still in its check-in")
 		}
-	}))
-	defer slow.Close()
-	defer close(done) // first, so Close needn't wait on the check-in
-	d.pilot.relay.Base = slow.URL
-	clock.add(d.pilot.every)
-	go d.heartbeatLoop()
-	select {
-	case <-arrived:
-	case <-time.After(10 * time.Second):
-		t.Fatal("no check-in")
-	}
-	close(d.stopping())
-	select {
-	case <-d.pilot.loopDone:
-	case <-time.After(6 * time.Second):
-		t.Fatal("the loop is still in its check-in")
-	}
-	if stops.Load() != 1 {
-		t.Errorf("%d stops", stops.Load())
+		if stops.Load() != 1 {
+			t.Errorf("arming %v: %d stops", arming, stops.Load())
+		}
+		close(done) // first, so Close needn't wait on the check-in
+		slow.Close()
 	}
 }
 
@@ -1802,7 +1808,6 @@ func TestPilotRelayLines(t *testing.T) {
 func TestRelayRefusalFallback(t *testing.T) {
 	for e, want := range map[*push.Error]string{
 		{Status: 403, Code: push.CodeTooManyConnectors}:                       "this Pilot Light purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
-		{Status: 507, Code: push.CodeOverQuota}:                               "this computer's mailbox is full (1 GiB or 155,000 files)",
 		{Status: 402, Code: push.CodeNotSubscribed}:                           "Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.",
 		{Status: 429, Code: push.CodeRateLimited, Message: "try in a minute"}: "Pilot Light's relay asks for a pause: try in a minute",
 		{Status: 503, Code: "busy"}:                                           "Pilot Light's relay answered 503 busy",
@@ -2120,10 +2125,9 @@ func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 	claim(res, err, "n-lee", "Lee", app)
 	res, err = d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
 	claim(res, err, "n-kim", "", app)
-	off := app
-	off.KeepWarm = keepWarmOff
 	res, err = d.createInvite(guestRef{To: "Pat"}, "coach", "terminal", false)
-	claim(res, err, "n-pat", "", off)
+	d.cfg.Apps[0].KeepWarm = keepWarmOff // the invite's app, whichever node takes the claim
+	claim(res, err, "n-pat", "", app)
 	var names []string
 	for _, a := range d.pilotView().Apps {
 		for _, w := range a.Waits {

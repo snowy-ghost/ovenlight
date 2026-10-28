@@ -354,7 +354,8 @@ func extractBinary(archive, bin, version string) (string, error) {
 // extractEntry copies the first entry named name out of a .zip or .tar.gz archive into
 // out, a new file with any old one deleted first, synced to disk, within maxArchiveBytes.
 // Nothing else in the archive is written anywhere. The archive is the one the signed
-// index lists, and checkNext runs what comes out.
+// index lists. The updater takes out the binary, which checkNext runs, and the uninstall
+// script (refreshUninstall).
 func extractEntry(archive string, zipped bool, name, out string) (err error) {
 	f, err := createNew(out, 0o755)
 	if err != nil {
