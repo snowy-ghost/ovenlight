@@ -1066,6 +1066,8 @@ struct SleepAlertSheet: View {
                 }
             }
             .ovenlightRows()
+            // The switches and pickers beside their labels: the grouped style stacks a long value.
+            .labeledContentStyle(.automatic)
             if alert.on {
                 Section {
                     Toggle(PilotLightCopy.quietHours, isOn: Binding(get: { alert.quiet != nil }) { on in
@@ -1086,6 +1088,7 @@ struct SleepAlertSheet: View {
                     }
                 }
                 .ovenlightRows()
+                .labeledContentStyle(.automatic)
                 // The pickers show the computer's own time: a time of day as a date in UTC.
                 .environment(\.timeZone, .gmt)
             }
