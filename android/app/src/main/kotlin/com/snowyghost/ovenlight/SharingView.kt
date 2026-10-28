@@ -519,7 +519,7 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
             for (machine in machines) {
                 SettingsGroup(header = if (machines.size > 1) machine.adminHost else stringResource(R.string.sharing_apps), footer = machine.problem?.let { { Footer(it) } }) {
                     for (app in machine.apps) {
-                        row { shape ->
+                        row(app.slug) { shape ->
                             SettingsRow(
                                 shape, app.name, supporting = appSummary(app), leading = { AdminAppIcon(state, app) },
                                 onClick = { open(SharingPage.App(machine.id, app.slug)) },
@@ -702,7 +702,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                 SettingsGroup(header = stringResource(R.string.sharing_people)) {
                     if (people.isEmpty()) row { shape -> SettingsRow(shape, stringResource(R.string.sharing_no_one_yet), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     for (person in people) {
-                        row { shape ->
+                        row(person.id) { shape ->
                             SettingsRow(
                                 shape, person.name, supporting = person.summary(machine.guests.openedSince),
                                 trailing = {
@@ -719,7 +719,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                 if (invites.isNotEmpty()) {
                     SettingsGroup(header = stringResource(R.string.sharing_open_invites)) {
                         for (invite in invites) {
-                            row { shape ->
+                            row(invite.id) { shape ->
                                 val title = SharingCopy.inviteTitle(invite)
                                 SettingsRow(
                                     shape, title, supporting = SharingCopy.inviteDetail(invite),
@@ -930,7 +930,7 @@ private fun InviteForm(composer: InviteComposer, sharing: SharingState, scope: C
             if (choices.isNotEmpty()) {
                 SettingsGroup(header = stringResource(R.string.sharing_shared_with), footer = { Footer(stringResource(R.string.sharing_shared_with_footer)) }) {
                     for (person in choices) {
-                        row { shape ->
+                        row(person.id) { shape ->
                             val value = when {
                                 person.guests.any { it.app == app.slug } -> stringResource(R.string.sharing_add_a_device)
                                 person.guests.isEmpty() -> stringResource(R.string.sharing_invited)

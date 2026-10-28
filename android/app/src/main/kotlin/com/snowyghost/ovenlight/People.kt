@@ -184,7 +184,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
                         // Removing them would cancel App Review's open review invites: never in passing.
                         val selectable = !machine.guests.hasOpenInvites(person.id, review = true)
                         val selected = ref in selection
-                        row { shape ->
+                        row(person.id) { shape ->
                             SettingsRow(
                                 shape, person.name, supporting = person.summary(machine.guests.openedSince),
                                 leading = if (selecting) ({ Checkbox(checked = selected, onCheckedChange = null, enabled = selectable) }) else null,
@@ -303,7 +303,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
             val since = machine.guests.openedSince
             SettingsGroup(header = stringResource(R.string.sharing_apps)) {
                 for (app in machine.apps.filter { app -> person.guests.any { it.app == app.slug } }) {
-                    row { shape ->
+                    row(app.slug) { shape ->
                         SettingsRow(
                             shape, app.name, supporting = GuestActivity(person.guests.filter { it.app == app.slug }, since).caption,
                             leading = { AdminAppIcon(state, app) },
@@ -321,7 +321,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
             if (devices.size > 1) {
                 SettingsGroup(header = stringResource(R.string.person_devices), footer = { Footer(stringResource(R.string.person_devices_footer)) }) {
                     for (guests in devices) {
-                        row { shape ->
+                        row(guests.first().deviceId) { shape ->
                             val joined = stringResource(R.string.person_joined, joinedDay.format(guests.minOf { it.claimedAt }.atZone(ZoneId.systemDefault())))
                             SettingsRow(
                                 shape, joined, supporting = GuestActivity(guests, since).caption,
@@ -461,7 +461,7 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
                 if (choices.isNotEmpty()) {
                     SettingsGroup(header = SharingCopy.someoneYouShareWith, choices = true) {
                         for (choice in choices) {
-                            row { shape ->
+                            row(choice.id) { shape ->
                                 val picked = chosen?.id == choice.id
                                 SettingsRow(
                                     shape, choice.name, leading = { RadioButton(selected = picked, onClick = null) }, picked = picked,

@@ -53,6 +53,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -282,7 +283,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, onClose: () 
                     footer = { Footer(stringResource(R.string.settings_shared_footer)) },
                 ) {
                     for (owner in state.shared) {
-                        row { shape ->
+                        row(owner.membershipID) { shape ->
                             val joining = stringResource(R.string.settings_joining)
                             val supporting = when {
                                 owner.appNames.isNotEmpty() -> ConnectionCopy.listed(owner.appNames)
@@ -560,12 +561,15 @@ private fun Refreshable(refresh: suspend () -> Unit, modifier: Modifier, content
 internal fun scrollingBarColors(background: Color) =
     TopAppBarDefaults.topAppBarColors(containerColor = background, scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-/** Collects a group's rows, so each can take its place's shape. */
+/**
+ * Collects a group's rows, so each can take its place's shape. A row of a list that can change
+ * under it takes a [key], so what it remembers, like an open menu, stays with it.
+ */
 internal class GroupRows {
-    val rows = mutableListOf<@Composable (Shape) -> Unit>()
+    val rows = mutableListOf<Pair<Any?, @Composable (Shape) -> Unit>>()
 
-    fun row(content: @Composable (Shape) -> Unit) {
-        rows += content
+    fun row(key: Any? = null, content: @Composable (Shape) -> Unit) {
+        rows += key to content
     }
 }
 
@@ -590,7 +594,7 @@ internal fun SettingsGroup(header: String? = null, footer: (@Composable () -> Un
         Column(if (choices) Modifier.selectableGroup() else Modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val outer = MaterialTheme.shapes.large
             val inner = MaterialTheme.shapes.extraSmall
-            items.forEachIndexed { index, row -> row(segmentShape(index, items.size, outer, inner)) }
+            items.forEachIndexed { index, (id, row) -> key(id ?: index) { row(segmentShape(index, items.size, outer, inner)) } }
         }
         footer?.let { Column(Modifier.padding(top = 8.dp)) { it() } }
     }

@@ -141,6 +141,17 @@ class SharingViewTests {
         text("Online · 21 people").assertIsDisplayed()
     }
 
+    /** A refresh that reorders the people keeps an open menu with the person it was opened for. */
+    @Test
+    fun testAnOpenRowMenuStaysWithItsPerson() {
+        val machines = MutableStateFlow(listOf(machine))
+        show(state(flow = machines), SharingPage.People)
+        composeRule.onNodeWithContentDescription("Kim options").performClick()
+        val lee = AdminGuest("n9", "p9", "Lee", "book-club", claimedAt = ago(2), lastOpened = now.plusSeconds(60))
+        machines.value = listOf(machine.copy(guests = machine.guests.copy(guests = machine.guests.guests + lee)))
+        composeRule.onNodeWithText("Remove Kim").assertIsDisplayed()
+    }
+
     @Test
     fun testPeopleAndSharingListsEachComputersApps() {
         show(state())
