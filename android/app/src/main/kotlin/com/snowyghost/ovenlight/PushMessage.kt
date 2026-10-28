@@ -73,6 +73,12 @@ data class PushPresentation(
         val appNews: Duration = 24.hours
         val alertNews: Duration = 45.minutes
 
+        /**
+         * How long before the end of quiet hours a sleep alert may sound: one that comes earlier,
+         * from a relay that didn't hold it, comes quietly, as the owner asked.
+         */
+        val quietHoursEnding: Duration = 5.minutes
+
         /** Null for a message this version doesn't know how to show: nothing shows. */
         fun of(message: PushMessage, now: Instant, seenBefore: Boolean): PushPresentation? {
             if (message.v != 1) return null
@@ -84,10 +90,11 @@ data class PushPresentation(
                     PushPresentation(title, message.app.orEmpty(), message.body.orEmpty(), host, seenBefore || age > appNews.inWholeMilliseconds)
                 }
                 "down" -> {
+                    val early = message.until?.let { now.plusMillis(quietHoursEnding.inWholeMilliseconds).isBefore(Instant.ofEpochSecond(it)) } == true
                     val computer = message.computer?.takeIf { it.isNotEmpty() } ?: "Your computer"
                     PushPresentation(
                         PushCopy.unreachableTitle(computer), "", PushCopy.unreachableBody(message.apps.orEmpty(), message.more ?: 0), "computers",
-                        seenBefore || age > alertNews.inWholeMilliseconds,
+                        seenBefore || age > alertNews.inWholeMilliseconds || early,
                     )
                 }
                 // Always quiet: it only ever follows an alert, which it replaces.
