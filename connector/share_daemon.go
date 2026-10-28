@@ -329,6 +329,10 @@ func (d *daemon) createGroupInvite(label, slug, by string) (shareResult, error) 
 	return d.mintInvite(Invite{ID: newID(), To: label, App: slug, RequestedBy: by, Created: time.Now(), Group: true})
 }
 
+// startsWarm reports whether an invite gets a starter copy while Pilot Light is active:
+// a personal invite to an app whose Keep Warm isn't off.
+func startsWarm(inv Invite, app App) bool { return !inv.Group && app.KeepWarm != keepWarmOff }
+
 // mintInvite creates the invite's guest key and records the invite. The key is
 // preauthorized whatever the tailnet's device approval setting; docs/security.md
 // (Invites) says why.
@@ -404,7 +408,7 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	// derived from the link. Whoever holds the link can write there, so it goes only
 	// where this computer writes the starter itself (see boxRound.plan): while Pilot Light
 	// is active, and Keep Warm is on, for an invite that isn't a group's.
-	if d.pilot != nil && !inv.Group && app.KeepWarm != keepWarmOff && d.pilot.active() {
+	if d.pilot != nil && startsWarm(inv, app) && d.pilot.active() {
 		if signer, err := d.pilot.signer(); err == nil {
 			link.Sign = mailbox.SigningKeyText(signer.Public().(ed25519.PublicKey))
 		}
@@ -580,7 +584,11 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 			log.Printf("[%s] %s (%s, %s) claimed invite %s", invCopy.App, guestCopy.Name, caller.DeviceName, caller.DeviceID, invCopy.ID)
 		}
 		if d.pilot != nil {
-			d.pilot.counts.waited(invCopy.App, guestCopy.Name, time.Duration(min(max(body.Waited, 0), int64(maxWait/time.Second)))*time.Second)
+			// A wait counts toward Pilot Light's card only where Pilot Light would have
+			// given the person a starter copy.
+			if startsWarm(invCopy, app) {
+				d.pilot.counts.waited(invCopy.App, guestCopy.Name, time.Duration(min(max(body.Waited, 0), int64(maxWait/time.Second)))*time.Second)
+			}
 			d.sweepCopies() // the invite's starter copy, once it's used up
 			d.pilot.pokeMailbox()
 		}

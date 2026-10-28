@@ -2027,3 +2027,41 @@ func TestProofWithNoUntilAsked(t *testing.T) {
 		t.Fatalf("lapsed: %+v", v)
 	}
 }
+
+// A claim counts its wait only where Pilot Light gives a starter copy: on a personal
+// invite to an app whose Keep Warm isn't off.
+func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
+	d, _, _, _ := mailboxDaemon(t)
+	claim := func(res shareResult, err error, who, name string, app App) {
+		t.Helper()
+		l, perr := parseInviteLink(res.Link)
+		if err != nil || perr != nil {
+			t.Fatal(err, perr)
+		}
+		body, _ := json.Marshal(map[string]any{"key": l.Key, "name": name, "waited": 600})
+		rec := httptest.NewRecorder()
+		dev := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: who, DeviceName: "phone"}
+		d.handleClaim(rec, httptest.NewRequest(http.MethodPost, claimPath, strings.NewReader(string(body))), dev, app)
+		if rec.Code != 200 {
+			t.Fatalf("%s's claim: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	app := d.cfg.Apps[0]
+	res, err := d.createGroupInvite("Family chat", "coach", "terminal")
+	claim(res, err, "n-lee", "Lee", app)
+	res, err = d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
+	claim(res, err, "n-kim", "", app)
+	off := app
+	off.KeepWarm = keepWarmOff
+	res, err = d.createInvite(guestRef{To: "Pat"}, "coach", "terminal", false)
+	claim(res, err, "n-pat", "", off)
+	var names []string
+	for _, a := range d.pilotView().Apps {
+		for _, w := range a.Waits {
+			names = append(names, w.Name)
+		}
+	}
+	if !slices.Equal(names, []string{"Kim"}) {
+		t.Errorf("waits counted for %q, want only Kim's", names)
+	}
+}
