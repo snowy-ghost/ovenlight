@@ -1646,7 +1646,9 @@ func TestStoppingCutsASlowCheckIn(t *testing.T) {
 // The minutes, from the first that fails, at which check-ins go out: every minute while
 // the relay fails (5xx), every minute for a day and 15 minutes from a refusal while the
 // relay may hold a watch and hourly after that, and hourly for a refusal with no watch
-// held. A failure ends a run of refusals, so the next starts its own day.
+// held. A run of refusals lasts until the relay takes a request under the purchase: a
+// failure or a restart doesn't start another day. Past its day a 402's purchase is held,
+// and the stop that ends the watch goes, hourly until the relay answers it.
 func TestRefusedCheckInTimeline(t *testing.T) {
 	const end = 1580
 	every := func(from, to, step int) []int {
@@ -1658,21 +1660,24 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 	}
 	failing, refusing := &push.Error{Status: 503, Code: "unavailable"}, &push.Error{Status: 400, Code: "bad_request"}
 	unpaid := &push.Error{Status: 402, Code: push.CodeNotSubscribed}
+	day := func(then ...int) []int { return append(every(0, 1454, 1), then...) }
 	for _, c := range []struct {
-		name    string
-		err     *push.Error
-		failAt  int // a minute the relay fails at instead, or 0
-		watched bool
-		want    []int
+		name      string
+		err       *push.Error
+		failAt    int // a minute the relay fails at instead, or 0
+		restartAt int // a minute the connector restarts at, or 0
+		watched   bool
+		want      []int
 	}{
-		{"relay failing", failing, 0, true, every(0, end, 1)},
-		{"refused, watched", refusing, 0, true, append(every(0, 1454, 1), 1514, 1574)},
-		{"refused, a failure, refused", refusing, 1000, true, every(0, end, 1)},
-		{"refused, not watched", refusing, 0, false, every(0, end, 60)},
-		// A 402 is a refusal like any other while the relay may hold a watch. Past that,
-		// the purchase is held, and the stop that ends the watch reaches the relay.
-		{"not subscribed, watched", unpaid, 0, true, append(every(0, 1454, 1), 1455)},
-		{"not subscribed, not watched", unpaid, 0, false, []int{0}},
+		{"relay failing", failing, 0, 0, true, every(0, end, 1)},
+		{"refused, watched", refusing, 0, 0, true, day(1514, 1574)},
+		{"refused, a failure, refused", refusing, 1000, 0, true, day(1514, 1574)},
+		{"refused, not watched", refusing, 0, 0, false, every(0, end, 60)},
+		{"not subscribed, watched", unpaid, 0, 0, true, day(1455)},
+		{"not subscribed, a failure", unpaid, 1000, 0, true, day(1455)},
+		{"not subscribed, a restart", unpaid, 0, 1000, true, day(1455)},
+		{"not subscribed, the stop fails", unpaid, 1455, 0, true, day(1455, 1515)},
+		{"not subscribed, not watched", unpaid, 0, 0, false, []int{0}},
 	} {
 		d, relay, clock := pilotDaemon(t)
 		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
@@ -1691,6 +1696,14 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 			if m == c.failAt && m > 0 {
 				relay.setRefuse(failing)
 			}
+			if m == c.restartAt && m > 0 {
+				again, err := openPilot(d.stateDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				again.relay.Base, again.now = relay.URL, clock.now
+				d.pilot = again
+			}
 			n := len(relay.calls("/v1/heartbeat"))
 			d.heartbeat()
 			if len(relay.calls("/v1/heartbeat")) > n {
@@ -1699,8 +1712,46 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 			clock.add(time.Minute)
 		}
 		if !slices.Equal(got, c.want) {
-			t.Errorf("%s: check-ins at minutes %v, want %v", c.name, got, c.want)
+			t.Errorf("%s: check-ins at minutes %v, want %v", c.name, got[max(0, len(got)-8):], c.want[max(0, len(c.want)-8):])
 		}
+	}
+}
+
+// A computer with no watch whose notify the relay answers 402 asks the relay hourly
+// while the refusal is under a day and 15 minutes old, so a relay fault that's fixed lifts
+// the hold within the hour. A real lapse is asked about no more than that.
+func TestRefusedPurchaseAskedHourlyForADay(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.pilot.setAlerts(false)
+	d.pilot.askRenewal(t.Context())
+	refuse := func() {
+		relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+		d.notify(t.Context(), "coach", nil, true, "Refused", "", "")
+		if !d.pilotView().Refused {
+			t.Fatal("the notify's 402 wasn't kept")
+		}
+	}
+	// minutes runs the loop's askRenewal each minute for n minutes, and counts its asks.
+	minutes := func(n int) (asks int) {
+		for range n {
+			before := emptySends(relay)
+			d.pilot.askRenewal(t.Context())
+			asks += emptySends(relay) - before
+			clock.add(time.Minute)
+		}
+		return asks
+	}
+	refuse()
+	relay.setRefuse(nil)
+	if asks := minutes(61); asks != 1 || d.pilotView().Refused {
+		t.Fatalf("a fixed relay: %d asks, refused %v", asks, d.pilotView().Refused)
+	}
+
+	refuse()
+	if asks := minutes(30 * 60); asks != 24 || !d.pilotView().Refused {
+		t.Errorf("a real lapse: %d asks in 30 hours, refused %v", asks, d.pilotView().Refused)
 	}
 }
 
@@ -2131,12 +2182,17 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 		t.Fatalf("not asked at startup: %d", asks())
 	}
 	covered("refused", false)
-	// A refused purchase isn't asked about again: a renewal comes from the phones.
-	relay.setRefuse(nil)
-	clock.add(3 * time.Hour)
+	// A refused purchase is asked about hourly while its refusal is under refusedWhile
+	// old, then not again: a renewal comes from the phones.
+	clock.add(time.Hour)
 	again.askRenewal(context.Background())
-	if asks() != 4 {
-		t.Fatalf("a refused purchase was asked about again: %d", asks())
+	if asks() != 5 || d.pilotView().Active {
+		t.Fatalf("a refused purchase not asked about an hour on: %d", asks())
+	}
+	clock.add(refusedWhile)
+	again.askRenewal(context.Background())
+	if asks() != 5 {
+		t.Fatalf("a refused purchase was asked about past its day: %d", asks())
 	}
 }
 
@@ -2170,7 +2226,7 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 	if v := d.pilotView(); v.Active || !v.Refused || emptySends(relay) != 0 {
 		t.Fatalf("on hold: %+v, %d asks", v, emptySends(relay))
 	}
-	clock.add(3 * time.Hour)
+	clock.add(refusedWhile) // past its day of hourly asks
 	d.pilot.askRenewal(context.Background())
 	if emptySends(relay) != 0 {
 		t.Fatal("a refused purchase was asked about unprompted")
