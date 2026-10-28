@@ -677,7 +677,7 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                                 Footer(stringResource(R.string.sharing_guests_keep_copies_footer, app.name))
                             } else if (app.keepWarm == "owner") {
                                 // Never for off, the owner's own choice, which the command would undo.
-                                CommandFooter(stringResource(R.string.sharing_guests_keep_no_copies_footer, app.name, app.slug), SharingList.keepWarmCommand(app.slug))
+                                CommandFooter(stringResource(R.string.sharing_owner_keeps_copies_footer, app.name, app.slug), SharingList.keepWarmCommand(app.slug))
                             }
                         }
                     }

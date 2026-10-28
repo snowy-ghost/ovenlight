@@ -26,7 +26,8 @@
     <string name="sharing_only_for_you">%1$s is only for you.</string>
     <string name="sharing_share_footer">Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.</string>
     <string name="sharing_guests_keep_copies_footer">Guests’ phones keep a read-only copy of %1$s, with what each of them opened, for when your computer is asleep.</string>
-    <string name="sharing_guests_keep_no_copies_footer" tools:ignore="TypographyDashes">Guests’ phones don’t keep a copy of %1$s for when your computer is asleep. To let them, run this on its computer: ovenlight publish --slug %2$s --keep-warm everyone</string>
+    <!-- A personal invite's starter copy goes out while its computer has Pilot Light (mailbox.go). -->
+    <string name="sharing_owner_keeps_copies_footer" tools:ignore="TypographyDashes">With Pilot Light, an invited guest’s phone can open a starter copy of %1$s while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer: ovenlight publish --slug %2$s --keep-warm everyone</string>
     <string name="sharing_not_shareable_footer" tools:ignore="TypographyDashes">To share it, run this on its computer: ovenlight publish --slug %1$s --shareable</string>
     <string name="sharing_no_one_yet">No one yet</string>
     <string name="sharing_add_device_for">Add a device for %1$s</string>
