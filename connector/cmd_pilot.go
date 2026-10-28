@@ -165,10 +165,7 @@ func notifiedLine(sent notified) string {
 func cmdPilotLight(args []string) error {
 	fs, p := newFlags("pilot-light")
 	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parseArgs(fs, args, len(args)) // pilotLightRequest says what's wrong with any
-	if err != nil {
-		return err
-	}
+	pos, _ := parseInterspersed(fs, args) // pilotLightRequest says what's wrong with any
 	req, err := pilotLightRequest(pos)
 	if err != nil {
 		return err
@@ -352,7 +349,7 @@ func countLines(v *pilotView, apps []appStatus) []string {
 				plural(a.CopiesOff, "time"), a.Slug))
 		}
 		if a.TooLarge {
-			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB or would fill the mailbox past the 155,000 files it can hold", maxBoxApp>>20))
+			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB or name too many paths, or would fill the mailbox past the 155,000 files it can hold", maxBoxApp>>20))
 		}
 		for j := 1; j < len(said); j++ {
 			said[j] = upperFirst(said[j])

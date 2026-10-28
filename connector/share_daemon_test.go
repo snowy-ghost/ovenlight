@@ -1077,6 +1077,9 @@ func TestFirstLoginKeyFallsBack(t *testing.T) {
 	}
 }
 
+// loggedInState is a node's tailscaled.state once it has logged in: a login profile.
+const loggedInState = `{"_profiles": "eyJhMWIyIjp7IklEIjoiYTFiMiJ9fQ=="}`
+
 // A node that logged in before, or one on a development control server, gets no key
 // and makes no API call.
 func TestFirstLoginKeySkips(t *testing.T) {
@@ -1085,7 +1088,7 @@ func TestFirstLoginKeySkips(t *testing.T) {
 	if err := os.MkdirAll(n.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(n.dir, "tailscaled.state"), []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(n.dir, "tailscaled.state"), []byte(loggedInState), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	d.firstLoginKey(n, d.appOwner(d.cfg))
@@ -1259,7 +1262,7 @@ func TestMakeShareableWaitsForSavedNode(t *testing.T) {
 	if err := os.MkdirAll(n.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(n.dir, "tailscaled.state"), []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(n.dir, "tailscaled.state"), []byte(loggedInState), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan string, 1)
@@ -1309,7 +1312,7 @@ func TestMakeShareableRekeysANodeThatLostItsLogin(t *testing.T) {
 		n.authKey, n.keyID, n.keyMinted = "tskey-auth-earlier", tc.keyID, time.Now().Add(-tc.minted)
 		// Its saved state sits outside the locked nodes directory, so it can be removed.
 		n.dir = t.TempDir()
-		if err := os.WriteFile(filepath.Join(n.dir, "tailscaled.state"), []byte("{}"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(n.dir, "tailscaled.state"), []byte(loggedInState), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		lockNodes(t, d)

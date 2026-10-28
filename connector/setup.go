@@ -156,7 +156,7 @@ func oneConnector(devices []tsapi.Device, known []string, stateDir string) error
 	for _, d := range devices {
 		for _, tag := range d.Tags {
 			slug, ok := strings.CutPrefix(tag, policy.AppTagPrefix)
-			if ok && !(slices.Contains(known, slug) && slices.Contains(nodeIDs(stateDir, slug), d.NodeID)) {
+			if ok && !(slices.Contains(known, slug) && slices.Contains(nodeIDs(nodeDir(stateDir, slug)), d.NodeID)) {
 				name := cmp.Or(d.Name, d.Hostname) // two connectors' nodes for one slug share a hostname
 				return fmt.Errorf("%s in your tailnet is a node for %s (tagged %s), and not this connector's. "+
 					"If nothing runs it any more (say you unpublished %s), delete %s in the Tailscale admin console (Machines) and run this again. "+

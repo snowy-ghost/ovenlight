@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -101,7 +102,7 @@ func TestSleepsWithLidChecks(t *testing.T) {
 		{"a Mac mini", pmset, "Now drawing from 'AC Power'\n", false},
 		{"a Mac mini on a UPS", pmset, ups, false},
 	} {
-		if got := macSleepsWithLid(c.pmset, c.batt); got != c.want {
+		if got := internalBattery(c.batt) && !sleepDisabled(c.pmset); got != c.want {
 			t.Errorf("%s: %v", c.name, got)
 		}
 	}
@@ -373,8 +374,8 @@ func TestAllClear(t *testing.T) {
 		t.Fatalf("tries in two days of failures: %d, not 9", n)
 	}
 
-	// The alert turned off drops what's owed, and a stop the relay answers with
-	// alertedAt sends none.
+	// The alert turned off drops what's owed, and its stop has the relay forget when the
+	// alert went, so none follows once it's back on.
 	alerted(at + 10800)
 	step(heartbeatEvery)
 	n := len(sends())
@@ -735,16 +736,86 @@ func TestAllClearResumesForThePhonesOwed(t *testing.T) {
 	}
 }
 
-// A restart after the alert went: the first check-in finds no owner phone reachable yet,
-// so it carries no alert, and the relay answers it alertedAt. The all-clear is owed all
-// the same, and goes once the phones are reachable, just once.
+// A restart after the alert went, with no owner recorded: no app's node has named the
+// owner yet, so no phone of theirs is known. No check-in goes until one does, so the
+// relay keeps its watch and when its alert went: the check-in that finds the phones is
+// answered alertedAt, and the all-clear goes, just once.
 func TestAllClearAfterARestartWithNoPhonesYet(t *testing.T) {
-	d, relay, clock := pilotDaemon(t)
+	d, relay, clock, coach, phone := restartWithNoOwner(t)
 	ctx := context.Background()
-	phone := newDevice(t, "a1")
-	register(d.nodes["coach"], ownerID, phone.body(true))
+	relay.mu.Lock()
+	relay.alertedAt = wireT0.Unix() + 600
+	relay.mu.Unlock()
+	clock.add(40 * time.Minute)
+	d.heartbeat()
+	d.allClear(ctx)
+	if beats, sends := len(relay.calls("/v1/heartbeat")), len(relay.calls("/v1/send")); beats != 1 || sends != 0 {
+		t.Fatalf("before the node names the owner: %d check-ins after the first, %d all-clears", beats-1, sends)
+	}
+
+	d.mu.Lock()
+	d.nodes["coach"] = coach
+	d.mu.Unlock()
+	for range 3 {
+		clock.add(time.Minute)
+		d.heartbeat()
+		d.allClear(ctx)
+	}
+	sends := relay.calls("/v1/send")
+	if len(sends) != 1 || len(relay.calls("/v1/heartbeat")) != 2 {
+		t.Fatalf("all-clears once the phones are reachable: %d, not 1", len(sends))
+	}
+	var up push.UpMessage
+	openMessage(t, phone, sends[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &up)
+	if up.Kind != "up" {
+		t.Fatalf("sent %+v", up)
+	}
+}
+
+// With no owner recorded, a node that comes back from a restart needing its login again
+// never names the owner, and serves nobody: no check-in goes, so the relay's watch sends
+// the alert.
+func TestARestartWithNoOwnerAndASignedOutNodeSendsTheAlert(t *testing.T) {
+	d, relay, clock, coach, _ := restartWithNoOwner(t)
+	clock.add(time.Minute)
+	d.heartbeat()
+	coach.mu.Lock()
+	coach.owner, coach.backend, coach.signedIn = "", "NeedsLogin", true // its saved state, but no network map
+	coach.mu.Unlock()
+	d.mu.Lock()
+	d.nodes["coach"] = coach
+	d.mu.Unlock()
+	for range 30 {
+		clock.add(time.Minute)
+		d.heartbeat()
+	}
+	if beats := relay.calls("/v1/heartbeat"); len(beats) != 1 || d.pilot.st.Watched == "" {
+		t.Fatalf("%d check-ins after the restart, watched %q", len(beats)-1, d.pilot.st.Watched)
+	}
+}
+
+// restartWithNoOwner is pilotDaemon with no owner recorded: coach's node is the owner's
+// untagged one, and the relay watches for the owner's phone. Then the connector restarts,
+// and coach's node, returned, isn't back yet, as before reload starts it.
+func restartWithNoOwner(t *testing.T) (*daemon, *fakeRelay, *testClock, *appNode, device) {
+	t.Helper()
+	d, relay, clock := pilotDaemon(t)
+	coach, phone := d.nodes["coach"], newDevice(t, "a1")
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	coach.setOwner("")
+	coach.mu.Lock()
+	coach.tags, coach.owner = nil, ownerID.Login
+	coach.mu.Unlock()
+	if rec := register(coach, ownerID, phone.body(true)); rec.Code != http.StatusOK {
+		t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+	}
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
 	d.heartbeat()
+	if d.pilot.st.Watched == "" {
+		t.Fatal("the relay isn't watching")
+	}
 
 	again, err := openPilot(d.stateDir)
 	if err != nil {
@@ -753,39 +824,9 @@ func TestAllClearAfterARestartWithNoPhonesYet(t *testing.T) {
 	again.relay.Base, again.now = relay.URL, clock.now
 	d.pilot = again
 	d.mu.Lock()
-	cfg := d.cfg
-	d.cfg = Config{}
+	delete(d.nodes, "coach")
 	d.mu.Unlock()
-	relay.mu.Lock()
-	relay.alertedAt = wireT0.Unix() + 600
-	relay.mu.Unlock()
-	clock.add(20 * time.Minute)
-	d.heartbeat()
-	if beats := relay.calls("/v1/heartbeat"); len(beats) != 2 || len(beats[1].Body["down"].([]any)) != 0 {
-		t.Fatalf("check-ins %d, the last not a stop", len(beats))
-	}
-	d.allClear(ctx)
-	if n := len(relay.calls("/v1/send")); n != 0 {
-		t.Fatalf("all-clears with no phone reachable: %d", n)
-	}
-
-	d.mu.Lock()
-	d.cfg = cfg
-	d.mu.Unlock()
-	for range 3 {
-		clock.add(time.Minute)
-		d.heartbeat()
-		d.allClear(ctx)
-	}
-	sends := relay.calls("/v1/send")
-	if len(sends) != 1 {
-		t.Fatalf("all-clears once the phones are reachable: %d, not 1", len(sends))
-	}
-	var up push.UpMessage
-	openMessage(t, phone, sends[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &up)
-	if up.Kind != "up" {
-		t.Fatalf("sent %+v", up)
-	}
+	return d, relay, clock, coach, phone
 }
 
 // At a start, the heartbeat loop waits for the config to be read before it decides who the

@@ -536,9 +536,6 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	if got := commandsPath(filepath.Join("x", "test.json")); got != filepath.Join("x", "test.commands.json") {
 		t.Errorf("commandsPath = %s", got)
 	}
-	if got := keepWarmPath(filepath.Join("x", "test.json")); got != filepath.Join("x", "test.keep-warm.json") {
-		t.Errorf("keepWarmPath = %s", got)
-	}
 }
 
 func TestSlugAndValidation(t *testing.T) {
@@ -1036,6 +1033,9 @@ func TestNodeLoggedIn(t *testing.T) {
 	for slug, want := range map[string]bool{"coach": true, "notes": false, "plants": false, "none": false} {
 		if got := nodeLoggedIn(state, slug); got != want {
 			t.Errorf("%s: %v", slug, got)
+		}
+		if got := (&appNode{dir: nodeDir(state, slug)}).hasState(); got != want {
+			t.Errorf("%s: hasState %v", slug, got)
 		}
 	}
 	// Without a login link yet, doctor says where it will be.
