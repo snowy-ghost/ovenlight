@@ -2,8 +2,9 @@
 # PATH entry, and the Keep Warm copies.
 # Node state, the app list, the updater's state (update.json, updates-off) and the log
 # stay, so a reinstall needs no new logins; --purge deletes them too, with the stored API
-# credential, the guest records, the feedback inbox and the policy backups (the nodes then
-# stay in your tailnet, offline, until you remove them in the admin console).
+# credential, the guest records, Pilot Light's records (your phones' notification
+# registrations), the feedback inbox and the policy backups (the nodes then stay in your
+# tailnet, offline, until you remove them in the admin console).
 # Run it from an administrator PowerShell, as install.ps1:
 #   powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 [--purge]
 # The site's install.ps1 knows this script by its first line: keep it.
@@ -64,5 +65,5 @@ Write-Output "removed $task and the Keep Warm copies"
 if ($args -contains '--purge') {
   # The log names guests, devices and your login.
   Remove-Item -Recurse -Force $support
-  Write-Output 'deleted node state, config, the stored API credential, guest records, the feedback inbox, policy backups, the updater''s record and settings, and logs'
+  Write-Output 'deleted node state, config, the stored API credential, guest records, Pilot Light''s records (your phones'' notification registrations), the feedback inbox, policy backups, the updater''s record and settings, and logs'
 }
