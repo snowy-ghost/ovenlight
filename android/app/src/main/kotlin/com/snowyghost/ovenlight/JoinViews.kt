@@ -263,7 +263,7 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
         val nothingToPaste = stringResource(R.string.join_nothing_to_paste)
         FilledTonalButton(
             onClick = { clipboardText(context).let { if (it.isBlank()) error = nothingToPaste else use(it) } },
-            modifier = Modifier.fillMaxWidth().height(56.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         ) {
             Icon(painterResource(R.drawable.ic_content_paste), contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
@@ -301,7 +301,7 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
                         if (granted) scanning = true
                     }
                 },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
             ) {
                 Icon(painterResource(R.drawable.ic_qr_code_scanner), contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
@@ -337,7 +337,7 @@ private fun CantUseInvite(message: String, tryAnother: () -> Unit) = CenteredScr
         message, Modifier.padding(top = 8.dp),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
     )
-    Button(onClick = tryAnother, modifier = Modifier.padding(top = 24.dp).height(56.dp)) {
+    Button(onClick = tryAnother, modifier = Modifier.padding(top = 24.dp).heightIn(min = 56.dp)) {
         Text(stringResource(R.string.join_try_another), style = MaterialTheme.typography.titleMedium)
     }
 }
@@ -499,7 +499,7 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
             Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 @Composable
                 fun primary(label: String, enabled: Boolean = true, action: () -> Unit) = Button(
-                    onClick = action, enabled = enabled, modifier = Modifier.fillMaxWidth().height(56.dp),
+                    onClick = action, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                 ) {
                     Text(label, style = MaterialTheme.typography.titleMedium)
                 }
@@ -679,7 +679,7 @@ fun LauncherWelcome(join: () -> Unit, useOwnComputers: () -> Unit, modifier: Mod
         Spacer(Modifier.height(10.dp))
         Text(LauncherWelcome.message, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(24.dp))
-        Button(onClick = join, modifier = Modifier.height(56.dp)) {
+        Button(onClick = join, modifier = Modifier.heightIn(min = 56.dp)) {
             Text(ConnectionCopy.joinWithInvite, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 8.dp))
         }
         Spacer(Modifier.height(14.dp))
