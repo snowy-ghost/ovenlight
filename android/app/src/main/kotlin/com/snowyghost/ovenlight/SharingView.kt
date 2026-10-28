@@ -659,12 +659,23 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
     val machine = machines.firstOrNull { it.id == page.machineID }
     val app = machine?.apps?.firstOrNull { it.slug == page.slug }
     var removing by remember { mutableStateOf<GuestPerson?>(null) }
+    var cancelingReview by remember { mutableStateOf<AdminInvite?>(null) }
     var openLinks by remember { mutableStateOf(emptyList<OpenLinks>()) }
     var error by remember { mutableStateOf<String?>(null) }
     val resources = LocalResources.current
 
     /** The group links still open that [person] joined this app through. */
     fun openGroups(person: GuestPerson) = machine?.guests?.openGroups(person.guests.filter { it.app == page.slug }).orEmpty()
+
+    fun cancel(invite: AdminInvite) {
+        val on = machine ?: return
+        scope.launch {
+            error = state.change(on) {
+                it.cancelInvite(invite.id)
+                null
+            }
+        }
+    }
     LaunchedEffect(Unit) { state.refreshIfStale() }
     GroupedScreen(app?.name ?: stringResource(R.string.sharing_app), onBack = back, scroll = scroll, refresh = state.refresh) {
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -733,12 +744,8 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                                     trailing = if (invite.state != AdminInvite.sent) null else ({
                                         RowMenu(title) { close ->
                                             AppMenuItem(close, stringResource(R.string.sharing_cancel_invite), R.drawable.ic_close, destructive = true) {
-                                                scope.launch {
-                                                    error = state.change(machine) {
-                                                        it.cancelInvite(invite.id)
-                                                        null
-                                                    }
-                                                }
+                                                // Canceling a store review's invite would stall it: never in passing.
+                                                if (invite.review == true) cancelingReview = invite else cancel(invite)
                                             }
                                         }
                                     }),
@@ -777,6 +784,12 @@ private fun SharingAppPage(state: SharingState, page: SharingPage.App, scroll: S
                 }
             }
         }
+    }
+    cancelingReview?.let { invite ->
+        Confirmation(
+            stringResource(R.string.sharing_cancel_review_title), stringResource(R.string.sharing_cancel_review_message, app?.name ?: page.slug),
+            stringResource(R.string.sharing_cancel_invite), onDismiss = { cancelingReview = null }, cancel = stringResource(R.string.sharing_keep),
+        ) { cancel(invite) }
     }
     OfferToStopLinks(openLinks, state, scope, onDone = { openLinks = emptyList() }, failed = { error = it })
 }

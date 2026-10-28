@@ -188,6 +188,31 @@ class SharingViewTests {
         composeRule.onNodeWithText("App not found").assertDoesNotExist()
     }
 
+    /** App Review's invite cancels only once asked, as People keeps it out of selection; others cancel at once. */
+    @Test
+    fun testCancelingTheReviewInviteAsksFirst() {
+        answer = { FetchResponse(200, """{"id":"i4","to":"App Review","person":"p4","app":"book-club","state":"canceled","expires":"${now.plusSeconds(60)}"}""".toByteArray()) }
+        show(state(), SharingPage.App(machine.id, "book-club"))
+        composeRule.onNodeWithContentDescription("For App Review options").performScrollTo().performClick()
+        composeRule.onNodeWithText("Cancel invite").performClick()
+        inDialog("Cancel the review invite?").assertIsDisplayed()
+        inDialog("Store reviewers use this invite to try Book Club. Canceling it can stall a review in progress.").assertIsDisplayed()
+        inDialog("Keep").performClick()
+        composeRule.waitForIdle()
+        assertEquals(emptyList<String>(), requests.map { it.line() })
+        composeRule.onNodeWithContentDescription("For App Review options").performClick()
+        composeRule.onNodeWithText("Cancel invite").performClick()
+        inDialog("Cancel invite").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("DELETE /v1/invites/i4"), requests.map { it.line() })
+
+        requests.clear()
+        composeRule.onNodeWithContentDescription("For Lee options").performClick()
+        composeRule.onNodeWithText("Cancel invite").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("DELETE /v1/invites/i3"), requests.map { it.line() })
+    }
+
     @Test
     fun testAnAppsPeopleAndTheirRemoval() {
         show(state(), SharingPage.App(machine.id, "book-club"))
