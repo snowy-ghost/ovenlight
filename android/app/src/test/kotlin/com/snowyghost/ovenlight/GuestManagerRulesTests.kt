@@ -35,15 +35,20 @@ class GuestManagerRulesTests {
     }
 
     @Test
-    fun testAFailedJoinKeepsOnlyARetryableInviteWithNoAppYet() {
+    fun testAFailedJoinKeepsOnlyARetryableInvite() {
         val app = WebApp(name = "Echo", startURL = URI("https://$echo/"), membershipID = "m1")
         val network = JoinFailure.of(JoinError.Network, invite(), "m1", emptyList())
         assertEquals(JoinFailure(JoinPhase.Failed(JoinError.Network), dropsInvite = false), network)
         assertEquals(JoinFailure(JoinPhase.Failed(JoinError.KeyUsed), dropsInvite = true), JoinFailure.of(JoinError.KeyUsed, invite(), "m1", emptyList()))
         assertEquals(
+            "a re-invite for an app still here, its computer asleep, keeps its claim",
+            JoinFailure(JoinPhase.Joined(app.id), dropsInvite = false),
+            JoinFailure.of(JoinError.Network, invite(), "m1", listOf(app)),
+        )
+        assertEquals(
             "an old link for an app already here still leaves the app",
             JoinFailure(JoinPhase.Joined(app.id), dropsInvite = true),
-            JoinFailure.of(JoinError.Network, invite(), "m1", listOf(app)),
+            JoinFailure.of(JoinError.KeyUsed, invite(), "m1", listOf(app)),
         )
         assertEquals(
             JoinFailure(JoinPhase.Failed(JoinError.WrongNetwork), dropsInvite = true),
