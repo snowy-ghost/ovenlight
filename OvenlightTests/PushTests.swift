@@ -49,6 +49,18 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(more.more, 2)
         XCTAssertEqual(try XCTUnwrap(PushPresentation.of(more, now: more.at, seenBefore: false)).body,
                        "It may be asleep or offline. A, B, C, and 2 more aren’t live until it’s back.")
+        let held = try PushSeal.open(vectors.vectors[3].sealed, with: key)
+        XCTAssertEqual(held.kind, "down")
+        XCTAssertEqual(held.key, "MDEyMzQ1Njc4OTo7PD0-Pw")
+        XCTAssertEqual(held.until, Date(timeIntervalSince1970: 1_760_328_000))
+        let up = try PushSeal.open(vectors.vectors[4].sealed, with: key)
+        XCTAssertEqual(up.kind, "up")
+        XCTAssertEqual(up.computer, "Studio Mac")
+        XCTAssertEqual(up.key, held.key, "the all-clear names the alert it replaces")
+        XCTAssertEqual(up.id, "UFFSU1RVVldYWVpbXF1eXw")
+        XCTAssertEqual(up.at, Date(timeIntervalSince1970: 1_760_329_200))
+        XCTAssertNil(up.until)
+        XCTAssertEqual(try XCTUnwrap(PushPresentation.of(up, now: up.at, seenBefore: false)).title, "Studio Mac is back")
 
         // Another key opens nothing, and neither does a cut message.
         XCTAssertThrowsError(try PushSeal.open(vectors.vectors[0].sealed, with: Curve25519.KeyAgreement.PrivateKey()))
@@ -121,6 +133,26 @@ final class PushMessageTests: XCTestCase {
 
     /// The all-clear (`up`) opens only under one of the owner's own apps' keys, as the
     /// alert does.
+    /// The phone keeps quiet hours too: an alert that arrives well before the end of the
+    /// quiet hours it was held to comes quietly.
+    func testAnAlertBeforeTheEndOfQuietHoursComesQuietly() throws {
+        let until = Date(timeIntervalSince1970: 1_760_328_800)
+        let down = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "k", "id": "d", "at": 1760300000, "until": 1760328800}"#)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(-3600), seenBefore: false)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(-6 * 60), seenBefore: false)).quiet)
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(-4 * 60), seenBefore: false)).quiet,
+                       "a relay's clock a little ahead")
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: until, seenBefore: false)).quiet)
+    }
+
+    /// An all-clear with no `key` can't say which alert it clears: it shows nothing.
+    func testAnUpWithoutAKeyShowsNothing() throws {
+        let up = try message(#"{"v": 1, "kind": "up", "computer": "Mac", "id": "u", "at": 1760300000}"#)
+        XCTAssertNil(PushPresentation.of(up, now: up.at, seenBefore: false))
+        let blank = try message(#"{"v": 1, "kind": "up", "computer": "Mac", "key": "", "id": "u", "at": 1760300000}"#)
+        XCTAssertNil(PushPresentation.of(blank, now: blank.at, seenBefore: false))
+    }
+
     func testAnUpOpensOnlyUnderAnOwnersKey() throws {
         let key = Curve25519.KeyAgreement.PrivateKey()
         let up = try PilotLightTest.seal(Data(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k", "id": "u", "at": 1760300000}"#.utf8),
@@ -161,21 +193,25 @@ final class PushMessageTests: XCTestCase {
 
         let center = UNUserNotificationCenter.current()
         _ = try? await center.requestAuthorization(options: [.alert, .provisional])
-        let ids = ["\(#function).down", "\(#function).other"]
+        // On a device APNs makes the collapse ID the request's identifier, so the incoming
+        // all-clear may share one with what's shown: that one stays.
+        let ids = ["\(#function).down", "\(#function).other", "\(#function).incoming"]
         defer { center.removeDeliveredNotifications(withIdentifiers: ids) }
-        for (id, content) in zip(ids, [down, other]) {
+        for (id, content) in zip(ids, [down, other, up]) {
             let shown = content.mutableCopy() as! UNMutableNotificationContent
             shown.interruptionLevel = .passive
             try await center.add(UNNotificationRequest(identifier: id, content: shown, trigger: nil))
         }
         func shown() async -> Set<String> { Set(await center.deliveredNotifications().map(\.request.identifier)).intersection(ids) }
-        for _ in 0..<50 where await shown().count < 2 { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<50 where await shown().count < 3 { try await Task.sleep(for: .milliseconds(100)) }
         let before = await shown()
         XCTAssertEqual(before, Set(ids))
-        await withCheckedContinuation { done in PushRendering.replace(with: up, center: center) { done.resume() } }
-        for _ in 0..<50 where await shown().count > 1 { try await Task.sleep(for: .milliseconds(100)) }
+        await withCheckedContinuation { done in
+            PushRendering.replace(with: up, identifier: "\(#function).incoming", center: center) { done.resume() }
+        }
+        for _ in 0..<50 where await shown().count > 2 { try await Task.sleep(for: .milliseconds(100)) }
         let after = await shown()
-        XCTAssertEqual(after, ["\(#function).other"], "only the alert for the computer that's back goes")
+        XCTAssertEqual(after, ["\(#function).other", "\(#function).incoming"], "only the alert for the computer that's back goes")
     }
 
     func testRenderingOpensReplacesAndRemembers() throws {

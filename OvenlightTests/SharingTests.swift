@@ -1196,6 +1196,11 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(status.apps.last?.copiesOff, 4)
                 XCTAssertTrue(status.active)
                 XCTAssertEqual(status.proof, "play:example-purchase-token")
+                XCTAssertEqual(status.alerts, true)
+                XCTAssertEqual(status.alertsDefault, true)
+                XCTAssertEqual(status.quiet, QuietHours(from: "23:00", to: "07:00"))
+                XCTAssertEqual(status.utcOffset, -420)
+                XCTAssertEqual(status.computer, "Studio Mac")
             case "error-name_taken":
                 XCTAssertEqual(Claim.interpret(status: 409, body: data, group: true), .nameTaken)
                 XCTAssertNotNil(AdminAPI.errorMessage(data))
