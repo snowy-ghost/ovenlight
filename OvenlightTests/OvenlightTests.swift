@@ -138,6 +138,31 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(decide(url.absoluteString, mainFrame: false), .allow)
     }
 
+    /// A page can't raise Tailscale's sign-in or approval page, or an address on the owner's
+    /// own network, in the Safari view Ovenlight also uses for its own sign-in.
+    func testPagesCantOpenTailscaleSignInOrLocalAddresses() {
+        let appHost = "app.tail1234.ts.net"
+        func decide(_ text: String, tapped: Bool = false) -> NavigationPolicy.Decision {
+            NavigationPolicy.decide(url: URL(string: text)!, appHost: appHost, isMainFrame: true, tapped: tapped)
+        }
+        for text in ["https://login.tailscale.com/a/abc123", "https://LOGIN.tailscale.com./a/abc123", "https://controlplane.tailscale.com/",
+                     "http://192.168.1.1/apply.cgi", "http://127.0.0.1:8080/", "http://2130706433/", "http://0x7f.1/",
+                     "http://0177.0.0.1/", "http://localhost:3000/", "http://app.localhost/", "http://[fe80::1]/",
+                     "http://[::1]/", "http://[::ffff:7f00:1]/", "http://[fd7a:115c:a1e0::1]/", "http://10.0.0.1/",
+                     "http://172.20.1.1/", "http://169.254.169.254/", "http://0.0.0.0/", "https://100.101.102.103/"] {
+            XCTAssertEqual(decide(text), .refuse, text)
+            XCTAssertEqual(decide(text, tapped: true), .refuse, text + " tapped")
+        }
+        for text in ["https://example.com/", "https://budget.tail1234.ts.net/", "http://172.32.0.1/", "http://100.128.0.1/"] {
+            XCTAssertEqual(decide(text), .openExternally(URL(string: text)!), text)
+        }
+        // A custom control server is refused as well; frames stay the content rules' business.
+        let control = URL(string: "https://headscale.example.net:8443/register")!
+        XCTAssertEqual(NavigationPolicy.decide(url: control, appHost: appHost, isMainFrame: true, tapped: true,
+                                               controlHosts: ["headscale.example.net"]), .refuse)
+        XCTAssertEqual(NavigationPolicy.decide(url: URL(string: "https://login.tailscale.com/a/x")!, appHost: appHost, isMainFrame: false, tapped: false), .allow)
+    }
+
     func testOtherAppsOpenOnlyFromATapInTheMainFrame() {
         let mail = URL(string: "mailto:me@example.com")!
         XCTAssertEqual(decide(mail.absoluteString, tapped: true), .openExternally(mail))

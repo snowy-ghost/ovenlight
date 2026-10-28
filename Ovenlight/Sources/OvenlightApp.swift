@@ -511,9 +511,12 @@ struct RootView: View {
             SafariView(url: url).ignoresSafeArea()
                 // Closed with the iPhone still waiting: on to the Machines page, in the same
                 // browser, which keeps the sign-in. It stays until Done, for an app waiting too.
-                .onDisappear { if router.sheet == nil, node.state == .awaitingApproval { router.present(.approve) } }
+                .onDisappear {
+                    if router.sheet == nil, node.state == .awaitingApproval { router.present(.approve) } else { SafariView.forgetTailscaleSession() }
+                }
         case .approve:
             SafariView(url: OwnerApprovalPrompt.machinesPage).ignoresSafeArea()
+                .onDisappear(perform: SafariView.forgetTailscaleSession)
         case .sharing:
             NavigationStack {
                 SharingList()

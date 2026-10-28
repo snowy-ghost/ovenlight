@@ -222,8 +222,12 @@ private struct AppPage: View {
             case .login(let url):
                 SafariView(url: url).ignoresSafeArea()
                     // As at the root: closed with the iPhone still waiting, on to the Machines page.
-                    .onDisappear { if self.sheet == nil, node.state == .awaitingApproval { self.sheet = .approve } }
-            case .approve: SafariView(url: OwnerApprovalPrompt.machinesPage).ignoresSafeArea()
+                    .onDisappear {
+                        if self.sheet == nil, node.state == .awaitingApproval { self.sheet = .approve } else { SafariView.forgetTailscaleSession() }
+                    }
+            case .approve:
+                SafariView(url: OwnerApprovalPrompt.machinesPage).ignoresSafeArea()
+                    .onDisappear(perform: SafariView.forgetTailscaleSession)
             case .invite(let machine, let app): InviteComposer(machine: machine, app: app)
             default: EmptyView()
             }

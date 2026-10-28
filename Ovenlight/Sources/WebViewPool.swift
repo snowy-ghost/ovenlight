@@ -1104,7 +1104,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if copyMade != nil, let keepWarm { load(inCopy: [returnTo], from: keepWarm) } else { load() }
             return
         }
-        let decision = NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action))
+        let decision = NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action),
+                                                  controlHosts: NodeManager.shared.controlHosts)
         // A notification's page, as its live load starts, counts as the person's own.
         let notified = isMainFrame && opening != nil && url == opening
         if isMainFrame { opening = nil }
@@ -1403,7 +1404,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
-        switch NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: true, tapped: Self.isTap(action)) {
+        switch NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: true, tapped: Self.isTap(action),
+                                      controlHosts: NodeManager.shared.controlHosts) {
         case .allow where Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(app.host):
             // sourceFrame is declared nonnull but can be nil for navigations the app started.
             let origin = (action.sourceFrame as WKFrameInfo?)?.securityOrigin
