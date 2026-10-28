@@ -997,11 +997,11 @@ final class NodeManager: ObservableObject {
     @Published private(set) var guests: [String: MembershipNode] = [:]
     let memberships: MembershipStore
 
-    /// The hosts of the control servers this phone registers with: Tailscale's, and any other
+    /// The hosts a page can't send the Safari view to: Tailscale's, and any other control server
     /// the owner (a debug build) or a guest's network runs.
     var controlHosts: Set<String> {
         let custom = ([URL(string: Self.ownerControlURL)] + memberships.memberships.map { Optional($0.controlURL) }).compactMap { $0?.host }
-        return InviteLink.tailscaleControlHosts.union(custom.map(Discovery.normalizedHost))
+        return InviteLink.tailscalePagesCantOpenHosts.union(custom.map(Discovery.normalizedHost))
     }
 
     /// The owner set Ovenlight up for their own machines. Until then no owner node starts and

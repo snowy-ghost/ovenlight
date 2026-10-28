@@ -275,7 +275,7 @@ enum NavigationPolicy {
     /// `tapped`: a link activated in the main frame. Other apps (mailto, tel...)
     /// open only then, never from a script or a frame.
     static func decide(url: URL, appHost: String, isMainFrame: Bool, tapped: Bool,
-                       controlHosts: Set<String> = InviteLink.tailscaleControlHosts) -> Decision {
+                       controlHosts: Set<String> = InviteLink.tailscalePagesCantOpenHosts) -> Decision {
         let scheme = url.scheme?.lowercased() ?? ""
         // Chrome refuses an address over 2 MB, so no app needs one, and Ovenlight would otherwise
         // load a page's endless popup itself, or hand it to Safari, at gigabytes of memory.

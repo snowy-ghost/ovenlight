@@ -146,6 +146,7 @@ final class NavigationPolicyTests: XCTestCase {
             NavigationPolicy.decide(url: URL(string: text)!, appHost: appHost, isMainFrame: true, tapped: tapped)
         }
         for text in ["https://login.tailscale.com/a/abc123", "https://LOGIN.tailscale.com./a/abc123", "https://controlplane.tailscale.com/",
+                     "https://console.tailscale.com/admin/machines",
                      "http://192.168.1.1/apply.cgi", "http://127.0.0.1:8080/", "http://2130706433/", "http://0x7f.1/",
                      "http://0177.0.0.1/", "http://localhost:3000/", "http://app.localhost/", "http://[fe80::1]/",
                      "http://[::1]/", "http://[::ffff:7f00:1]/", "http://[fd7a:115c:a1e0::1]/", "http://10.0.0.1/",

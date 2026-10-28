@@ -56,6 +56,11 @@ struct InviteLink: Codable, Equatable, Hashable {
     /// Tailscale's control server, by either of its names.
     static let tailscaleControlHosts: Set<String> = ["controlplane.tailscale.com", "login.tailscale.com"]
 
+    /// What a page can't send the Safari view to: the control server's hosts and the console,
+    /// where Ovenlight's own Machines page approves this iPhone. Not `tailscaleControlHosts`,
+    /// which says what counts as Tailscale's control server.
+    static let tailscalePagesCantOpenHosts = tailscaleControlHosts.union(["console.tailscale.com"])
+
     /// Registers with Tailscale's own control server rather than one the owner runs.
     var usesTailscaleControl: Bool { Self.controlKey(control) == Self.tailscaleKey }
 
