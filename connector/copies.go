@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,17 +64,24 @@ func keepWarmLine(name, setting string) string {
 	return fmt.Sprintf("Keep Warm: your phone keeps a copy of %s for when this computer can't be reached.", name)
 }
 
-// keepWarmShareLine says, after an invite, whose phones keep a copy of the app, and how
-// to let guests' keep one when only the owner's do. Nothing while Keep Warm is off.
-func keepWarmShareLine(app App) string {
+// keepWarmShareLine says, after an invite whose link is link, whose phones keep a copy of
+// the app, and how to let guests' keep one when only the owner's do. Nothing while Keep
+// Warm is off.
+func keepWarmShareLine(app App, link string) string {
 	switch app.KeepWarm {
 	case keepWarmOff:
 		return ""
 	case keepWarmEveryone:
 		return fmt.Sprintf("Keep Warm: their phone keeps a copy of %s, as they see it, for when this computer can't be reached.", app.Name)
 	}
-	return fmt.Sprintf("Keep Warm: only your phone keeps a copy of %s for when this computer can't be reached. To let your guests keep one too:\n  ovenlight publish --slug %s --keep-warm everyone",
-		app.Name, app.Slug)
+	owner := "Keep Warm: only your phone keeps a copy of %s for when this computer can't be reached."
+	// A link that carries sign gets its starter copy (see mintInvite).
+	if u, err := url.Parse(link); err == nil {
+		if q, err := url.ParseQuery(u.Fragment); err == nil && q.Has("sign") {
+			owner = "Keep Warm: until they join, their phone can open a starter copy while this computer is asleep. After that, only your phone keeps a copy of %s for when this computer can't be reached."
+		}
+	}
+	return fmt.Sprintf(owner+" To let your guests keep one too:\n  ovenlight publish --slug %s --keep-warm everyone", app.Name, app.Slug)
 }
 
 // guestCopiesGoLine says what becomes of guests' copies once only the owner's phones keep
