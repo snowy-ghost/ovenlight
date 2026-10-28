@@ -249,6 +249,12 @@ class PageScriptTests {
         for (id in listOf("blank", "srcdoc", "made")) assertEquals(id, "[]", eval("$left(document.getElementById('$id').contentWindow)"))
         eval("document.body.appendChild(document.createElement('iframe')).id = 'fresh'")
         assertEquals("a fresh about:blank frame", "undefined", eval("typeof document.getElementById('fresh').contentWindow.RTCPeerConnection"))
+        val google = "['SpeechRecognition', 'webkitSpeechRecognition', 'SpeechGrammarList', 'webkitSpeechGrammarList', 'BarcodeDetector']"
+        assertEquals(
+            "the rest of what's hidden goes from it too",
+            "[]",
+            eval("(w => JSON.stringify($google.filter(n => n in w).concat('serviceWorker' in w.navigator ? ['serviceWorker'] : [])))(document.getElementById('fresh').contentWindow)"),
+        )
         // The way left: a frame's first, empty document, reached before its src loads.
         assertEquals("function", eval("window.earlyAtOnce"))
         waitFor("its src loads") { eval("String(document.getElementById('early').contentDocument.title)") == "frame" }
@@ -393,12 +399,13 @@ class PageScriptTests {
             """.trimIndent(),
         )
         waitFor("the frames load") { eval("document.getElementById('srcdoc').contentDocument.readyState") == "complete" }
-        val hidden = listOf("blank", "srcdoc", "made").associateWith { id ->
-            eval("String(!('serviceWorker' in document.getElementById('$id').contentWindow.navigator))")
+        // The script's open() stands in for the native one wherever it ran.
+        val scripted = listOf("blank", "srcdoc", "made").associateWith { id ->
+            eval("String(!String(document.getElementById('$id').contentWindow.Document.prototype.open).includes('[native code]'))")
         }
         // A srcdoc frame gets the script; an about:blank one, by src or made by a script, doesn't,
         // so it relays nothing of its own (and Ovenlight offers its port to the main frame alone).
-        assertEquals(mapOf("blank" to "false", "srcdoc" to "true", "made" to "false"), hidden)
+        assertEquals(mapOf("blank" to "false", "srcdoc" to "true", "made" to "false"), scripted)
     }
 
     @Test
@@ -407,7 +414,7 @@ class PageScriptTests {
         waitFor("the frame loads") { eval("frames[0].document.readyState") == "complete" }
         eval("frames[0].location = 'about:blank'; 'sent'")
         waitFor("about:blank") { eval("frames[0].location.href") == "about:blank" }
-        assertEquals("false", eval("String('serviceWorker' in frames[0].navigator)"))
+        assertEquals("false", eval("String(String(frames[0].Document.prototype.open).includes('[native code]'))"))
     }
 
     @Test
