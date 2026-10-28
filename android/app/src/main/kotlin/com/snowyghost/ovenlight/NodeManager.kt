@@ -977,6 +977,12 @@ class NodeManager(
     private val ownerControlURL: String
         get() = (if (debugBuild) preferences.getString(CONTROL_URL_KEY) else null).orEmpty()
 
+    /** The hosts a page never opens: Tailscale's pages, and the control server the owner (a debug build) or a guest's network runs. */
+    val controlHosts: Set<String>
+        get() = NavigationPolicy.tailscalePages +
+            (listOfNotNull(uri(ownerControlURL)) + memberships.memberships.map { it.controlURL })
+                .mapNotNull { it.bareHost?.takeIf(String::isNotEmpty)?.let(Discovery::normalizedHost) }
+
     /** Debug builds only: a preauth key that skips the interactive login. */
     private val debugAuthKey: String?
         get() = if (debugBuild) preferences.getString(AUTH_KEY_KEY) else null

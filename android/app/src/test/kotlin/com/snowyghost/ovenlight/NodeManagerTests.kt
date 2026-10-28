@@ -205,6 +205,28 @@ class NodeManagerTests {
         assertEquals("only once", 1, clients.loginRequests)
     }
 
+    /** A page never opens any network's control server this phone registers with, nor Tailscale's pages. */
+    @Test
+    fun testPagesAreRefusedEveryNetworksControlServer() = runTest {
+        val preferences = MemoryStore().apply { putString(NodeManager.CONTROL_URL_KEY, "http://127.0.0.1:8080") }
+        val nodes = NodeManager(
+            FakeClients(), preferences, MembershipStore(File(folder, "Ovenlight").apply { mkdirs() }), File(folder, "tailscale"),
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {}, debugBuild = true,
+        )
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2FHeadscale.Example.org.%3A8443&host=echo-board.taildef456.ts.net" +
+                    "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        nodes.memberships.upsert(Membership(invite))
+        assertEquals(
+            setOf("controlplane.tailscale.com", "login.tailscale.com", "console.tailscale.com", "127.0.0.1", "headscale.example.org"),
+            nodes.controlHosts,
+        )
+    }
+
     @Test
     fun testRemovingAGuestLogsOutAndForgetsItsRoute() = runTest {
         val clients = FakeClients()

@@ -278,6 +278,13 @@ object NavigationPolicy {
      */
     val androidRefuses = setOf("android-app", "file", "content")
 
+    /**
+     * Tailscale's pages a page never opens: its sign-in and device approval pages, and the
+     * Machines page where a device waits for approval. NodeManager.controlHosts adds every
+     * other control server this phone registers with.
+     */
+    val tailscalePages = InviteLink.tailscaleControlHosts + "console.tailscale.com"
+
     /** Mail and messages, which another app composes (`ACTION_SENDTO`). */
     val composes = setOf("mailto", "sms", "smsto", "mms", "mmsto")
 
@@ -355,16 +362,16 @@ object NavigationPolicy {
 
     /**
      * [tapped]: a link activated in the main frame. Other apps (mailto, tel...) open only then, never from a script or a frame.
-     * [controlHost]: the control server of the app's network when it isn't Tailscale's.
+     * [controlHosts]: Tailscale's pages and every control server this phone registers with (NodeManager.controlHosts).
      */
-    fun decide(url: URI, appHost: String, isMainFrame: Boolean, tapped: Boolean, controlHost: String? = null): Decision {
+    fun decide(url: URI, appHost: String, isMainFrame: Boolean, tapped: Boolean, controlHosts: Set<String> = tailscalePages): Decision {
         val scheme = url.scheme?.lowercase() ?: ""
         return when (scheme) {
             "http", "https" -> when {
                 !isMainFrame -> Decision.Allow
                 Discovery.normalizedHost(url.host ?: "") == Discovery.normalizedHost(appHost) -> Decision.Allow
                 // Tapped or not, since a script's click counts as a tap: a page never sends the person to the sign-in or to this phone's own network.
-                isSignInOrLocal(url, controlHost) -> Decision.Refuse
+                isSignInOrLocal(url, controlHosts) -> Decision.Refuse
                 else -> Decision.OpenExternally(url)
             }
             // A frame of another site can make one too: the page shows only the app's own.
@@ -379,11 +386,11 @@ object NavigationPolicy {
         }
     }
 
-    /** Whether [url] names a Tailscale (or [controlHost]) sign-in page, this phone or a computer on a local or tailnet address. */
-    private fun isSignInOrLocal(url: URI, controlHost: String?): Boolean {
+    /** Whether [url] names one of [controlHosts], this phone or a computer on a local or tailnet address. */
+    private fun isSignInOrLocal(url: URI, controlHosts: Set<String>): Boolean {
         // OkHttp reads the host as Chromium does; java.net.URI has none for `2130706433` or `0x7f.1`.
         val host = Discovery.normalizedHost(url.toString().toHttpUrlOrNull()?.host ?: url.bareHost ?: return true)
-        if (host in InviteLink.tailscaleControlHosts || host == controlHost?.let(Discovery::normalizedHost)) return true
+        if (host in controlHosts) return true
         if (host == "localhost" || host.endsWith(".localhost")) return true
         val address = if (':' in host) ipv6(host) else ipv4(host)
         return address != null && address.let(::isLocalOrTailnet)
