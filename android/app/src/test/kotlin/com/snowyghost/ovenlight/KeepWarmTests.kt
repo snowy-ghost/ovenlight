@@ -965,6 +965,7 @@ class KeepWarmTests {
     /** Sam's phone, as [samsPhone] makes it. */
     private class SamsPhone(val nodes: NodeManager) {
         lateinit var app: WebApp
+        lateinit var guests: GuestManager
         val router = Router()
 
         /** The copy in the app's page, if a test opens one, which closes as its page goes (AppPage.destroy). */
@@ -994,7 +995,7 @@ class KeepWarmTests {
         )
         val phone = SamsPhone(nodes)
         val registry = offlineRegistry(ovenlight, discarding = { if (it == phone.app.id) phone.page?.drop() })
-        val guests = GuestManager(nodes, registry, phone.router, backgroundScope, { testScheduler.currentTime }, {})
+        val guests = GuestManager(nodes, registry, phone.router, backgroundScope, { testScheduler.currentTime }, {}).also { phone.guests = it }
         clients.anyStatus = status("Running", peers = """"k1":{"HostName":"recipes","DNSName":"$appHost.","OS":"linux","Online":true,"UserID":1}""")
         clients.respond = { request ->
             when (val path = request.url.encodedPath) {
@@ -1118,6 +1119,51 @@ class KeepWarmTests {
         assertNull("Sam's copy stayed on screen", phone.router.openApp.value)
         assertFalse("the pool kept the page", page.isOpen)
         assertFalse("the page kept Sam's copy", shared.exists(id))
+    }
+
+    /**
+     * A move that closes Sam's copy on screen says so once the page has closed, with the name the
+     * moving whoami gives, though the look renames the phone only after its answers. The whoamis
+     * that repeat the move say nothing more.
+     */
+    @Test
+    fun testAMoveClosingTheCopyOnScreenSaysSoOnce() = runTest {
+        val phone = samsPhone()
+        val page = KeepWarmSession(phone.app, { null }, this).also { phone.page = it }
+        assertNotNull(page.open(phone.app.name))
+        phone.router.open(phone.app)
+        phone.router.appAppeared()
+        phone.copy = appDown
+        phone.user = "Annie"
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertTrue("the look asked for no copy of Annie's", phone.asked())
+        assertNull("Sam's copy stayed on screen", phone.router.openApp.value)
+        assertNull("the notice came before the page closed", phone.guests.notice.value)
+        phone.router.appDismissed()
+        assertEquals("Now shared as Annie", phone.guests.notice.value?.title)
+        assertEquals("Riley moved this phone to Annie, so Ovenlight closed Recipe Box. Open it again to use it as Annie.", phone.guests.notice.value?.message)
+        phone.guests.notice.value = null
+        phone.nodes.rediscover()
+        phone.nodes.node(phone.app)!!.canReach(phone.app)
+        testScheduler.runCurrent()
+        assertNull("a whoami repeating the move said so again", phone.guests.notice.value)
+    }
+
+    /** A move with no page of the copy on screen says nothing, though it closes the page the pool kept. */
+    @Test
+    fun testAMoveWithNothingOnScreenSaysNothing() = runTest {
+        val phone = samsPhone()
+        val page = KeepWarmSession(phone.app, { null }, this).also { phone.page = it }
+        assertNotNull(page.open(phone.app.name))
+        phone.copy = appDown
+        phone.user = "Annie"
+        phone.person = "guest:p-annie"
+        phone.nodes.rediscover()
+        assertTrue("the look asked for no copy of Annie's", phone.asked())
+        assertFalse("the pool kept the page", page.isOpen)
+        testScheduler.runCurrent()
+        assertNull("a move with nothing on screen said so", phone.guests.notice.value)
     }
 
     /**
