@@ -421,3 +421,29 @@ func TestPilotLightCommandArgs(t *testing.T) {
 		}
 	}
 }
+
+// The e2e shortens wakeQuiet in development only, within 0 to 10 minutes.
+func TestWakeQuietForDevelopment(t *testing.T) {
+	for _, c := range []struct {
+		dev, seconds string
+		want         time.Duration
+	}{
+		{"", "", wakeQuiet},
+		{"", "30", wakeQuiet},
+		{"1", "", wakeQuiet},
+		{"1", "30", 30 * time.Second},
+		{"1", "0", 0},
+		{"1", "-5", 0},
+		{"1", "3600", 10 * time.Minute},
+	} {
+		t.Setenv("OVENLIGHT_DEV", c.dev)
+		t.Setenv("OVENLIGHT_WAKE_QUIET_SECONDS", c.seconds)
+		if got := wakeQuietFor(); got != c.want {
+			t.Errorf("OVENLIGHT_DEV=%q OVENLIGHT_WAKE_QUIET_SECONDS=%q: %v", c.dev, c.seconds, got)
+		}
+		p, err := openPilot(t.TempDir())
+		if err != nil || p.wakeQuiet != c.want {
+			t.Errorf("the pilot's wakeQuiet: %v (%v)", p.wakeQuiet, err)
+		}
+	}
+}

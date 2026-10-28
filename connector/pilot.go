@@ -106,12 +106,13 @@ type refusal struct {
 
 // pilot is the daemon's Pilot Light.
 type pilot struct {
-	path  string
-	reg   *push.Registry
-	relay *push.Relay
-	limit *push.Limiter
-	now   func() time.Time
-	every time.Duration // between check-ins: heartbeatEvery, but for development
+	path      string
+	reg       *push.Registry
+	relay     *push.Relay
+	limit     *push.Limiter
+	now       func() time.Time
+	every     time.Duration // between check-ins: heartbeatEvery, but for development
+	wakeQuiet time.Duration // wakeQuiet, but for development
 	// poke asks the heartbeat loop to check in now, after something it depends on
 	// changed, which dirty records until a check-in carries it.
 	poke  chan struct{}
@@ -179,7 +180,7 @@ func openPilot(stateDir string) (*pilot, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(),
+	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(), wakeQuiet: wakeQuietFor(),
 		poke: make(chan struct{}, 1), tokens: map[string]string{}, lid: lidWatch{check: lidCheck}, loc: time.Local,
 		relay: &push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector/" + version()}}
 	data, err := jsonfile.ReadFile(p.path)
@@ -253,6 +254,15 @@ func checkInEvery() time.Duration {
 		return time.Duration(min(max(s, 60), 600)) * time.Second
 	}
 	return heartbeatEvery
+}
+
+// wakeQuietFor is wakeQuiet, or with OVENLIGHT_DEV=1 OVENLIGHT_WAKE_QUIET_SECONDS (0 to
+// 600), so a test sees the all-clear soon after a restart that follows the alert.
+func wakeQuietFor() time.Duration {
+	if s, err := strconv.Atoi(os.Getenv("OVENLIGHT_WAKE_QUIET_SECONDS")); err == nil && os.Getenv("OVENLIGHT_DEV") == "1" {
+		return time.Duration(min(max(s, 0), 600)) * time.Second
+	}
+	return wakeQuiet
 }
 
 // pilotView is Pilot Light as `GET /v1/pilot-light`, `status` and the MCP status tool
@@ -1090,7 +1100,7 @@ func (d *daemon) heartbeat() {
 		return // the relay takes one check-in a minute
 	case !want && !mayHold && stopFailed && since < time.Hour:
 		return // the relay holds no alert from this watch by now: its stop goes hourly
-	case want && !armed && now.Sub(awake) < wakeQuiet:
+	case want && !armed && now.Sub(awake) < p.wakeQuiet:
 		return // a short wake in a sleep whose alert went arms no other
 	case want && proof == refused && !dirty && since < again:
 		return // asked again hourly: a place can free up, as when another connector stops
