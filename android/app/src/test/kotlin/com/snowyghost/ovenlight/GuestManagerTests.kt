@@ -93,12 +93,12 @@ class GuestManagerTests {
     private fun TestScope.setup(
         clients: FakeClients = FakeClients(), online: () -> Boolean = { true }, wallClock: () -> Instant = ::savedNow,
         renewPushKey: suspend (WebApp) -> Unit = {}, forgetPush: suspend (WebApp) -> Unit = {}, owesRemoval: (String) -> Boolean = { false },
-        deviceRemoved: (String) -> Unit = {},
+        deviceRemoved: (String) -> Unit = {}, preferences: KeyValueStore = MemoryStore(),
     ): Setup {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val ovenlight = File(folder, "Ovenlight").apply { mkdirs() }
         val nodes = NodeManager(
-            clients, MemoryStore(), MembershipStore(ovenlight), File(folder, "tailscale"),
+            clients, preferences, MembershipStore(ovenlight), File(folder, "tailscale"),
             backgroundScope, dispatcher, { testScheduler.currentTime }, {},
         )
         val registry = offlineRegistry(ovenlight, forgetPush)
@@ -286,6 +286,18 @@ class GuestManagerTests {
         s.guests.accept(echoInvite)
         assertEquals(JoinPhase.Failed(JoinError.OwnApp), s.guests.phases.value[echoInvite.invite])
         assertTrue(s.nodes.memberships.memberships.isEmpty())
+    }
+
+    /** Before the owner's node reports, as at a cold start, the tailnet it last reported is still the owner's own. */
+    @Test
+    fun testTheOwnersOwnTailnetIsKnownBeforeTheNodeReports() = runTest {
+        val preferences = MemoryStore().apply {
+            putBoolean(NodeManager.OWNER_ENABLED_KEY, true)
+            putString(NodeManager.OWNER_SUFFIX_KEY, "taildef456.ts.net")
+        }
+        val s = setup(preferences = preferences)
+        assertNull(s.nodes.owner.status.value)
+        assertEquals(Preflight.Refused(JoinError.OwnApp), s.guests.preflight(echoInvite))
     }
 
     /** A link naming the address of another owner's app on this phone is refused before joining: one host belongs to one membership. */

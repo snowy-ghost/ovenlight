@@ -158,8 +158,8 @@ class GuestManager(
 
     /** What accepting this invite would do, for the confirmation sheet. */
     fun preflight(invite: InviteLink): Preflight {
-        val status = nodes.owner.status.value
-        val ownerSuffix = if (nodes.ownerEnabled.value && status?.account != null) status.tailnet?.magicDNSSuffix else null
+        // As last seen, so an owner's own link opened before the node reports isn't joined as a guest's.
+        val ownerSuffix = if (nodes.ownerEnabled.value) nodes.owner.magicDNSSuffixSeen else null
         return Preflight.of(invite, ownerSuffix, registry.apps, store.membership(invite)?.id, store::get)
     }
 
