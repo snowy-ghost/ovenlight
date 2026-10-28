@@ -1380,8 +1380,10 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 		t.Fatal("a change of devices didn't try again")
 	}
 
-	// A purchase the relay answers 402 for gets no request at all, a change of devices
-	// included, until a phone hands it on: its watch ends without one too.
+	// With no watch held, a purchase the relay answers 402 for gets no request at all, a
+	// change of devices included, until a phone hands it on (with one held, see
+	// TestCheckInThroughA402Fault).
+	d.stopHeartbeat()
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
 	clock.add(heartbeatEvery)
 	d.heartbeat()
@@ -1655,6 +1657,7 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 		return m
 	}
 	failing, refusing := &push.Error{Status: 503, Code: "unavailable"}, &push.Error{Status: 400, Code: "bad_request"}
+	unpaid := &push.Error{Status: 402, Code: push.CodeNotSubscribed}
 	for _, c := range []struct {
 		name    string
 		err     *push.Error
@@ -1666,6 +1669,10 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 		{"refused, watched", refusing, 0, true, append(every(0, 1454, 1), 1514, 1574)},
 		{"refused, a failure, refused", refusing, 1000, true, every(0, end, 1)},
 		{"refused, not watched", refusing, 0, false, every(0, end, 60)},
+		// A 402 is a refusal like any other while the relay may hold a watch. Past that,
+		// the purchase is held, and the stop that ends the watch reaches the relay.
+		{"not subscribed, watched", unpaid, 0, true, append(every(0, 1454, 1), 1455)},
+		{"not subscribed, not watched", unpaid, 0, false, []int{0}},
 	} {
 		d, relay, clock := pilotDaemon(t)
 		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
@@ -1694,6 +1701,90 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: check-ins at minutes %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// A relay fault that answers every check-in 402 for ten minutes, as a bad deploy's
+// purchase check would, meets a check-in each minute, and the connector keeps the watch
+// it armed throughout.
+func TestCheckInThroughA402Fault(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	watched := d.pilot.st.Watched
+	if watched == "" {
+		t.Fatal("the relay isn't watching")
+	}
+	clock.add(d.pilot.every)
+	var got []int
+	for m := range 21 {
+		relay.setRefuse(nil)
+		if m < 10 {
+			relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+		}
+		n := len(relay.calls("/v1/heartbeat"))
+		d.heartbeat()
+		if len(relay.calls("/v1/heartbeat")) > n {
+			got = append(got, m)
+		}
+		if d.pilot.st.Watched != watched {
+			t.Fatalf("minute %d: watched %q", m, d.pilot.st.Watched)
+		}
+		clock.add(time.Minute)
+	}
+	if want := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20}; !slices.Equal(got, want) {
+		t.Errorf("check-ins at minutes %v, want %v", got, want)
+	}
+}
+
+// Another request's 402 (a notify's) holds the purchase, but not the heartbeat while the
+// relay may hold its watch: check-ins go on, and one the relay takes lifts the hold. A
+// stop always reaches the relay, and only the relay's answer ends the watch.
+func TestWatchUnderAHeldPurchase(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	watched := d.pilot.st.Watched
+	if watched == "" {
+		t.Fatal("the relay isn't watching")
+	}
+	refuse := func() {
+		relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+		d.notify(t.Context(), "coach", nil, true, "Refused", "", "")
+		relay.setRefuse(nil)
+		if !d.pilotView().Refused {
+			t.Fatal("the notify's 402 wasn't kept")
+		}
+	}
+	refuse()
+	clock.add(d.pilot.every)
+	d.heartbeat()
+	if beats := relay.calls("/v1/heartbeat"); len(beats) != 2 || len(beats[1].Body["down"].([]any)) != 1 || d.pilot.st.Watched != watched {
+		t.Fatalf("after another request's 402: %d check-ins, watched %q", len(beats), d.pilot.st.Watched)
+	}
+	if d.pilotView().Refused {
+		t.Fatal("a check-in the relay took left the purchase refused")
+	}
+
+	// Held again, the alert turned off sends the stop to the relay. One that fails, and
+	// one as the connector stops, leave the watch in place.
+	refuse()
+	d.pilot.setAlerts(false)
+	clock.add(time.Minute)
+	relay.setRefuse(&push.Error{Status: 503, Code: "unavailable"})
+	d.heartbeat()
+	d.stopHeartbeat()
+	if beats, stops := relay.calls("/v1/heartbeat"), relay.calls("/v1/heartbeat/stop"); len(beats) != 3 || len(beats[2].Body["down"].([]any)) != 0 || len(stops) != 1 || d.pilot.st.Watched != watched {
+		t.Fatalf("stops under a held purchase: %d check-ins, %d stops, watched %q", len(beats), len(stops), d.pilot.st.Watched)
+	}
+	// The relay's 402 to a stop ends the watch: it sends no alert for a purchase that
+	// doesn't count.
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	d.stopHeartbeat()
+	if len(relay.calls("/v1/heartbeat/stop")) != 2 || d.pilot.st.Watched != "" {
+		t.Fatalf("after the relay refused the stop: watched %q", d.pilot.st.Watched)
 	}
 }
 

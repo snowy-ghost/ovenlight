@@ -114,7 +114,8 @@ type pilot struct {
 	// 10-phone line: sent again only hourly, or once the purchase or the phones change.
 	lineFull string
 	// unpaid is the purchase the relay last answered 402 not_subscribed for, until it
-	// takes one: no request goes under it (see hold) until a phone hands it on.
+	// takes one: no request but the heartbeat's goes under it (see hold) until a phone
+	// hands it on.
 	unpaid string
 	// heard is when the relay last answered about the stored purchase, or was last asked
 	// by askRenewal, and ask that a phone handed a proof on since, which the relay hasn't
@@ -310,7 +311,8 @@ func (p *pilot) current() (proof string, held bool) {
 // paid as push.Relay.Done): under a purchase the relay refused (402) the connector asks
 // nothing, and answers the relay's 402 itself, until a phone hands a proof on (see
 // setProof). A computer whose owner let Pilot Light go costs the relay and the store
-// nothing.
+// nothing. The heartbeat holds its own requests (see heartbeat): its check-ins go on
+// while the relay may hold its watch, and a stop always goes.
 func (p *pilot) hold(proof string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -342,7 +344,9 @@ func (p *pilot) paid(proof string, err error) {
 		p.unpaid = proof
 	case err == nil && p.unpaid == proof:
 		p.unpaid = ""
-		p.pokeHeartbeat()
+		if !p.mayHoldLocked(proof, p.now()) {
+			p.pokeHeartbeat() // held until now (see heartbeat)
+		}
 		p.pokeMailbox()
 	}
 }
@@ -952,13 +956,18 @@ func (p *pilot) noteAwake() {
 
 func (d *daemon) heartbeat() {
 	p := d.pilot
-	proof, held := p.current()
-	usable := proof != "" && !held
-	p.mu.Lock()
-	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
-	took, awake, refusedAt, elsewhere := p.took, p.wake.awake, p.refusedAt, p.watchedElsewhere
-	p.mu.Unlock()
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
+	p.mu.Lock()
+	proof, held := p.st.Proof, p.heldLocked(p.st.Proof)
+	alertsOff, watched, last, refused, full := p.st.AlertsOff, p.st.Watched, p.lastBeat, p.refused, p.lineFull
+	took, awake := p.took, p.wake.awake
+	// A refusal while the relay may hold a watch can be its own fault, a bad version or
+	// one rolled back, a 402 included, so it's asked again a minute on, as a failure is,
+	// inside the relay's grace, and the purchase's hold waits. That goes on until the
+	// relay has forgotten any alert it held.
+	mayHold := p.mayHoldLocked(proof, now)
+	p.mu.Unlock()
+	usable := proof != "" && (!held || mayHold)
 	if last.After(now) {
 		last = time.Time{} // the wall clock was set back: a check-in is due
 	}
@@ -972,11 +981,8 @@ func (d *daemon) heartbeat() {
 	// armed is whether the relay's watch has yet to send its alert, which it does two
 	// check-ins and a minute after the last it took.
 	armed := watched != "" && now.Sub(took) < 2*p.every+time.Minute
-	// A refusal while the relay may hold a watch can be its own fault, a bad version or
-	// one rolled back, so it's asked again a minute on, as a failure is, inside the
-	// relay's grace. That goes on until the relay has forgotten any alert it held.
 	again := time.Hour
-	if watched != "" && !elsewhere && now.Sub(refusedAt) < refusedWhile {
+	if mayHold {
 		again = time.Minute
 	}
 	switch {
@@ -1027,11 +1033,20 @@ func (d *daemon) heartbeat() {
 		return
 	}
 	p.mu.Lock()
-	elsewhere = p.watchedElsewhere
+	elsewhere := p.watchedElsewhere
 	p.mu.Unlock()
 	if elsewhere && p.checkIn(ctx, watched, nil, "", now) {
 		p.checkIn(ctx, proof, down, line, now)
 	}
+}
+
+// mayHoldLocked is whether the relay may hold a watch for this computer that a check-in
+// under proof keeps from alerting: one armed here, under no other purchase's watch, with
+// no run of refusals under proof or one that began less than refusedWhile ago. p.mu is
+// held.
+func (p *pilot) mayHoldLocked(proof string, now time.Time) bool {
+	run := p.refused == proof && !p.refusedAt.IsZero()
+	return p.st.Watched != "" && !p.watchedElsewhere && (!run || now.Sub(p.refusedAt) < refusedWhile)
 }
 
 // lineKey names a check-in by its purchase and the phones its down messages go to.
