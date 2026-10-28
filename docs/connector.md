@@ -472,7 +472,7 @@ with sleep not turned off (`sudo pmset -a disablesleep 1`), on Windows a battery
 isn't a UPS with the plugged-in lid action anything but Do nothing, and on Linux any
 battery that isn't a device's, such as a mouse's, unless systemd is set never to suspend:
 `AllowSuspend=no` in its sleep.conf, as [a home server](always-on.md#a-computer-you-have)
-has it, `suspend.target` masked, or logind ignoring the lid both on battery and plugged
+has it, `suspend.target` masked, or logind not sleeping when the lid closes while plugged
 in. Change it in Ovenlight on your phone (Settings, Pilot Light, then this computer's
 Sleep alert), or here:
 

@@ -151,8 +151,10 @@ func TestSleepsWithLidChecks(t *testing.T) {
 		{"sleep.target masked for now", fstest.MapFS{"run/systemd/system/sleep.target": masked}, false},
 		{"a suspend.target of its own", fstest.MapFS{"etc/systemd/system/suspend.target": {Data: []byte("[Unit]\n")}}, true},
 		{"logind ignoring the lid", fstest.MapFS{"etc/systemd/logind.conf.d/lid.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\n")}}, false},
-		{"logind ignoring it only plugged in", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitchExternalPower=ignore\n")}}, true},
-		{"logind ignoring it but not plugged in", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=suspend\n")}}, true},
+		{"logind ignoring it plugged in", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitchExternalPower=ignore\n")}}, false},
+		{"logind locking it", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=lock\n")}}, false},
+		{"logind ignoring it but suspending plugged in", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=suspend\n")}}, true},
+		{"logind hibernating plugged in", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=hibernate\n")}}, true},
 		{"logind ignoring both, from the main file and a drop-in", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitchExternalPower=ignore\n")},
 			"usr/lib/systemd/logind.conf.d/50-lid.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\n")}}, false},
 		{"logind's lid set back by a later drop-in", fstest.MapFS{"etc/systemd/logind.conf.d/10-lid.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\n")},
@@ -605,8 +607,9 @@ func TestAlertSettingsCheckInAtOnce(t *testing.T) {
 }
 
 // The first lid check is waited for, failed or not. A later one that's slow holds up only
-// the caller that runs it, the others answering from the last good result, or no. A check that fails, as a
-// command past lidCheckTimeout does, isn't kept: the next call tries again.
+// the caller that runs it, the others answering from the last good result, or no. A check
+// that fails, as a command past lidCheckTimeout does, isn't kept: the next call tries
+// again.
 func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 	results := make(chan error)
 	started := make(chan struct{}, 1)
@@ -791,7 +794,7 @@ func TestHeartbeatWaitsForTheConfig(t *testing.T) {
 		d.configRead = make(chan struct{})
 		if !read {
 			defer func(was time.Duration) { configReadWait = was }(configReadWait)
-			configReadWait = 300 * time.Millisecond
+			configReadWait = 2 * time.Second
 		}
 		go d.heartbeatLoop()
 		time.Sleep(100 * time.Millisecond)
