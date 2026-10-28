@@ -593,7 +593,8 @@ struct SleepAlert: Equatable {
     /// Quiet hours the connector would refuse (`QuietHours.problem`) wait.
     static func change(from old: SleepAlert, to new: SleepAlert) -> Data? {
         var fields: [String: Any] = [:]
-        if new.on != old.on || new.isDefault != old.isDefault { fields["on"] = new.isDefault ? NSNull() : new.on }
+        // The sheet pins the switch and never resets it, so a default `new` (an edit made before another phone pinned it) leaves it alone.
+        if !new.isDefault, new.on != old.on || old.isDefault { fields["on"] = new.on }
         if new.quiet != old.quiet {
             if let quiet = new.quiet {
                 if quiet.problem == nil { fields["quiet"] = ["from": quiet.from, "to": quiet.to] }

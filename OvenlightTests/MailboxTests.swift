@@ -1416,7 +1416,10 @@ final class PilotLightSleepAlertTests: XCTestCase {
         let unset = SleepAlert(on: false, isDefault: true, quiet: nil)
         XCTAssertEqual(body(unset, SleepAlert(on: true, isDefault: false, quiet: nil)), #"{"on":true}"#)
         XCTAssertEqual(body(unset, SleepAlert(on: false, isDefault: false, quiet: nil)), #"{"on":false}"#, "set to what the default was")
-        XCTAssertEqual(body(SleepAlert(on: true, isDefault: false, quiet: nil), SleepAlert(on: true, isDefault: true, quiet: nil)), #"{"on":null}"#)
+        // The sheet never resets the switch to the default, so an edit made while another phone pinned it leaves it.
+        XCTAssertNil(body(SleepAlert(on: true, isDefault: false, quiet: nil), SleepAlert(on: true, isDefault: true, quiet: nil)))
+        XCTAssertEqual(body(SleepAlert(on: true, isDefault: false, quiet: nil), SleepAlert(on: true, isDefault: true, quiet: QuietHours.overnight)),
+                       #"{"quiet":{"from":"23:00","to":"07:00"}}"#)
         let on = SleepAlert(on: true, isDefault: true, quiet: nil), night = QuietHours(from: "23:00", to: "07:00")
         XCTAssertEqual(body(on, SleepAlert(on: true, isDefault: true, quiet: night)), #"{"quiet":{"from":"23:00","to":"07:00"}}"#)
         XCTAssertEqual(body(SleepAlert(on: true, isDefault: true, quiet: night), on), #"{"quiet":null}"#)
