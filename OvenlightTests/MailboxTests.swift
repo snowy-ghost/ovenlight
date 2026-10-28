@@ -1354,6 +1354,94 @@ final class PilotLightActivationTests: XCTestCase {
     }
 }
 
+/// Each of the owner's computers' sleep alert, as `GET /v1/pilot-light` gives it and the
+/// Pilot Light screen's sheet changes it through `PUT /v1/pilot-light/alerts`.
+final class PilotLightSleepAlertTests: XCTestCase {
+    private func status(_ fields: [String: Any]) throws -> PilotLightStatus {
+        try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []].merging(fields) { $1 }))
+    }
+
+    private let us = Locale(identifier: "en_US")
+
+    func testTheSleepAlertRowShowsTheSetting() throws {
+        let quiet = try status(["alerts": true, "alertsDefault": false, "quiet": ["from": "23:00", "to": "07:00"], "utcOffset": -300,
+                                "computer": "Riley’s Mac"])
+        XCTAssertEqual(quiet.quiet, QuietHours(from: "23:00", to: "07:00"))
+        XCTAssertEqual(quiet.utcOffset, -300)
+        XCTAssertEqual(quiet.computer, "Riley’s Mac")
+        XCTAssertNil(try status(["computer": ""]).computer)
+        // The phone's locale writes the times, with a narrow no-break space before PM.
+        XCTAssertEqual(SleepAlert(quiet).row(locale: us), "Quiet 11\u{202F}PM to 7\u{202F}AM")
+        XCTAssertEqual(SleepAlert(try status(["alerts": true, "quiet": ["from": "22:30", "to": "06:15"]])).row(locale: us),
+                       "Quiet 10:30\u{202F}PM to 6:15\u{202F}AM")
+        XCTAssertEqual(SleepAlert(quiet).row(locale: Locale(identifier: "en_GB")), "Quiet 23:00 to 7:00", "a 24-hour phone, as its locale writes times")
+        XCTAssertEqual(SleepAlert(try status(["alerts": true, "alertsDefault": true])).row(locale: us), "On")
+        XCTAssertEqual(SleepAlert(try status(["alerts": false])).row(locale: us), "Off")
+        XCTAssertEqual(SleepAlert(try status(["alerts": false, "quiet": ["from": "23:00", "to": "07:00"]])).row(locale: us), "Off",
+                       "quiet hours count for nothing with the alert off")
+        XCTAssertNil(SleepAlert(try status(["alerts": true, "quiet": ["from": "23", "to": "7am"]])).quiet, "times the sheet can't show")
+
+        // The pickers say whose time they're in, when the computer's isn't the phone's.
+        let newYork = try XCTUnwrap(TimeZone(secondsFromGMT: -300 * 60))
+        XCTAssertNil(SleepAlert.zone(utcOffset: -300, phone: newYork, now: .now))
+        XCTAssertNil(SleepAlert.zone(utcOffset: nil, phone: .gmt, now: .now))
+        XCTAssertEqual(SleepAlert.zone(utcOffset: -300, phone: .gmt, now: .now), "UTC-5")
+        XCTAssertEqual(SleepAlert.zone(utcOffset: 330, phone: .gmt, now: .now), "UTC+5:30")
+        XCTAssertEqual(SleepAlert.zone(utcOffset: 0, phone: newYork, now: .now), "UTC")
+        XCTAssertEqual(PilotLightCopy.computersZone("UTC-5"), "In the computer’s own time (UTC-5)")
+    }
+
+    /// Only what changed goes, so a change on another of the owner's phones meanwhile stays.
+    func testTheSleepAlertSheetSavesAPartialChange() throws {
+        func body(_ old: SleepAlert, _ new: SleepAlert) -> String? { SleepAlert.change(from: old, to: new).map { String(decoding: $0, as: UTF8.self) } }
+        let unset = SleepAlert(on: false, isDefault: true, quiet: nil)
+        XCTAssertEqual(body(unset, SleepAlert(on: true, isDefault: false, quiet: nil)), #"{"on":true}"#)
+        XCTAssertEqual(body(unset, SleepAlert(on: false, isDefault: false, quiet: nil)), #"{"on":false}"#, "set to what the default was")
+        XCTAssertEqual(body(SleepAlert(on: true, isDefault: false, quiet: nil), SleepAlert(on: true, isDefault: true, quiet: nil)), #"{"on":null}"#)
+        let on = SleepAlert(on: true, isDefault: true, quiet: nil), night = QuietHours(from: "23:00", to: "07:00")
+        XCTAssertEqual(body(on, SleepAlert(on: true, isDefault: true, quiet: night)), #"{"quiet":{"from":"23:00","to":"07:00"}}"#)
+        XCTAssertEqual(body(SleepAlert(on: true, isDefault: true, quiet: night), on), #"{"quiet":null}"#)
+        XCTAssertEqual(body(SleepAlert(on: true, isDefault: true, quiet: night), SleepAlert(on: true, isDefault: true, quiet: QuietHours(from: "22:30", to: "07:00"))),
+                       #"{"quiet":{"from":"22:30","to":"07:00"}}"#)
+        XCTAssertNil(body(on, on))
+        XCTAssertNil(body(on, SleepAlert(on: true, isDefault: true, quiet: QuietHours(from: "07:00", to: "07:00"))), "the connector refuses an empty window")
+        XCTAssertEqual(QuietHours.time(7 * 60 + 5), "07:05")
+        XCTAssertEqual(QuietHours.minutes("23:30"), 23 * 60 + 30)
+        XCTAssertNil(QuietHours.minutes("24:00"))
+
+        // It goes as JSON, with the header every change carries, and the answer is the view.
+        let change = try XCTUnwrap(SleepAlert.change(from: unset, to: SleepAlert(on: true, isDefault: false, quiet: nil)))
+        let request = try XCTUnwrap(AdminAPI.request(host: "a.ts.net", method: "PUT", path: "/v1/pilot-light/alerts", json: change))
+        XCTAssertEqual(request.httpBody, change)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(request.value(forHTTPHeaderField: AdminAPI.header), "1")
+        XCTAssertTrue(SleepAlert(try status(["alerts": true, "alertsDefault": false])).on)
+    }
+
+    /// Under the switch, while nobody has set it: why the default is what it is.
+    func testTheDefaultSaysWhy() throws {
+        XCTAssertEqual(SleepAlert(try status(["alerts": false, "alertsDefault": true])).defaultNote,
+                       "Off, since it runs on a battery: closing a laptop puts it to sleep.")
+        XCTAssertEqual(SleepAlert(try status(["alerts": true, "alertsDefault": true])).defaultNote, "On, since it has no battery.")
+        XCTAssertNil(SleepAlert(try status(["alerts": true, "alertsDefault": false])).defaultNote, "set by the owner")
+        XCTAssertEqual(PilotLightCopy.alertMe("Riley’s Mac"), "Alert me when Riley’s Mac can’t be reached")
+        XCTAssertEqual(PilotLightCopy.alertMe(nil), "Alert me when your computer can’t be reached", "a view with no name")
+        XCTAssertEqual(PilotLightCopy.quietFooter("riley-mbp"),
+                       "riley-mbp can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then.")
+        XCTAssertEqual(PilotLightCopy.quietFooter(nil),
+                       "Your computer can sleep then without an alert. If it’s still unreachable when they end, you’ll hear then.")
+    }
+
+    /// The connector holds the settings, so they change only while it answers: a computer
+    /// listed offline shows them read-only, and says when they can change.
+    func testTheSheetIsReadOnlyWhileTheComputerIsAway() {
+        XCTAssertTrue(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["b.ts.net"]))
+        XCTAssertFalse(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["a.ts.net", "b.ts.net"]))
+        XCTAssertEqual(PilotLightCopy.changeWhileOnline("Riley’s Mac"), "Change these while Riley’s Mac is online.")
+        XCTAssertEqual(PilotLightCopy.changeWhileOnline(nil), "Change these while your computer is online.")
+    }
+}
+
 /// StoreKit through the test session and PilotLight.storekit.
 final class PilotLightStoreKitTests: XCTestCase {
     @MainActor
