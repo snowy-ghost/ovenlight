@@ -152,9 +152,6 @@ func openMailbox(stateDir string) (*mailboxState, error) {
 // something undone, so a removal goes as soon as the relay answers again, and every job
 // builds again.
 func (p *pilot) pokeMailbox() {
-	if p == nil || p.box == nil {
-		return
-	}
 	p.box.mu.Lock()
 	p.box.gen++
 	p.box.poked = p.box.gen
@@ -169,9 +166,6 @@ func (p *pilot) pokeMailbox() {
 // member's first opening lately. The loop's next tick, within 10 seconds, finds what may
 // go. A registration needs none: the next tick finds the phone's slot.
 func (p *pilot) pokeMailboxSoon(slug string) {
-	if p == nil || p.box == nil {
-		return
-	}
 	p.box.mu.Lock()
 	p.box.gen++
 	p.box.wrote[slug] = stamp{p.now(), p.box.gen}
@@ -238,9 +232,6 @@ func (b *mailboxState) holdsLocked(now time.Time, proof string) bool {
 
 // tooLargeApps is the apps left out of the mailbox for their size.
 func (b *mailboxState) tooLargeApps() map[string]bool {
-	if b == nil {
-		return nil
-	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return maps.Clone(b.tooLarge)
