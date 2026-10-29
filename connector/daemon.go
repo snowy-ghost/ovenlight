@@ -54,9 +54,9 @@ type daemon struct {
 	// failed is the apps whose node failed to start, each with the login its state on
 	// disk names (see nodeLogin), until a later reload starts it again.
 	failed map[string]string
-	// twoOwners is whether two people's nodes left the connector no owner when it last
+	// twoLogged is whether two people's nodes left the connector no owner when it last
 	// looked (see noteTwoOwners).
-	twoOwners bool
+	twoLogged bool
 
 	apiMu     sync.Mutex
 	apiClient controlAPI
@@ -461,8 +461,8 @@ func (d *daemon) nodesOwnerLocked(cfg Config) (owner string, two *twoOwners) {
 func (d *daemon) noteTwoOwners() {
 	d.mu.Lock()
 	_, two := d.nodesOwnerLocked(d.cfg)
-	begins := two != nil && !d.twoOwners
-	d.twoOwners = two != nil
+	begins := two != nil && !d.twoLogged
+	d.twoLogged = two != nil
 	d.mu.Unlock()
 	if begins {
 		log.Printf("this computer's apps are signed in to two Tailscale accounts (%s), so no one owns it: the admin API turns both away, "+
