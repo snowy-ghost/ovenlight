@@ -2667,6 +2667,41 @@ func TestTheAdminAPIWaitsWhileANodeMayNameAnotherOwner(t *testing.T) {
 	}
 }
 
+// A node that failed to start with no login on disk can't name anyone until a reload
+// starts it, so it doesn't hold the admin API.
+func TestANodeThatFailedToStartDoesntHoldTheAdminAPI(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	coach := d.nodes["coach"]
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	cfg := d.cfg
+	d.mu.Unlock()
+	coach.setOwner("")
+	coach.mu.Lock()
+	coach.tags, coach.owner = nil, ownerID.Login
+	coach.mu.Unlock()
+	whoIsAs(coach, ownerID)
+	cfg.Apps = append(cfg.Apps, App{Name: "Notes", Slug: "notes", Port: 4400})
+	if err := os.MkdirAll(filepath.Dir(nodeDir(d.stateDir, "notes")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nodeDir(d.stateDir, "notes"), nil, 0o600); err != nil { // its node can't make its folder
+		t.Fatal(err)
+	}
+	if err := cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.reload(); err != nil {
+		t.Fatal(err)
+	}
+	if d.node("notes") != nil {
+		t.Fatal("notes's node started")
+	}
+	if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != http.StatusOK {
+		t.Errorf("with notes's node not started: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestPilotLightIsForTheOneOwner(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
 	sam := Identity{Login: "sam@example.com", Name: "Sam", DeviceID: "nSam"}

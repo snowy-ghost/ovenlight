@@ -50,6 +50,9 @@ type daemon struct {
 	cfg      Config
 	loaded   bool // cfg was read from the config file, so apps missing from it are unpublished
 	noConfig bool // the last reload found no config file (logged once)
+	// failed is the apps whose node failed to start with no login on disk: it names no
+	// one until a later reload starts it.
+	failed map[string]bool
 
 	apiMu     sync.Mutex
 	apiClient controlAPI
@@ -362,9 +365,20 @@ func (d *daemon) reload() error {
 		n := newAppNode(app, d.stateDir, d.dev, d)
 		n.setOwner(cfg.Owner)
 		d.firstLoginKey(n, owner)
+		d.mu.Lock()
+		delete(d.failed, app.Slug) // starting again, it may name someone
+		d.mu.Unlock()
 		if err := n.start(); err != nil {
 			log.Printf("[%s] can't start its node: %v", app.Slug, err)
 			n.dropUnusedKey()
+			if !nodeLoggedIn(n.dir) {
+				d.mu.Lock()
+				if d.failed == nil {
+					d.failed = map[string]bool{}
+				}
+				d.failed[app.Slug] = true
+				d.mu.Unlock()
+			}
 			continue
 		}
 		d.mu.Lock()
