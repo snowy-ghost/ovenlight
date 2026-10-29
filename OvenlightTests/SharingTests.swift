@@ -36,6 +36,21 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(link.appURL.absoluteString, "https://echo-board.taildef456.ts.net/")
     }
 
+    /// A control server that isn't Tailscale's can't name its network under ts.net, where it
+    /// would hold a real Tailscale app's host with a starter copy.
+    func testAnInviteUnderTsNetNeedsTailscalesOwnControl() throws {
+        let other = connectorLink.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "https%3A%2F%2Fheadscale.example.net")
+        XCTAssertEqual(error(other), .insecureControl)
+        XCTAssertEqual(error(other.replacingOccurrences(of: "taildef456.ts.net", with: "ts.net")), .insecureControl, "the apex itself")
+        XCTAssertEqual(error(other.replacingOccurrences(of: "echo-board.taildef456.ts.net", with: "echo-board.TS.NET.")), .insecureControl, "as normalized")
+        let port = connectorLink.replacingOccurrences(of: "controlplane.tailscale.com", with: "controlplane.tailscale.com%3A8443")
+        XCTAssertEqual(error(port), .insecureControl, "another port of Tailscale's name isn't its server")
+        XCTAssertNoThrow(try parse(connectorLink))
+        XCTAssertNoThrow(try parse(connectorLink.replacingOccurrences(of: "controlplane", with: "login")))
+        XCTAssertNoThrow(try parse(other.replacingOccurrences(of: "taildef456.ts.net", with: "home.example.net")), "an owner's own domain")
+        XCTAssertNoThrow(try parse(other.replacingOccurrences(of: "taildef456.ts.net", with: "notts.net")))
+    }
+
     func testReadsTheUniversalLink() throws {
         let link = try parse(connectorLink)
         XCTAssertEqual(try parse(universalLink), link)
@@ -120,10 +135,11 @@ final class InviteLinkTests: XCTestCase {
     }
 
     func testLocalHTTPControlOnlyForDevelopmentOnThisMachine() throws {
-        let local = connectorLink.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2F127.0.0.1%3A18092")
+        let home = connectorLink.replacingOccurrences(of: "echo-board.taildef456.ts.net", with: "echo-board.home.example.net")
+        let local = home.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2F127.0.0.1%3A18092")
         XCTAssertEqual(error(local), .insecureControl)
         XCTAssertEqual(try parse(local, local: true).control.port, 18092)
-        let remote = connectorLink.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2Fevil.example")
+        let remote = home.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2Fevil.example")
         XCTAssertEqual(error(remote, local: true), .insecureControl)
     }
 
@@ -153,7 +169,8 @@ final class InviteLinkTests: XCTestCase {
     func testControlServerAndNetwork() throws {
         let link = try parse(connectorLink)
         XCTAssertTrue(link.usesTailscaleControl)
-        let other = try parse(connectorLink.replacingOccurrences(of: "controlplane.tailscale.com", with: "hs.example.com"))
+        let other = try parse(connectorLink.replacingOccurrences(of: "controlplane.tailscale.com", with: "hs.example.com")
+            .replacingOccurrences(of: "taildef456.ts.net", with: "home.example.net"))
         XCTAssertFalse(other.usesTailscaleControl)
 
         XCTAssertTrue(link.isNetwork("Taildef456.ts.net."))
@@ -223,13 +240,74 @@ final class InviteLinkTests: XCTestCase {
     func testPastingTheInviteClearsItFromThePasteboard() {
         let pasteboard = UIPasteboard(name: UIPasteboard.Name("InviteLinkTests.\(UUID().uuidString)"), create: true)!
         defer { UIPasteboard.remove(withName: pasteboard.name) }
-        pasteboard.string = "https://ovenlight.app/join#key"
-        InvitePasteboard.clear(pasteboard, ifHolding: "https://ovenlight.app/join#key")
+        let link = "https://ovenlight.app/join#key"
+        var paste = InvitePasteboard()
+        pasteboard.string = link
+        paste.pasted(link, on: pasteboard)
+        paste.taken(link, from: pasteboard)
         XCTAssertNil(pasteboard.string)
         XCTAssertFalse(pasteboard.hasStrings)
+        pasteboard.string = link
+        paste.pasted(link, on: pasteboard)
         pasteboard.string = "Dinner at 7"
-        InvitePasteboard.clear(pasteboard, ifHolding: "https://ovenlight.app/join#key")
+        paste.taken(link, from: pasteboard)
         XCTAssertEqual(pasteboard.string, "Dinner at 7")
+    }
+
+    /// Whichever way a pasted invite comes in (the Paste button, the Or Type It field's own
+    /// paste) the pasteboard's copy goes once it parses, judged by the change count alone. A
+    /// typed or scanned invite, or a paste that was changed since, leaves the pasteboard alone.
+    func testEveryWayInClearsAPastedInvite() {
+        let pasteboard = UIPasteboard(name: UIPasteboard.Name("InviteLinkTests.\(UUID().uuidString)"), create: true)!
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        let link = connectorLink
+        var paste = InvitePasteboard()
+        func holds(_ text: String) { pasteboard.string = text; paste = InvitePasteboard() }
+
+        // The field takes the whole link in one change, from empty or after other text.
+        for before in ["", "Join: "] {
+            holds(link)
+            paste.fieldChanged(from: before, to: before + link, on: pasteboard)
+            paste.taken(before + link, from: pasteboard)
+            XCTAssertNil(pasteboard.string, "pasted into the field after \"\(before)\"")
+        }
+        // The Paste button.
+        holds(link)
+        paste.pasted(link, on: pasteboard)
+        paste.taken(link, from: pasteboard)
+        XCTAssertNil(pasteboard.string, "Paste button")
+        // Typed a few characters at a time, with the link still on the pasteboard from Copy Invite.
+        holds(link)
+        var typed = ""
+        let characters = Array(link)
+        for start in stride(from: 0, to: characters.count, by: 3) {
+            let old = typed
+            typed += String(characters[start..<min(start + 3, characters.count)])
+            paste.fieldChanged(from: old, to: typed, on: pasteboard)
+        }
+        paste.taken(typed, from: pasteboard)
+        XCTAssertEqual(pasteboard.string, link, "typed")
+        // Scanned.
+        holds(link)
+        paste.taken(link, from: pasteboard)
+        XCTAssertEqual(pasteboard.string, link, "scanned")
+        // Pasted, then copied over, or edited before it was used.
+        holds(link)
+        paste.fieldChanged(from: "", to: link, on: pasteboard)
+        pasteboard.string = "Dinner at 7"
+        paste.taken(link, from: pasteboard)
+        XCTAssertEqual(pasteboard.string, "Dinner at 7", "copied since")
+        holds(link)
+        paste.fieldChanged(from: "", to: link, on: pasteboard)
+        paste.taken(link + "&x=1", from: pasteboard)
+        XCTAssertEqual(pasteboard.string, link, "not the text that was pasted")
+        // Once only: a second use of the same text finds nothing noted.
+        holds(link)
+        paste.pasted(link, on: pasteboard)
+        paste.taken(link, from: pasteboard)
+        pasteboard.string = link
+        paste.taken(link, from: pasteboard)
+        XCTAssertEqual(pasteboard.string, link, "one paste, one clear")
     }
 }
 
@@ -2047,6 +2125,20 @@ final class AppMenuPlanTests: XCTestCase {
         XCTAssertEqual(GuestPerson.namesake(of: "Sam\u{200B} Ōno", in: list)?.id, "pSam Ōno")
         for typed in ["Sam", "SamŌno", "Kimm", "Lee"] {
             XCTAssertNil(GuestPerson.namesake(of: typed, in: list), typed)
+        }
+    }
+
+    /// The connector folds case with Go's `strings.EqualFold`, character by character, and the
+    /// iPhone's check says the same: it blocks no name the connector takes (Foundation reads ß as
+    /// "ss", and İ as an i with a dot) and passes none it refuses (Foundation misses the Deseret
+    /// capitals, which `EqualFold` folds).
+    func testNamesakesFoldCaseAsTheConnectorDoes() {
+        let list = AdminGuestList(guests: [guest("Straße"), guest("İpek"), guest("\u{1041D}"), guest("Σίσυφος"), guest("Sam")], invites: [])
+        for typed in ["STRASSE", "i\u{307}pek"] {
+            XCTAssertNil(GuestPerson.namesake(of: typed, in: list), "the connector takes \(typed)")
+        }
+        for typed in ["\u{10445}", "σίσυφοσ", "sam", "straße", "İPEK", "İpek\u{200B}"] {
+            XCTAssertNotNil(GuestPerson.namesake(of: typed, in: list), "the connector refuses \(typed)")
         }
     }
 

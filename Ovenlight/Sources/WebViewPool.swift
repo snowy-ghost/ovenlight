@@ -67,6 +67,9 @@ final class WebViewPool: ObservableObject {
             store.proxyConfigurations = direct ? [] : [MembershipNode.closedProxy]
         }
         view.allowsBackForwardNavigationGestures = true
+        // On (WebKit's default), the delegate's menu is the only one: off, a long press on a link
+        // shows nothing, and with no delegate it opens a Safari preview past the proxy.
+        view.allowsLinkPreview = true
         // Short pages still rubber-band, so pulling down at the top can bring the chrome back.
         view.scrollView.alwaysBounceVertical = true
         view.scrollView.contentInsetAdjustmentBehavior = .never
@@ -304,8 +307,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// First navigations that failed at the connection level after the probe answered.
     private var failedLoads = 0
     private static let maxFailedLoads = 2
-    /// Times the page's process ended on screen since a load that finished, which Try Again
-    /// starts over: a page that ends it on every load would be loaded for good.
+    /// Times the page's process ended on screen since the person's last Try Again or Reload,
+    /// which starts over: a page that ends it on every load, finished or not, would be loaded
+    /// for good.
     private var processEnds = 0
     private static let maxProcessEnds = 2
     /// First pages the connector answered for because the app itself was down.
@@ -438,12 +442,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// while the path is checked again, and so does a copy (see `lookAgain`).
     func reload() {
         processEnds = 0
+        // The person's own say: a page whose process ends can't turn its stopped dialogs back on.
+        dialogs.stopped = false
         restart()
     }
 
     /// Loads the page again, from Try Again or after its process ended.
     private func restart() {
-        dialogs.stopped = false
         failedLoads = 0
         appDownLoads = 0
         loadError = nil
@@ -1280,7 +1285,6 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         loadError = nil
         failedLoads = 0
         appDownLoads = 0
-        processEnds = 0
         if copyMade == nil {
             firstPage = nil
             if returnTo != nil { liveAfterCopy += 1 }
@@ -1460,6 +1464,29 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return nil
     }
 
+    /// A long press on a link offers Copy Link and nothing else. WebKit's own menu previews the
+    /// link in a Safari view, which loads it on the phone's own network past `NavigationPolicy`
+    /// and the proxy, and offers to open it, add it to the Reading List and share it.
+    func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+                 completionHandler: @escaping @MainActor (UIContextMenuConfiguration?) -> Void) {
+        completionHandler(Self.linkMenu(for: elementInfo.linkURL))
+    }
+
+    /// The menu of a link: no preview, and a single action. Nil for what isn't a link.
+    static func linkMenu(for link: URL?, copy: @escaping (URL) -> Void = { UIPasteboard.general.url = $0 }) -> UIContextMenuConfiguration? {
+        guard let link else { return nil }
+        let menu = copyMenu(for: link, copy: copy)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    }
+
+    static func copyMenu(for link: URL, copy: @escaping (URL) -> Void) -> UIMenu {
+        UIMenu(children: [UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in copy(link) }])
+    }
+
+    /// Nothing is left to open: the menu has no preview to tap.
+    func webView(_ webView: WKWebView, contextMenuForElement elementInfo: WKContextMenuElementInfo,
+                 willCommitWithAnimator animator: UIContextMenuInteractionCommitAnimating) {}
+
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
@@ -1508,10 +1535,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         presentPageDialog(alert, answer: answer)
     }
 
-    /// What a panel is titled: the app, or as the camera question names it, the frame of
-    /// another site in it that raised the panel.
+    /// What a panel is titled: the app, or as the camera question names it, the frame in it
+    /// that raised the panel.
     private func panelTitle(of frame: WKFrameInfo) -> String {
-        frame.securityOrigin.url.map { MediaCapturePolicy.asker($0, in: app) } ?? app.name
+        MediaCapturePolicy.asker(frame.securityOrigin.url, in: app)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -1547,7 +1574,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// The page's dialogs in a row, and whether the person stopped them.
-    private var dialogs = PageDialogs()
+    var dialogs = PageDialogs()
 
     /// An answer that also marks when the dialog closed, for the run of dialogs.
     private func pageAnswer<Value: Sendable>(fallback: Value, _ handler: @escaping @MainActor (Value) -> Void) -> DialogAnswer<Value> {
@@ -2081,9 +2108,11 @@ enum MediaCapturePolicy {
         return .grant
     }
 
-    /// Who the question names: the app, or the frame of another site (another port of the
-    /// app's computer too) in it.
-    static func asker(_ origin: URL, in app: WebApp) -> String {
+    /// Who the question or dialog names: the app, or the frame of another site (another port of
+    /// the app's computer too) in it. A frame whose origin can't be read (a `data:` page, a
+    /// sandboxed frame) is only a frame of the app: the app's own name would pass it off as the app.
+    static func asker(_ origin: URL?, in app: WebApp) -> String {
+        guard let origin else { return "A frame in \(app.name)" }
         guard !NavigationPolicy.isAppOrigin(origin, app.startURL) else { return app.name }
         return (origin.host ?? "") + (origin.port.map { ":\($0)" } ?? "") + " in \(app.name)"
     }

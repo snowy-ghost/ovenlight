@@ -268,6 +268,9 @@ enum NavigationPolicy {
         if b[..<12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] {
             return isLocalOrTailnet(v4: Array(b[12...]))
         }
+        // 64:ff9b:1::/48 (RFC 8215) is local-use: never a public destination, and where its IPv4
+        // address sits depends on the prefix length, so all of it goes.
+        if b[..<6] == [0, 0x64, 0xff, 0x9b, 0, 1] { return true }
         // fc00::/7 (with Tailscale's fd7a:115c:a1e0::/48) and fe80::/10.
         return b[0] & 0xfe == 0xfc || b[0] == 0xfe && b[1] & 0xc0 == 0x80
     }

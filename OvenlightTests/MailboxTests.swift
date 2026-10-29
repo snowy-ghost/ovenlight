@@ -1311,6 +1311,15 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertFalse(PilotLightTest.reached(Data(), status: nil))
     }
 
+    /// With notifications denied the test would only be dropped, so the one a purchase owes
+    /// stays owed until iOS lets it show.
+    func testTheTestNotificationWaitsWhileNotificationsAreDenied() {
+        XCTAssertFalse(PilotLightTest.owed("t1", sent: [], denied: true), "denied: kept for later")
+        XCTAssertTrue(PilotLightTest.owed("t1", sent: [], denied: false), "allowed since")
+        XCTAssertFalse(PilotLightTest.owed("t1", sent: ["t1"], denied: false), "counted once it reached the phone")
+        XCTAssertTrue(PilotLightTest.owed("t2", sent: ["t1"], denied: false), "another purchase's own")
+    }
+
     /// Without a purchase of its own, the screen shows nothing until this opening has read the
     /// owner's computers, so an owner covered through another store is never offered a second
     /// subscription meanwhile.

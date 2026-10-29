@@ -161,9 +161,15 @@ struct InviteLink: Codable, Equatable, Hashable {
 
         // A key that isn't one only costs the starter copy.
         let sign = value("sign").flatMap { MailboxSeal.decodeBase64URL($0)?.count == 32 && !$0.contains("=") ? $0 : nil }
-        return InviteLink(control: control, key: key, owner: label(value("owner")) ?? "Someone", app: app, invite: invite,
-                          host: host, name: label(value("name")) ?? app, to: group ? "" : label(value("to")) ?? "", sign: sign,
-                          group: group ? true : nil)
+        let link = InviteLink(control: control, key: key, owner: label(value("owner")) ?? "Someone", app: app, invite: invite,
+                              host: host, name: label(value("name")) ?? app, to: group ? "" : label(value("to")) ?? "", sign: sign,
+                              group: group ? true : nil)
+        // Only Tailscale's own control server names networks under ts.net. Another's invite
+        // there would hold a real Tailscale app's host with a starter, and the real invite
+        // would be refused as the same app.
+        let domain = link.networkDomain
+        if domain == "ts.net" || domain.hasSuffix(".ts.net"), !link.usesTailscaleControl { throw .insecureControl }
+        return link
     }
 
     /// Finds an invite in pasted text, for example the whole message the owner sent.

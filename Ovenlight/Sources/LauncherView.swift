@@ -306,12 +306,43 @@ struct TailscaleSheet: View {
     var body: some View {
         if let signIn {
             SafariView(url: signIn, keepsSession: true).ignoresSafeArea()
-                .onDisappear { Self.signInClosed(&sheet, state: node.state, router: router, over: over) }
+                .onDisappear {
+                    // Closed in the second after Tailscale said Logged in, the node hasn't reached the approval yet.
+                    guard Self.mayReachApproval(node.state) else { return Self.signInClosed(&sheet, state: node.state, router: router, over: over) }
+                    let sheet = $sheet
+                    Task { [node, router, over] in
+                        await Self.signInClosed(sheet, state: { node.state }, router: router, over: over)
+                    }
+                }
                 .onChange(of: node.state) { _, state in
                     if state.endsSignIn, case .login = sheet { sheet = nil }
                 }
         } else {
             SafariView(url: OwnerApprovalPrompt.machinesPage).ignoresSafeArea()
+        }
+    }
+
+    /// A node the sign-in just started, which may still reach the approval: the status is
+    /// read once a second, so it lags what the page said.
+    static func mayReachApproval(_ state: NodeState) -> Bool {
+        switch state {
+        case .needsLogin, .starting, .connecting: true
+        default: false
+        }
+    }
+
+    /// The sign-in page closed with the node not yet at the approval: waits up to `wait` for it
+    /// before the sign-in goes, so a close right after Logged in still reaches the Machines
+    /// page. A sign-in or the Machines page opened meanwhile keeps the data, and clears it as it closes.
+    static func signInClosed(_ sheet: Binding<RootSheet?>, state: () -> NodeState, router: Router, over app: WebApp?,
+                             waiting wait: Duration = .seconds(5)) async {
+        let deadline = ContinuousClock.now + wait
+        while mayReachApproval(state()), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        switch sheet.wrappedValue {
+        case .login?, .approve?: return
+        default: signInClosed(&sheet.wrappedValue, state: state(), router: router, over: app)
         }
     }
 

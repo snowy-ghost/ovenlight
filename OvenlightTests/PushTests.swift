@@ -113,12 +113,21 @@ final class PushMessageTests: XCTestCase {
         defaults.removePersistentDomain(forName: "PushTests.together")
         let seen = PushSeen(defaults: defaults)
         let now = Date(timeIntervalSince1970: 1_760_300_060)
+        let at = Int(now.timeIntervalSince1970)
         DispatchQueue.concurrentPerform(iterations: 200) { i in
-            _ = seen.note("m\(i)", now: now)
-            seen.shown("c\(i)", at: now, title: "Asleep", body: "", now: now)
+            _ = seen.present(Self.message(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "key": "c\#(i)", "id": "m\#(i)", "at": \#(at)}"#),
+                             key: "c\(i)", now: now)
         }
         XCTAssertEqual((defaults.dictionary(forKey: PushSeen.key) as? [String: Double])?.count, 200)
-        for i in 0..<200 { XCTAssertNotNil(seen.superseder(of: "c\(i)", at: now - 1, allClear: false, now: now), "c\(i)") }
+        for i in 0..<200 {
+            let late = Self.message(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "key": "c\#(i)", "id": "l\#(i)", "at": \#(at - 1)}"#)
+            guard case .newer = seen.present(late, key: "c\(i)", now: now) else { return XCTFail("c\(i) shows what is newer") }
+        }
+    }
+
+    private static func message(_ json: String) -> PushMessage {
+        // A message the tests spell out is well formed.
+        try! JSONDecoder().decode(PushMessage.self, from: Data(json.utf8))
     }
 
     /// The worst case for a real alert, just over 50 minutes, with 2 more for delivery and rounded
@@ -423,8 +432,9 @@ final class PushMessageTests: XCTestCase {
             _ = PushRendering.content(for: arrived[n], keys: keys, seen: seen, now: now)
         }
         for i in 0..<pairs {
-            let newest = seen.superseder(of: "k\(i)", at: now.addingTimeInterval(-3600), allClear: false, now: now)
-            XCTAssertEqual(newest?.title, "Riley’s Mac can’t be reached", "k\(i)")
+            let late = Self.message(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "key": "k\#(i)", "id": "late\#(i)", "at": \#(1760302000 - 3600)}"#)
+            guard case .newer(_, let newest) = seen.present(late, key: "k\(i)", now: now) else { return XCTFail("k\(i) shows what is newer") }
+            XCTAssertEqual(newest.title, "Riley’s Mac can’t be reached", "k\(i)")
         }
     }
 
@@ -460,10 +470,16 @@ final class PushMessageTests: XCTestCase {
         defaults.removePersistentDomain(forName: "PushTests.seen")
         let seen = PushSeen(defaults: defaults)
         let now = Date(timeIntervalSince1970: 1_760_300_000)
-        XCTAssertFalse(seen.note("a", now: now))
-        XCTAssertTrue(seen.note("a", now: now.addingTimeInterval(60)))
-        XCTAssertFalse(seen.note("b", now: now))
-        XCTAssertFalse(seen.note("a", now: now.addingTimeInterval(PushPresentation.appNews + 120)), "a day on, its ID is forgotten")
+        // Each arrives as it is sent, so only its ID can make it a repeat.
+        func quiet(_ id: String, at when: Date) -> Bool? {
+            let json = #"{"v": 1, "kind": "app", "host": "chores.tailabc123.ts.net", "title": "Hi", "id": "\#(id)", "at": \#(Int(when.timeIntervalSince1970))}"#
+            guard case .shown(let shown?) = seen.present(Self.message(json), key: nil, now: when) else { return nil }
+            return shown.quiet
+        }
+        XCTAssertEqual(quiet("a", at: now), false)
+        XCTAssertEqual(quiet("a", at: now.addingTimeInterval(60)), true)
+        XCTAssertEqual(quiet("b", at: now), false)
+        XCTAssertEqual(quiet("a", at: now.addingTimeInterval(PushPresentation.appNews + 120)), false, "a day on, its ID is forgotten")
     }
 }
 

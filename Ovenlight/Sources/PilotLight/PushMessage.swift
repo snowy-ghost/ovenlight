@@ -142,10 +142,6 @@ struct PushSeen {
     private static let writing = OSAllocatedUnfairLock()
 
     /// Notes the ID, reporting whether it was shown already.
-    func note(_ id: String, now: Date) -> Bool {
-        Self.writing.withLock { noteLocked(id, now: now) }
-    }
-
     private func noteLocked(_ id: String, now: Date) -> Bool {
         var seen = (defaults.dictionary(forKey: Self.key) as? [String: Double]) ?? [:]
         let since = now.timeIntervalSince1970 - PushPresentation.appNews
@@ -177,17 +173,10 @@ extension PushSeen {
     /// again and nothing of its own. An `allClear` as old as the one shown goes too: a
     /// check-in seals its alert and the all-clear it owes with the same `at`, and the alert is
     /// the news.
-    func superseder(of key: String, at: Date, allClear: Bool, now: Date) -> Newest? {
+    private func superseder(of key: String, at: Date, allClear: Bool, now: Date) -> Newest? {
         guard let newest = newest(now: now)[key] else { return nil }
         let sent = at.timeIntervalSince1970
         return newest.at > sent || (allClear && newest.at == sent) ? newest : nil
-    }
-
-    /// Notes what was shown for `key`: from a clock ahead of the phone's by more than the
-    /// slack a relay's may be (`quietSlack`), as sent that far ahead. A few minutes ahead
-    /// stays as sent, so an older message that comes late is still older than this one.
-    func shown(_ key: String, at: Date, title: String, body: String, now: Date) {
-        Self.writing.withLock { shownLocked(key, at: at, title: title, body: body, now: now) }
     }
 
     enum Decision {
@@ -212,6 +201,9 @@ extension PushSeen {
         }
     }
 
+    /// Notes what was shown for `key`: from a clock ahead of the phone's by more than the
+    /// slack a relay's may be (`quietSlack`), as sent that far ahead. A few minutes ahead
+    /// stays as sent, so an older message that comes late is still older than this one.
     private func shownLocked(_ key: String, at: Date, title: String, body: String, now: Date) {
         var all = newest(now: now)
         let sent = min(at.timeIntervalSince1970, now.timeIntervalSince1970 + PushPresentation.quietSlack)

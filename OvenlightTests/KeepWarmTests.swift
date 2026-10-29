@@ -1344,6 +1344,29 @@ final class CoordinatorLoadTests: XCTestCase {
         return (coordinator, webView)
     }
 
+    /// A long press on a link in an app's page offers to copy it, and nothing else: WebKit's own
+    /// menu previews the link in a Safari view, which loads it past `NavigationPolicy` and the
+    /// proxy.
+    func testALongPressOnALinkCanOnlyCopyIt() throws {
+        let app = WebApp(name: "Probe", startURL: URL(string: "https://app.tail1.ts.net/")!)
+        let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+        addTeardownBlock { @MainActor in WebViewPool.shared.discard(app.id) }
+        XCTAssertTrue(webView.allowsLinkPreview, "off, WebKit shows no menu at all and skips the delegate")
+        XCTAssertTrue(webView.uiDelegate === coordinator)
+        let menu = #selector(WKUIDelegate.webView(_:contextMenuConfigurationForElement:completionHandler:))
+        XCTAssertTrue(coordinator.responds(to: menu), "without the delegate, WebKit's own menu previews the link")
+        var copied: [URL] = []
+        let link = try XCTUnwrap(URL(string: "https://example.com/a"))
+        XCTAssertNotNil(WebCoordinator.linkMenu(for: link) { copied.append($0) })
+        let children = WebCoordinator.copyMenu(for: link) { copied.append($0) }.children
+        let actions = children.compactMap { $0 as? UIAction }
+        XCTAssertEqual(children.count, 1)
+        XCTAssertEqual(actions.map(\.title), ["Copy Link"])
+        actions.first?.performWithSender(nil, target: nil)
+        XCTAssertEqual(copied, [link])
+        XCTAssertNil(WebCoordinator.linkMenu(for: nil), "no menu for what isn't a link")
+    }
+
     private func loaded(_ coordinator: WebCoordinator, within seconds: Double = 15) async -> Bool {
         let deadline = Date.now.addingTimeInterval(seconds)
         while !coordinator.hasLoadedOnce, Date.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
@@ -1377,8 +1400,7 @@ final class CoordinatorLoadTests: XCTestCase {
     }
 
     /// A page whose process ends on every load is loaded again twice, then stops at an error
-    /// whose Try Again starts over, rather than loading for as long as it is on screen. A load
-    /// that finishes in between starts the count again.
+    /// whose Try Again starts over, rather than loading for as long as it is on screen.
     func testAPageWhoseProcessKeepsEndingStopsLoading() async throws {
         let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
         defer { server.stop() }
@@ -1400,6 +1422,37 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertNil(coordinator.loadError, "Try Again starts over")
         end()
         XCTAssertNil(coordinator.loadError)
+    }
+
+    /// A page that loads fine and ends its own process afterwards, every time, doesn't start
+    /// the count over by loading: past the limit it stays at the error until Try Again. The
+    /// dialogs the person stopped stay stopped through each restart, and Try Again alone turns
+    /// them back on.
+    func testAPageWhoseRendererKeepsEndingStaysStoppedUntilTryAgain() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let first = await loaded(coordinator)
+        XCTAssertTrue(first)
+        coordinator.dialogs.stopped = true
+        func end() {
+            coordinator.pretend(gate: .ready)
+            coordinator.webViewWebContentProcessDidTerminate(webView)
+        }
+        for round in 1...2 {
+            end()
+            XCTAssertNil(coordinator.loadError)
+            XCTAssertTrue(coordinator.dialogs.stopped, "stays stopped through the restart (\(round))")
+            let again = await loaded(coordinator)
+            XCTAssertTrue(again, "the page loads fine again (\(round))")
+        }
+        end()
+        XCTAssertEqual(coordinator.loadError, ConnectionCopy.pageFailed, "the loads that finished didn't start the count over")
+        XCTAssertTrue(coordinator.dialogs.stopped)
+        coordinator.reload()
+        XCTAssertNil(coordinator.loadError, "Try Again starts over")
+        XCTAssertFalse(coordinator.dialogs.stopped, "and turns the dialogs back on")
     }
 
     /// A frame of another site sends the top page to a document of its own (`top.location`

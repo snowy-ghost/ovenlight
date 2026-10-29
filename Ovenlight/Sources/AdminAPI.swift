@@ -158,8 +158,31 @@ struct GuestPerson: Identifiable, Equatable {
     /// Someone already shared with or invited who has the typed name, as the connector
     /// compares it: a new person can't take it.
     static func namesake(of name: String, in list: AdminGuestList) -> GuestPerson? {
-        let key = nameKey(name)
-        return everyone(in: list).first { nameKey($0.name).caseInsensitiveCompare(key) == .orderedSame }
+        everyone(in: list).first { sameName($0.name, name) }
+    }
+
+    /// The connector's `sameName`: `nameKey`s that are equal without case. Go's `strings.EqualFold`
+    /// folds each character on its own, by Unicode's simple case folding (ß stays ß, İ is no "i"
+    /// with a dot), where Foundation's `caseInsensitiveCompare` folds whole strings, and only
+    /// the scripts it knows.
+    static func sameName(_ a: String, _ b: String) -> Bool {
+        nameKey(a).unicodeScalars.elementsEqual(nameKey(b).unicodeScalars) { folded($0) == folded($1) }
+    }
+
+    /// A character's simple case fold: the lowercase of its uppercase, each when it is one
+    /// character. The dotless ı folds to nothing, and three characters whose uppercase is
+    /// several fold to the ones they pair with.
+    private static func folded(_ c: Unicode.Scalar) -> Unicode.Scalar {
+        switch c {
+        case "\u{131}": return c
+        case "\u{1FD3}": return "\u{390}"
+        case "\u{1FE3}": return "\u{3B0}"
+        case "\u{FB06}": return "\u{FB05}"
+        default: break
+        }
+        func one(_ text: String) -> Unicode.Scalar? { text.unicodeScalars.count == 1 ? text.unicodeScalars.first : nil }
+        let upper = one(c.properties.uppercaseMapping) ?? c
+        return one(upper.properties.lowercaseMapping) ?? upper
     }
 
     /// A name as it reads, as the connector's `nameKey` has it, for comparing only: without the
