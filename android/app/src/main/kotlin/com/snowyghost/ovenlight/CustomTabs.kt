@@ -77,7 +77,9 @@ object CustomTabs {
      * Ovenlight's session: any other page would get Ovenlight as its referrer, and keep
      * Ovenlight running behind someone else's site. Every other tab is ephemeral where the
      * browser offers it (asked on each open, so an updated browser counts), so a site a page
-     * opens, or a redirect from it, never finds the browser signed in to Tailscale.
+     * opens, or a redirect from it, never finds the browser signed in to Tailscale. Those open
+     * in a task of their own, as other apps do, never under Ovenlight's card; the sign-in's stay
+     * in Ovenlight's task, which singleTask's return closes.
      */
     fun open(context: Context, url: URI, lifecycle: AppLifecycle, keepAlive: Boolean = false): Boolean {
         val uri = url.toString().toUri()
@@ -96,6 +98,7 @@ object CustomTabs {
             Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
         }
         browser?.let(intent::setPackage)
+        if (!keepAlive) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (context.startOrFalse(intent)) {
             lifecycle.beginExcursion()
             return true

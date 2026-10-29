@@ -198,7 +198,7 @@ class PageEdges(
             is NavigationPolicy.Decision.OpenExternally -> {
                 // WebView may name a redirect stopped here to the page's callbacks too ([skipped]).
                 stopped = decision.url to SystemClock.elapsedRealtime()
-                if (request.hasGesture()) openExternally(decision.url) else trip(decision.url)
+                openExternally(decision.url)
                 true
             }
         }
@@ -294,7 +294,7 @@ class PageEdges(
         }
     }
 
-    /** Web pages open in a Custom Tab, an excursion; the dialer opens at once, unless the run asks first ([nextInRun]); every other app is asked about first. */
+    /** Web pages open in a Custom Tab, an excursion, as a [trip]; the dialer opens at once, unless the run asks first ([nextInRun]); every other app is asked about first. */
     fun openExternally(url: URI) {
         if (!mayAct) return
         val scheme = url.scheme?.lowercase()
@@ -302,15 +302,12 @@ class PageEdges(
             OvenlightLog.i("${app.host}: refused a $scheme link too long to hand on")
             return
         }
-        if (scheme == "http" || scheme == "https") {
-            openSite(url)
-            return
-        }
+        if (scheme == "http" || scheme == "https") return trip(url)
         // An intent: link to a web page is that page, through the checks a plain link to it gets.
         val page = if (scheme == "intent") pageIn(url.toString()) else null
         if (page != null) {
             if (decide(page, isMainFrame = true, tapped = true) is NavigationPolicy.Decision.OpenExternally) {
-                openSite(page)
+                trip(page)
             } else {
                 OvenlightLog.i("${app.host}: refused an intent link to a web page")
             }
@@ -344,10 +341,11 @@ class PageEdges(
     private var onTrip = false
 
     /**
-     * A trip to another site no known tap started, such as a sign-in's redirect or a POST
-     * ([skipped]): one at a time, none while a dialog shows or the last trip's tab is open.
-     * Each counts in the run with the page's dialogs, so a page that sends the person off again
-     * as each tab closes is asked about, with the way out, rather than opening a tab each time.
+     * A trip to another site, tapped or not, such as a sign-in's redirect or a POST ([skipped]):
+     * one at a time, none while a dialog shows or the last trip's tab is open. Each counts in
+     * the run with the page's dialogs, since a script can click a link once it has a tap, so a
+     * page that sends the person off again as each tab closes is asked about, with the way out,
+     * rather than opening a tab each time.
      */
     private fun trip(url: URI) {
         if (quiet || onTrip || mutableDialog.value != null) return OvenlightLog.i("${app.host}: refused a trip to another site")
@@ -372,10 +370,14 @@ class PageEdges(
         return if (own) null else intent
     }
 
-    /** Another app opens only from the page on screen, unlocked; it takes the person out of Ovenlight. */
+    /**
+     * Another app opens only from the page on screen, unlocked; it takes the person out of
+     * Ovenlight, in a task of its own, never under Ovenlight's card, where Recents would bring
+     * it back without the unlock.
+     */
     private fun start(intent: Intent) {
         if (!mayAct) return
-        context.startOrFalse(intent)
+        context.startOrFalse(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     // Dialogs
