@@ -67,6 +67,7 @@ testReloadLoadsACopysPageThatStepsBackAtEveryLoad      # iPhone only, as above
 testTheCopysPageComesAfterThePagesProcessEndsAsItOpens   # iPhone only: Android starts over in a new view when the renderer goes (onRenderProcessGone)
 testLaunchClearsTheSafariViewDataUnlessATailscaleSheetIsUp  # iPhone only: Ovenlight can't clear a browser's data on Android, so a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testPushKeysAreStoredUnderAHashOfTheHost       # iPhone only: the Keychain outlives Ovenlight; Android's push keys are a file in noBackupFilesDir, deleted with the app
+testAWaitingQuietWindowWithAProblemStaysOnScreen  # iPhone only: Android's picker keeps OK off while a window has a problem, so none leaves it (testTheSheetSaysWhyAQuietWindowWontSave)
 EOF
 }
 
