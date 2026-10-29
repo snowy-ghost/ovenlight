@@ -111,9 +111,8 @@ func readTrial(t *testing.T, dir string) updateTrial {
 }
 
 // The swap records the trial with the apps serving logged in and the sleep alert's watch
-// armed, keeps the running binary
-// as .prev, puts the release in its place and begins the exit. The release's first
-// start then finds its trial.
+// armed, keeps the running binary as .prev, puts the release in its place and begins the
+// exit. The release's first start then finds its trial.
 func TestSwapIn(t *testing.T) {
 	d, installed, next := swapRig(t)
 	d.nodes["coach"].serving = true

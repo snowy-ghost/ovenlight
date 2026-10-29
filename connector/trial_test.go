@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -736,4 +737,36 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 			t.Errorf("didn't pass (exits %q)", tr.exits)
 		}
 	})
+}
+
+// A rollback under a live daemon leaves the relay's watch to the heartbeat loop's last
+// request, a stop, and sends no other: one stop in all.
+func TestTrialRollbackStopsOnceThroughTheLoop(t *testing.T) {
+	if updateHour != time.Hour {
+		t.Skip("a compressed schedule")
+	}
+	tr, dir, installed := startTrialing(t, "coach")
+	relay := watchedRelay(t, dir)
+	// The last check-in sent just now, so the loop's first round sends none.
+	os.WriteFile(pilotPath(dir), fmt.Appendf(nil, `{"watched": "proof1", "connector": "c1", "sent": %q}`, time.Now().Format(time.RFC3339Nano)), 0o600)
+	d, _ := testDaemon(t) // coach not serving
+	p, err := openPilot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.counts.flush)
+	d.stateDir, d.pilot = dir, p
+	d.upd = &updater{d: d, now: tr.clock.now}
+	d.startHeartbeat()
+	tr.attach(d)
+	if !tr.pass(10 * time.Minute) {
+		t.Fatal("not over")
+	}
+	rolledBack(t, dir, installed)
+	select {
+	case <-p.loopDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the heartbeat loop didn't end")
+	}
+	stoppedOnce(t, relay)
 }

@@ -168,7 +168,7 @@ func beginTrial(dir, v string, now func() time.Time) (t *trial, exit bool) {
 	case !exists(prevBinary(installedBinary(dir))):
 		log.Printf("updates: %s has nothing to roll back to, so its trial ends", v)
 	case t.rec.Starts > 0 && !restartedSince(t.rec.Started, now()):
-		t.rollback(fmt.Errorf("%s started again within its trial: it crashed, hung or was killed", v))
+		t.rollback(fmt.Errorf("%s started again within its trial: it crashed, hung or was killed", v), nil)
 		return nil, true
 	default:
 		if t.rec.Starts > 0 {
@@ -176,7 +176,7 @@ func beginTrial(dir, v string, now func() time.Time) (t *trial, exit bool) {
 		}
 		t.rec.Starts, t.rec.Started = 1, now()
 		if err := jsonfile.Save(path, &t.rec); err != nil {
-			t.rollback(fmt.Errorf("%s can't count its start: %w", v, err))
+			t.rollback(fmt.Errorf("%s can't count its start: %w", v, err), nil)
 			return nil, true
 		}
 		t.last = now()
@@ -204,7 +204,7 @@ func (t *trial) verifyIndex() bool {
 		err = fmt.Errorf("it names %s", idx.Latest)
 	}
 	if err != nil {
-		t.rollback(fmt.Errorf("%s doesn't verify the index that brought it: %w", t.rec.To, err))
+		t.rollback(fmt.Errorf("%s doesn't verify the index that brought it: %w", t.rec.To, err), nil)
 	}
 	return err != nil
 }
@@ -325,10 +325,11 @@ func (t *trial) tick() bool {
 		return true
 	}
 	if err != nil {
-		t.rollback(err)
-		if d != nil {
-			d.pilot.end() // so the heartbeat loop ends with a stop, not one more check-in
+		loop := d // whose heartbeat loop ends the relay's watch
+		if errors.Is(err, errNoCheckIn) {
+			loop = nil // it may be the loop that hangs
 		}
+		t.rollback(err, loop)
 		t.exit("rolled back to " + t.rec.From)
 		return true
 	}
@@ -396,7 +397,7 @@ func (t *trial) giveUp() bool {
 	} else if err := recordFile(t.dir, t.failed(why)); err != nil {
 		log.Printf("updates: recording the failure of %s: %v", t.rec.To, err)
 	}
-	t.restore()
+	t.restore(nil)
 	return true
 }
 
@@ -432,11 +433,14 @@ func (t *trial) failure(d *daemon) error {
 		tried := !p.lastBeat.Equal(p.st.Sent)
 		p.mu.Unlock()
 		if !tried {
-			return fmt.Errorf("%s didn't check in for the sleep alert within its trial, so the relay's watch would have sent it", t.rec.To)
+			return fmt.Errorf("%s didn't check in within its trial: %w", t.rec.To, errNoCheckIn)
 		}
 	}
 	return nil
 }
+
+// errNoCheckIn is failure's reason when a watch armed at the swap had no check-in tried.
+var errNoCheckIn = errors.New("the relay's watch would have sent the sleep alert")
 
 // errHeartbeatHeld is failure's answer while the heartbeat loop holds Pilot Light's lock:
 // the trial waits, as for the updater's.
@@ -461,14 +465,15 @@ func (d *daemon) sleepWatchArmed(now time.Time) bool {
 func servesLoggedIn(s NodeStatus) bool { return s.State == "serving" && s.Backend == "Running" }
 
 // rollback records why the release failed in update.json, puts .prev back in place of
-// the binary on trial, and ends the trial. The connector should then exit.
-func (t *trial) rollback(why error) {
+// the binary on trial, and ends the trial (see restore for loop). The connector should
+// then exit.
+func (t *trial) rollback(why error, loop *daemon) {
 	log.Printf("updates: rolling back from %s to %s: %v", t.rec.To, t.rec.From, why)
 	// The failure first, so the release waits for the next night.
 	if err := t.record(t.failed(why)); err != nil {
 		log.Printf("updates: recording the failure of %s: %v", t.rec.To, err)
 	}
-	t.restore()
+	t.restore(loop)
 }
 
 // failed records why the release failed. A crash after it's recorded starts the release
@@ -481,10 +486,12 @@ func (t *trial) failed(why error) func(*updateState) {
 	}
 }
 
-// restore puts .prev back in place of the binary on trial, stops the relay's watch and
-// ends the trial: every rollback goes through it. Either way a binary is at the service's
-// path once it returns, for the service to start once the connector exits.
-func (t *trial) restore() {
+// restore puts .prev back in place of the binary on trial, ends the relay's watch and
+// ends the trial: every rollback goes through it. The watch ends once: through the last
+// request of loop's heartbeat loop, a stop as the connector exits, or with no loop to
+// trust (none running, or one that hung), from here. Either way a binary is at the
+// service's path once it returns, for the service to start once the connector exits.
+func (t *trial) restore(loop *daemon) {
 	installed := installedBinary(t.dir)
 	// A crash once .prev is back starts it, and it ends the trial, which isn't its own.
 	if err := restorePrev(installed); err != nil {
@@ -498,7 +505,11 @@ func (t *trial) restore() {
 		log.Printf("updates: syncing %s: %v", filepath.Dir(installed), err)
 		return
 	}
-	t.stopWatch()
+	if loop != nil {
+		loop.pilot.end()
+	} else {
+		t.stopWatch()
+	}
 	t.end()
 }
 
@@ -509,7 +520,7 @@ var stopRetries, stopRetryAfter = 2, 10 * time.Second
 // stopWatch stops the relay's watch for the sleep alert that the state names, since the
 // release put back may have no Pilot Light to check in again or end it, and its alert
 // would go while the computer serves. It reads the state without its lock, which a daemon
-// that hung may hold.
+// that hung may hold, and is for a rollback with no heartbeat loop to send the stop.
 func (t *trial) stopWatch() {
 	proof, connector, err := savedWatch(t.dir)
 	if err != nil {
