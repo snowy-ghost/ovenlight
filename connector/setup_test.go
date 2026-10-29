@@ -345,7 +345,7 @@ func TestSetupSharingRestoreBackup(t *testing.T) {
 	if err := run.restore(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if want := "It removes the grants of coach: their guests' phones read that as access ended, and delete the app after about three minutes.\n"; !strings.Contains(out.String(), want) {
+	if want := "It removes the grants of coach, so guests can't open them, and a guest's phone that still reaches another of your apps deletes them after about three minutes.\n"; !strings.Contains(out.String(), want) {
 		t.Errorf("restore doesn't name the apps it removes:\n%s", out)
 	}
 	if string(f.Policy) != defaultPolicy {

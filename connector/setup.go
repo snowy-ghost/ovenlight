@@ -493,7 +493,7 @@ func (s *setupRun) restore(parent context.Context) error {
 	s.printf("Restoring %s would change the live policy like this:\n\n%s\n", path, policy.Diff(string(cur.Body), string(backup)))
 	s.printf("Shareable app nodes and guests stop working without the Ovenlight rules.\n")
 	if lost := lostApps(cur.Body, backup); len(lost) > 0 {
-		s.printf("It removes the grants of %s: their guests' phones read that as access ended, and delete the app after about three minutes.\n", strings.Join(lost, ", "))
+		s.printf("It removes the grants of %s, so guests can't open them, and a guest's phone that still reaches another of your apps deletes them after about three minutes.\n", strings.Join(lost, ", "))
 	}
 	if !s.confirm("Type yes to restore the backup: ") {
 		s.printf("Nothing changed.\n")
