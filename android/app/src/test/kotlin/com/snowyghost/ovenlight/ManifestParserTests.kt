@@ -36,6 +36,34 @@ class ManifestParserTests {
         assertEquals("icon-512.png", meta.iconURL?.path?.substringAfterLast('/'))
     }
 
+    /**
+     * Without an ovenlight.json, Ovenlight fetches only what the app's own host serves: a
+     * link or icon anywhere else, an IP address among them, counts as none.
+     */
+    @Test
+    fun testSkipsLinksAndIconsOnOtherHosts() {
+        val html = """
+        <link rel="manifest" href="http://127.0.0.1:8080/m.json"><link rel="manifest" href="/app.webmanifest">
+        <link rel="apple-touch-icon" href="https://cdn.example.com/t.png"><link rel="apple-touch-icon" href="//[fe80::1]/t.png">
+        <link rel="apple-touch-icon" href="https://Alex-Mac.example.ts.net.:8443/touch.png">
+        """.trimIndent()
+        val links = ManifestParser.links(inHTML = html, baseURL = base)
+        assertEquals("https://alex-mac.example.ts.net:8443/app.webmanifest", links.manifest?.toString())
+        assertEquals("touch.png", links.touchIcon?.path?.substringAfterLast('/'))
+        val offHost = ManifestParser.links(inHTML = """<link rel="manifest apple-touch-icon" href="http://169.254.1.1/x">""", baseURL = base)
+        assertNull(offHost.manifest)
+        assertNull(offHost.touchIcon)
+
+        val manifest = """
+        {"icons":[{"src":"http://192.168.1.20/1024.png","sizes":"1024x1024"},{"src":"https://[::1]/512.png","sizes":"512x512"},
+          {"src":"icon-192.png","sizes":"192x192"}]}
+        """.trimIndent()
+        val meta = ManifestParser.metadata(fromManifest = manifest.toByteArray(), manifestURL = base.resolve("app.webmanifest"))
+        assertEquals("the best on the app's own host", "https://alex-mac.example.ts.net:8443/icon-192.png", meta.iconURL?.toString())
+        val elsewhere = """{"icons":[{"src":"https://cdn.example.com/512.png","sizes":"512x512"}]}"""
+        assertNull(ManifestParser.metadata(fromManifest = elsewhere.toByteArray(), manifestURL = base).iconURL)
+    }
+
     /** Android only: java.net.URI resolves these two unlike iOS, so they're pinned here. */
     @Test
     fun testEmptyAndQueryOnlyLinksResolveAsOnIOS() {

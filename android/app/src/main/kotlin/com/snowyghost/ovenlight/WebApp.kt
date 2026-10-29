@@ -188,7 +188,10 @@ object ManifestParser {
     private val anyTag = Regex("<[^>]+>")
     private val integer = Regex("[+-]?[0-9]+")
 
-    /** Finds `<link rel="manifest">` and `<link rel="apple-touch-icon">` in an HTML page. */
+    /**
+     * Finds `<link rel="manifest">` and `<link rel="apple-touch-icon">` in an HTML page. Only
+     * links on the page's own host count, as on iOS.
+     */
     fun links(inHTML: String, baseURL: URI): Links {
         var manifest: URI? = null
         var touchIcon: URI? = null
@@ -197,7 +200,7 @@ object ManifestParser {
         while (tags.find()) {
             val tag = tags.group()
             val rel = attribute("rel", tag)?.lowercase() ?: continue
-            val url = attribute("href", tag)?.let(baseURL::resolving) ?: continue
+            val url = attribute("href", tag)?.let(baseURL::resolving)?.takeIf { isOnHost(it, baseURL) } ?: continue
             val rels = rel.split(' ').filter { it.isNotEmpty() }
             if (manifest == null && "manifest" in rels) manifest = url
             if (touchIcon == null && "apple-touch-icon" in rels) touchIcon = url
@@ -211,7 +214,7 @@ object ManifestParser {
         return trimmed.ifEmpty { null }
     }
 
-    /** Reads name, theme color and the best raster icon from a web manifest. */
+    /** Reads name, theme color and the best raster icon from a web manifest, counting only icons on its own host. */
     fun metadata(fromManifest: ByteArray, manifestURL: URI): Metadata {
         val json = try {
             ovenlightJSON.parseToJsonElement(strictUTF8(fromManifest)) as? JsonObject
@@ -224,7 +227,7 @@ object ManifestParser {
         // As iOS reads it, a list with anything but objects in it is no list of icons.
         val icons = (json["icons"] as? JsonArray)?.takeIf { list -> list.all { it is JsonObject } }?.map { it as JsonObject } ?: emptyList()
         for (icon in icons) {
-            val url = icon.string("src")?.let(manifestURL::resolving) ?: continue
+            val url = icon.string("src")?.let(manifestURL::resolving)?.takeIf { isOnHost(it, manifestURL) } ?: continue
             // Skip SVG, which the icon cache doesn't draw, and anything declared as it.
             if (icon.string("type")?.contains("svg") == true) continue
             if (url.path.orEmpty().substringAfterLast('/').substringAfterLast('.', "").lowercase() == "svg") continue
@@ -235,6 +238,9 @@ object ManifestParser {
         }
         return Metadata(name, theme, best?.second)
     }
+
+    private fun isOnHost(url: URI, base: URI): Boolean =
+        Discovery.normalizedHost(url.bareHost.orEmpty()) == Discovery.normalizedHost(base.bareHost.orEmpty())
 
     private fun largestSize(sizes: String?): Int {
         if (sizes == null) return 0
