@@ -431,7 +431,7 @@ func (t *trial) failure(d *daemon) error {
 		if !p.mu.TryLock() {
 			return errHeartbeatHeld
 		}
-		alerted := !p.st.Took.IsZero() && p.alarmLocked().Before(p.wake.awake)
+		alerted := p.st.mayWatch() != "" && p.alarmLocked().Before(p.wake.awake)
 		tried := alerted || !p.lastBeat.Equal(p.st.Sent)
 		p.mu.Unlock()
 		if !tried {
@@ -528,7 +528,7 @@ func (t *trial) stopWatch() {
 	}
 	relay := &push.Relay{Base: relayURL()}
 	for try := 0; ; try++ {
-		err := sendStop(relay, proof, connector)
+		_, err := sendStop(relay, proof, connector, 0)
 		if err == nil {
 			return
 		}

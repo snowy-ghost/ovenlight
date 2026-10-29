@@ -213,7 +213,8 @@ func stopWatchHere(stateDir string) error {
 	if err != nil || proof == "" {
 		return err
 	}
-	return sendStop(&push.Relay{Base: relayURL()}, proof, connector)
+	_, err = sendStop(&push.Relay{Base: relayURL()}, proof, connector, 0)
+	return err
 }
 
 // savedWatch is the watch for the sleep alert that the Pilot Light state saved in
@@ -231,7 +232,7 @@ func savedWatch(stateDir string) (proof, connector string, err error) {
 	if json.Unmarshal(data, &st) != nil {
 		return "", "", nil // a damaged state names no watch to stop
 	}
-	return st.Watched, st.Connector, nil
+	return st.mayWatch(), st.Connector, nil
 }
 
 // pilotLightUsage is the pilot-light command's.

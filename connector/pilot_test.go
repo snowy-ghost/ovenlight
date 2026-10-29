@@ -69,11 +69,12 @@ type fakeRelay struct {
 	// replaced the newer proof the relay holds for a proof, which answers under it add.
 	until    map[string]time.Time
 	replaced map[string]string
-	// alertedAt, when set, is the relay's alertedAt on every check-in it takes with down
-	// messages. One with none forgets it, as the relay does, and with alertedOnStop
-	// answers it first, as the relay will.
-	alertedAt     int64
-	alertedOnStop bool
+	// alertedAt, when set, is the relay's alertedAt on every check-in, empty or not, and
+	// stop it takes, until one echoes it, as the relay answers it. lostAnswers is how many
+	// more check-ins and stops it takes and then cuts the connection for, as when the
+	// answer is lost on its way back.
+	alertedAt   int64
+	lostAnswers int
 	// date, when set, is the relay's clock, which every answer carries as its Date. With
 	// none, answers carry no Date, so the connector goes by its own clock.
 	date func() time.Time
@@ -148,14 +149,11 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 			if refused != nil {
 				reply["refused"] = refused
 			}
-			if len(down) == 0 {
-				if f.alertedOnStop && f.alertedAt != 0 {
-					reply["alertedAt"] = f.alertedAt
-				}
-				f.alertedAt = 0
-			} else if f.alertedAt != 0 {
-				reply["alertedAt"] = f.alertedAt
-			}
+			f.answerAlert(body, reply)
+			json.NewEncoder(w).Encode(reply)
+		case "/v1/heartbeat/stop":
+			reply := map[string]any{"watching": false}
+			f.answerAlert(body, reply)
 			json.NewEncoder(w).Encode(reply)
 		case "/v1/box/index":
 			// The relay reads at most 4 MiB of names, as many as the objects it holds.
@@ -268,6 +266,20 @@ func tokenOf(m any) string {
 		return token
 	}
 	return ""
+}
+
+// answerAlert puts alertedAt on reply, or forgets it if body echoes it, and loses the
+// answer while lostAnswers is set. f.mu is held.
+func (f *fakeRelay) answerAlert(body map[string]any, reply map[string]any) {
+	if heard, _ := body["alertedAt"].(float64); f.alertedAt != 0 && int64(heard) == f.alertedAt {
+		f.alertedAt = 0
+	} else if f.alertedAt != 0 {
+		reply["alertedAt"] = f.alertedAt
+	}
+	if f.lostAnswers > 0 {
+		f.lostAnswers--
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (f *fakeRelay) setGone(token string) { f.setResult(token, push.Result{Status: push.StatusGone}) }
