@@ -521,6 +521,7 @@ class Router(
     private val prepare: (WebApp) -> Unit = {},
     /** Opens a page of the app's, as a notification's tap asks (see [openNotification]). */
     private val openPage: (WebApp, String) -> Unit = { _, _ -> },
+    private val now: () -> Long = SystemClock::elapsedRealtime,
 ) {
     val openApp = MutableStateFlow<WebApp?>(null)
     val sheet = MutableStateFlow<RootSheet?>(null)
@@ -536,6 +537,9 @@ class Router(
 
     /** The page a tapped notification names, for the app [pending] waits for. */
     private var pendingPage: String? = null
+
+    /** When [pending] could first open, with Ovenlight unlocked: it waits [LINK_WAIT_MILLIS] from then. */
+    private var waitingSince: Long? = null
 
     /** True from the moment the app or a sheet shows until it has finished closing. */
     private var appOnScreen = false
@@ -639,6 +643,7 @@ class Router(
         val id = item("id")
         val name = item("app")
         pendingPage = null
+        waitingSince = null
         pending = when {
             id != null -> { app -> app.id.toString() == id }
             name != null -> { app -> sameName(app.name, name) }
@@ -651,6 +656,12 @@ class Router(
     fun appsChanged(apps: List<WebApp>) {
         if (isLocked()) return
         val wanted = pending ?: return
+        val since = waitingSince ?: now().also { waitingSince = it }
+        if (now() - since > LINK_WAIT_MILLIS) {
+            pending = null
+            pendingPage = null
+            return
+        }
         val app = apps.firstOrNull(wanted) ?: return
         pending = null
         pendingPage?.let { page(it, app) }?.let { openPage(app, it) }
@@ -664,10 +675,17 @@ class Router(
         if (apps.none { Discovery.normalizedHost(it.host) == host }) return
         pending = { Discovery.normalizedHost(it.host) == host }
         pendingPage = path
+        waitingSince = null
         appsChanged(apps)
     }
 
     companion object {
+        /**
+         * How long a link waits for its app to be listed, from when it could first open: a node's
+         * start and first look on a slow network. One listed later doesn't open over whatever is up.
+         */
+        const val LINK_WAIT_MILLIS = 60_000L
+
         /** A page of the app a notification names: a path on the app's own host, never another site. */
         fun page(path: String?, app: WebApp): String? {
             if (path == null || !path.startsWith("/") || path.startsWith("//") || '\\' in path) return null

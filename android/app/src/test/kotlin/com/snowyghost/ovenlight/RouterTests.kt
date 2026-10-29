@@ -94,6 +94,26 @@ class RouterTests {
         assertTrue("full-width letters", sameName("\uFF43\uFF4F\uFF41\uFF43\uFF48", "coach"))
     }
 
+    /** A link waits for discovery to list its app, not for the rest of the process. */
+    @Test
+    fun testALinkedAppNotListedStopsWaitingAfterDiscovery() {
+        var now = 1_000_000L
+        val router = Router(now = { now })
+        val budget = WebApp(name = "Budget", startURL = URI("https://budget.example.com/"))
+        router.handle(URI("ovenlight://open?app=Budget"), apps = emptyList())
+        now += Router.LINK_WAIT_MILLIS
+        router.appsChanged(listOf(budget))
+        assertEquals("listed within the wait, it opens", budget.id, router.openApp.value?.id)
+
+        router.openApp.value = null
+        val notes = WebApp(name = "Notes", startURL = URI("https://notes.example.com/"))
+        router.handle(URI("ovenlight://open?app=Notes"), apps = listOf(budget))
+        now += Router.LINK_WAIT_MILLIS + 1
+        router.appsChanged(listOf(budget))
+        router.appsChanged(listOf(budget, notes))
+        assertNull("listed later, it doesn't open over whatever is up", router.openApp.value)
+    }
+
     @Test
     fun testALinkedAppWaitsForTheUnlock() {
         var locked = true
