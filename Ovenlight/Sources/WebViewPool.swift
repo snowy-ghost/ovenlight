@@ -1449,7 +1449,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let asking = frame.securityOrigin
         let decision = MediaCapturePolicy.decide(type: type, scheme: asking.protocol, host: asking.host, app: app,
                                                  ownersHosts: NodeManager.shared.ownersHosts,
-                                                 locked: OverlayPresenter.pageWindow == nil, onScreen: isOnScreen,
+                                                 locked: OverlayPresenter.pageWindow == nil, onScreen: isOnTop,
                                                  dialogsStopped: dialogs.stopped)
         // Refused in Settings, the request would fail without a word: say where to allow it.
         if decision != .deny, let device = MediaCapturePolicy.refusedDevice(for: type) {
