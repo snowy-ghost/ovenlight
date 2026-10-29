@@ -371,7 +371,8 @@ enum TrialReminder {
 
     static func update(for transaction: StoreKit.Transaction?, willAutoRenew: Bool, now: Date = .now,
                        center: UNUserNotificationCenter = .current()) async {
-        guard willAutoRenew, let date = transaction.flatMap(date(for:)), date > now else {
+        guard let transaction else { return }
+        guard willAutoRenew, let date = date(for: transaction), date > now else {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             return
         }

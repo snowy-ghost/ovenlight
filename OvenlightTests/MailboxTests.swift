@@ -1609,6 +1609,19 @@ final class PilotLightSleepAlertTests: XCTestCase {
 
 /// StoreKit through the test session and PilotLight.storekit.
 final class PilotLightStoreKitTests: XCTestCase {
+    /// One refresh that reads no subscription, as StoreKit can for a moment, isn't a reason to
+    /// take the reminder away: a trial that is over, or won't renew, says so itself.
+    @MainActor
+    func testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder() async throws {
+        let center = UNUserNotificationCenter.current()
+        addTeardownBlock { center.removePendingNotificationRequests(withIdentifiers: [TrialReminder.id]) }
+        try await center.add(UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content,
+                                                   trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false)))
+        await TrialReminder.update(for: nil, willAutoRenew: true)
+        let pending = await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
+        XCTAssertTrue(pending)
+    }
+
     @MainActor
     func testTheTrialReminderAutoRenewAndExpiry() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
