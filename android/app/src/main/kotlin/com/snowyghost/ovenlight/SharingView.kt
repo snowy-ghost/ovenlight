@@ -924,6 +924,7 @@ fun InviteComposerDialog(composer: InviteComposer, sharing: SharingState, scope:
     // A new invite's link shows only here: closing before it's sent or copied asks first.
     var askingToClose by remember { mutableStateOf(false) }
     val close = { if (composer.result != null && !composer.linkUsed) askingToClose = true else onDismiss() }
+    CoversPage()
     Dialog(
         onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnBackPress = !composer.working),

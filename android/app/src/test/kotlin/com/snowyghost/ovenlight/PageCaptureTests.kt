@@ -42,7 +42,7 @@ class PageCaptureTests {
 
     private var locked = false
     private var onScreen = true
-    private var focused = true
+    private var covered = false
     private var held = true
     private var capturing = false
 
@@ -55,7 +55,7 @@ class PageCaptureTests {
     private var refusedForGood = emptyList<String>()
 
     private fun TestScope.capture() = PageCapture(
-        app, ownersHosts = { setOf("coach.tailabc123.ts.net") }, isLocked = { locked }, isOnScreen = { onScreen }, hasFocus = { focused }, scope = this,
+        app, ownersHosts = { setOf("coach.tailabc123.ts.net") }, isLocked = { locked }, isOnScreen = { onScreen }, covered = { covered }, scope = this,
         permissions = { needed, refused, done ->
             asked += needed
             needed.filter { it in refusedForGood }.takeIf { it.isNotEmpty() }?.let(refused)
@@ -291,15 +291,14 @@ class PageCaptureTests {
     }
 
     /**
-     * A sheet of Ovenlight's own over the page (the invite composer, the feedback sheet) holds
-     * the window's focus: a request then gets no microphone and no question that could pass for
-     * Ovenlight's. The person's Allow to a question asked in front is still honored, though the
-     * question's own dialog holds the focus by then.
+     * Under a sheet of Ovenlight's own (the invite composer, the feedback sheet) a request gets
+     * no microphone and no question that could pass for Ovenlight's. The person's Allow to a
+     * question asked in front is still honored, whatever came up since.
      */
     @Test
     fun testAPageUnderASheetOfOvenlightsOwnGetsNoCaptureQuestion() = runTest {
         val capture = capture()
-        focused = false
+        covered = true
         val microphone = Request(own, audio)
         val camera = Request(own, video)
         capture.onPermissionRequest(microphone)
@@ -309,11 +308,11 @@ class PageCaptureTests {
         assertNull(capture.prompt.value)
         assertTrue("not even Android's prompt", asked.isEmpty())
 
-        focused = true
+        covered = false
         val asking = Request(own, video)
         capture.onPermissionRequest(asking)
         val prompt = capture.prompt.value!!
-        focused = false
+        covered = true
         prompt.answer(true)
         assertEquals(listOf(video), asking.granted)
     }

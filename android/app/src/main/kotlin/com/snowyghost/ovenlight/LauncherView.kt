@@ -742,10 +742,13 @@ internal fun AppMenuItem(close: () -> Unit, label: String, icon: Int, destructiv
     )
 }
 
-/** Every menu in Ovenlight: a DropdownMenu with Material 3 Expressive's rounder corners. */
+/** Every menu in Ovenlight: a DropdownMenu with Material 3 Expressive's rounder corners, over the page while it's open ([CoversPage]). */
 @Composable
 internal fun RoundedMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest, shape = RoundedCornerShape(16.dp), content = content)
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest, shape = RoundedCornerShape(16.dp)) {
+        CoversPage()
+        content()
+    }
 
 /** A confirmation whose button is in the error color, as iOS marks destructive ones red. */
 @Composable
@@ -757,6 +760,7 @@ internal fun Confirmation(
     cancel: String = stringResource(R.string.cancel),
     action: () -> Unit,
 ) {
+    CoversPage()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },

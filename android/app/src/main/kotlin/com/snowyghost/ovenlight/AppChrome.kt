@@ -945,6 +945,7 @@ fun AppChromeHost(model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, he
     )
     val made = copyMade
     if (aboutCopy && made != null) {
+        CoversPage()
         AlertDialog(
             onDismissRequest = { aboutCopy = false },
             title = { Text(ConnectionCopy.copyTitle) },

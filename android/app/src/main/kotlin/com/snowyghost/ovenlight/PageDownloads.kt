@@ -87,7 +87,7 @@ class PageDownloads(
     private val appHost: String,
     private val folder: File,
     private val scope: CoroutineScope,
-    /** The page is on screen with its window's focus (no dialog or sheet of Ovenlight's over it), Ovenlight unlocked, and the person hasn't stopped the page ([PageEdges.quiet]): only then may a download start. */
+    /** Only while this holds may a download start ([PageEdges.mayDownload]). */
     private val mayStart: () -> Boolean,
     private val isLocked: () -> Boolean,
     /** A client through the proxy on the app's route key, with the profile's cookies. */

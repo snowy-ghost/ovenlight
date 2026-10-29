@@ -52,8 +52,8 @@ class PageCapture(
     private val ownersHosts: () -> Set<String>,
     private val isLocked: () -> Boolean,
     private val isOnScreen: () -> Boolean,
-    /** The page's window has the focus, so none of Ovenlight's own dialogs or sheets covers it: a page's request is refused otherwise ([PageEdges]). */
-    private val hasFocus: () -> Boolean,
+    /** One of Ovenlight's own dialogs, sheets or menus is over the page ([OvenlightCovers]): a page's request is refused then. */
+    private val covered: () -> Boolean,
     private val scope: CoroutineScope,
     /**
      * Asks Android for these runtime permissions as needed ([RuntimePermissions.request]): those it
@@ -109,9 +109,9 @@ class PageCapture(
         val resources = request.resources.filter { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE || it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }.toSet()
         val type = typeOf(resources) ?: return request.deny()
         val origin = request.origin
-        // Later answers (Android's permission, the person's Allow) come while a dialog holds the focus, so ask [isOnScreen] alone.
+        // Later answers (Android's permission, the person's Allow) ask [isOnScreen] alone.
         fun decide(onScreen: Boolean = isOnScreen()) = MediaCapturePolicy.decide(type, origin.scheme.orEmpty(), origin.host.orEmpty(), app, ownersHosts(), isLocked(), onScreen)
-        val decision = decide(onScreen = isOnScreen() && hasFocus())
+        val decision = decide(onScreen = isOnScreen() && !covered())
         if (decision == PermissionDecision.Deny || pending != null || refusedBefore(resources)) return request.deny()
         val key = origin.toString()
         // Without asking, only ever the microphone.

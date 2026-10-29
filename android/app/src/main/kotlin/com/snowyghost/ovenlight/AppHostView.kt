@@ -239,6 +239,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
         PageEdgesLayer(page.edges, app.name)
     }
     if (cantReach) {
+        CoversPage()
         AlertDialog(
             onDismissRequest = { page.cantReachAlert.value = false },
             title = { Text(ConnectionCopy.cantReach(app.name)) },

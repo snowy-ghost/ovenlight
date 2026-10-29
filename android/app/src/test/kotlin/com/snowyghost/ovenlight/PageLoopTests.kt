@@ -10,18 +10,25 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
 import java.lang.reflect.Proxy
 import java.net.URI
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,15 +53,15 @@ class PageLoopTests {
     private val app = WebApp(name = "Recipe Box", startURL = URI("https://recipes.e2e.ts.net/"))
     private val lifecycle = AppLifecycle(scope, { 0L }, setAway = {}, closeNodes = {}, cameToFront = {})
     private val capture = PageCapture(
-        app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { true }, hasFocus = { focused }, scope = scope,
+        app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { true }, covered = OvenlightCovers::up, scope = scope,
         permissions = { _, _, done -> done(true) }, holds = { true }, stillCapturing = { _ -> false }, destroy = {},
     )
     private var downloadsStopped = 0
 
-    /** Whether the page's window has the focus: it doesn't while one of Ovenlight's own dialogs or sheets is over it. */
-    private var focused = true
+    /** One of Ovenlight's own surfaces is up over the page: the app's menu, as [cover] composes it. */
+    private var menuUp by mutableStateOf(false)
     private val edges = PageEdges(
-        app, WebView(activity), activity, scope, MutableStateFlow(false), lifecycle, capture, isShown = { true }, hasFocus = { focused },
+        app, WebView(activity), activity, scope, MutableStateFlow(false), lifecycle, capture, isShown = { true }, covered = OvenlightCovers::up,
         home = {}, stopDownloads = { downloadsStopped += 1 }, controlHosts = { NavigationPolicy.tailscalePages },
         inStarter = { false },
     )
@@ -96,28 +103,49 @@ class PageLoopTests {
         }
     }
 
-    /** A page's alert, as WebView hands it on: [JsResult]'s constructor is hidden from apps, so Robolectric's real class is built by reflection. */
-    private fun alert(message: String): Pair<JsResult, () -> Boolean> {
-        var answered = false
-        val receiver = Proxy.newProxyInstance(
-            javaClass.classLoader, arrayOf(Class.forName("android.webkit.JsResult\$ResultReceiver")),
-        ) { _, _, _ -> answered = true; null }
-        val result = Class.forName("android.webkit.JsResult").getConstructor(receiver.javaClass.interfaces.first()).newInstance(receiver) as JsResult
+    /**
+     * A page's alert or confirm, as WebView hands it on, and its answer once it has one: true for
+     * OK. [JsResult]'s constructor and its answer are hidden from apps, so Robolectric's real
+     * class is reached by reflection.
+     */
+    private fun jsResult(): Pair<JsResult, () -> Boolean?> {
+        val type = Class.forName("android.webkit.JsResult")
+        var answer: Boolean? = null
+        lateinit var result: JsResult
+        val receiver = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Class.forName("android.webkit.JsResult\$ResultReceiver"))) { _, _, _ ->
+            answer = type.getMethod("getResult").invoke(result) as Boolean
+            null
+        }
+        result = type.getConstructor(receiver.javaClass.interfaces.first()).newInstance(receiver) as JsResult
+        return result to { answer }
+    }
+
+    /** A page's alert: whether it has been answered. */
+    private fun alert(message: String): () -> Boolean {
+        val (result, answer) = jsResult()
         edges.chrome.onJsAlert(WebView(activity), "https://recipes.e2e.ts.net/", message, result)
-        return result to { answered }
+        return { answer() != null }
+    }
+
+    /** A page's confirm: its answer, once it has one. */
+    private fun confirm(message: String): () -> Boolean? {
+        val (result, answer) = jsResult()
+        edges.chrome.onJsConfirm(WebView(activity), "https://recipes.e2e.ts.net/", message, result)
+        return answer
     }
 
     /**
      * What a page raises (a dialog, a tab, another app, a file pick, a download, the microphone)
-     * goes over its own screen, never over a sheet of Ovenlight's own, such as the invite
-     * composer or the feedback sheet, which could be taken for Ovenlight's. The person's own
-     * answers to Ovenlight's questions still work, though their dialog holds the focus.
+     * goes over its own screen, never under a menu, dialog or sheet of Ovenlight's own, such as
+     * the invite composer or the feedback sheet, which could be taken for Ovenlight's. The
+     * person's own answers to the page's questions still work, whatever came up since.
      */
     @Test
     fun testAPageCantPresentOverASheetOfOvenlightsOwn() {
-        focused = false
-        val (_, answered) = alert("Enter your password")
-        assertNull("no alert over the sheet", edges.dialog.value)
+        composeRule.setContent { Cover() }
+        cover(true)
+        val answered = alert("Enter your password")
+        assertNull("no alert over the menu", edges.dialog.value)
         assertTrue("answered at once, with its fallback", answered())
         go("https://accounts.example.com/sign-in")
         go("https://example.com/", tapped = true)
@@ -125,37 +153,55 @@ class PageLoopTests {
         go("mailto:sam@example.com", tapped = true)
         assertEquals("no tab and no other app", 0, opened())
         assertNull("nor a question about one", edges.dialog.value)
-        val files = object : ValueCallback<Array<Uri>> {
-            var answers = 0
-            override fun onReceiveValue(value: Array<Uri>?) {
-                answers += 1
-            }
-        }
-        val input = object : WebChromeClient.FileChooserParams() {
-            override fun getMode() = MODE_OPEN
-            override fun getAcceptTypes() = arrayOf("image/*")
-            override fun isCaptureEnabled() = false
-            override fun getTitle(): CharSequence? = null
-            override fun getFilenameHint(): String? = null
-            override fun createIntent() = Intent()
-        }
-        edges.chrome.onShowFileChooser(WebView(activity), files, input)
+        val files = Files()
+        edges.chrome.onShowFileChooser(WebView(activity), files, ImageInput())
         assertEquals("a file input is answered with nothing", 1, files.answers)
+        assertFalse("nor a download", edges.mayDownload)
 
-        focused = true
+        cover(false)
+        assertTrue(edges.mayDownload)
         go("tel:+15555550100", tapped = true)
-        assertEquals("in front again, the dialer opens", 1, opened())
+        assertEquals("with the menu gone, the dialer opens", 1, opened())
         edges.inFront()
         go("https://example.com/", tapped = true)
         assertEquals(1, opened())
         edges.inFront()
 
-        // The person's Allow in a dialog of their own: it holds the focus, and the app still opens.
         go("mailto:sam@example.com", tapped = true)
         val asked = edges.dialog.value as PageEdges.Dialog.OpenElsewhere
-        focused = false
+        cover(true)
         edges.open(asked)
-        assertEquals("their answer is theirs", 1, opened())
+        assertEquals("the person's answer is theirs", 1, opened())
+    }
+
+    /** A file input's callback, counting its answers. */
+    private class Files : ValueCallback<Array<Uri>> {
+        var answers = 0
+        override fun onReceiveValue(value: Array<Uri>?) {
+            answers += 1
+        }
+    }
+
+    /** An image input, which asks where its file comes from. */
+    private class ImageInput : WebChromeClient.FileChooserParams() {
+        override fun getMode() = MODE_OPEN
+        override fun getAcceptTypes() = arrayOf("image/*")
+        override fun isCaptureEnabled() = false
+        override fun getTitle(): CharSequence? = null
+        override fun getFilenameHint(): String? = null
+        override fun createIntent() = Intent()
+    }
+
+    /** The app's menu, one of Ovenlight's own surfaces, while [menuUp]. */
+    @Composable
+    private fun Cover() {
+        if (menuUp) RoundedMenu(expanded = true, onDismissRequest = {}) { Text("Reload") }
+    }
+
+    private fun cover(up: Boolean) {
+        menuUp = up
+        composeRule.waitForIdle()
+        assertEquals(up, OvenlightCovers.up)
     }
 
     /** The tabs and other activities opened since the last look. */
@@ -341,5 +387,104 @@ class PageLoopTests {
         edges.chrome.onPermissionRequest(after)
         assertTrue("stopped, the page is refused at once", after.denied)
         composeRule.onNodeWithText("Allow Recipe Box to use the camera?").assertDoesNotExist()
+    }
+
+    /**
+     * The page's own dialog isn't Ovenlight's: once the person answers a page's alert, its next
+     * one shows, though the first one's window is still going as the page asks again. Under
+     * Ovenlight's own confirmation, one is still answered at once.
+     */
+    @Test
+    fun testAPagesSecondAlertFollowsTheFirst() {
+        var leaving by mutableStateOf(false)
+        composeRule.setContent {
+            PageEdgesLayer(edges, app.name)
+            if (leaving) LeaveConfirmation("Sam", onDismiss = {}) {}
+        }
+        val first = alert("First alert")
+        composeRule.onNodeWithText("First alert").assertIsDisplayed()
+        composeRule.onNodeWithText("OK").performClick()
+        assertTrue(first())
+        val second = alert("Second alert")
+        composeRule.waitForIdle()
+        assertFalse("the person answers it, not Ovenlight at once", second())
+        composeRule.onNodeWithText("Second alert").assertIsDisplayed()
+        composeRule.onNodeWithText("OK").performClick()
+        assertTrue(second())
+
+        leaving = true
+        composeRule.waitForIdle()
+        val under = alert("Under the confirmation")
+        assertTrue("answered at once, with its fallback", under())
+        assertNull(edges.dialog.value)
+    }
+
+    /**
+     * After a page's confirm, what the page starts next goes through: a link to another site,
+     * a file input's question and a camera question, each shown while the page's own dialog
+     * before it may still be closing.
+     */
+    @Test
+    fun testWhatAPageStartsAfterItsOwnDialogGoesThrough() {
+        composeRule.setContent {
+            PageEdgesLayer(edges, app.name)
+            CapturePrompt(capture, edges, app.name)
+        }
+        fun confirmed() {
+            pass(2_000)
+            val answer = confirm("Go on?")
+            composeRule.onNodeWithText("Go on?").assertIsDisplayed()
+            composeRule.onNodeWithText("OK").performClick()
+            assertEquals(true, answer())
+            pass(2_000)
+        }
+        confirmed()
+        go("https://example.com/", tapped = true)
+        assertEquals("a link to another site opens", 1, opened())
+        edges.inFront()
+
+        confirmed()
+        val files = Files()
+        edges.chrome.onShowFileChooser(WebView(activity), files, ImageInput())
+        assertEquals("a file input asks where from", 0, files.answers)
+        edges.dismiss(edges.dialog.value as PageEdges.Dialog.ChooseSource)
+        assertEquals(1, files.answers)
+
+        confirmed()
+        edges.chrome.onPermissionRequest(AskForCamera())
+        composeRule.onNodeWithText("Allow Recipe Box to use the camera?").assertIsDisplayed()
+    }
+
+    /**
+     * Downloads keep coming while the first one's sheet shows, since that sheet answers the
+     * page and isn't Ovenlight's own; under Ovenlight's own menu, none starts.
+     */
+    @Test
+    fun testDownloadsKeepComingWhileTheFirstSheetShows() {
+        val folder = File(activity.cacheDir, "downloads-${app.id}").apply { mkdirs() }
+        val downloads = PageDownloads(
+            app.id, app.host, folder, scope, mayStart = { edges.mayDownload }, isLocked = { false },
+            client = { OkHttpClient() }, freeBytes = { Long.MAX_VALUE / 2 },
+        )
+        fun shelf(count: Int): List<String> {
+            repeat(200) {
+                if (DownloadShelf.waiting.value[app.id].orEmpty().size >= count) return@repeat
+                Thread.sleep(10)
+            }
+            return DownloadShelf.waiting.value[app.id].orEmpty().map { it.file.name }.sorted()
+        }
+        fun download(n: Int) {
+            downloads.clicked("data:text/plain,$n", "$n.txt", app.host)
+            downloads.onDownloadStart("data:text/plain,$n", "agent", null, "", 0)
+        }
+        composeRule.setContent { Cover() }
+        for (n in 1..3) download(n)
+        assertEquals(listOf("1.txt", "2.txt", "3.txt"), shelf(3))
+
+        cover(true)
+        download(4)
+        Thread.sleep(200)
+        assertEquals("none under Ovenlight's menu", 3, shelf(4).size)
+        DownloadShelf.waiting.value[app.id].orEmpty().forEach { DownloadShelf.remove(app.id, it) }
     }
 }

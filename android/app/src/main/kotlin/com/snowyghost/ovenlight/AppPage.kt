@@ -156,7 +156,7 @@ class AppPage(
     /** Its downloads, refetched on its route with its profile's cookies (PageDownloads.kt). */
     val downloads = PageDownloads(
         app.id, app.host, DownloadShelf.folder(context), scope,
-        mayStart = { shown && view.hasWindowFocus() && !pool.isLocked.value && !edges.quiet }, isLocked = { pool.isLocked.value },
+        mayStart = { edges.mayDownload }, isLocked = { pool.isLocked.value },
         // Over a copy, the copy answers, as it does the page: the route is cleared.
         client = {
             val proxied = TailnetCore.client(routeKey).apply { keepWarm?.server?.let { addInterceptor(it.downloads) } }
@@ -176,7 +176,7 @@ class AppPage(
 
     /** Its microphone and camera (PageCapture.kt). */
     val capture = PageCapture(
-        app, ownersHosts = { nodes.ownersHosts }, isLocked = { pool.isLocked.value }, isOnScreen = { shown }, hasFocus = { view.hasWindowFocus() }, scope = scope,
+        app, ownersHosts = { nodes.ownersHosts }, isLocked = { pool.isLocked.value }, isOnScreen = { shown }, covered = OvenlightCovers::up, scope = scope,
         permissions = { needed, refusedForGood, done ->
             CaptureMonitor.watch(this.context)
             RuntimePermissions.request(this.context, needed, refusedForGood, done)
@@ -288,7 +288,7 @@ class AppPage(
             Core.clearRoute(routeKey)
         }
         edges = PageEdges(
-            app, view, this.context, scope, pool.isLocked, OvenlightApp.model.lifecycle, capture, isShown = { shown }, hasFocus = { view.hasWindowFocus() },
+            app, view, this.context, scope, pool.isLocked, OvenlightApp.model.lifecycle, capture, isShown = { shown }, covered = OvenlightCovers::up,
             home = ::goHome,
             stopDownloads = {
                 downloads.cancel()

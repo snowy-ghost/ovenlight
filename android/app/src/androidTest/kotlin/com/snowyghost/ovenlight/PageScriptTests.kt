@@ -148,7 +148,7 @@ class PageScriptTests {
                 }
             }
             capture = PageCapture(
-                app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { onScreen }, hasFocus = { true }, scope = scope,
+                app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { onScreen }, covered = { false }, scope = scope,
                 permissions = { needed, _, done -> asked += needed; done(true) }, holds = { true }, stillCapturing = { _ -> false }, destroy = {},
             )
             downloads = PageDownloads(app.id, app.host, temp.root, scope, mayStart = { true }, isLocked = { false }, client = { refetch }, freeBytes = { DownloadShelf.freeBytes(context) })

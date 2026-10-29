@@ -884,6 +884,7 @@ private fun DialogLayer(model: AppModel) {
     when {
         shown != null -> {
             val done = { model.guests.notice.value = null }
+            CoversPage()
             AlertDialog(
                 onDismissRequest = done,
                 title = { Text(shown.title) },
@@ -904,6 +905,7 @@ private fun DialogLayer(model: AppModel) {
             )
         }
         prompt != null -> {
+            CoversPage()
             AlertDialog(
                 onDismissRequest = model::notificationPromptDismissed,
                 text = { DialogText(prompt) },

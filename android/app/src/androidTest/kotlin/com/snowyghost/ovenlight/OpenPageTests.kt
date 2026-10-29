@@ -37,6 +37,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -302,6 +303,32 @@ class OpenPageTests {
             waitFor("the notification's app") { onMain { model.router.openApp.value?.id } == other.id }
         } finally {
             runBlocking(Dispatchers.Main) { model.registry.remove(other.id) }
+        }
+    }
+
+    /** A page's second alert shows once the person answers its first, though the first one's window may still be going. */
+    @Test
+    fun testAPagesSecondAlertFollowsTheFirst() {
+        evaluate("setTimeout(() => { alert('First alert'); alert('Second alert'); window.alerted = true })")
+        waitFor("the first alert") { find("First alert") != null }
+        tap(find("OK")!!)
+        waitFor("the second alert") { find("Second alert") != null }
+        tap(find("OK")!!)
+        waitFor("the page going on") { evaluate("window.alerted") == "true" }
+    }
+
+    /** Under Ovenlight's own feedback sheet, a page's alert is answered at once and never shows. */
+    @Test
+    fun testAPagesAlertWaitsOutTheFeedbackSheet() {
+        val draft = onMain { FeedbackDraft(screenshot = null, pageURL = null) }
+        try {
+            onMain { page.feedback.value = draft }
+            waitFor("the feedback sheet") { onMain { OvenlightCovers.up } }
+            evaluate("setTimeout(() => { alert('Under the sheet'); window.alerted = true })")
+            waitFor("the page going on") { evaluate("window.alerted") == "true" }
+            assertNull(find("Under the sheet"))
+        } finally {
+            onMain { page.feedback.value = null }
         }
     }
 
