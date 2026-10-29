@@ -156,7 +156,8 @@ type pilot struct {
 	// it's sent again hourly until the relay answers it.
 	stopFailed bool
 	// lineFull is the check-in (see lineKey) whose every phone the relay refused, past its
-	// 20-phone line: sent again only hourly, or once the purchase or the phones change.
+	// line of push.SleepLinePhones: sent again only hourly, or once the purchase or the
+	// phones change.
 	lineFull string
 	// unpaid is the purchase the relay last answered 402 not_subscribed for, until it
 	// takes one: no request but the heartbeat's, and askRenewal's hourly ask within
@@ -168,7 +169,7 @@ type pilot struct {
 	heard time.Time
 	ask   bool
 	// sleepHeld is how many of the owner's phones the sleep alert can't reach, past the
-	// relay's 20-phone line, as of the last check-in.
+	// relay's push.SleepLinePhones, as of the last check-in.
 	sleepHeld int
 	// watchedElsewhere is whether the relay answered the last check-in 403 not_yours:
 	// another purchase is watching this computer, so it takes none under this one.
@@ -312,7 +313,7 @@ type pilotView struct {
 	Computer string `json:"computer"`
 	Devices  int    `json:"devices"` // devices registered for any app's notifications or copies
 	// SleepPhoneLimit is how many of the owner's phones the sleep alert can't reach, past
-	// the relay's 20 phones, as of the last check-in.
+	// the relay's push.SleepLinePhones, as of the last check-in.
 	SleepPhoneLimit int `json:"sleepPhoneLimit,omitempty"`
 	// SleepWatchedElsewhere is set while another purchase is watching this computer for
 	// the sleep alert, so the relay takes no check-in under this one (asked again hourly).
@@ -791,7 +792,7 @@ func (e *notifyError) Error() string { return e.msg }
 type notified struct {
 	Devices int `json:"devices"` // the phones it went to
 	// PhoneLimit is the phones it's for that the relay held it back from: past its line
-	// of 15 phones for this computer.
+	// of push.LinePhones for this computer.
 	PhoneLimit int `json:"phoneLimit,omitempty"`
 }
 
@@ -839,7 +840,8 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	if len(devices) == 0 {
 		return notified{}, nil
 	}
-	// The owner's go first, so a crowded 15-phone line turns guests away before the owner.
+	// The owner's go first, so a crowded line of push.LinePhones turns guests away before
+	// the owner.
 	slices.SortStableFunc(devices, func(a, b push.Registration) int {
 		switch {
 		case a.Owner == b.Owner:
@@ -904,7 +906,8 @@ func sealable(regs []push.Registration) []keyed {
 }
 
 // settle drops the registrations whose address their push service no longer takes,
-// counts the alerts the relay's 15-phone line held back, and says where the message went.
+// counts the alerts the relay's line of push.LinePhones held back, and says where the
+// message went.
 func (p *pilot) settle(slug string, regs []push.Registration, results []push.Result) notified {
 	var out notified
 	var gone []push.Address
@@ -1168,7 +1171,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	case want && proof == refused && !dirty && since < again:
 		return // asked again hourly: a place can free up, as when another connector stops
 	case want && line == full && !dirty && since < time.Hour:
-		return // asked again hourly: a place on the 20-phone line frees up 30 days after its phone's last alert
+		return // asked again hourly: a place on the line of push.SleepLinePhones frees up 30 days after its phone's last alert
 	case grace == 0 && want && watched == proof && since < p.every && !dirty && refused != proof:
 		return
 	}
@@ -1275,7 +1278,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	case err == nil:
 		if len(held) != p.sleepHeld {
 			p.sleepHeld = len(held)
-			log.Printf("Pilot Light: the relay's 20-phone line keeps the sleep alert from %s of the owner's", plural(len(held), "phone"))
+			log.Printf("Pilot Light: the relay's %d-phone line keeps the sleep alert from %s of the owner's", push.SleepLinePhones, plural(len(held), "phone"))
 		}
 		p.refused, p.lineFull, p.watchedElsewhere = "", "", false
 		if len(down) > 0 && len(held) == len(down) {

@@ -130,11 +130,20 @@ func batched[T any](ctx context.Context, r *Relay, path, proof, connector, field
 	return results, nil
 }
 
+// The relay's line for one computer: it sends the computer's notifications to at most
+// LinePhones phones in 30 days, with SleepPlaces more kept for its sleep alerts, so the
+// sleep alert reaches SleepLinePhones. A phone's place frees up 30 days after its last.
+const (
+	LinePhones      = 15
+	SleepPlaces     = 5
+	SleepLinePhones = LinePhones + SleepPlaces
+)
+
 // Beat is the relay's answer to a check-in.
 type Beat struct {
 	Watching bool `json:"watching"`
-	// Refused is the down messages, by index, the relay won't send: phones past the
-	// 20-phone line.
+	// Refused is the down messages, by index, the relay won't send: phones past its
+	// line of SleepLinePhones.
 	Refused []int `json:"refused"`
 	// AlertedAt is when the relay delivered this computer's sleep alert, in Unix seconds,
 	// on the check-in it takes after that and the one after it: none otherwise.
