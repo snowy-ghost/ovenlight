@@ -145,7 +145,6 @@ class NodeManagerTests {
         val made = clients.nodes.single()
         assertTrue("the saved login logs out", made.loggedOut)
         assertTrue(made.closed)
-        assertEquals("from its saved state, without polling", 0, clients.statusReads)
         assertFalse("its login doesn't come back", state.exists())
         assertFalse("the Sign Out is over", preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
         assertEquals(emptyList<WebApp>(), registry.apps)
@@ -156,6 +155,27 @@ class NodeManagerTests {
         preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
         nodes.finishSignOut()
         assertEquals("with owner mode on, nothing goes", 2, registry.apps.size)
+    }
+
+    /**
+     * A node started only to log out takes no traffic: it doesn't poll, so no look or hook runs
+     * for a device that is leaving.
+     */
+    @Test
+    fun testTheNodeStartedOnlyToLogOutDoesntPoll() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        val state = nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }
+        File(state, "tailscaled.state").writeText(savedLogin)
+        assertFalse(nodes.owner.isRunning)
+
+        nodes.owner.logOutAndForget()
+        advanceTimeBy(5_000)
+        assertTrue("the logout was sent by a node that was started", clients.nodes.single().loggedOut)
+        assertEquals("from its saved state, without polling", 0, clients.statusReads)
+        assertFalse(nodes.owner.isRunning)
+        assertFalse("its state goes", state.exists())
     }
 
     /**

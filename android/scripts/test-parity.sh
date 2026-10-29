@@ -71,7 +71,6 @@ testAWaitingQuietWindowWithAProblemStaysOnScreen  # iPhone only: Android's picke
 testAPageUnderThePrivacyCoverIsNotOnTop        # iPhone only: on Android an inactive Ovenlight is a paused activity, where a page can't act (testNothingOpensWhileOvenlightIsAway)
 testReloadingAFormsResultDoesNotResendTheForm  # iPhone only: WebView's reload of a form's result never resends it, since WebViewClient.onFormResubmission, which Ovenlight leaves alone, answers dontResend
 testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime  # iPhone only: the notification service extension's time limit. Android's FCM data message is drawn by the app itself, with no fallback text to deliver
-testTheNodeStartedOnlyToLogOutDoesntPoll        # iPhone only: logOutAndForget starts a node to log out when none runs; Android's logs out the node that runs and starts none
 testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder  # StoreKit only, as above: Android has no trial reminder to leave
 testAPagesSafariViewWaitsForTheSignInToBeCleared  # iPhone only: Android's Custom Tabs have no Safari data to clear, since a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testOutOfTimeTheExtensionHandsWhatItAlreadyOpened  # iPhone only: the notification service extension's time limit. Android draws its own notifications from FCM data messages
