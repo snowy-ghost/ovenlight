@@ -439,7 +439,7 @@ sorts them by name.
 | --- | --- | --- |
 | `v` | yes | `1`, or `2` for a group invite |
 | `control` | yes | the owner's control server; must be `https` (debug builds also take `http` on loopback) |
-| `key` | yes | an auth key tagged `tag:ovenlight-guest-<slug>`, single use (reusable for a review or group invite); ASCII, no whitespace, up to 256 characters |
+| `key` | yes | an auth key tagged `tag:ovenlight-guest-<slug>`, single use (reusable for a review or group invite); ASCII, no whitespace, up to 1,024 characters (a Tailnet Lock wrapped key is about 335; Ovenlight 1.0 takes 256) |
 | `app` | yes | the app's slug; letters, digits, `-` and `_`, up to 64 characters |
 | `invite` | yes | the invite's ID on the connector; letters, digits and `-`, up to 64 characters |
 | `host` | yes | the app node's MagicDNS name, a plain DNS name |
