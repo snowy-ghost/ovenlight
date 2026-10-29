@@ -660,6 +660,28 @@ func TestFollowLogAcrossAMove(t *testing.T) {
 	}
 }
 
+// Windows refuses the move while another process has the log open, so the file starts
+// over in place (restartingFile.Write): followLog goes back to its start.
+func TestFollowLogAcrossATruncation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "coach.log")
+	os.WriteFile(path, []byte("before\n"), 0o600)
+	var out lockedBuffer
+	stop := make(chan struct{})
+	done := make(chan error)
+	go func() { done <- followLog(path, &out, 5*time.Millisecond, stop) }()
+	time.Sleep(20 * time.Millisecond)
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	f.WriteString("a longer first line\n")
+	f.Close()
+	waitFor(t, func() bool { return strings.Contains(out.String(), "a longer first line") }, "the first line")
+	os.WriteFile(path, []byte("two\n"), 0o600) // O_TRUNC, as restartingFile does
+	waitFor(t, func() bool { return strings.Contains(out.String(), "two") }, "a line after the log started over")
+	close(stop)
+	if err := <-done; err != nil || out.String() != "a longer first line\ntwo\n" {
+		t.Errorf("%q %v", out.String(), err)
+	}
+}
+
 // A command runs as the person, so the MCP server sets none: it keeps the one an app
 // has, and says how to set one in a terminal.
 func TestMCPCannotSetACommand(t *testing.T) {
