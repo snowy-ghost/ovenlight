@@ -93,7 +93,8 @@ final class NavigationPolicyTests: XCTestCase {
     private let host = "alex-mac.example.ts.net"
 
     private func decide(_ text: String, mainFrame: Bool = true, tapped: Bool = false) -> NavigationPolicy.Decision {
-        NavigationPolicy.decide(url: URL(string: text)!, appHost: host, isMainFrame: mainFrame, tapped: tapped)
+        NavigationPolicy.decide(url: URL(string: text)!, appHost: host, isMainFrame: mainFrame, tapped: tapped,
+                                controlHosts: InviteLink.tailscalePagesCantOpenHosts)
     }
 
     func testSameHostStaysInApp() {
@@ -143,7 +144,8 @@ final class NavigationPolicyTests: XCTestCase {
     func testPagesCantOpenTailscaleSignInOrLocalAddresses() {
         let appHost = "app.tail1234.ts.net"
         func decide(_ text: String, tapped: Bool = false) -> NavigationPolicy.Decision {
-            NavigationPolicy.decide(url: URL(string: text)!, appHost: appHost, isMainFrame: true, tapped: tapped)
+            NavigationPolicy.decide(url: URL(string: text)!, appHost: appHost, isMainFrame: true, tapped: tapped,
+                                    controlHosts: InviteLink.tailscalePagesCantOpenHosts)
         }
         for text in ["https://login.tailscale.com/a/abc123", "https://LOGIN.tailscale.com./a/abc123", "https://controlplane.tailscale.com/",
                      "https://console.tailscale.com/admin/machines",
@@ -161,7 +163,8 @@ final class NavigationPolicyTests: XCTestCase {
         let control = URL(string: "https://headscale.example.net:8443/register")!
         XCTAssertEqual(NavigationPolicy.decide(url: control, appHost: appHost, isMainFrame: true, tapped: true,
                                                controlHosts: ["headscale.example.net"]), .refuse)
-        XCTAssertEqual(NavigationPolicy.decide(url: URL(string: "https://login.tailscale.com/a/x")!, appHost: appHost, isMainFrame: false, tapped: false), .allow)
+        XCTAssertEqual(NavigationPolicy.decide(url: URL(string: "https://login.tailscale.com/a/x")!, appHost: appHost, isMainFrame: false, tapped: false,
+                                              controlHosts: InviteLink.tailscalePagesCantOpenHosts), .allow)
     }
 
     /// A page-opened Safari view shares the data of Ovenlight's sign-in, so launch clears what
