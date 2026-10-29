@@ -18,6 +18,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -346,10 +348,16 @@ class LauncherViewTests {
         assertEquals(failed, (presented.single() as RootSheet.Join).request.invite?.getOrNull())
     }
 
+    /** TalkBack hears the pill as it changes, as it hears a sharing error ([SharingError]). */
+    private fun assertAnnounced(text: String) {
+        composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and hasAnyDescendant(hasText(text))).assertExists()
+    }
+
     @Test
     fun testStatusPillConnecting() {
         show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Connecting))
         composeRule.onNodeWithText(ConnectionCopy.connecting).assertIsDisplayed()
+        assertAnnounced(ConnectionCopy.connecting)
     }
 
     /** With no network, the owner's node can't come up: the pill says the phone is offline, without a spinner. */
@@ -358,6 +366,7 @@ class LauncherViewTests {
         show(LauncherState(apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Connecting, phoneOffline = true))
         composeRule.onNodeWithText(ConnectionCopy.offline).assertIsDisplayed()
         composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
+        assertAnnounced(ConnectionCopy.offline)
     }
 
     @Test
@@ -367,6 +376,7 @@ class LauncherViewTests {
         composeRule.onNodeWithText(ConnectionCopy.connecting).assertDoesNotExist()
         // TalkBack reads the "Try again" it shows.
         composeRule.onNodeWithText(ConnectionCopy.couldNotStart).assertIsDisplayed().assert(hasText("Try again")).performClick()
+        assertAnnounced(ConnectionCopy.couldNotStart)
         assertTrue(retried)
     }
 

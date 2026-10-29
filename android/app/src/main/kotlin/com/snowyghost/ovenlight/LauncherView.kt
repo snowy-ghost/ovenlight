@@ -72,10 +72,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -415,7 +417,10 @@ private fun TailnetStatusPill(state: NodeState, phoneOffline: Boolean, retry: ()
     }
     val pill = Modifier.minimumInteractiveComponentSize().height(32.dp).clip(CircleShape).background(colors.surfaceContainerHigh)
     val text = MaterialTheme.typography.labelLarge
-    AnimatedContent(shown, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "pill") { current ->
+    // TalkBack reads it out as it comes and changes, as it does a sharing error.
+    AnimatedContent(
+        shown, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, transitionSpec = { fadeIn() togetherWith fadeOut() }, contentAlignment = Alignment.Center, label = "pill",
+    ) { current ->
         when (current) {
             null -> Unit
             Pill.Connecting, Pill.Offline -> Row(
