@@ -155,7 +155,7 @@ class AppPage(
 
     /** Its downloads, refetched on its route with its profile's cookies (PageDownloads.kt). */
     val downloads = PageDownloads(
-        app.id, app.host, DownloadShelf.folder(context), scope,
+        app.id, app.startURL, DownloadShelf.folder(context), scope,
         mayStart = { edges.mayDownload }, isLocked = { pool.isLocked.value },
         // Over a copy, the copy answers, as it does the page: the route is cleared.
         client = {

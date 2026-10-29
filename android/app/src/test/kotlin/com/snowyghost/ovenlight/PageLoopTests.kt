@@ -463,7 +463,7 @@ class PageLoopTests {
     fun testDownloadsKeepComingWhileTheFirstSheetShows() {
         val folder = File(activity.cacheDir, "downloads-${app.id}").apply { mkdirs() }
         val downloads = PageDownloads(
-            app.id, app.host, folder, scope, mayStart = { edges.mayDownload }, isLocked = { false },
+            app.id, app.startURL, folder, scope, mayStart = { edges.mayDownload }, isLocked = { false },
             client = { OkHttpClient() }, freeBytes = { Long.MAX_VALUE / 2 },
         )
         fun shelf(count: Int): List<String> {

@@ -227,7 +227,7 @@ class PageEdges(
 
     /** The policy's decision on an address for this page. */
     private fun decide(url: URI, isMainFrame: Boolean, tapped: Boolean): NavigationPolicy.Decision =
-        NavigationPolicy.decide(url, app.host, isMainFrame, tapped, controlHosts(), inStarter())
+        NavigationPolicy.decide(url, app.startURL, isMainFrame, tapped, controlHosts(), inStarter())
 
     /** A main-frame address as the policy judges one the page went to by itself; one that can't be read is refused. */
     private fun judge(url: String): NavigationPolicy.Decision =

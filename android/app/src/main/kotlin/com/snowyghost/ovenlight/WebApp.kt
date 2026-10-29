@@ -371,18 +371,18 @@ object NavigationPolicy {
      * [inStarter]: the page is a starter copy, an invite's signed page while its claim waits, which opens nothing else:
      * no other site or app opens, whose view would load whatever the page put in the address.
      */
-    fun decide(url: URI, appHost: String, isMainFrame: Boolean, tapped: Boolean, controlHosts: Set<String>, inStarter: Boolean): Decision {
+    fun decide(url: URI, appURL: URI, isMainFrame: Boolean, tapped: Boolean, controlHosts: Set<String>, inStarter: Boolean): Decision {
         val scheme = url.scheme?.lowercase() ?: ""
         return when (scheme) {
             "http", "https" -> when {
                 !isMainFrame -> Decision.Allow
-                Discovery.normalizedHost(url.host ?: "") == Discovery.normalizedHost(appHost) -> Decision.Allow
+                isAppOrigin(url, appURL) -> Decision.Allow
                 // Tapped or not, since a script's click counts as a tap: a page never sends the person to the sign-in or to this phone's own network.
                 inStarter || isSignInOrLocal(url, controlHosts) -> Decision.Refuse
                 else -> Decision.OpenExternally(url)
             }
             // A frame of another site can make one too: the page shows only the app's own.
-            "blob" -> if (!isMainFrame || blobHost(url) == Discovery.normalizedHost(appHost)) Decision.Allow else Decision.Refuse
+            "blob" -> if (!isMainFrame || isAppOrigin(url, appURL)) Decision.Allow else Decision.Refuse
             "about", "data", "javascript" -> Decision.Allow
             // Never Ovenlight's own scheme: a page could hand it an invite of its choosing.
             else -> if (tapped && isMainFrame && !inStarter && !isOvenlightLink(url) && scheme !in androidRefuses) {
@@ -441,8 +441,25 @@ object NavigationPolicy {
         }
     }
 
-    /** The host of the page that made a blob URL: `blob:https://host/<uuid>` names its origin. */
-    fun blobHost(url: URI): String? = uri(url.toString().drop("blob:".length))?.let { Discovery.normalizedHost(it.host ?: "") }
+    /**
+     * Whether [url] is of the app's own origin, [appURL]'s scheme, host and port, as a blob URL
+     * is of the page that made it (`blob:https://host/<uuid>`). Another port of the app's
+     * computer, such as its node's admin API, is another site.
+     */
+    fun isAppOrigin(url: URI, appURL: URI): Boolean {
+        val page = if (url.scheme.equals("blob", ignoreCase = true)) uri(url.toString().drop("blob:".length)) else url
+        return page != null && origin(page)?.equals(origin(appURL)) == true
+    }
+
+    private fun origin(url: URI): Triple<String, String, Int>? {
+        val scheme = url.scheme?.lowercase() ?: return null
+        val port = url.port.takeIf { it != -1 } ?: when (scheme) {
+            "https" -> 443
+            "http" -> 80
+            else -> return null
+        }
+        return Triple(scheme, Discovery.normalizedHost(url.host ?: return null), port)
+    }
 }
 
 /**
