@@ -249,6 +249,10 @@ object PilotLightPlans {
         val renews = offer.phases.lastOrNull() ?: return@mapNotNull null
         PilotLightPlan(basePlan, renews.price, renews.period, offer.phases.firstOrNull { it.micros == 0L }?.period, offer.token)
     }.sortedBy { listOf("yearly", "monthly").indexOf(it.basePlan).let { index -> if (index < 0) 2 else index } }
+
+    /** What Play's [offers] come to: with no plan this account can have, Pilot Light isn't sold here. */
+    fun answer(offers: List<Offer>): PlayPlans =
+        from(offers).takeIf { it.isNotEmpty() }?.let(PlayPlans::Found) ?: PlayPlans.Failed(BillingProblem.Unavailable)
 }
 
 /** What covers the owner, as the Pilot Light screen shows it. */
@@ -991,6 +995,9 @@ object PilotLightCopy {
     const val COPY_LINE = "Copy a line for your agent"
     const val COPIED = "Copied"
     const val CHANNEL = "Pilot Light"
+
+    /** What TalkBack reads for each app's Copy a line button, so the buttons differ. */
+    fun copyLineAbout(app: String) = "$COPY_LINE about $app"
 
     fun plan(basePlan: String) = when (basePlan) {
         "yearly" -> "Yearly"

@@ -213,9 +213,32 @@ data class GuestPerson(val id: String, val name: String, val guests: List<AdminG
          * Someone already shared with or invited who has the typed name, as the connector
          * compares it: a new person can't take it.
          */
-        fun namesake(of: String, list: AdminGuestList): GuestPerson? {
-            val key = nameKey(of)
-            return everyone(list).firstOrNull { nameKey(it.name).equals(key, ignoreCase = true) }
+        fun namesake(of: String, list: AdminGuestList): GuestPerson? =
+            everyone(list).firstOrNull { sameName(it.name, of) }
+
+        /**
+         * The connector's `sameName`: `nameKey`s that are equal without case. Go's `strings.EqualFold`
+         * folds each character on its own, by Unicode's simple case folding (ß stays ß, İ and ı
+         * are no i), where Kotlin's `ignoreCase` folds UTF-16 units, so it treats İ and ı as an i
+         * and misses the characters outside the BMP, the Deseret capitals among them.
+         */
+        fun sameName(a: String, b: String): Boolean {
+            val left = nameKey(a).codePoints().map(::folded).toArray()
+            val right = nameKey(b).codePoints().map(::folded).toArray()
+            return left.contentEquals(right)
+        }
+
+        /**
+         * A character's simple case fold: the lowercase of its uppercase, each when it is one
+         * character. İ and ı fold to nothing, and three characters whose uppercase is several
+         * fold to the ones they pair with.
+         */
+        private fun folded(c: Int): Int = when (c) {
+            0x130, 0x131 -> c
+            0x1FD3 -> 0x390
+            0x1FE3 -> 0x3B0
+            0xFB06 -> 0xFB05
+            else -> Character.toLowerCase(Character.toUpperCase(c))
         }
 
         /**

@@ -53,6 +53,7 @@ import androidx.compose.ui.window.DialogProperties
 import java.time.format.DateTimeFormatter
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -251,13 +252,14 @@ private sealed interface Removal {
  * with removing them from an app, a device they no longer use, or everything.
  */
 @Composable
-internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, scroll: ScrollState, back: () -> Unit, scope: CoroutineScope) {
+internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, place: SharingPlace, scroll: ScrollState, back: () -> Unit, scope: CoroutineScope) {
     val resources = LocalResources.current
     val machines by state.machines.collectAsState()
     fun person(machines: List<OwnerSharing.Machine>) =
         machines.firstOrNull { it.id == page.machineID }?.let { machine -> GuestPerson.all(machine.guests.guests).firstOrNull { it.id == page.personID } }
     val machine = machines.firstOrNull { it.id == page.machineID }
-    var moving by remember { mutableStateOf<Moving?>(null) }
+    // On the screen's place, so the lock keeps the move sheet open.
+    var moving by place::moving
     // While the move sheet is up, the person as it was when it opened: a move can take them off the list.
     val person = person(machines) ?: moving?.person
     var removing by remember { mutableStateOf<Removal?>(null) }
@@ -322,6 +324,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                     }
                 }
             }
+            val hours24 = hours24()
             val devices = person.guests.groupBy { it.deviceId }.values.sortedBy { guests -> guests.minOf { it.claimedAt } }
             if (devices.size > 1) {
                 SettingsGroup(header = stringResource(R.string.person_devices), footer = { Footer(stringResource(R.string.person_devices_footer)) }) {
@@ -330,7 +333,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                     for (guests in devices) {
                         row(guests.first().deviceId) { shape ->
                             val at = guests.minOf { it.claimedAt }.atZone(ZoneId.systemDefault())
-                            val joined = stringResource(R.string.person_joined, (if (days.getValue(joinedDay.format(at)) > 1) joinedTime else joinedDay).format(at))
+                            val joined = stringResource(R.string.person_joined, joinedWhen(at, days.getValue(joinedDay.format(at)) > 1, hours24))
                             SettingsRow(
                                 shape, joined, supporting = GuestActivity(guests, since).caption,
                                 trailing = {
@@ -405,7 +408,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
  * A device "This is someone else" moves, with the machine and person as they were when the sheet
  * opened (the move can take the person off the list), and when it joined when they have several.
  */
-private data class Moving(val machine: OwnerSharing.Machine, val person: GuestPerson, val deviceID: String, val joined: Instant? = null)
+internal data class Moving(val machine: OwnerSharing.Machine, val person: GuestPerson, val deviceID: String, val joined: Instant? = null)
 
 /**
  * "This is someone else": a guest device, with every app it has, goes to someone the owner
@@ -519,5 +522,6 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
 /** "Oct 14, 2026", as iOS's abbreviated date; the app isn't localized, so it's English as the rest. */
 private val joinedDay = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 
-/** "Oct 14, 2026, 3:42 PM", for two devices of one person that joined the same day. */
-private val joinedTime = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm a", Locale.US)
+/** The day [at] a device joined, and with [withTime] (two devices of one person that joined the same day) its time on the phone's clock: "Oct 14, 2026, 3:42 PM", or "15:42" on a 24-hour one. */
+internal fun joinedWhen(at: ZonedDateTime, withTime: Boolean, hours24: Boolean): String =
+    joinedDay.format(at) + if (withTime) ", " + clockTime(at.toLocalTime(), hours24) else ""

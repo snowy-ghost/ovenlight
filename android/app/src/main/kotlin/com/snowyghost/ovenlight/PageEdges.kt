@@ -134,18 +134,21 @@ class PageEdges(
         /** Taken away unanswered: answers with its fallback, unless it was answered. */
         abstract fun dropped()
 
-        /** A page's alert, confirm or prompt; past a few in a row it offers to stop them ([quietDialogs]). */
-        sealed class FromPage(val message: String, val offersQuiet: Boolean) : Dialog()
+        /**
+         * A page's alert, confirm or prompt; past a few in a row it offers to stop them ([quietDialogs]).
+         * [otherHost] names the frame of another site that raised it (see [NavigationPolicy.otherHost]).
+         */
+        sealed class FromPage(val message: String, val offersQuiet: Boolean, val otherHost: String? = null) : Dialog()
 
-        class Alert(message: String, offersQuiet: Boolean, val answer: DialogAnswer<Unit>, val otherHost: String? = null) : FromPage(message, offersQuiet) {
+        class Alert(message: String, offersQuiet: Boolean, val answer: DialogAnswer<Unit>, otherHost: String? = null) : FromPage(message, offersQuiet, otherHost) {
             override fun dropped() = answer.dropped()
         }
 
-        class Confirm(message: String, offersQuiet: Boolean, val answer: DialogAnswer<Boolean>, val otherHost: String? = null) : FromPage(message, offersQuiet) {
+        class Confirm(message: String, offersQuiet: Boolean, val answer: DialogAnswer<Boolean>, otherHost: String? = null) : FromPage(message, offersQuiet, otherHost) {
             override fun dropped() = answer.dropped()
         }
 
-        class Prompt(message: String, offersQuiet: Boolean, val defaultText: String, val answer: DialogAnswer<String?>, val otherHost: String? = null) : FromPage(message, offersQuiet) {
+        class Prompt(message: String, offersQuiet: Boolean, val defaultText: String, val answer: DialogAnswer<String?>, otherHost: String? = null) : FromPage(message, offersQuiet, otherHost) {
             override fun dropped() = answer.dropped()
         }
 
@@ -993,8 +996,16 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
         if (stopMore) edges.quietDialogs()
         edges.dismiss(dialog)
     }
-    val asker = (dialog as? PageEdges.Dialog.Alert)?.otherHost ?: (dialog as? PageEdges.Dialog.Confirm)?.otherHost ?: (dialog as? PageEdges.Dialog.Prompt)?.otherHost
-    val title: @Composable () -> Unit = { Text(asker?.let { stringResource(R.string.page_dialog_from_frame, it, appName) } ?: appName) }
+    val asker = (dialog as? PageEdges.Dialog.FromPage)?.otherHost
+    val title: @Composable () -> Unit = {
+        Text(
+            when {
+                asker == null -> appName
+                asker == NavigationPolicy.UNNAMED_FRAME -> stringResource(R.string.page_dialog_from_unnamed_frame, appName)
+                else -> stringResource(R.string.page_dialog_from_frame, asker, appName)
+            },
+        )
+    }
     val quiet: @Composable () -> Unit = { if ((dialog as? PageEdges.Dialog.FromPage)?.offersQuiet == true) QuietChoice(stopMore) { stopMore = it } }
     when (dialog) {
         is PageEdges.Dialog.Alert -> AlertDialog(

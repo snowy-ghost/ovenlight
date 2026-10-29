@@ -401,12 +401,14 @@ func (n *Node) isPeer(ctx context.Context, ip netip.Addr) bool {
 	return n.peer(ctx, inTailscaleRanges(ip), func(p *ipnstate.PeerStatus) bool { return slices.Contains(p.TailscaleIPs, ip) }) != nil
 }
 
-// dial goes to an address in Tailscale's ranges only through the node's netstack, as
-// tsnet dials a peer. tsnet's dialer sends one missing from the live netmap out the
-// phone's own network, so a peer that left since isPeer's status gets no connection
-// rather than whatever answers there.
+// dial goes to any address that isn't on the internet (Tailscale's ranges, a peer's
+// private, loopback or link-local one) only through the node's netstack, as tsnet dials a
+// peer. tsnet's dialer sends one missing from the live netmap out the phone's own
+// network, so a peer that left since isPeer's status gets no connection rather than
+// whatever answers there. An internet address, never in Tailscale's ranges, goes out
+// as tsnet dials it.
 func (n *Node) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
-	if !inTailscaleRanges(addr.Addr()) {
+	if internet(addr.Addr()) {
 		return n.srv.Dial(ctx, "tcp", addr.String())
 	}
 	var ns *netstack.Impl

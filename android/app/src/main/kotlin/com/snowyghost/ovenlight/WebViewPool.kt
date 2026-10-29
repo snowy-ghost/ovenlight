@@ -93,7 +93,7 @@ class WebViewPool(
     internal fun hasPage(id: UUID): Boolean = id in pages
 
     /** Ends every page's microphone and camera streams, on screen or not, so none runs under the lock. */
-    fun stopCapture() = pages.values.forEach { it.capture.stop() }
+    fun stopCapture() = pages.values.forEach { it.capture.stop(byOvenlight = true) }
 
     /**
      * Pages' timers pause while Ovenlight is away (AppLifecycle's leaving rules), never during an
@@ -366,10 +366,9 @@ object DownloadPolicy {
 internal class RendererEnds {
     private val counts = mutableMapOf<UUID, Int>()
 
-    /** Notes one more end and says whether the page may load again. */
-    fun ended(id: UUID): Boolean {
+    /** Notes one more end; [exhausted] says whether the page may load again. */
+    fun ended(id: UUID) {
         counts[id] = (counts[id] ?: 0) + 1
-        return !exhausted(id)
     }
 
     fun exhausted(id: UUID): Boolean = (counts[id] ?: 0) > MAX

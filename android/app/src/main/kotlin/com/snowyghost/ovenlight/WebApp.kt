@@ -441,14 +441,21 @@ object NavigationPolicy {
     private fun ipv6(host: String): ByteArray? =
         runCatching { java.net.InetAddress.getByName(host.substringBefore('%')).address }.getOrNull()
 
-    /** Unspecified, loopback, private, link-local, or Tailscale's (100.64.0.0/10, fd7a:115c:a1e0::/48 inside fc00::/7). */
+    /** Unspecified, loopback, private, link-local, or Tailscale's (100.64.0.0/10, fd7a:115c:a1e0::/48 inside fc00::/7), also as IPv4-compatible and NAT64 addresses write them. */
     private fun isLocalOrTailnet(bytes: ByteArray): Boolean {
         val b = bytes.map { it.toInt() and 0xFF }
         return if (b.size == 4) {
             b[0] in listOf(0, 10, 127) || (b[0] == 169 && b[1] == 254) || (b[0] == 172 && b[1] in 16..31) ||
                 (b[0] == 192 && b[1] == 168) || (b[0] == 100 && b[1] in 64..127)
+        } else if (b.take(10).all { it == 0 } && b[10] == b[11] && (b[10] == 0 || b[10] == 0xFF)) {
+            // ::a.b.c.d (so :: and ::1) and ::ffff:a.b.c.d are the IPv4 address in the last four bytes.
+            isLocalOrTailnet(bytes.copyOfRange(12, 16))
+        } else if (b.take(12) == listOf(0x00, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0)) {
+            // 64:ff9b::/96 (NAT64) carries it the same way.
+            isLocalOrTailnet(bytes.copyOfRange(12, 16))
         } else {
-            b.dropLast(1).all { it == 0 } || (b[0] and 0xFE) == 0xFC || (b[0] == 0xFE && (b[1] and 0xC0) == 0x80)
+            // 64:ff9b:1::/48 (RFC 8215), a network's own NAT64 prefix, is refused outright.
+            b.take(6) == listOf(0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01) || (b[0] and 0xFE) == 0xFC || (b[0] == 0xFE && (b[1] and 0xC0) == 0x80)
         }
     }
 
@@ -458,18 +465,31 @@ object NavigationPolicy {
      * computer, such as its node's admin API, is another site.
      */
     fun isAppOrigin(url: URI, appURL: URI): Boolean {
-        val page = if (url.scheme.equals("blob", ignoreCase = true)) uri(url.toString().drop("blob:".length)) else url
+        val page = pageOf(url)
         return page != null && origin(page)?.equals(origin(appURL)) == true
     }
 
+    /** The page that made a blob URL, else [url] itself. */
+    private fun pageOf(url: URI): URI? =
+        if (url.scheme.equals("blob", ignoreCase = true)) uri(url.toString().drop("blob:".length)) else url
+
+    /** What [otherHost] returns for a frame with no origin to name. */
+    const val UNNAMED_FRAME = ""
+
     /**
-     * How a question names the frame at [origin] when it isn't the app's own: its host, and its
-     * port when one is written (another port of the app's computer is another site). Null for
-     * the app itself, and for an address that can't be read, which the app answers for.
+     * How a question names the frame at [origin]: null only when its origin can be read and is
+     * the app's own, else its host, and its port when one is written (another port of the app's
+     * computer is another site). A blob URL is of the page that made it. A frame whose address
+     * can't be read ([origin] null), or has no host to name (data:, about:), is [UNNAMED_FRAME],
+     * never taken for the app.
      */
     fun otherHost(origin: URI?, appURL: URI): String? {
-        if (origin == null || isAppOrigin(origin, appURL)) return null
-        return origin.host.orEmpty() + if (origin.port != -1) ":${origin.port}" else ""
+        if (origin == null) return UNNAMED_FRAME
+        if (isAppOrigin(origin, appURL)) return null
+        val page = pageOf(origin)
+        val host = page?.takeIf { it.scheme?.lowercase() !in setOf("data", "about") }?.host?.takeIf { it.isNotEmpty() }
+            ?: return UNNAMED_FRAME
+        return host + if (page.port != -1) ":${page.port}" else ""
     }
 
     private fun origin(url: URI): Triple<String, String, Int>? {

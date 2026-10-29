@@ -157,6 +157,32 @@ class JoinViewsTests {
         assertEquals("Dinner at 7", clipboard.primaryClip?.getItemAt(0)?.text.toString())
     }
 
+    /**
+     * An invite is the guest's key, so it leaves the clipboard whichever way it came in once it
+     * parsed: the Paste button, or pasted into the field. One typed or scanned never reads the
+     * clipboard, where Android tells the person that Ovenlight did, so a copy of the same text stays.
+     */
+    @Test
+    fun testEveryWayInClearsAPastedInvite() {
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        val request = JoinRequest()
+        show(request)
+        clipboard.setPrimaryClip(ClipData.newPlainText(null, link))
+        composeRule.onNode(hasSetTextAction()).performTextInput(link)
+        tap("Continue")
+        composeRule.waitForIdle()
+        assertFalse("pasted into the field", clipboard.hasPrimaryClip())
+
+        // Back to the entry, now typing a few characters at a time.
+        request.invite = null
+        composeRule.waitForIdle()
+        clipboard.setPrimaryClip(ClipData.newPlainText(null, link))
+        for (part in link.chunked(4)) composeRule.onNode(hasSetTextAction()).performTextInput(part)
+        tap("Continue")
+        composeRule.waitForIdle()
+        assertEquals("typed in, so never read", link, clipboard.primaryClip?.getItemAt(0)?.text.toString())
+    }
+
     @Test
     fun testALinkThatIsntUsableOffersAnother() {
         show(JoinRequest(URI("ovenlight://join?v=2&control=https%3A%2F%2Fcontrolplane.tailscale.com")))

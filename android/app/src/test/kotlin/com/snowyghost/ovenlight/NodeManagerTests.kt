@@ -69,7 +69,8 @@ class NodeManagerTests {
     @Test
     fun testSigningOutRemovesTheAppsFoundOnYourComputers() = runTest {
         val clients = FakeClients()
-        val nodes = manager(clients)
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
         val deleted = mutableListOf<UUID>()
         val webData = object : AppRegistry.WebData {
             override fun discard(app: UUID) {}
@@ -98,7 +99,9 @@ class NodeManagerTests {
         clients.beforeAnswer = { held.await() }
         val late = launch { nodes.owner.rediscover() }
         runCurrent()
+        preferences.putString(NodeManager.HOST_NAME_KEY, "old-device-name")
         nodes.disableOwner()
+        assertNull("the next sign-in picks a new device name", preferences.getString(NodeManager.HOST_NAME_KEY))
         held.complete(Unit)
         late.join()
         runCurrent()
@@ -371,7 +374,7 @@ class NodeManagerTests {
         )
         val invite = InviteLink.parse(
             URI(
-                "ovenlight://join?app=echo-board&control=https%3A%2F%2FHeadscale.Example.org.%3A8443&host=echo-board.taildef456.ts.net" +
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2FHeadscale.Example.org.%3A8443&host=echo-board.home.example.org" +
                     "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
             ),
             allowLocalHTTP = false,

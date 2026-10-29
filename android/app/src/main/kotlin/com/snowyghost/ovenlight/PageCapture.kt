@@ -177,8 +177,10 @@ class PageCapture(
     /**
      * Ovenlight locked, or the page closed to the launcher: every track the page script kept
      * stops, and a page that may still capture is destroyed once the system says it does.
+     * The page's own leaving ends the wait when it is back on screen; [byOvenlight], a stop made
+     * because Ovenlight left or locked, checks the system even while the page is the one on screen.
      */
-    fun stop() {
+    fun stop(byOvenlight: Boolean = false) {
         stopTracks?.invoke()
         allowed.clear()
         denied.clear()
@@ -193,7 +195,7 @@ class PageCapture(
             // emulator), and the system lists it until then.
             repeat((STOP_WAIT_MILLIS / CHECK_EVERY_MILLIS).toInt()) {
                 delay(CHECK_EVERY_MILLIS)
-                if (isOnScreen() || !stillCapturing(camera)) return@launch
+                if ((isOnScreen() && !byOvenlight) || !stillCapturing(camera)) return@launch
             }
             OvenlightLog.w("${app.host}: still capturing after the stop, so its view goes")
             destroy()
@@ -354,13 +356,23 @@ fun CapturePrompt(capture: PageCapture, edges: PageEdges, appName: String) {
 @Composable
 internal fun capturePromptTitle(prompt: PageCapture.Prompt, appName: String): String {
     val other = prompt.otherHost
+    val unnamed = other == NavigationPolicy.UNNAMED_FRAME
     return when (prompt.type) {
-        MediaCaptureType.Camera ->
-            if (other == null) stringResource(R.string.capture_allow_camera, appName) else stringResource(R.string.capture_frame_camera, other, appName)
-        MediaCaptureType.Microphone ->
-            if (other == null) stringResource(R.string.capture_allow_microphone, appName) else stringResource(R.string.capture_frame_microphone, other, appName)
-        MediaCaptureType.CameraAndMicrophone ->
-            if (other == null) stringResource(R.string.capture_allow_both, appName) else stringResource(R.string.capture_frame_both, other, appName)
+        MediaCaptureType.Camera -> when {
+            other == null -> stringResource(R.string.capture_allow_camera, appName)
+            unnamed -> stringResource(R.string.capture_unnamed_frame_camera, appName)
+            else -> stringResource(R.string.capture_frame_camera, other, appName)
+        }
+        MediaCaptureType.Microphone -> when {
+            other == null -> stringResource(R.string.capture_allow_microphone, appName)
+            unnamed -> stringResource(R.string.capture_unnamed_frame_microphone, appName)
+            else -> stringResource(R.string.capture_frame_microphone, other, appName)
+        }
+        MediaCaptureType.CameraAndMicrophone -> when {
+            other == null -> stringResource(R.string.capture_allow_both, appName)
+            unnamed -> stringResource(R.string.capture_unnamed_frame_both, appName)
+            else -> stringResource(R.string.capture_frame_both, other, appName)
+        }
     }
 }
 

@@ -80,12 +80,16 @@ class NavigationPolicyTests {
                 "http://app.localhost/", "http://localhost.localdomain:3000/", "http://LocalHost6:8080/", "http://localhost6.localdomain6/",
                 "http://ip6-localhost/", "http://ip6-loopback/", "http://[::1]/", "http://[fe80::1]/", "http://[fd7a:115c:a1e0::1]/", "http://[::ffff:192.168.1.1]/",
                 "https://100.101.102.103/", "http://100.64.0.1/",
+                // NAT64 spellings of loopback, 10.0.0.1, 192.168.1.1 and 100.64.0.1.
+                "http://[64:ff9b::7f00:1]/", "http://[64:ff9b::a00:1]/", "http://[64:ff9b::c0a8:101]/", "http://[64:ff9b::6440:1]/",
+                // The IPv4-compatible forms, ::a.b.c.d: loopback, 10.0.0.1, 192.168.1.1 and 100.64.0.1, and :: and ::1.
+                "http://[::7f00:1]/", "http://[::a00:1]/", "http://[::c0a8:101]/", "http://[::6440:1]/", "http://[::]/", "http://[::2]/",
                 // The browser would look a tailnet name up in public DNS, and another port of the app's own host is another site.
                 "https://budget.tail1234.ts.net/", "https://app.tail1234.ts.net:8443/api/apps", "https://Other.Tail9.TS.net./", "https://ts.net/",
             )) {
                 assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.Refuse, decide(text, tapped))
             }
-            for (text in listOf("https://example.com/", "https://app.ts.net.example.com/", "https://notts.net/", "http://172.32.0.1/", "http://100.128.0.1/", "http://8.8.8.8/", "https://notlocalhost.com/")) {
+            for (text in listOf("https://example.com/", "https://app.ts.net.example.com/", "https://notts.net/", "http://172.32.0.1/", "http://100.128.0.1/", "http://8.8.8.8/", "https://notlocalhost.com/", "http://[64:ff9b::808:808]/", "http://[::808:808]/")) {
                 assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.OpenExternally(URI(text)), decide(text, tapped))
             }
         }
@@ -98,6 +102,24 @@ class NavigationPolicyTests {
             NavigationPolicy.Decision.Allow,
             NavigationPolicy.decide(URI("https://login.tailscale.com/a/abc123"), appURL, isMainFrame = false, tapped = false, NavigationPolicy.tailscalePages, inStarter = false),
         )
+    }
+
+    /** RFC 8215's local-use NAT64 range, 64:ff9b:1::/48, is a network's own prefix, whatever IPv4 address it carries: refused, as the well-known range is for local and tailnet ones. */
+    @Test
+    fun testLocalUseNAT64AddressesAreRefused() {
+        val appURL = URI("https://app.tail1234.ts.net/")
+        for (text in listOf(
+            "http://[64:ff9b:1::7f00:1]/", "http://[64:ff9b:1::808:808]/", "http://[64:ff9b:1:ffff:ffff:ffff:ffff:ffff]/",
+            "http://[64:ff9b:1::]/", "http://[64:ff9b:1:0:0:0:a00:1]/",
+        )) {
+            for (tapped in listOf(false, true)) {
+                assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.Refuse, NavigationPolicy.decide(URI(text), appURL, isMainFrame = true, tapped = tapped, NavigationPolicy.tailscalePages, inStarter = false))
+            }
+        }
+        // The prefix on either side of it is no one's local use.
+        for (text in listOf("http://[64:ff9b:2::808:808]/", "http://[64:ff9b::1:0:808:808]/")) {
+            assertEquals(text, NavigationPolicy.Decision.OpenExternally(URI(text)), NavigationPolicy.decide(URI(text), appURL, isMainFrame = true, tapped = true, NavigationPolicy.tailscalePages, inStarter = false))
+        }
     }
 
     /** A starter copy (an invite still being claimed) is the invite's signed page: it sends nothing out through a Custom Tab or another app. */

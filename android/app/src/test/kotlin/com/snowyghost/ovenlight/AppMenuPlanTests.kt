@@ -101,6 +101,26 @@ class AppMenuPlanTests {
         for (typed in listOf("Sam", "Sam\u014Cno", "Kimm", "Lee")) assertNull(typed, GuestPerson.namesake(typed, list))
     }
 
+    /**
+     * The connector folds case with Go's `strings.EqualFold`, character by character, and the
+     * phone's check says the same: it blocks no name the connector takes (Kotlin's `ignoreCase`
+     * reads U+0130 and U+0131 as an i) and passes none it refuses (it folds UTF-16 units, so
+     * it misses the Deseret capitals, which `EqualFold` folds).
+     */
+    @Test
+    fun testNamesakesFoldCaseAsTheConnectorDoes() {
+        val list = AdminGuestList(
+            guests = listOf(guest("Stra\u00DFe"), guest("\u0130pek"), guest("\uD801\uDC1D"), guest("\u03A3\u03AF\u03C3\u03C5\u03C6\u03BF\u03C2"), guest("Sam"), guest("\u0131zmir")),
+            invites = emptyList(),
+        )
+        for (typed in listOf("STRASSE", "i\u0307pek", "izmir", "Izmir", "\u0130zmir")) {
+            assertNull("the connector takes $typed", GuestPerson.namesake(typed, list))
+        }
+        for (typed in listOf("\uD801\uDC45", "\u03C3\u03AF\u03C3\u03C5\u03C6\u03BF\u03C3", "sam", "stra\u00DFe", "\u0130PEK", "\u0130pek\u200B", "\u0131ZMIR")) {
+            assertNotNull("the connector refuses $typed", GuestPerson.namesake(typed, list))
+        }
+    }
+
     /** With several computers, each is headed as Pilot Light names it, never by an app node's MagicDNS name. */
     @Test
     fun testAComputerIsHeadedByItsNameElseItsApps() {

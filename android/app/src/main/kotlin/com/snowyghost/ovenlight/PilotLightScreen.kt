@@ -44,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,6 +58,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -117,7 +119,7 @@ data class PilotLightScreenState(
 
 /** Settings, Pilot Light: Google Play's plans for it, with terms and restore, under what it does (PilotLightView on iPhone). */
 @Composable
-fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
+fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: () -> Unit) {
     val context = LocalContext.current
     val store = model.pilotLight
     val apps by model.registry.appsFlow.collectAsState()
@@ -154,11 +156,11 @@ fun PilotLightPage(model: AppModel, onBack: () -> Unit) {
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
         problemShown = store::problemShown,
     )
-    PilotLightScreen(state, onBack)
+    PilotLightScreen(state, onBack, alertHost)
 }
 
 @Composable
-fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
+fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost: MutableState<String?> = remember { mutableStateOf(null) }) {
     val activity = LocalActivity.current
     val primary = MaterialTheme.colorScheme.primary
     var noEmailApp by remember { mutableStateOf<MailDraft?>(null) }
@@ -205,7 +207,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit) {
                 TextButton(onClick = state.restore) { Text(PilotLightCopy.RESTORE) }
                 TextButton(onClick = state.privacyPolicy) { Text(stringResource(R.string.settings_privacy_policy)) }
             }
-            Computers(state)
+            Computers(state, alertHost)
         }
     }
     noEmailApp?.let { NoEmailAppDialog(it, onDismiss = { noEmailApp = null }) }
@@ -251,12 +253,13 @@ private fun Plans(plans: List<PilotLightPlan>, buy: (PilotLightPlan) -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Computers(state: PilotLightScreenState) {
+private fun Computers(state: PilotLightScreenState, alertHost: MutableState<String?>) {
     val context = LocalContext.current
     val hosts = state.computers.keys.sorted()
     if (hosts.isEmpty()) return
     val is24Hour = DateFormat.is24HourFormat(context)
-    var sheetFor by remember { mutableStateOf<String?>(null) }
+    // Held on the Settings sheet, so the lock, which takes the screen apart, keeps the sheet open.
+    var sheetFor by alertHost
     // With more than one, each row says which computer it's for.
     val alerting = hosts.filter { state.active && (state.computers[it] as? PilotLightComputer.Status)?.status?.sleepAlert != null }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -284,11 +287,15 @@ private fun Computers(state: PilotLightScreenState) {
                             // What to ask the owner's agent for, while Pilot Light is off, unless
                             // notifications from the app were refused this week, so it already sends them.
                             if (!state.active && counts.refused == 0) {
-                                OutlinedButton(onClick = {
-                                    context.getSystemService(ClipboardManager::class.java)
-                                        .setPrimaryClip(ClipData.newPlainText(name, PilotLightCopy.agentLine(name)))
-                                    copied = true
-                                }) {
+                                OutlinedButton(
+                                    onClick = {
+                                        context.getSystemService(ClipboardManager::class.java)
+                                            .setPrimaryClip(ClipData.newPlainText(name, PilotLightCopy.agentLine(name)))
+                                        copied = true
+                                    },
+                                    // Each app's button names its app; once copied, it reads Copied.
+                                    modifier = Modifier.semantics { if (!copied) contentDescription = PilotLightCopy.copyLineAbout(name) },
+                                ) {
                                     Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     // Announced as it turns to Copied, which Android 12 and earlier don't confirm.

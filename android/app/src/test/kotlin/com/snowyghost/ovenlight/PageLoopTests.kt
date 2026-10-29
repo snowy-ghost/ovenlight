@@ -153,6 +153,27 @@ class PageLoopTests {
     }
 
     /**
+     * A frame is named as the app only when its origin can be read and is the app's own: one
+     * whose address can't be read, or names no host, is "a frame in" the app, and a blob URL is
+     * of the page that made it.
+     */
+    @Test
+    fun testAFrameWithNoReadableOriginIsNamedAsAFrameOfTheApp() {
+        for ((from, host) in listOf(
+            "data:text/html,<script>alert(1)</script>" to NavigationPolicy.UNNAMED_FRAME,
+            "data:text/html,%3Cscript%3Ealert(1)%3C/script%3E" to NavigationPolicy.UNNAMED_FRAME,
+            "about:srcdoc" to NavigationPolicy.UNNAMED_FRAME,
+            "about:blank" to NavigationPolicy.UNNAMED_FRAME,
+            "blob:https://ads.example.com/1234" to "ads.example.com",
+            "blob:https://recipes.e2e.ts.net/1234" to null,
+        )) {
+            alert("Hi", from)
+            assertEquals(from, host, (edges.dialog.value as PageEdges.Dialog.Alert).otherHost)
+            edges.dismiss(edges.dialog.value!!)
+        }
+    }
+
+    /**
      * What a page raises (a dialog, a tab, another app, a file pick, a download, the microphone)
      * goes over its own screen, never under a menu, dialog or sheet of Ovenlight's own, such as
      * the invite composer or the feedback sheet, which could be taken for Ovenlight's. The
