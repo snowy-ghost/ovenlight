@@ -240,7 +240,7 @@ class PageEdgesTests {
         tapped("intent:")
         val asked = edges.dialog.value as PageEdges.Dialog.OpenElsewhere
         composeRule.onNodeWithText("Open in another app?").assertExists()
-        assertTrue(asked.target, asked.target.startsWith("“intent://scan/"))
+        assertTrue(asked.message, asked.message.startsWith("“intent://scan/"))
         assertTrue("nothing opens before the answer", started.intents.isEmpty())
         // Open takes no tap in its first half second, so the page can't lure a double tap onto it.
         composeRule.onNodeWithText("Open").performClick()

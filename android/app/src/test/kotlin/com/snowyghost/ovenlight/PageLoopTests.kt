@@ -177,6 +177,29 @@ class PageLoopTests {
         assertEquals("a tapped one opens once too", 1, opened())
     }
 
+    /**
+     * A script can click a call link without end, once it has a tap: the dialer opens for the
+     * first few, each counted in the run, and the fourth in a row asks first, with the way out.
+     */
+    @Test
+    fun testCallLinksCountWithThePagesDialogs() {
+        repeat(3) {
+            go("tel:+15555550100", tapped = true)
+            assertEquals("the dialer asks before a call", 1, opened())
+        }
+        go("tel:+15555550100", tapped = true)
+        assertEquals("the fourth in a row asks first", 0, opened())
+        val asked = edges.dialog.value as PageEdges.Dialog.FromPage
+        assertTrue(asked.offersQuiet)
+
+        edges.quietDialogs()
+        edges.dismiss(asked)
+        go("tel:+15555550100", tapped = true)
+        go("mailto:sam@example.com", tapped = true)
+        assertEquals("stopped, the page opens no other app", 0, opened())
+        assertNull("nor asks", edges.dialog.value)
+    }
+
     /** An intent: link to a web page opens it as a plain link to it does, through the same checks. */
     @Test
     fun testAnIntentLinkToAWebPageIsThatPage() {

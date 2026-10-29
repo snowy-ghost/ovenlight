@@ -158,7 +158,7 @@ class PageEdges(
          * "Open in another app?", naming the link as [NavigationPolicy.target] cuts it, and the
          * [app] an intent: link opens by name (see [openedApp]), which the cut link may not show.
          */
-        class OpenElsewhere(val target: String, val intent: Intent, val app: String? = null) : Dialog() {
+        class OpenElsewhere(target: String, val intent: Intent, val app: String? = null, offersQuiet: Boolean) : FromPage(target, offersQuiet) {
             override fun dropped() = Unit
         }
     }
@@ -288,7 +288,7 @@ class PageEdges(
         }
     }
 
-    /** Web pages open in a Custom Tab, an excursion; the dialer opens at once; every other app is asked about first. */
+    /** Web pages open in a Custom Tab, an excursion; the dialer opens at once, unless the run asks first ([nextInRun]); every other app is asked about first. */
     fun openExternally(url: URI) {
         if (!mayAct) return
         val scheme = url.scheme?.lowercase()
@@ -314,14 +314,20 @@ class PageEdges(
             OvenlightLog.i("${app.host}: refused a $scheme link to another app")
             return
         }
-        if (!NavigationPolicy.asksBeforeOpening(url)) return start(intent)
+        // Counted with the page's dialogs: once it has a tap, a script can click such a link without end.
+        if (quiet) return OvenlightLog.i("${app.host}: refused a $scheme link from a stopped page")
+        val offersQuiet = nextInRun()
+        if (!NavigationPolicy.asksBeforeOpening(url) && !offersQuiet) {
+            start(intent)
+            return closedInRun()
+        }
         val pm = context.packageManager
         val app = openedApp(intent) { name ->
             systemCall("look up a link's app name", null) {
                 pm.queryIntentActivities(intent, 0).firstOrNull { it.activityInfo.packageName == name }?.loadLabel(pm)?.toString()
             }
         }
-        show(Dialog.OpenElsewhere(NavigationPolicy.target(url), intent, app))
+        show(Dialog.OpenElsewhere(NavigationPolicy.target(url), intent, app, offersQuiet))
     }
 
     /** A web page in a Custom Tab, an excursion; true when it opened. */
@@ -982,11 +988,17 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
             text = {
                 GuardedFromOverlays()
                 DialogText(
-                    dialog.app?.let { stringResource(R.string.page_open_elsewhere_app_body, appName, dialog.target, it) }
-                        ?: stringResource(R.string.page_open_elsewhere_body, appName, dialog.target),
+                    dialog.app?.let { stringResource(R.string.page_open_elsewhere_app_body, appName, dialog.message, it) }
+                        ?: stringResource(R.string.page_open_elsewhere_body, appName, dialog.message),
+                    quiet,
                 )
             },
-            confirmButton = { GoAheadButton(dialog, stringResource(R.string.open)) { edges.open(dialog) } },
+            confirmButton = {
+                GoAheadButton(dialog, stringResource(R.string.open)) {
+                    if (stopMore) edges.quietDialogs()
+                    edges.open(dialog)
+                }
+            },
             dismissButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } },
         )
     }
