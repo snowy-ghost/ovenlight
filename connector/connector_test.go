@@ -34,6 +34,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
 	"tailscale.com/health"
+	"tailscale.com/health/healthmsg"
 	"tailscale.com/ipn/ipnstate"
 )
 
@@ -1137,6 +1138,24 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 	}
 	if fix := restartLoginFix(&paths{config: "/tmp/c.json", state: "/tmp/s"}); strings.Contains(fix, "install script") || !strings.Contains(fix, "--state /tmp/s") {
 		t.Errorf("other paths: %s", fix)
+	}
+}
+
+// A node Tailnet Lock hasn't signed says so, in tsnet's words, in status and doctor.
+func TestNodeLockedOut(t *testing.T) {
+	app := App{Name: "Coach", Slug: "coach", Port: 4317}
+	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	n.applyStatus(&ipnstate.Status{BackendState: "Running", Health: []string{healthmsg.LockedOut}})
+	st := n.status()
+	if st.Error != healthmsg.LockedOut {
+		t.Errorf("status error %q", st.Error)
+	}
+	if c := nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, &paths{})[0]; c.Status != statusFail || c.Message != healthmsg.LockedOut {
+		t.Errorf("doctor: %+v", c)
+	}
+	n.applyStatus(&ipnstate.Status{BackendState: "Running"})
+	if st := n.status(); st.Error != "" {
+		t.Errorf("once signed: %q", st.Error)
 	}
 }
 

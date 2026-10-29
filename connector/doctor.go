@@ -20,6 +20,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"tailscale.com/health/healthmsg"
 )
 
 // Check is one doctor finding. Fix says what to do about anything that isn't ok, Actor
@@ -832,6 +833,9 @@ func nodeChecks(app App, reply *controlReply, p *paths) []Check {
 	switch st.State {
 	case "serving", "running":
 		login.Status, login.Message = statusOK, fmt.Sprintf("logged in as %s, reachable at %s", orDash(st.Owner), orDash(st.URL))
+		if st.Error == healthmsg.LockedOut {
+			login.Status, login.Message = statusFail, st.Error
+		}
 	case "needs-login":
 		login.Status, login.Message = statusFail, "the node needs a one-time login"
 		login.Fix = "Open " + st.LoginURL + " and sign in with your Tailscale account"

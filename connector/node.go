@@ -25,6 +25,7 @@ import (
 
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/health/healthmsg"
 	"tailscale.com/hostinfo"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
@@ -91,6 +92,7 @@ type appNode struct {
 	loggedURL string
 	noLinkAt  time.Time  // when the node began waiting for login without a link; zero when it isn't
 	loginErr  string     // tsnet's last login error, from its health warnings
+	lockedOut string     // tsnet's health warning while Tailnet Lock hasn't signed the node's key
 	noLinkLog bool       // the log has said why no link came, since noLinkAt
 	reached   bool       // the node has had a network map this run
 	expired   bool       // the node's key has expired
@@ -341,11 +343,19 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 	n.backend = st.BackendState
 	n.authURL = st.AuthURL
 	n.loginErr = ""
+	locked := ""
 	for _, h := range st.Health {
 		if e, ok := strings.CutPrefix(h, loginErrorHealth); ok {
 			n.loginErr = e
 		}
+		if h == healthmsg.LockedOut {
+			locked = h
+		}
 	}
+	if locked != "" && n.lockedOut == "" {
+		n.logf("%s", locked)
+	}
+	n.lockedOut = locked
 	if st.Self != nil {
 		n.reached = n.reached || st.Self.InNetworkMap
 		n.expired = st.Self.Expired || st.Self.KeyExpiry != nil && time.Now().After(*st.Self.KeyExpiry)
@@ -755,7 +765,7 @@ func (n *appNode) status() NodeStatus {
 		owner = n.owner
 	}
 	s := NodeStatus{appInfo: n.app.view(), Backend: n.backend, DNSName: n.dnsName, Owner: owner, NodeUser: n.owner, OwnerName: n.ownerName,
-		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: n.lastErr, Cert: n.cert, CertErr: n.certErr}
+		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: cmp.Or(n.lockedOut, n.lastErr), Cert: n.cert, CertErr: n.certErr}
 	switch {
 	// tsnet keeps serving when the node loses its login, though nobody can reach it then.
 	case n.serving && n.backend != "NeedsLogin" && n.backend != "NeedsMachineAuth":
