@@ -369,13 +369,14 @@ type owedAllClear struct {
 }
 
 // oweAllClearLocked notes an all-clear for the relay's alertedAt of a check-in it took,
-// once each. p.mu is held.
+// once each, owed to the phones the alert went to (all of them when none are recorded).
+// p.mu is held.
 func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt int64, now time.Time) {
 	if alertedAt <= st.AlertedAt {
 		return
 	}
 	st.AlertedAt = alertedAt
-	st.AllClear = &owedAllClear{ID: push.NewID(), At: now.Unix(), Until: now.Add(allClearFor)}
+	st.AllClear = &owedAllClear{ID: push.NewID(), At: now.Unix(), Until: now.Add(allClearFor), To: st.AlertTo}
 	p.upNext, p.upWait = time.Time{}, allClearWait
 }
 

@@ -756,6 +756,43 @@ func TestAllClearResumesForThePhonesOwed(t *testing.T) {
 	}
 }
 
+// The all-clear goes to the phones the alert went to: the ones the relay took in the
+// check-in that armed it, not one it refused past its line, nor one registered since. They
+// are kept with the check-in, so a restart before the alert goes keeps them too.
+func TestAllClearGoesWhereTheAlertWent(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ctx := context.Background()
+	mac, pixel, ipad := newDevice(t, "a1"), newDevice(t, "c3"), newDevice(t, "d4")
+	register(d.nodes["coach"], ownerID, mac.body(true))
+	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPixel"}, pixel.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	relay.mu.Lock()
+	relay.sleepRefused[pixel.token] = true
+	relay.mu.Unlock()
+	d.heartbeat()
+
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now, again.wake.boot = relay.URL, clock.now, d.pilot.wake.boot
+	d.pilot = again
+	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPad"}, ipad.body(true))
+	relay.mu.Lock()
+	relay.sleepRefused, relay.alertedAt = map[string]bool{}, wireT0.Unix()+600
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	d.allClear(ctx)
+	sends := relay.calls("/v1/send")
+	if len(sends) != 1 {
+		t.Fatalf("all-clears: %d, not 1", len(sends))
+	}
+	if msgs := sends[0].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != mac.token {
+		t.Fatalf("the all-clear went to %v", msgs)
+	}
+}
+
 // A restart after the alert went, with no owner recorded: no app's node has named the
 // owner yet, so no phone of theirs is known. No check-in goes until one does, so the
 // relay keeps its watch and when its alert went: the check-in that finds the phones is

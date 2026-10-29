@@ -594,7 +594,7 @@ one someone shared, when its host is a `ts.net` name:
   (`POST /v1/heartbeat/stop`), so none follows. A check-in that watches (one with `down`
   messages) and that the relay takes after it sent the alert answers `alertedAt`, while an
   empty one makes the relay forget the alert. On `alertedAt` the connector sends each phone
-  one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same
+  the alert went to (the ones the relay took in the check-in before) one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same
   `collapse`, so APNs and the phone put it in the alert's place.
 - **The purchase:** Ovenlight sends a proof (`PUT /v1/pilot-light`) only to the owner's
   computers whose Pilot Light isn't active: the phone's own purchase or, with none, one an
