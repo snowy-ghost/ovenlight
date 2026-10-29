@@ -126,6 +126,12 @@ wintoken() { az account get-access-token --resource https://codesigning.azure.ne
 # CI's Go (setup-go reads go-version-file: connector/go.mod), downloaded if need be.
 GOTOOLCHAIN="go$(awk '$1 == "go" { print $2; exit }' "$conn/go.mod")"
 export GOTOOLCHAIN
+# No Go workspace, go env file or GOFLAGS of this computer's changes what's built, which
+# the stamp checkstamp trusts wouldn't show, and go.mod and go.sum stay as committed. Only
+# the caches stay where that file puts them.
+GOCACHE="$(go env GOCACHE)"
+GOMODCACHE="$(go env GOMODCACHE)"
+export GOCACHE GOMODCACHE GOENV=off GOWORK=off GOFLAGS=-mod=readonly
 
 # Check the tree and the credentials before minutes of building. A dry run's tree is clean
 # too, since sign-connector.sh checks the keys at its commit.

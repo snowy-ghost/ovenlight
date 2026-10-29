@@ -541,7 +541,8 @@ func TestAllClearOwedAcrossRestarts(t *testing.T) {
 	first := opened(0)
 
 	// Restarted before the retry, it waits for the config, which names the owner's phones,
-	// and sends the same all-clear again once it's due.
+	// and then sends the same all-clear again at once. One that fails again waits 5
+	// minutes, as a first failure does.
 	clock.add(time.Minute)
 	restart()
 	d.mu.Lock()
@@ -562,9 +563,15 @@ func TestAllClearOwedAcrossRestarts(t *testing.T) {
 		t.Fatalf("the all-clear after a restart = %+v, was %+v", again, first)
 	}
 
+	clock.add(5*time.Minute - time.Second)
+	d.allClear(ctx)
+	if n := len(sends()); n != 2 {
+		t.Fatalf("all-clears within 5 minutes of a failed resumed one: %d, not 2", n)
+	}
+
 	// Delivered, it's owed no more, even after another restart.
 	relay.setResult(phone.token, push.Result{Status: push.StatusSent})
-	clock.add(5 * time.Minute)
+	clock.add(time.Second)
 	d.allClear(ctx)
 	restart()
 	for range 30 {
@@ -622,8 +629,8 @@ func TestAlertSettingsCheckInAtOnce(t *testing.T) {
 
 // The first lid check is waited for, failed or not. A later one that's slow holds up only
 // the caller that runs it, the others answering from the last good result, or no. A check
-// that fails, as a command past lidCheckTimeout does, isn't kept: the next call tries
-// again.
+// that fails, as a command past lidCheckTimeout does, leaves that answer standing, and
+// the next check waits the hour as after a good one.
 func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 	results := make(chan error)
 	started := make(chan struct{}, 1)
@@ -657,10 +664,20 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 		t.Fatalf("waiting on a failed first check: %v %v", got, ok)
 	}
 
-	// The next call tries again, and a caller meanwhile hears no at once.
-	again := ask(wireT0.Add(time.Minute))
+	// Within the hour, no call tries again.
+	if got, ok := answered(ask(wireT0.Add(59 * time.Minute))); !ok || got {
+		t.Fatalf("a call within the hour of a failed check: %v %v", got, ok)
+	}
+	select {
+	case <-started:
+		t.Fatal("a failed check ran again within the hour")
+	default:
+	}
+
+	// An hour on, the next call tries again, and a caller meanwhile hears no at once.
+	again := ask(wireT0.Add(time.Hour))
 	<-started
-	if got, ok := answered(ask(wireT0.Add(time.Minute))); !ok || got {
+	if got, ok := answered(ask(wireT0.Add(time.Hour))); !ok || got {
 		t.Fatalf("a caller during a retry: %v %v", got, ok)
 	}
 	results <- nil
@@ -669,7 +686,7 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 	}
 
 	// An hour on, a slow check holds up no one else, and a failed one leaves the last
-	// result standing for now, asked again at the next call.
+	// result standing for the hour.
 	later := ask(wireT0.Add(2 * time.Hour))
 	<-started
 	if got, ok := answered(ask(wireT0.Add(2 * time.Hour))); !ok || !got {
@@ -679,12 +696,20 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 	if got, ok := answered(later); !ok || !got {
 		t.Fatalf("a failed later check: %v %v", got, ok)
 	}
-	retry := ask(wireT0.Add(2*time.Hour + time.Minute))
+	if got, ok := answered(ask(wireT0.Add(2*time.Hour + time.Minute))); !ok || !got {
+		t.Fatalf("a call after a failed later check: %v %v", got, ok)
+	}
+	select {
+	case <-started:
+		t.Fatal("a failed check ran again within the hour")
+	default:
+	}
+	retry := ask(wireT0.Add(3 * time.Hour))
 	select {
 	case <-started:
 		results <- nil
 	case <-time.After(time.Second):
-		t.Fatal("a failed check was kept")
+		t.Fatal("no check an hour after a failed one")
 	}
 	<-retry
 
@@ -735,6 +760,43 @@ func TestAllClearResumesForThePhonesOwed(t *testing.T) {
 	}
 	if msgs := sends[1].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != pixel.token {
 		t.Fatalf("the resumed all-clear went to %v", msgs)
+	}
+}
+
+// The all-clear goes to the phones the alert went to: the ones the relay took in the
+// check-in that armed it, not one it refused past its line, nor one registered since. They
+// are kept with the check-in, so a restart before the alert goes keeps them too.
+func TestAllClearGoesWhereTheAlertWent(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ctx := context.Background()
+	mac, pixel, ipad := newDevice(t, "a1"), newDevice(t, "c3"), newDevice(t, "d4")
+	register(d.nodes["coach"], ownerID, mac.body(true))
+	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPixel"}, pixel.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	relay.mu.Lock()
+	relay.sleepRefused[pixel.token] = true
+	relay.mu.Unlock()
+	d.heartbeat()
+
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now, again.wake.boot = relay.URL, clock.now, d.pilot.wake.boot
+	d.pilot = again
+	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPad"}, ipad.body(true))
+	relay.mu.Lock()
+	relay.sleepRefused, relay.alertedAt = map[string]bool{}, wireT0.Unix()+600
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	d.allClear(ctx)
+	sends := relay.calls("/v1/send")
+	if len(sends) != 1 {
+		t.Fatalf("all-clears: %d, not 1", len(sends))
+	}
+	if msgs := sends[0].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != mac.token {
+		t.Fatalf("the all-clear went to %v", msgs)
 	}
 }
 

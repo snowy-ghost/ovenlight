@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 func TestServiceStart(t *testing.T) {
@@ -668,4 +671,102 @@ func TestUpdaterWaitsForTheTrial(t *testing.T) {
 	if len(tu.swaps) != 1 || srv.count("/1.2.0/"+archiveName()) != n {
 		t.Error("the updater went on after the swap")
 	}
+}
+
+// A watch for the sleep alert armed at the swap needs the release's heartbeat loop to keep
+// it: a release whose loop hangs, or whose sealing fails for every phone, never checks
+// in, and rolls back before the relay's alert goes. A check-in the relay can't take, as in
+// an outage, counts as tried, and so does none at all while every app's node is signed
+// out, which holds check-ins on purpose.
+func TestTrialNeedsACheckIn(t *testing.T) {
+	if updateHour != time.Hour {
+		t.Skip("a compressed schedule")
+	}
+	start := func(t *testing.T) (*trialing, *daemon, string, string) {
+		rec := trialTo(t, "1.2.0", nsLatest)
+		rec.Apps, rec.Watched = []string{"coach"}, true
+		dir, installed := trialRig(t, rec)
+		tr := &trialing{clock: &fakeClock{at(0, 2, 31)}}
+		if tr.trial, _ = beginTrial(dir, "1.2.0", tr.clock.now); tr.trial == nil {
+			t.Fatal("no trial")
+		}
+		tr.exit = func(why string) { tr.exits = append(tr.exits, why) }
+		d, relay, _ := pilotDaemon(t)
+		d.pilot.now = tr.clock.now
+		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+		d.pilot.setProof(signedTransaction(monthly, tr.clock.t.Add(30*24*time.Hour)))
+		relay.setRefuse(&push.Error{Status: http.StatusServiceUnavailable, Message: "down"})
+		d.stateDir = dir
+		d.upd = &updater{d: d, now: tr.clock.now}
+		d.nodes["coach"].serving = true
+		tr.attach(d)
+		return tr, d, dir, installed
+	}
+
+	t.Run("none tried", func(t *testing.T) {
+		tr, _, dir, installed := start(t)
+		relay := watchedRelay(t, dir)
+		if !tr.pass(11 * time.Minute) {
+			t.Fatal("not over")
+		}
+		if f := rolledBack(t, dir, installed); !strings.Contains(f.Error, "check in") {
+			t.Errorf("%+v", f)
+		}
+		if len(tr.exits) != 1 {
+			t.Errorf("exits: %q", tr.exits)
+		}
+		stoppedOnce(t, relay)
+	})
+
+	t.Run("the relay down", func(t *testing.T) {
+		tr, d, dir, installed := start(t)
+		tr.pass(2 * time.Minute)
+		d.heartbeat()
+		tr.pass(9 * time.Minute)
+		if tr.running() || len(tr.exits) != 0 || readFile(t, installed) != "new" || exists(filepath.Join(dir, updateTrialFile)) {
+			t.Errorf("didn't pass (exits %q)", tr.exits)
+		}
+	})
+
+	t.Run("signed out", func(t *testing.T) {
+		tr, d, _, installed := start(t)
+		expired := tr.clock.t.Add(-time.Hour)
+		d.nodes["coach"].keyExpiry = &expired
+		tr.pass(11 * time.Minute)
+		if tr.running() || len(tr.exits) != 0 || readFile(t, installed) != "new" {
+			t.Errorf("didn't pass (exits %q)", tr.exits)
+		}
+	})
+}
+
+// A rollback under a live daemon leaves the relay's watch to the heartbeat loop's last
+// request, a stop, and sends no other: one stop in all.
+func TestTrialRollbackStopsOnceThroughTheLoop(t *testing.T) {
+	if updateHour != time.Hour {
+		t.Skip("a compressed schedule")
+	}
+	tr, dir, installed := startTrialing(t, "coach")
+	relay := watchedRelay(t, dir)
+	// The last check-in sent just now, so the loop's first round sends none.
+	os.WriteFile(pilotPath(dir), fmt.Appendf(nil, `{"watched": "proof1", "connector": "c1", "sent": %q}`, time.Now().Format(time.RFC3339Nano)), 0o600)
+	d, _ := testDaemon(t) // coach not serving
+	p, err := openPilot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.counts.flush)
+	d.stateDir, d.pilot = dir, p
+	d.upd = &updater{d: d, now: tr.clock.now}
+	d.startHeartbeat()
+	tr.attach(d)
+	if !tr.pass(10 * time.Minute) {
+		t.Fatal("not over")
+	}
+	rolledBack(t, dir, installed)
+	select {
+	case <-p.loopDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the heartbeat loop didn't end")
+	}
+	stoppedOnce(t, relay)
 }

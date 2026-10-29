@@ -165,8 +165,8 @@ var lidCheck = sleepsWithLid
 type lidWatch struct {
 	mu      sync.Mutex
 	check   func() (bool, error)
-	at      time.Time     // when the last good check started, zero before one
-	sleeps  bool          // its answer
+	at      time.Time     // when the last check started, failed or not, zero before one
+	sleeps  bool          // the last good check's answer, no before one
 	running chan struct{} // closed when the check under way ends, nil when none is
 	tried   bool          // the first check ended, failed or not
 	failing bool          // the last check failed, logged once until one succeeds
@@ -174,7 +174,7 @@ type lidWatch struct {
 
 // sleepsWithLid waits for the first check to end. After that a check under way holds up
 // only the caller that runs it, the others answering from the last good one, and a check
-// that fails leaves that answer standing until the next call tries again. With no good
+// that fails leaves that answer standing for the hour, as a good one would. With no good
 // check yet, the answer is no: the sleep alert stays on.
 func (w *lidWatch) sleepsWithLid(now time.Time) bool {
 	w.mu.Lock()
@@ -195,8 +195,9 @@ func (w *lidWatch) sleepsWithLid(now time.Time) bool {
 	w.mu.Unlock()
 	sleeps, err := w.check()
 	w.mu.Lock()
+	w.at = now
 	if err == nil {
-		w.at, w.sleeps = now, sleeps
+		w.sleeps = sleeps
 	} else if !w.failing {
 		log.Printf("Pilot Light: checking whether this computer sleeps when its lid closes: %v", err)
 	}
@@ -368,13 +369,14 @@ type owedAllClear struct {
 }
 
 // oweAllClearLocked notes an all-clear for the relay's alertedAt of a check-in it took,
-// once each. p.mu is held.
+// once each, owed to the phones the alert went to (all of them when none are recorded).
+// p.mu is held.
 func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt int64, now time.Time) {
 	if alertedAt <= st.AlertedAt {
 		return
 	}
 	st.AlertedAt = alertedAt
-	st.AllClear = &owedAllClear{ID: push.NewID(), At: now.Unix(), Until: now.Add(allClearFor)}
+	st.AllClear = &owedAllClear{ID: push.NewID(), At: now.Unix(), Until: now.Add(allClearFor), To: st.AlertTo}
 	p.upNext, p.upWait = time.Time{}, allClearWait
 }
 

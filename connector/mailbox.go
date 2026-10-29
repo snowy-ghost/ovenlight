@@ -990,6 +990,7 @@ func (r *boxRound) fit() {
 	for {
 		more := map[string]int{}
 		total := len(r.names())
+		counted := map[string]bool{} // the new bodies, which the index names once each
 		for _, t := range r.targets {
 			if t.revocation() {
 				continue
@@ -999,7 +1000,8 @@ func (r *boxRound) fit() {
 				total++
 			}
 			for _, h := range t.bodies() {
-				if !held[h] {
+				if !held[h] && !counted[h] {
+					counted[h] = true
 					more[t.app]++
 					total++
 				}
@@ -1130,20 +1132,27 @@ func (r *boxRound) lost(missing map[string]bool) map[string]bool {
 
 // stillReaches is whether a copy's phone still reaches the app as the copy's person, or a
 // starter's invite is still open to the person it was built as, just before its manifest
-// goes or its wake does: the builds and bodies may have taken minutes.
+// goes or its wake does, with Keep Warm's setting in force still keeping it: the builds
+// and bodies may have taken minutes.
 func (r *boxRound) stillReaches(t *boxTarget) bool {
 	if t.job == nil {
 		return true
 	}
+	cfg := r.d.config()
+	app, ok := cfg.Find(t.app)
 	if t.job.inv != nil {
+		if !ok || !app.Shareable || app.KeepWarm == keepWarmOff {
+			return false
+		}
 		r.d.sh.mu.Lock()
 		defer r.d.sh.mu.Unlock()
 		inv := r.d.sh.st.invite(t.job.inv.ID)
 		return inv != nil && inv.open() && Guest{Person: inv.Person}.UserID() == t.as
 	}
-	reaches, _ := r.d.pilotReaches(r.cfg)
-	return len(r.d.pilot.reg.For(t.app, func(reg push.Registration) bool {
-		return reg.Device == t.to.Device && reg.Key == t.to.Key && reaches(reg) && sameUser(r.d.personOf(reg), t.as)
+	reaches, _ := r.d.pilotReaches(cfg)
+	return ok && len(r.d.pilot.reg.For(t.app, func(reg push.Registration) bool {
+		return reg.Device == t.to.Device && reg.Key == t.to.Key && reaches(reg) && app.keepsCopiesFor(roleOf(reg)) &&
+			sameUser(r.d.personOf(reg), t.as)
 	})) > 0
 }
 

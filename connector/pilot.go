@@ -94,6 +94,9 @@ type pilotState struct {
 	// AllClear is the all-clear still owed to the owner's phones, if any, so a restart
 	// resumes it (see allClear).
 	AllClear *owedAllClear `json:"allClear,omitempty"`
+	// AlertTo is the phones, by address, the relay took the sleep alert for in the last
+	// check-in it took: the ones an alert from it reaches, and its all-clear goes to.
+	AlertTo []string `json:"alertTo,omitempty"`
 	// Watched is the purchase the relay last took a watch for the sleep alert under, until
 	// it stops watching: a stop must name the same purchase, even after the stored one is
 	// forgotten or replaced, and one a crash left watching is stopped at the next start.
@@ -1077,11 +1080,12 @@ func (d *daemon) heartbeatLoop() {
 // process exits.
 func (d *daemon) untilStop(timeout time.Duration) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	stopping, ending := d.stopping(), d.pilot.ending
 	go func() {
 		select {
-		case <-d.stopping():
+		case <-stopping:
 			cancel()
-		case <-d.pilot.ending:
+		case <-ending:
 			cancel()
 		case <-ctx.Done():
 		}
@@ -1289,9 +1293,16 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			st.Watched, p.took, p.quietUntil = proof, now, quietUntil
 		}
 		// The relay delivered the sleep alert since, as it answers a check-in that
-		// watches: an all-clear follows, once each. allClear drops it with the alert off
-		// or the purchase gone.
+		// watches: an all-clear follows, once each, to the phones the alert went to.
+		// allClear drops it with the alert off or the purchase gone.
 		p.oweAllClearLocked(&st, beat.AlertedAt, now)
+		var to []string
+		for i, out := range down {
+			if !slices.Contains(held, i) {
+				to = append(to, out.To.ID())
+			}
+		}
+		st.AlertTo = to
 	case refusedForGood(err):
 		var e *push.Error
 		elsewhere := errors.As(err, &e) && e.Code == push.CodeNotYours
@@ -1324,7 +1335,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		}
 		return false
 	}
-	if st != p.st {
+	if !reflect.DeepEqual(st, p.st) {
 		if err := jsonfile.Save(p.path, st); err != nil {
 			log.Printf("Pilot Light: %v", err)
 		}

@@ -43,7 +43,7 @@ func (d *daemon) swapIn(p pendingSwap) error {
 	}
 	now := time.Now().Round(0)
 	trial := updateTrial{From: version(), To: p.Version, At: now, Apps: d.servingApps(now),
-		Index: p.Index, Sig: p.Sig, Namespace: p.Namespace}
+		Index: p.Index, Sig: p.Sig, Namespace: p.Namespace, Watched: d.sleepWatchArmed(now)}
 	// The trial is on disk before the new binary is in place, so the new binary's first
 	// start finds it. A crash before the binary moves leaves a trial to a version that
 	// isn't running, which the next start ends.

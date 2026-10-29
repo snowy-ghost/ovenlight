@@ -110,9 +110,9 @@ func readTrial(t *testing.T, dir string) updateTrial {
 	return rec
 }
 
-// The swap records the trial with the apps serving logged in, keeps the running binary
-// as .prev, puts the release in its place and begins the exit. The release's first
-// start then finds its trial.
+// The swap records the trial with the apps serving logged in and the sleep alert's watch
+// armed, keeps the running binary as .prev, puts the release in its place and begins the
+// exit. The release's first start then finds its trial.
 func TestSwapIn(t *testing.T) {
 	d, installed, next := swapRig(t)
 	d.nodes["coach"].serving = true
@@ -120,6 +120,7 @@ func TestSwapIn(t *testing.T) {
 	expired := time.Now().Add(-time.Hour)
 	d.nodes["poll"].serving, d.nodes["poll"].keyExpiry = true, &expired
 	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4319}) // logged in, not serving yet
+	d.pilot.st.Watched, d.pilot.took = "proof1", time.Now().Add(-5*time.Minute)
 	checked, err := statFile(next)
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +138,7 @@ func TestSwapIn(t *testing.T) {
 	}
 	rec := readTrial(t, d.stateDir)
 	if rec.From != version() || rec.To != "1.2.0" || !slices.Equal(rec.Apps, []string{"coach"}) || !bytes.Equal(rec.Index, index) ||
-		!bytes.Equal(rec.Sig, sig) || rec.Namespace != nsCanary || rec.Starts != 0 || time.Since(rec.At) > time.Minute {
+		!bytes.Equal(rec.Sig, sig) || rec.Namespace != nsCanary || rec.Starts != 0 || !rec.Watched || time.Since(rec.At) > time.Minute {
 		t.Errorf("%+v", rec)
 	}
 	select {
