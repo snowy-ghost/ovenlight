@@ -171,10 +171,17 @@ func publishCommand(ovenlight string, app starterApp, flags string) string {
 func shellQuote(s string) string { return quoteFor(runtime.GOOS, s) }
 
 // quoteFor is shellQuote for goos. A POSIX shell gets double quotes, unless s holds a
-// character they don't protect. PowerShell gets single quotes, which protect everything
-// but the quote itself: doubled, as is each curly one it also reads as a quote.
+// character they don't protect. On Windows the command may be pasted into PowerShell or
+// Git Bash, so s gets double quotes, which both read alike and keep an apostrophe, unless
+// it holds what either reads inside them: a quote (straight or curly), $ or a backtick.
+// Then it gets PowerShell's single quotes, doubling the quote and each curly one.
+// Residual: Windows PowerShell 5.1 mangles a double quote in a value passed to a program,
+// whatever the quoting, so a name with one is not fully pasteable there.
 func quoteFor(goos, s string) string {
 	if goos == "windows" {
+		if !strings.ContainsAny(s, "\"$`\u201c\u201d\u201e") {
+			return `"` + s + `"`
+		}
 		return "'" + powerShellQuotes.Replace(s) + "'"
 	}
 	if strings.ContainsAny(s, "\"\\$`!") {
