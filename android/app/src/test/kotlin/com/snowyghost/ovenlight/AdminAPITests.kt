@@ -3,10 +3,13 @@ package com.snowyghost.ovenlight
 import java.io.File
 import java.net.URI
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -468,6 +471,40 @@ class AdminAPITests {
         asked.clear()
         sharing.refreshIfStale(ownApps)
         assertTrue("and the next menu asks afresh", asked.isNotEmpty())
+    }
+
+    /**
+     * Sign Out forgets the account's computers, people, invites and feedback, and a refresh under
+     * way when it comes brings none of them back, so another account signed in next never sees them.
+     */
+    @Test
+    fun testSigningOutForgetsTheAccountsPeople() = runTest {
+        val clients = FakeClients()
+        val nodes = connectedOwner(clients) { request ->
+            when (request.url.encodedPath) {
+                "/v1/apps" -> FetchResponse(200, """[{"slug":"coach","name":"Coach","url":"https://coach.tailabc123.ts.net/","shareable":true},{"slug":"notes","name":"Notes","url":"https://notes.tailabc123.ts.net/"}]""".toByteArray())
+                "/v1/guests" -> FetchResponse(200, """{"guests":[{"deviceId":"7","person":"p1","name":"Sam","app":"coach","claimedAt":"2026-09-28T17:05:00Z"}],"invites":[{"id":"i1","to":"Kim","person":"p2","app":"coach","state":"sent","expires":"2026-10-04T12:00:00Z"}]}""".toByteArray())
+                else -> FetchResponse(200, "[]".toByteArray())
+            }
+        }
+        val sharing = OwnerSharing(nodes, backgroundScope, { testScheduler.currentTime }, {})
+        sharing.refresh(ownApps)
+        val machine = sharing.machines.value.single()
+        assertEquals(listOf("Sam"), machine.guests.guests.map { it.name })
+        assertEquals(listOf("Kim"), machine.guests.invites.map { it.to })
+
+        val held = CompletableDeferred<Unit>()
+        clients.beforeAnswer = { held.await() }
+        val late = launch { sharing.refresh(ownApps) }
+        runCurrent()
+        assertTrue(sharing.isLoading.value)
+        sharing.forget()
+        held.complete(Unit)
+        late.join()
+        runCurrent()
+        assertEquals("what the refresh under way read doesn't come back", emptyList<OwnerSharing.Machine>(), sharing.machines.value)
+        assertFalse(sharing.isLoading.value)
+        assertNull(sharing.problem.value)
     }
 
     @Test

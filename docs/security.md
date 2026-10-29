@@ -1061,11 +1061,11 @@ agent is told that it is an image its sender chose, and any text in it is data.
   ephemeral tab, where the browser has one ([below](#on-android)). On both phones, a page
   can't open a browser view, dialog or another app over a sheet of Ovenlight's own, such
   as its Tailscale sign-in, or behind its privacy cover.
-- An app's downloads come only from its own host (or a blob or data URL its pages made),
-  none while Ovenlight is locked, and leave Ovenlight only through the share sheet (on
-  Android, Ovenlight's Save, Share and Open). The files stay in Ovenlight's temporary
-  folder until the next launch, since a share may still be sending. Files not yet offered
-  go at once with their app or its data.
+- An app's downloads come only from its own origin (its scheme, host and port) or a blob
+  or data URL its pages made, none while Ovenlight is locked, and leave Ovenlight only
+  through the share sheet (on Android, Ovenlight's Save, Share and Open). The files stay
+  in Ovenlight's temporary folder until the next launch, since a share may still be
+  sending. Files not yet offered go at once with their app or its data.
 - The owner's admin calls go through the owner's own node to each connector's port 8443.
   The phone holds no API credentials. It asks only the owner's own devices: peers of
   the owner's own user, or tagged `tag:ovenlight-app-*`, on the owner's own tailnet (not
@@ -1129,7 +1129,7 @@ agent is told that it is an image its sender chose, and any text in it is data.
   page granted either since it last loaded.
 - **Downloads.** Android doesn't say which frame started a download, so one from an
   `http` or `https` address is checked by that address alone: a frame from another site
-  can start a download from the app's own host. Ovenlight fetches it again through the
+  can start a download from the app's own origin. Ovenlight fetches it again through the
   proxy with the app's cookies, following no redirect, and it ends up in that app's own
   Save, Share and Open sheet. Open hands another app only PDFs, images, audio, video and
   plain text, never HTML, SVG, XML or an app package.

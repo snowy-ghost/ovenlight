@@ -86,7 +86,7 @@ class MembershipTests {
         assertEquals("https://echo-board.taildef456.ts.net/", first.startURL.toString())
         val found = DiscoveredApp("echo-board.taildef456.ts.net", OvenlightManifest(name = "Mine", version = 1))
         registry.mergeDiscovered(listOf(found))
-        assertEquals("discovery never adopts a shared app's tile", 2, registry.apps.size)
+        assertEquals("discovery neither adopts a shared app's tile nor adds one beside it", 1, registry.apps.size)
         assertEquals("Echo Board", registry.apps.firstOrNull { it.isShared }?.name)
 
         registry.remove(first.id)

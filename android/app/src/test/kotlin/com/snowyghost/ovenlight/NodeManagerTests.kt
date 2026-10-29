@@ -9,6 +9,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -144,7 +145,6 @@ class NodeManagerTests {
         val made = clients.nodes.single()
         assertTrue("the saved login logs out", made.loggedOut)
         assertTrue(made.closed)
-        assertEquals("from its saved state, without polling", 0, clients.statusReads)
         assertFalse("its login doesn't come back", state.exists())
         assertFalse("the Sign Out is over", preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
         assertEquals(emptyList<WebApp>(), registry.apps)
@@ -155,6 +155,64 @@ class NodeManagerTests {
         preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
         nodes.finishSignOut()
         assertEquals("with owner mode on, nothing goes", 2, registry.apps.size)
+    }
+
+    /**
+     * A node started only to log out takes no traffic: it doesn't poll, so no look or hook runs
+     * for a device that is leaving.
+     */
+    @Test
+    fun testTheNodeStartedOnlyToLogOutDoesntPoll() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        val state = nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }
+        File(state, "tailscaled.state").writeText(savedLogin)
+        assertFalse(nodes.owner.isRunning)
+
+        nodes.owner.logOutAndForget()
+        advanceTimeBy(5_000)
+        assertTrue("the logout was sent by a node that was started", clients.nodes.single().loggedOut)
+        assertEquals("from its saved state, without polling", 0, clients.statusReads)
+        assertFalse(nodes.owner.isRunning)
+        assertFalse("its state goes", state.exists())
+    }
+
+    /**
+     * Use My Own Computers tapped while launch finishes a Sign Out, as its saved login logs out or
+     * as what it found goes: the owner's node starts once the forget is done, as after a Sign Out.
+     */
+    @Test
+    fun testTurningOnYourComputersDuringALaunchSignOutStartsTheOwnersNode() = runTest {
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+
+        // The tap as the node made from the saved login starts, to log it out.
+        File(nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }, "tailscaled.state").writeText(savedLogin)
+        clients.onStart = {
+            clients.onStart = {}
+            nodes.enableOwner()
+        }
+        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
+        nodes.finishSignOut()
+        advanceTimeBy(2_500)
+        assertTrue(clients.nodes.first().loggedOut)
+        assertTrue("the node the tap asked for runs", nodes.owner.isRunning)
+        assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
+        nodes.disableOwner()
+
+        // The tap as the apps found go, with no saved login left.
+        nodes.onOwnerForgotten = {
+            nodes.enableOwner()
+            delay(1_000)
+        }
+        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
+        nodes.finishSignOut()
+        advanceTimeBy(2_500)
+        assertTrue("the node the tap asked for runs", nodes.owner.isRunning)
+        assertFalse(preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
     }
 
     /** A Sign Out after the owner's node closed, as a minute after Ovenlight leaves, logs out its saved login, and offline still forgets it. */
