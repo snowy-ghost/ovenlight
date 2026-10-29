@@ -292,9 +292,12 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
                 placeholder = { Text("https://ovenlight.app/join#…", style = monospace) },
                 textStyle = monospace,
                 // A cursor move changes no text, and leaves the last edit as it was.
-                // The longest run put in at once, so a paste over a selection of about its length still counts.
+                // The longest run put in at once, so a paste over a selection of about its length still counts. A new link has no warning yet.
                 inputTransformation = InputTransformation {
-                    if (!asCharSequence().contentEquals(originalText)) pastedIn = (0 until changes.changeCount).any { changes.getRange(it).length >= PASTED_AT_ONCE }
+                    if (!asCharSequence().contentEquals(originalText)) {
+                        pastedIn = (0 until changes.changeCount).any { changes.getRange(it).length >= PASTED_AT_ONCE }
+                        error = null
+                    }
                 },
                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                 isError = error != null,

@@ -136,6 +136,17 @@ class JoinViewsTests {
         inEveryLook(InviteLink.ParseError.NotAnInvite.message, "Invite link")
     }
 
+    /** A new link, typed or pasted, starts without the last one's warning. */
+    @Test
+    fun testTheWarningGoesWhenTheLinkChanges() {
+        show(JoinRequest())
+        composeRule.onNode(hasSetTextAction()).performTextInput("https://ovenlight.app/support")
+        tap("Continue")
+        node(InviteLink.ParseError.NotAnInvite.message).assertIsDisplayed()
+        composeRule.onNode(hasSetTextAction()).performTextInput("/more")
+        composeRule.onNodeWithText(InviteLink.ParseError.NotAnInvite.message).assertDoesNotExist()
+    }
+
     /** What was pasted stays on the clipboard unless it was an invite. */
     @Test
     fun testTextThatIsntAnInviteStaysOnTheClipboard() {
