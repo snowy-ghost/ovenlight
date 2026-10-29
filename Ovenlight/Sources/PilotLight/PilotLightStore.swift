@@ -89,22 +89,22 @@ final class PilotLightStore: ObservableObject {
     static func coverage(entitled: Bool, computers: [String: Computer], remembered: [String: Date], now: Date) -> Coverage {
         if entitled { return .own }
         let answered = computers.values.contains {
-            if case .status(let status) = $0 { status.active && status.expires.map { now <= $0 + grace } ?? true } else { false }
+            if case .status(let status) = $0 { status.active && now <= (status.expires ?? status.answered) + grace } else { false }
         }
         let unanswered = remembered.contains { host, until in computers[host] == nil && now <= until + grace }
         return answered || unanswered ? .elsewhere : .none
     }
 
-    /// The computers to keep: each answer replaces its computer's, on with its expiry or `now`
-    /// and dropped when off or too old for Pilot Light. One past its time and the relay's
-    /// grace, and one no longer among the owner's (`owners`, when the owner's network is
-    /// known), drop out.
+    /// The computers to keep: each answer replaces its computer's, on with its expiry or the
+    /// time it answered, and dropped when off or too old for Pilot Light. One past its time and
+    /// the relay's grace, and one no longer among the owner's (`owners`, when the owner's
+    /// network is known), drop out.
     static func remembering(_ remembered: [String: Date], computers: [String: Computer], owners: Set<String>, now: Date) -> [String: Date] {
         var kept = remembered.filter { host, until in
             now <= until + grace && (owners.isEmpty || owners.contains(Discovery.normalizedHost(host)))
         }
         for (host, computer) in computers {
-            if case .status(let status) = computer, status.active { kept[host] = status.expires ?? now } else { kept[host] = nil }
+            if case .status(let status) = computer, status.active { kept[host] = status.expires ?? status.answered } else { kept[host] = nil }
         }
         return kept
     }
@@ -479,6 +479,8 @@ struct PilotLightStatus: Decodable, Equatable {
     var utcOffset: Int?
     /// The computer's name, as the sleep alert names it.
     var computer: String?
+    /// When it answered, which an answer with no expiry lapses from: decoded as it arrives.
+    var answered: Date
 
     struct AppCounts: Decodable, Equatable {
         var slug: String
@@ -530,6 +532,7 @@ struct PilotLightStatus: Decodable, Equatable {
         // Within a day either way, in minutes: another can't be a zone, and `zone` multiplies it.
         utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }.flatMap { (-1440...1440).contains($0) ? $0 : nil }
         computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
+        answered = .now
     }
 
     private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer }
