@@ -165,6 +165,14 @@ class SharingViewTests {
         composeRule.onNodeWithText("Remove Kim").assertIsDisplayed()
     }
 
+    /** TalkBack announces what a long press on a person does. */
+    @Test
+    fun testALongPressOnAPersonIsLabeledSelect() {
+        show(state(), SharingPage.People)
+        val row = composeRule.onAllNodes(hasText("Kim") and hasClickAction()).fetchSemanticsNodes().first()
+        assertEquals("Select", row.config[androidx.compose.ui.semantics.SemanticsActions.OnLongClick].label)
+    }
+
     @Test
     fun testPeopleAndSharingListsEachComputersApps() {
         show(state())

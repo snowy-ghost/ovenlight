@@ -627,6 +627,8 @@ internal fun SettingsRow(
     leading: (@Composable () -> Unit)? = icon?.let { { Icon(painterResource(it), contentDescription = null) } },
     trailing: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    /** What the long press does, as TalkBack announces it. */
+    onLongClickLabel: String? = null,
     /** A row that's selected or not, read as a checkbox; [onClick] toggles it, and without one it can't be. */
     selected: Boolean? = null,
     /** A row that's one choice of several, read as a radio button, in a group of [SettingsGroup]'s choices. */
@@ -636,7 +638,7 @@ internal fun SettingsRow(
     val action = when {
         picked != null -> Modifier.selectable(picked, enabled = onClick != null, role = Role.RadioButton) { onClick?.invoke() }
         selected != null -> Modifier.toggleable(selected, enabled = onClick != null, role = Role.Checkbox) { onClick?.invoke() }
-        onClick != null && onLongClick != null -> Modifier.combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick)
+        onClick != null && onLongClick != null -> Modifier.combinedClickable(role = Role.Button, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick)
         onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
         else -> Modifier.semantics(mergeDescendants = true) {}
     }
