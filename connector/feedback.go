@@ -204,7 +204,7 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 		return
 	}
 	role := c.Role
-	if owner, _ := d.computerOwner(c.Login); role == RoleOwner && !owner {
+	if role == RoleOwner && !d.oneOwner().is(c.Login) {
 		role = RoleGuest // the node's user but not the computer's owner: fenced for the owner's agent
 	}
 	fb := Feedback{ID: newID(), At: time.Now(), App: app.Slug, From: c.displayName(), Role: string(role), UserID: c.userID(),

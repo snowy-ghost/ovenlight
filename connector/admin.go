@@ -161,10 +161,10 @@ func (n *appNode) adminHandler() http.Handler {
 		case d == nil:
 			writeError(rec, http.StatusServiceUnavailable, codeUnavailable, "not available")
 		default:
-			switch owner, known := d.computerOwner(c.Login); {
-			case !known:
+			switch owner := d.oneOwner(); {
+			case !owner.known:
 				writeError(rec, http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment")
-			case !owner:
+			case !owner.is(c.Login):
 				writeError(rec, http.StatusForbidden, codeOwnerOnly, "the admin API is for the owner of all this computer's apps")
 			default:
 				mux.ServeHTTP(rec, r)

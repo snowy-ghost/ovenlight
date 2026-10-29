@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
@@ -2738,23 +2739,35 @@ func TestANodeThatFailedToStartDoesntHoldTheAdminAPI(t *testing.T) {
 	}
 }
 
+// Pilot Light is the computer's one owner's: with two people's nodes on one connector,
+// it's neither's. The admin API, feedback, notify, the sleep alert and the mailbox all
+// hold to it, and while a node still starting may name another person, they wait. The
+// registrations stay, so each phone is back once the computer is one person's again.
 func TestPilotLightIsForTheOneOwner(t *testing.T) {
-	d, relay, _ := pilotDaemon(t)
+	d, relay, clock := pilotDaemon(t)
+	serveCopyApp(t, d)
 	sam := Identity{Login: "sam@example.com", Name: "Sam", DeviceID: "nSam"}
 	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
 	d.mu.Lock()
 	d.cfg.Owner = ""
 	d.mu.Unlock()
 	coach, notes := d.nodes["coach"], d.nodes["notes"]
+	ownerIs := func(n *appNode, login string) {
+		n.mu.Lock()
+		n.owner = login
+		n.mu.Unlock()
+	}
+	alexPhone := newDevice(t, "a1")
 	for n, who := range map[*appNode]Identity{coach: ownerID, notes: sam} {
-		token := map[string]string{ownerID.Login: "a1", sam.Login: "b2"}[who.Login]
+		dv := map[string]device{ownerID.Login: alexPhone, sam.Login: newDevice(t, "b2")}[who.Login]
 		n.setOwner("")
 		n.mu.Lock()
-		n.tags, n.owner = nil, who.Login
+		n.tags = nil
 		n.mu.Unlock()
+		ownerIs(n, who.Login)
 		whoIsAs(n, who)
 		rec := httptest.NewRecorder()
-		n.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://"+n.DNSName()+pushPath, strings.NewReader(newDevice(t, token).body(true))))
+		n.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://"+n.DNSName()+pushPath, strings.NewReader(dv.body(true))))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s registering: %d %s", who.Login, rec.Code, rec.Body)
 		}
@@ -2779,10 +2792,72 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 	if fb, _ := readFeedback(d.stateDir, "notes", 1); rec.Code != http.StatusOK || len(fb) != 1 || fb[0].Role == string(RoleOwner) {
 		t.Errorf("Sam's feedback: %d %+v", rec.Code, fb)
 	}
+	notify := func(slug string, to ...string) (notified, error) {
+		return d.notify(context.Background(), slug, to, len(to) == 0, "Hi", "", "/")
+	}
+	for _, c := range []struct {
+		slug string
+		to   []string
+	}{{"notes", nil}, {"notes", []string{sam.Login}}, {"coach", nil}, {"coach", []string{ownerID.Login}}} {
+		if sent, err := notify(c.slug, c.to...); err != nil || sent.Devices != 0 {
+			t.Errorf("%s to %v from two people's nodes: %+v %v", c.slug, c.to, sent, err)
+		}
+	}
+	if n := len(relay.calls("/v1/send")); n != 0 {
+		t.Errorf("%d sends from two people's nodes", n)
+	}
+	getAs(coach, ownerID, "/")
+	round := func() {
+		clock.add(mailboxPace)
+		d.mailboxRound()
+	}
+	round()
+	if held := relay.objects(push.BoxManifest); len(held) != 0 {
+		t.Errorf("owner copies from two people's nodes: %v", held)
+	}
+	d.sweepPush(nil)
+	if regs := d.pilot.reg.Owners(); len(regs) != 2 {
+		t.Errorf("a sweep with two people's nodes left %d owner registrations", len(regs))
+	}
+
+	// While notes's node starts, it may yet name another person: Pilot Light waits, and
+	// forgets no one.
+	notes.mu.Lock()
+	notes.owner, notes.reached, notes.backend = "", false, "Starting"
+	notes.mu.Unlock()
+	var ne *notifyError
+	if _, err := notify("coach"); !errors.As(err, &ne) || ne.status != http.StatusServiceUnavailable {
+		t.Errorf("coach's notify while notes's node starts: %v", err)
+	}
+	if _, known := d.ownerDevices(); known {
+		t.Error("the sleep alert's phones are known while notes's node starts")
+	}
+	d.sweepPush(nil)
+	if regs := d.pilot.reg.Owners(); len(regs) != 2 {
+		t.Errorf("a sweep while a node starts left %d owner registrations", len(regs))
+	}
+	round()
+	if held := relay.objects(push.BoxManifest); len(held) != 0 {
+		t.Errorf("owner copies while a node starts: %v", held)
+	}
+
+	// Both nodes Alex's: his copy goes up. A second person's node then turns it off, and
+	// his phone keeps the app, which he still reaches.
+	notes.mu.Lock()
+	notes.owner, notes.reached, notes.backend = ownerID.Login, true, "Running"
+	notes.mu.Unlock()
+	round()
+	if man := openSlot(t, relay, alexPhone); man.Kind != mailbox.KindCopy {
+		t.Fatalf("Alex's copy: %q", man.Kind)
+	}
+	ownerIs(notes, sam.Login)
+	round()
+	if man := openSlot(t, relay, alexPhone); man.Kind != mailbox.KindOff {
+		t.Errorf("Alex's copy from two people's nodes: %q", man.Kind)
+	}
+
 	// Once both apps are Sam's, the computer is Sam's.
-	coach.mu.Lock()
-	coach.owner = sam.Login
-	coach.mu.Unlock()
+	ownerIs(coach, sam.Login)
 	for _, path := range []string{"/v1/pilot-light", "/v1/apps"} {
 		if rec := adminCall(notes, http.MethodGet, path, ""); rec.Code != http.StatusOK {
 			t.Errorf("%s for the one owner: %d %s", path, rec.Code, rec.Body)
@@ -2790,5 +2865,8 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 	}
 	if got, _ := d.ownerDevices(); len(got) != 1 || got[0].UserID != sam.Login {
 		t.Errorf("the sleep alert goes to %+v", got)
+	}
+	if sent, err := notify("notes"); err != nil || sent.Devices != 1 {
+		t.Errorf("notes to the one owner: %+v %v", sent, err)
 	}
 }

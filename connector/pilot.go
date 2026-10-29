@@ -825,12 +825,16 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		// The phone shows a message only as the app whose host it names.
 		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "the app's node is still starting; try again in a moment", 0}
 	}
-	app, owner := n.App(), n.ownerLogin()
+	reaches, known := d.pilotReaches(d.config())
+	if !known {
+		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment", 0}
+	}
+	app := n.App()
 	devices := p.reg.For(slug, func(reg push.Registration) bool {
 		if !reg.Alerts || reg.To == nil || !everyone && !slices.ContainsFunc(to, func(id string) bool { return sameUser(id, d.personOf(reg)) }) {
 			return false
 		}
-		return d.stillReaches(reg, app, owner)
+		return reaches(reg)
 	})
 	if len(devices) == 0 {
 		return notified{}, nil
@@ -1417,22 +1421,13 @@ func (d *daemon) awaitHeartbeatEnd() {
 }
 
 // ownerDevices is the owner's phones that take the sleep alert, from any app here, and
-// whether they're known yet: not before the config is read, nor, with no owner recorded,
-// while an app's node may yet name its user.
+// whether they're known yet (see oneOwnerLocked).
 func (d *daemon) ownerDevices() (devices []push.Registration, known bool) {
-	d.mu.Lock()
-	cfg, loaded := d.cfg, d.loaded
-	owner := d.appOwner(cfg)
-	pending := !loaded || owner == "" && d.ownerPendingLocked(cfg)
-	d.mu.Unlock()
-	switch {
-	case pending:
+	reaches, known := d.pilotReaches(d.config())
+	if !known {
 		return nil, false
-	case owner == "":
-		return nil, true // no one owner: Pilot Light is no one's
 	}
-	reaches := d.reachesApp(cfg)
-	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) || !sameUser(reg.UserID, owner) }), true
+	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) }), true
 }
 
 // ownerPendingLocked reports whether an app's node may yet name its user, as after a
@@ -1459,17 +1454,50 @@ func (d *daemon) ownerPendingLocked(cfg Config) bool {
 	return false
 }
 
-// computerOwner reports whether login is the computer's one owner, whose apps, guests,
-// feedback and Pilot Light the admin API answers for, and whether that's known yet: with
-// no owner recorded, a node still starting may name another person.
-func (d *daemon) computerOwner(login string) (owner, known bool) {
+// oneOwner is the computer's one owner, and whether that's known yet.
+type oneOwner struct {
+	login string // "" for no one
+	known bool
+}
+
+// is reports whether userID is the computer's one owner, known by now.
+func (o oneOwner) is(userID string) bool { return o.known && o.login != "" && sameUser(userID, o.login) }
+
+// oneOwnerLocked is the computer's one owner, the one rule for whose apps, guests,
+// feedback and Pilot Light the admin API answers for, and whom notify, the sleep alert
+// and the mailbox serve as the owner. It's the recorded owner, or with none the one
+// person behind the untagged nodes. With two people's nodes on one connector it's no
+// one, for both. It isn't known before the config is read, nor, with no owner recorded
+// and no second person yet, while a node still starting may name another person. d.mu is
+// held.
+func (d *daemon) oneOwnerLocked() oneOwner {
+	if !d.loaded {
+		return oneOwner{}
+	}
+	owner, two := d.nodesOwnerLocked(d.cfg)
+	if d.cfg.Owner == "" && !two && d.ownerPendingLocked(d.cfg) {
+		return oneOwner{}
+	}
+	return oneOwner{owner, true}
+}
+
+// oneOwner is oneOwnerLocked, taking d.mu.
+func (d *daemon) oneOwner() oneOwner {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	o := d.appOwner(d.cfg)
-	if o != "" && d.cfg.Owner == "" && d.ownerPendingLocked(d.cfg) {
-		return false, false
-	}
-	return o != "" && sameUser(login, o), true
+	return d.oneOwnerLocked()
+}
+
+// pilotReaches is reachesApp for what Pilot Light sends, and whether the computer's one
+// owner is known yet: an owner's registration counts only as that owner's. The others
+// stay registered, and sweepPush, which forgets what reachesApp rejects, keeps them: a
+// second person's node or a start under way would otherwise leave the owner's phones
+// without the sleep alert and notifications until each opened Ovenlight again.
+func (d *daemon) pilotReaches(cfg Config) (reaches func(push.Registration) bool, known bool) {
+	owner, inApp := d.oneOwner(), d.reachesApp(cfg)
+	return func(reg push.Registration) bool {
+		return inApp(reg) && (!reg.Owner || owner.is(reg.UserID))
+	}, owner.known
 }
 
 // publishedNames is the names of up to max published apps, for the sleep alert, and how
