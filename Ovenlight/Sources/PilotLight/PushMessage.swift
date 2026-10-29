@@ -83,9 +83,9 @@ struct PushPresentation: Equatable {
     /// How old a message may be and still interrupt: a day for an app's, which waits at
     /// Apple while the iPhone is off, and 50 minutes for the sleep alert, which is sealed at
     /// the computer's last check-in, or with the end of quiet hours it was held to, and sent
-    /// at worst 47 minutes after (11 for two missed five-minute check-ins and a minute, 30
-    /// for the relay's deploy hold, 5 for its late wait and 1 for the lateness its late check
-    /// allows), with 3 more for delivery.
+    /// at worst 48 minutes after (11 for two missed five-minute check-ins and a minute, 30
+    /// for the relay's deploy hold, 1 for the minute its held retries are spread over, 5 for
+    /// its late wait and 1 for the lateness its late check allows), with 2 more for delivery.
     static let appNews: TimeInterval = 24 * 3600
     static let alertNews: TimeInterval = 50 * 60
 

@@ -106,13 +106,14 @@ final class PushMessageTests: XCTestCase {
                        "a count that would overflow")
     }
 
-    /// The worst case for a real alert, 47 minutes: two missed five-minute check-ins and a
-    /// minute, the relay's deploy hold, its late wait and the lateness its late check allows,
-    /// with 3 more for delivery. Older, it's one the relay sends again, and interrupts nobody.
+    /// The worst case for a real alert, 48 minutes: two missed five-minute check-ins and a
+    /// minute, the relay's deploy hold and the minute its held retries are spread over, its late
+    /// wait and the lateness its late check allows, with 2 more for delivery. Older, it's one the
+    /// relay sends again, and interrupts nobody.
     func testAnAlertIsFreshForFiftyMinutes() throws {
         let sealedAt = Date(timeIntervalSince1970: 1_760_300_000)
         let down = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
-        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(47 * 60), seenBefore: false)).quiet)
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(48 * 60), seenBefore: false)).quiet)
         XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(49 * 60), seenBefore: false)).quiet)
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(51 * 60), seenBefore: false)).quiet)
     }
