@@ -64,10 +64,11 @@
       // inside a field's value. On Android, an intent: link names Ovenlight's package, since
       // any app can claim the ovenlight: scheme, and carries the fields in its fragment,
       // which Android 10 to 12 leave out when they log the link. On iPhone, the link to
-      // copy is the page's own, which Join with Invite takes as pasted.
+      // copy is the invite link as it came, on ovenlight.app, which Join with Invite takes
+      // as pasted and which still opens Ovenlight from a message.
       var fields = params.toString();
       if (onAndroid) document.getElementById("open").href = "intent://join#" + fields + "#Intent;scheme=ovenlight;package=com.snowyghost.ovenlight;end";
-      inviteLink = "https://ovenlight.app/join#" + fields;
+      inviteLink = "https://ovenlight.app/join" + location.hash;
     }
     document.getElementById("open").hidden = !onAndroid;
     document.getElementById("copy").hidden = !onIPhone;
