@@ -2128,6 +2128,20 @@ final class AppMenuPlanTests: XCTestCase {
         }
     }
 
+    /// The connector folds case with Go's `strings.EqualFold`, character by character, and the
+    /// iPhone's check says the same: it blocks no name the connector takes (Foundation reads ß as
+    /// "ss", and İ as an i with a dot) and passes none it refuses (Foundation misses the Deseret
+    /// capitals, which `EqualFold` folds).
+    func testNamesakesFoldCaseAsTheConnectorDoes() {
+        let list = AdminGuestList(guests: [guest("Straße"), guest("İpek"), guest("\u{1041D}"), guest("Σίσυφος"), guest("Sam")], invites: [])
+        for typed in ["STRASSE", "i\u{307}pek"] {
+            XCTAssertNil(GuestPerson.namesake(of: typed, in: list), "the connector takes \(typed)")
+        }
+        for typed in ["\u{10445}", "σίσυφοσ", "sam", "straße", "İPEK", "İpek\u{200B}"] {
+            XCTAssertNotNil(GuestPerson.namesake(of: typed, in: list), "the connector refuses \(typed)")
+        }
+    }
+
     /// With several computers, each is headed as Pilot Light names it, never by an app node's
     /// MagicDNS name.
     func testAComputerIsHeadedByItsNameElseItsApps() throws {
