@@ -448,7 +448,7 @@ private as the server. Run this on your laptop (in Git Bash on Windows) at a qui
 since a database written to mid-copy may not restore:
 
 ```sh
-ssh pi@oven 'tar czf - apps .config/ovenlight .local/state/ovenlight' > oven-backup.tar.gz
+ssh pi@oven 'tar czf - --exclude-caches apps .config/ovenlight .local/state/ovenlight' > oven-backup.tar.gz
 ```
 
 To restore it to a new server:

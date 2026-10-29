@@ -458,10 +458,9 @@ with Pilot Light's relay every five minutes, and when two check-ins go missing (
 computer asleep or offline, or every app signed out: its sign-in expired, or it lost its
 login or its device approval), your phone gets an alert. An app still waiting for its
 first approval counts as signed out after the connector restarts, since its saved login
-can't tell that wait from a lost approval. Once the computer is back, your phone gets
-an all-clear that takes the alert's place. After that alert the connector
-checks in again once the computer has been awake for 10 minutes, so a Mac's short wakes
-while it sleeps (Power Nap) bring no more. When the connector stops for a restart or an
+can't tell that wait from a lost approval. Once the computer has been back and awake for
+10 minutes, your phone gets an all-clear that takes the alert's place, so a Mac's short
+wakes while it sleeps (Power Nap) bring none. When the connector stops for a restart or an
 update, its last check-in has the relay hold the alert for 15 minutes, or until quiet
 hours end, and then wait for two check-ins and a minute, so a restart that comes back
 brings none. One that doesn't, such as a Mac waiting at its login window, brings the
@@ -492,6 +491,8 @@ Sleep alert), or here:
 ```sh
 ovenlight pilot-light alerts off
 ```
+
+Give an off two minutes to reach the relay before you stop or uninstall the connector.
 
 Quiet hours are one daily window, in this computer's own time, when it can sleep without
 an alert, as overnight. If it still can't be reached when they end, the alert comes
@@ -625,10 +626,10 @@ connector replaces the uninstall script in `~/ovenlight-connector` (where the in
 command and Install by hand put it) with its release's own, within about a day of an
 update (with updates off, the old script may still be there), so after that it deletes
 the copies. An uninstall script older than the running connector also brings the sleep
-alert, so run `ovenlight pilot-light alerts off` first or use the
-current release's script. If you ran the script from another folder, or from a clone, and it is older
-than the current release, use the current release's, or delete the `copies` folder
-yourself: in
+alert, so run `ovenlight pilot-light alerts off` and give it two minutes to tell the
+relay first, or use the current release's script. If you ran the script from another
+folder, or from a clone, and it is older than the current release, use the current
+release's, or delete the `copies` folder yourself: in
 `~/Library/Application Support/ovenlight` on a Mac, in
 `${XDG_STATE_HOME:-~/.local/state}/ovenlight` on Linux, and in `%LOCALAPPDATA%\ovenlight`
 on Windows. Neither deletes `~/ovenlight-connector`, the unpacked release the

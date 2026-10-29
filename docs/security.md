@@ -568,8 +568,11 @@ somewhere that isn't the owner's, so it is sealed like a message.
   phone, and Apple or Google that the phone had something revoked, though not what or
   for which app. A phone takes a `removed` by its sequence number alone,
   so a computer clock set back can't keep it out. A removed guest keeps what their phone
-  already had, at most 30 days, and can't open answers made later. A relay that withholds
-  the record can keep a removed guest's copy for those 30 days.
+  already had, at most 30 days, and can't open answers made later. Answers that are equal
+  share a chunk name across people, so a removed guest can still ask the relay whether an
+  answer their phone once held is still in someone's copy, and learn when a shared page
+  changes, though nothing new about it. A relay that withholds the record can keep a
+  removed guest's copy for those 30 days.
 - **Starter copies.** An invite link carries the connector's signing key (`sign`) only
   while the connector writes that invite's starter itself: Pilot Light active, Keep Warm
   not off, and not a group invite. Anyone holding a link can derive the starter's name and
@@ -1037,10 +1040,13 @@ agent is told that it is an image its sender chose, and any text in it is data.
   `controlplane.tailscale.com` and `console.tailscale.com`), a custom control host,
   loopback, private, link-local and tailnet IP addresses, and `localhost` names. The
   browser would reach those addresses outside Ovenlight's proxy, and the sign-in hosts
-  run in the same browser as the owner's own sign-in.
-  On iPhone the browser is the Safari view that also holds Ovenlight's own Tailscale
-  sign-in, so Ovenlight clears its data once the sign-in and the Machines page have
-  closed, and at every launch.
+  run in the same browser as the owner's own sign-in. They are refused when the page
+  itself goes there. A site opened in the Safari view or a Custom Tab can still send it
+  elsewhere, by a redirect or a link. On iPhone the browser is the Safari view that also holds
+  Ovenlight's own Tailscale sign-in, so Ovenlight clears its data once the sign-in and
+  the Machines page have closed, and at every launch: that clearing, and not the
+  refusal, is what keeps a Tailscale session from going along. On Android that is the
+  ephemeral tab, where the browser has one ([below](#on-android)).
 - An app's downloads come only from its own host (or a blob or data URL its pages made),
   none while Ovenlight is locked, and leave Ovenlight only through the share sheet (on
   Android, Ovenlight's Save, Share and Open). The files stay in Ovenlight's temporary

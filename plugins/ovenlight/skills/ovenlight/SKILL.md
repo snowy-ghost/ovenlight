@@ -39,7 +39,7 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    check it, read its logs, and read the feedback the person sends from their phone. The
    command that keeps the app running is set only in a terminal: with a shell, publish
    with `ovenlight publish --port <n> --name "<Name>" --run '<command>' --dir <folder>`
-   (for an app already published, `ovenlight publish --slug <slug> --run '<command>'`),
+   (for an app already published, `ovenlight publish --slug <slug> --dir <folder> --run '<command>'`),
    where the person approves it, after stopping any copy you started by its process ID
    (never `pkill` by name); without one, publish with the `publish` tool and ask the
    person to stop their own copy and run the `--slug` command from the app's folder. A
