@@ -300,6 +300,66 @@ final class PushMessageTests: XCTestCase {
         return copy
     }
 
+    private func sleepAlerts(_ name: String) throws -> (render: (String, Date) throws -> UNNotificationContent, cleanup: () -> Void) {
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        let seen = PushSeen(defaults: defaults)
+        return ({ json, now in
+            let content = UNMutableNotificationContent()
+            content.title = "Ovenlight"
+            content.sound = .default
+            content.userInfo = ["s": try PilotLightTest.seal(Data(json.utf8), to: key.publicKey)]
+            return PushRendering.content(for: content, keys: keys, seen: seen, now: now)
+        }, { defaults.removePersistentDomain(forName: name) })
+    }
+
+    /// A relay's resend, or an out-of-order delivery, brings an old alert after the all-clear:
+    /// it shows the all-clear again, quietly, and the next outage's alert still sounds.
+    func testALateAlertDoesntReplaceItsAllClear() throws {
+        let (render, cleanup) = try sleepAlerts(#function)
+        defer { cleanup() }
+        let now = Date(timeIntervalSince1970: 1_760_301_300)
+        let up = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u1", "at": 1760301200}"#, now)
+        let late = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d1", "at": 1760300000}"#, now)
+        XCTAssertEqual(late.title, up.title)
+        XCTAssertEqual(late.body, up.body)
+        XCTAssertEqual(late.userInfo["key"] as? String, "k1")
+        XCTAssertEqual(late.interruptionLevel, .passive)
+        XCTAssertNil(late.sound)
+        let next = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d2", "at": 1760302000}"#,
+                              now.addingTimeInterval(800))
+        XCTAssertEqual(next.title, "Riley’s Mac can’t be reached")
+        XCTAssertEqual(next.interruptionLevel, .active, "the next outage's alert still sounds")
+    }
+
+    func testALateAllClearDoesntReplaceANewerAlert() throws {
+        let (render, cleanup) = try sleepAlerts(#function)
+        defer { cleanup() }
+        let now = Date(timeIntervalSince1970: 1_760_302_100)
+        let down = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d2", "at": 1760302000}"#, now)
+        let late = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u1", "at": 1760301200}"#, now)
+        XCTAssertEqual(late.title, down.title)
+        XCTAssertEqual(late.body, down.body)
+        // A check-in seals its alert and the all-clear it owes with the same time: the alert wins.
+        let tied = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u2", "at": 1760302000}"#, now)
+        XCTAssertEqual(tied.title, down.title)
+    }
+
+    /// A computer whose clock ran ahead, then was put right, still alerts: its message from the
+    /// future counts as sent when it came.
+    func testAClockThatRanAheadDoesntHoldBackLaterAlerts() throws {
+        let (render, cleanup) = try sleepAlerts(#function)
+        defer { cleanup() }
+        let now = Date(timeIntervalSince1970: 1_760_301_300)
+        _ = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u1", "at": \#(1_760_301_300 + 3 * 86_400)}"#, now)
+        let down = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d1", "at": \#(1_760_301_300 + 600)}"#,
+                              now.addingTimeInterval(700))
+        XCTAssertEqual(down.title, "Riley’s Mac can’t be reached")
+        XCTAssertEqual(down.interruptionLevel, .active, "the alert sounds")
+    }
+
     func testSeenForgetsAfterADay() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.seen"))
         defaults.removePersistentDomain(forName: "PushTests.seen")

@@ -149,6 +149,42 @@ struct PushSeen {
     }
 }
 
+extension PushSeen {
+    static let newestKey = "pilotLight.newest"
+
+    /// What was last shown for a computer (`key`): when it was sent, and its words.
+    struct Newest: Codable, Equatable {
+        var at: Double
+        var title: String
+        var body: String
+    }
+
+    private func newest(now: Date) -> [String: Newest] {
+        let since = now.timeIntervalSince1970 - PushPresentation.appNews
+        let all = (defaults.data(forKey: Self.newestKey)).flatMap { try? JSONDecoder().decode([String: Newest].self, from: $0) } ?? [:]
+        return all.filter { $0.value.at > since }
+    }
+
+    /// What a newer message already shows for `key`, so this one, out of order, shows that
+    /// again and nothing of its own. An `allClear` as old as the one shown goes too: a
+    /// check-in seals its alert and the all-clear it owes with the same `at`, and the alert is
+    /// the news.
+    func superseder(of key: String, at: Date, allClear: Bool, now: Date) -> Newest? {
+        guard let newest = newest(now: now)[key] else { return nil }
+        let sent = at.timeIntervalSince1970
+        return newest.at > sent || (allClear && newest.at == sent) ? newest : nil
+    }
+
+    /// Notes what was shown for `key`: from a clock ahead of the phone's, as sent now.
+    func shown(_ key: String, at: Date, title: String, body: String, now: Date) {
+        var all = newest(now: now)
+        let sent = min(at.timeIntervalSince1970, now.timeIntervalSince1970)
+        if let held = all[key], held.at > sent { return }
+        all[key] = Newest(at: sent, title: title, body: body)
+        defaults.set(try? JSONEncoder().encode(all), forKey: Self.newestKey)
+    }
+}
+
 enum PushRendering {
     /// The message a sealed notification holds, from the app whose key opens it: an app's
     /// message only when it names that app's host, and the sleep alert only when that app
@@ -194,6 +230,13 @@ enum PushRendering {
         }
     }
 
+    private static func unopened(_ content: UNMutableNotificationContent) -> UNNotificationContent {
+        content.userInfo = [:]
+        content.sound = nil
+        content.interruptionLevel = .passive
+        return content
+    }
+
     /// The notification as it shows: the sealed message opened and laid out, or what Apple
     /// delivered when it can't be (no key yet, before the first unlock, or a message from
     /// a newer connector). That one comes quietly and opens nothing: anyone holding this
@@ -202,13 +245,26 @@ enum PushRendering {
     static func content(for delivered: UNNotificationContent, keys: [PushKeys.AppKey], seen: PushSeen,
                         now: Date) -> UNNotificationContent {
         let content = (delivered.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
-        guard let sealed = delivered.userInfo["s"] as? String, let message = open(sealed, keys: keys),
-              let shown = PushPresentation.of(message, now: now, seenBefore: seen.note(message.id, now: now)) else {
-            content.userInfo = [:]
+        guard let sealed = delivered.userInfo["s"] as? String, let message = open(sealed, keys: keys) else {
+            return unopened(content)
+        }
+        // A computer's alert and its all-clear go under its key, so the second replaces the
+        // first: one that comes out of order can't show nothing, so it shows what is newer.
+        let key = message.key.flatMap { !$0.isEmpty && (message.kind == "down" || message.kind == "up") ? $0 : nil }
+        if let key, let newer = seen.superseder(of: key, at: message.at, allClear: message.kind == "up", now: now) {
+            content.title = newer.title
+            content.subtitle = ""
+            content.body = newer.body
+            content.threadIdentifier = PushPresentation.computers
+            content.userInfo = ["s": sealed, "key": key]
             content.sound = nil
             content.interruptionLevel = .passive
             return content
         }
+        guard let shown = PushPresentation.of(message, now: now, seenBefore: seen.note(message.id, now: now)) else {
+            return unopened(content)
+        }
+        if let key { seen.shown(key, at: message.at, title: shown.title, body: shown.body, now: now) }
         content.title = shown.title
         content.subtitle = shown.subtitle
         content.body = shown.body
