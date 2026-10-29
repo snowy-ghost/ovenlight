@@ -357,9 +357,7 @@ func feedbackNotice(fence string) string {
 // waits was: who waited, a name someone joining with a group invite may have typed, and
 // when stay with the owner's phones and terminal.
 func fenceStatus(out *statusOut, fence string) {
-	for i, f := range out.Sharing.LatestFeedback {
-		out.Sharing.LatestFeedback[i] = fenceGuestText(f, fence)
-	}
+	fenceFeedback(out, fence)
 	for i := range out.Apps {
 		a := &out.Apps[i]
 		a.OwnerName, a.NodeUser = fenced(a.OwnerName, fence), fenced(a.NodeUser, fence)
@@ -380,6 +378,14 @@ func fenceStatus(out *statusOut, fence string) {
 			}
 			v.TwoOwners = fenced2
 		}
+	}
+}
+
+// fenceFeedback fences status's latest feedback as feedback_list does, for fenceStatus and
+// the CLI's JSON, which leaves the rest as the scripts that read it expect.
+func fenceFeedback(out *statusOut, fence string) {
+	for i, f := range out.Sharing.LatestFeedback {
+		out.Sharing.LatestFeedback[i] = fenceGuestText(f, fence)
 	}
 }
 

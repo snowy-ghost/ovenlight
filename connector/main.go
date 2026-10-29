@@ -1028,6 +1028,8 @@ func cmdStatus(args []string) error {
 		return err
 	}
 	if *asJSON {
+		// Its feedback is fenced as the MCP status's is, since agents read it too.
+		fenceFeedback(out, newID())
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(out)
