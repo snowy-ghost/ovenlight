@@ -334,7 +334,8 @@ push service reads none of it ([security.md](security.md#pilot-light)).
 - **Answers:** 200 `{"devices": n}`, the phones it went to, which is 0 while nobody it's
   for has a phone that takes the app's notifications. `phoneLimit`, present when any, is
   the phones it's for that Pilot Light's relay held it back from: it sends a computer's
-  notifications and sleep alerts to at most 10 phones in 30 days, and a phone's place
+  notifications to at most 15 phones in 30 days, with 5 more places kept for its sleep
+  alerts, and a phone's place
   frees up 30 days after its last one, so the owner makes room by removing guests who no
   longer use the app. 400 `bad_request`, 401 for another token, 402 `not_subscribed`
   without the owner's Pilot Light, 429 `rate_limited` with `Retry-After`, and 503
