@@ -209,6 +209,15 @@ data class GuestPerson(val id: String, val name: String, val guests: List<AdminG
         }
 
         /**
+         * Someone already shared with or invited who has the typed name, as the connector
+         * compares it: a new person can't take it.
+         */
+        fun namesake(of: String, list: AdminGuestList): GuestPerson? {
+            val name = of.trimmingWhitespaceAndNewlines()
+            return everyone(list).firstOrNull { it.name.equals(name, ignoreCase = true) }
+        }
+
+        /**
          * Those to offer for another invite: everyone but App Review while a review invite (made
          * in the terminal) is open. Once none is, App Review is a guest like any other, until the
          * review is over and it's revoked.

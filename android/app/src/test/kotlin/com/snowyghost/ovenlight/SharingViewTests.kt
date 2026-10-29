@@ -24,6 +24,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasParent
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -611,10 +612,14 @@ class SharingViewTests {
             .assert(hasParent(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)))
         inDialog("Kim’s device moves with all its apps. Apps see Sam from now on. What was done in an app on this device stays behind.").assertIsDisplayed()
         composeRule.onNodeWithText("Their name, like Sam").performTextInput("Lee")
+        // Lee is someone shared with already, so Move waits rather than being refused after the screen lock.
+        inDialog("Lee is already in the list above. Choose them there, or use a name that tells them apart, like Lee L.").assertIsDisplayed()
+        inDialog("Move").assertIsNotEnabled()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("Lea")
         inDialog("Move").performClick()
         composeRule.waitForIdle()
         inDialog("Someone here is already called Lee").assertIsDisplayed()
-        assertEquals(listOf("Move Kim’s device to Lee"), confirmed)
+        assertEquals(listOf("Move Kim’s device to Lea"), confirmed)
 
         answer = { FetchResponse(200, """{"from":"Kim","to":"Sam","person":"p1","guests":[]}""".toByteArray()) }
         inDialog("Sam").performClick()
@@ -622,7 +627,7 @@ class SharingViewTests {
         composeRule.waitForIdle()
         val moves = requests.filter { it.url.encodedPath == "/v1/guests/n2/move" }
         val bodies = moves.map { request -> Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject.mapValues { it.value.jsonPrimitive.content } }
-        assertEquals(listOf(mapOf("to" to "Lee"), mapOf("person" to "p1")), bodies)
+        assertEquals(listOf(mapOf("to" to "Lea"), mapOf("person" to "p1")), bodies)
         composeRule.onNodeWithText("Who uses Kim’s device?").assertDoesNotExist()
     }
 

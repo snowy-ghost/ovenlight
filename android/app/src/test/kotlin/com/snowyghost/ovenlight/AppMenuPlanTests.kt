@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import java.net.URI
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AppMenuPlanTests {
@@ -64,6 +65,24 @@ class AppMenuPlanTests {
         assertEquals(AppMenuPlan(reportProblem = true, leaveOwner = "Riley"), plan)
         // Android only: with Riley's one app here, Leave would do just what Remove app does.
         assertEquals(AppMenuPlan(reportProblem = true), AppMenuPlan.plan(app, admin = null, listOf(app, other)))
+    }
+
+    /** A name a person already has can't go to a new one: Move waits, rather than asking for the screen lock and then being refused. The words are the invite composer's. */
+    @Test
+    fun testANewNameThatAPersonHasIsATakenName() {
+        val list = AdminGuestList(guests = listOf(guest("Sam")), invites = listOf(invite("Kim", app = "notes")))
+        assertEquals("Sam", GuestPerson.namesake(" sam ", list)?.name)
+        assertEquals("Kim", GuestPerson.namesake("KIM", list)?.name)
+        assertNull(GuestPerson.namesake("Sam L", list))
+        val sam = GuestPerson.everyone(list)[0]
+        assertEquals(
+            "Sam is already in the list above. Choose them there, or use a name that tells them apart, like Sam L.",
+            SharingCopy.namesakeWarning(sam, listed = true, place = "above"),
+        )
+        assertEquals(
+            "Sam already has an invite. Use a name that tells them apart, like Sam L.",
+            SharingCopy.namesakeWarning(sam, listed = false, place = "above"),
+        )
     }
 
     @Test

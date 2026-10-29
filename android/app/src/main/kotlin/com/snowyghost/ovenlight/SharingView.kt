@@ -184,6 +184,11 @@ object SharingCopy {
     const val thisIsSomeoneElse = "This is someone else…"
     const val someoneYouShareWith = "Someone you share with"
     const val someoneNew = "Someone new"
+
+    /** Why a typed name waits: [listed] when the person is among those to choose, [place] where the list is. */
+    fun namesakeWarning(namesake: GuestPerson, listed: Boolean, place: String) =
+        if (listed) "${namesake.name} is already in the list $place. Choose them there, or use a name that tells them apart, like ${namesake.name} L."
+        else "${namesake.name} already has an invite. Use a name that tells them apart, like ${namesake.name} L."
     const val move = "Move"
 
     /**
@@ -844,7 +849,7 @@ class InviteComposer(
     val choices: List<GuestPerson> get() = GuestPerson.invitable(machine.guests)
 
     /** Someone already shared with or invited who has the typed name. */
-    val namesake: GuestPerson? get() = GuestPerson.everyone(machine.guests).firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+    val namesake: GuestPerson? get() = GuestPerson.namesake(trimmed, machine.guests)
 
     /** A new person's name, as Create takes it: one the connector takes ([InviteLink.guestName]). */
     val canCreate: Boolean get() = InviteLink.guestName(trimmed) != null && namesake == null
@@ -1041,9 +1046,7 @@ private fun NewPersonField(composer: InviteComposer, onDone: () -> Unit) {
     // Here, in the dialog's own window, so the field is there to take focus.
     LaunchedEffect(Unit) { focus.requestFocus() }
     val supporting = when {
-        namesake != null -> stringResource(
-            if (composer.choices.any { it.id == namesake.id }) R.string.sharing_namesake_listed else R.string.sharing_namesake_invited, namesake.name,
-        )
+        namesake != null -> SharingCopy.namesakeWarning(namesake, listed = composer.choices.any { it.id == namesake.id }, place = "below")
         trimmed.isEmpty() -> stringResource(R.string.sharing_new_footer_they, app.name)
         else -> stringResource(R.string.sharing_new_footer_named, trimmed, app.name)
     }

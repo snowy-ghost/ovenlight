@@ -421,7 +421,9 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
     // Typing a name is choosing someone new.
     LaunchedEffect(name) { snapshotFlow { name.text.isNotEmpty() }.collect { if (it) chosen = null } }
     val choices = remember(machine) { GuestPerson.invitable(machine.guests).filter { it.id != person.id } }
-    val target = chosen?.let { AdminMoveTarget.Person(it.id) } ?: typed?.let { AdminMoveTarget.New(it) }
+    // Someone already shared with who has the typed name: the connector would refuse the move, after the screen lock.
+    val namesake = if (chosen == null) GuestPerson.namesake(name.text.toString(), machine.guests) else null
+    val target = chosen?.let { AdminMoveTarget.Person(it.id) } ?: typed?.takeIf { namesake == null }?.let { AdminMoveTarget.New(it) }
     val device = SharingCopy.device(person.name, moving.joined)
     fun move() {
         val to = target ?: return
@@ -489,9 +491,13 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
                         name,
                         label = { Text(stringResource(R.string.sharing_their_name)) },
                         lineLimits = TextFieldLineLimits.SingleLine,
-                        isError = problem != null,
+                        isError = problem != null || namesake != null,
                         // A failed move is announced: the connector's words, such as a name already taken.
-                        supportingText = { if (problem != null) FieldWarning(problem) else Text(SharingCopy.moveFooter(device, moving.deviceID, person, chosen, machine.guests)) },
+                        supportingText = {
+                            if (problem != null) FieldWarning(problem)
+                            else if (namesake != null) Text(SharingCopy.namesakeWarning(namesake, listed = choices.any { it.id == namesake.id }, place = "above"))
+                            else Text(SharingCopy.moveFooter(device, moving.deviceID, person, chosen, machine.guests))
+                        },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
                         onKeyboardAction = { move() },
                         modifier = Modifier.fillMaxWidth(),

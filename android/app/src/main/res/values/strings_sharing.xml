@@ -46,8 +46,6 @@
     <string name="sharing_their_name">Their name, like Sam</string>
     <string name="sharing_new_footer_they">They see this name on the invite, and %1$s knows them by it. You send the invite yourself next, by message or QR code. It works once, on one phone, for 7 days.</string>
     <string name="sharing_new_footer_named">%1$s sees this name on the invite, and %2$s knows them by it. You send the invite yourself next, by message or QR code. It works once, on one phone, for 7 days.</string>
-    <string name="sharing_namesake_listed">%1$s is already in the list below. Choose them there, or use a name that tells them apart, like %1$s L.</string>
-    <string name="sharing_namesake_invited">%1$s already has an invite. Use a name that tells them apart, like %1$s L.</string>
     <string name="sharing_shared_with">Someone you’ve shared with</string>
     <string name="sharing_shared_with_footer">Choose someone here and your apps see them as one person, on every device.</string>
     <string name="sharing_add_a_device">Add a device</string>
