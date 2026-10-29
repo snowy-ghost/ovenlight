@@ -5357,6 +5357,24 @@ func TestMailboxFitCountsABodyOnce(t *testing.T) {
 	}
 }
 
+// fit counts a revocation to a slot the index doesn't name as a new name, so copies give
+// way to it in a box with room for one.
+func TestMailboxFitMakesRoomForARevocation(t *testing.T) {
+	was := maxBoxObjects
+	t.Cleanup(func() { maxBoxObjects = was })
+	maxBoxObjects = 1
+	r := &boxRound{tooLarge: map[string]bool{}, outcome: map[string]int{}, drop: map[string]bool{}, unname: map[string]bool{},
+		rec: mailbox.Record{Bodies: map[string]mailbox.Chunk{}, Slots: map[string]mailbox.Slot{}}}
+	r.targets = []*boxTarget{
+		{key: push.BoxManifest + "/alex", app: "coach", man: mailbox.Manifest{Kind: mailbox.KindCopy}},
+		revocation(push.BoxManifest+"/sam", "notes", "notes.tail1.ts.net", mailbox.KindRemoved, nil, nil),
+	}
+	r.fit()
+	if !r.tooLarge["coach"] || len(r.targets) != 1 || !r.targets[0].revocation() {
+		t.Errorf("left out %v, kept %d targets", r.tooLarge, len(r.targets))
+	}
+}
+
 // fit counts what the index will name: a body held only by a dropped slot, and a target on
 // an unnamed slot, are new names.
 func TestMailboxFitCountsOnlyWhatTheIndexNames(t *testing.T) {

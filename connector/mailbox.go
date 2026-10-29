@@ -980,7 +980,8 @@ func (r *boxRound) bodiesSize(app string, targets []*boxTarget) int64 {
 
 // fit leaves out, while the round's names would pass maxBoxObjects, the app whose copies
 // and starters name the most the relay doesn't hold yet. Revocations stay, and so does
-// what the relay holds, which is within it.
+// what the relay holds, which is within it. A revocation to a slot the index doesn't name
+// is a name too, which the copies give way to.
 func (r *boxRound) fit() {
 	held := map[string]bool{} // the bodies the index names already, as names() keeps them
 	for key, slot := range r.rec.Slots {
@@ -997,12 +998,14 @@ func (r *boxRound) fit() {
 		total := len(r.names())
 		counted := map[string]bool{} // the new bodies, which the index names once each
 		for _, t := range r.targets {
+			if !r.named(t.key) {
+				total++
+				if !t.revocation() {
+					more[t.app]++
+				}
+			}
 			if t.revocation() {
 				continue
-			}
-			if !r.named(t.key) {
-				more[t.app]++
-				total++
 			}
 			for _, h := range t.bodies() {
 				if !held[h] && !counted[h] {
