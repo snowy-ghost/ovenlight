@@ -333,7 +333,7 @@ func TestRestartKeepsTheRelaysHold(t *testing.T) {
 // the connector sends the owner's phones one all-clear for it, with the alert's key as
 // its collapse key: none for the relay's repeat or after a restart. A phone it failed for
 // that may pass gets it again, 5 minutes on and doubling, for a day. The alert turned off
-// still sends what's owed, and what its stop owes once the relay answers alertedAt to it.
+// still sends what's owed, and what the check-in that ends its watch owes.
 func TestAllClear(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	ctx := context.Background()
@@ -413,9 +413,9 @@ func TestAllClear(t *testing.T) {
 		t.Fatalf("tries in two days of failures: %d, not 9", n)
 	}
 
-	// The alert turned off still sends the all-clear owed, as the alert it follows went.
-	// Its stop has the relay forget when the alert went, so none follows once it's back
-	// on, unless the stop's answer says when, as the relay's will.
+	// The alert turned off still sends the all-clear owed, as the alert it follows went,
+	// or the newer one the check-in ending its watch owes. Once it's back on, the
+	// check-ins echo that, so the relay answers it no more.
 	alerted(at + 10800)
 	step(heartbeatEvery)
 	n := len(sends())
@@ -440,14 +440,193 @@ func TestAllClear(t *testing.T) {
 	if len(sends()) != n+1 {
 		t.Fatalf("all-clears once the alert is back on: %d", len(sends())-n-1)
 	}
-	relay.mu.Lock()
-	relay.alertedOnStop = true
-	relay.mu.Unlock()
 	alerted(at + 18000)
 	setAlerts(d.pilot, false)
 	step(time.Minute)
 	if len(sends()) != n+2 {
-		t.Fatalf("all-clears for a stop that answers alertedAt: %d, not 1", len(sends())-n-1)
+		t.Fatalf("all-clears for the next alert, its watch ended: %d, not 1", len(sends())-n-1)
+	}
+}
+
+// alertTest is a daemon for the all-clear's tests, with one phone and the purchase, and
+// awake, which runs the heartbeat loop and the all-clear for span, a tick each 30 seconds.
+func alertTest(t *testing.T) (d *daemon, relay *fakeRelay, clock *testClock, phone device, awake func(span time.Duration)) {
+	d, relay, clock = pilotDaemon(t)
+	phone = newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	awake = func(span time.Duration) {
+		for end := clock.now().Add(span); clock.now().Before(end); {
+			clock.add(30 * time.Second)
+			d.pilot.noteAwake()
+			d.heartbeat()
+			d.allClear(context.Background())
+		}
+	}
+	return d, relay, clock, phone, awake
+}
+
+// alertRelay sets what the relay holds of the alert and the answers it loses.
+func alertRelay(relay *fakeRelay, alertedAt int64, lost int) {
+	relay.mu.Lock()
+	defer relay.mu.Unlock()
+	relay.alertedAt, relay.lostAnswers = alertedAt, lost
+}
+
+// A relay that refuses the all-clear's send can be at fault itself, as a bad version or
+// one rolled back is, so the all-clear stays owed, and goes again 5 minutes on.
+func TestAllClearThroughARefusal(t *testing.T) {
+	for _, refusal := range []*push.Error{{Status: http.StatusBadRequest, Code: "bad_request"}, {Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}} {
+		t.Run(refusal.Code, func(t *testing.T) {
+			d, relay, _, phone, awake := alertTest(t)
+			awake(time.Minute)
+			refused := false
+			relay.mu.Lock()
+			relay.refuseFor = func(path string) *push.Error {
+				if path != "/v1/send" || refused {
+					return nil
+				}
+				refused = true
+				return refusal
+			}
+			relay.mu.Unlock()
+			alertRelay(relay, wireT0.Unix()+660, 0)
+			awake(5 * time.Minute)
+			if sends := relay.calls("/v1/send"); len(sends) != 1 || d.pilot.st.AllClear == nil {
+				t.Fatalf("refused: /v1/send calls %d, owed %v", len(sends), d.pilot.st.AllClear)
+			}
+			awake(6 * time.Minute)
+			sends := relay.calls("/v1/send")
+			if len(sends) != 2 || d.pilot.st.AllClear != nil || tokenOf(sends[1].Body["messages"].([]any)[0]) != phone.token {
+				t.Fatalf("after the refusal: /v1/send calls %d, owed %v", len(sends), d.pilot.st.AllClear)
+			}
+		})
+	}
+}
+
+// The relay answers alertedAt until a check-in echoes it, so answers lost on the way back
+// lose no all-clear: the first that comes owes it, saved before the next echoes it, and
+// it goes once.
+func TestAllClearAfterLostAnswers(t *testing.T) {
+	d, relay, _, _, awake := alertTest(t)
+	awake(time.Minute)
+	at := wireT0.Unix() + 660
+	alertRelay(relay, at, 2)
+	awake(6 * time.Minute) // the next check-in and its retry a minute on lose their answers
+	if n, owed := len(relay.calls("/v1/heartbeat")), d.pilot.st.AllClear; n != 3 || owed != nil {
+		t.Fatalf("with the answers lost: %d check-ins, owed %v", n, owed)
+	}
+	awake(10 * time.Minute)
+	beats := relay.calls("/v1/heartbeat")
+	echoed := 0
+	for _, b := range beats {
+		if b.Body["alertedAt"] == float64(at) {
+			echoed++
+		}
+	}
+	relay.mu.Lock()
+	left := relay.alertedAt
+	relay.mu.Unlock()
+	if len(relay.calls("/v1/send")) != 1 || d.pilot.st.AllClear != nil || d.pilot.st.AlertedAt != at || echoed == 0 || left != 0 {
+		t.Fatalf("all-clears %d, owed %v, kept %d, echoed by %d check-ins, the relay still holding %d", len(relay.calls("/v1/send")), d.pilot.st.AllClear, d.pilot.st.AlertedAt, echoed, left)
+	}
+}
+
+// A connector that stops with the alert off ends the watch with the relay's stop, which
+// answers alertedAt as a check-in does: the all-clear it owes is saved, and the next start
+// sends it.
+func TestAllClearAfterAStopWithTheAlertOff(t *testing.T) {
+	d, relay, clock, _, awake := alertTest(t)
+	awake(time.Minute)
+	at := wireT0.Unix() + 660
+	alertRelay(relay, at, 0)
+	if err := setAlerts(d.pilot, false); err != nil {
+		t.Fatal(err)
+	}
+	d.endHeartbeat()
+	if stops := relay.calls("/v1/heartbeat/stop"); len(stops) != 1 || d.pilot.st.Watched != "" {
+		t.Fatalf("stops %d, watched %v", len(stops), d.pilot.st.Watched != "")
+	}
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now, again.wake.boot = relay.URL, clock.now, clock.sinceBoot
+	d.pilot = again
+	awake(time.Minute)
+	if sends := relay.calls("/v1/send"); len(sends) != 1 || again.st.AlertedAt != at {
+		t.Fatalf("all-clears after the stop and a start: %d, kept %d", len(sends), again.st.AlertedAt)
+	}
+}
+
+// A check-in whose answer is lost may have armed the relay's watch where none was: the
+// alert turned off then, or by a start after the process ended, ends that watch.
+func TestAlertOffAfterALostAnswer(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprint("restart ", restart), func(t *testing.T) {
+			d, relay, clock, _, awake := alertTest(t)
+			alertRelay(relay, 0, 1)
+			awake(30 * time.Second)
+			if n := len(relay.calls("/v1/heartbeat")); n != 1 || d.pilot.st.Watched != "" {
+				t.Fatalf("check-ins %d, watched %v", n, d.pilot.st.Watched != "")
+			}
+			if restart {
+				again, err := openPilot(d.stateDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				again.relay.Base, again.now, again.wake.boot = relay.URL, clock.now, clock.sinceBoot
+				d.pilot = again
+			}
+			if err := setAlerts(d.pilot, false); err != nil {
+				t.Fatal(err)
+			}
+			awake(2 * time.Minute)
+			beats := relay.calls("/v1/heartbeat")
+			if last := beats[len(beats)-1]; len(beats) != 2 || len(last.Body["down"].([]any)) != 0 {
+				t.Fatalf("no check-in ended the watch the lost answer may have armed: %d check-ins", len(beats))
+			}
+		})
+	}
+}
+
+// A check-in whose answer is lost may have armed the relay's watch from when it went, so
+// a wake after the last taken check-in's alarm but before that one's checks in at once.
+func TestWakeAfterALostAnswer(t *testing.T) {
+	d, relay, clock, _, awake := alertTest(t)
+	awake(time.Minute)
+	alertRelay(relay, 0, 1)
+	for len(relay.calls("/v1/heartbeat")) < 2 {
+		awake(30 * time.Second)
+	}
+	clock.add(8 * time.Minute) // asleep past the taken check-in's alarm
+	awake(30 * time.Second)
+	if n := len(relay.calls("/v1/heartbeat")); n != 3 || d.pilot.st.Watched == "" {
+		t.Fatalf("no check-in on waking before the alarm the lost answer's check-in set: %d check-ins", n-2)
+	}
+}
+
+// A relay whose Date runs ahead has the computer's alert news on the phones at most
+// relayAhead longer than an honest one: its until, the end of quiet hours, is at most that
+// past the longest quiet hours after the alert would land.
+func TestALyingDateBoundsTheAlert(t *testing.T) {
+	d, relay, clock, phone, awake := alertTest(t)
+	relay.mu.Lock()
+	relay.date = func() time.Time { return clock.now().Add(30 * time.Hour) }
+	relay.mu.Unlock()
+	d.pilot.loc = time.UTC
+	from := clock.now().Add(24 * time.Hour).UTC()
+	quiet := &quietHours{From: fmt.Sprintf("%02d:00", from.Hour()), To: fmt.Sprintf("%02d:00", (from.Hour()+23)%24)}
+	if err := d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: quiet}); err != nil {
+		t.Fatal(err)
+	}
+	awake(6 * time.Minute)
+	beats := relay.calls("/v1/heartbeat")
+	var msg push.DownMessage
+	openMessage(t, phone, beats[len(beats)-1].Body["down"].([]any)[0].(map[string]any)["sealed"].(string), &msg)
+	ahead := time.Unix(max(msg.At, msg.Until), 0).Sub(clock.now())
+	if len(beats) < 2 || ahead <= relayAhead || ahead > relayAhead+maxQuiet+2*heartbeatEvery+time.Minute {
+		t.Fatalf("the alert's news starts %v after it's sealed", ahead)
 	}
 }
 

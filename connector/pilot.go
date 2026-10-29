@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -115,6 +114,10 @@ type pilotState struct {
 	// watch has yet to send its alert (see armedLocked).
 	Took       time.Time `json:"took,omitzero"`
 	QuietUntil time.Time `json:"quietUntil,omitzero"`
+	// Unanswered is the check-in that watches, saved as it goes and kept until the relay
+	// answers one or refuses it: one with no answer may have reached the relay and armed
+	// the watch (see mayWatch).
+	Unanswered *sentCheckIn `json:"unanswered,omitempty"`
 	// Sent is when the connector sent its last check-in, kept as it stops, so the next
 	// process waits out the relay's minute since (see openPilot).
 	Sent time.Time `json:"sent,omitzero"`
@@ -123,6 +126,24 @@ type pilotState struct {
 	// never a failure or a restart. The connector asks on for refusedWhile from its start
 	// (see heartbeat and askRenewal), and after that nothing under a purchase it holds.
 	Refusal *refusal `json:"refusal,omitempty"`
+}
+
+// sentCheckIn is a check-in that watches, under Proof, sent At with quiet hours to
+// QuietUntil (zero for none), or the latest of these over a run with no answer.
+type sentCheckIn struct {
+	Proof      string    `json:"proof"`
+	At         time.Time `json:"at"`
+	QuietUntil time.Time `json:"quietUntil,omitzero"`
+}
+
+// mayWatch is the purchase the relay may be watching this computer under: the one it took
+// a watch under, else the one of a check-in with no answer, else none. The stop, the
+// alert's estimate of the relay's alarm and the check-ins that keep it go by it.
+func (st *pilotState) mayWatch() string {
+	if st.Watched != "" || st.Unanswered == nil {
+		return st.Watched
+	}
+	return st.Unanswered.Proof
 }
 
 // refusal is a purchase's run of refusals: the purchase, and when it began.
@@ -189,10 +210,12 @@ type pilot struct {
 	// watchedElsewhere is whether the relay answered the last check-in 403 not_yours:
 	// another purchase is watching this computer, so it takes none under this one.
 	watchedElsewhere bool
-	// unanswered is the purchase of the last check-in that carried down messages and got
-	// no answer, such as one cut short as the connector stops: it may have reached the
-	// relay and armed the watch, so with nothing watched the stop goes under it.
-	unanswered string
+	// cut is whether the last check-in that watches got no answer in this process, such as
+	// one cut short as the connector stops: it may be on its way still (see stopWatch).
+	cut bool
+	// acked is the AlertedAt last saved, which check-ins and stops echo to the relay as
+	// heard: only once the all-clear it owes is kept.
+	acked int64
 	// lastRefusal is the relay's last refusal of any request, by its code (see
 	// refusalCode), and lastRefusalAt when: the view's.
 	lastRefusal   string
@@ -265,7 +288,7 @@ func openPilot(stateDir string) (*pilot, error) {
 		return nil, err
 	}
 	p.counts = openCounts(stateDir, func() time.Time { return p.now() })
-	p.upWait = allClearWait
+	p.upWait, p.acked = allClearWait, p.st.AlertedAt
 	// The first check-in waits out the relay's minute since the last one sent, and no more.
 	p.lastBeat = p.st.Sent
 	p.dirty.Store(true)
@@ -1154,7 +1177,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	}()
 	p.mu.Lock()
 	proof, held := p.st.Proof, p.heldLocked(p.st.Proof)
-	watched, last, refused, full := p.st.Watched, p.lastBeat, p.refused, p.lineFull
+	watched, last, refused, full := p.st.mayWatch(), p.lastBeat, p.refused, p.lineFull
 	armed, awake, stopFailed := p.armedLocked(now), p.wake.awake, p.stopFailed
 	quiet := p.st.Quiet
 	// A refusal while the relay may hold a watch can be its own fault, a bad version or
@@ -1364,20 +1387,25 @@ func (p *pilot) alertKey() (string, error) {
 	return p.st.AlertKey, nil
 }
 
-// armedLocked is whether the relay's watch has yet to send its alert, which it does two
-// check-ins and a minute after the last it took, or after the end of quiet hours that
+// armedLocked is whether the relay's watch may have yet to send its alert, which it does
+// two check-ins and a minute after the last it took, or after the end of quiet hours that
 // check-in sent: a computer that sleeps through them and wakes just after checks in at
 // once. p.mu is held.
 func (p *pilot) armedLocked(now time.Time) bool {
-	return p.st.Watched != "" && now.Before(p.alarmLocked())
+	return p.st.mayWatch() != "" && now.Before(p.alarmLocked())
 }
 
-// alarmLocked is when the relay's watch sends its alert, unless a check-in comes first.
-// p.mu is held.
+// alarmLocked is when the relay's watch sends its alert, unless a check-in comes first:
+// the latest it may, a check-in with no answer counted as taken. p.mu is held.
 func (p *pilot) alarmLocked() time.Time {
-	from := p.st.Took
-	if p.st.QuietUntil.After(from) {
-		from = p.st.QuietUntil // the relay waits from there
+	from, ends := p.st.Took, []time.Time{p.st.QuietUntil} // the relay waits from the end of quiet hours
+	if u := p.st.Unanswered; u != nil {
+		ends = append(ends, u.At, u.QuietUntil)
+	}
+	for _, t := range ends {
+		if t.After(from) {
+			from = t
+		}
 	}
 	return from.Add(2*p.every + time.Minute)
 }
@@ -1386,7 +1414,7 @@ func (p *pilot) alarmLocked() time.Time {
 // under proof keeps from alerting: one armed here, under no other purchase's watch, with
 // proof's run of refusals, if any, under refusedWhile old. p.mu is held.
 func (p *pilot) mayHoldLocked(proof string, now time.Time) bool {
-	return p.st.Watched != "" && !p.watchedElsewhere && p.recentLocked(proof, now)
+	return p.st.mayWatch() != "" && !p.watchedElsewhere && p.recentLocked(proof, now)
 }
 
 // lineKey names a check-in by its purchase and the phones its down messages go to.
@@ -1403,13 +1431,31 @@ func lineKey(proof string, phones []keyed) string {
 // and quietUntil is in the relay's time, skew ahead of the computer's. It reports whether
 // the relay took it.
 func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing, line string, now time.Time, at int64, quietUntil time.Time, skew time.Duration) bool {
-	beat, err := p.relay.Heartbeat(ctx, proof, p.connectorID(), p.every, quietUntil, down)
+	p.mu.Lock()
+	heard, prior := p.acked, p.st.Unanswered
+	if len(down) > 0 {
+		sent := &sentCheckIn{Proof: proof, At: now}
+		if !quietUntil.IsZero() {
+			sent.QuietUntil = quietUntil.Add(-skew)
+		}
+		if prior != nil {
+			sent.At, sent.QuietUntil = maxOf(sent.At, prior.At), maxOf(sent.QuietUntil, prior.QuietUntil)
+		}
+		st := p.st
+		st.Unanswered = sent
+		if err := jsonfile.Save(p.path, st); err != nil {
+			log.Printf("Pilot Light: %v", err)
+		}
+		p.st = st
+	}
+	p.mu.Unlock()
+	beat, err := p.relay.Heartbeat(ctx, proof, p.connectorID(), p.every, quietUntil, down, heard)
 	watching, held := beat.Watching, beat.Refused
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastBeat = now
 	st := p.st
-	p.unanswered, p.stopFailed = "", false
+	p.cut, p.stopFailed = false, false
 	switch {
 	case err == nil:
 		if len(held) != p.sleepHeld {
@@ -1420,16 +1466,16 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if len(down) > 0 && len(held) == len(down) {
 			p.lineFull = line
 		}
-		st.Watched, st.Took, st.QuietUntil = "", time.Time{}, time.Time{}
+		st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
 		if watching {
 			st.Watched, st.Took = proof, now
 			if !quietUntil.IsZero() {
 				st.QuietUntil = quietUntil.Add(-skew)
 			}
 		}
-		// The relay delivered the sleep alert since, as it answers a check-in: an
-		// all-clear follows, once each, to the phones the alert went to. allClear drops it
-		// with the purchase gone.
+		// The relay delivered the sleep alert since, as it answers until a check-in or stop
+		// echoes it: an all-clear follows, once each, to the phones the alert went to,
+		// owed in the state before the echo goes. allClear drops it with the purchase gone.
 		p.oweAllClearLocked(&st, beat.AlertedAt, at, now)
 		var to []string
 		for i, out := range down {
@@ -1456,27 +1502,35 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			// stays, and the stop goes again each minute, until the run passes
 			// refusedWhile or another purchase is watching.
 			if elsewhere || now.Sub(st.Refusal.At) >= refusedWhile {
-				st.Watched, st.Took, st.QuietUntil = "", time.Time{}, time.Time{}
+				st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
 			}
 		} else {
+			st.Unanswered = prior // the relay armed nothing with this one
 			p.refused, p.watchedElsewhere = proof, elsewhere
 		}
 	default:
 		log.Printf("Pilot Light: checking in with the relay: %v", err)
 		p.dirty.Store(true) // again in a minute
-		p.stopFailed = len(down) == 0
-		if len(down) > 0 {
-			p.unanswered = proof
-		}
+		p.stopFailed, p.cut = len(down) == 0, len(down) > 0
 		return false
 	}
-	if !reflect.DeepEqual(st, p.st) {
+	if !reflect.DeepEqual(st, p.st) || st.AlertedAt != p.acked {
 		if err := jsonfile.Save(p.path, st); err != nil {
 			log.Printf("Pilot Light: %v", err)
+		} else {
+			p.acked = st.AlertedAt
 		}
 		p.st = st
 	}
 	return err == nil
+}
+
+// maxOf is the later of a and b.
+func maxOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // refusedForGood reports whether the relay turned a request down for a reason another
@@ -1528,7 +1582,7 @@ func (p *pilot) end() { p.endOnce.Do(func() { close(p.ending) }) }
 // With nothing watched it does nothing.
 func (p *pilot) stopWatch() error {
 	p.mu.Lock()
-	watched, cut := cmp.Or(p.st.Watched, p.unanswered), p.unanswered != ""
+	watched, cut, heard := p.st.mayWatch(), p.cut, p.acked
 	p.mu.Unlock()
 	if watched == "" {
 		return nil
@@ -1538,29 +1592,33 @@ func (p *pilot) stopWatch() error {
 		// not certain, to reach the relay before the stop, which refuses it then.
 		time.Sleep(stopAfterCut)
 	}
-	if err := sendStop(p.relay, watched, p.connectorID()); err != nil {
+	alertedAt, err := sendStop(p.relay, watched, p.connectorID(), heard)
+	if err != nil {
 		return err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.unanswered = ""
+	p.cut = false
 	st := p.st
-	st.Watched, st.Took, st.QuietUntil = "", time.Time{}, time.Time{}
+	st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
+	p.oweAllClearLocked(&st, alertedAt, 0, p.now().Round(0)) // as a check-in's answer would
 	if err := jsonfile.Save(p.path, st); err != nil {
 		return err
 	}
-	p.st = st
+	p.st, p.acked = st, st.AlertedAt
 	return nil
 }
 
-// sendStop tells the relay to stop the watch held under proof for this connector.
-func sendStop(relay *push.Relay, proof, connector string) error {
+// sendStop tells the relay to stop the watch held under proof for this connector, echoing
+// heard, and returns the alertedAt it answers.
+func sendStop(relay *push.Relay, proof, connector string, heard int64) (int64, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := relay.Stop(ctx, proof, connector); err != nil && !refusedForGood(err) {
-		return fmt.Errorf("telling the relay this connector is stopping: %w", err)
+	beat, err := relay.Stop(ctx, proof, connector, heard)
+	if err != nil && !refusedForGood(err) {
+		return 0, fmt.Errorf("telling the relay this connector is stopping: %w", err)
 	}
-	return nil
+	return beat.AlertedAt, nil
 }
 
 // awaitHeartbeatEnd waits, a few seconds at most, for the heartbeat loop's last request,

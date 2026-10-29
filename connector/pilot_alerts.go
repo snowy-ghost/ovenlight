@@ -368,11 +368,11 @@ type owedAllClear struct {
 	To    []string  `json:"to,omitempty"`
 }
 
-// oweAllClearLocked notes an all-clear for the relay's alertedAt of a check-in it took,
-// once each, owed to the phones the alert went to (all of them when none are recorded).
+// oweAllClearLocked notes an all-clear for the alertedAt a check-in's or stop's answer
+// carried, once each, owed to the phones the alert went to (all of them when none are recorded).
 // The phones order a computer's alert and all-clear by at, and a tie goes to the alert:
 // it takes at, the stamp of the alert the check-in carried, newer than any the relay
-// sent before, or a stamp of its own after a stop. alertedAt only tells one alert from
+// sent before, or a stamp of its own after an empty check-in or a stop. alertedAt only tells one alert from
 // the next. p.mu is held.
 func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt, at int64, now time.Time) {
 	if alertedAt == 0 || alertedAt == st.AlertedAt {
@@ -397,8 +397,8 @@ func (p *pilot) settleAllClearLocked(id string) {
 }
 
 // allClear sends the all-clear owed to the owner's phones through the relay's send, under
-// the purchase, and to a phone it failed for that may pass again, 5 minutes on and
-// doubling, for a day, waiting meanwhile while no phone owed it is reachable, as at a start
+// the purchase, and again to each phone it reached none of, the relay's refusal included,
+// unless the push service failed it for good, 5 minutes on and doubling, for a day, waiting meanwhile while no phone owed it is reachable, as at a start
 // before the config is read. It skips notify's limiter: it follows a sleep alert, one a
 // check-in at most. It goes with the sleep alert turned off too, which leaves the alert
 // sent standing otherwise.
@@ -438,9 +438,7 @@ func (d *daemon) allClear(ctx context.Context) {
 	for i, out := range outs {
 		switch {
 		case i >= len(results):
-			if !refusedForGood(err) {
-				again = append(again, out.To.ID())
-			}
+			again = append(again, out.To.ID())
 		case results[i].Status == push.StatusGone:
 			gone = append(gone, out.To)
 		case results[i].Status == push.StatusFailed && results[i].Passing:

@@ -141,21 +141,23 @@ const (
 	SleepLinePhones = LinePhones + SleepPlaces
 )
 
-// Beat is the relay's answer to a check-in.
+// Beat is the relay's answer to a check-in, or a stop's AlertedAt.
 type Beat struct {
 	Watching bool `json:"watching"`
 	// Refused is the down messages, by index, the relay won't send: phones past its
 	// line of SleepLinePhones.
 	Refused []int `json:"refused"`
 	// AlertedAt is when the relay delivered this computer's sleep alert, in Unix seconds,
-	// on the check-in it takes after that and the one after it: none otherwise.
+	// on every check-in and stop after that until one echoes it as heard: none otherwise.
 	AlertedAt int64 `json:"alertedAt"`
 }
 
 // Heartbeat checks in for the next every, with the sleep alert the relay sends if no
 // check-in follows in time. With no down messages the relay stops watching. A quietUntil
-// that isn't zero holds the alert until every twice and a minute after it.
-func (r *Relay) Heartbeat(ctx context.Context, proof, connector string, every time.Duration, quietUntil time.Time, down []Outgoing) (Beat, error) {
+// that isn't zero holds the alert until every twice and a minute after it. A heard that
+// isn't zero is the AlertedAt the connector last heard and keeps, which the relay then
+// answers no more.
+func (r *Relay) Heartbeat(ctx context.Context, proof, connector string, every time.Duration, quietUntil time.Time, down []Outgoing, heard int64) (Beat, error) {
 	if down == nil {
 		down = []Outgoing{}
 	}
@@ -163,15 +165,24 @@ func (r *Relay) Heartbeat(ctx context.Context, proof, connector string, every ti
 	if !quietUntil.IsZero() {
 		body["quietUntil"] = quietUntil.Unix()
 	}
+	if heard != 0 {
+		body["alertedAt"] = heard
+	}
 	var beat Beat
 	err := r.post(ctx, "/v1/heartbeat", proof, body, &beat)
 	return beat, err
 }
 
 // Stop tells the relay to stop watching the connector, as for an uninstall, so no sleep
-// alert follows.
-func (r *Relay) Stop(ctx context.Context, proof, connector string) error {
-	return r.post(ctx, "/v1/heartbeat/stop", proof, map[string]any{"connector": connector}, nil)
+// alert follows. It answers AlertedAt and takes heard as Heartbeat does.
+func (r *Relay) Stop(ctx context.Context, proof, connector string, heard int64) (Beat, error) {
+	body := map[string]any{"connector": connector}
+	if heard != 0 {
+		body["alertedAt"] = heard
+	}
+	var beat Beat
+	err := r.post(ctx, "/v1/heartbeat/stop", proof, body, &beat)
+	return beat, err
 }
 
 // post sends body, with the proof, as JSON.

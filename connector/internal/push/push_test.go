@@ -503,27 +503,32 @@ func TestRelayClient(t *testing.T) {
 		t.Fatalf("a message's address: %s", to)
 	}
 
-	if beat, err := r.Heartbeat(ctx, "apple:jws", "conn", 5*time.Minute, time.Time{}, nil); err != nil || beat.Watching || beat.Refused != nil || beat.AlertedAt != 0 {
+	if beat, err := r.Heartbeat(ctx, "apple:jws", "conn", 5*time.Minute, time.Time{}, nil, 0); err != nil || beat.Watching || beat.Refused != nil || beat.AlertedAt != 0 {
 		t.Fatalf("empty heartbeat: %+v, %v", beat, err)
 	}
 	if hb := got[len(got)-1]; hb["every"] != float64(300) || hb["down"] == nil {
 		t.Fatalf("heartbeat body = %v", hb)
 	} else if _, ok := hb["quietUntil"]; ok {
 		t.Fatalf("a check-in outside quiet hours sent quietUntil: %v", hb)
+	} else if _, ok := hb["alertedAt"]; ok {
+		t.Fatalf("a check-in that heard no alert echoed one: %v", hb)
 	}
-	// Quiet hours go as Unix seconds, a down message's collapse key as given, and the
-	// relay's alertedAt comes back.
+	// Quiet hours go as Unix seconds, a down message's collapse key as given, the
+	// alertedAt heard as sent, and the relay's alertedAt comes back.
 	down := []Outgoing{{To: *apns("01"), Sealed: "s", Collapse: "AAECAwQFBgcICQoLDA0ODw"}, {To: *apns("02"), Sealed: "s"}}
-	if beat, err := r.Heartbeat(ctx, "apple:jws", "conn", time.Minute, until, down); err != nil || !beat.Watching || !slices.Equal(beat.Refused, []int{1}) || beat.AlertedAt != 1760300000 {
+	if beat, err := r.Heartbeat(ctx, "apple:jws", "conn", time.Minute, until, down, 1760200000); err != nil || !beat.Watching || !slices.Equal(beat.Refused, []int{1}) || beat.AlertedAt != 1760300000 {
 		t.Fatalf("heartbeat: %+v, %v", beat, err)
 	}
 	hb := got[len(got)-1]
 	sent := hb["down"].([]any)
-	if hb["quietUntil"] != float64(until.Unix()) || sent[0].(map[string]any)["collapse"] != "AAECAwQFBgcICQoLDA0ODw" || sent[1].(map[string]any)["collapse"] != nil {
+	if hb["quietUntil"] != float64(until.Unix()) || hb["alertedAt"] != float64(1760200000) || sent[0].(map[string]any)["collapse"] != "AAECAwQFBgcICQoLDA0ODw" || sent[1].(map[string]any)["collapse"] != nil {
 		t.Fatalf("heartbeat body = %v", hb)
 	}
 
-	err = r.Stop(ctx, "apple:jws", "conn")
+	_, err = r.Stop(ctx, "apple:jws", "conn", 1760300000)
+	if got[len(got)-1]["alertedAt"] != float64(1760300000) {
+		t.Fatalf("stop body = %v", got[len(got)-1])
+	}
 	var e *Error
 	if !errors.As(err, &e) || e.Status != 429 || e.RetryAfter != 30*time.Second || e.Code != CodeRateLimited || e.Error() != "the relay answered 429 rate_limited" {
 		t.Fatalf("Stop = %#v", err)
@@ -552,7 +557,7 @@ func TestRelayRefusalIsBounded(t *testing.T) {
 	} {
 		code, after = c.code, c.after
 		var e *Error
-		if err := r.Stop(context.Background(), "apple:jws", "conn"); !errors.As(err, &e) || e.Code != c.want || strings.Contains(e.Error(), "Ignore") ||
+		if _, err := r.Stop(context.Background(), "apple:jws", "conn", 0); !errors.As(err, &e) || e.Code != c.want || strings.Contains(e.Error(), "Ignore") ||
 			e.RetryAfter <= 0 || e.RetryAfter > 24*time.Hour {
 			t.Errorf("code %q, Retry-After %s: %#v", c.code, c.after, err)
 		}
@@ -732,7 +737,7 @@ func TestRelayFollowsNoRedirect(t *testing.T) {
 	defer srv.Close()
 	r := &Relay{Base: srv.URL}
 	var e *Error
-	if err := r.Stop(context.Background(), "apple:jws", "conn"); !errors.As(err, &e) || e.Status != http.StatusPermanentRedirect {
+	if _, err := r.Stop(context.Background(), "apple:jws", "conn", 0); !errors.As(err, &e) || e.Status != http.StatusPermanentRedirect {
 		t.Errorf("Stop: %v", err)
 	}
 	if elsewhere.Load() != 0 {
