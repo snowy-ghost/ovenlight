@@ -63,6 +63,21 @@ func apiContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), apiTimeout)
 }
 
+// opContext is for an API call that may run under opMu: it ends after timeout, or as the
+// connector stops, so shutdown, which takes opMu, waits only for the call to return.
+func (d *daemon) opContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	stop := d.stopping()
+	go func() {
+		select {
+		case <-stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
 // withAuthHint says what to run when the API turned the credential down.
 func withAuthHint(err error) error {
 	if tsapi.IsUnauthorized(err) {
@@ -77,7 +92,7 @@ func (d *daemon) mintAppKey(slug string) (tsapi.Key, error) {
 	if err != nil {
 		return tsapi.Key{}, err
 	}
-	ctx, cancel := apiContext()
+	ctx, cancel := d.opContext(apiTimeout)
 	defer cancel()
 	return newAppKey(ctx, api, slug, []string{policy.AppTag(slug)})
 }
@@ -121,7 +136,7 @@ func (d *daemon) mintOwnerKey(slug, owner string) (tsapi.Key, error) {
 	if err != nil {
 		return tsapi.Key{}, err
 	}
-	ctx, cancel := apiContext()
+	ctx, cancel := d.opContext(apiTimeout)
 	defer cancel()
 	key, err := newAppKey(ctx, api, slug, nil)
 	if err != nil {
@@ -983,7 +998,7 @@ func (d *daemon) makeShareable(slug string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := d.opContext(2 * time.Minute)
 	defer cancel()
 	key, err := newAppKey(ctx, api, slug, []string{policy.AppTag(slug)})
 	if err != nil {

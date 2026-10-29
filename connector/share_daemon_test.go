@@ -2547,6 +2547,34 @@ func TestShutdownEndsTaggedWait(t *testing.T) {
 	}
 }
 
+// Shutdown ends a reload's key mint, which holds opMu, instead of waiting out the API's
+// timeout past what launchd waits for the exit.
+func TestShutdownEndsAKeyMint(t *testing.T) {
+	d, f := testDaemon(t)
+	lockNodes(t, d)
+	cfg := d.cfg
+	cfg.Apps = append(slices.Clone(cfg.Apps), App{Name: "Notes", Slug: "notes", Port: 4400, Shareable: true})
+	if err := cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	blocked, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f.BeforeCreateKey = sync.OnceFunc(func() { close(blocked); <-release })
+	go d.reload()
+	select {
+	case <-blocked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reload never minted a key")
+	}
+	done := make(chan struct{})
+	go func() { d.shutdown(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("shutdown waited on the key mint")
+	}
+}
+
 // Shutdown closes the apps' nodes all at once, since each can take seconds: with every
 // node's close held at its log file, every node has still begun closing.
 func TestShutdownClosesNodesTogether(t *testing.T) {
