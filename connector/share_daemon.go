@@ -1053,8 +1053,11 @@ func (d *daemon) syncLoop() {
 	}
 }
 
-// syncOnce reconciles the guest records with the tailnet's device list.
+// syncOnce reconciles the guest records with the tailnet's device list, one sync at a
+// time: the loop, a reload and the control command each call it.
 func (d *daemon) syncOnce() string {
+	d.syncMu.Lock()
+	defer d.syncMu.Unlock()
 	// Records an unpublished app gained after its reload (an invite minted meanwhile) go
 	// here; the reconcile and spent keys below take care of their devices and keys.
 	d.retireUnpublished()
@@ -1088,7 +1091,9 @@ func (d *daemon) syncOnce() string {
 	}
 	ctx, cancel := apiContext()
 	defer cancel()
-	fetched := time.Now()
+	d.sh.mu.Lock()
+	fetched := d.sh.now()
+	d.sh.mu.Unlock()
 	devices, err := api.Devices(ctx)
 	if err != nil {
 		return setErr(err)
@@ -1145,8 +1150,8 @@ func (d *daemon) syncOnce() string {
 	// A device the list doesn't hold no longer reaches the apps whose node it holds, as an
 	// owner's lost phone deleted in the admin console: its registrations go, but for one
 	// made since the list came. As with guests (see missed), one list may be incomplete, so
-	// they go on the second list in a row that lacks the device, and a device that
-	// reappears is kept. The note is its own, not missed: it spans every registered device,
+	// they go on a list fetched relistAfter or more after the first in a row that lacks the
+	// device, and a device that reappears is kept. The note is its own, not missed: it spans every registered device,
 	// owner phones included, by the apps whose node the list holds.
 	listed := func(id string) bool {
 		return id != "" && slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return dev.NodeID == id })
@@ -1158,14 +1163,18 @@ func (d *daemon) syncOnce() string {
 	d.sh.mu.Lock()
 	before := d.sh.pushMissed
 	d.sh.mu.Unlock()
-	missed := map[[2]string]bool{}
+	missed := map[[2]string]time.Time{}
 	d.sweepPush(func(reg push.Registration) bool {
 		if !held[reg.App] || listed(reg.Device) || reg.Updated.After(fetched) {
 			return true
 		}
 		key := [2]string{reg.App, reg.Device}
-		missed[key] = true
-		return !before[key]
+		first, seen := before[key]
+		if seen && fetched.Sub(first) >= relistAfter {
+			return false
+		}
+		missed[key] = cmp.Or(first, fetched)
+		return true
 	})
 	d.sh.mu.Lock()
 	d.sh.pushMissed = missed

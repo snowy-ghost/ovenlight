@@ -485,6 +485,7 @@ func TestSyncRemovesDeletedGuests(t *testing.T) {
 	if msg := d.syncOnce(); !strings.Contains(msg, "0 guests removed") || d.sh.guestFor("nSam", "coach") == nil {
 		t.Errorf("first sync: %s", msg)
 	}
+	advance(d, reconcileEvery)
 	msg := d.syncOnce()
 	if !strings.Contains(msg, "1 guests removed") || d.sh.guestFor("nSam", "coach") != nil {
 		t.Errorf("sync: %s", msg)
@@ -502,6 +503,40 @@ func TestSyncRemovesDeletedGuests(t *testing.T) {
 	os.Remove(credentialsPath(d.configPath))
 	if msg := d.syncOnce(); !strings.Contains(msg, "no Tailscale API credential") || d.guestList().SyncError != "" {
 		t.Errorf("no credential: %s, %q", msg, d.guestList().SyncError)
+	}
+}
+
+// advance moves the clock the guest sync goes by on by dur.
+func advance(d *daemon, dur time.Duration) {
+	d.sh.mu.Lock()
+	defer d.sh.mu.Unlock()
+	now := d.sh.now
+	d.sh.now = func() time.Time { return now().Add(dur) }
+}
+
+// Syncs seconds apart, as a reload's and a control request's, may see one glitch twice, so
+// a guest goes only on a list fetched relistAfter after the first that lacked the device.
+func TestSyncRemovesAGuestOnlyOnALaterList(t *testing.T) {
+	d, f := testDaemon(t)
+	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	link, _ := parseInviteLink(res.Link)
+	claim(t, d, samDev, link.Key)
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
+	f.Mu.Unlock()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() { d.syncOnce() })
+	}
+	wg.Wait()
+	d.syncOnce()
+	if d.sh.guestFor("nSam", "coach") == nil {
+		t.Fatal("removed by lists seconds apart")
+	}
+	advance(d, relistAfter)
+	d.syncOnce()
+	if d.sh.guestFor("nSam", "coach") != nil {
+		t.Error("kept on a list fetched relistAfter after the first miss")
 	}
 }
 

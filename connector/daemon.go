@@ -69,6 +69,7 @@ type daemon struct {
 	trial *trial   // the last update's trial, while this binary is on it
 
 	synced chan struct{} // closed once the first guest sync ends (see mailboxLoop)
+	syncMu sync.Mutex    // one guest sync at a time (see syncOnce)
 
 	// exits takes why the connector exits through its normal shutdown for the service to
 	// start the binary in bin, after a swap or a rollback.
