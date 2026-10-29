@@ -170,9 +170,9 @@ None of this is required: an app without it is still listed, by name.
   answered with `Content-Disposition: attachment` or a type WebKit can't show all open the
   share sheet, where the person can save the file to Files or send it on. An
   `<a download>` link works in the app's own frames too, but not in a frame from another
-  host. In a frame, an attachment or a type WebKit can't show loads as WebKit would, never
-  raising the share sheet. Downloads come only from the app's own host, and are refused
-  while Ovenlight is locked.
+  origin. In a frame, an attachment or a type WebKit can't show loads as WebKit would, never
+  raising the share sheet. Downloads come only from the app's own origin (scheme, host and
+  port), and are refused while Ovenlight is locked.
 - **No service workers.** WebKit runs service workers in an app like Ovenlight only on
   domains it lists when it's built, and an owner's tailnet can't be known in advance. While
   the app's computer can't be reached, Ovenlight shows its Keep Warm copy instead, if it has
@@ -181,13 +181,13 @@ None of this is required: an app without it is still listed, by name.
   their own origin, get it without a second prompt (iOS still asks once). The camera,
   shared apps and any other app get Ovenlight's own question. While Ovenlight is locked,
   no page gets either, and locking stops any stream already running.
-- **Other websites**: a main-frame navigation to any other host opens in a Safari sheet,
-  not in the app's view. `window.open` and `target=_blank` to the app's own host load in
-  the same view; no second window opens. So sign-in flows that redirect through another
-  site, or rely on a popup and `window.opener`, don't return to the app. Tailscale's
-  sign-in and admin hosts, a custom control host, loopback, private, link-local and
-  tailnet IP addresses and `localhost` names are refused
-  ([What doesn't work](building-apps.md#what-doesnt-work)).
+- **Other websites**: a main-frame navigation to any other origin opens in a Safari sheet,
+  not in the app's view. `window.open` and `target=_blank` from the app's own pages to the
+  app's own origin (scheme, host and port) load in the same view; no second window opens.
+  So sign-in flows that redirect through another site, or rely on a popup and
+  `window.opener`, don't return to the app. Tailscale's sign-in and admin hosts, a custom
+  control host, loopback, private, link-local and tailnet IP addresses and `localhost`
+  names are refused ([What doesn't work](building-apps.md#what-doesnt-work)).
 - **Dialogs in a row**: the page's alerts, confirms and prompts count together with what
   it raises of Ovenlight's own (a camera or microphone question, a share sheet, a Safari
   sheet, another app a link opens), each within a second of the last one closing. Past
@@ -218,7 +218,7 @@ None of this is required: an app without it is still listed, by name.
   and follows no redirect, so a file that a form's POST answers doesn't arrive. A `blob:`
   or `data:` download needs an `<a download>` click in a frame of the app's own origin, up
   to 32 MB for a blob and 2 MB for a data URL. Downloads come only from the app's own
-  host, and are refused while Ovenlight is locked.
+  origin, and are refused while Ovenlight is locked.
 - **No service workers.** WebView would run them, so Ovenlight's page script hides
   `navigator.serviceWorker`, as on iPhone, though a frame's first, empty
   document has them until its own page loads. While the app's computer can't be reached,
