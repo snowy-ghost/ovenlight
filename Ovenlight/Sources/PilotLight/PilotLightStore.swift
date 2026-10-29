@@ -1098,9 +1098,16 @@ struct SleepAlertSheet: View {
     /// A save the computer didn't answer, rather than one it refused.
     static func unanswered(_ error: Error) -> Bool { (error as? AdminError ?? .unreachable) == .unreachable }
 
-    /// The settings as changed here once a save of `wanted` has ended: the computer's answer
-    /// shows, unless an edit made since is still to be saved.
-    static func settled(_ changed: SleepAlert?, after wanted: SleepAlert) -> SleepAlert? { changed == wanted ? nil : changed }
+    /// The settings as changed here once a save of `wanted` has ended, with the computer's
+    /// `answer`: that shows, unless an edit made since is still to be saved, or a quiet window
+    /// the connector would refuse is (it stays on top of the answer, with its reason).
+    static func settled(_ changed: SleepAlert?, after wanted: SleepAlert, answer: SleepAlert) -> SleepAlert? {
+        guard changed == wanted else { return changed }
+        guard let quiet = wanted.quiet, quiet.problem != nil else { return nil }
+        var shown = answer
+        shown.quiet = quiet
+        return shown
+    }
 
     private var status: PilotLightStatus? {
         if case .status(let status) = store.computers[host] { status } else { nil }
@@ -1198,7 +1205,7 @@ struct SleepAlertSheet: View {
             await before?.value
             guard let status = self.status, let wanted = changed else { return }
             guard let body = SleepAlert.change(from: SleepAlert(status), to: wanted) else {
-                changed = Self.settled(changed, after: wanted)
+                changed = Self.settled(changed, after: wanted, answer: SleepAlert(status))
                 return
             }
             do {
@@ -1207,7 +1214,7 @@ struct SleepAlertSheet: View {
             } catch {
                 failure = Self.unanswered(error) ? PilotLightCopy.changeWhileOnline(status.computer, apps: apps) : AdminError.message(for: error)
             }
-            changed = Self.settled(changed, after: wanted)
+            changed = Self.settled(changed, after: wanted, answer: SleepAlert(self.status ?? status))
         }
     }
 }
