@@ -458,18 +458,31 @@ object NavigationPolicy {
      * computer, such as its node's admin API, is another site.
      */
     fun isAppOrigin(url: URI, appURL: URI): Boolean {
-        val page = if (url.scheme.equals("blob", ignoreCase = true)) uri(url.toString().drop("blob:".length)) else url
+        val page = pageOf(url)
         return page != null && origin(page)?.equals(origin(appURL)) == true
     }
 
+    /** The page that made a blob URL, else [url] itself. */
+    private fun pageOf(url: URI): URI? =
+        if (url.scheme.equals("blob", ignoreCase = true)) uri(url.toString().drop("blob:".length)) else url
+
+    /** What [otherHost] returns for a frame with no origin to name. */
+    const val UNNAMED_FRAME = ""
+
     /**
-     * How a question names the frame at [origin] when it isn't the app's own: its host, and its
-     * port when one is written (another port of the app's computer is another site). Null for
-     * the app itself, and for an address that can't be read, which the app answers for.
+     * How a question names the frame at [origin]: null only when its origin can be read and is
+     * the app's own, else its host, and its port when one is written (another port of the app's
+     * computer is another site). A blob URL is of the page that made it. A frame whose address
+     * can't be read ([origin] null), or has no host to name (data:, about:), is [UNNAMED_FRAME],
+     * never taken for the app.
      */
     fun otherHost(origin: URI?, appURL: URI): String? {
-        if (origin == null || isAppOrigin(origin, appURL)) return null
-        return origin.host.orEmpty() + if (origin.port != -1) ":${origin.port}" else ""
+        if (origin == null) return UNNAMED_FRAME
+        if (isAppOrigin(origin, appURL)) return null
+        val page = pageOf(origin)
+        val host = page?.takeIf { it.scheme?.lowercase() !in setOf("data", "about") }?.host?.takeIf { it.isNotEmpty() }
+            ?: return UNNAMED_FRAME
+        return host + if (page.port != -1) ":${page.port}" else ""
     }
 
     private fun origin(url: URI): Triple<String, String, Int>? {

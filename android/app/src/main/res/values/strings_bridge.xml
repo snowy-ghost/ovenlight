@@ -7,6 +7,10 @@
     <string name="capture_frame_camera">%1$s, inside %2$s, wants to use the camera</string>
     <string name="capture_frame_microphone">%1$s, inside %2$s, wants to use the microphone</string>
     <string name="capture_frame_both">%1$s, inside %2$s, wants to use the camera and microphone</string>
+    <!-- The same for a frame with no address to name (a data: or about: page): the app's name. -->
+    <string name="capture_unnamed_frame_camera">A frame in %1$s wants to use the camera</string>
+    <string name="capture_unnamed_frame_microphone">A frame in %1$s wants to use the microphone</string>
+    <string name="capture_unnamed_frame_both">A frame in %1$s wants to use the camera and microphone</string>
     <string name="capture_allow">Allow</string>
     <string name="capture_dont_allow">Don’t allow</string>
     <!-- When Android refuses without asking: turned off for Ovenlight in Settings. -->
