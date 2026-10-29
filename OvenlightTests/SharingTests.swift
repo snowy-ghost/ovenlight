@@ -253,6 +253,23 @@ final class MembershipTests: XCTestCase {
         XCTAssertFalse(NodeManager.hasNoLogin(in: dir), "unreadable")
     }
 
+    /// A node started only to log out takes no traffic: it doesn't poll, so no look or hook runs for
+    /// a device that is leaving.
+    @MainActor
+    func testTheNodeStartedOnlyToLogOutDoesntPoll() async throws {
+        let id = "log-out-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test") }
+        var polling: Bool?
+        node.sendLogout = { [weak node] _ in polling = node?.pollTask != nil }
+        await node.logOutAndForget()
+        XCTAssertEqual(polling, false, "the logout was sent by a node that was started")
+        XCTAssertFalse(node.isRunning)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
+    }
+
     func testJoinKeyOnlyUntilJoined() {
         var membership = Membership(invite: invite())
         XCTAssertNil(membership.joinKey)
