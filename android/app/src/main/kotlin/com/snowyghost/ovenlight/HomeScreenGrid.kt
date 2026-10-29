@@ -20,6 +20,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -657,6 +658,8 @@ private fun OfflineBadge(opensCopy: Boolean, modifier: Modifier = Modifier) {
 private fun EmptyHomeSlot(size: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    // Reached from a keyboard: the slot gets the ring the tiles get.
+    val focused by interaction.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (pressed) 0.92f else 1f, label = "slot scale")
     val colors = MaterialTheme.colorScheme
     val stroke = colors.onSurface.copy(alpha = 0.25f)
@@ -664,7 +667,8 @@ private fun EmptyHomeSlot(size: Dp, onClick: () -> Unit, modifier: Modifier = Mo
         modifier.clickable(interaction, indication = null, role = Role.Button, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale }, contentAlignment = Alignment.Center) {
+        val ring = if (focused) Modifier.border(2.dp, colors.primary, AppIconShape) else Modifier
+        Box(Modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale }.then(ring), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
                 val width = 1.5.dp.toPx()
                 val radius = this.size.minDimension * 0.22f
