@@ -195,11 +195,17 @@ data class InviteLink(
 
             // A key that isn't one only costs the starter copy.
             val sign = value("sign")?.takeIf { decodeSigningKey(it) != null }
-            return InviteLink(
+            val link = InviteLink(
                 control = control, key = key, owner = label(value("owner")) ?: "Someone", app = app, invite = invite,
                 host = host, name = label(value("name")) ?: app, to = if (group) "" else label(value("to")) ?: "", sign = sign,
                 group = if (group) true else null,
             )
+            // Only Tailscale's own control server names networks under ts.net. Another's invite
+            // there would hold a real Tailscale app's host with a starter, and the real invite
+            // would be refused as the same app.
+            val domain = link.networkDomain
+            if ((domain == "ts.net" || domain.endsWith(".ts.net")) && !link.usesTailscaleControl) throw ParseError.InsecureControl
+            return link
         }
 
         private fun decodeSigningKey(text: String): ByteArray? =

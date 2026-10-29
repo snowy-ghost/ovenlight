@@ -374,7 +374,7 @@ class NodeManagerTests {
         )
         val invite = InviteLink.parse(
             URI(
-                "ovenlight://join?app=echo-board&control=https%3A%2F%2FHeadscale.Example.org.%3A8443&host=echo-board.taildef456.ts.net" +
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2FHeadscale.Example.org.%3A8443&host=echo-board.home.example.org" +
                     "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
             ),
             allowLocalHTTP = false,

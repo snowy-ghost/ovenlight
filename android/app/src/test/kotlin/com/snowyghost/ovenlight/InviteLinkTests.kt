@@ -42,6 +42,24 @@ class InviteLinkTests {
         assertEquals("https://echo-board.taildef456.ts.net/", link.appURL.toString())
     }
 
+    /**
+     * A control server that isn't Tailscale's can't name its network under ts.net, where it would
+     * hold a real Tailscale app's host with a starter copy.
+     */
+    @Test
+    fun testAnInviteUnderTsNetNeedsTailscalesOwnControl() {
+        val other = connectorLink.replace("https%3A%2F%2Fcontrolplane.tailscale.com", "https%3A%2F%2Fheadscale.example.net")
+        assertEquals(InviteLink.ParseError.InsecureControl, error(other))
+        assertEquals("the apex itself", InviteLink.ParseError.InsecureControl, error(other.replace("taildef456.ts.net", "ts.net")))
+        assertEquals("as normalized", InviteLink.ParseError.InsecureControl, error(other.replace("echo-board.taildef456.ts.net", "echo-board.TS.NET.")))
+        val port = connectorLink.replace("controlplane.tailscale.com", "controlplane.tailscale.com%3A8443")
+        assertEquals("another port of Tailscale's name isn't its server", InviteLink.ParseError.InsecureControl, error(port))
+        parse(connectorLink)
+        parse(connectorLink.replace("controlplane", "login"))
+        parse(other.replace("taildef456.ts.net", "home.example.net"))
+        parse(other.replace("taildef456.ts.net", "notts.net"))
+    }
+
     @Test
     fun testReadsTheUniversalLink() {
         val link = parse(connectorLink)
@@ -160,7 +178,9 @@ class InviteLinkTests {
 
     @Test
     fun testLocalHTTPControlOnlyForDevelopmentOnThisMachine() {
+        // A Headscale names its network under its own domain, never ts.net.
         val local = connectorLink.replace("https%3A%2F%2Fcontrolplane.tailscale.com", "http%3A%2F%2F127.0.0.1%3A18092")
+            .replace("taildef456.ts.net", "home.example.net")
         assertEquals(InviteLink.ParseError.InsecureControl, error(local))
         assertEquals(18092, parse(local, local = true).control.port)
         val remote = connectorLink.replace("https%3A%2F%2Fcontrolplane.tailscale.com", "http%3A%2F%2Fevil.example")
@@ -202,7 +222,7 @@ class InviteLinkTests {
     fun testControlServerAndNetwork() {
         val link = parse(connectorLink)
         assertTrue(link.usesTailscaleControl)
-        val other = parse(connectorLink.replace("controlplane.tailscale.com", "hs.example.com"))
+        val other = parse(connectorLink.replace("controlplane.tailscale.com", "hs.example.com").replace("taildef456.ts.net", "home.example.net"))
         assertFalse(other.usesTailscaleControl)
 
         assertTrue(link.isNetwork("Taildef456.ts.net."))
