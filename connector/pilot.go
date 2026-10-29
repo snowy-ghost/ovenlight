@@ -1151,7 +1151,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	case want && proof == refused && !dirty && since < again:
 		return // asked again hourly: a place can free up, as when another connector stops
 	case want && line == full && !dirty && since < time.Hour:
-		return // asked again hourly: a place on the 10-phone line frees up 30 days after its phone's last alert
+		return // asked again hourly: a place on the 20-phone line frees up 30 days after its phone's last alert
 	case grace == 0 && want && watched == proof && since < p.every && !dirty && refused != proof:
 		return
 	}
