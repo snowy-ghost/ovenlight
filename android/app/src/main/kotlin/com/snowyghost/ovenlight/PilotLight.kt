@@ -1029,7 +1029,7 @@ object PilotLightCopy {
 
     fun tooOld(apps: List<String>): String {
         val which = if (apps.isEmpty()) "One of your computers" else "The computer with ${ConnectionCopy.listed(apps)}"
-        return "$which needs the latest Ovenlight for Pilot Light. It updates itself within a few days, or you can install it there now."
+        return "$which needs the latest Ovenlight for Pilot Light. Install it there, or wait a few days if it updates itself."
     }
 
     /** A computer whose purchase the relay turned down: it ended, or the store couldn't confirm it. */
