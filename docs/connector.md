@@ -623,9 +623,9 @@ Without it, all of that stays, so a reinstall needs no new logins and keeps upda
 you turned them off. Either way, the Keep Warm copies on this computer go, since only a
 running connector deletes them as they age, and a reinstall needs none of them. The
 connector replaces the uninstall script in `~/ovenlight-connector` (where the install
-command and Install by hand put it) with its release's own, within about a day of an
-update (with updates off, the old script may still be there), so after that it deletes
-the copies. An uninstall script older than the running connector also brings the sleep
+command and Install by hand put it) with its release's own, within a minute of the
+update's 10-minute trial passing (with updates off, the old script may still be there), so
+after that it deletes the copies. An uninstall script older than the running connector also brings the sleep
 alert, so run `ovenlight pilot-light alerts off` and give it two minutes to tell the
 relay first, or use the current release's script. If you ran the script from another
 folder, or from a clone, and it is older than the current release, use the current
