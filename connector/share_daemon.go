@@ -1248,14 +1248,14 @@ func (d *daemon) syncOnce() string {
 	// sync, then hourly, while an app is shareable (so a new invite could add a guest) or a
 	// guest device or a key that may still join is in the tailnet.
 	d.sh.mu.Lock()
-	keyTags, due := d.sh.st.prospectiveTags(cfg), d.sh.policyAt.IsZero() || d.sh.now().Sub(d.sh.policyAt) >= policyEvery
+	tags, due := d.sh.st.prospectiveTags(cfg), d.sh.policyAt.IsZero() || d.sh.now().Sub(d.sh.policyAt) >= policyEvery
 	d.sh.mu.Unlock()
-	guests := len(keyTags) > 0 || slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return slices.ContainsFunc(dev.Tags, policy.IsGuestTag) })
+	guests := len(tags) > 0 || slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return slices.ContainsFunc(dev.Tags, policy.IsGuestTag) })
 	switch {
 	case !guests:
 		d.notePolicy(nil, nil, time.Time{})
 	case due:
-		d.checkPolicy(ctx, api, policyDevices(devices), keyTags)
+		d.checkPolicy(ctx, api, policyDevices(devices), tags)
 	}
 	return fmt.Sprintf("synced with %d devices: %d guests removed, %d invites expired, %d unclaimed",
 		len(devices), len(res.Removed), len(res.Expired), len(res.Unclaimed))
@@ -1287,8 +1287,8 @@ type policyReader interface {
 
 // checkPolicy reads the tailnet policy and returns what in it lets guest devices reach more
 // than their apps (policy.GuestExposure), noting the answer for status, guests and the
-// admin API. keyTags are the tags of the invite keys that may still join.
-func (d *daemon) checkPolicy(ctx context.Context, api controlAPI, devices []policy.Device, keyTags []string) ([]string, error) {
+// admin API. tags are the guest tags devices may still join with (see prospectiveTags).
+func (d *daemon) checkPolicy(ctx context.Context, api controlAPI, devices []policy.Device, tags []string) ([]string, error) {
 	pr, ok := api.(policyReader)
 	if !ok {
 		return nil, nil
@@ -1297,7 +1297,7 @@ func (d *daemon) checkPolicy(ctx context.Context, api controlAPI, devices []poli
 	live, err := pr.GetPolicy(ctx)
 	var risks []string
 	if err == nil {
-		risks, err = policy.GuestExposure(live.Body, devices, keyTags)
+		risks, err = policy.GuestExposure(live.Body, devices, tags)
 	}
 	d.notePolicy(risks, err, fetched)
 	return risks, err

@@ -1055,23 +1055,17 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 	return r
 }
 
-// keyTags are the tags of the invite keys that may still join: every invite whose key
-// hasn't been deleted, open or not.
-func (st *sharingState) keyTags() []string {
+// prospectiveTags are the tags of the invite keys that may still join (every invite whose
+// key hasn't been deleted, open or not) and the guest tag of each shareable app: the
+// guests the next invite could add, which the policy check judges so that it never clears
+// while an invite would still be refused.
+func (st *sharingState) prospectiveTags(cfg Config) []string {
 	var out []string
 	for _, inv := range slices.Concat(st.Invites, st.Groups) {
 		if inv.KeyID != "" {
 			out = append(out, policy.GuestTag(inv.App))
 		}
 	}
-	return out
-}
-
-// prospectiveTags are keyTags plus the guest tag of each shareable app: the guests the
-// next invite could add, which the policy check judges so that it never clears while an
-// invite would still be refused.
-func (st *sharingState) prospectiveTags(cfg Config) []string {
-	out := st.keyTags()
 	for _, app := range cfg.Apps {
 		if app.Shareable {
 			out = append(out, policy.GuestTag(app.Slug))
