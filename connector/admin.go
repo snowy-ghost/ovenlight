@@ -165,8 +165,8 @@ func (n *appNode) adminHandler() http.Handler {
 			case !owner.known:
 				writeError(rec, http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment")
 			case owner.two != nil:
-				writeError(rec, http.StatusForbidden, codeTwoOwners, "This computer's apps are signed in to two Tailscale accounts, so no one owns them and they send no notifications. "+
-					"Run ovenlight doctor on your own computer to see which one to sign in again.")
+				writeError(rec, http.StatusForbidden, codeTwoOwners, "This computer's apps are signed in to two Tailscale accounts, so no one owns it, and your phone gets no notifications or sleep alert from it. "+
+					"Run ovenlight doctor there to see which app to sign in again.")
 			case !owner.is(c.Login):
 				writeError(rec, http.StatusForbidden, codeOwnerOnly, "the admin API is for the owner of all this computer's apps")
 			default:
