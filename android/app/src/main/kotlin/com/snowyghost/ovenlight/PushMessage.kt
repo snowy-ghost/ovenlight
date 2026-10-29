@@ -65,10 +65,8 @@ data class PushPresentation(
          * How old a message may be and still interrupt: a day for an app's, which waits at Google
          * while the phone is off, and 50 minutes for the sleep alert, which is sealed at the
          * computer's last check-in, or held to the end of quiet hours ([PushMessage.newsFrom]).
-         * The relay sends a real alert at worst 48 minutes after: 11 for two missed five-minute
-         * check-ins and a minute, 30 for its deploy hold (twice its 15), up to a minute for the
-         * spread of a held retry, 5 for its late wait, and the minute of lateness its late check
-         * allows. The 2 minutes left are delivery slack.
+         * The 50 is the sleep alert's worst case plus 2 minutes for delivery, derived in
+         * docs/protocol.md's sleep alert section.
          */
         val appNews: Duration = 24.hours
         val alertNews: Duration = 50.minutes

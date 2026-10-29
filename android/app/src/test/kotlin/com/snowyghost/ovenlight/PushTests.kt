@@ -1299,14 +1299,13 @@ class PushMessageTests {
     }
 
     /**
-     * The sleep alert sounds for 50 minutes from its `at`: the relay's worst case for a real
-     * alert ([PushPresentation.alertNews]) and delivery slack.
+     * The sleep alert sounds for 50 minutes from its `at` ([PushPresentation.alertNews]).
      */
     @Test
     fun testAnAlertIsFreshForFiftyMinutes() {
         val sealedAt = Instant.ofEpochSecond(1_760_300_000)
         val down = message("""{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "$computerKey", "id": "d", "at": 1760300000}""")
-        assertFalse("the relay's worst case, 48 minutes", PushPresentation.of(down, sealedAt.plusSeconds(48 * 60), seenBefore = false)!!.quiet)
+        assertFalse("inside the window", PushPresentation.of(down, sealedAt.plusSeconds(48 * 60), seenBefore = false)!!.quiet)
         assertFalse(PushPresentation.of(down, sealedAt.plusSeconds(49 * 60), seenBefore = false)!!.quiet)
         assertTrue(PushPresentation.of(down, sealedAt.plusSeconds(51 * 60), seenBefore = false)!!.quiet)
         assertTrue("shown already", PushPresentation.of(down, sealedAt.plusSeconds(60), seenBefore = true)!!.quiet)
