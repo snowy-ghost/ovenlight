@@ -1017,6 +1017,12 @@ final class FeedbackTests: XCTestCase {
         XCTAssertEqual(keys, ["note": "hi", "pageUrl": ""], "no screenshot key at all")
     }
 
+    /// A fragment can hold what the page keeps from its server, such as a share link's key.
+    func testTheAddressGoesWithoutItsFragment() throws {
+        let payload = try FeedbackPayload.make(note: "hi", pageURL: URL(string: "https://e.ts.net/p?a=1#key=secret"), png: nil)
+        XCTAssertEqual(payload.pageUrl, "https://e.ts.net/p?a=1")
+    }
+
     func testRefusesWhatTheConnectorWould() {
         XCTAssertThrowsError(try FeedbackPayload.make(note: "  ", pageURL: nil, png: nil)) { XCTAssertEqual($0 as? FeedbackPayload.Problem, .empty) }
         XCTAssertThrowsError(try FeedbackPayload.make(note: String(repeating: "é", count: 4001), pageURL: nil, png: nil)) {
