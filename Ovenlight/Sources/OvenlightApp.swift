@@ -110,9 +110,14 @@ final class Router: ObservableObject {
     /// A deep-linked app that isn't listed yet (discovery may add it in a moment), or that
     /// waits for Ovenlight to unlock.
     private var pendingName: String?
+    /// When `pendingName` could first open, with Ovenlight unlocked: it waits `linkWait` from
+    /// then, so a link for an app that never comes doesn't open it whenever it turns up.
+    private var pendingSince: ContinuousClock.Instant?
+    static let linkWait: Duration = .seconds(60)
     /// A tapped notification's app (by host) and page, waiting as `pendingName` does.
     private var pendingPage: (host: String, path: String?)?
     private let isLocked: @MainActor () -> Bool
+    private let now: () -> ContinuousClock.Instant
     /// True from the moment a cover or sheet shows until its `onDismiss`, which comes after
     /// the dismissal animation; `openApp` and `sheet` are already nil by then.
     private var appOnScreen = false
@@ -126,8 +131,9 @@ final class Router: ObservableObject {
 
     private var isClear: Bool { openApp == nil && sheet == nil && !appOnScreen && !sheetOnScreen }
 
-    init(isLocked: @escaping @MainActor () -> Bool = { false }) {
+    init(isLocked: @escaping @MainActor () -> Bool = { false }, now: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.isLocked = isLocked
+        self.now = now
     }
 
     /// Opens an app, closing any sheet first. Its page starts loading meanwhile: the app's
@@ -226,6 +232,7 @@ final class Router: ObservableObject {
               let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "app" })?.value else { return }
         pendingName = name
+        pendingSince = nil
         appsChanged(apps)
     }
 
@@ -262,8 +269,14 @@ final class Router: ObservableObject {
             defer { open(app) }
             return openApp?.id != app.id
         }
-        guard !isLocked(), let name = pendingName,
-              let app = apps.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else { return false }
+        guard !isLocked(), let name = pendingName else { return false }
+        let since = pendingSince ?? now()
+        pendingSince = since
+        guard since.duration(to: now()) <= Self.linkWait else {
+            pendingName = nil
+            return false
+        }
+        guard let app = apps.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else { return false }
         pendingName = nil
         defer { open(app) }
         return openApp?.id != app.id
