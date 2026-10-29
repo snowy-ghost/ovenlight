@@ -82,11 +82,11 @@ struct PushPresentation: Equatable {
     var quiet: Bool
 
     /// How old a message may be and still interrupt: a day for an app's, which waits at
-    /// Apple while the iPhone is off, and 50 minutes for the sleep alert: its worst case
-    /// before the relay sends it, plus 2 minutes for delivery (derived in docs/protocol.md,
-    /// the sleep alert).
+    /// Apple while the iPhone is off, and 53 minutes for the sleep alert: its worst case
+    /// before the relay sends it, plus 2 minutes for delivery, rounded up (derived in
+    /// docs/protocol.md, the sleep alert).
     static let appNews: TimeInterval = 24 * 3600
-    static let alertNews: TimeInterval = 50 * 60
+    static let alertNews: TimeInterval = 53 * 60
 
     /// How far ahead of the end of its quiet hours an alert may come and still interrupt, for
     /// a relay's clock a little ahead of the phone's.

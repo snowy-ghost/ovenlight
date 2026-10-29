@@ -121,14 +121,15 @@ final class PushMessageTests: XCTestCase {
         for i in 0..<200 { XCTAssertNotNil(seen.superseder(of: "c\(i)", at: now - 1, allClear: false, now: now), "c\(i)") }
     }
 
-    /// The worst case for a real alert, 48 minutes, with 2 more for delivery (docs/protocol.md,
-    /// the sleep alert). Older, it's one the relay sends again, and interrupts nobody.
-    func testAnAlertIsFreshForFiftyMinutes() throws {
+    /// The worst case for a real alert, just over 50 minutes, with 2 more for delivery and rounded
+    /// up (docs/protocol.md, the sleep alert). Older, it's one the relay sends again, and
+    /// interrupts nobody.
+    func testAnAlertIsFreshForFiftyThreeMinutes() throws {
         let sealedAt = Date(timeIntervalSince1970: 1_760_300_000)
         let down = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
-        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(48 * 60), seenBefore: false)).quiet)
-        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(49 * 60), seenBefore: false)).quiet)
-        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(51 * 60), seenBefore: false)).quiet)
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(51 * 60), seenBefore: false)).quiet)
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(52 * 60), seenBefore: false)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(54 * 60), seenBefore: false)).quiet)
     }
 
     /// An alert that would have landed in the owner's quiet hours is sealed with their end
@@ -140,10 +141,10 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(down.until, until)
         XCTAssertEqual(down.key, "k")
         XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(22 * 60), seenBefore: false)).quiet)
-        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(51 * 60), seenBefore: false)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(54 * 60), seenBefore: false)).quiet)
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(60), seenBefore: true)).quiet)
         let early = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000, "until": 1760290000}"#)
-        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(early, now: sealedAt.addingTimeInterval(51 * 60), seenBefore: false)).quiet,
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(early, now: sealedAt.addingTimeInterval(54 * 60), seenBefore: false)).quiet,
                       "counted from the later of the two")
     }
 
