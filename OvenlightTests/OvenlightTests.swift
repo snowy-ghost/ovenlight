@@ -220,11 +220,12 @@ final class NavigationPolicyTests: XCTestCase {
 
     /// A page-opened Safari view shares the data of Ovenlight's sign-in, so launch clears what
     /// an earlier run left, unless the sign-in or Machines page is up and still needs it.
+    @MainActor
     func testLaunchClearsTheSafariViewDataUnlessATailscaleSheetIsUp() {
-        let saved = SafariView.forgetTailscaleSession
-        defer { SafariView.forgetTailscaleSession = saved }
+        let saved = SafariData.clearData
+        defer { SafariData.clearData = saved }
         var cleared = 0
-        SafariView.forgetTailscaleSession = { cleared += 1 }
+        SafariData.clearData = { done in cleared += 1; done() }
         SafariView.forgetLeftoverTailscaleSession(sheet: .login(URL(string: "https://login.tailscale.com/a/abc123")!))
         SafariView.forgetLeftoverTailscaleSession(sheet: .approve)
         XCTAssertEqual(cleared, 0)
@@ -509,9 +510,9 @@ final class SafariClearTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        let saved = SafariView.forgetTailscaleSession
-        SafariView.forgetTailscaleSession = { [weak self] in self?.cleared += 1 }
-        addTeardownBlock { @MainActor in SafariView.forgetTailscaleSession = saved }
+        let saved = SafariData.clearData
+        SafariData.clearData = { [weak self] done in self?.cleared += 1; done() }
+        addTeardownBlock { @MainActor in SafariData.clearData = saved }
     }
 
     /// A window of its own, in the test host's scene, with `root` at its root.
@@ -653,24 +654,33 @@ final class SafariClearTests: XCTestCase {
     func testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage() async throws {
         let root = UIViewController()
         _ = try window(root)
-        // Each one coming and going leaves the data unclean for a page's Safari view (`SafariData`).
-        let savedClear = SafariData.clearData
-        SafariData.clearData = { done in done() }
-        defer { SafariData.clearData = savedClear }
+        // Each one coming and going leaves the data unclean for a page's Safari view (`SafariData`)
+        // until a clear begun since finishes: the test's own do, the one as each closes is held.
+        let counting = SafariData.clearData
+        var finish: [@MainActor () -> Void] = []
+        SafariData.clearData = { done in counting { finish.append(done) } }
+        defer { SafariData.clearData = counting }
+        func clean() {
+            SafariData.clear()
+            finish.forEach { $0() }
+            finish = []
+        }
         let pages = [AppLinks.tailscalePricing, PilotLightView.terms, AppLinks.privacyPolicy, OwnerApprovalPrompt.machinesPage]
         for url in pages {
-            SafariData.clear()
+            clean()
             XCTAssertTrue(SafariData.isClean)
             await present(UIHostingController(rootView: SafariView(url: url)), on: root)
             XCTAssertFalse(SafariData.isClean, "shown: \(url)")
-            SafariData.clear()
+            clean()
+            let before = cleared
             await dismiss(root)
             XCTAssertFalse(SafariData.isClean, "gone: \(url)")
+            XCTAssertEqual(cleared, before + 1, "cleared as it closed: \(url)")
         }
-        XCTAssertEqual(cleared, pages.count)
+        let before = cleared
         await present(UIHostingController(rootView: SafariView(url: URL(string: "https://login.tailscale.com/a/abc123")!, keepsSession: true)), on: root)
         await dismiss(root)
-        XCTAssertEqual(cleared, pages.count)
+        XCTAssertEqual(cleared, before)
     }
 
     /// The sign-in page closed while the iPhone waits for approval hands its sign-in to the
@@ -922,7 +932,7 @@ final class SafariGateTests: XCTestCase {
             }
             screen = nil
             touch()
-            SafariView.forgetTailscaleSession()
+            SafariData.clear()
         }
         func finish(_ index: Int) {
             let clear = clears.remove(at: index)
@@ -986,7 +996,7 @@ final class SafariGateTests: XCTestCase {
                     if screen == .machines { TailscaleSheet.shown -= 1 }
                     screen = nil
                     touch()
-                    SafariView.forgetTailscaleSession()
+                    SafariData.clear()
                 default: break
                 }
             case 5 where !coverUp && SafariData.holds == 0:

@@ -374,7 +374,7 @@ struct TailscaleSheet: View {
                 try? await Task.sleep(for: .milliseconds(50))
             }
             // Handed to a Machines page that never came up: the sign-in goes.
-            if case .approve? = sheet.wrappedValue, shown == 0 { SafariView.forgetTailscaleSession() }
+            if case .approve? = sheet.wrappedValue, shown == 0 { SafariData.clear() }
         }
     }
 
@@ -386,7 +386,7 @@ struct TailscaleSheet: View {
         if sheet == nil, router.openOrOpening?.id == app?.id, state == .awaitingApproval {
             sheet = .approve
         } else {
-            SafariView.forgetTailscaleSession()
+            SafariData.clear()
         }
     }
 }
@@ -465,18 +465,12 @@ struct SafariView: UIViewControllerRepresentable {
     let url: URL
     var keepsSession = false
 
-    /// Clears the browser data every Safari view of Ovenlight shares, to keep it tidy: called as
-    /// each one goes, but never between the sign-in and the Machines page, which uses the
-    /// sign-in. What a page's Safari view opens on is `SafariData`'s to decide. A test swaps it
-    /// to see when.
-    static var forgetTailscaleSession: () -> Void = { SafariData.clear() }
-
     /// At launch, before a page can raise a Safari view: a sign-in an earlier version, or a
     /// kill with the sign-in or Machines page up, left behind. Not while either is up again.
     static func forgetLeftoverTailscaleSession(sheet: RootSheet?) {
         switch sheet {
         case .login, .approve: return
-        default: forgetTailscaleSession()
+        default: SafariData.clear()
         }
     }
 
@@ -488,9 +482,9 @@ struct SafariView: UIViewControllerRepresentable {
 }
 
 /// Every Safari view of Ovenlight's, a page's own included. They all share their browser data,
-/// so each marks it touched as it comes on screen or leaves (`SafariData`), and forgets a
-/// Tailscale sign-in made in it (`SafariView.forgetTailscaleSession`) once it has left the
-/// screen for good: closed, or taken away with what it was presented over or sits in (an
+/// so each marks it touched as it comes on screen or leaves (`SafariData`), and clears the data
+/// to forget a Tailscale sign-in made in it, to keep it tidy, once it has left the screen for
+/// good: closed, or taken away with what it was presented over or sits in (an
 /// app's cover or a sheet that goes). Only the sign-in page `keepsSession`, which
 /// `TailscaleSheet` hands on to the Machines page or clears itself. A test fails if any other
 /// code shows a web page in Safari.
@@ -515,7 +509,7 @@ final class SafariController: SFSafariViewController {
         SafariData.touch()
         guard isGoing else { return }
         shown = false
-        if !keepsSession { SafariView.forgetTailscaleSession() }
+        if !keepsSession { SafariData.clear() }
     }
 
     /// It, or what it sits in or was presented over, is being dismissed or removed: not merely
@@ -535,7 +529,7 @@ final class SafariController: SFSafariViewController {
         let keepsSession = keepsSession
         Task { @MainActor in
             SafariData.touch()
-            if !keepsSession { SafariView.forgetTailscaleSession() }
+            if !keepsSession { SafariData.clear() }
         }
     }
 }
