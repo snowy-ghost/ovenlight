@@ -622,8 +622,8 @@ func TestAlertSettingsCheckInAtOnce(t *testing.T) {
 
 // The first lid check is waited for, failed or not. A later one that's slow holds up only
 // the caller that runs it, the others answering from the last good result, or no. A check
-// that fails, as a command past lidCheckTimeout does, isn't kept: the next call tries
-// again.
+// that fails, as a command past lidCheckTimeout does, leaves that answer standing, and
+// the next check waits the hour as after a good one.
 func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 	results := make(chan error)
 	started := make(chan struct{}, 1)
@@ -657,10 +657,20 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 		t.Fatalf("waiting on a failed first check: %v %v", got, ok)
 	}
 
-	// The next call tries again, and a caller meanwhile hears no at once.
-	again := ask(wireT0.Add(time.Minute))
+	// Within the hour, no call tries again.
+	if got, ok := answered(ask(wireT0.Add(59 * time.Minute))); !ok || got {
+		t.Fatalf("a call within the hour of a failed check: %v %v", got, ok)
+	}
+	select {
+	case <-started:
+		t.Fatal("a failed check ran again within the hour")
+	default:
+	}
+
+	// An hour on, the next call tries again, and a caller meanwhile hears no at once.
+	again := ask(wireT0.Add(time.Hour))
 	<-started
-	if got, ok := answered(ask(wireT0.Add(time.Minute))); !ok || got {
+	if got, ok := answered(ask(wireT0.Add(time.Hour))); !ok || got {
 		t.Fatalf("a caller during a retry: %v %v", got, ok)
 	}
 	results <- nil
@@ -669,7 +679,7 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 	}
 
 	// An hour on, a slow check holds up no one else, and a failed one leaves the last
-	// result standing for now, asked again at the next call.
+	// result standing for the hour.
 	later := ask(wireT0.Add(2 * time.Hour))
 	<-started
 	if got, ok := answered(ask(wireT0.Add(2 * time.Hour))); !ok || !got {
@@ -679,12 +689,20 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 	if got, ok := answered(later); !ok || !got {
 		t.Fatalf("a failed later check: %v %v", got, ok)
 	}
-	retry := ask(wireT0.Add(2*time.Hour + time.Minute))
+	if got, ok := answered(ask(wireT0.Add(2*time.Hour + time.Minute))); !ok || !got {
+		t.Fatalf("a call after a failed later check: %v %v", got, ok)
+	}
+	select {
+	case <-started:
+		t.Fatal("a failed check ran again within the hour")
+	default:
+	}
+	retry := ask(wireT0.Add(3 * time.Hour))
 	select {
 	case <-started:
 		results <- nil
 	case <-time.After(time.Second):
-		t.Fatal("a failed check was kept")
+		t.Fatal("no check an hour after a failed one")
 	}
 	<-retry
 
