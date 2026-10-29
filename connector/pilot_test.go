@@ -30,6 +30,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
 	"github.com/snowy-ghost/ovenlight/connector/seal"
+	"tailscale.com/ipn/ipnstate"
 )
 
 // fakeRelay stands in for Pilot Light's relay: it records what it's sent, answers each
@@ -2760,7 +2761,7 @@ func TestAnAppStillStartingIsNotSignedOut(t *testing.T) {
 		{"one signed out, one starting", []string{"a", "b"}, nil, []string{"a"}, false},
 	} {
 		d.mu.Lock()
-		d.cfg.Apps, d.nodes, d.failed = nil, map[string]*appNode{}, map[string]string{}
+		d.cfg.Apps, d.nodes, d.failed = nil, map[string]*appNode{}, map[string]bool{}
 		d.mu.Unlock()
 		for _, slug := range c.out {
 			signedOutApp(slug)
@@ -2771,42 +2772,12 @@ func TestAnAppStillStartingIsNotSignedOut(t *testing.T) {
 			d.cfg.Apps = append(d.cfg.Apps, App{Slug: slug, Name: slug, Port: 4100})
 		}
 		for _, slug := range c.failed {
-			d.failed[slug] = ""
+			d.failed[slug] = true
 		}
 		d.mu.Unlock()
 		if got := d.signedOut(wireT0); got != c.want {
 			t.Errorf("%s: signed out %v, want %v", c.name, got, c.want)
 		}
-	}
-}
-
-// With no owner recorded, Pilot Light is for the one person whose untagged nodes the apps
-// are. When two people's are, neither one's devices get the sleep alert, and neither can
-// manage Pilot Light.
-// With no owner recorded, the admin API waits while a node may yet name another person,
-// rather than answering for a computer that may not be all the caller's.
-func TestTheAdminAPIWaitsWhileANodeMayNameAnotherOwner(t *testing.T) {
-	d, _, _ := pilotDaemon(t)
-	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
-	d.mu.Lock()
-	d.cfg.Owner = ""
-	d.mu.Unlock()
-	coach, notes := d.nodes["coach"], d.nodes["notes"]
-	for n, owner := range map[*appNode]string{coach: ownerID.Login, notes: ""} {
-		n.setOwner("")
-		n.mu.Lock()
-		n.tags, n.owner = nil, owner
-		n.mu.Unlock()
-	}
-	whoIsAs(coach, ownerID)
-	if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("while notes starts: %d %s", rec.Code, rec.Body)
-	}
-	notes.mu.Lock()
-	notes.owner = ownerID.Login
-	notes.mu.Unlock()
-	if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != http.StatusOK {
-		t.Errorf("once notes names the same person: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -2820,9 +2791,7 @@ func TestANodeThatFailedToStartDoesntHoldTheAdminAPI(t *testing.T) {
 	cfg := d.cfg
 	d.mu.Unlock()
 	coach.setOwner("")
-	coach.mu.Lock()
-	coach.tags, coach.owner = nil, ownerID.Login
-	coach.mu.Unlock()
+	coach.applyStatus(signedInAs(coach, ownerID.Login))
 	whoIsAs(coach, ownerID)
 	cfg.Apps = append(cfg.Apps, App{Name: "Notes", Slug: "notes", Port: 4400})
 	if err := os.MkdirAll(filepath.Dir(nodeDir(d.stateDir, "notes")), 0o700); err != nil {
@@ -2861,9 +2830,7 @@ func TestANodeThatFailedToStartWithALoginNamesItsUser(t *testing.T) {
 			cfg := d.cfg
 			d.mu.Unlock()
 			coach.setOwner("")
-			coach.mu.Lock()
-			coach.tags, coach.owner, coach.reached = nil, ownerID.Login, true
-			coach.mu.Unlock()
+			coach.applyStatus(signedInAs(coach, ownerID.Login))
 			if rec := register(coach, ownerID, newDevice(t, "a1").body(true)); rec.Code != http.StatusOK {
 				t.Fatalf("registering: %d %s", rec.Code, rec.Body)
 			}
@@ -2918,7 +2885,7 @@ func TestANodeThatFailedToStartWithALoginNamesItsUser(t *testing.T) {
 			// so the relay's watch sends the alert.
 			d.mu.Lock()
 			delete(d.nodes, "coach")
-			d.failed["coach"] = ownerID.Login
+			d.failed["coach"] = true
 			d.mu.Unlock()
 			for range 3 {
 				d.heartbeat()
@@ -2992,12 +2959,13 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	d.cfg.Owner = ""
 	d.mu.Unlock()
 	coach, notes := d.nodes["coach"], d.nodes["notes"]
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
 	for n, login := range map[*appNode]string{coach: ownerID.Login, notes: "alex@work.example"} {
 		n.setOwner("")
-		n.mu.Lock()
-		n.tags, n.owner = nil, login
-		n.mu.Unlock()
+		n.applyStatus(signedInAs(n, login))
 	}
+	log.SetOutput(os.Stderr)
 	whoIsAs(coach, ownerID)
 	rec := adminCall(coach, http.MethodGet, "/v1/apps", "")
 	var refusal struct{ Error, Code string }
@@ -3026,9 +2994,7 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "ovenlight unpublish notes") {
 		t.Errorf("doctor: %+v", checks)
 	}
-	var logs bytes.Buffer
 	log.SetOutput(&logs)
-	d.noteTwoOwners()
 	d.noteTwoOwners() // the log says it once, as it begins
 	log.SetOutput(os.Stderr)
 	if n := strings.Count(logs.String(), "signed in to two Tailscale accounts (notes as alex@work.example, the rest as alex@example.com)"); n != 1 {
@@ -3038,8 +3004,8 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 
 // Pilot Light is the computer's one owner's: with two people's nodes on one connector,
 // it's neither's. The admin API, feedback, notify, the sleep alert and the mailbox all
-// hold to it, and while a node still starting may name another person, they wait. The
-// registrations stay, so each phone is back once the computer is one person's again.
+// hold to it, while a node starts again too. The registrations stay, so each phone is
+// back once the computer is one person's again.
 func TestPilotLightIsForTheOneOwner(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	serveCopyApp(t, d)
@@ -3049,18 +3015,11 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 	d.cfg.Owner = ""
 	d.mu.Unlock()
 	coach, notes := d.nodes["coach"], d.nodes["notes"]
-	ownerIs := func(n *appNode, login string) {
-		n.mu.Lock()
-		n.owner = login
-		n.mu.Unlock()
-	}
+	ownerIs := func(n *appNode, login string) { n.applyStatus(signedInAs(n, login)) }
 	alexPhone := newDevice(t, "a1")
 	for n, who := range map[*appNode]Identity{coach: ownerID, notes: sam} {
 		dv := map[string]device{ownerID.Login: alexPhone, sam.Login: newDevice(t, "b2")}[who.Login]
 		n.setOwner("")
-		n.mu.Lock()
-		n.tags = nil
-		n.mu.Unlock()
 		ownerIs(n, who.Login)
 		whoIsAs(n, who)
 		rec := httptest.NewRecorder()
@@ -3117,17 +3076,14 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 		t.Errorf("a sweep with two people's nodes left %d owner registrations", len(regs))
 	}
 
-	// While notes's node starts, it may yet name another person: Pilot Light waits, and
-	// forgets no one.
-	notes.mu.Lock()
-	notes.owner, notes.reached, notes.backend = "", false, "Starting"
-	notes.mu.Unlock()
-	var ne *notifyError
-	if _, err := notify("coach"); !errors.As(err, &ne) || ne.status != http.StatusServiceUnavailable {
-		t.Errorf("coach's notify while notes's node starts: %v", err)
+	// While notes's node starts again, naming no one yet, it's still Sam's: nothing
+	// reaches either person, and no one is forgotten.
+	notes.applyStatus(&ipnstate.Status{BackendState: "Starting"})
+	if sent, err := notify("coach"); err != nil || sent.Devices != 0 {
+		t.Errorf("coach's notify while notes's node starts: %+v %v", sent, err)
 	}
-	if _, known := d.ownerDevices(); known {
-		t.Error("the sleep alert's phones are known while notes's node starts")
+	if got, known := d.ownerDevices(); len(got) != 0 || !known {
+		t.Errorf("the sleep alert goes to %d devices while notes's node starts (known %v)", len(got), known)
 	}
 	d.sweepPush(nil)
 	if regs := d.pilot.reg.Owners(); len(regs) != 2 {
@@ -3140,9 +3096,7 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 
 	// Both nodes Alex's: his copy goes up. A second person's node then turns it off, and
 	// his phone keeps the app, which he still reaches.
-	notes.mu.Lock()
-	notes.owner, notes.reached, notes.backend = ownerID.Login, true, "Running"
-	notes.mu.Unlock()
+	ownerIs(notes, ownerID.Login)
 	round()
 	if man := openSlot(t, relay, alexPhone); man.Kind != mailbox.KindCopy {
 		t.Fatalf("Alex's copy: %q", man.Kind)

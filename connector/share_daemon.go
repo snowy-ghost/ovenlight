@@ -959,7 +959,11 @@ func (d *daemon) makeShareable(slug string) (string, error) {
 	d.mu.Unlock()
 	n.close()
 	n.dropUnusedKey() // an untagged first-login key it never used
-	if err := clearNodeState(n.dir); err != nil {
+	err = clearNodeState(n.dir)
+	d.mu.Lock()
+	d.setPersonLocked(slug, nodeLogin(n.dir)) // none, once its login is gone
+	d.mu.Unlock()
+	if err != nil {
 		return "", err
 	}
 	nn := newAppNode(app, d.stateDir, d.dev, d)

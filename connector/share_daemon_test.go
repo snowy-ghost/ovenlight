@@ -1019,8 +1019,8 @@ func TestFirstLoginKeyOwnerFromNodes(t *testing.T) {
 	}
 
 	mine := newNode(d, App{Slug: "mine", Port: 2})
-	mine.owner = "Alex@example.com"
 	d.nodes["mine"] = mine
+	mine.applyStatus(signedInAs(mine, "Alex@example.com"))
 	d.cfg.Apps = append(d.cfg.Apps, mine.App())
 	n := newNode(d, App{Slug: "b", Port: 3})
 	d.firstLoginKey(n, d.appOwner(d.cfg))
@@ -1029,8 +1029,8 @@ func TestFirstLoginKeyOwnerFromNodes(t *testing.T) {
 	}
 
 	other := newNode(d, App{Slug: "other", Port: 4})
-	other.owner = "sam@example.com"
 	d.nodes["other"] = other
+	other.applyStatus(signedInAs(other, "sam@example.com"))
 	d.cfg.Apps = append(d.cfg.Apps, other.App())
 	n = newNode(d, App{Slug: "c", Port: 5})
 	d.firstLoginKey(n, d.appOwner(d.cfg))

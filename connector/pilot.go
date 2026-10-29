@@ -1457,30 +1457,6 @@ func (d *daemon) ownerDevices() (devices []push.Registration, known bool) {
 	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) }), true
 }
 
-// ownerPendingLocked reports whether an app's node may yet name its user, as after a
-// start: one not running yet (unless it failed to start, when its state names it), or
-// with no network map this run while it waits for no person to sign it in. One that waits
-// never names it, and if it had a login, signedOut holds the check-ins, so the relay's
-// watch sends the alert. d.mu is held.
-func (d *daemon) ownerPendingLocked(cfg Config) bool {
-	for _, app := range cfg.Apps {
-		n := d.nodes[app.Slug]
-		if _, failed := d.failed[app.Slug]; n == nil && failed {
-			continue
-		}
-		if n == nil {
-			return true
-		}
-		n.mu.Lock()
-		pending := n.owner == "" && !n.reached && n.backend != "NeedsLogin" && n.backend != "NeedsMachineAuth"
-		n.mu.Unlock()
-		if pending {
-			return true
-		}
-	}
-	return false
-}
-
 // oneOwner is the computer's one owner, and whether that's known yet.
 type oneOwner struct {
 	login string // "" for no one
@@ -1497,17 +1473,12 @@ func (o oneOwner) is(userID string) bool {
 // feedback and Pilot Light the admin API answers for, and whom notify, the sleep alert
 // and the mailbox serve as the owner. It's the recorded owner, or with none the one
 // person behind the untagged nodes. With two people's nodes on one connector it's no
-// one, for both. It isn't known before the config is read, nor, with no owner recorded
-// and no second person yet, while a node still starting may name another person. d.mu is
-// held.
+// one, for both. It isn't known before the config is read. d.mu is held.
 func (d *daemon) oneOwnerLocked() oneOwner {
 	if !d.loaded {
 		return oneOwner{}
 	}
 	owner, two := d.nodesOwnerLocked(d.cfg)
-	if d.cfg.Owner == "" && two == nil && d.ownerPendingLocked(d.cfg) {
-		return oneOwner{}
-	}
 	return oneOwner{owner, true, two}
 }
 
@@ -1521,7 +1492,7 @@ func (d *daemon) oneOwner() oneOwner {
 // pilotReaches is reachesApp for what Pilot Light sends, and whether the computer's one
 // owner is known yet: an owner's registration counts only as that owner's. The others
 // stay registered, and sweepPush, which forgets what reachesApp rejects, keeps them: a
-// second person's node or a start under way would otherwise leave the owner's phones
+// second person's node would otherwise leave the owner's phones
 // without the sleep alert and notifications until each opened Ovenlight again.
 func (d *daemon) pilotReaches(cfg Config) (reaches func(push.Registration) bool, known bool) {
 	owner, inApp := d.oneOwner(), d.reachesApp(cfg)

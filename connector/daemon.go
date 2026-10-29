@@ -51,9 +51,12 @@ type daemon struct {
 	cfg      Config
 	loaded   bool // cfg was read from the config file, so apps missing from it are unpublished
 	noConfig bool // the last reload found no config file (logged once)
-	// failed is the apps whose node failed to start, each with the login its state on
-	// disk names (see nodeLogin), until a later reload starts it again.
-	failed map[string]string
+	// persons is the person behind each configured app's node, in every state it can be
+	// in: the login its saved state names (nodeLogin), replaced only by a status that names
+	// someone else (notePerson). It's "" for a node that never signed in, or is tagged.
+	persons map[string]string
+	// failed is the apps whose node failed to start, until a later reload starts it again.
+	failed map[string]bool
 	// twoLogged is whether two people's nodes left the connector no owner when it last
 	// looked (see noteTwoOwners).
 	twoLogged bool
@@ -238,7 +241,7 @@ func (d *daemon) signedOut(now time.Time) bool {
 	d.mu.Lock()
 	var waiting []*appNode // the nodes to ask, outside d.mu: signedOut takes n.mu
 	for _, app := range d.cfg.Apps {
-		if _, failed := d.failed[app.Slug]; failed {
+		if d.failed[app.Slug] {
 			continue
 		}
 		n := d.nodes[app.Slug]
@@ -333,6 +336,7 @@ func (d *daemon) reload() error {
 	for _, app := range cfg.Apps {
 		want[app.Slug] = app
 	}
+	saved := savedPersons(d.stateDir, cfg.Apps)
 	var gone []*appNode
 	var added []App
 	d.mu.Lock()
@@ -354,6 +358,7 @@ func (d *daemon) reload() error {
 		}
 		added = append(added, app)
 	}
+	d.adoptPersonsLocked(saved)
 	owner := d.appOwner(*cfg)
 	d.mu.Unlock()
 	if first {
@@ -387,16 +392,16 @@ func (d *daemon) reload() error {
 		n.setOwner(cfg.Owner)
 		d.firstLoginKey(n, owner)
 		d.mu.Lock()
-		delete(d.failed, app.Slug) // starting again, it may name someone
+		delete(d.failed, app.Slug)
 		d.mu.Unlock()
 		if err := n.start(); err != nil {
 			log.Printf("[%s] can't start its node: %v", app.Slug, err)
 			n.dropUnusedKey()
 			d.mu.Lock()
 			if d.failed == nil {
-				d.failed = map[string]string{}
+				d.failed = map[string]bool{}
 			}
-			d.failed[app.Slug] = nodeLogin(n.dir)
+			d.failed[app.Slug] = true
 			d.mu.Unlock()
 			continue
 		}
@@ -446,32 +451,90 @@ func (d *daemon) appOwner(cfg Config) string {
 }
 
 // nodesOwnerLocked is appOwner, and, with no owner recorded, the two people whose
-// untagged nodes share the connector, when they do, so no one owns all its apps. A node
-// that failed to start counts as the login its state names. d.mu is held.
+// untagged nodes share the connector, when they do, so no one owns all its apps. Each app
+// counts as its node's person (see persons), whatever state the node is in. d.mu is held.
 func (d *daemon) nodesOwnerLocked(cfg Config) (owner string, two *twoOwners) {
 	if cfg.Owner != "" {
 		return cfg.Owner, nil
 	}
-	var others []appLogin
+	var logins []appLogin
 	for _, app := range cfg.Apps {
-		user := d.failed[app.Slug]
-		if n := d.nodes[app.Slug]; n != nil {
-			n.mu.Lock()
-			user = n.owner
-			n.mu.Unlock()
+		if login := d.persons[app.Slug]; login != "" {
+			logins = append(logins, appLogin{app.Slug, login})
 		}
-		switch {
-		case user == "":
-		case owner == "":
-			owner = user
-		case !policy.EqualFoldASCII(user, owner):
-			others = append(others, appLogin{app.Slug, user})
+	}
+	// The person most apps name is the one the others most likely strayed from.
+	most := 0
+	for _, l := range logins {
+		n := 0
+		for _, m := range logins {
+			if policy.EqualFoldASCII(m.Login, l.Login) {
+				n++
+			}
+		}
+		if n > most {
+			owner, most = l.Login, n
+		}
+	}
+	var others []appLogin
+	for _, l := range logins {
+		if !policy.EqualFoldASCII(l.Login, owner) {
+			others = append(others, l)
 		}
 	}
 	if others != nil {
 		return "", &twoOwners{owner, others}
 	}
 	return owner, nil
+}
+
+// savedPersons is the login each app's saved node state names (see persons), read
+// outside d.mu.
+func savedPersons(stateDir string, apps []App) map[string]string {
+	saved := map[string]string{}
+	for _, app := range apps {
+		saved[app.Slug] = nodeLogin(nodeDir(stateDir, app.Slug))
+	}
+	return saved
+}
+
+// adoptPersonsLocked takes saved, from savedPersons, as the person behind each app with
+// no node yet, from the moment it's in the config, and forgets the apps no longer in it.
+// A node's person stays as its status named it. d.mu is held.
+func (d *daemon) adoptPersonsLocked(saved map[string]string) {
+	for slug := range d.persons {
+		if _, ok := saved[slug]; !ok {
+			delete(d.persons, slug)
+		}
+	}
+	for slug, login := range saved {
+		if d.nodes[slug] == nil {
+			d.setPersonLocked(slug, login)
+		}
+	}
+}
+
+// setPersonLocked records login as the person behind the app's node, and reports
+// whether that changed. d.mu is held.
+func (d *daemon) setPersonLocked(slug, login string) bool {
+	if d.persons == nil {
+		d.persons = map[string]string{}
+	}
+	changed := d.persons[slug] != login
+	d.persons[slug] = login
+	return changed
+}
+
+// notePerson records the person n's status names (see persons), while n is its app's
+// node: one being replaced names no one.
+func (d *daemon) notePerson(n *appNode, login string) {
+	slug := n.App().Slug
+	d.mu.Lock()
+	changed := d.nodes[slug] == n && d.setPersonLocked(slug, login)
+	d.mu.Unlock()
+	if changed {
+		d.noteTwoOwners()
+	}
 }
 
 // noteTwoOwners logs when two people's nodes come to leave the connector no owner.
@@ -488,8 +551,8 @@ func (d *daemon) noteTwoOwners() {
 }
 
 // twoOwners is two people's untagged app nodes on a connector with no owner recorded,
-// which leave it no owner: First is the person behind the first such app in the config,
-// and Others the apps signed in as anyone else.
+// which leave it no owner: First is the person most apps are signed in as (the earliest
+// in the config, of two as many), and Others the apps signed in as anyone else.
 type twoOwners struct {
 	First  string     `json:"first"`
 	Others []appLogin `json:"others"`
