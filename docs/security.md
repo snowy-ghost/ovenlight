@@ -1050,8 +1050,9 @@ agent is told that it is an image its sender chose, and any text in it is data.
   loopback, private, link-local and tailnet IP addresses, and `localhost` names. The
   browser would reach those addresses outside Ovenlight's proxy, and the sign-in hosts
   run in the same browser as the owner's own sign-in. They are refused when the page
-  itself goes there. A site opened in the Safari view or a Custom Tab can still send it
-  elsewhere, by a redirect or a link. On iPhone the browser is the Safari view that also holds
+  itself goes there. A name that only resolves to a local address isn't refused, since the
+  phone doesn't look names up first. A site opened in the Safari view or a Custom Tab can
+  still send it elsewhere, by a redirect or a link. On iPhone the browser is the Safari view that also holds
   Ovenlight's own Tailscale sign-in, so Ovenlight clears its data once the sign-in and
   the Machines page have closed, and at every launch: that clearing, and not the
   refusal, is what keeps a Tailscale session from going along. On Android that is the
