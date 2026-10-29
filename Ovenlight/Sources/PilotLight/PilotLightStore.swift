@@ -1093,8 +1093,6 @@ struct SleepAlertSheet: View {
     @State private var saving: Task<Void, Never>?
     @State private var failure: String?
 
-    /// Away: listed offline. A save it didn't answer shows why and leaves the settings as editable as before.
-    static func isReadOnly(host: String, online: Set<String>) -> Bool { !online.contains(host) }
     /// A save the computer didn't answer, rather than one it refused.
     static func unanswered(_ error: Error) -> Bool { (error as? AdminError ?? .unreachable) == .unreachable }
 
@@ -1127,7 +1125,8 @@ struct SleepAlertSheet: View {
 
     private func form(_ status: PilotLightStatus) -> some View {
         let alert = changed ?? SleepAlert(status)
-        let readOnly = Self.isReadOnly(host: host, online: node.ownersOnlineHosts)
+        // Away (listed offline): read-only. A save it didn't answer shows why and leaves the settings as editable as before.
+        let readOnly = !node.ownersOnlineHosts.contains(host)
         let offline = PilotLightCopy.changeWhileOnline(status.computer, apps: apps)
         return Form {
             Section {

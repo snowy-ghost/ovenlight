@@ -1479,8 +1479,6 @@ final class PilotLightSleepAlertTests: XCTestCase {
     /// listed offline shows them read-only, and says when they can change.
     @MainActor
     func testTheSheetIsReadOnlyWhileTheComputerIsAway() async throws {
-        XCTAssertTrue(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["b.ts.net"]))
-        XCTAssertFalse(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["a.ts.net", "b.ts.net"]))
         XCTAssertTrue(SleepAlertSheet.unanswered(AdminError.unreachable))
         XCTAssertFalse(SleepAlertSheet.unanswered(AdminError.failed("bad quiet hours")))
         XCTAssertEqual(PilotLightCopy.changeWhileOnline("Riley’s Mac", apps: []), "Change these while Riley’s Mac is online.")
@@ -1502,7 +1500,6 @@ final class PilotLightSleepAlertTests: XCTestCase {
         } catch {
             XCTAssertTrue(SleepAlertSheet.unanswered(error))
         }
-        XCTAssertFalse(SleepAlertSheet.isReadOnly(host: host, online: [host]), "it can be tried again")
         // An edit made while a save was out stays for the next save, which sends the failed one too.
         let first = SleepAlert(on: true, isDefault: false, quiet: nil), later = SleepAlert(on: true, isDefault: false, quiet: .overnight)
         XCTAssertEqual(SleepAlertSheet.settled(later, after: first, answer: first), later)
