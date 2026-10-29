@@ -279,7 +279,7 @@ enum NavigationPolicy {
     /// open only then, never from a script or a frame. `inStarter`: the page is a starter copy,
     /// an invite's signed page while its claim waits, which opens nothing else: no other site
     /// or app, whose view would load whatever the page put in the address.
-    static func decide(url: URL, appHost: String, isMainFrame: Bool, tapped: Bool, inStarter: Bool,
+    static func decide(url: URL, appURL: URL, isMainFrame: Bool, tapped: Bool, inStarter: Bool,
                        controlHosts: Set<String>) -> Decision {
         let scheme = url.scheme?.lowercased() ?? ""
         // Chrome refuses an address over 2 MB, so no app needs one, and Ovenlight would otherwise
@@ -287,16 +287,16 @@ enum NavigationPolicy {
         guard scheme == "data" || url.absoluteString.utf8.count <= maxAddressBytes else { return .refuse }
         switch scheme {
         case "http", "https":
-            // Another host's page leaves for Safari, plain HTTP too: only Ovenlight's own views
+            // Another site's page leaves for Safari, plain HTTP too: only Ovenlight's own views
             // have the exception for ts.net. Not to Tailscale's sign-in or an address on the
             // phone or the owner's network, whether tapped or not (a script's click counts as a tap).
-            if isMainFrame, Discovery.normalizedHost(url.host ?? "") != Discovery.normalizedHost(appHost) {
+            if isMainFrame, !isAppOrigin(url, appURL) {
                 return inStarter || isUnreachableForSafari(url.host ?? "", controlHosts: controlHosts) ? .refuse : .openExternally(url)
             }
             return isPlainHTTPToTailnet(url) ? .refuse : .allow
         case "blob":
             // A frame of another site can make one too: the page shows only the app's own.
-            return !isMainFrame || blobHost(url) == Discovery.normalizedHost(appHost) ? .allow : .refuse
+            return !isMainFrame || isAppOrigin(url, appURL) ? .allow : .refuse
         case "about", "data", "javascript":
             return .allow
         default:
@@ -305,17 +305,32 @@ enum NavigationPolicy {
         }
     }
 
-    /// The host of the page that made a blob URL: `blob:https://host/<uuid>` names its origin.
-    static func blobHost(_ url: URL) -> String? {
-        URL(string: String(url.absoluteString.dropFirst("blob:".count))).map { Discovery.normalizedHost($0.host ?? "") }
+    /// Whether `url` is of the app's own origin, `appURL`'s scheme, host and port (443 or 80
+    /// when none is written), as a blob URL is of the page that made it
+    /// (`blob:https://host/<uuid>`). Another port of the app's computer, such as its node's
+    /// admin API, is another site. Every check of the app's own pages comes here, as on Android.
+    static func isAppOrigin(_ url: URL, _ appURL: URL) -> Bool {
+        let page = url.scheme?.lowercased() == "blob" ? URL(string: String(url.absoluteString.dropFirst("blob:".count))) : url
+        guard let page, let origin = origin(of: page) else { return false }
+        return origin == self.origin(of: appURL)
+    }
+
+    private struct Origin: Equatable {
+        let scheme: String, host: String, port: Int
+    }
+
+    private static func origin(of url: URL) -> Origin? {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host, !host.isEmpty,
+              let port = url.port ?? ["https": 443, "http": 80][scheme] else { return nil }
+        return Origin(scheme: scheme, host: Discovery.normalizedHost(host), port: port)
     }
 
     /// A popup loaded in the app's own view goes out as Ovenlight's load, without the
     /// cross-site marking the connector checks and with the app's SameSite cookies, so only
-    /// the app's own https pages may make one. A popup from a frame of another site is
-    /// dropped (nil), as one for another host is.
-    static func popupRequest(_ request: URLRequest, fromScheme scheme: String?, host: String?, appHost: String) -> URLRequest? {
-        scheme == "https" && Discovery.normalizedHost(host ?? "") == Discovery.normalizedHost(appHost) ? request : nil
+    /// the app's own pages may make one: one from a frame of another site, `origin`, or with
+    /// no frame is dropped (nil), as one for another site is.
+    static func popupRequest(_ request: URLRequest, from origin: URL?, appURL: URL) -> URLRequest? {
+        origin.map { isAppOrigin($0, appURL) } == true ? request : nil
     }
 }
 

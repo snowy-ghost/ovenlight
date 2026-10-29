@@ -1127,7 +1127,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             webView.load(URLRequest(url: url))
             return
         }
-        let decision = NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action),
+        let decision = NavigationPolicy.decide(url: url, appURL: app.startURL, isMainFrame: isMainFrame, tapped: Self.isTap(action),
                                                   inStarter: showsStarter, controlHosts: NodeManager.shared.controlHosts)
         // A notification's page, as its live load starts, counts as the person's own.
         let notified = isMainFrame && opening != nil && url == opening
@@ -1152,7 +1152,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             // answered, once the script that started it has run (a round trip to the page's
             // process). Waiting any longer lost the downloads of pages that change their
             // fragment soon after.
-            let source = (action.sourceFrame as WKFrameInfo?)?.securityOrigin.host
+            // A frame whose origin can't be read is no site's (about:blank), which starts nothing.
+            let source = (action.sourceFrame as WKFrameInfo?).map { $0.securityOrigin.url ?? URL(string: "about:blank")! }
             let tap = Self.isTap(action)
             guard agreed.count > 0 else { return decisionHandler(mayDownload(url, from: source, tapped: tap) ? .download : .cancel) }
             newestDownload?(false)
@@ -1427,14 +1428,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
-        switch NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: true, tapped: Self.isTap(action),
+        switch NavigationPolicy.decide(url: url, appURL: app.startURL, isMainFrame: true, tapped: Self.isTap(action),
                                       inStarter: showsStarter, controlHosts: NodeManager.shared.controlHosts) {
-        case .allow where Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(app.host):
+        case .allow where NavigationPolicy.isAppOrigin(url, app.startURL):
             // sourceFrame is declared nonnull but can be nil for navigations the app started:
             // dropped, as a popup from a frame of another site is.
-            let origin = (action.sourceFrame as WKFrameInfo?)?.securityOrigin
-            if let request = NavigationPolicy.popupRequest(action.request, fromScheme: origin?.protocol,
-                                                           host: origin?.host, appHost: app.host) {
+            let origin = (action.sourceFrame as WKFrameInfo?)?.securityOrigin.url
+            if let request = NavigationPolicy.popupRequest(action.request, from: origin, appURL: app.startURL) {
                 webView.load(request)
             }
         case .allow, .refuse:
@@ -1449,8 +1449,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
         // The frame that asks, which `origin`, the top page's, isn't for an embedded site.
-        let asking = frame.securityOrigin
-        let decision = MediaCapturePolicy.decide(type: type, scheme: asking.protocol, host: asking.host, app: app,
+        let asking = frame.securityOrigin.url
+        let decision = MediaCapturePolicy.decide(type: type, origin: asking, app: app,
                                                  ownersHosts: NodeManager.shared.ownersHosts,
                                                  locked: OverlayPresenter.pageWindow == nil, onScreen: isOnTop,
                                                  dialogsStopped: dialogs.stopped)
@@ -1459,7 +1459,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             alertRefused(device)
             return decisionHandler(.deny)
         }
-        guard decision == .prompt else { return decisionHandler(decision) }
+        guard decision == .prompt, let asking else { return decisionHandler(decision) }
         // Ovenlight asks rather than WebKit, so the question counts with the page's dialogs: a
         // page that asked again as it reloaded on each refusal brought WebKit's straight back,
         // since a refusal lasts only for the page's document. One at a time.
@@ -1469,7 +1469,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         case .microphone: "the Microphone"
         default: "the Camera and Microphone"
         }
-        let asker = Discovery.normalizedHost(asking.host) == Discovery.normalizedHost(app.host) ? app.name : "\(asking.host) in \(app.name)"
+        let asker = MediaCapturePolicy.asker(asking, in: app)
         let answer = pageAnswer(fallback: false) { allow in decisionHandler(allow ? .grant : .deny) }
         let alert = UIAlertController(title: "Allow \(asker) to Use \(device)?", message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Don’t Allow", style: .cancel) { _ in answer(false) })
@@ -1578,11 +1578,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// refused later never ends, and each holds a process assertion, so a page downloading
     /// without end got Ovenlight killed. One agreed to counts under way from then on (see
     /// `AgreedDownloads`). One the person started and the policy refused says so.
-    private func mayDownload(_ url: URL, from sourceHost: String?, tapped: Bool) -> Bool {
+    private func mayDownload(_ url: URL, from source: URL?, tapped: Bool) -> Bool {
         guard webView?.window != nil, !dialogs.stopped else { return false }
         let locked = OverlayPresenter.pageWindow == nil
         if DownloadPolicy.hasRoom(underWay: downloads.count + agreed.count, waiting: WebViewPool.shared.waitingDownloads[app.id]?.count ?? 0),
-           DownloadPolicy.allows(url: url, from: sourceHost, appHost: app.host, locked: locked) {
+           DownloadPolicy.allows(url: url, from: source, appURL: app.startURL, locked: locked) {
             agreed.agree()
             return true
         }
@@ -2020,6 +2020,15 @@ struct PageNavigations {
     }
 }
 
+extension WKSecurityOrigin {
+    /// The origin as an address for `NavigationPolicy.isAppOrigin` (WebKit's port is 0 for the
+    /// scheme's own), or nil for one it can't read, such as a sandboxed frame's opaque origin.
+    var url: URL? {
+        guard !self.protocol.isEmpty, !host.isEmpty else { return nil }
+        return URL(string: "\(self.protocol)://\(host)" + (port == 0 ? "" : ":\(port)"))
+    }
+}
+
 /// Who gets the microphone without the page asking again (iOS still asks once): the
 /// owner's own apps (discovered, or on one of `ownersHosts`), on their own origin. The
 /// camera, shared apps, other sites added by address (someone's public Funnel URL among
@@ -2035,18 +2044,26 @@ enum MediaCapturePolicy {
         return nil
     }
 
-    static func decide(type: WKMediaCaptureType, scheme: String, host: String, app: WebApp,
+    /// `origin`: the asking frame's, nil when WebKit's can't be read.
+    static func decide(type: WKMediaCaptureType, origin: URL?, app: WebApp,
                        ownersHosts: Set<String>, locked: Bool, onScreen: Bool, dialogsStopped: Bool) -> WKPermissionDecision {
         if locked || !onScreen || dialogsStopped { return .deny }
+        guard let origin else { return .deny }
         guard type == .microphone, !app.isShared,
               app.discovered || ownersHosts.contains(Discovery.normalizedHost(app.host)),
-              scheme.lowercased() == "https",
-              Discovery.normalizedHost(host) == Discovery.normalizedHost(app.host) else { return .prompt }
+              NavigationPolicy.isAppOrigin(origin, app.startURL) else { return .prompt }
         return .grant
+    }
+
+    /// Who the question names: the app, or the frame of another site (another port of the
+    /// app's computer too) in it.
+    static func asker(_ origin: URL, in app: WebApp) -> String {
+        guard !NavigationPolicy.isAppOrigin(origin, app.startURL) else { return app.name }
+        return (origin.host ?? "") + (origin.port.map { ":\($0)" } ?? "") + " in \(app.name)"
     }
 }
 
-/// Which downloads go ahead: only the app's own files (its host, or a blob or data URL its
+/// Which downloads go ahead: only the app's own files (its origin, or a blob or data URL its
 /// pages made), never started by a frame of another site, and none while Ovenlight is
 /// locked. A download leaves Ovenlight only through the share sheet.
 enum DownloadPolicy {
@@ -2061,20 +2078,17 @@ enum DownloadPolicy {
     /// sheet with 1,491 files, which froze Ovenlight each time it closed.
     static func hasRoom(underWay: Int, waiting: Int) -> Bool { underWay < 3 && underWay + waiting < 10 }
 
-    /// `sourceHost`: the host of the frame that started it, when WebKit says (a navigation
+    /// `source`: the origin of the frame that started it, when WebKit says (a navigation
     /// response doesn't).
-    static func allows(url: URL, from sourceHost: String?, appHost: String, locked: Bool) -> Bool {
-        let app = Discovery.normalizedHost(appHost)
+    static func allows(url: URL, from source: URL?, appURL: URL, locked: Bool) -> Bool {
         if locked { return false }
-        if let sourceHost, Discovery.normalizedHost(sourceHost) != app { return false }
+        if let source, !NavigationPolicy.isAppOrigin(source, appURL) { return false }
         switch url.scheme?.lowercased() {
-        case "http", "https":
-            return Discovery.normalizedHost(url.host ?? "") == app
-        case "blob":
-            return NavigationPolicy.blobHost(url) == app
+        case "http", "https", "blob":
+            return NavigationPolicy.isAppOrigin(url, appURL)
         case "data":
             // Has no origin of its own: only one the app's own page started.
-            return sourceHost != nil
+            return source != nil
         default:
             return false
         }
