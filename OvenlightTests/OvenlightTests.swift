@@ -1468,6 +1468,25 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertEqual(renamed[1].name, "Notes 2")
     }
 
+    /// A host a shared app holds stays its: a computer of the owner's listing the same name
+    /// neither adds a tile beside it nor turns one added by its address into a connector's
+    /// app, so no owner's push key is made for a host whose key another owner's connector has.
+    func testDiscoveryLeavesAHostASharedAppHolds() {
+        var shared = WebApp(name: "Echo Board", startURL: URL(string: "https://echo.tailabc123.ts.net/")!)
+        shared.membershipID = "m1"
+        let typed = WebApp(name: "notes.tailabc123.ts.net", startURL: URL(string: "https://notes.tailabc123.ts.net/")!)
+        var sharedNotes = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!)
+        sharedNotes.membershipID = "m2"
+        let found = [DiscoveredApp(host: "Echo.tailabc123.ts.net.", manifest: OvenlightManifest(name: "Echo", version: 1)),
+                     DiscoveredApp(host: "notes.tailabc123.ts.net", manifest: OvenlightManifest(name: "Notes", version: 1)),
+                     DiscoveredApp(host: "coach.tailabc123.ts.net", manifest: OvenlightManifest(name: "Coach", version: 1))]
+        let merged = DiscoveryMerge.merge(found, into: [shared, typed, sharedNotes], dismissedHosts: [])
+        XCTAssertEqual(merged.map(\.name), ["Echo Board", "notes.tailabc123.ts.net", "Notes", "Coach"])
+        XCTAssertFalse(merged[0].discovered)
+        XCTAssertFalse(merged[1].discovered)
+        XCTAssertTrue(merged[3].discovered)
+    }
+
     /// Self is user 42 on tailabc123.ts.net; tagged nodes belong to the tagged-devices user.
     private let trustStatus = """
     {"BackendState":"Running","Self":{"DNSName":"ovenlight-abc123.tailabc123.ts.net.","OS":"iOS","Online":true,"UserID":42},

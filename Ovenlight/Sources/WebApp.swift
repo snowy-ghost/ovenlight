@@ -80,11 +80,14 @@ extension WebApp {
 }
 
 /// Folds apps found on the tailnet into the user's list: one tile per host, however the
-/// app got there, and never one the user removed.
+/// app got there, and never one the user removed. A host a shared app holds stays its, as
+/// `AppRegistry.addShared` keeps one membership's host from another: discovery is the one
+/// way an app of the owner's becomes a connector's, with a push key under its host, and
+/// that key would be the one the shared app's connector holds.
 enum DiscoveryMerge {
     static func merge(_ found: [DiscoveredApp], into apps: [WebApp], dismissedHosts: Set<String>) -> [WebApp] {
         var apps = apps
-        var seen = Set<String>()
+        var seen = Set(apps.filter(\.isShared).map { Discovery.normalizedHost($0.host) })
         for item in found {
             let host = Discovery.normalizedHost(item.host)
             guard !host.isEmpty, !dismissedHosts.contains(host), seen.insert(host).inserted else { continue }
