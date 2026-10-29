@@ -604,15 +604,15 @@ one someone shared, when its host is a `ts.net` name:
   update, or a stop with the alert no longer wanted ends the watch
   (`POST /v1/heartbeat/stop`), so none follows. Unless the connector is being uninstalled,
   an empty check-in or a stop the relay took that ends the watch is followed by one more
-  empty check-in 15 minutes after its answer, or when the connector next runs, so an alert
-  the relay was still sending as the first landed is heard of too. A 402 to the stop or
+  empty check-in 15 minutes after its answer, or on the connector's first run after that,
+  so an alert the relay was still sending as the first landed is heard of too. A 402 to the stop or
   that check-in under an older purchase than the stored one ends it there, since the relay
   sends nothing for a lapsed purchase's watch.
   Once the relay has sent the alert, every
   check-in, empty or not, and every stop it takes answers `alertedAt`, when it sent it in
   Unix seconds, until one sends that `alertedAt` back as the last the connector heard, or
   for 30 days. On each new `alertedAt` the connector saves an all-clear for each phone the
-  alert went to (the ones the relay took in the last check-in with an alert that it took)
+  alert went to (the ones the relay took in the last check-in it took that carried an alert)
   before it sends `alertedAt` back, and sends each one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same
   `collapse`, so APNs and the phone put it in the alert's place, whether the alert is
   still on or not. A phone the relay's answer didn't reach, or that the push service
