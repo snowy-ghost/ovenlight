@@ -145,20 +145,21 @@ func cmdNotify(args []string) error {
 	return nil
 }
 
-// phoneLineHelp says what the relay's 10-phone line is and how the owner makes room.
-const phoneLineHelp = "Pilot Light's relay sends this computer's notifications and sleep alerts to at most 10 phones in 30 days, " +
-	"and a phone's place frees up 30 days after its last one. To make room, remove guests who no longer use your apps: " +
+// phoneLineHelp says what the relay's 15-phone line is and how the owner makes room.
+const phoneLineHelp = "Pilot Light's relay sends this computer's notifications to at most 15 phones in 30 days, " +
+	"with 5 more places kept for its sleep alerts, and a phone's place frees up 30 days after its last one. " +
+	"To make room, remove guests who no longer use your apps: " +
 	"ovenlight guests shows when each last opened them, and ovenlight revoke <name> removes one."
 
 // notifiedLine says where a notify went, for notify.
 func notifiedLine(sent notified) string {
 	switch {
 	case sent.Devices == 0 && sent.PhoneLimit > 0:
-		return "Sent to no phone: the relay's line of 10 phones for this computer is full, and the phones it's for are past it. " + phoneLineHelp
+		return "Sent to no phone: the relay's line of 15 phones for this computer is full, and the phones it's for are past it. " + phoneLineHelp
 	case sent.Devices == 0:
 		return "Sent to no phone: nobody it's for has a phone that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there."
 	case sent.PhoneLimit > 0:
-		return fmt.Sprintf("Sent to %s. The relay's line of 10 phones for this computer is full, so %s didn't get it. %s",
+		return fmt.Sprintf("Sent to %s. The relay's line of 15 phones for this computer is full, so %s didn't get it. %s",
 			plural(sent.Devices, "phone"), plural(sent.PhoneLimit, "more phone"), phoneLineHelp)
 	}
 	return fmt.Sprintf("Sent to %s.", plural(sent.Devices, "phone"))
@@ -322,7 +323,7 @@ func pilotLine(v *pilotView) string {
 	case v.SleepWatchedElsewhere:
 		alert += " but another Pilot Light purchase is watching this computer, so the relay takes no check-in under this one (asked again hourly)"
 	case v.SleepPhoneLimit > 0:
-		alert += fmt.Sprintf(" but can't reach %s of the owner's, past the relay's 10 phones", plural(v.SleepPhoneLimit, "phone"))
+		alert += fmt.Sprintf(" but can't reach %s of the owner's, past the relay's 20 phones", plural(v.SleepPhoneLimit, "phone"))
 	}
 	if v.Quiet != nil {
 		alert += fmt.Sprintf(", quiet hours %s to %s (this computer's time)", v.Quiet.From, v.Quiet.To)
@@ -362,7 +363,7 @@ func countLines(v *pilotView, apps []appStatus) []string {
 			said = append(said, fmt.Sprintf("%s weren't sent, for want of Pilot Light", plural(a.Refused, "notification")))
 		}
 		if a.PhoneLimit > 0 {
-			said = append(said, fmt.Sprintf("Pilot Light's relay held back %s, past the 10 phones a computer may notify", plural(a.PhoneLimit, "notification")))
+			said = append(said, fmt.Sprintf("Pilot Light's relay held back %s, past the 15 phones a computer may notify", plural(a.PhoneLimit, "notification")))
 		}
 		if len(a.Waits) > 0 {
 			longest := slices.MaxFunc(a.Waits, func(x, y claimWait) int { return cmp.Compare(x.Seconds, y.Seconds) })

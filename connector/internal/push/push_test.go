@@ -449,7 +449,7 @@ func TestRelayClient(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(reply)
 		case "/v1/heartbeat":
-			// The second phone is past the 10-phone line.
+			// The second phone is past the 20-phone line.
 			reply := map[string]any{"watching": len(body["down"].([]any)) > 0}
 			if len(body["down"].([]any)) > 1 {
 				reply["refused"], reply["alertedAt"] = []int{1}, 1760300000

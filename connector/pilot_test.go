@@ -996,7 +996,7 @@ func asNotify(err error, ne **notifyError) bool {
 	return ok
 }
 
-// The owner's phones go first in a notify, so when the relay's 10-phone line is crowded it
+// The owner's phones go first in a notify, so when the relay's 15-phone line is crowded it
 // turns guests away before the owner.
 func TestNotifyOwnerFirst(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
@@ -1040,7 +1040,7 @@ func TestNotifyLimits(t *testing.T) {
 	}
 }
 
-// A notify whose every phone is past the relay's 10-phone line says so, and how the
+// A notify whose every phone is past the relay's 15-phone line says so, and how the
 // owner makes room, on the command line and to an app that asks over HTTP.
 func TestNotifyPastThePhoneLine(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
@@ -1057,8 +1057,8 @@ func TestNotifyPastThePhoneLine(t *testing.T) {
 		t.Fatalf("POST /v1/notify: %d %s", rec.Code, rec.Body)
 	}
 	for sent, want := range map[notified]string{
-		{PhoneLimit: 1}:             "Sent to no phone: the relay's line of 10 phones for this computer is full, and the phones it's for are past it. " + phoneLineHelp,
-		{Devices: 2, PhoneLimit: 1}: "Sent to 2 phones. The relay's line of 10 phones for this computer is full, so 1 more phone didn't get it. " + phoneLineHelp,
+		{PhoneLimit: 1}:             "Sent to no phone: the relay's line of 15 phones for this computer is full, and the phones it's for are past it. " + phoneLineHelp,
+		{Devices: 2, PhoneLimit: 1}: "Sent to 2 phones. The relay's line of 15 phones for this computer is full, so 1 more phone didn't get it. " + phoneLineHelp,
 		{}:                          "Sent to no phone: nobody it's for has a phone that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there.",
 		{Devices: 1}:                "Sent to 1 phone.",
 	} {
@@ -1073,7 +1073,7 @@ func TestNotifyPastThePhoneLine(t *testing.T) {
 
 // Removing a guest, or unpublishing their app, forgets their devices' registrations.
 // Alerts go only to phones with an address that take them, and the sleep alert only to
-// the owner's phones with an address whose own switch says so. The relay's 10-phone line
+// the owner's phones with an address whose own switch says so. The relay's phone line
 // counts the alerts it held back, and the owner's phones the sleep alert can't reach
 // now, which every check-in says afresh.
 func TestWhoGetsWhat(t *testing.T) {
@@ -1124,7 +1124,7 @@ func TestWhoGetsWhat(t *testing.T) {
 	}
 }
 
-// A check-in whose every phone is past the relay's 10-phone line is sent again only
+// A check-in whose every phone is past the relay's 20-phone line is sent again only
 // hourly, and at once when the owner's sleep phones change.
 func TestSleepAlertPastTheLine(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
@@ -2164,7 +2164,7 @@ func TestPilotLine(t *testing.T) {
 		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
 		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The sleep alert is on, 1 phone",
 		// Another store's purchase shows no product or expiry.
-		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 10 phones, 3 phones registered.",
+		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 20 phones, 3 phones registered.",
 		{Refused: true, Devices: 1}:                                  "no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
 		// The sleep alert's default says why, and quiet hours show as this computer's time.
 		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the sleep alert is on (the default, since this computer isn't a laptop that sleeps when closed), 1 phone registered.",

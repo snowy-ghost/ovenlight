@@ -134,7 +134,7 @@ func batched[T any](ctx context.Context, r *Relay, path, proof, connector, field
 type Beat struct {
 	Watching bool `json:"watching"`
 	// Refused is the down messages, by index, the relay won't send: phones past the
-	// 10-phone line.
+	// 20-phone line.
 	Refused []int `json:"refused"`
 	// AlertedAt is when the relay delivered this computer's sleep alert, in Unix seconds,
 	// on the check-in it takes after that and the one after it: none otherwise.
