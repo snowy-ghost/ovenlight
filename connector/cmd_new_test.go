@@ -112,8 +112,20 @@ func TestShellQuote(t *testing.T) {
 		`Say "hi"`:    `'Say "hi"'`,
 		"It's $5!":    `'It'\''s $5!'`,
 	} {
-		if got := shellQuote(in); got != want {
-			t.Errorf("shellQuote(%q) = %s, want %s", in, got, want)
+		if got := quoteFor("linux", in); got != want {
+			t.Errorf("quoteFor(linux, %q) = %s, want %s", in, got, want)
+		}
+	}
+	// PowerShell reads $ and ! literally in single quotes, and a doubled quote as one.
+	for in, want := range map[string]string{
+		"Family List":      `'Family List'`,
+		`Say "hi"`:         `'Say "hi"'`,
+		"It's $5!":         `'It''s $5!'`,
+		`C:\Users\O'Brien`: `'C:\Users\O''Brien'`,
+		"Sam\u2019s":       "'Sam\u2019\u2019s'",
+	} {
+		if got := quoteFor("windows", in); got != want {
+			t.Errorf("quoteFor(windows, %q) = %s, want %s", in, got, want)
 		}
 	}
 }

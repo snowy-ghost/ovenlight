@@ -166,14 +166,24 @@ func publishCommand(ovenlight string, app starterApp, flags string) string {
 	return fmt.Sprintf(`%s publish%s --port %d --name %s --run 'npm start'`, ovenlight, flags, app.Port, shellQuote(app.Name))
 }
 
-// shellQuote quotes s for a POSIX shell: in double quotes, unless s holds a character
-// they don't protect.
-func shellQuote(s string) string {
+// shellQuote quotes s for the shell a fix names: PowerShell on Windows, a POSIX shell
+// elsewhere.
+func shellQuote(s string) string { return quoteFor(runtime.GOOS, s) }
+
+// quoteFor is shellQuote for goos. A POSIX shell gets double quotes, unless s holds a
+// character they don't protect. PowerShell gets single quotes, which protect everything
+// but the quote itself: doubled, as is each curly one it also reads as a quote.
+func quoteFor(goos, s string) string {
+	if goos == "windows" {
+		return "'" + powerShellQuotes.Replace(s) + "'"
+	}
 	if strings.ContainsAny(s, "\"\\$`!") {
 		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 	}
 	return `"` + s + `"`
 }
+
+var powerShellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
 
 // starterPort picks the port for a new app: one from 20000 to 29999, starting from where
 // the slug hashes to, so a name always gets the same one, and moving past any port a

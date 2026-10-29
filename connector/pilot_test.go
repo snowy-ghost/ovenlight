@@ -3007,7 +3007,7 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	unpublish := ovenlightCommand() + " unpublish" + pathFlags(p) + " notes"
 	if len(checks) != 1 || checks[0].Status != statusFail || checks[0].App != "notes" || checks[0].Actor != actorPerson ||
 		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "run `"+unpublish+"`, delete") ||
-		!strings.Contains(checks[0].Fix, ` --slug notes --name "Notes" --port 4400 --keep-warm off --dir "/srv/notes" --run "npm start"`+"`. Then run `"+unpublish+"`") ||
+		!strings.Contains(checks[0].Fix, ` --slug notes --name `+shellQuote("Notes")+` --port 4400 --keep-warm off --dir `+shellQuote("/srv/notes")+` --run `+shellQuote("npm start")+"`. Then run `"+unpublish+"`") ||
 		!strings.Contains(checks[0].Fix, "open it in a private browser window and sign in as "+ownerID.Login) ||
 		!strings.HasSuffix(checks[0].Fix, "If alex@work.example is the account you meant, do this instead for coach, signing them in as alex@work.example") {
 		t.Errorf("doctor: %+v", checks)
