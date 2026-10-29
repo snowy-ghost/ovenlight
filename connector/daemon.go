@@ -290,11 +290,13 @@ func (d *daemon) shutdown() {
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
 	var procs sync.WaitGroup
-	procs.Go(d.procs.close) // beside the nodes, which can take seconds to close
+	procs.Go(d.procs.close) // beside the nodes, which can take seconds each to close
 	d.mu.Lock()
+	var nodes sync.WaitGroup
 	for _, n := range d.nodes {
-		n.close()
+		nodes.Go(n.close)
 	}
+	nodes.Wait()
 	d.mu.Unlock()
 	procs.Wait()
 	d.pilot.counts.flush()

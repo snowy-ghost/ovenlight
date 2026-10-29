@@ -584,6 +584,7 @@ func TestResolveRun(t *testing.T) {
 		{"dir without a command", App{}, nil, str(other), "", "", "give one with --run"},
 		{"missing dir", App{}, str("x"), str(filepath.Join(other, "nope")), "", "", "no such file"},
 		{"dir is a file", App{}, str("x"), str(file), "", "", "isn't a directory"},
+		{"empty dir", running, nil, str(""), "", "", "--dir is empty"},
 	}
 	for _, c := range cases {
 		run, dir, err := resolveRun(c.existing, c.run, c.dir)

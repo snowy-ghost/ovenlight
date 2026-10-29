@@ -2124,6 +2124,34 @@ func TestShutdownEndsTaggedWait(t *testing.T) {
 	}
 }
 
+// Shutdown closes the apps' nodes all at once, since each can take seconds: with every
+// node's close held at its log file, every node has still begun closing.
+func TestShutdownClosesNodesTogether(t *testing.T) {
+	d, _ := testDaemon(t)
+	var nodes []*appNode
+	for i := range 4 {
+		slug := fmt.Sprintf("app%d", i)
+		n := newNode(d, App{Slug: slug, Port: 4400 + i})
+		n.logs, _ = backendLogger(filepath.Join(t.TempDir(), "backend.log"))
+		n.logs.mu.Lock()
+		d.nodes[slug] = n
+		nodes = append(nodes, n)
+	}
+	done := make(chan struct{})
+	go func() { d.shutdown(); close(done) }()
+	for _, n := range nodes {
+		select {
+		case <-n.ctx.Done():
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s didn't begin closing while another node's close was held", n.App().Slug)
+		}
+	}
+	for _, n := range nodes {
+		n.logs.mu.Unlock()
+	}
+	<-done
+}
+
 // status shows why the running connector's last guest sync failed.
 func TestStatusShowsSyncError(t *testing.T) {
 	d, _ := testDaemon(t)

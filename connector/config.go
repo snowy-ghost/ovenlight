@@ -160,10 +160,18 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 	}
 	apps := c.Apps[:0]
 	for _, app := range c.Apps {
-		cmd := commands[app.Slug]
-		app.Run, app.Dir, app.KeepWarm = cmd.Run, cmd.Dir, keepWarm[app.Slug]
+		// Each file's settings are checked as they're added, so an error names its file.
 		if err := app.Validate(); err != nil {
 			return nil, true, fmt.Errorf("%s: %w", path, err)
+		}
+		cmd := commands[app.Slug]
+		app.Run, app.Dir = cmd.Run, cmd.Dir
+		if err := app.Validate(); err != nil {
+			return nil, true, fmt.Errorf("%s: %w", commandsPath(path), err)
+		}
+		app.KeepWarm = keepWarm[app.Slug]
+		if err := app.Validate(); err != nil {
+			return nil, true, fmt.Errorf("%s: %s: %w", keepWarmPath(path), app.Slug, err)
 		}
 		// Only a hand edit lists a slug twice, since every write replaces an app by its
 		// slug. 1.1.2 served such a config with the last of them, so it still loads, and
