@@ -337,8 +337,8 @@ struct TailscaleSheet: View {
     /// second after Tailscale said Logged in), waits up to `wait` for it before the sign-in
     /// goes, so the Machines page still follows. A page's Safari view waits too
     /// (`SafariData.holds`), with no clear that would take the sign-in from the Machines page,
-    /// until the sign-in goes or the Machines page is up. A sign-in or the Machines page on
-    /// screen by then keeps the data, and clears it as it closes.
+    /// until the sign-in goes or the Machines page is up, which it is given a second to do. A
+    /// sign-in or the Machines page on screen by then keeps the data, and clears it as it closes.
     @discardableResult
     static func signInLeft(_ sheet: Binding<RootSheet?>, state: @escaping () -> NodeState, router: Router, over app: WebApp?,
                            waiting wait: Duration = .seconds(5)) -> Task<Void, Never> {
@@ -355,6 +355,8 @@ struct TailscaleSheet: View {
             while case .approve? = sheet.wrappedValue, shown == 0, ContinuousClock.now < handedOn + .seconds(1) {
                 try? await Task.sleep(for: .milliseconds(50))
             }
+            // Handed to a Machines page that never came up: the sign-in goes.
+            if case .approve? = sheet.wrappedValue, shown == 0 { SafariView.forgetTailscaleSession() }
         }
     }
 
