@@ -329,7 +329,7 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(first.startURL.absoluteString, "https://echo-board.taildef456.ts.net/")
         let found = DiscoveredApp(host: "echo-board.taildef456.ts.net", manifest: OvenlightManifest(name: "Mine", version: 1))
         await registry.mergeDiscovered([found])
-        XCTAssertEqual(registry.apps.count, 2, "discovery never adopts a shared app's tile")
+        XCTAssertEqual(registry.apps.count, 1, "discovery neither adopts a shared app's tile nor adds one beside it")
         XCTAssertEqual(registry.apps.first { $0.isShared }?.name, "Echo Board")
 
         await registry.remove(first.id)
