@@ -180,6 +180,27 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(cleared, 2)
     }
 
+    /// Reload over a form's result loads the page again rather than sending the form again, as
+    /// Android's WebView does.
+    @MainActor
+    func testReloadingAFormsResultDoesNotResendTheForm() {
+        let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
+        let coordinator = WebCoordinator(app: app, node: nil)
+        let webView = LoadRecorder(frame: .zero, configuration: WKWebViewConfiguration())
+        var posted = URLRequest(url: app.startURL.appendingPathComponent("submit"))
+        posted.httpMethod = "POST"
+        var decision: WKNavigationActionPolicy?
+        coordinator.webView(webView, decidePolicyFor: FakeNavigationAction(posted, type: .formResubmitted)) { decision = $0 }
+        XCTAssertEqual(decision, .cancel)
+        XCTAssertEqual(webView.loads.map(\.url), [posted.url])
+        XCTAssertEqual(webView.loads.first?.httpMethod, "GET")
+        // A reload of a page that came by GET is left to WebKit.
+        decision = nil
+        coordinator.webView(webView, decidePolicyFor: FakeNavigationAction(URLRequest(url: app.startURL), type: .reload)) { decision = $0 }
+        XCTAssertEqual(decision, .allow)
+        XCTAssertEqual(webView.loads.count, 1)
+    }
+
     func testOtherAppsOpenOnlyFromATapInTheMainFrame() {
         let mail = URL(string: "mailto:me@example.com")!
         XCTAssertEqual(decide(mail.absoluteString, tapped: true), .openExternally(mail))
@@ -240,6 +261,30 @@ private final class PageLoaded: NSObject, WKNavigationDelegate {
     func wait() async throws { try await withCheckedThrowingContinuation { done = $0 } }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done?.resume(); done = nil }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { done?.resume(throwing: error); done = nil }
+}
+
+/// A navigation as WebKit hands it to the delegate.
+private final class FakeNavigationAction: WKNavigationAction {
+    private let fakeRequest: URLRequest
+    private let type: WKNavigationType
+
+    init(_ request: URLRequest, type: WKNavigationType) {
+        fakeRequest = request
+        self.type = type
+        super.init()
+    }
+
+    override var request: URLRequest { fakeRequest }
+    override var navigationType: WKNavigationType { type }
+    override var targetFrame: WKFrameInfo? { nil }
+}
+
+private final class LoadRecorder: WKWebView {
+    var loads: [URLRequest] = []
+    override func load(_ request: URLRequest) -> WKNavigation? {
+        loads.append(request)
+        return nil
+    }
 }
 
 /// A page runs under the sheets of Ovenlight's own, such as Tailscale's sign-in over a copy.

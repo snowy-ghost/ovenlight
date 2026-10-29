@@ -1115,6 +1115,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if copyMade != nil, let keepWarm { load(inCopy: [returnTo], from: keepWarm) } else { load() }
             return
         }
+        // Reload, and Try Again over a page, would send a form's POST again without asking:
+        // the page loads again at its address instead, as in Android's WebView.
+        if isMainFrame, action.navigationType == .formResubmitted {
+            decisionHandler(.cancel)
+            webView.load(URLRequest(url: url))
+            return
+        }
         let decision = NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action),
                                                   controlHosts: NodeManager.shared.controlHosts)
         // A notification's page, as its live load starts, counts as the person's own.
