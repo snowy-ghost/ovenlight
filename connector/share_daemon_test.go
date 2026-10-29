@@ -617,6 +617,37 @@ func TestSyncWarnsOfAPolicyLettingGuestsReachMore(t *testing.T) {
 	}
 }
 
+// A policy read that fails is retried at the next sync, not an hour on.
+func TestSyncRetriesAPolicyItCouldNotRead(t *testing.T) {
+	d, f := testDaemon(t)
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "k", NodeID: "nKim", Name: "kim-iphone", Tags: []string{guestTag}}}
+	f.Mu.Unlock()
+	f.SetPolicy([]byte("{"))
+	d.syncOnce()
+	f.SetPolicy(withRule(t, writtenPolicy(t, "coach"), map[string]any{"action": "accept", "src": []string{"*"}, "dst": []string{"tag:nas:*"}}))
+	d.syncOnce()
+	if cli, _ := warningsOf(t, d); f.RequestCount(policyPath) != 2 || !strings.Contains(cli, "tag:nas") {
+		t.Errorf("%d reads after a failed one, warning %q", f.RequestCount(policyPath), cli)
+	}
+}
+
+// An answer from a read older than the one held, a sync's against a mint's, is ignored.
+func TestNotePolicyIgnoresAnOlderRead(t *testing.T) {
+	d, _ := testDaemon(t)
+	at := d.sh.now()
+	d.notePolicy([]string{"acls rule 2"}, nil, at)
+	d.notePolicy(nil, nil, at.Add(-time.Second))
+	d.notePolicy(nil, errors.New("down"), at.Add(-time.Second))
+	if cli, _ := warningsOf(t, d); !strings.Contains(cli, "acls rule 2") {
+		t.Errorf("warning after an older read = %q", cli)
+	}
+	d.notePolicy(nil, nil, at.Add(time.Second))
+	if cli, _ := warningsOf(t, d); cli != "" {
+		t.Errorf("warning after a newer read = %q", cli)
+	}
+}
+
 // doctor reads the policy itself, and fails one that lets guest devices reach more.
 func TestDoctorFailsAPolicyLettingGuestsReachMore(t *testing.T) {
 	d, f := testDaemon(t)
@@ -697,6 +728,34 @@ func TestMintRefusesWhileThePolicyLetsGuestsReachMore(t *testing.T) {
 	}
 	if cli, _ := warningsOf(t, d); cli != "" {
 		t.Errorf("warning after the fix = %q", cli)
+	}
+}
+
+// With no guest device and no open key, the policy is still judged against the guests the
+// next invite could add: a refused invite leaves doctor failing and the warning in place
+// after the sync, which logs no false all-clear.
+func TestPolicyIsJudgedAgainstTheNextInvitesGuests(t *testing.T) {
+	d, f := testDaemon(t)
+	f.SetPolicy(withRule(t, writtenPolicy(t, "coach"), map[string]any{"action": "accept", "src": []string{"*"}, "dst": []string{"tag:nas:*"}}))
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
+	f.Mu.Unlock()
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	if _, err := d.createInvite(guestRef{To: "Kim"}, "coach", "ovenlight", false); err == nil {
+		t.Fatal("invite made")
+	}
+	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
+	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "acls rule 2") {
+		t.Errorf("doctor: %+v", c)
+	}
+	d.syncOnce()
+	if cli, _ := warningsOf(t, d); !strings.Contains(cli, "acls rule 2") {
+		t.Errorf("warning after the sync = %q", cli)
+	}
+	if strings.Contains(logs.String(), "keeps guest devices to their apps again") {
+		t.Errorf("log: %s", logs.String())
 	}
 }
 
@@ -2148,6 +2207,18 @@ func TestMCPFencesGuestText(t *testing.T) {
 		if fb.Role == "guest" && !strings.HasPrefix(fb.Note, "<untrusted-") {
 			t.Errorf("status shows a guest note unfenced: %q", fb.Note)
 		}
+	}
+}
+
+// A feedback sender's user ID is fenced for a guest, as it can be a login typed by a
+// sender since demoted from owner.
+func TestFenceGuestTextFencesTheUserID(t *testing.T) {
+	f := fenceGuestText(feedbackView{Role: "guest", UserID: "alex@evil.example", From: "Alex"}, "f00d")
+	if f.UserID != "<untrusted-f00d>alex@evil.example</untrusted-f00d>" {
+		t.Errorf("guest userId: %q", f.UserID)
+	}
+	if f := fenceGuestText(feedbackView{Role: string(RoleOwner), UserID: "alex@example.com"}, "f00d"); f.UserID != "alex@example.com" {
+		t.Errorf("owner userId: %q", f.UserID)
 	}
 }
 

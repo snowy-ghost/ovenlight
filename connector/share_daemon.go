@@ -377,8 +377,12 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	}
 	// Whoever holds the key could join with a stock client and reach whatever the policy
 	// lets guest devices reach, so no key is made while it lets them reach more than their
-	// apps, or can't be read. The check counts this key, and its answer replaces the sync's.
-	risks, err := d.checkPolicy(ctx, api, nil, []string{policy.GuestTag(app.Slug)})
+	// apps, or can't be read. The check counts this key and the other shareable apps' guests,
+	// and its answer replaces the sync's.
+	d.sh.mu.Lock()
+	tags := d.sh.st.prospectiveTags(cfg)
+	d.sh.mu.Unlock()
+	risks, err := d.checkPolicy(ctx, api, nil, tags)
 	switch {
 	case err != nil:
 		return shareResult{}, fmt.Errorf("no invite made: couldn't check the tailnet policy: %w", withAuthHint(err))
@@ -619,10 +623,10 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		} else {
 			log.Printf("[%s] %s (%s, %s) claimed invite %s", invCopy.App, guestCopy.Name, caller.DeviceName, caller.DeviceID, invCopy.ID)
 		}
-		// A wait counts toward Pilot Light's card only where Pilot Light would have given
-		// the person a starter copy: by the invite's app, whichever node took the claim, and
-		// only for an invite whose link carried sign.
-		if ia, ok := cfg.Find(invCopy.App); ok && invCopy.Signed && startsWarm(invCopy, ia) {
+		// A wait counts toward Pilot Light's card wherever Pilot Light would have given the
+		// person a starter copy had it covered the invite: by the invite's app, whichever
+		// node took the claim, signed or not (the card shows to people without Pilot Light).
+		if ia, ok := cfg.Find(invCopy.App); ok && startsWarm(invCopy, ia) {
 			d.pilot.counts.waited(invCopy.App, guestCopy.Name, time.Duration(min(max(body.Waited, 0), int64(maxWait/time.Second)))*time.Second)
 		}
 		d.sweepCopies() // the invite's starter copy, once it's used up
@@ -1227,12 +1231,12 @@ func (d *daemon) syncOnce() string {
 	// anyone holding an invite's key could join with a stock client: checked on the first
 	// sync, then hourly, while a guest device or a key that may still join is in the tailnet.
 	d.sh.mu.Lock()
-	keyTags, due := d.sh.st.keyTags(), d.sh.policyAt.IsZero() || d.sh.now().Sub(d.sh.policyAt) >= policyEvery
+	keyTags, due := d.sh.st.prospectiveTags(cfg), d.sh.policyAt.IsZero() || d.sh.now().Sub(d.sh.policyAt) >= policyEvery
 	d.sh.mu.Unlock()
 	guests := len(keyTags) > 0 || slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return slices.ContainsFunc(dev.Tags, policy.IsGuestTag) })
 	switch {
 	case !guests:
-		d.notePolicy(nil, nil, false)
+		d.notePolicy(nil, nil, time.Time{})
 	case due:
 		d.checkPolicy(ctx, api, policyDevices(devices), keyTags)
 	}
@@ -1272,24 +1276,30 @@ func (d *daemon) checkPolicy(ctx context.Context, api controlAPI, devices []poli
 	if !ok {
 		return nil, nil
 	}
+	fetched := d.sh.now()
 	live, err := pr.GetPolicy(ctx)
 	var risks []string
 	if err == nil {
 		risks, err = policy.GuestExposure(live.Body, devices, keyTags)
 	}
-	d.notePolicy(risks, err, true)
+	d.notePolicy(risks, err, fetched)
 	return risks, err
 }
 
-// notePolicy keeps a policy check's answer and logs each change. A policy it couldn't read
-// or parse says nothing either way, so the risks found last stay. Without guests nothing
-// is checked, and the next sync with guests checks at once.
-func (d *daemon) notePolicy(risks []string, err error, checked bool) {
+// notePolicy keeps a policy check's answer and logs each change. fetched is when the
+// policy was read, zero when nothing was checked for lack of guests, and an answer older
+// than the one held is ignored. A policy it couldn't read or parse says nothing either way,
+// so the risks found last stay, and the next sync reads it again. Without guests nothing is
+// checked, and the next sync with guests checks at once.
+func (d *daemon) notePolicy(risks []string, err error, fetched time.Time) {
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
-	d.sh.policyAt = time.Time{}
-	if checked {
-		d.sh.policyAt = d.sh.now()
+	if !fetched.IsZero() && fetched.Before(d.sh.policyRead) {
+		return
+	}
+	d.sh.policyAt, d.sh.policyRead = time.Time{}, fetched
+	if err == nil && !fetched.IsZero() {
+		d.sh.policyAt = fetched
 	}
 	if err != nil {
 		if msg := withAuthHint(err).Error(); msg != d.sh.policyErr {

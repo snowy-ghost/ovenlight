@@ -5356,3 +5356,38 @@ func TestMailboxFitCountsABodyOnce(t *testing.T) {
 		t.Errorf("left out %v, %d targets kept", r.tooLarge, len(r.targets))
 	}
 }
+
+// fit counts what the index will name: a body held only by a dropped slot, and a target on
+// an unnamed slot, are new names.
+func TestMailboxFitCountsOnlyWhatTheIndexNames(t *testing.T) {
+	was := maxBoxObjects
+	t.Cleanup(func() { maxBoxObjects = was })
+	target := func(key string, bodies ...string) *boxTarget {
+		man := mailbox.Manifest{Kind: mailbox.KindCopy}
+		for _, b := range bodies {
+			man.Entries = append(man.Entries, mailbox.Entry{Entry: copies.Entry{Path: "/" + b, Body: b}})
+		}
+		return &boxTarget{key: push.BoxManifest + "/" + key, app: "coach", man: man}
+	}
+	for name, c := range map[string]struct {
+		r      *boxRound
+		target *boxTarget
+		limit  int
+	}{
+		"a body only a dropped slot held": {&boxRound{
+			rec: mailbox.Record{Bodies: map[string]mailbox.Chunk{"shared": {Name: "b1"}},
+				Slots: map[string]mailbox.Slot{push.BoxManifest + "/old": {App: "other", Kind: mailbox.KindCopy, Bodies: []string{"shared"}}}},
+			drop: map[string]bool{push.BoxManifest + "/old": true}, unname: map[string]bool{}}, target("new", "shared"), 1}, // a slot and a body
+		"a target on an unnamed slot": {&boxRound{
+			rec: mailbox.Record{Bodies: map[string]mailbox.Chunk{},
+				Slots: map[string]mailbox.Slot{push.BoxManifest + "/x": {App: "coach"}}},
+			drop: map[string]bool{}, unname: map[string]bool{}}, target("x"), 0}, // the slot is listed again
+	} {
+		maxBoxObjects = c.limit
+		c.r.tooLarge, c.r.outcome, c.r.targets = map[string]bool{}, map[string]int{}, []*boxTarget{c.target}
+		c.r.fit()
+		if !c.r.tooLarge["coach"] {
+			t.Errorf("%s: kept, though the index would name more than %d objects", name, maxBoxObjects)
+		}
+	}
+}

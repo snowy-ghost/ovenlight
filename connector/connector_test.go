@@ -1201,3 +1201,17 @@ func TestNodeWaitingForApproval(t *testing.T) {
 		t.Errorf("doctor: %+v", c)
 	}
 }
+
+// The proxy's upstream error line bounds the request method as the access log does.
+func TestUpstreamErrorLogsABoundedMethod(t *testing.T) {
+	d, _ := testDaemon(t)
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r := httptest.NewRequest("GET", "https://coach.tail1.ts.net/x", nil)
+	r.Method = strings.Repeat("X", 5000)
+	d.nodes["coach"].proxy.ErrorHandler(httptest.NewRecorder(), r, errors.New("refused"))
+	if got := logs.String(); len(got) > 400 {
+		t.Errorf("logged %d bytes: %s", len(got), got)
+	}
+}

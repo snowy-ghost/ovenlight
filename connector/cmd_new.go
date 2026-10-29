@@ -173,13 +173,15 @@ func shellQuote(s string) string { return quoteFor(runtime.GOOS, s) }
 // quoteFor is shellQuote for goos. A POSIX shell gets double quotes, unless s holds a
 // character they don't protect. On Windows the command may be pasted into PowerShell or
 // Git Bash, so s gets double quotes, which both read alike and keep an apostrophe, unless
-// it holds what either reads inside them: a quote (straight or curly), $ or a backtick.
-// Then it gets PowerShell's single quotes, doubling the quote and each curly one.
+// it holds what either reads inside them: a quote (straight or curly), $, a backtick or !
+// (Git Bash's history), or a backslash that comes before another or ends s (Git Bash reads
+// it as an escape, as in a UNC path or a drive root). Then it gets PowerShell's single
+// quotes, doubling the quote and each curly one.
 // Residual: Windows PowerShell 5.1 mangles a double quote in a value passed to a program,
 // whatever the quoting, so a name with one is not fully pasteable there.
 func quoteFor(goos, s string) string {
 	if goos == "windows" {
-		if !strings.ContainsAny(s, "\"$`\u201c\u201d\u201e") {
+		if !strings.ContainsAny(s, "\"$`!\u201c\u201d\u201e") && !escapedBackslash(s) {
 			return `"` + s + `"`
 		}
 		return "'" + powerShellQuotes.Replace(s) + "'"
@@ -188,6 +190,17 @@ func quoteFor(goos, s string) string {
 		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 	}
 	return `"` + s + `"`
+}
+
+// escapedBackslash is whether s has a backslash before another one or at its end, which
+// Git Bash reads as an escape inside double quotes.
+func escapedBackslash(s string) bool {
+	for i := range len(s) {
+		if s[i] == '\\' && (i == len(s)-1 || s[i+1] == '\\') {
+			return true
+		}
+	}
+	return false
 }
 
 var powerShellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
@@ -279,7 +292,6 @@ func writeStarter(dir string, app starterApp) error {
 func starterIcon(size int, accent string) image.Image {
 	var bg color.RGBA
 	fmt.Sscanf(accent, "#%02x%02x%02x", &bg.R, &bg.G, &bg.B)
-	bg.A = 255
 	// In units of the icon's side: three rows of a dot (filled on the first) and a bar.
 	rows := []float64{0.33, 0.5, 0.67}
 	inGlyph := func(x, y float64) bool {

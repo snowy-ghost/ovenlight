@@ -1,9 +1,13 @@
 package jsonfile
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -106,9 +110,41 @@ func CheckPrivate(path string) error {
 	return nil
 }
 
-// restrict makes a file just written readable only by the current user, in place of
-// the access list it inherited from its directory.
-func restrict(path string) error { return ownerOnly(path, windows.NO_INHERITANCE) }
+// createTemp makes a new file in dir, named by pattern as os.CreateTemp does, with a
+// protected access list granting the current user alone from the moment it exists, not the
+// one it would inherit from dir: a handle opened in the gap would keep its access.
+func createTemp(dir, pattern string) (*os.File, error) {
+	me, err := currentUser()
+	if err != nil {
+		return nil, err
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + me.String() + ")")
+	if err != nil {
+		return nil, err
+	}
+	sa := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
+	for range 10 {
+		var rnd [8]byte
+		if _, err := rand.Read(rnd[:]); err != nil {
+			return nil, err
+		}
+		name := filepath.Join(dir, strings.Replace(pattern, "*", hex.EncodeToString(rnd[:]), 1))
+		name16, err := windows.UTF16PtrFromString(name)
+		if err != nil {
+			return nil, err
+		}
+		h, err := windows.CreateFile(name16, windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+			sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		if errors.Is(err, windows.ERROR_FILE_EXISTS) {
+			continue
+		}
+		if err != nil {
+			return nil, &os.PathError{Op: "open", Path: name, Err: err}
+		}
+		return os.NewFile(uintptr(h), name), nil
+	}
+	return nil, &os.PathError{Op: "open", Path: filepath.Join(dir, pattern), Err: windows.ERROR_FILE_EXISTS}
+}
 
 // rename, remove and readFile retry for a moment, since Windows refuses to replace or
 // delete a file another process has open, as a reader or a virus scanner may for an

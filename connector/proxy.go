@@ -303,35 +303,23 @@ const maxLogPath = 200
 
 // logPath is a request path as the log keeps it: never the query, which can carry OAuth
 // codes and tokens, without control characters, and cut to maxLogPath bytes.
-func logPath(path string) string {
-	path = push.StripControl(path, false)
-	if len(path) <= maxLogPath {
-		return path
-	}
-	cut := maxLogPath
-	for cut > 0 && !utf8.RuneStart(path[cut]) {
-		cut--
-	}
-	return path[:cut] + "..."
-}
+func logPath(path string) string { return logText(path, maxLogPath) }
 
-// logMethod is a request method as the log keeps it: a known one as it is, anything else
-// without control characters and cut to 16 bytes, since a method has no length limit.
-func logMethod(m string) string {
-	switch m {
-	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
-		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
-		return m
+// logMethod is a request method as the log keeps it, without control characters and cut
+// to 16 bytes, since a method has no length limit.
+func logMethod(m string) string { return logText(m, 16) }
+
+// logText is s without control characters, cut to max bytes at a character boundary.
+func logText(s string, max int) string {
+	s = push.StripControl(s, false)
+	if len(s) <= max {
+		return s
 	}
-	m = push.StripControl(m, false)
-	if len(m) <= 16 {
-		return m
-	}
-	cut := 16
-	for cut > 0 && !utf8.RuneStart(m[cut]) {
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return m[:cut] + "..."
+	return s[:cut] + "..."
 }
 
 func orDash(s string) string {
