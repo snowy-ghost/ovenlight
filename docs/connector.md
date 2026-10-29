@@ -466,9 +466,9 @@ first approval counts as signed out after the connector restarts, since its save
 can't tell that wait from a lost approval. An app whose node can't start counts as
 signed out too, so when none of this computer's apps can start, your phone gets the
 alert. Once the computer is back, your phone gets an
-all-clear that takes the alert's place. After a sleep, that waits until the computer has
-been awake for 10 minutes, so a Mac's short wakes while it sleeps (Power Nap) bring no
-more alerts. When the connector stops for a restart or an
+all-clear that takes the alert's place, even if you turned the alert off meanwhile.
+After a sleep, that waits until the computer has been awake for 10 minutes, so a Mac's
+short wakes while it sleeps (Power Nap) bring no more alerts. When the connector stops for a restart or an
 update, its last check-in has the relay hold the alert for 15 minutes, or until quiet
 hours end, and then wait for two check-ins and a minute, so a restart that comes back
 brings none. One that doesn't, such as a Mac waiting at its login window, brings the
