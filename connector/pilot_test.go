@@ -1700,22 +1700,28 @@ func TestUninstallingAStoppedConnectorStopsTheWatch(t *testing.T) {
 	relay := newFakeRelay(t)
 	t.Setenv("OVENLIGHT_DEV", "1")
 	t.Setenv("OVENLIGHT_RELAY_URL", relay.URL)
-	state := t.TempDir()
-	path := filepath.Join(state, "pilot-light.json")
-	if err := os.WriteFile(path, []byte(`{"watched": "proof1", "connector": "c1"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
+	// It only reads the state: none is made where none was, and a damaged one stays.
+	for _, saved := range []string{"", "{", `{"connector": "c1"}`, `{"watched": "proof1", "connector": "c1"}`} {
+		state := t.TempDir()
+		path := filepath.Join(state, "pilot-light.json")
+		if saved != "" {
+			if err := os.WriteFile(path, []byte(saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := cmdPilotLight([]string{"uninstalling", "--state", state}); err != nil {
 			t.Fatal(err)
+		}
+		if data, _ := os.ReadFile(path); string(data) != saved {
+			t.Errorf("%q: the state is now %q", saved, data)
+		}
+		if files, _ := os.ReadDir(state); len(files) > 2 { // the lock, and the state if any
+			t.Errorf("%q: %d files", saved, len(files))
 		}
 	}
 	stops := relay.calls("/v1/heartbeat/stop")
 	if len(stops) != 1 || stops[0].Body["proof"] != "proof1" || stops[0].Body["connector"] != "c1" {
 		t.Fatalf("stops = %+v", stops)
-	}
-	if data, _ := os.ReadFile(path); strings.Contains(string(data), "proof1") {
-		t.Errorf("still watched: %s", data)
 	}
 }
 

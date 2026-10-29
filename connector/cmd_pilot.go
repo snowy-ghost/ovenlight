@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
@@ -197,11 +199,20 @@ func stopWatchHere(stateDir string) error {
 		return err
 	}
 	defer lock.Close()
-	p, err := openPilot(stateDir)
+	// It reads the state and writes none: openPilot would make one where none was, or
+	// move a damaged one away.
+	data, err := jsonfile.ReadFile(pilotPath(stateDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	return p.stopWatch()
+	var st pilotState
+	if json.Unmarshal(data, &st) != nil || st.Watched == "" {
+		return nil // a damaged state names no watch to stop
+	}
+	return sendStop(&push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector"}, st.Watched, st.Connector)
 }
 
 // pilotLightUsage is the pilot-light command's.

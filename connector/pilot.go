@@ -189,12 +189,15 @@ type pilot struct {
 	endOnce sync.Once
 }
 
+// pilotPath is where Pilot Light's state is kept.
+func pilotPath(stateDir string) string { return filepath.Join(stateDir, "pilot-light.json") }
+
 func openPilot(stateDir string) (*pilot, error) {
 	reg, err := push.OpenRegistry(filepath.Join(stateDir, "push.json"))
 	if err != nil {
 		return nil, err
 	}
-	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(), wakeQuiet: wakeQuietFor(),
+	p := &pilot{path: pilotPath(stateDir), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(), wakeQuiet: wakeQuietFor(),
 		poke: make(chan struct{}, 1), ending: make(chan struct{}), tokens: map[string]string{}, lid: lidWatch{check: lidCheck}, wake: wakeWatch{boot: sinceBoot}, loc: time.Local,
 		relay: &push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector"}}
 	data, err := jsonfile.ReadFile(p.path)
@@ -1367,11 +1370,8 @@ func (p *pilot) stopWatch() error {
 		// not certain, to reach the relay before the stop, which refuses it then.
 		time.Sleep(stopAfterCut)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	err := p.relay.Stop(ctx, watched, p.connectorID())
-	if err != nil && !refusedForGood(err) {
-		return fmt.Errorf("telling the relay this connector is stopping: %w", err)
+	if err := sendStop(p.relay, watched, p.connectorID()); err != nil {
+		return err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1382,6 +1382,16 @@ func (p *pilot) stopWatch() error {
 		return err
 	}
 	p.st = st
+	return nil
+}
+
+// sendStop tells the relay to stop the watch held under proof for this connector.
+func sendStop(relay *push.Relay, proof, connector string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := relay.Stop(ctx, proof, connector); err != nil && !refusedForGood(err) {
+		return fmt.Errorf("telling the relay this connector is stopping: %w", err)
+	}
 	return nil
 }
 
