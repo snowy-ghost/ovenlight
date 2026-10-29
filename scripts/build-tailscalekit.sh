@@ -38,6 +38,14 @@ PATCH_DIR=scripts/libtailscale
 # app's Acknowledgements screen.
 NOTICES=THIRD_PARTY_NOTICES.txt
 
+# No Go workspace, go env file or GOFLAGS of this computer's changes what's built, which
+# the stamp below wouldn't show, as for the connector's release. Only the caches stay where
+# that file puts them.
+GOCACHE="$(go env GOCACHE)"
+GOMODCACHE="$(go env GOMODCACHE)"
+export GOCACHE GOMODCACHE GOENV=off GOWORK=off
+unset GOFLAGS
+
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/Frameworks/TailscaleKit.xcframework"
 stamp="$root/Frameworks/.tailscalekit-pin"
