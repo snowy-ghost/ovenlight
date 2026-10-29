@@ -140,17 +140,20 @@ func nodeLoggedIn(dir string) bool { return len(nodeIDs(dir)) > 0 }
 // node for an app of the same slug, which carries the same tag.
 func nodeIDs(dir string) []string {
 	var ids []string
-	for _, p := range nodeProfiles(dir) {
+	profiles, _ := nodeProfiles(dir)
+	for _, p := range profiles {
 		ids = append(ids, p.NodeID)
 	}
 	return ids
 }
 
-// nodeLogin is the Tailscale login the node in dir has logged in as, from its state: ""
-// when it never logged in or is tagged, which tsnet saves as the user tagged-devices.
+// nodeLogin is the Tailscale login the node in dir is logged in as, by the current
+// profile in its state, or its only one: "" when it never logged in or is tagged, which
+// tsnet saves as the user tagged-devices.
 func nodeLogin(dir string) string {
-	for _, p := range nodeProfiles(dir) {
-		if login := p.UserProfile.LoginName; login != "tagged-devices" {
+	profiles, current := nodeProfiles(dir)
+	for _, p := range profiles {
+		if login := p.UserProfile.LoginName; (p.Key == current || len(profiles) == 1) && login != "tagged-devices" {
 			return login
 		}
 	}
@@ -158,20 +161,20 @@ func nodeLogin(dir string) string {
 }
 
 // nodeProfiles is the login profiles in the state of the node in dir, none when it
-// can't be read.
-func nodeProfiles(dir string) map[string]nodeProfile {
+// can't be read, and the key of the current one.
+func nodeProfiles(dir string) (profiles map[string]nodeProfile, current string) {
 	data, err := jsonfile.ReadFile(filepath.Join(dir, "tailscaled.state"))
 	var state map[string][]byte
-	var profiles map[string]nodeProfile
 	if err != nil || json.Unmarshal(data, &state) != nil || json.Unmarshal(state["_profiles"], &profiles) != nil {
-		return nil
+		return nil, ""
 	}
-	return profiles
+	return profiles, string(state["_current-profile"])
 }
 
 // nodeProfile is what the connector reads of an ipn.LoginProfile.
 type nodeProfile struct {
 	NodeID      string
+	Key         string
 	UserProfile struct{ LoginName string }
 }
 
