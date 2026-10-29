@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -242,6 +243,7 @@ fun JoinFlowScreen(request: JoinRequest, state: JoinState, onClose: () -> Unit) 
 }
 
 /** Paste the link or type it, or scan its code (InviteEntryView). A link inside a whole pasted message counts. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
     val context = LocalContext.current
@@ -290,7 +292,10 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
                 placeholder = { Text("https://ovenlight.app/join#…", style = monospace) },
                 textStyle = monospace,
                 // A cursor move changes no text, and leaves the last edit as it was.
-                inputTransformation = InputTransformation { if (!asCharSequence().contentEquals(originalText)) pastedIn = length - originalText.length >= PASTED_AT_ONCE },
+                // The longest run put in at once, so a paste over a selection of about its length still counts.
+                inputTransformation = InputTransformation {
+                    if (!asCharSequence().contentEquals(originalText)) pastedIn = (0 until changes.changeCount).any { changes.getRange(it).length >= PASTED_AT_ONCE }
+                },
                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                 isError = error != null,
                 supportingText = error?.let { message -> { FieldWarning(message) } },

@@ -207,6 +207,20 @@ class JoinViewsTests {
         assertFalse("pasted, and the cursor moved", clipboard.hasPrimaryClip())
     }
 
+    /** A paste over a selection of about its own length is still a paste, so its invite leaves the clipboard. */
+    @Test
+    fun testPastingOverASelectionOfAboutTheSameLengthClearsTheInvite() {
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        show(JoinRequest())
+        val field = composeRule.onNode(hasSetTextAction())
+        field.performTextInput("x".repeat(link.length - 3))
+        clipboard.setPrimaryClip(ClipData.newPlainText(null, link))
+        field.performTextReplacement(link)
+        tap("Continue")
+        composeRule.waitForIdle()
+        assertFalse("pasted over the selection", clipboard.hasPrimaryClip())
+    }
+
     @Test
     fun testALinkThatIsntUsableOffersAnother() {
         show(JoinRequest(URI("ovenlight://join?v=2&control=https%3A%2F%2Fcontrolplane.tailscale.com")))
