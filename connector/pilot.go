@@ -141,8 +141,10 @@ type pilot struct {
 	// default, and loc the zone quiet hours are in: time.Local, but for tests.
 	lid lidWatch
 	loc *time.Location
-	// up is the all-clear owed to the owner's phones, if any.
-	up *allClear
+	// upNext is when the all-clear owed (st.AllClear) is next tried, and upWait the wait
+	// after that, from allClearWait.
+	upNext time.Time
+	upWait time.Duration
 	// wake is when the heartbeat loop last ran, and since when the computer has been
 	// awake: zero while it has been since the connector started.
 	wake wakeWatch
@@ -241,7 +243,7 @@ func openPilot(stateDir string) (*pilot, error) {
 		return nil, err
 	}
 	p.counts = openCounts(stateDir, func() time.Time { return p.now() })
-	p.up = resumeAllClear(p.st)
+	p.upWait = allClearWait
 	// The first check-in waits out the relay's minute since the last one sent, and no more.
 	p.lastBeat = p.st.Sent
 	p.dirty.Store(true)

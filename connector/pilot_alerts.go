@@ -367,26 +367,6 @@ type owedAllClear struct {
 	To    []string  `json:"to,omitempty"`
 }
 
-// resumeAllClear is what's owed, sent again to the phones still owed it.
-func resumeAllClear(st pilotState) *allClear {
-	o := st.AllClear
-	if o == nil {
-		return nil
-	}
-	return &allClear{msg: push.UpMessage{V: 1, Kind: "up", Computer: computerName(), Key: st.AlertKey, ID: o.ID, At: o.At},
-		to: o.To, since: o.Until.Add(-allClearFor), wait: allClearWait}
-}
-
-// allClear is an all-clear owed to the owner's phones: its message, the phones still owed
-// it by address (nil for all of them), and when it's next tried.
-type allClear struct {
-	msg   push.UpMessage
-	to    []string
-	since time.Time
-	next  time.Time
-	wait  time.Duration
-}
-
 // oweAllClearLocked notes an all-clear for the relay's alertedAt of a check-in it took,
 // once each. p.mu is held.
 func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt int64, now time.Time) {
@@ -395,15 +375,14 @@ func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt int64, now time.Time
 	}
 	st.AlertedAt = alertedAt
 	st.AllClear = &owedAllClear{ID: push.NewID(), At: now.Unix(), Until: now.Add(allClearFor)}
-	p.up = resumeAllClear(*st)
+	p.upNext, p.upWait = time.Time{}, allClearWait
 }
 
-// settleAllClearLocked notes that the all-clear up is owed no more. p.mu is held.
-func (p *pilot) settleAllClearLocked(up *allClear) {
-	if p.up != up {
+// settleAllClearLocked notes that the all-clear id is owed no more. p.mu is held.
+func (p *pilot) settleAllClearLocked(id string) {
+	if p.st.AllClear == nil || p.st.AllClear.ID != id {
 		return // a newer one replaced it
 	}
-	p.up = nil
 	if err := p.saveLocked(func(st *pilotState) { st.AllClear = nil }); err != nil {
 		log.Printf("Pilot Light: %v", err)
 	}
@@ -419,27 +398,28 @@ func (d *daemon) allClear(ctx context.Context) {
 	now := p.now()
 	on, _ := p.alertsOn()
 	p.mu.Lock()
-	up, proof := p.up, p.st.Proof
-	if up != nil && (!on || proof == "" || now.Sub(up.since) >= allClearFor) {
-		p.settleAllClearLocked(up)
-		up = nil
+	owed, key, proof, next := p.st.AllClear, p.st.AlertKey, p.st.Proof, p.upNext
+	if owed != nil && (!on || proof == "" || !now.Before(owed.Until)) {
+		p.settleAllClearLocked(owed.ID)
+		owed = nil
 	}
 	p.mu.Unlock()
-	if up == nil || now.Before(up.next) {
+	if owed == nil || now.Before(next) {
 		return
 	}
+	msg := push.UpMessage{V: 1, Kind: "up", Computer: computerName(), Key: key, ID: owed.ID, At: owed.At}
 	var outs []push.Outgoing
 	devices, _ := d.ownerDevices()
 	for _, reg := range sealable(devices) {
-		if up.to != nil && !slices.Contains(up.to, reg.To.ID()) {
+		if owed.To != nil && !slices.Contains(owed.To, reg.To.ID()) {
 			continue
 		}
-		sealed, err := push.Seal(reg.key, up.msg)
+		sealed, err := push.Seal(reg.key, msg)
 		if err != nil {
 			log.Printf("Pilot Light: sealing the all-clear for a device: %v", err)
 			continue
 		}
-		outs = append(outs, push.Outgoing{To: *reg.To, Sealed: sealed, Collapse: up.msg.Key})
+		outs = append(outs, push.Outgoing{To: *reg.To, Sealed: sealed, Collapse: key})
 	}
 	if len(outs) == 0 {
 		return // no phone owed it is reachable yet: tried again next tick, within its day
@@ -470,19 +450,17 @@ func (d *daemon) allClear(ctx context.Context) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(again) == 0 {
-		p.settleAllClearLocked(up)
+		p.settleAllClearLocked(owed.ID)
 		return
 	}
-	if p.up != up {
-		return
+	if p.st.AllClear == nil || p.st.AllClear.ID != owed.ID {
+		return // a newer one replaced it
 	}
-	up.to, up.next, up.wait = again, now.Add(up.wait), 2*up.wait
+	p.upNext, p.upWait = now.Add(p.upWait), 2*p.upWait
 	if err := p.saveLocked(func(st *pilotState) {
-		if st.AllClear != nil {
-			owed := *st.AllClear
-			owed.To = again
-			st.AllClear = &owed
-		}
+		left := *st.AllClear
+		left.To = again
+		st.AllClear = &left
 	}); err != nil {
 		log.Printf("Pilot Light: %v", err)
 	}
