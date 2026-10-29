@@ -670,6 +670,40 @@ final class SafariClearTests: XCTestCase {
         XCTAssertEqual(cleared, 2)
     }
 
+    /// Closed in the second after Tailscale says Logged in, the node's status (read once a
+    /// second) hasn't reached the approval yet: the sign-in waits for it, and the Machines page
+    /// follows rather than asking for a second sign-in.
+    func testASignInClosedJustAfterLoggedInStillReachesTheMachinesPage() async {
+        let router = Router()
+        var sheet: RootSheet?
+        let binding = Binding<RootSheet?>(get: { sheet }, set: { sheet = $0 })
+        var state = NodeState.needsLogin(URL(string: "https://login.tailscale.com/a/abc123")!)
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            state = .connecting
+            try? await Task.sleep(for: .milliseconds(300))
+            state = .awaitingApproval
+        }
+        await TailscaleSheet.signInClosed(binding, state: { state }, router: router, over: nil, waiting: .seconds(5))
+        guard case .approve? = sheet else { return XCTFail("the Machines page, once the node reached the approval") }
+        XCTAssertEqual(cleared, 0, "the Machines page uses the sign-in")
+
+        // Never signed in: it goes once the wait is over. One that starts meanwhile keeps the data.
+        sheet = nil
+        state = .starting
+        await TailscaleSheet.signInClosed(binding, state: { state }, router: router, over: nil, waiting: .milliseconds(400))
+        XCTAssertNil(sheet)
+        XCTAssertEqual(cleared, 1)
+        sheet = .login(URL(string: "https://login.tailscale.com/a/def456")!)
+        await TailscaleSheet.signInClosed(binding, state: { state }, router: router, over: nil, waiting: .milliseconds(300))
+        XCTAssertEqual(cleared, 1, "the new sign-in clears it as it closes")
+        // Ready is no approval to wait for.
+        sheet = nil
+        state = .ready
+        await TailscaleSheet.signInClosed(binding, state: { state }, router: router, over: nil, waiting: .seconds(5))
+        XCTAssertEqual(cleared, 2)
+    }
+
     /// An app opened over the waiting sign-in (a notification, a link) takes its place: the
     /// sign-in goes, and the app opens rather than the Machines page.
     func testAnAppOpenedOverTheSignInOpensInsteadOfTheMachinesPage() {

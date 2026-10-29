@@ -39,6 +39,8 @@ testOnlyTheCopyServersCertificateForTheAppsHost # iPhone only, as above
 testTheRuleListsOfAppsGoneAreSwept              # iPhone only: Android keeps no rule list, since its interceptor fences the copy (testCopyContentRulesLetOnlyTheAppsAddressThrough)
 testTheCopyIsRefusedWithoutItsTrust             # iPhone only: Android has no trust step, and a view serves only its own session's copy (testOnlyTheAppsOwnHost)
 testOnlyTLSGoesThrough                          # iPhone only: the front proxy. Android's proxy takes CONNECT only, and a page's http:// gets 405 (TestOnlyAConnectIsChallenged)
+testALongPressOnALinkCanOnlyCopyIt             # iPhone only: WKWebView's link preview and its Safari sheet; Android's WebView shows no link preview
+testASignInClosedJustAfterLoggedInStillReachesTheMachinesPage  # SwiftUI only: the sign-in sheet's onDisappear routing
 testTheFrontProxyWantsItsCredential             # iPhone only: no front proxy. The one proxy's credential: ProxyAuthTests.kt, TestOnlyAConnectIsChallenged
 testANewListenerTakesANewCredential             # iPhone only: Android's listener never restarts, and the process ends (TestTheProcessEndsWhenTheListenerStops)
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
