@@ -623,8 +623,12 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 }
 
 // noteOwnerName keeps the display name apps are shown for the owner (Ovenlight-User), so
-// no one joining with a group invite takes it, whatever the owner's label says.
-func (d *daemon) noteOwnerName(name string) {
+// no one joining with a group invite takes it, whatever the owner's label says. It takes
+// the name only of login when that is the computer's one owner.
+func (d *daemon) noteOwnerName(login, name string) {
+	if !d.oneOwner().is(login) {
+		return
+	}
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
 	if name == "" || d.sh.st.OwnerName == name {

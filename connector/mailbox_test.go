@@ -39,7 +39,7 @@ func mailboxDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock, *copyApp) {
 	d, relay, clock := pilotDaemon(t)
 	n, a := serveCopyApp(t, d)
 	n.copies.Now = clock.now
-	d.noteOwnerName(ownerID.Name) // as the node's status does
+	d.noteOwnerName(ownerID.Login, ownerID.Name) // as the node's status does
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	return d, relay, clock, a
 }
@@ -171,7 +171,7 @@ func TestMailboxRound(t *testing.T) {
 	}
 
 	// A change within the pace waits for it, then goes with a higher seq.
-	d.noteOwnerName("Alexandra")
+	d.noteOwnerName(ownerID.Login, "Alexandra")
 	clock.add(2 * time.Minute)
 	d.pilot.pokeMailbox()
 	d.mailboxRound()
@@ -1717,7 +1717,7 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("the owner's copy: %q", s.start(owner))
 			}
 			// With no display name in Tailscale, it's built with none, as live requests are.
-			s.d.noteOwnerName(ownerID.Login)
+			s.d.noteOwnerName(ownerID.Login, ownerID.Login)
 			s.d.pilot.pokeMailbox()
 			s.round(mailboxPace)
 			a := s.apps["coach"]

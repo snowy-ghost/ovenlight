@@ -364,8 +364,8 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 		if named && n.host != nil {
 			n.host.pilot.pokeMailbox()
 		}
-		if ownerShown != "" && n.host != nil && n.host.oneOwner().is(ownerLogin) {
-			n.host.noteOwnerName(ownerShown)
+		if n.host != nil {
+			n.host.noteOwnerName(ownerLogin, ownerShown)
 		}
 	}()
 	n.mu.Lock()
