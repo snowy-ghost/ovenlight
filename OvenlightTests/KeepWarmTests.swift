@@ -252,15 +252,38 @@ final class CopyStoreTests: XCTestCase {
 
 /// Answers every request from a table, keyed by path, for the fetcher's tests.
 final class StubProtocol: URLProtocol {
-    static var answers: [String: (status: Int, headers: [String: String], body: Data)] = [:]
+    /// The tables below are read on URLSession's threads and set on the test's, so each access takes the lock.
+    private static let lock = NSLock()
+    private static var _answers: [String: (status: Int, headers: [String: String], body: Data)] = [:]
+    private static var _seen: [URLRequest] = []
+    private static var _delay: TimeInterval = 0
+    private static var _dribbled: Set<String> = []
+    private static var _onRequest: ((URLRequest) -> Void)?
+
+    static var answers: [String: (status: Int, headers: [String: String], body: Data)] {
+        get { lock.withLock { _answers } }
+        set { lock.withLock { _answers = newValue } }
+    }
     /// The requests answered, in order.
-    static var seen: [URLRequest] = []
+    static var seen: [URLRequest] {
+        get { lock.withLock { _seen } }
+        set { lock.withLock { _seen = newValue } }
+    }
     /// How long each answer takes, in seconds.
-    static var delay: TimeInterval = 0
+    static var delay: TimeInterval {
+        get { lock.withLock { _delay } }
+        set { lock.withLock { _delay = newValue } }
+    }
     /// Paths answered a byte every half second, never finishing.
-    static var dribbled: Set<String> = []
+    static var dribbled: Set<String> {
+        get { lock.withLock { _dribbled } }
+        set { lock.withLock { _dribbled = newValue } }
+    }
     /// Runs as each request comes in, before it's answered.
-    static var onRequest: ((URLRequest) -> Void)?
+    static var onRequest: ((URLRequest) -> Void)? {
+        get { lock.withLock { _onRequest } }
+        set { lock.withLock { _onRequest = newValue } }
+    }
     private var dribble: Timer?
 
     static func session() -> URLSession {
@@ -276,7 +299,7 @@ final class StubProtocol: URLProtocol {
     override func startLoading() {
         if Self.delay > 0 { Thread.sleep(forTimeInterval: Self.delay) }
         let url = request.url!
-        Self.seen.append(request)
+        Self.lock.withLock { Self._seen.append(request) }
         Self.onRequest?(request)
         let answer = Self.answers[url.path] ?? (404, [:], Data())
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
