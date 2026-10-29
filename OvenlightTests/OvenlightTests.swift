@@ -93,7 +93,8 @@ final class NavigationPolicyTests: XCTestCase {
     private let host = "alex-mac.example.ts.net"
 
     private func decide(_ text: String, mainFrame: Bool = true, tapped: Bool = false) -> NavigationPolicy.Decision {
-        NavigationPolicy.decide(url: URL(string: text)!, appHost: host, isMainFrame: mainFrame, tapped: tapped)
+        NavigationPolicy.decide(url: URL(string: text)!, appHost: host, isMainFrame: mainFrame, tapped: tapped,
+                                controlHosts: InviteLink.tailscalePagesCantOpenHosts)
     }
 
     func testSameHostStaysInApp() {
@@ -143,7 +144,8 @@ final class NavigationPolicyTests: XCTestCase {
     func testPagesCantOpenTailscaleSignInOrLocalAddresses() {
         let appHost = "app.tail1234.ts.net"
         func decide(_ text: String, tapped: Bool = false) -> NavigationPolicy.Decision {
-            NavigationPolicy.decide(url: URL(string: text)!, appHost: appHost, isMainFrame: true, tapped: tapped)
+            NavigationPolicy.decide(url: URL(string: text)!, appHost: appHost, isMainFrame: true, tapped: tapped,
+                                    controlHosts: InviteLink.tailscalePagesCantOpenHosts)
         }
         for text in ["https://login.tailscale.com/a/abc123", "https://LOGIN.tailscale.com./a/abc123", "https://controlplane.tailscale.com/",
                      "https://console.tailscale.com/admin/machines",
@@ -161,7 +163,8 @@ final class NavigationPolicyTests: XCTestCase {
         let control = URL(string: "https://headscale.example.net:8443/register")!
         XCTAssertEqual(NavigationPolicy.decide(url: control, appHost: appHost, isMainFrame: true, tapped: true,
                                                controlHosts: ["headscale.example.net"]), .refuse)
-        XCTAssertEqual(NavigationPolicy.decide(url: URL(string: "https://login.tailscale.com/a/x")!, appHost: appHost, isMainFrame: false, tapped: false), .allow)
+        XCTAssertEqual(NavigationPolicy.decide(url: URL(string: "https://login.tailscale.com/a/x")!, appHost: appHost, isMainFrame: false, tapped: false,
+                                              controlHosts: InviteLink.tailscalePagesCantOpenHosts), .allow)
     }
 
     /// A page-opened Safari view shares the data of Ovenlight's sign-in, so launch clears what
@@ -178,6 +181,27 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(cleared, 1)
         SafariView.forgetLeftoverTailscaleSession(sheet: .settings)
         XCTAssertEqual(cleared, 2)
+    }
+
+    /// Reload over a form's result loads the page again rather than sending the form again, as
+    /// Android's WebView does.
+    @MainActor
+    func testReloadingAFormsResultDoesNotResendTheForm() {
+        let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
+        let coordinator = WebCoordinator(app: app, node: nil)
+        let webView = LoadRecorder(frame: .zero, configuration: WKWebViewConfiguration())
+        var posted = URLRequest(url: app.startURL.appendingPathComponent("submit"))
+        posted.httpMethod = "POST"
+        var decision: WKNavigationActionPolicy?
+        coordinator.webView(webView, decidePolicyFor: FakeNavigationAction(posted, type: .formResubmitted)) { decision = $0 }
+        XCTAssertEqual(decision, .cancel)
+        XCTAssertEqual(webView.loads.map(\.url), [posted.url])
+        XCTAssertEqual(webView.loads.first?.httpMethod, "GET")
+        // A reload of a page that came by GET is left to WebKit.
+        decision = nil
+        coordinator.webView(webView, decidePolicyFor: FakeNavigationAction(URLRequest(url: app.startURL), type: .reload)) { decision = $0 }
+        XCTAssertEqual(decision, .allow)
+        XCTAssertEqual(webView.loads.count, 1)
     }
 
     func testOtherAppsOpenOnlyFromATapInTheMainFrame() {
@@ -240,6 +264,88 @@ private final class PageLoaded: NSObject, WKNavigationDelegate {
     func wait() async throws { try await withCheckedThrowingContinuation { done = $0 } }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done?.resume(); done = nil }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { done?.resume(throwing: error); done = nil }
+}
+
+/// A navigation as WebKit hands it to the delegate.
+private final class FakeNavigationAction: WKNavigationAction {
+    private let fakeRequest: URLRequest
+    private let type: WKNavigationType
+
+    init(_ request: URLRequest, type: WKNavigationType) {
+        fakeRequest = request
+        self.type = type
+        super.init()
+    }
+
+    override var request: URLRequest { fakeRequest }
+    override var navigationType: WKNavigationType { type }
+    override var targetFrame: WKFrameInfo? { nil }
+}
+
+private final class LoadRecorder: WKWebView {
+    var loads: [URLRequest] = []
+    override func load(_ request: URLRequest) -> WKNavigation? {
+        loads.append(request)
+        return nil
+    }
+}
+
+/// A page runs under the sheets of Ovenlight's own, such as Tailscale's sign-in over a copy.
+@MainActor
+final class PageOverSheetsTests: XCTestCase {
+    /// A page's web view on the top controller of Ovenlight's own window, unlocked.
+    private func pageOnTop() throws -> (coordinator: WebCoordinator, top: UIViewController, overlay: OverlayPresenter) {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        overlay.update(isLocked: false, isActive: true)
+        var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        while let presented = top.presentedViewController { top = presented }
+        let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
+        let coordinator = WebCoordinator(app: app, node: nil)
+        let webView = WKWebView(frame: top.view.bounds)
+        top.view.addSubview(webView)
+        coordinator.webView = webView
+        addTeardownBlock { @MainActor in
+            webView.removeFromSuperview()
+            overlay.update(isLocked: false, isActive: true)
+        }
+        return (coordinator, top, overlay)
+    }
+
+    /// What a page raises (a Safari view, a dialog) goes over its own screen, never over a sheet
+    /// of Ovenlight's, whose Tailscale sign-in a redirect in the Safari view could pass for its own.
+    func testAPageCantPresentOverASheetOfOvenlightsOwn() async throws {
+        let (coordinator, top, _) = try pageOnTop()
+        XCTAssertTrue(coordinator.isOnTop)
+        let signIn = UIViewController()
+        top.present(signIn, animated: false)
+        XCTAssertFalse(coordinator.isOnTop)
+        coordinator.openExternally(URL(string: "https://example.com/")!)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(signIn.presentedViewController, "the page's Safari view went over the sheet")
+        await withCheckedContinuation { done in signIn.dismiss(animated: false) { done.resume() } }
+    }
+
+    /// With Ovenlight inactive (the app switcher, Control Center) the privacy cover is over the
+    /// pages: they are not on screen, so nothing they raise waits under it.
+    func testAPageUnderThePrivacyCoverIsNotOnTop() throws {
+        let (coordinator, _, overlay) = try pageOnTop()
+        XCTAssertTrue(coordinator.isOnTop)
+        overlay.update(isLocked: false, isActive: false)
+        XCTAssertFalse(coordinator.isOnTop)
+    }
+
+    /// A script can click a call link without end: past a few in a row, an ask comes first.
+    func testCallLinksCountWithThePagesDialogs() async throws {
+        let (coordinator, top, _) = try pageOnTop()
+        let call = URL(string: "tel:+15555550100")!
+        for _ in 0..<PageDialogs.loopCount { coordinator.openExternally(call) }
+        XCTAssertNil(top.presentedViewController, "the system asks about the first few")
+        coordinator.openExternally(call)
+        try await Task.sleep(for: .milliseconds(500))
+        let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "no ask for a script's call links")
+        XCTAssertEqual(ask.title, "Open in Another App?")
+        ask.dismiss(animated: false)
+    }
 }
 
 final class MediaCapturePolicyTests: XCTestCase {

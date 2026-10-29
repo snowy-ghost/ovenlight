@@ -1017,6 +1017,12 @@ final class FeedbackTests: XCTestCase {
         XCTAssertEqual(keys, ["note": "hi", "pageUrl": ""], "no screenshot key at all")
     }
 
+    /// A fragment can hold what the page keeps from its server, such as a share link's key.
+    func testTheAddressGoesWithoutItsFragment() throws {
+        let payload = try FeedbackPayload.make(note: "hi", pageURL: URL(string: "https://e.ts.net/p?a=1#key=secret"), png: nil)
+        XCTAssertEqual(payload.pageUrl, "https://e.ts.net/p?a=1")
+    }
+
     func testRefusesWhatTheConnectorWould() {
         XCTAssertThrowsError(try FeedbackPayload.make(note: "  ", pageURL: nil, png: nil)) { XCTAssertEqual($0 as? FeedbackPayload.Problem, .empty) }
         XCTAssertThrowsError(try FeedbackPayload.make(note: String(repeating: "é", count: 4001), pageURL: nil, png: nil)) {
@@ -1632,6 +1638,32 @@ final class RouterTests: XCTestCase {
         router.handle(URL(string: "ovenlight://open?app=coach")!, apps: [app])
         locked = false
         XCTAssertFalse(router.appsChanged([app]), "already open: the unlock shows its files")
+    }
+
+    /// Discovery may list the app a link names a moment later, but not whenever it turns up:
+    /// the wait counts from when the link could first open, so a long unlock doesn't use it up.
+    func testALinkedAppNotListedStopsWaitingAfterDiscovery() {
+        var now = ContinuousClock.now
+        var locked = true
+        let router = Router(isLocked: { locked }, now: { now })
+        let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.com/")!)
+        let link = URL(string: "ovenlight://open?app=coach")!
+        router.handle(link, apps: [])
+        now += Router.linkWait + .seconds(5)
+        locked = false
+        router.appsChanged([])
+        now += Router.linkWait
+        router.appsChanged([app])
+        XCTAssertEqual(router.openApp?.id, app.id, "the wait under the lock doesn't count")
+
+        let late = Router(now: { now })
+        late.handle(link, apps: [])
+        now += Router.linkWait + .seconds(1)
+        late.appsChanged([app])
+        XCTAssertNil(late.openApp, "the app turned up too late")
+        now += .seconds(1)
+        late.appsChanged([app])
+        XCTAssertNil(late.openApp, "and the link is gone, not waiting on")
     }
 
     /// On a return from the background, a link arrives before the lock does.

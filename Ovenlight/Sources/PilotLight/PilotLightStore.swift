@@ -23,8 +23,8 @@ final class PilotLightStore: ObservableObject {
     /// False once the subscription is set not to renew: the Pilot Light screen's mail link
     /// then goes to the top.
     @Published private(set) var willAutoRenew = true
-    /// A renewal that failed and may still go through (billing grace or retry): no offer
-    /// shows meanwhile.
+    /// A renewal that failed and may still go through (billing grace or retry): the screen
+    /// keeps Manage Subscription and offers nothing meanwhile.
     @Published private(set) var isLapsing = false
     /// Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered.
     @Published private(set) var computers: [String: Computer] = [:] {
@@ -77,7 +77,7 @@ final class PilotLightStore: ObservableObject {
         case none
     }
 
-    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, now: .now) }
+    var coverage: Coverage { Self.coverage(entitled: transaction != nil || isLapsing, computers: computers, remembered: remembered, now: .now) }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
 
@@ -940,7 +940,7 @@ struct PilotLightCard: View {
     @ObservedObject private var store = PilotLightStore.shared
 
     var body: some View {
-        if !store.isActive, !store.isLapsing, let line = PilotLightTip.line(for: store.computers, name: { slug, host in
+        if !store.isActive, let line = PilotLightTip.line(for: store.computers, name: { slug, host in
             PilotLightComputers.name(of: slug, on: host, apps: registry.apps)
         }) {
             TipView(PilotLightTip(line: line)) { _ in router.present(.pilotLight) }
@@ -1093,14 +1093,19 @@ struct SleepAlertSheet: View {
     @State private var saving: Task<Void, Never>?
     @State private var failure: String?
 
-    /// Away: listed offline. A save it didn't answer shows why and leaves the settings as editable as before.
-    static func isReadOnly(host: String, online: Set<String>) -> Bool { !online.contains(host) }
     /// A save the computer didn't answer, rather than one it refused.
     static func unanswered(_ error: Error) -> Bool { (error as? AdminError ?? .unreachable) == .unreachable }
 
-    /// The settings as changed here once a save of `wanted` has ended: the computer's answer
-    /// shows, unless an edit made since is still to be saved.
-    static func settled(_ changed: SleepAlert?, after wanted: SleepAlert) -> SleepAlert? { changed == wanted ? nil : changed }
+    /// The settings as changed here once a save of `wanted` has ended, with the computer's
+    /// `answer`: that shows, unless an edit made since is still to be saved, or a quiet window
+    /// the connector would refuse is (it stays on top of the answer, with its reason).
+    static func settled(_ changed: SleepAlert?, after wanted: SleepAlert, answer: SleepAlert) -> SleepAlert? {
+        guard changed == wanted else { return changed }
+        guard let quiet = wanted.quiet, quiet.problem != nil else { return nil }
+        var shown = answer
+        shown.quiet = quiet
+        return shown
+    }
 
     private var status: PilotLightStatus? {
         if case .status(let status) = store.computers[host] { status } else { nil }
@@ -1120,7 +1125,8 @@ struct SleepAlertSheet: View {
 
     private func form(_ status: PilotLightStatus) -> some View {
         let alert = changed ?? SleepAlert(status)
-        let readOnly = Self.isReadOnly(host: host, online: node.ownersOnlineHosts)
+        // Away (listed offline): read-only. A save it didn't answer shows why and leaves the settings as editable as before.
+        let readOnly = !node.ownersOnlineHosts.contains(host)
         let offline = PilotLightCopy.changeWhileOnline(status.computer, apps: apps)
         return Form {
             Section {
@@ -1198,7 +1204,7 @@ struct SleepAlertSheet: View {
             await before?.value
             guard let status = self.status, let wanted = changed else { return }
             guard let body = SleepAlert.change(from: SleepAlert(status), to: wanted) else {
-                changed = Self.settled(changed, after: wanted)
+                changed = Self.settled(changed, after: wanted, answer: SleepAlert(status))
                 return
             }
             do {
@@ -1207,7 +1213,7 @@ struct SleepAlertSheet: View {
             } catch {
                 failure = Self.unanswered(error) ? PilotLightCopy.changeWhileOnline(status.computer, apps: apps) : AdminError.message(for: error)
             }
-            changed = Self.settled(changed, after: wanted)
+            changed = Self.settled(changed, after: wanted, answer: SleepAlert(self.status ?? status))
         }
     }
 }

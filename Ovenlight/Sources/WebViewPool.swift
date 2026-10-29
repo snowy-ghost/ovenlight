@@ -80,6 +80,8 @@ final class WebViewPool: ObservableObject {
         view.navigationDelegate = coordinator
         view.uiDelegate = coordinator
         coordinator.webView = view
+        // One made while locked missed the lock's pause: it stays quiet until the unlock.
+        if OverlayPresenter.pageWindow == nil { Self.setMediaSuspended(true, in: view) }
         // Every app waits for its host to answer before the first navigation, however it's
         // reached (see AppLoadGate).
         coordinator.openGate()
@@ -1115,6 +1117,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if copyMade != nil, let keepWarm { load(inCopy: [returnTo], from: keepWarm) } else { load() }
             return
         }
+        // Reload, and Try Again over a page, would send a form's POST again without asking:
+        // the page loads again at its address instead, as in Android's WebView.
+        if isMainFrame, action.navigationType == .formResubmitted {
+            decisionHandler(.cancel)
+            webView.load(URLRequest(url: url))
+            return
+        }
         let decision = NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action),
                                                   controlHosts: NodeManager.shared.controlHosts)
         // A notification's page, as its live load starts, counts as the person's own.
@@ -1437,7 +1446,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let asking = frame.securityOrigin
         let decision = MediaCapturePolicy.decide(type: type, scheme: asking.protocol, host: asking.host, app: app,
                                                  ownersHosts: NodeManager.shared.ownersHosts,
-                                                 locked: OverlayPresenter.pageWindow == nil, onScreen: webView.window != nil,
+                                                 locked: OverlayPresenter.pageWindow == nil, onScreen: isOnScreen,
                                                  dialogsStopped: dialogs.stopped)
         // Refused in Settings, the request would fail without a word: say where to allow it.
         if decision != .deny, let device = MediaCapturePolicy.refusedDevice(for: type) {
@@ -1657,7 +1666,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
            transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
                DispatchQueue.main.async { self?.showWaitingDownloads() }
            }) { return }
-        if webView.isDescendant(of: top.view), raised == nil {
+        if isOnTop, raised == nil {
             // A page that downloaded about once a second brought a new sheet as each closed.
             let id = app.id
             return presentPageSheet(ask: "Download More Files?", "\(app.name) wants to download \(files.count) more \(files.count == 1 ? "file" : "files").",
@@ -1711,10 +1720,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// One at a time: a page's script can raise them without end.
     private weak var raised: UIViewController?
 
-    /// Does nothing while Ovenlight is locked, or while this page is kept off screen: a
-    /// page's script can fake a link tap, and Safari would open over another app.
+    /// Does nothing while Ovenlight is locked, behind its privacy cover, or while this page is
+    /// kept off screen: a page's script can fake a link tap, and Safari would open over
+    /// another app.
     func openExternally(_ url: URL) {
-        guard OverlayPresenter.pageWindow != nil, webView?.window != nil else { return }
+        guard isOnScreen else { return }
         if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             // A page that kept leaving for another site brought a new Safari view the moment
             // the last one closed. None opens once the person stops the page's dialogs.
@@ -1739,7 +1749,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             raised = alert
             presentPageDialog(alert, answer: answer)
         } else {
-            UIApplication.shared.open(url)
+            // The system asks before a call, but a script can click such a link without end:
+            // counted with the page's dialogs too.
+            guard !dialogs.stopped, raised == nil else { return }
+            presentPageSheet(ask: "Open in Another App?", "\(app.name) wants to open \(NavigationPolicy.target(of: url)).",
+                             goAhead: "Open") { [weak self] in
+                guard let self else { return }
+                if isOnTop { UIApplication.shared.open(url) }
+                dialogs.closed()
+            }
         }
     }
 
@@ -1766,7 +1784,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// a share sheet is up, anything else waits for it to close, and anything waits for a
     /// presentation under way to finish; a page that goes meanwhile lets it go.
     private func present(_ controller: UIViewController, orElse fallback: @escaping () -> Void) {
-        guard let top = topController, webView?.window != nil else { return fallback() }
+        guard let top = topController, isOnScreen else { return fallback() }
         if let sheet = Self.openSheet(), controller !== sheet {
             return sheet.waiting.append { [weak self] in self?.present(controller, orElse: fallback) }
         }
@@ -1774,8 +1792,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
            transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
                DispatchQueue.main.async { self?.present(controller, orElse: fallback) }
            }) { return }
+        // Never over a sheet of Ovenlight's own, such as Tailscale's sign-in, which the page
+        // sits under: a Safari view there could be taken for the sign-in's.
+        guard controller is ShareSheet || isOnTop else { return fallback() }
         top.present(controller, animated: true)
         (controller as? ShareSheet)?.wasPresented()
+    }
+
+    /// This page is the screen's top: on screen, and no sheet of Ovenlight's, dialog or Safari
+    /// view covers it.
+    var isOnTop: Bool {
+        guard isOnScreen, let webView, let top = topController else { return false }
+        return webView.isDescendant(of: top.view)
     }
 
     /// The topmost controller on Ovenlight's own window; nil while locked.

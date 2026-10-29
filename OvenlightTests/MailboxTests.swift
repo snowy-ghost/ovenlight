@@ -1479,8 +1479,6 @@ final class PilotLightSleepAlertTests: XCTestCase {
     /// listed offline shows them read-only, and says when they can change.
     @MainActor
     func testTheSheetIsReadOnlyWhileTheComputerIsAway() async throws {
-        XCTAssertTrue(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["b.ts.net"]))
-        XCTAssertFalse(SleepAlertSheet.isReadOnly(host: "a.ts.net", online: ["a.ts.net", "b.ts.net"]))
         XCTAssertTrue(SleepAlertSheet.unanswered(AdminError.unreachable))
         XCTAssertFalse(SleepAlertSheet.unanswered(AdminError.failed("bad quiet hours")))
         XCTAssertEqual(PilotLightCopy.changeWhileOnline("Riley’s Mac", apps: []), "Change these while Riley’s Mac is online.")
@@ -1502,12 +1500,11 @@ final class PilotLightSleepAlertTests: XCTestCase {
         } catch {
             XCTAssertTrue(SleepAlertSheet.unanswered(error))
         }
-        XCTAssertFalse(SleepAlertSheet.isReadOnly(host: host, online: [host]), "it can be tried again")
         // An edit made while a save was out stays for the next save, which sends the failed one too.
         let first = SleepAlert(on: true, isDefault: false, quiet: nil), later = SleepAlert(on: true, isDefault: false, quiet: .overnight)
-        XCTAssertEqual(SleepAlertSheet.settled(later, after: first), later)
-        XCTAssertNil(SleepAlertSheet.settled(first, after: first), "the computer's answer shows again")
-        XCTAssertNil(SleepAlertSheet.settled(nil, after: first))
+        XCTAssertEqual(SleepAlertSheet.settled(later, after: first, answer: first), later)
+        XCTAssertNil(SleepAlertSheet.settled(first, after: first, answer: first), "the computer's answer shows again")
+        XCTAssertNil(SleepAlertSheet.settled(nil, after: first, answer: first))
     }
 
     /// An edit made from a default status goes nowhere once another phone pins the switch, and
@@ -1517,7 +1514,24 @@ final class PilotLightSleepAlertTests: XCTestCase {
         let wanted = SleepAlert(on: true, isDefault: true, quiet: nil)
         XCTAssertNil(SleepAlert.change(from: pinned, to: wanted), "a default switch is never sent")
         XCTAssertNotEqual(wanted, pinned)
-        XCTAssertNil(SleepAlertSheet.settled(wanted, after: wanted))
+        XCTAssertNil(SleepAlertSheet.settled(wanted, after: wanted, answer: pinned))
+    }
+
+    /// A quiet window the connector would refuse waits for the next save, and its reason stays
+    /// under it rather than the sheet snapping back to the computer's window.
+    func testAWaitingQuietWindowWithAProblemStaysOnScreen() throws {
+        let computer = SleepAlert(on: true, isDefault: false, quiet: .overnight)
+        for from in ["07:00", "07:30"] {
+            let wanted = SleepAlert(on: true, isDefault: false, quiet: QuietHours(from: from, to: "07:00"))
+            XCTAssertNil(SleepAlert.change(from: computer, to: wanted), "a window the connector would refuse isn't sent")
+            let shown = try XCTUnwrap(SleepAlertSheet.settled(wanted, after: wanted, answer: computer), from)
+            XCTAssertEqual(shown.quiet, wanted.quiet)
+            XCTAssertNotNil(shown.quiet?.problem)
+        }
+        // Saved with the switch it rode along with: the window waits on top of the new answer.
+        let both = SleepAlert(on: true, isDefault: false, quiet: QuietHours(from: "07:00", to: "07:00"))
+        let answer = SleepAlert(on: true, isDefault: false, quiet: nil)
+        XCTAssertEqual(SleepAlertSheet.settled(both, after: both, answer: answer), both)
     }
 
     /// The locale decides how a phone shows times, never how it sends them: Arabic and Persian
