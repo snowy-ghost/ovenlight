@@ -1340,9 +1340,10 @@ private fun FeedbackDetail(state: SharingState, page: SharingPage.FeedbackItem, 
                 val bitmap = remember(image) { image?.asImageBitmap() }
                 if (bitmap != null) {
                     val shape = RoundedCornerShape(14.dp)
+                    // A crafted shape, far taller than wide, would ask the scrolling column for a height Compose can't represent.
                     Image(
                         bitmap, contentDescription = stringResource(R.string.feedback_inbox_screenshot), contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(bitmap.width.toFloat() / bitmap.height).clip(shape)
+                        modifier = Modifier.fillMaxWidth().aspectRatio((bitmap.width.toFloat() / bitmap.height).coerceIn(0.125f, 8f)).clip(shape)
                             .border(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), shape),
                     )
                 } else {
