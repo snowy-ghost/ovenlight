@@ -69,7 +69,7 @@ func checkPublished(p *paths, slug string) ([]Check, error) {
 	}
 	host, status, problem := tailnetHost(p, app)
 	checks := withPortChoice(checkApp(withOwner(app, cfg, status), host), app)
-	if c := heldByOther(app, status, problem != nil && problem.ID == "daemon"); c != nil {
+	if c := heldByOther(app, status, problem != nil && problem.ID == "daemon", p.state); c != nil {
 		checks = append([]Check{*c}, checks...)
 	}
 	if c := certificateFinding(p, app.Slug, status); c != nil {

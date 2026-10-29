@@ -568,7 +568,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, quote func(string) stri
 		if down {
 			connectorDownFix(found, app)
 		}
-		if c := heldByOther(app, status, down); c != nil {
+		if c := heldByOther(app, status, down, stateDir); c != nil {
 			found = append([]Check{*c}, found...)
 		}
 		checks = append(checks, withPortChoice(found, app)...)
@@ -691,11 +691,11 @@ func updateFinding(u *updateView, v string, running bool, now time.Time) *Check 
 
 // heldByOther is portHeldCheck for check and doctor, for an app the connector runs: with
 // status, its status reply, while it runs, or with none while it is down, as publish asks.
-func heldByOther(app App, status *controlReply, down bool) *Check {
+func heldByOther(app App, status *controlReply, down bool, stateDir string) *Check {
 	if app.Run == "" || (status == nil && !down) {
 		return nil
 	}
-	return portHeldCheck(app, status)
+	return portHeldCheck(app, status, stateDir)
 }
 
 // sharedPortChecks warn of two apps published on one port, which publish refuses to set

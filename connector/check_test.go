@@ -922,7 +922,7 @@ func TestAirPlayAloneOnThePort(t *testing.T) {
 	if len(checks) != 1 {
 		t.Errorf("more than port-listening: %+v", checks)
 	}
-	if c := portHeldCheck(App{Name: "Coach", Slug: "coach", Port: 5000, Run: "npm start"}, &controlReply{}); c != nil {
+	if c := portHeldCheck(App{Name: "Coach", Slug: "coach", Port: 5000, Run: "npm start"}, &controlReply{}, ""); c != nil {
 		t.Errorf("AirPlay Receiver keeps the copy from starting: %+v", c)
 	}
 }

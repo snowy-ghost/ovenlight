@@ -292,10 +292,15 @@ func heldBy(all []listener, ours func(pid int) bool) (held *listener, beside boo
 // portHeldCheck fails when something outside the connector's copy of an app it runs, and
 // the copy's descendants, holds the app's port (see heldBy), such as the app started in a
 // terminal: the copy can't start while it does. It warns of one on ::1 beside the copy
-// (see besideCopyCheck). status is the connector's status reply, nil when it isn't running.
-func portHeldCheck(app App, status *controlReply) *Check {
+// (see besideCopyCheck). status is the connector's status reply, nil when it isn't running:
+// then the connector's copy is any the last connector left running, which the next ends
+// as it starts.
+func portHeldCheck(app App, status *controlReply, stateDir string) *Check {
 	group := 0 // the process group of the connector's copy, which its leader's pid names
-	if status != nil && status.Processes[app.Slug].Running {
+	switch {
+	case status == nil:
+		group = strayGroup(appLogDir(stateDir), app.Slug)
+	case status.Processes[app.Slug].Running:
 		group = status.Processes[app.Slug].PID
 	}
 	all, _ := listeners(app.Port)
@@ -472,7 +477,7 @@ func restartProcess(p *paths, slug string) (*restartResult, error) {
 	status, err := callDaemon(p.state, "status", 10*time.Second)
 	if err != nil {
 		status = nil
-	} else if c := portHeldCheck(app, status); c != nil {
+	} else if c := portHeldCheck(app, status, p.state); c != nil {
 		res.Problems = append(res.Problems, *c)
 	}
 	for _, c := range restartChecks(app) {
