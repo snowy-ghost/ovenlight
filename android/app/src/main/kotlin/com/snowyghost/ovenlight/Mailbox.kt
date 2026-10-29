@@ -274,7 +274,7 @@ class Mailbox(
                 }
                 if (!unlocked) return if (stage(sealed, etag, copy, manifest.sealedBodies, target.storeID)) Outcome.Staged else Outcome.Failed
                 // The later of this copy and the same person's here, direct or not, stays.
-                if (store.holdsNewer(copy, target.storeID)) {
+                if (store.holdsNewer(copy, target.storeID, now)) {
                     ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
                     return Outcome.Unchanged
                 }
