@@ -749,6 +749,79 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 	})
 }
 
+// A release that sleeps before its first check-in knows the relay's hold from the process
+// before it. Woken before the relay's alert, it checks in at once and passes. Woken after
+// it, it waits out wakeQuiet, as the alert has gone, and passes too.
+func TestTrialSleepsBeforeItsFirstCheckIn(t *testing.T) {
+	if updateHour != time.Hour {
+		t.Skip("a compressed schedule")
+	}
+	for _, c := range []struct {
+		name  string
+		wake  time.Time // the relay's alert is due at 2:56:40
+		beats int       // check-ins in the minute after it
+	}{
+		{"before the relay's alert", at(0, 2, 50), 1},
+		{"after the relay's alert", at(0, 3, 0), 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := trialTo(t, "1.2.0", nsLatest)
+			rec.Apps, rec.Watched = []string{"coach"}, true
+			dir, installed := trialRig(t, rec)
+			clock := &fakeClock{at(0, 2, 30).Add(40 * time.Second)}
+			d, relay, _ := pilotDaemon(t)
+			d.pilot.now, d.pilot.wake.boot = clock.now, nil
+			register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+			d.pilot.setProof(signedTransaction(monthly, clock.t.Add(30*24*time.Hour)))
+			// The process before stops, its last check-in holding the alert restartGrace.
+			d.heartbeat()
+			d.endHeartbeat()
+			p, err := openPilot(d.stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.relay.Base, p.now, p.wake.boot = relay.URL, clock.now, nil
+			d.pilot = p
+
+			clock.t = at(0, 2, 31)
+			tr := &trialing{clock: clock}
+			if tr.trial, _ = beginTrial(dir, "1.2.0", clock.now); tr.trial == nil {
+				t.Fatal("no trial")
+			}
+			tr.exit = func(why string) { tr.exits = append(tr.exits, why) }
+			d.stateDir = dir
+			d.upd = &updater{d: d, now: clock.now}
+			d.nodes["coach"].serving = true
+			tr.attach(d)
+			run := func(awake time.Duration) bool {
+				for end := clock.t.Add(awake); clock.t.Before(end); {
+					clock.t = clock.t.Add(awakeTick)
+					d.upd.polls.Add(1)
+					d.pilot.noteAwake()
+					d.heartbeat()
+					if tr.tick() {
+						return true
+					}
+				}
+				return false
+			}
+			run(20 * time.Second) // inside the relay's minute
+			n := len(relay.calls("/v1/heartbeat"))
+			clock.t = c.wake // asleep
+			run(time.Minute)
+			if got := len(relay.calls("/v1/heartbeat")) - n; got != c.beats {
+				t.Fatalf("check-ins in the minute after waking: %d, want %d", got, c.beats)
+			}
+			if !run(10 * time.Minute) {
+				t.Fatal("not over")
+			}
+			if len(tr.exits) != 0 || readFile(t, installed) != "new" || exists(filepath.Join(dir, updateTrialFile)) {
+				t.Errorf("didn't pass (exits %q)", tr.exits)
+			}
+		})
+	}
+}
+
 // A rollback under a live daemon leaves the relay's watch to the heartbeat loop's last
 // request, a stop, and sends no other: one stop in all.
 func TestTrialRollbackStopsOnceThroughTheLoop(t *testing.T) {

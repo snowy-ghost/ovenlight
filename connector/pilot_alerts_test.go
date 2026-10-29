@@ -281,6 +281,50 @@ func TestQuietHoursHoldTheAlert(t *testing.T) {
 	}
 }
 
+// The relay's hold outlives the process that set it: a connector that stops in quiet
+// hours, restarts, and sleeps before its first check-in wakes 5 minutes after they end
+// and checks in at once, inside the relay's wait, as it would have without the restart.
+func TestRestartKeepsTheRelaysHold(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	ny := zone(t, "America/New_York")
+	d.pilot.loc = ny
+	clock.t = time.Date(2026, 10, 27, 22, 50, 0, 0, ny)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	if err := d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}}); err != nil {
+		t.Fatal(err)
+	}
+	d.pilot.noteAwake()
+	d.heartbeat()
+	clock.add(2 * time.Hour)
+	d.pilot.noteAwake()
+	d.heartbeat()
+	d.endHeartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	if end := time.Date(2026, 10, 28, 7, 0, 0, 0, ny); len(beats) != 3 || beats[2].Body["quietUntil"] != float64(end.Unix()) {
+		t.Fatalf("before the restart: %d check-ins", len(beats))
+	}
+
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now, again.wake.boot, again.loc = relay.URL, clock.now, clock.sinceBoot, ny
+	d.pilot = again
+	clock.add(20 * time.Second) // inside the relay's minute
+	d.pilot.noteAwake()
+	d.heartbeat()
+	clock.add(time.Date(2026, 10, 28, 7, 5, 0, 0, ny).Sub(clock.now())) // asleep
+	for range 2 {
+		clock.add(30 * time.Second)
+		d.pilot.noteAwake()
+		d.heartbeat()
+	}
+	if n := len(relay.calls("/v1/heartbeat")); n != 4 {
+		t.Fatalf("no check-in in the minute after waking at 7:05, before the relay's alert at 7:11: %d check-ins", n-3)
+	}
+}
+
 // After the relay delivers the sleep alert, the check-ins it takes answer alertedAt, and
 // the connector sends the owner's phones one all-clear for it, with the alert's key as
 // its collapse key: none for the relay's repeat or after a restart. A phone it failed for

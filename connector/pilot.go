@@ -101,6 +101,12 @@ type pilotState struct {
 	// it stops watching: a stop must name the same purchase, even after the stored one is
 	// forgotten or replaced, and one a crash left watching is stopped at the next start.
 	Watched string `json:"watched,omitempty"`
+	// Took is when the relay last took a check-in that watches, and QuietUntil the end of
+	// quiet hours that check-in sent (zero for none), which holds the relay's alert until
+	// twice every and a minute after it: kept with Watched, so a restart knows whether the
+	// watch has yet to send its alert (see armedLocked).
+	Took       time.Time `json:"took,omitzero"`
+	QuietUntil time.Time `json:"quietUntil,omitzero"`
 	// Sent is when the connector sent its last check-in, kept as it stops, so the next
 	// process waits out the relay's minute since (see openPilot).
 	Sent time.Time `json:"sent,omitzero"`
@@ -136,10 +142,6 @@ type pilot struct {
 	tokens    map[string]string // notify token -> slug, for the apps the connector runs, new each run
 	notifyURL string
 	lastBeat  time.Time // the last check-in tried, on the wall clock
-	took      time.Time // the last check-in the relay took that watches
-	// quietUntil is the end of quiet hours that check-in sent, which holds the relay's
-	// alert until twice every and a minute after it: zero for none.
-	quietUntil time.Time
 	// lid is whether the computer sleeps when its lid closes, for the sleep alert's
 	// default, and loc the zone quiet hours are in: time.Local, but for tests.
 	lid lidWatch
@@ -322,7 +324,7 @@ type pilotView struct {
 	// the sleep alert, so the relay takes no check-in under this one (asked again hourly).
 	SleepWatchedElsewhere bool `json:"sleepWatchedElsewhere,omitempty"`
 	// CheckedIn is when the relay last took a check-in that watches this computer for the
-	// sleep alert, since the connector started.
+	// sleep alert, while it watches.
 	CheckedIn *time.Time `json:"checkedIn,omitempty"`
 	// LastRefusal is the relay's last refusal of a request from this computer, since the
 	// connector started, by its code (see refusalCode), and LastRefusalAt when.
@@ -348,7 +350,7 @@ func (p *pilot) view() pilotView {
 	if v.Alerts {
 		v.SleepPhoneLimit = p.sleepHeld // an alert that's off reaches no phone, held back or not
 		v.SleepWatchedElsewhere = p.watchedElsewhere
-		if took := p.took; !took.IsZero() {
+		if took := p.st.Took; !took.IsZero() {
 			v.CheckedIn = &took
 		}
 	}
@@ -1115,10 +1117,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	p.mu.Lock()
 	proof, held := p.st.Proof, p.heldLocked(p.st.Proof)
 	watched, last, refused, full := p.st.Watched, p.lastBeat, p.refused, p.lineFull
-	took, awake, stopFailed := p.took, p.wake.awake, p.stopFailed
-	if p.quietUntil.After(took) {
-		took = p.quietUntil // the relay waits from there
-	}
+	armed, awake, stopFailed := p.armedLocked(now), p.wake.awake, p.stopFailed
 	quiet := p.st.Quiet
 	// A refusal while the relay may hold a watch can be its own fault, a bad version or
 	// one rolled back, a 402 included, so it's asked again a minute on, as a failure is,
@@ -1142,11 +1141,6 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	want := usable && on && len(owners) > 0
 	line := lineKey(proof, owners)
 	dirty := p.dirty.Load()
-	// armed is whether the relay's watch has yet to send its alert, which it does two
-	// check-ins and a minute after the last it took, or after the end of quiet hours that
-	// check-in sent: a computer that sleeps through them and wakes just after checks in at
-	// once.
-	armed := watched != "" && now.Sub(took) < 2*p.every+time.Minute
 	again := time.Hour
 	if mayHold {
 		again = time.Minute
@@ -1255,6 +1249,24 @@ func (p *pilot) alertKey() (string, error) {
 	return p.st.AlertKey, nil
 }
 
+// armedLocked is whether the relay's watch has yet to send its alert, which it does two
+// check-ins and a minute after the last it took, or after the end of quiet hours that
+// check-in sent: a computer that sleeps through them and wakes just after checks in at
+// once. p.mu is held.
+func (p *pilot) armedLocked(now time.Time) bool {
+	return p.st.Watched != "" && now.Before(p.alarmLocked())
+}
+
+// alarmLocked is when the relay's watch sends its alert, unless a check-in comes first.
+// p.mu is held.
+func (p *pilot) alarmLocked() time.Time {
+	from := p.st.Took
+	if p.st.QuietUntil.After(from) {
+		from = p.st.QuietUntil // the relay waits from there
+	}
+	return from.Add(2*p.every + time.Minute)
+}
+
 // mayHoldLocked is whether the relay may hold a watch for this computer that a check-in
 // under proof keeps from alerting: one armed here, under no other purchase's watch, with
 // proof's run of refusals, if any, under refusedWhile old. p.mu is held.
@@ -1291,9 +1303,9 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if len(down) > 0 && len(held) == len(down) {
 			p.lineFull = line
 		}
-		st.Watched = ""
+		st.Watched, st.Took, st.QuietUntil = "", time.Time{}, time.Time{}
 		if watching {
-			st.Watched, p.took, p.quietUntil = proof, now, quietUntil
+			st.Watched, st.Took, st.QuietUntil = proof, now, quietUntil
 		}
 		// The relay delivered the sleep alert since, as it answers a check-in that
 		// watches: an all-clear follows, once each, to the phones the alert went to.
@@ -1324,7 +1336,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 			// stays, and the stop goes again each minute, until the run passes
 			// refusedWhile or another purchase is watching.
 			if elsewhere || now.Sub(st.Refusal.At) >= refusedWhile {
-				st.Watched = ""
+				st.Watched, st.Took, st.QuietUntil = "", time.Time{}, time.Time{}
 			}
 		} else {
 			p.refused, p.watchedElsewhere = proof, elsewhere
@@ -1413,7 +1425,7 @@ func (p *pilot) stopWatch() error {
 	defer p.mu.Unlock()
 	p.unanswered = ""
 	st := p.st
-	st.Watched = ""
+	st.Watched, st.Took, st.QuietUntil = "", time.Time{}, time.Time{}
 	if err := jsonfile.Save(p.path, st); err != nil {
 		return err
 	}
