@@ -62,8 +62,9 @@ class PageLoopTests {
 
     /** One of Ovenlight's own surfaces is up over the page: the app's menu, as [cover] composes it. */
     private var menuUp by mutableStateOf(false)
+    private val locked = MutableStateFlow(false)
     private val edges: PageEdges = PageEdges(
-        app, WebView(activity), activity, scope, MutableStateFlow(false), lifecycle, capture, isShown = { true }, covered = OvenlightCovers::up,
+        app, WebView(activity), activity, scope, locked, lifecycle, capture, isShown = { true }, covered = OvenlightCovers::up,
         home = {}, stopDownloads = { downloadsStopped += 1 }, controlHosts = { NavigationPolicy.tailscalePages },
         inStarter = { false },
     )
@@ -500,6 +501,20 @@ class PageLoopTests {
         edges.chrome.onPermissionRequest(back)
         assertFalse(back.denied)
         assertEquals(MediaCaptureType.Camera, capture.prompt.value?.type)
+    }
+
+    /**
+     * The person can see the page only on screen, with Ovenlight unlocked and in front: only then
+     * does its renderer's end count toward stopping it ([RendererEnds]).
+     */
+    @Test
+    fun testOnlyAPageThePersonCanSeeCountsItsRenderersEnd() {
+        assertTrue(edges.mayAct)
+        activityController.pause()
+        assertFalse("away in a picker or another app", edges.mayAct)
+        activityController.resume()
+        locked.value = true
+        assertFalse("locked", edges.mayAct)
     }
 
     /**

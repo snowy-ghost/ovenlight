@@ -24,18 +24,18 @@ class RendererEndsTests {
     @Test
     fun testAPageWhoseProcessKeepsEndingStopsLoading() {
         repeat(RendererEnds.MAX) {
-            ends.ended(id, onScreen = true)
+            ends.ended(id, seen = true)
             assertFalse(ends.exhausted(id))
         }
-        ends.ended(id, onScreen = true)
+        ends.ended(id, seen = true)
         assertTrue("the third end", ends.exhausted(id))
         ends.startOver(id)
         assertFalse("Try Again starts over", ends.exhausted(id))
-        repeat(RendererEnds.MAX) { ends.ended(id, onScreen = true) }
-        ends.ended(id, onScreen = false)
-        assertFalse("an end off screen doesn't count", ends.exhausted(id))
+        repeat(RendererEnds.MAX) { ends.ended(id, seen = true) }
+        ends.ended(id, seen = false)
+        assertFalse("an end the person didn't see doesn't count", ends.exhausted(id))
         // A load finished here, which AppPage doesn't report.
-        ends.ended(id, onScreen = true)
+        ends.ended(id, seen = true)
         assertTrue("a finished load doesn't start the count again", ends.exhausted(id))
         assertFalse("another app's count is its own", ends.exhausted(UUID.randomUUID()))
     }
@@ -47,18 +47,18 @@ class RendererEndsTests {
     @Test
     fun testRendererEndsStopAPageOnlyWhenThreeComeWithinAMinute() {
         // End, load fine, wait 61 s, and so on: AppPage reports no load to the rule.
-        ends.ended(id, onScreen = true)
+        ends.ended(id, seen = true)
         pass(61)
-        ends.ended(id, onScreen = true)
+        ends.ended(id, seen = true)
         pass(61)
-        ends.ended(id, onScreen = true)
+        ends.ended(id, seen = true)
         assertFalse("a minute and more apart", ends.exhausted(id))
         pass(61)
-        ends.ended(id, onScreen = true)
+        ends.ended(id, seen = true)
         pass(30)
-        ends.ended(id, onScreen = true)
+        ends.ended(id, seen = true)
         pass(30)
-        ends.ended(id, onScreen = true)
+        ends.ended(id, seen = true)
         assertTrue("three within a minute, loads finishing between them", ends.exhausted(id))
         pass(86_400)
         assertTrue("stopped until Try Again", ends.exhausted(id))
@@ -91,10 +91,10 @@ class RendererEndsTests {
                 val at = "seed $seed, step $step, event $event"
                 when (event) {
                     0 -> {
-                        ends.ended(id, onScreen = true)
+                        ends.ended(id, seen = true)
                         counted += clock
                     }
-                    1 -> ends.ended(id, onScreen = false)
+                    1 -> ends.ended(id, seen = false)
                     // A load finished: AppPage tells the rule nothing.
                     2 -> Unit
                     // A replacement made mid-window: page() hands it what the pool holds for the app.

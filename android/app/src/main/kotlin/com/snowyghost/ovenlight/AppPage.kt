@@ -1176,8 +1176,8 @@ class AppPage(
             // Downloads need no renderer, and replacing the view would end them and their route.
             // A copy's page starts over in its copy.
             val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) }
-            // Off screen it starts over at the next open, so only an app in use counts.
-            pool.rendererEnds.ended(app.id, onScreen = shown || isDownloading)
+            // Off screen, locked or away it starts over at the next open, so only an end the person saw counts.
+            pool.rendererEnds.ended(app.id, seen = edges.mayAct)
             if (isDownloading && !shown) {
                 rendererGone = true
                 copyWhenGone = copy
