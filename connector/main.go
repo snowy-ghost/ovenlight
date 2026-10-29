@@ -1178,7 +1178,7 @@ func cmdDoctor(args []string) error {
 	if err != nil {
 		return err
 	}
-	reportChecks(runDoctor(cfg, p.state, p.config), *asJSON)
+	reportChecks(runDoctor(cfg, p.state, p.config, plain), *asJSON)
 	return nil
 }
 

@@ -1581,7 +1581,7 @@ func TestMCPRefusesUnknownArguments(t *testing.T) {
 // Doctor checks the connector even with no apps published.
 func TestDoctorWithoutApps(t *testing.T) {
 	dir := t.TempDir()
-	checks := runDoctor(&Config{}, filepath.Join(dir, "state"), filepath.Join(dir, "config.json"))
+	checks := runDoctor(&Config{}, filepath.Join(dir, "state"), filepath.Join(dir, "config.json"), plain)
 	if c := findCheck(t, checks, "daemon"); c.Status != statusFail || c.Actor != actorPerson {
 		t.Errorf("daemon: %+v", c)
 	}
@@ -1598,11 +1598,11 @@ func TestDaemonFixes(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
 	p := &paths{config: filepath.Join(state, "config.json"), state: state}
-	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config), "daemon"); c.Fix != startFix(p) {
+	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, plain), "daemon"); c.Fix != startFix(p) {
 		t.Errorf("down: %s", c.Fix)
 	}
 	silent(t, state)
-	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config), "daemon"); c.Status != statusFail || c.Fix != restartFix(p) {
+	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, plain), "daemon"); c.Status != statusFail || c.Fix != restartFix(p) {
 		t.Errorf("doctor, no answer: %+v", c)
 	}
 	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || c.Fix != restartFix(p) {
@@ -1760,7 +1760,7 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 	if text := status(); !strings.Contains(text, "the login shell's can't be read: "+why+"\n  Fix (you, not an agent): "+fix) {
 		t.Errorf("status text:\n%s", text)
 	}
-	if c := findCheck(t, runDoctor(cfg, p.state, p.config), "login-environment"); c.Status != statusWarn || c.Actor != actorPerson || !strings.HasSuffix(c.Message, why) || c.Fix != fix {
+	if c := findCheck(t, runDoctor(cfg, p.state, p.config, plain), "login-environment"); c.Status != statusWarn || c.Actor != actorPerson || !strings.HasSuffix(c.Message, why) || c.Fix != fix {
 		t.Errorf("doctor: %+v", c)
 	}
 
@@ -1768,7 +1768,7 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 	if text := status(); !strings.Contains(text, "the command of coach started while it couldn't be, and still runs with the connector's own, PATH included: "+why+"\n  Fix: ovenlight restart coach\n") {
 		t.Errorf("status text, healed:\n%s", text)
 	}
-	if c := findCheck(t, runDoctor(cfg, p.state, p.config), "login-environment"); c.Actor != actorAgent || c.Fix != "ovenlight restart coach" {
+	if c := findCheck(t, runDoctor(cfg, p.state, p.config, plain), "login-environment"); c.Actor != actorAgent || c.Fix != "ovenlight restart coach" {
 		t.Errorf("doctor, healed: %+v", c)
 	}
 }

@@ -3000,7 +3000,7 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	cfg.Apps = slices.Clone(cfg.Apps)
 	i := slices.IndexFunc(cfg.Apps, func(a App) bool { return a.Slug == "notes" })
 	cfg.Apps[i].Run, cfg.Apps[i].Dir, cfg.Apps[i].KeepWarm = "npm start", "/srv/notes", keepWarmOff
-	checks := ownerChecks(reply.PilotLight, &cfg, &paths{state: d.stateDir})
+	checks := ownerChecks(reply.PilotLight, &cfg, &paths{state: d.stateDir}, plain)
 	if len(checks) != 1 || checks[0].Status != statusFail || checks[0].App != "notes" || checks[0].Actor != actorPerson ||
 		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "ovenlight unpublish notes") ||
 		!strings.Contains(checks[0].Fix, ` --slug notes --name "Notes" --port 4400 --keep-warm off --dir "/srv/notes" --run "npm start"`+"`. Then run `ovenlight unpublish notes`") {
