@@ -236,7 +236,7 @@ func openPilot(stateDir string) (*pilot, error) {
 			if err := os.Rename(p.path, p.path+".damaged"); err != nil {
 				return nil, err
 			}
-			log.Printf("Pilot Light: %s is damaged (%v), so it's moved to %s.damaged and Pilot Light keeps what reads of it: opening Ovenlight on your phone sends your purchase again",
+			log.Printf("Pilot Light: %s is damaged (%v), so it's moved to %s.damaged and Pilot Light keeps what it can read of it. If your purchase is lost, opening Ovenlight on your phone sends it again",
 				p.path, err, filepath.Base(p.path))
 			p.st = salvagePilot(data)
 			if _, err := p.signer(); err != nil {
