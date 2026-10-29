@@ -17,7 +17,7 @@ import (
 // can't ask the name of the person joining.
 type InviteLink struct {
 	Control string // control server URL
-	Key     string // single-use auth key; the link is a credential until it's used
+	Key     string // the invite's auth key, single-use or, for a review or group invite, reusable: the link is a credential while it lasts
 	Owner   string // owner label, for "Sam shared ... with you"
 	App     string // app slug
 	Invite  string // invite ID
