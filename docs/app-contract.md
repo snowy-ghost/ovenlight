@@ -187,8 +187,8 @@ None of this is required: an app without it is still listed, by name.
   So sign-in flows that redirect through another site, or rely on a popup and
   `window.opener`, don't return to the app. Tailscale's sign-in and admin hosts, a custom
   control host, loopback, private, link-local and tailnet IP addresses, `localhost`
-  names, and names under `ts.net` other than the app's own origin (another port of its host
-  included) are refused ([What doesn't work](building-apps.md#what-doesnt-work)).
+  names, local network names (under `local` or `home.arpa`), and names under `ts.net` other
+  than the app's own origin (another port of its host included) are refused ([What doesn't work](building-apps.md#what-doesnt-work)).
 - **Dialogs in a row**: the page's alerts, confirms and prompts count together with what
   it raises of Ovenlight's own (a camera or microphone question, a share sheet, a Safari
   sheet, another app a link opens), each within a second of the last one closing. Past
@@ -198,7 +198,8 @@ None of this is required: an app without it is still listed, by name.
 - **Navigations**: a page's own (reloads, redirects, links it clicks itself) are capped at
   200 in 10 seconds, and refused past that until the 10 seconds are up, so a redirect loop
   stops instead of freezing the app. Back and the app menu's Reload always go.
-- **Other apps**: a page can't open `ovenlight://` links directly. Other apps open only
+- **Other apps**: a page can't open `ovenlight://` links directly, nor another browser's
+  own links, such as `x-safari-https:` or `googlechrome:`. Other apps open only
   from a link activated in the page's main frame, and Ovenlight first asks "Open in
   another app?" naming the link, except for `tel:`, `facetime:` and `facetime-audio:`,
   where iOS asks, until a fourth in a row, which Ovenlight asks about too.
