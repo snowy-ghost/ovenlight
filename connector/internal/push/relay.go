@@ -96,6 +96,8 @@ type Relay struct {
 	Hold func(proof string) error
 	// Done, when set, takes how each request under proof that Hold let go ended.
 	Done func(proof string, err error)
+	// Dated, when set, takes the relay's time as each answer's Date header puts it.
+	Dated func(time.Time)
 }
 
 // Send hands the relay sealed messages, MaxBatch at a time, and returns what became of
@@ -197,8 +199,8 @@ func requestTimeout(size int) time.Duration {
 // alone: a redirect is an answer like any other.
 var relayClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// do sends one request carrying proof, reads up to max of the answer, hands Answered what
-// it says of the proof, and Done how it ended.
+// do sends one request carrying proof, reads up to max of the answer, hands Dated its
+// time, Answered what it says of the proof, and Done how it ended.
 func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte, header http.Header, reply any, max int64) (err error) {
 	if r.Hold != nil && !strings.HasPrefix(path, "/v1/heartbeat") {
 		if err := r.Hold(proof); err != nil {
@@ -223,6 +225,9 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		return err
 	}
 	defer resp.Body.Close()
+	if date, err := http.ParseTime(resp.Header.Get("Date")); err == nil && r.Dated != nil {
+		r.Dated(date)
+	}
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, max))
 	if err != nil {
 		return err

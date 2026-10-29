@@ -370,15 +370,19 @@ type owedAllClear struct {
 
 // oweAllClearLocked notes an all-clear for the relay's alertedAt of a check-in it took,
 // once each, owed to the phones the alert went to (all of them when none are recorded).
-// The phones order a computer's alert and all-clear by at, so it's no older than the
-// relay's alertedAt, as a clock behind it, such as one a power cut set back, would make
-// it. p.mu is held.
-func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt int64, now time.Time) {
-	if alertedAt <= st.AlertedAt {
+// The phones order a computer's alert and all-clear by at, and a tie goes to the alert:
+// it takes at, the stamp of the alert the check-in carried, newer than any the relay
+// sent before, or a stamp of its own after a stop. alertedAt only tells one alert from
+// the next. p.mu is held.
+func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt, at int64, now time.Time) {
+	if alertedAt == 0 || alertedAt == st.AlertedAt {
 		return
 	}
+	if at == 0 {
+		at, _ = p.stampLocked(st, now)
+	}
 	st.AlertedAt = alertedAt
-	st.AllClear = &owedAllClear{ID: push.NewID(), At: max(now.Unix(), alertedAt), Until: now.Add(allClearFor), To: st.AlertTo}
+	st.AllClear = &owedAllClear{ID: push.NewID(), At: at, Until: now.Add(allClearFor), To: st.AlertTo}
 	p.upNext, p.upWait = time.Time{}, allClearWait
 }
 
@@ -396,14 +400,14 @@ func (p *pilot) settleAllClearLocked(id string) {
 // the purchase, and to a phone it failed for that may pass again, 5 minutes on and
 // doubling, for a day, waiting meanwhile while no phone owed it is reachable, as at a start
 // before the config is read. It skips notify's limiter: it follows a sleep alert, one a
-// check-in at most. The sleep alert turned off drops what's owed.
+// check-in at most. It goes with the sleep alert turned off too, which leaves the alert
+// sent standing otherwise.
 func (d *daemon) allClear(ctx context.Context) {
 	p := d.pilot
 	now := p.now()
-	on, _ := p.alertsOn()
 	p.mu.Lock()
 	owed, key, proof, next := p.st.AllClear, p.st.AlertKey, p.st.Proof, p.upNext
-	if owed != nil && (!on || proof == "" || !now.Before(owed.Until)) {
+	if owed != nil && (proof == "" || !now.Before(owed.Until)) {
 		p.settleAllClearLocked(owed.ID)
 		owed = nil
 	}

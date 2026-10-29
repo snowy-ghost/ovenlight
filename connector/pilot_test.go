@@ -69,8 +69,13 @@ type fakeRelay struct {
 	until    map[string]time.Time
 	replaced map[string]string
 	// alertedAt, when set, is the relay's alertedAt on every check-in it takes with down
-	// messages. One with none forgets it, as the relay does.
-	alertedAt int64
+	// messages. One with none forgets it, as the relay does, and with alertedOnStop
+	// answers it first, as the relay will.
+	alertedAt     int64
+	alertedOnStop bool
+	// date, when set, is the relay's clock, which every answer carries as its Date. With
+	// none, answers carry no Date, so the connector goes by its own clock.
+	date func() time.Time
 }
 
 type relayCall struct {
@@ -143,6 +148,9 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 				reply["refused"] = refused
 			}
 			if len(down) == 0 {
+				if f.alertedOnStop && f.alertedAt != 0 {
+					reply["alertedAt"] = f.alertedAt
+				}
 				f.alertedAt = 0
 			} else if f.alertedAt != 0 {
 				reply["alertedAt"] = f.alertedAt
@@ -229,6 +237,13 @@ func newFakeRelay(t *testing.T) *fakeRelay {
 		}
 		for name, values := range rec.Header() {
 			w.Header()[name] = values
+		}
+		f.mu.Lock()
+		date := f.date
+		f.mu.Unlock()
+		w.Header()["Date"] = nil // the server's own, on the real clock
+		if date != nil {
+			w.Header().Set("Date", date().UTC().Format(http.TimeFormat))
 		}
 		w.WriteHeader(rec.Code)
 		w.Write(answer)
@@ -1673,7 +1688,11 @@ func TestStoppingHoldsTheAlertForARestart(t *testing.T) {
 		}
 		var msg push.DownMessage
 		openMessage(t, phone, last["down"].([]any)[0].(map[string]any)["sealed"].(string), &msg)
-		if msg.Until != c.want.Unix() || msg.At != c.at.Unix() {
+		wantAt := c.at.Unix()
+		if c.cut {
+			wantAt++ // after the cut check-in's
+		}
+		if msg.Until != c.want.Unix() || msg.At != wantAt {
 			t.Fatalf("%s: the last alert = %+v", c.name, msg)
 		}
 	}
