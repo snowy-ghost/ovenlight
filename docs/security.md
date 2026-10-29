@@ -999,9 +999,9 @@ one macOS protects, and for an app without a folder they ask only `/.env` and
 the web manifest, from `127.0.0.1` without identity headers too, as the connector reads
 them for the app's icon and color. The agent chooses none of them. What guests wrote in
 feedback, and every feedback item's page address, which the page chose, reach the agent
-fenced as untrusted data, over MCP and in the CLI's JSON alike. So does the output of the
-apps the connector runs, which holds what requests sent the app, which a guest, or any
-website open in this computer's browser, can choose. A screenshot can't be fenced, so the
+fenced as untrusted data, over MCP and in the CLI's JSON alike. The MCP `logs` tool fences
+the output of the apps the connector runs too, since it holds what requests sent the app,
+which a guest, or any website open in this computer's browser, can choose. A screenshot can't be fenced, so the
 agent is told that it is an image its sender chose, and any text in it is data.
 
 ## On the phone
