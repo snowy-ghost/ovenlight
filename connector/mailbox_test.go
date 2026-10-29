@@ -5191,17 +5191,22 @@ func TestStarterNamesItsInvite(t *testing.T) {
 	}
 }
 
-// An app whose copy's manifest would pass the relay's cap on one is left out, as one past
-// maxBoxApp is: the relay would refuse it.
+// A copy whose manifest would pass the relay's cap on one is left out, since the relay
+// would refuse it, and only that copy: the owner's still goes.
 func TestMailboxManifestPastTheRelaysCap(t *testing.T) {
 	was := maxManifest
 	t.Cleanup(func() { maxManifest = was })
-	maxManifest = 100 // less than any copy's
-	s := newScene(t, keepWarmOwner)
+	maxManifest = 10_000 // more than the owner's copy's, less than Sam's
+	s := newScene(t, keepWarmEveryone)
 	owner := s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	for i := range 8 {
+		s.send("coach", samDev, http.MethodGet, fmt.Sprintf("/notes/%d-%s", i, strings.Repeat("x", 2000)), "")
+	}
 	s.round(0)
-	if s.relay.object(slotOf(t, owner.device)) != nil || !s.d.pilot.box.tooLargeApps()["coach"] {
-		t.Errorf("sent %v, left out %v", s.relay.object(slotOf(t, owner.device)) != nil, s.d.pilot.box.tooLargeApps()["coach"])
+	if !s.current(owner) || s.relay.object(slotOf(t, tablet.device)) != nil || !s.d.pilot.box.tooLargeApps()["coach"] {
+		t.Errorf("the owner's copy current %v, Sam's sent %v, left out %v", s.current(owner), s.relay.object(slotOf(t, tablet.device)) != nil, s.d.pilot.box.tooLargeApps()["coach"])
 	}
 }
 

@@ -885,8 +885,8 @@ func (r *boxRound) buildAll(round context.Context) {
 // refuses their start page, gets the off record on each device that had a copy, as a
 // direct copy's 404 wipes it, and a starter it refuses goes: each waits until the app
 // changes. A build that failed fails its job, and one the round didn't get to leaves the
-// round undone. An app past maxBoxApp, or with a manifest past maxManifest, is left out,
-// and waits until it changes.
+// round undone. A copy or starter whose manifest passes maxManifest is left out, and so
+// is an app past maxBoxApp: each waits until the app changes.
 func (r *boxRound) decide(app string, jobs []*job) {
 	var objs []*boxTarget
 	for _, j := range jobs {
@@ -918,22 +918,31 @@ func (r *boxRound) decide(app string, jobs []*job) {
 			}
 		}
 	}
+	var over []*boxTarget
+	objs = slices.DeleteFunc(objs, func(t *boxTarget) bool {
+		data, err := push.Marshal(t.man)
+		if err != nil || len(data) > maxManifest {
+			over = append(over, t)
+			return true
+		}
+		return false
+	})
+	if len(over) > 0 {
+		r.leaveOut(app, over)
+	}
 	if len(objs) == 0 {
 		return
 	}
-	if r.bodiesSize(app, objs) > maxBoxApp || slices.ContainsFunc(objs, func(t *boxTarget) bool {
-		data, err := push.Marshal(t.man)
-		return err != nil || len(data) > maxManifest
-	}) {
+	if r.bodiesSize(app, objs) > maxBoxApp {
 		r.leaveOut(app, objs)
 		return
 	}
-	r.tooLarge[app] = false
+	r.tooLarge[app] = len(over) > 0
 	r.targets = append(r.targets, objs...)
 }
 
-// leaveOut keeps an app's slots as they are, in place of these copies and starters the
-// mailbox can't hold, and status says so.
+// leaveOut keeps these copies' and starters' slots as they are, since the mailbox can't
+// hold them, and status says so.
 func (r *boxRound) leaveOut(app string, objs []*boxTarget) {
 	r.tooLarge[app] = true
 	for _, t := range objs {
