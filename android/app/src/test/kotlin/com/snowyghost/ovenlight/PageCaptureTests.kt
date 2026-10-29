@@ -223,6 +223,27 @@ class PageCaptureTests {
         assertTrue("only the microphone and camera are asked for", midi.denied)
     }
 
+    /**
+     * Another port of the app's computer, such as its node's admin API, isn't the app: it gets
+     * no microphone without asking, and its question names it, not the app.
+     */
+    @Test
+    fun testAnotherPortOfTheAppsComputerCantUseTheCamera() = runTest {
+        val capture = capture()
+        val microphone = Request("$own:8443", audio)
+        capture.onPermissionRequest(microphone)
+        assertNull("no microphone without asking", microphone.granted)
+        assertEquals("coach.tailabc123.ts.net:8443", capture.prompt.value?.otherHost)
+        capture.prompt.value!!.answer(false)
+        capture.onPermissionRequest(Request("$own:8443", video))
+        assertEquals("coach.tailabc123.ts.net:8443", capture.prompt.value?.otherHost)
+        capture.prompt.value!!.answer(false)
+        // A refusal lasts for the document, whoever asked.
+        capture.documentChanged()
+        capture.onPermissionRequest(Request("$own:443", video))
+        assertNull("the app's own, written with its port", capture.prompt.value!!.otherHost)
+    }
+
     @Test
     fun testAFrameOnAnotherHostIsNamed() = runTest {
         val capture = capture()

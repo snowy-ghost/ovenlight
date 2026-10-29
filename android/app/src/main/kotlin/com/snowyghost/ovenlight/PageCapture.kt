@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import com.snowyghost.ovenlight.MediaCapturePolicy.MediaCaptureType
 import com.snowyghost.ovenlight.MediaCapturePolicy.PermissionDecision
+import java.net.URI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,7 +69,7 @@ class PageCapture(
     private val destroy: () -> Unit,
 ) {
     /** Ovenlight's question, while one is open. */
-    class Prompt(val type: MediaCaptureType, /** The host asking, when it isn't the app's own. */ val otherHost: String?, val answer: DialogAnswer<Boolean>)
+    class Prompt(val type: MediaCaptureType, /** The host asking, with its port when one is written, when it isn't the app's own origin. */ val otherHost: String?, val answer: DialogAnswer<Boolean>)
 
     private val mutablePrompt = MutableStateFlow<Prompt?>(null)
     val prompt: StateFlow<Prompt?> = mutablePrompt
@@ -109,8 +110,9 @@ class PageCapture(
         val resources = request.resources.filter { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE || it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }.toSet()
         val type = typeOf(resources) ?: return request.deny()
         val origin = request.origin
+        val from = runCatching { URI(origin.toString()) }.getOrNull() ?: return request.deny()
         // Later answers (Android's permission, the person's Allow) ask [isOnScreen] alone.
-        fun decide(onScreen: Boolean = isOnScreen()) = MediaCapturePolicy.decide(type, origin.scheme.orEmpty(), origin.host.orEmpty(), app, ownersHosts(), isLocked(), onScreen)
+        fun decide(onScreen: Boolean = isOnScreen()) = MediaCapturePolicy.decide(type, from, app, ownersHosts(), isLocked(), onScreen)
         val decision = decide(onScreen = isOnScreen() && !covered())
         if (decision == PermissionDecision.Deny || pending != null || refusedBefore(resources)) return request.deny()
         val key = origin.toString()
@@ -130,7 +132,7 @@ class PageCapture(
                 return@permissions finish(request, null)
             }
             if (asked) return@permissions finish(request, grant)
-            mutablePrompt.value = Prompt(type, otherHost(origin.host), DialogAnswer(false) { allow ->
+            mutablePrompt.value = Prompt(type, otherHost(from), DialogAnswer(false) { allow ->
                 mutablePrompt.value = null
                 if (pending !== request) return@DialogAnswer
                 when {
@@ -212,8 +214,9 @@ class PageCapture(
         request.grant(resources.toTypedArray())
     }
 
-    private fun otherHost(host: String?): String? =
-        host?.takeIf { Discovery.normalizedHost(it) != Discovery.normalizedHost(app.host) }
+    /** How the prompt names [origin] when it isn't the app's own: its host, and its port when one is written. */
+    private fun otherHost(origin: URI): String? =
+        if (NavigationPolicy.isAppOrigin(origin, app.startURL)) null else origin.host.orEmpty() + if (origin.port != -1) ":${origin.port}" else ""
 
     companion object {
         const val CHECK_EVERY_MILLIS = 250L

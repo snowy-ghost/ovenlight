@@ -14,11 +14,8 @@ class MediaCapturePolicyTests {
         fun decide(
             type: MediaCaptureType, app: WebApp, from: String = "https://Coach.tailabc123.ts.net",
             locked: Boolean = false, onScreen: Boolean = true,
-        ): PermissionDecision {
-            val url = URI(from)
-            return MediaCapturePolicy.decide(type, scheme = url.scheme, host = url.host, app = app,
-                ownersHosts = setOf("coach.tailabc123.ts.net"), locked = locked, onScreen = onScreen)
-        }
+        ): PermissionDecision = MediaCapturePolicy.decide(type, origin = URI(from), app = app,
+            ownersHosts = setOf("coach.tailabc123.ts.net"), locked = locked, onScreen = onScreen)
         assertEquals(PermissionDecision.Grant, decide(MediaCaptureType.Microphone, app))
         assertEquals("nothing records under the lock screen", PermissionDecision.Deny, decide(MediaCaptureType.Microphone, app, locked = true))
         assertEquals(PermissionDecision.Deny, decide(MediaCaptureType.Camera, app, locked = true))
@@ -30,6 +27,9 @@ class MediaCapturePolicyTests {
         assertEquals("a frame from elsewhere asks", PermissionDecision.Prompt,
             decide(MediaCaptureType.Microphone, app, from = "https://evil.example.com"))
         assertEquals(PermissionDecision.Prompt, decide(MediaCaptureType.Microphone, app, from = "http://coach.tailabc123.ts.net"))
+        assertEquals("another port of the app's computer asks", PermissionDecision.Prompt,
+            decide(MediaCaptureType.Microphone, app, from = "https://coach.tailabc123.ts.net:8443"))
+        assertEquals(PermissionDecision.Grant, decide(MediaCaptureType.Microphone, app, from = "https://coach.tailabc123.ts.net:443"))
         val site = WebApp(name = "Site", startURL = URI("https://recorder.example.com/"))
         assertEquals("a site added by address isn't one of the owner's apps", PermissionDecision.Prompt,
             decide(MediaCaptureType.Microphone, site, from = "https://recorder.example.com"))
