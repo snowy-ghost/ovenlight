@@ -979,4 +979,13 @@ class SharingViewTests {
             assertTrue("a guest's device is a phone, and the host a computer: $text", !text.contains("iPhone") && !text.contains("machine"))
         }
     }
+
+    /** Two devices of one person that joined the same day say the time too, on the phone's 12 or 24-hour clock. */
+    @Test
+    fun testSameDayDevicesShowTheTimeOnThePhonesClock() {
+        val at = java.time.ZonedDateTime.of(2026, 10, 14, 15, 42, 0, 0, java.time.ZoneId.of("UTC"))
+        assertEquals("Oct 14, 2026", joinedWhen(at, withTime = false, hours24 = true))
+        assertEquals("Oct 14, 2026, 3:42 PM", joinedWhen(at, withTime = true, hours24 = false))
+        assertEquals("Oct 14, 2026, 15:42", joinedWhen(at, withTime = true, hours24 = true))
+    }
 }

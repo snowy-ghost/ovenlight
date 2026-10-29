@@ -53,6 +53,7 @@ import androidx.compose.ui.window.DialogProperties
 import java.time.format.DateTimeFormatter
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -322,6 +323,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                     }
                 }
             }
+            val hours24 = hours24()
             val devices = person.guests.groupBy { it.deviceId }.values.sortedBy { guests -> guests.minOf { it.claimedAt } }
             if (devices.size > 1) {
                 SettingsGroup(header = stringResource(R.string.person_devices), footer = { Footer(stringResource(R.string.person_devices_footer)) }) {
@@ -330,7 +332,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, sc
                     for (guests in devices) {
                         row(guests.first().deviceId) { shape ->
                             val at = guests.minOf { it.claimedAt }.atZone(ZoneId.systemDefault())
-                            val joined = stringResource(R.string.person_joined, (if (days.getValue(joinedDay.format(at)) > 1) joinedTime else joinedDay).format(at))
+                            val joined = stringResource(R.string.person_joined, joinedWhen(at, days.getValue(joinedDay.format(at)) > 1, hours24))
                             SettingsRow(
                                 shape, joined, supporting = GuestActivity(guests, since).caption,
                                 trailing = {
@@ -519,5 +521,6 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
 /** "Oct 14, 2026", as iOS's abbreviated date; the app isn't localized, so it's English as the rest. */
 private val joinedDay = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 
-/** "Oct 14, 2026, 3:42 PM", for two devices of one person that joined the same day. */
-private val joinedTime = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm a", Locale.US)
+/** The day [at] a device joined, and with [withTime] (two devices of one person that joined the same day) its time on the phone's clock: "Oct 14, 2026, 3:42 PM", or "15:42" on a 24-hour one. */
+internal fun joinedWhen(at: ZonedDateTime, withTime: Boolean, hours24: Boolean): String =
+    joinedDay.format(at) + if (withTime) ", " + clockTime(at.toLocalTime(), hours24) else ""
