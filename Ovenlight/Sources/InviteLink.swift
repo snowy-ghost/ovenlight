@@ -147,7 +147,7 @@ struct InviteLink: Codable, Equatable, Hashable {
         }
 
         let key = try required("key")
-        guard key.count <= 256, key.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { throw .invalidField("key") }
+        guard key.count <= 1024, key.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { throw .invalidField("key") }
         let app = try required("app")
         guard app.count <= 64, app.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
             throw .invalidField("app")
