@@ -290,12 +290,10 @@ private final class LoadRecorder: WKWebView {
 /// A page runs under the sheets of Ovenlight's own, such as Tailscale's sign-in over a copy.
 @MainActor
 final class PageOverSheetsTests: XCTestCase {
-    /// What a page raises (a Safari view, a dialog) goes over its own screen, never over a sheet
-    /// of Ovenlight's, whose Tailscale sign-in a redirect in the Safari view could pass for its own.
-    func testAPageCantPresentOverASheetOfOvenlightsOwn() async throws {
+    /// A page's web view on the top controller of Ovenlight's own window, unlocked.
+    private func pageOnTop() throws -> (coordinator: WebCoordinator, top: UIViewController, overlay: OverlayPresenter) {
         let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
         overlay.update(isLocked: false, isActive: true)
-        defer { overlay.update(isLocked: false, isActive: true) }
         var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
         while let presented = top.presentedViewController { top = presented }
         let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
@@ -303,16 +301,38 @@ final class PageOverSheetsTests: XCTestCase {
         let webView = WKWebView(frame: top.view.bounds)
         top.view.addSubview(webView)
         coordinator.webView = webView
-        defer { webView.removeFromSuperview() }
+        addTeardownBlock { @MainActor in
+            webView.removeFromSuperview()
+            overlay.update(isLocked: false, isActive: true)
+        }
+        return (coordinator, top, overlay)
+    }
 
+    /// What a page raises (a Safari view, a dialog) goes over its own screen, never over a sheet
+    /// of Ovenlight's, whose Tailscale sign-in a redirect in the Safari view could pass for its own.
+    func testAPageCantPresentOverASheetOfOvenlightsOwn() async throws {
+        let (coordinator, top, _) = try pageOnTop()
         XCTAssertTrue(coordinator.isOnTop)
         let signIn = UIViewController()
         top.present(signIn, animated: false)
-        defer { signIn.dismiss(animated: false) }
         XCTAssertFalse(coordinator.isOnTop)
         coordinator.openExternally(URL(string: "https://example.com/")!)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertNil(signIn.presentedViewController, "the page's Safari view went over the sheet")
+        await withCheckedContinuation { done in signIn.dismiss(animated: false) { done.resume() } }
+    }
+
+    /// A script can click a call link without end: past a few in a row, an ask comes first.
+    func testCallLinksCountWithThePagesDialogs() async throws {
+        let (coordinator, top, _) = try pageOnTop()
+        let call = URL(string: "tel:+15555550100")!
+        for _ in 0..<PageDialogs.loopCount { coordinator.openExternally(call) }
+        XCTAssertNil(top.presentedViewController, "the system asks about the first few")
+        coordinator.openExternally(call)
+        try await Task.sleep(for: .milliseconds(500))
+        let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "no ask for a script's call links")
+        XCTAssertEqual(ask.title, "Open in Another App?")
+        ask.dismiss(animated: false)
     }
 }
 

@@ -1745,8 +1745,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in answer(true) })
             raised = alert
             presentPageDialog(alert, answer: answer)
-        } else if isOnTop {
-            UIApplication.shared.open(url)
+        } else {
+            // The system asks before a call, but a script can click such a link without end:
+            // counted with the page's dialogs too.
+            guard !dialogs.stopped, raised == nil else { return }
+            presentPageSheet(ask: "Open in Another App?", "\(app.name) wants to open \(NavigationPolicy.target(of: url)).",
+                             goAhead: "Open") { [weak self] in
+                guard let self else { return }
+                if isOnTop { UIApplication.shared.open(url) }
+                dialogs.closed()
+            }
         }
     }
 
