@@ -254,9 +254,10 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(pasteboard.string, "Dinner at 7")
     }
 
-    /// Whichever way a pasted invite comes in (the Paste button, the Or Type It field's own
-    /// paste) the pasteboard's copy goes once it parses, judged by the change count alone. A
-    /// typed or scanned invite, or a paste that was changed since, leaves the pasteboard alone.
+    /// An invite from the Paste button leaves the pasteboard once it parses, judged by the
+    /// change count alone. Any other way in leaves the pasteboard alone: the field can't tell a
+    /// paste from a drop or dictation without reading the pasteboard, which asks the person.
+    /// So does a paste that was changed since. (Android reads its clipboard to compare.)
     func testEveryWayInClearsAPastedInvite() {
         let pasteboard = UIPasteboard(name: UIPasteboard.Name("InviteLinkTests.\(UUID().uuidString)"), create: true)!
         defer { UIPasteboard.remove(withName: pasteboard.name) }
@@ -264,41 +265,24 @@ final class InviteLinkTests: XCTestCase {
         var paste = InvitePasteboard()
         func holds(_ text: String) { pasteboard.string = text; paste = InvitePasteboard() }
 
-        // The field takes the whole link in one change, from empty or after other text.
-        for before in ["", "Join: "] {
-            holds(link)
-            paste.fieldChanged(from: before, to: before + link, on: pasteboard)
-            paste.taken(before + link, from: pasteboard)
-            XCTAssertNil(pasteboard.string, "pasted into the field after \"\(before)\"")
-        }
         // The Paste button.
         holds(link)
         paste.pasted(link, on: pasteboard)
         paste.taken(link, from: pasteboard)
         XCTAssertNil(pasteboard.string, "Paste button")
-        // Typed a few characters at a time, with the link still on the pasteboard from Copy Invite.
-        holds(link)
-        var typed = ""
-        let characters = Array(link)
-        for start in stride(from: 0, to: characters.count, by: 3) {
-            let old = typed
-            typed += String(characters[start..<min(start + 3, characters.count)])
-            paste.fieldChanged(from: old, to: typed, on: pasteboard)
-        }
-        paste.taken(typed, from: pasteboard)
-        XCTAssertEqual(pasteboard.string, link, "typed")
-        // Scanned.
+        // Entered in the field, typed, dropped or pasted there, or scanned, with the link still
+        // on the pasteboard from Copy Invite.
         holds(link)
         paste.taken(link, from: pasteboard)
-        XCTAssertEqual(pasteboard.string, link, "scanned")
+        XCTAssertEqual(pasteboard.string, link, "entered or scanned")
         // Pasted, then copied over, or edited before it was used.
         holds(link)
-        paste.fieldChanged(from: "", to: link, on: pasteboard)
+        paste.pasted(link, on: pasteboard)
         pasteboard.string = "Dinner at 7"
         paste.taken(link, from: pasteboard)
         XCTAssertEqual(pasteboard.string, "Dinner at 7", "copied since")
         holds(link)
-        paste.fieldChanged(from: "", to: link, on: pasteboard)
+        paste.pasted(link, on: pasteboard)
         paste.taken(link + "&x=1", from: pasteboard)
         XCTAssertEqual(pasteboard.string, link, "not the text that was pasted")
         // Once only: a second use of the same text finds nothing noted.
