@@ -243,13 +243,16 @@ func linuxBattery(fsys fs.FS) (bool, error) {
 // its setting in sleep.conf set to no (as always-on.md has a server do): AllowSuspend for
 // suspend, AllowHibernation for hibernate, and AllowHybridSleep or
 // AllowSuspendThenHibernate for the two that use both, each of which, unset, is the
-// first two together, as sleep.conf(5) has it. A lid that powers off, halts or reboots
-// takes it off whatever those say. fsys is the root.
+// first two together, as sleep.conf(5) has it. A lid that sleeps tries each of logind's
+// SleepOperation in turn, so it's off unless every one is. A lid that powers off, halts
+// or reboots takes it off whatever those say. fsys is the root.
 func linuxSuspends(fsys fs.FS) (bool, error) {
 	login, err := systemdConf(fsys, "logind.conf", "[Login]")
 	if err != nil {
 		return true, err
 	}
+	const sleepOps = "suspend-then-hibernate suspend hibernate" // SleepOperation's default
+	ops := strings.Fields(sleepOps)
 	lid, plugged := "suspend", "" // plugged in, the lid does as on battery unless set
 	for _, kv := range login {
 		switch kv[0] {
@@ -257,6 +260,8 @@ func linuxSuspends(fsys fs.FS) (bool, error) {
 			lid = kv[1]
 		case "HandleLidSwitchExternalPower":
 			plugged = kv[1]
+		case "SleepOperation":
+			ops = strings.Fields(cmp.Or(kv[1], sleepOps)) // empty sets it back
 		}
 	}
 	action := cmp.Or(plugged, lid)
@@ -266,17 +271,13 @@ func linuxSuspends(fsys fs.FS) (bool, error) {
 	case "poweroff", "halt", "reboot", "kexec":
 		return true, nil
 	}
-	key := map[string]string{"suspend": "AllowSuspend", "hibernate": "AllowHibernation",
-		"hybrid-sleep": "AllowHybridSleep", "suspend-then-hibernate": "AllowSuspendThenHibernate"}[action]
-	if key == "" {
-		action, key = "suspend", "AllowSuspend"
-	}
-	for _, unit := range []string{"etc/systemd/system/", "run/systemd/system/"} {
-		for _, target := range []string{action + ".target", "sleep.target"} {
-			if dest, err := fs.ReadLink(fsys, unit+target); err == nil && dest == "/dev/null" {
-				return false, nil
-			}
+	keys := map[string]string{"suspend": "AllowSuspend", "hibernate": "AllowHibernation",
+		"hybrid-sleep": "AllowHybridSleep", "suspend-then-hibernate": "AllowSuspendThenHibernate"}
+	if action != "sleep" {
+		if keys[action] == "" {
+			action = "suspend"
 		}
+		ops = []string{action}
 	}
 	sleep, err := systemdConf(fsys, "sleep.conf", "[Sleep]")
 	if err != nil {
@@ -292,10 +293,27 @@ func linuxSuspends(fsys fs.FS) (bool, error) {
 		}
 	}
 	allowed := func(key string) bool { on, ok := set[key]; return on || !ok }
-	if _, ok := set[key]; ok || action == "suspend" || action == "hibernate" {
-		return allowed(key), nil
+next:
+	for _, op := range ops {
+		if keys[op] == "" {
+			continue
+		}
+		for _, unit := range []string{"etc/systemd/system/", "run/systemd/system/"} {
+			for _, target := range []string{op + ".target", "sleep.target"} {
+				if dest, err := fs.ReadLink(fsys, unit+target); err == nil && dest == "/dev/null" {
+					continue next
+				}
+			}
+		}
+		if _, ok := set[keys[op]]; ok || op == "suspend" || op == "hibernate" {
+			if allowed(keys[op]) {
+				return true, nil
+			}
+		} else if allowed("AllowSuspend") && allowed("AllowHibernation") {
+			return true, nil
+		}
 	}
-	return allowed("AllowSuspend") && allowed("AllowHibernation"), nil
+	return false, nil
 }
 
 // systemdConfDirs are where systemd looks for its configuration, first one first: a main
@@ -378,20 +396,26 @@ type owedAllClear struct {
 }
 
 // oweAllClearLocked notes an all-clear for the alertedAt a check-in's or stop's answer
-// carried, once each, owed to the phones the alert went to (all of them when none are recorded).
+// carried, once each, owed to the phones the alert went to (all of them when none are
+// recorded), and to those of the check-ins with no answer before it, unanswered, as the
+// relay may have taken one.
 // The phones order a computer's alert and all-clear by at, and a tie goes to the alert:
 // it takes at, the stamp of the alert the check-in carried, newer than any the relay
 // sent before, or a stamp of its own after an empty check-in or a stop. alertedAt only tells one alert from
 // the next. p.mu is held.
-func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt, at int64, now time.Time) {
+func (p *pilot) oweAllClearLocked(st *pilotState, alertedAt, at int64, now time.Time, unanswered *sentCheckIn) {
 	if alertedAt == 0 || alertedAt == st.AlertedAt {
 		return
 	}
 	if at == 0 {
 		at, _ = p.stampLocked(st, now)
 	}
+	to := st.AlertTo
+	if to != nil && unanswered != nil {
+		to = withIDs(to, unanswered.To)
+	}
 	st.AlertedAt = alertedAt
-	st.AllClear = &owedAllClear{ID: push.NewID(), At: at, Until: now.Add(allClearFor), To: st.AlertTo}
+	st.AllClear = &owedAllClear{ID: push.NewID(), At: at, Until: now.Add(allClearFor), To: to}
 	p.upNext, p.upWait = time.Time{}, allClearWait
 }
 

@@ -2315,6 +2315,30 @@ func TestTheEndedAskWaitsFromTheAnswer(t *testing.T) {
 	}
 }
 
+// A clock set back after a watch's end holds the ask after it endedWait on, by when a
+// send the end overtook has landed, rather than asking at once.
+func TestTheEndedAskAfterAClockSetBack(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	setAlerts(d.pilot, false)
+	clock.add(time.Minute)
+	d.heartbeat() // the empty check-in that ends the watch
+	beats := len(relay.calls("/v1/heartbeat"))
+	clock.step(-5 * time.Minute)
+	clock.add(time.Minute)
+	d.heartbeat()
+	if n := len(relay.calls("/v1/heartbeat")) - beats; n != 0 {
+		t.Fatalf("asked %d times a minute after the answer", n)
+	}
+	clock.add(endedWait + 4*time.Minute)
+	d.heartbeat()
+	if n := len(relay.calls("/v1/heartbeat")) - beats; n != 1 {
+		t.Fatalf("asked %d times endedWait after the answer on the clock set back", n)
+	}
+}
+
 // The loop's ticks come a little early or late, and a wait of whole ticks still ends on
 // the tick it's due, not the one after.
 func TestCheckInOnTheTickItsDue(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -180,6 +181,14 @@ func TestSleepsWithLidChecks(t *testing.T) {
 			"etc/systemd/sleep.conf.d/awake.conf": {Data: []byte("[Sleep]\nAllowHibernation=no\nAllowHybridSleep=yes\n")}}, true},
 		{"logind hybrid-sleeping, its target masked", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitchExternalPower=hybrid-sleep\n")},
 			"run/systemd/system/hybrid-sleep.target": masked}, false},
+		{"logind sleeping at the lid", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=sleep\n")}}, true},
+		{"logind sleeping, AllowSuspend=no, which hibernates", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=sleep\n")}, "etc/systemd/sleep.conf": {Data: []byte("[Sleep]\nAllowSuspend=no\n")}}, true},
+		{"logind sleeping, AllowSuspend=no and AllowHibernation=no", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=sleep\n")}, "etc/systemd/sleep.conf": {Data: []byte("[Sleep]\nAllowSuspend=no\nAllowHibernation=no\n")}}, false},
+		{"logind sleeping, suspend.target masked", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=sleep\n")}, "etc/systemd/system/suspend.target": masked}, true},
+		{"logind sleeping, sleep.target masked", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=sleep\n")}, "etc/systemd/system/sleep.target": masked}, false},
+		{"logind sleeping by suspend alone, AllowSuspend=no", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=sleep\nSleepOperation=suspend\n")}, "etc/systemd/sleep.conf": {Data: []byte("[Sleep]\nAllowSuspend=no\n")}}, false},
+		{"logind sleeping by hibernate alone, AllowHibernation=no", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=sleep\nSleepOperation=hibernate\n")}, "etc/systemd/sleep.conf": {Data: []byte("[Sleep]\nAllowHibernation=no\n")}}, false},
+		{"logind sleeping, SleepOperation= set back to its default", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=sleep\nSleepOperation=suspend\nSleepOperation=\n")}, "etc/systemd/sleep.conf": {Data: []byte("[Sleep]\nAllowSuspend=no\n")}}, true},
 		{"logind powering off at the lid", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=poweroff\n")}}, true},
 		{"logind powering off at the lid, suspend masked and AllowSuspend=no", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitchExternalPower=poweroff\n")},
 			"etc/systemd/system/suspend.target": masked, "etc/systemd/sleep.conf.d/stay-awake.conf": {Data: awake}}, true},
@@ -1206,6 +1215,39 @@ func TestAllClearGoesWhereTheAlertWent(t *testing.T) {
 	}
 	if msgs := sends[0].Body["messages"].([]any); len(msgs) != 1 || tokenOf(msgs[0]) != mac.token {
 		t.Fatalf("the all-clear went to %v", msgs)
+	}
+}
+
+// A phone added under a check-in whose answer was lost may have had the alert that
+// check-in armed, so the all-clear goes to it too.
+func TestAllClearGoesWhereALostCheckInsAlertWent(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	mac, ipad := newDevice(t, "a1"), newDevice(t, "d4")
+	register(d.nodes["coach"], ownerID, mac.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPad"}, ipad.body(true))
+	relay.mu.Lock()
+	relay.lostAnswers = 1
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	relay.mu.Lock()
+	relay.alertedAt = clock.now().Unix() + 600
+	relay.mu.Unlock()
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	d.allClear(context.Background())
+	sends := relay.calls("/v1/send")
+	if len(sends) != 1 {
+		t.Fatalf("all-clears: %d, not 1", len(sends))
+	}
+	var to []string
+	for _, m := range sends[0].Body["messages"].([]any) {
+		to = append(to, tokenOf(m))
+	}
+	if slices.Sort(to); !slices.Equal(to, []string{mac.token, ipad.token}) {
+		t.Fatalf("the all-clear went to %v", to)
 	}
 }
 

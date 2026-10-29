@@ -422,17 +422,18 @@ func (t *trial) failure(d *daemon) error {
 	}
 	// A watch armed at the swap goes off unless the heartbeat loop keeps it, so the loop
 	// must have tried a check-in in this process: lastBeat starts at the last one sent
-	// before it. One the relay refuses or can't take counts, so an outage keeps the
-	// release, and so does none while every app's node is signed out, which holds them on
-	// purpose, or after a wake past the relay's alert, which wakeQuiet holds. A loop that
-	// hangs holding its lock is left to the backstop.
+	// before it. One the relay can't take, or refuses for its purchase, counts, so an
+	// outage keeps the release, as does none while every app's node is signed out, which
+	// holds them on purpose, or after a wake past the relay's alert, which wakeQuiet
+	// holds. One it found malformed doesn't: its 400 comes before it touches the watch.
+	// A loop that hangs holding its lock is left to the backstop.
 	if t.rec.Watched && !d.signedOut(t.now()) {
 		p := d.pilot
 		if !p.mu.TryLock() {
 			return errHeartbeatHeld
 		}
 		alerted := p.st.mayWatch() != "" && p.alarmLocked().Before(p.wake.awake)
-		tried := alerted || !p.lastBeat.Equal(p.st.Sent)
+		tried := alerted || !p.lastBeat.Equal(p.st.Sent) && !p.malformed
 		p.mu.Unlock()
 		if !tried {
 			return fmt.Errorf("%s didn't check in within its trial: %w", t.rec.To, errNoCheckIn)
@@ -510,8 +511,10 @@ func (t *trial) restore(loop *daemon) {
 	t.end()
 }
 
-// stopRetries is how many times more a rollback's stop goes, stopRetryAfter apart, when
-// the relay can't be reached: a start just after a power cut can come before the network.
+// stopRetryAfter is the wait between a rollback's stops. While the relay gives no answer,
+// as at a start just after a power cut, which can come before the network, they go on for
+// up to restartGrace, by when the watch has sent its alert anyway, and the release put
+// back starts after. An answer that fails gets stopRetries more.
 var stopRetries, stopRetryAfter = 2, 10 * time.Second
 
 // stopWatch stops the relay's watch for the sleep alert that the state names, since the
@@ -527,12 +530,14 @@ func (t *trial) stopWatch() {
 		return
 	}
 	relay := &push.Relay{Base: relayURL()}
+	start := time.Now()
 	for try := 0; ; try++ {
 		_, _, err := sendStop(relay, proof, connector, 0)
 		if err == nil {
 			return
 		}
-		if try == stopRetries {
+		var answered *push.Error
+		if errors.As(err, &answered) && try >= stopRetries || time.Since(start) >= restartGrace {
 			log.Printf("Pilot Light: %v", err)
 			return
 		}

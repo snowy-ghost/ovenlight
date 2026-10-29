@@ -130,6 +130,33 @@ func TestTrialSecondStart(t *testing.T) {
 	stoppedOnce(t, relay)
 }
 
+// A rollback at a start before the network is up stops the relay's watch once a route
+// comes, though that takes more than stopRetries.
+func TestTrialRollbackStopWaitsForTheNetwork(t *testing.T) {
+	dir, installed := trialRig(t, trialTo(t, "1.2.0", nsLatest))
+	relay := watchedRelay(t, dir)
+	cuts := stopRetries + 3
+	relay.refuseFor = func(path string) *push.Error {
+		if path != "/v1/heartbeat/stop" || cuts == 0 {
+			return nil
+		}
+		cuts--
+		return errCut
+	}
+	defer func(after time.Duration) { stopRetryAfter = after }(stopRetryAfter)
+	stopRetryAfter = time.Millisecond
+	clock := &fakeClock{at(0, 2, 31)}
+	beginTrial(dir, "1.2.0", clock.now)
+	clock.t = at(0, 2, 32)
+	if tr, exit := beginTrial(dir, "1.2.0", clock.now); tr != nil || !exit {
+		t.Fatal("a second start went on")
+	}
+	rolledBack(t, dir, installed)
+	if stops := relay.calls("/v1/heartbeat/stop"); len(stops) != stopRetries+4 {
+		t.Errorf("the rollback's stops: %d, not %d", len(stops), stopRetries+4)
+	}
+}
+
 // A clean stop during the trial, such as the computer restarting, marks it, and the next
 // start begins it afresh. A start after that with no clean stop rolls back.
 func TestTrialCleanStop(t *testing.T) {
@@ -692,7 +719,8 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 	if updateHour != time.Hour {
 		t.Skip("a compressed schedule")
 	}
-	start := func(t *testing.T) (*trialing, *daemon, string, string) {
+	down := &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
+	start := func(t *testing.T, refuse *push.Error) (*trialing, *daemon, string, string) {
 		rec := trialTo(t, "1.2.0", nsLatest)
 		rec.Apps, rec.Watched = []string{"coach"}, true
 		dir, installed := trialRig(t, rec)
@@ -705,7 +733,7 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 		d.pilot.now = tr.clock.now
 		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 		d.pilot.setProof(signedTransaction(monthly, tr.clock.t.Add(30*24*time.Hour)))
-		relay.setRefuse(&push.Error{Status: http.StatusServiceUnavailable, Message: "down"})
+		relay.setRefuse(refuse)
 		d.stateDir = dir
 		d.upd = &updater{d: d, now: tr.clock.now}
 		d.nodes["coach"].serving = true
@@ -714,7 +742,7 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 	}
 
 	t.Run("none tried", func(t *testing.T) {
-		tr, _, dir, installed := start(t)
+		tr, _, dir, installed := start(t, down)
 		relay := watchedRelay(t, dir)
 		if !tr.pass(11 * time.Minute) {
 			t.Fatal("not over")
@@ -728,18 +756,38 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 		stoppedOnce(t, relay)
 	})
 
-	t.Run("the relay down", func(t *testing.T) {
-		tr, d, dir, installed := start(t)
+	// The relay down, or refusing the purchase, keeps the release.
+	for name, refuse := range map[string]*push.Error{
+		"the relay down": down,
+		"not subscribed": {Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr, d, dir, installed := start(t, refuse)
+			tr.pass(2 * time.Minute)
+			d.heartbeat()
+			tr.pass(9 * time.Minute)
+			if tr.running() || len(tr.exits) != 0 || readFile(t, installed) != "new" || exists(filepath.Join(dir, updateTrialFile)) {
+				t.Errorf("didn't pass (exits %q)", tr.exits)
+			}
+		})
+	}
+
+	t.Run("a malformed check-in", func(t *testing.T) {
+		// The relay refuses a 400 before it touches the watch, which then goes off.
+		tr, d, dir, installed := start(t, &push.Error{Status: http.StatusBadRequest, Code: "bad_request"})
 		tr.pass(2 * time.Minute)
 		d.heartbeat()
 		tr.pass(9 * time.Minute)
-		if tr.running() || len(tr.exits) != 0 || readFile(t, installed) != "new" || exists(filepath.Join(dir, updateTrialFile)) {
-			t.Errorf("didn't pass (exits %q)", tr.exits)
+		if f := rolledBack(t, dir, installed); !strings.Contains(f.Error, "check in") {
+			t.Errorf("%+v", f)
+		}
+		if len(tr.exits) != 1 {
+			t.Errorf("exits: %q", tr.exits)
 		}
 	})
 
 	t.Run("signed out", func(t *testing.T) {
-		tr, d, _, installed := start(t)
+		tr, d, _, installed := start(t, down)
 		expired := tr.clock.t.Add(-time.Hour)
 		d.nodes["coach"].keyExpiry = &expired
 		tr.pass(11 * time.Minute)

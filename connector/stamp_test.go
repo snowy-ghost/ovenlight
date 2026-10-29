@@ -87,7 +87,8 @@ const (
 // (9) hold while no answer's alertedAt lies. A phone hands a purchase on only once the
 // stored one lapsed, so every older purchase in (10) has lapsed too. (6) lands an overtaken send just after the
 // answer that overtook it: the connector asks once more endedWait on by its own clock, so
-// a clock set forward meanwhile can ask before a slow send lands, and after an
+// a clock set forward meanwhile, or back by endedWait or more, can ask before a slow send
+// lands, and after an
 // uninstall's stop nothing asks. A failure names its seed: -stamp-seed and
 // -stamp-runs 1 repeat it, and -stamp-runs and -stamp-steps make it a soak.
 func TestAlertStampInvariants(t *testing.T) {

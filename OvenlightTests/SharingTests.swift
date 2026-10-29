@@ -1330,7 +1330,7 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(status.apps.map(\.missed), [true, false], "copies off for guests is no miss")
                 XCTAssertEqual(status.apps.last?.copiesOff, 4)
                 XCTAssertEqual(status.apps.map(\.tooLarge), [false, true])
-                XCTAssertTrue(status.active)
+                XCTAssertFalse(status.active, "a refused purchase is no active one")
                 XCTAssertTrue(status.refused)
                 XCTAssertEqual(status.proof, "play:example-purchase-token")
                 XCTAssertEqual(status.alerts, true)

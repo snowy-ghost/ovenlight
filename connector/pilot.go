@@ -140,11 +140,13 @@ type pilotState struct {
 }
 
 // sentCheckIn is a check-in under Proof, sent At: one that watches with quiet hours to
-// QuietUntil (zero for none), or the latest of these over a run with no answer.
+// QuietUntil (zero for none), with down messages To the phones by address, or the latest
+// of these, and every phone, over a run with no answer.
 type sentCheckIn struct {
 	Proof      string    `json:"proof"`
 	At         time.Time `json:"at"`
 	QuietUntil time.Time `json:"quietUntil,omitzero"`
+	To         []string  `json:"to,omitempty"`
 }
 
 // mayWatch is the purchase the relay may be watching this computer under: the one it took
@@ -155,6 +157,12 @@ func (st *pilotState) mayWatch() string {
 		return st.Watched
 	}
 	return st.Unanswered.Proof
+}
+
+// endWatch forgets the relay's watch, as a request it took ends it, with ended the ask
+// after that (nil for none).
+func (st *pilotState) endWatch(ended *sentCheckIn) {
+	st.Watched, st.Took, st.QuietUntil, st.Unanswered, st.Ended = "", time.Time{}, time.Time{}, nil, ended
 }
 
 // settle forgets what the state keeps of the relay's watch under proof, a request under
@@ -198,6 +206,7 @@ type pilot struct {
 	tokens    map[string]string // notify token -> slug, for the apps the connector runs, new each run
 	notifyURL string
 	lastBeat  time.Time // the last check-in tried, on the wall clock
+	malformed bool      // whether the relay answered it 400, refused before it touches any watch
 	// lid is whether the computer sleeps when its lid closes, for the sleep alert's
 	// default, and loc the zone quiet hours are in: time.Local, but for tests.
 	lid lidWatch
@@ -1231,7 +1240,9 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	want := usable && on && len(owners) > 0
 	line := lineKey(proof, owners)
 	if !want && watched == "" && ended != nil {
-		if wait := now.Sub(ended.At); wait < 0 || wait >= endedWait {
+		// A clock set back by less than endedWait asks that much later, and one set back
+		// further at once.
+		if wait := now.Sub(ended.At); wait <= -endedWait || wait >= endedWait {
 			watched = ended.Proof // asked once more, as a watch is ended
 		}
 	}
@@ -1472,8 +1483,12 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if !quietUntil.IsZero() {
 			sent.QuietUntil = quietUntil.Add(-skew)
 		}
+		for _, out := range down {
+			sent.To = append(sent.To, out.To.ID())
+		}
 		if prior != nil {
 			sent.At, sent.QuietUntil = maxOf(sent.At, prior.At), maxOf(sent.QuietUntil, prior.QuietUntil)
+			sent.To = withIDs(prior.To, sent.To)
 		}
 		st := p.st
 		st.Unanswered = sent
@@ -1487,7 +1502,8 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	watching, held := beat.Watching, beat.Refused
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.lastBeat = now
+	var bad *push.Error
+	p.lastBeat, p.malformed = now, errors.As(err, &bad) && bad.Status == http.StatusBadRequest
 	st := p.st
 	p.cut, p.stopFailed = false, false
 	switch {
@@ -1500,11 +1516,11 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if len(down) > 0 && len(held) == len(down) {
 			p.lineFull = line
 		}
-		st.Ended = nil
+		var ended *sentCheckIn
 		if len(down) == 0 && st.mayWatch() != "" {
-			st.Ended = &sentCheckIn{Proof: proof, At: p.now().Round(0)} // the answer's time
+			ended = &sentCheckIn{Proof: proof, At: p.now().Round(0)} // the answer's time
 		}
-		st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
+		st.endWatch(ended)
 		if watching {
 			st.Watched, st.Took = proof, now
 			if !quietUntil.IsZero() {
@@ -1514,7 +1530,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		// The relay delivered the sleep alert since, as it answers until a check-in or stop
 		// echoes it: an all-clear follows, once each, to the phones the alert went to,
 		// owed in the state before the echo goes. allClear drops it with the purchase gone.
-		p.oweAllClearLocked(&st, beat.AlertedAt, at, now)
+		p.oweAllClearLocked(&st, beat.AlertedAt, at, now, prior)
 		if len(down) > 0 {
 			var to []string
 			for i, out := range down {
@@ -1568,6 +1584,17 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		p.st = st
 	}
 	return err == nil
+}
+
+// withIDs is ids with each of more it lacks added, in a new slice.
+func withIDs(ids, more []string) []string {
+	ids = slices.Clone(ids)
+	for _, id := range more {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // maxOf is the later of a and b.
@@ -1646,13 +1673,12 @@ func (p *pilot) stopWatch() error {
 	p.cut = false
 	now := p.now().Round(0)
 	if err := p.saveLocked(func(st *pilotState) {
+		p.oweAllClearLocked(st, alertedAt, 0, now, st.Unanswered) // as a check-in's answer would
 		if took {
-			st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
-			st.Ended = &sentCheckIn{Proof: watched, At: now}
+			st.endWatch(&sentCheckIn{Proof: watched, At: now})
 		} else {
 			st.settle(watched)
 		}
-		p.oweAllClearLocked(st, alertedAt, 0, now) // as a check-in's answer would
 	}); err != nil {
 		return err
 	}
