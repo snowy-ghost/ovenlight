@@ -5184,6 +5184,26 @@ func TestInviteSignsOnlyAStarterItWrites(t *testing.T) {
 	}
 }
 
+// The mailbox follows the link: an invite whose link carries no sign has no starter, even
+// once Pilot Light is active, since no phone looks for one.
+func TestNoStarterForAnUnsignedInvite(t *testing.T) {
+	s := newScene(t, "")
+	s.keepWarm("coach", keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	proof := s.d.pilot.st.Proof
+	s.d.pilot.forgetProof()
+	res, err := s.d.createInvite(guestRef{To: "Lee"}, "coach", "terminal", false)
+	if err != nil || linkField(t, res.Link, "sign") != "" {
+		t.Fatalf("an invite without Pilot Light: %v, link %s", err, res.Link)
+	}
+	s.d.pilot.setProof(proof)
+	signed := s.invite("coach", "Sam")
+	s.round(0)
+	if got := s.relay.objects(push.BoxStarter); len(got) != 1 || s.putsTo(signed.object) == 0 {
+		t.Errorf("starters %v, want only Sam's", got)
+	}
+}
+
 // Someone holding two links to one app can seal one's signed starter again under the
 // other's key, and the signature still checks: the invite the starter names is what tells
 // the phone it isn't this link's.

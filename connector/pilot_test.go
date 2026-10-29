@@ -2652,7 +2652,7 @@ func TestProofWithNoUntilAsked(t *testing.T) {
 }
 
 // A claim counts its wait only where Pilot Light gives a starter copy: on a personal
-// invite to an app whose Keep Warm isn't off.
+// invite to an app whose Keep Warm isn't off, opened while Pilot Light was active.
 func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 	d, _, _, _ := mailboxDaemon(t)
 	claim := func(res shareResult, err error, who, name string, app App) {
@@ -2674,6 +2674,11 @@ func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 	claim(res, err, "n-lee", "Lee", app)
 	res, err = d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
 	claim(res, err, "n-kim", "", app)
+	proof := d.pilot.st.Proof
+	d.pilot.forgetProof() // an invite opened without Pilot Light has a link with no sign, so no starter
+	res, err = d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	d.pilot.setProof(proof)
+	claim(res, err, "n-sam", "", app)
 	res, err = d.createInvite(guestRef{To: "Pat"}, "coach", "terminal", false)
 	d.cfg.Apps[0].KeepWarm = keepWarmOff // the invite's app, whichever node takes the claim
 	claim(res, err, "n-pat", "", app)
