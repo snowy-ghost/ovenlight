@@ -3032,6 +3032,15 @@ func TestANodeThatFailsToStartLeavesNoNetstackRunning(t *testing.T) {
 // A stray second login, with no owner recorded, is named where the owner looks: the admin
 // API answers two_owners, the status reply's pilot view names the stray app, pilot-light
 // and status say nothing reaches a phone, and doctor fails with the way out.
+// The line names only the apps signed in as each person: one that never signed in is
+// in neither list.
+func TestTwoOwnersNameTheAppsSignedIn(t *testing.T) {
+	two := &twoOwners{First: "sam@example.com", FirstApps: []string{"diary", "tasks"}, Others: []appLogin{{"notes", "alex@example.com"}}}
+	if got, want := two.String(), "notes as alex@example.com, diary as sam@example.com, tasks as sam@example.com"; got != want {
+		t.Errorf("String = %q, want %q", got, want)
+	}
+}
+
 func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	d, _, _ := pilotDaemon(t)
 	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
@@ -3066,7 +3075,7 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	if two == nil || two.First != ownerID.Login || !slices.Equal(two.FirstApps, []string{"coach"}) || !slices.Equal(two.Others, []appLogin{{"notes", "alex@work.example"}}) {
 		t.Fatalf("the pilot view's two owners: %+v", two)
 	}
-	if line := twoOwnersLine(two); line != "No one owns this computer: its apps are signed in to two Tailscale accounts (notes as alex@work.example, the rest as alex@example.com), "+
+	if line := twoOwnersLine(two); line != "No one owns this computer: its apps are signed in to two Tailscale accounts (notes as alex@work.example, coach as alex@example.com), "+
 		"so the admin API turns both away, and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says which app to sign in again." ||
 		strings.Contains(pilotLine(reply.PilotLight), "two Tailscale accounts") {
 		t.Errorf("pilot-light says %q, then %q", line, pilotLine(reply.PilotLight))
@@ -3089,7 +3098,7 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	log.SetOutput(&logs)
 	d.noteTwoOwners() // the log says it once, as it begins
 	log.SetOutput(os.Stderr)
-	if n := strings.Count(logs.String(), "signed in to two Tailscale accounts (notes as alex@work.example, the rest as alex@example.com)"); n != 1 {
+	if n := strings.Count(logs.String(), "signed in to two Tailscale accounts (notes as alex@work.example, coach as alex@example.com)"); n != 1 {
 		t.Errorf("logged %d times: %s", n, logs.String())
 	}
 }
