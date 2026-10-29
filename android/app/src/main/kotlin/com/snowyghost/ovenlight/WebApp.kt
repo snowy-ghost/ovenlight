@@ -441,14 +441,19 @@ object NavigationPolicy {
     private fun ipv6(host: String): ByteArray? =
         runCatching { java.net.InetAddress.getByName(host.substringBefore('%')).address }.getOrNull()
 
-    /** Unspecified, loopback, private, link-local, or Tailscale's (100.64.0.0/10, fd7a:115c:a1e0::/48 inside fc00::/7). */
+    /** Unspecified, loopback, private, link-local, or Tailscale's (100.64.0.0/10, fd7a:115c:a1e0::/48 inside fc00::/7), also as NAT64 writes them. */
     private fun isLocalOrTailnet(bytes: ByteArray): Boolean {
         val b = bytes.map { it.toInt() and 0xFF }
         return if (b.size == 4) {
             b[0] in listOf(0, 10, 127) || (b[0] == 169 && b[1] == 254) || (b[0] == 172 && b[1] in 16..31) ||
                 (b[0] == 192 && b[1] == 168) || (b[0] == 100 && b[1] in 64..127)
+        } else if (b.take(6) == listOf(0x00, 0x64, 0xFF, 0x9B, 0x00, 0x00) && b.subList(6, 12).all { it == 0 }) {
+            // 64:ff9b::/96 (NAT64) carries an IPv4 address in its last four bytes.
+            isLocalOrTailnet(bytes.copyOfRange(12, 16))
         } else {
-            b.dropLast(1).all { it == 0 } || (b[0] and 0xFE) == 0xFC || (b[0] == 0xFE && (b[1] and 0xC0) == 0x80)
+            // 64:ff9b:1::/48 (RFC 8215), a network's own NAT64 prefix, is refused outright.
+            b.take(6) == listOf(0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01) ||
+                b.dropLast(1).all { it == 0 } || (b[0] and 0xFE) == 0xFC || (b[0] == 0xFE && (b[1] and 0xC0) == 0x80)
         }
     }
 
