@@ -273,7 +273,7 @@ func TestQuietHoursHoldTheAlert(t *testing.T) {
 		t.Fatalf("at 22:50: quietUntil %v, until %d, want %d", body["quietUntil"], msg.Until, end.Unix())
 	}
 
-	clock.t = end.Add(5 * time.Minute)
+	clock.add(end.Add(5 * time.Minute).Sub(clock.now())) // asleep through them
 	d.pilot.noteAwake()
 	d.heartbeat()
 	if n := len(relay.calls("/v1/heartbeat")); n != 3 {
