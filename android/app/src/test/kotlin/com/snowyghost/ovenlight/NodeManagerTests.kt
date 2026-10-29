@@ -9,6 +9,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -225,6 +226,29 @@ class NodeManagerTests {
             setOf("controlplane.tailscale.com", "login.tailscale.com", "console.tailscale.com", "127.0.0.1", "headscale.example.org"),
             nodes.controlHosts,
         )
+    }
+
+    /** A Leave while the node is starting, as when Ovenlight comes to the front, logs out the node that start makes. */
+    @Test
+    fun testRemovingAGuestAsItStartsLogsItOut() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=echo-board.taildef456.ts.net" +
+                    "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        val membership = Membership(invite)
+        nodes.memberships.upsert(membership)
+        val guest = nodes.guestNode(membership.id)!!
+        clients.status[membership.id] = status("Running")
+        listOf(launch { guest.start() }, launch { nodes.removeGuest(membership.id) }).joinAll()
+        val made = clients.nodes.single { it.id == membership.id }
+        assertTrue("the node is closed", made.closed)
+        assertTrue("and logged out before its state goes", made.loggedOut)
+        assertFalse(nodes.stateDirectory(membership.id).exists())
     }
 
     @Test

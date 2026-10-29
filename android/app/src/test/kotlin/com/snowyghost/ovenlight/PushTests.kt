@@ -266,6 +266,10 @@ class PushTests {
         assertTrue(push.sleep())
         val key = keys.key(app.host, owner = true, create = true)!!
         assertEquals(PushRegistration.body(keys.publicKey(key), null, alerts = false, sleep = true), push.due(app)?.first)
+        // Only an owner's phone has the sleep alert: another owner's connector isn't told this phone has it.
+        val shared = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        val guestKey = keys.key(shared.host, owner = false, create = true)!!
+        assertEquals(PushRegistration.body(keys.publicKey(guestKey), null, alerts = true, sleep = false), push.due(shared)?.first)
         push.setOn(true, app)
         assertTrue(push.alerts(app))
         notices.blocked += PushChannels.app("Chores.Example.ts.net.")

@@ -122,7 +122,7 @@ class PageEdges(
     /** Stops the page's downloads under way and drops its waiting files, as the person stops the page ([quietDialogs]). */
     private val stopDownloads: () -> Unit,
     /** Tailscale's pages and every network's control server (NodeManager.controlHosts): a page never sends the person to them. */
-    private val controlHosts: () -> Set<String> = { NavigationPolicy.tailscalePages },
+    private val controlHosts: () -> Set<String>,
 ) {
     /** A dialog the page or Ovenlight shows over the page, one at a time. */
     sealed class Dialog {

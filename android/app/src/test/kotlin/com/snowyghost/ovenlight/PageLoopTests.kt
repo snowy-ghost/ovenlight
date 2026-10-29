@@ -47,7 +47,7 @@ class PageLoopTests {
     private var downloadsStopped = 0
     private val edges = PageEdges(
         app, WebView(activity), activity, scope, MutableStateFlow(false), lifecycle, capture, isShown = { true },
-        home = {}, stopDownloads = { downloadsStopped += 1 },
+        home = {}, stopDownloads = { downloadsStopped += 1 }, controlHosts = { NavigationPolicy.tailscalePages },
     )
 
     @get:Rule

@@ -15,7 +15,7 @@ class NavigationPolicyTests {
     private val host = "alex-mac.example.ts.net"
 
     private fun decide(text: String, mainFrame: Boolean = true, tapped: Boolean = false): NavigationPolicy.Decision =
-        NavigationPolicy.decide(URI(text), appHost = host, isMainFrame = mainFrame, tapped = tapped)
+        NavigationPolicy.decide(URI(text), appHost = host, isMainFrame = mainFrame, tapped = tapped, NavigationPolicy.tailscalePages)
 
     @Test
     fun testSameHostStaysInApp() {
@@ -29,12 +29,12 @@ class NavigationPolicyTests {
             val text = "https://alex-mac.example.ts.net$suffix"
             val url = NavigationPolicy.pageURI(text)
             assertNotNull(text, url)
-            assertEquals(text, NavigationPolicy.Decision.Allow, NavigationPolicy.decide(url!!, host, isMainFrame = true, tapped = false))
+            assertEquals(text, NavigationPolicy.Decision.Allow, NavigationPolicy.decide(url!!, host, isMainFrame = true, tapped = false, NavigationPolicy.tailscalePages))
         }
         assertEquals(
             "another site's stays another site's",
             NavigationPolicy.Decision.OpenExternally(NavigationPolicy.pageURI("https://forms.example.com/?a|b")!!),
-            NavigationPolicy.decide(NavigationPolicy.pageURI("https://forms.example.com/?a|b")!!, host, isMainFrame = true, tapped = false),
+            NavigationPolicy.decide(NavigationPolicy.pageURI("https://forms.example.com/?a|b")!!, host, isMainFrame = true, tapped = false, NavigationPolicy.tailscalePages),
         )
         assertEquals("forms.example.com", NavigationPolicy.pageURI("https://forms.example.com/?a|b")?.host)
         assertEquals(URI("blob:https://alex-mac.example.ts.net/6f1c"), NavigationPolicy.pageURI("blob:https://alex-mac.example.ts.net/6f1c"))
@@ -59,14 +59,15 @@ class NavigationPolicyTests {
     @Test
     fun testPagesCantOpenTailscaleSignInOrLocalAddresses() {
         val appHost = "app.tail1234.ts.net"
-        fun decide(text: String, tapped: Boolean) = NavigationPolicy.decide(URI(text), appHost, isMainFrame = true, tapped = tapped)
+        fun decide(text: String, tapped: Boolean) = NavigationPolicy.decide(URI(text), appHost, isMainFrame = true, tapped = tapped, NavigationPolicy.tailscalePages)
         for (tapped in listOf(false, true)) {
             for (text in listOf(
                 "https://login.tailscale.com/a/abc123", "https://controlplane.tailscale.com/", "https://Login.Tailscale.com./a/abc123",
                 "https://console.tailscale.com/admin/machines",
                 "http://192.168.1.1/apply.cgi", "http://10.0.0.1/", "http://172.16.0.1/", "http://169.254.169.254/", "http://0.0.0.0/",
                 "http://127.0.0.1:8080/", "http://2130706433/", "http://0x7f.1/", "http://0177.0.0.1/", "http://localhost:3000/", "http://LOCALHOST./",
-                "http://app.localhost/", "http://[::1]/", "http://[fe80::1]/", "http://[fd7a:115c:a1e0::1]/", "http://[::ffff:192.168.1.1]/",
+                "http://app.localhost/", "http://localhost.localdomain:3000/", "http://LocalHost6:8080/", "http://localhost6.localdomain6/",
+                "http://ip6-localhost/", "http://ip6-loopback/", "http://[::1]/", "http://[fe80::1]/", "http://[fd7a:115c:a1e0::1]/", "http://[::ffff:192.168.1.1]/",
                 "https://100.101.102.103/", "http://100.64.0.1/",
             )) {
                 assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.Refuse, decide(text, tapped))
@@ -82,7 +83,7 @@ class NavigationPolicyTests {
         assertEquals(
             "frames still load",
             NavigationPolicy.Decision.Allow,
-            NavigationPolicy.decide(URI("https://login.tailscale.com/a/abc123"), appHost, isMainFrame = false, tapped = false),
+            NavigationPolicy.decide(URI("https://login.tailscale.com/a/abc123"), appHost, isMainFrame = false, tapped = false, NavigationPolicy.tailscalePages),
         )
     }
 

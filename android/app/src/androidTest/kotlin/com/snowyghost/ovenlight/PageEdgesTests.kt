@@ -118,6 +118,7 @@ class PageEdgesTests {
             edges = PageEdges(
                 app, view, activity, scope, locked, lifecycle, capture, isShown = { shown },
                 home = { homes += 1; view.loadDataWithBaseURL(base, home, "text/html", "utf-8", base) }, stopDownloads = {},
+                controlHosts = { NavigationPolicy.tailscalePages },
             )
             view.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =

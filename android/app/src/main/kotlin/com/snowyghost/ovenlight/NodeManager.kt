@@ -452,7 +452,8 @@ class MembershipNode(
     suspend fun logOutAndForget() = withContext(NonCancellable) {
         // Its next start must not route them again, into whatever network it signs in to.
         loggingOut(this@MembershipNode)
-        node?.let { node -> withContext(io) { runCatching { node.logout() } } }
+        // After any start under way, so the node it makes is logged out, not closed with its state deleted.
+        lifecycle.withLock { node }?.let { node -> withContext(io) { runCatching { node.logout() } } }
         stop()
         withContext(io) { stateDirectory(id).deleteRecursively() }
         registeredWith = null

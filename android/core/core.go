@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -163,12 +164,13 @@ func phoneNetworks() phoneNets {
 			phone.own, phone.at = own, time.Now()
 		}
 	}
-	return phoneNets{own: phone.own, nat64: phone.nat64}
+	return phoneNets{own: phone.own, nat64: phone.nat64, unread: phone.own == nil}
 }
 
 // ownPrefixes lists every interface's address with its prefix: the phone itself
-// and the networks it is on. An empty list is an error, since loopback is always
-// there: Kotlin sends one when it can't read the interfaces.
+// and the networks it is on. A list with nothing beyond loopback is an error:
+// Kotlin sends [] when it can't read the interfaces, and only loopback when every
+// other one threw.
 func ownPrefixes() ([]netip.Prefix, error) {
 	list, err := platformInterfaces()
 	if err != nil {
@@ -196,7 +198,7 @@ func ownPrefixes() ([]netip.Prefix, error) {
 			own = append(own, p)
 		}
 	}
-	if len(own) == 0 {
+	if !slices.ContainsFunc(own, func(p netip.Prefix) bool { return !p.Addr().IsLoopback() }) {
 		return nil, errors.New("core: no interface addresses")
 	}
 	return own, nil

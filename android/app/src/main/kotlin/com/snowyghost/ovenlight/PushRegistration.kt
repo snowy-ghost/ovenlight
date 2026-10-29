@@ -206,7 +206,7 @@ class PushRegistration(
     fun due(app: WebApp): Pair<String, CopyMisses.Counts?>? {
         val host = Discovery.normalizedHost(app.host)
         val key = keys.key(host, owner = !app.isShared, create = true) ?: return null
-        val body = body(keys.publicKey(key), fcmAddress?.takeIf { host in wanted }, alerts = alerts(app), sleep = sleep())
+        val body = body(keys.publicKey(key), fcmAddress?.takeIf { host in wanted }, alerts = alerts(app), sleep = !app.isShared && sleep())
         val missed = misses.counts(host)
         return (body to missed).takeIf { sent[host] != body || missed != null }
     }
@@ -214,7 +214,7 @@ class PushRegistration(
     /** The app's notifications show: not turned off in its menu, and Android shows them, on its channel too. */
     fun alerts(app: WebApp): Boolean = isOn(app) && notices.enabled && notices.allows(PushChannels.app(app.host))
 
-    /** The sleep alert shows: Android shows notifications, on its channel too. Its connector reads it only from the owner. */
+    /** The sleep alert shows: Android shows notifications, on its channel too. Sent only to the phone's own apps, since only an owner has it. */
     fun sleep(): Boolean = notices.enabled && notices.allows(PushChannels.COMPUTERS)
 
     fun isOn(app: WebApp): Boolean = Discovery.normalizedHost(app.host) !in off

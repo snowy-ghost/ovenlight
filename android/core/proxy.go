@@ -488,8 +488,9 @@ func lowerASCII(s string) string {
 
 // phoneNets is what the proxy learns of the phone's own networks.
 type phoneNets struct {
-	own   []netip.Prefix // each interface's address and prefix
-	nat64 netip.Prefix   // the default network's own NAT64 prefix, if it has one
+	own    []netip.Prefix // each interface's address and prefix
+	nat64  netip.Prefix   // the default network's own NAT64 prefix, if it has one
+	unread bool           // no list of the interfaces has been read yet
 }
 
 var wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
@@ -500,14 +501,18 @@ var wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
 // address inside it. Nothing inside a network the phone is on passes, so its own
 // public addresses and its neighbors' global IPv6 addresses are refused too, and
 // neither does an endpoint of the route's node, so the home's public IPv4 behind
-// NAT, where many routers answer, is refused. isPeer has just read a status at
-// most peersFresh old, and the node is running.
+// NAT, where many routers answer, is refused. Until the phone's networks have been
+// read, nothing but a peer passes. isPeer has just read a status at most
+// peersFresh old, and the node is running.
 func (p *proxy) allowed(ctx context.Context, n upstream, ip netip.Addr, port uint16) (netip.AddrPort, error) {
 	ip = ip.Unmap().WithZone("")
 	if n.isPeer(ctx, ip) {
 		return netip.AddrPortFrom(ip, port), nil
 	}
 	nets := p.phone()
+	if nets.unread {
+		return netip.AddrPort{}, errRefused
+	}
 	nets.own = append(slices.Clip(nets.own), n.endpoints()...)
 	check := []netip.Addr{ip}
 	for _, prefix := range []netip.Prefix{wellKnownNAT64, nets.nat64} {

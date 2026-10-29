@@ -752,6 +752,35 @@ func TestThePhonesNetworksFollowNetworkChanges(t *testing.T) {
 	}
 }
 
+func TestRefusesAllButPeersUntilThePhonesNetworksAreRead(t *testing.T) {
+	old := platform
+	defer func() {
+		platform = old
+		NetworkChanged("", "", "")
+	}()
+	phone.Lock()
+	phone.own, phone.at = nil, time.Time{} // as at launch
+	phone.Unlock()
+	h, _, _ := newHarness(t)
+	h.p.phone = phoneNetworks
+	// Kotlin sends [] when it can't list the interfaces, and only loopback when every other one threw.
+	for _, unreadable := range []string{"[]", `[{"name":"lo","addrs":[{"ip":"127.0.0.1","prefixLen":8},{"ip":"::1","prefixLen":128}]}]`} {
+		platform = fakePlatform{json: unreadable}
+		NetworkChanged("wlan0", "192.168.1.1", "")
+		if code := h.status(t, "app-recipes", "[2a02:1810:4d00:1234::8]:443"); code != 502 {
+			t.Errorf("%s: a neighbor's global IPv6 got %d, want 502", unreadable, code)
+		}
+		if code := h.status(t, "app-recipes", "recipe-box.tailabc123.ts.net:443"); code != 200 {
+			t.Errorf("%s: a peer got %d, want 200", unreadable, code)
+		}
+	}
+	platform = fakePlatform{json: `[{"name":"wlan0","addrs":[{"ip":"192.168.1.20","prefixLen":24}]}]`}
+	NetworkChanged("wlan0", "192.168.1.1", "")
+	if code := h.status(t, "app-recipes", "[2a02:1810:4d00:1234::8]:443"); code != 200 {
+		t.Errorf("once read, an internet address got %d, want 200", code)
+	}
+}
+
 func TestRefusesTheRoutersPublicAddress(t *testing.T) {
 	n := &Node{id: "netchecked"}
 	n.rememberPeers(&ipnstate.Status{Self: &ipnstate.PeerStatus{Addrs: []string{
