@@ -72,10 +72,12 @@ data class PushPresentation(
         val alertNews: Duration = 45.minutes
 
         /**
-         * How long before the end of quiet hours a sleep alert may sound: one that comes earlier,
-         * from a relay that didn't hold it, comes quietly, as the owner asked.
+         * The slack a relay's clock may be ahead of the phone's: how long before the end of quiet
+         * hours a sleep alert may sound (one that comes earlier, from a relay that didn't hold it,
+         * comes quietly, as the owner asked), and how far ahead a message may be sent and still
+         * count as sent then ([PushSeen.shown]).
          */
-        val quietHoursEnding: Duration = 5.minutes
+        val quietSlack: Duration = 5.minutes
 
         /** Null for a message this version doesn't know how to show: nothing shows. */
         fun of(message: PushMessage, now: Instant, seenBefore: Boolean): PushPresentation? {
@@ -89,7 +91,7 @@ data class PushPresentation(
                     PushPresentation(title, message.app.orEmpty(), message.body.orEmpty(), host, seenBefore || age > appNews.inWholeMilliseconds)
                 }
                 "down" -> {
-                    val early = message.until?.let { now.plusMillis(quietHoursEnding.inWholeMilliseconds).isBefore(Instant.ofEpochSecond(it)) } == true
+                    val early = message.until?.let { now.plusMillis(quietSlack.inWholeMilliseconds).isBefore(Instant.ofEpochSecond(it)) } == true
                     val computer = message.computer?.takeIf { it.isNotEmpty() } ?: "Your computer"
                     PushPresentation(
                         PushCopy.unreachableTitle(computer), "", PushCopy.unreachableBody(message.apps.orEmpty(), message.more ?: 0), "computers",
@@ -133,10 +135,14 @@ class PushSeen(private val preferences: KeyValueStore) {
         newest > at || (allClear && newest == at)
     }
 
-    /** Notes that a message sent at [at] was shown for [key]: from a clock ahead of the phone's, as sent now. */
+    /**
+     * Notes that a message sent at [at] was shown for [key]: from a clock ahead of the phone's by
+     * more than the slack a relay's may be ([PushPresentation.quietSlack]), as sent that far ahead.
+     * A few minutes ahead stays as sent, so an older message that comes late is still older than this one.
+     */
     fun shown(key: String, at: Long, now: Instant) = synchronized(PushSeen) {
         val newest = newest(now)
-        val sent = minOf(at, now.epochSecond)
+        val sent = minOf(at, now.epochSecond + PushPresentation.quietSlack.inWholeSeconds)
         preferences.putString(NEWEST_KEY, json.encodeToString(newest + (key to maxOf(sent, newest[key] ?: sent))))
     }
 

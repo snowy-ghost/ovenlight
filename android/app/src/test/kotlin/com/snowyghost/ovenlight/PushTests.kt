@@ -1237,6 +1237,25 @@ class PushMessageTests {
         assertFalse("the alert sounds", notices.posted.last().shown.quiet)
     }
 
+    /**
+     * A computer whose clock runs a few minutes ahead: an older alert that comes late leaves what
+     * is newer in the shade, and doesn't sound, not itself as news.
+     */
+    @Test
+    fun testALateAlertFromAClockAFewMinutesAheadStillShowsWhatIsNewer() = runTest {
+        val notices = FakeNotices()
+        val keys = listOf(PushKeys.AppKey("chores.tailabc123.ts.net", owner = true, key = key))
+        val delivery = PushDelivery({ keys }, sealing, notices, PushSeen(MemoryStore())) {}
+        val now = Instant.ofEpochSecond(1_760_301_300)
+        val up = """{"v":1,"kind":"up","computer":"Riley’s Mac","key":"$computerKey","id":"u1","at":${now.epochSecond + 60}}"""
+        val late = """{"v":1,"kind":"down","computer":"Riley’s Mac","apps":["Chores"],"key":"$computerKey","id":"d1","at":${now.epochSecond + 30}}"""
+        delivery.receive(mapOf("s" to sealing.sealPush(up, key)), now)
+        delivery.receive(mapOf("s" to sealing.sealPush(late, key)), now.plusSeconds(5))
+        assertEquals("the older alert posts nothing", listOf(PushChannels.COMPUTERS to computerKey), notices.posted.map { it.channel to it.id })
+        assertEquals("the all-clear stays", "Riley’s Mac is back", notices.posted.single().shown.title)
+        assertTrue(notices.posted.single().shown.quiet)
+    }
+
     /** Like the sleep alert, the all-clear opens only with an owner's key: a shared app's computer sends neither. */
     @Test
     fun testAnUpOpensOnlyUnderAnOwnersKey() {
