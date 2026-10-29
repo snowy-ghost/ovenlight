@@ -2217,6 +2217,38 @@ func TestAnEndedAskUnderAnOlderLapsedPurchaseSettles(t *testing.T) {
 	}
 }
 
+// The ask after a watch's end owes the all-clear for the alert it hears of to the phones
+// the alert went to, as the check-in that armed the watch had them, not every phone.
+func TestTheEndedAsksAllClearGoesWhereTheAlertWent(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	iphone, pixel := newDevice(t, "a1"), newDevice(t, "b2")
+	register(d.nodes["coach"], ownerID, iphone.body(true))
+	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nPixel"}, pixel.body(true))
+	relay.mu.Lock()
+	relay.sleepRefused[pixel.token] = true // past the relay's line of phones
+	relay.mu.Unlock()
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	setAlerts(d.pilot, false)
+	clock.add(time.Minute)
+	d.heartbeat() // the empty check-in that ends the watch
+	relay.mu.Lock()
+	relay.alertedAt = clock.now().Unix() // the alarm's send it overtook landed
+	relay.mu.Unlock()
+	clock.add(endedWait)
+	d.heartbeat()
+	d.allClear(t.Context())
+	var to []string
+	for _, c := range relay.calls("/v1/send") {
+		for _, m := range c.Body["messages"].([]any) {
+			to = append(to, tokenOf(m))
+		}
+	}
+	if !slices.Equal(to, []string{iphone.token}) {
+		t.Fatalf("the all-clear went to %d phones, the alert to 1: %v", len(to), slices.Contains(to, pixel.token))
+	}
+}
+
 // The loop's ticks come a little early or late, and a wait of whole ticks still ends on
 // the tick it's due, not the one after.
 func TestCheckInOnTheTickItsDue(t *testing.T) {
