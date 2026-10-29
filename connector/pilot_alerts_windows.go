@@ -25,7 +25,8 @@ func sleepsWithLid() (bool, error) {
 	if err := getPwrCapabilities.Find(); err != nil {
 		return false, err
 	}
-	if ok, _, err := getPwrCapabilities.Call(uintptr(unsafe.Pointer(&caps[0]))); ok == 0 {
+	// It returns a one-byte BOOLEAN: the rest of the register is whatever was there.
+	if ok, _, err := getPwrCapabilities.Call(uintptr(unsafe.Pointer(&caps[0]))); byte(ok) == 0 {
 		return false, errors.Join(errors.New("GetPwrCapabilities failed"), err)
 	}
 	if caps[2] == 0 || caps[30] == 0 || caps[31] != 0 {
