@@ -254,16 +254,17 @@ enum NavigationPolicy {
         var host = Discovery.normalizedHost(host)
         if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
         if let zone = host.firstIndex(of: "%") { host = String(host[..<zone]) }
-        if controlHosts.contains(host) || isLocalhostName(host) { return true }
+        if controlHosts.contains(host) || isLocalhostName(host) || isLocalNetworkName(host) { return true }
         if host == "ts.net" || host.hasSuffix(".ts.net") { return true }
         var v4 = in_addr(), v6 = in6_addr()
         if inet_aton(host, &v4) == 1 { return isLocalOrTailnet(v4: withUnsafeBytes(of: &v4) { Array($0) }) }
         guard inet_pton(AF_INET6, host, &v6) == 1 else { return false }
         let b = withUnsafeBytes(of: &v6) { Array($0) }
-        // ::a.b.c.d (so :: and ::1) and ::ffff:a.b.c.d are the IPv4 address.
+        // ::a.b.c.d (so :: and ::1), ::ffff:a.b.c.d and ::ffff:0:a.b.c.d are the IPv4 address.
         if b[..<10].allSatisfy({ $0 == 0 }), b[10] == b[11], b[10] == 0 || b[10] == 0xff {
             return isLocalOrTailnet(v4: Array(b[12...]))
         }
+        if b[..<8].allSatisfy({ $0 == 0 }), b[8...11] == [0xff, 0xff, 0, 0] { return isLocalOrTailnet(v4: Array(b[12...])) }
         // 64:ff9b::/96 (NAT64) carries the IPv4 address the same way.
         if b[..<12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] {
             return isLocalOrTailnet(v4: Array(b[12...]))
@@ -277,6 +278,17 @@ enum NavigationPolicy {
 
     /// localhost and its subdomains, which no app host is.
     static func isLocalhostName(_ host: String) -> Bool { host == "localhost" || host.hasSuffix(".localhost") }
+
+    /// Names only the local network answers (mDNS's `local`, and `home.arpa`), which Safari
+    /// would reach outside Ovenlight's proxy.
+    static func isLocalNetworkName(_ host: String) -> Bool {
+        ["local", "home.arpa"].contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    /// Other browsers' schemes, which open the address they carry in that browser, outside
+    /// `isUnreachableForSafari`.
+    static let browserSchemes: Set<String> = ["x-safari-http", "x-safari-https", "googlechrome", "googlechromes", "firefox",
+                                              "microsoft-edge-http", "microsoft-edge-https"]
 
     private static func isLocalOrTailnet(v4 b: [UInt8]) -> Bool {
         switch (b[0], b[1]) {
@@ -314,8 +326,10 @@ enum NavigationPolicy {
         case "about", "javascript":
             return .allow
         default:
-            // Never Ovenlight's own scheme: a page could hand it an invite of its choosing.
-            return tapped && isMainFrame && !inStarter && scheme != InviteLink.scheme ? .openExternally(url) : .refuse
+            // Never Ovenlight's own scheme, where a page could hand it an invite of its choosing,
+            // nor another browser's.
+            return tapped && isMainFrame && !inStarter && scheme != InviteLink.scheme && !browserSchemes.contains(scheme)
+                ? .openExternally(url) : .refuse
         }
     }
 
