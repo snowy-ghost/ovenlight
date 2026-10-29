@@ -9,6 +9,12 @@ import (
 
 var getPwrCapabilities = windows.NewLazySystemDLL("powrprof.dll").NewProc("GetPwrCapabilities")
 
+func init() {
+	if dir, err := windows.GetSystemDirectory(); err == nil {
+		systemDir = dir
+	}
+}
+
 // sleepsWithLid is whether this computer has a lid and a battery that runs it, not a
 // UPS's short-term one, and closing the lid while plugged in sleeps, hibernates or shuts it
 // down.

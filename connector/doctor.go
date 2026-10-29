@@ -457,10 +457,13 @@ func sleepDisabled(pmsetOutput string) bool {
 // internalBattery is whether `pmset -g batt` output shows a laptop's battery.
 func internalBattery(battOutput string) bool { return strings.Contains(battOutput, "InternalBattery") }
 
-// powercfgPath is Windows' own powercfg, not one earlier on PATH.
-func powercfgPath() string {
-	return filepath.Join(cmp.Or(os.Getenv("SystemRoot"), `C:\Windows`), "System32", "powercfg.exe")
-}
+// powercfgPath is Windows' own powercfg, not one earlier on PATH or in a folder the
+// environment names.
+func powercfgPath() string { return filepath.Join(systemDir, "powercfg.exe") }
+
+// systemDir is Windows' system folder, as GetSystemDirectory answers on Windows (see
+// pilot_alerts_windows.go).
+var systemDir = `C:\Windows\System32`
 
 // powercfgValues is the hex numbers in `powercfg /query` output for one setting, whose
 // last two are its value on power and on battery. Its labels are in the system's
