@@ -45,6 +45,9 @@ internal class FakeBilling(
     val bought = mutableListOf<PilotLightPlan>()
     val acknowledged = mutableListOf<Pair<String, Boolean>>()
     var acknowledges = true
+
+    /** Holds each acknowledgment until it completes. */
+    var acknowledgeGate: CompletableDeferred<Unit>? = null
     var restores = 0
 
     override suspend fun plans() = plansProblem()?.let { PlayPlans.Failed(it) } ?: PlayPlans.Found(plans)
@@ -58,6 +61,7 @@ internal class FakeBilling(
 
     override suspend fun acknowledge(token: String): Boolean {
         acknowledged += token to (preferences.getString(PilotLightStore.TOKEN_KEY) == token)
+        acknowledgeGate?.await()
         return acknowledges
     }
 }
@@ -524,6 +528,25 @@ class PilotLightTests {
         assertEquals(restores, billing!!.restores)
         // The next launch has nothing to settle.
         assertFalse(store(computers).unsettled)
+    }
+
+    /** Play's answer and its purchase listener's can overlap while an acknowledgment is on its way: it is sent once. */
+    @Test
+    fun testAnAcknowledgmentInFlightIsntSentAgain() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val gate = CompletableDeferred<Unit>()
+        billing!!.acknowledgeGate = gate
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        owned = listOf(purchase("t1"))
+        val restore = async { store.restore() }
+        runCurrent()
+        gate.complete(Unit)
+        restore.await()
+        runCurrent()
+        assertEquals(listOf("t1" to true), billing!!.acknowledged)
+        assertFalse(store.unsettled)
     }
 
     /**
@@ -1259,6 +1282,24 @@ class PilotLightTests {
         assertEquals(SleepAlert(on = false, quiet = QuietHours.NIGHT), (store.computerStates.value[mac] as PilotLightComputer.Status).status.sleepAlert)
         assertEquals(emptyMap<String, SleepAlert>(), store.alertsWanted.value)
         assertEquals(emptySet<String>(), store.away.value)
+    }
+
+    /** Turning the sleep alert on registers this phone again, for a computer that has no address for it yet; any other change doesn't. */
+    @Test
+    fun testTurningTheSleepAlertOnRegistersAgain() = runTest {
+        val mac = "mac.t.ts.net"
+        val computers = FakeComputers(mac to PilotLightStatus(active = true, sleepAlert = SleepAlert(on = false)))
+        var registered = 0
+        val store = PilotLightStore(MemoryStore(), computers, makeBilling = { error("no billing") }, scope = this, turnedOn = { registered++ })
+        store.look(emptyList())
+        store.changeAlert(mac, SleepAlert(on = false, quiet = QuietHours.NIGHT))
+        assertEquals("quiet hours alone", 0, registered)
+        store.changeAlert(mac, SleepAlert(on = true, quiet = QuietHours.NIGHT))
+        assertEquals("turned on", 1, registered)
+        store.changeAlert(mac, SleepAlert(on = true))
+        assertEquals("already on", 1, registered)
+        store.changeAlert(mac, SleepAlert(on = false))
+        assertEquals("turned off", 1, registered)
     }
 
     /**
