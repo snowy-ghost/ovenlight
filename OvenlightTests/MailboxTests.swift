@@ -1324,23 +1324,23 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertTrue(PilotLightTest.owed("t2", sent: ["t1"], denied: false), "another purchase's own")
     }
 
-    /// Without a purchase of its own, the screen shows nothing until this opening has read the
-    /// owner's computers, or one answered earlier this launch, so an owner covered through
-    /// another store is never offered a second subscription meanwhile.
+    /// Without a purchase of its own, the screen offers the subscription only once this opening
+    /// has read the owner's computers, so an owner covered through another store is never
+    /// offered a second one meanwhile, not on an earlier answer that said Pilot Light was off.
+    /// Coverage a computer gave, answered or remembered, shows at once.
     @MainActor
     func testTheOfferWaitsForTheComputers() {
-        for coverage in [PilotLightStore.Coverage.elsewhere, .none] {
-            XCTAssertNil(PilotLightView.shown(coverage, loaded: false, answered: false))
-            XCTAssertEqual(PilotLightView.shown(coverage, loaded: false, answered: true), coverage, "a computer answered earlier this launch")
-            XCTAssertEqual(PilotLightView.shown(coverage, loaded: true, answered: false), coverage)
-        }
+        XCTAssertNil(PilotLightView.shown(.none, loaded: false), "an earlier answer that it's off, or none")
+        XCTAssertEqual(PilotLightView.shown(.none, loaded: true), PilotLightStore.Coverage.none)
+        XCTAssertEqual(PilotLightView.shown(.elsewhere, loaded: false), .elsewhere)
+        XCTAssertEqual(PilotLightView.shown(.elsewhere, loaded: true), .elsewhere)
     }
 
     /// This iPhone's own purchase shows at once, with no wait for a computer that may sleep.
     @MainActor
     func testOwnPurchaseShowsWithoutWaiting() {
-        XCTAssertEqual(PilotLightView.shown(.own, loaded: false, answered: false), .own)
-        XCTAssertEqual(PilotLightView.shown(.own, loaded: true, answered: false), .own)
+        XCTAssertEqual(PilotLightView.shown(.own, loaded: false), .own)
+        XCTAssertEqual(PilotLightView.shown(.own, loaded: true), .own)
     }
 
     /// The card speaks of the first thing Pilot Light would have helped with: a wait, then a

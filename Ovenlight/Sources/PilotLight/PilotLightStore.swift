@@ -649,12 +649,12 @@ struct PilotLightView: View {
     /// each interpolation into a placeholder, and the links would carry that instead.
     static let policies = "[Terms of Use](\(terms.absoluteString)) and [Privacy Policy](\(AppLinks.privacyPolicy.absoluteString))"
 
-    /// What the screen shows: this iPhone's own purchase at once, else nothing until this
-    /// opening has read the owner's computers, or one of them `answered` earlier this launch,
-    /// so an owner covered through another store is never offered a second subscription
-    /// meanwhile, and the screen doesn't wait out a computer that just went to sleep.
-    static func shown(_ coverage: PilotLightStore.Coverage, loaded: Bool, answered: Bool) -> PilotLightStore.Coverage? {
-        coverage == .own || loaded || answered ? coverage : nil
+    /// What the screen shows: coverage at once, this iPhone's own purchase or one a computer
+    /// answered or is remembered with, else nothing until this opening has read the owner's
+    /// computers, so an owner covered through another store is never offered a second
+    /// subscription meanwhile, not on an earlier answer that Pilot Light was off.
+    static func shown(_ coverage: PilotLightStore.Coverage, loaded: Bool) -> PilotLightStore.Coverage? {
+        coverage != .none || loaded ? coverage : nil
     }
 
     /// A subscription in billing retry is still the iPhone's own for the screen: Manage
@@ -663,7 +663,7 @@ struct PilotLightView: View {
 
     var body: some View {
         Group {
-            switch Self.shown(coverage, loaded: loaded, answered: !store.computers.isEmpty) {
+            switch Self.shown(coverage, loaded: loaded) {
             case nil:
                 ProgressView()
             case .elsewhere?:
