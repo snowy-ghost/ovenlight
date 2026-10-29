@@ -244,8 +244,10 @@ enum NavigationPolicy {
 
     /// Whether a page may send the person's Safari view to this host: not to a Tailscale
     /// control server (`controlHosts`: its sign-in and device approval pages run in the same
-    /// browser as Ovenlight's own), nor to the phone itself or an address on the owner's own
-    /// network, which Safari would reach outside Ovenlight's proxy. The ranges
+    /// browser as Ovenlight's own), nor to a name under ts.net (Safari would look it up in
+    /// public DNS, and the app's own origin is allowed before this), nor to the phone itself or
+    /// an address on the owner's own network, which Safari would reach outside Ovenlight's
+    /// proxy. The ranges
     /// `ContentRules.blockedHosts` blocks, with Tailscale's. A host is as the URL parses it, so
     /// decimal, hex and octal spellings of an IPv4 address count too.
     static func isUnreachableForSafari(_ host: String, controlHosts: Set<String>) -> Bool {
@@ -253,6 +255,7 @@ enum NavigationPolicy {
         if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
         if let zone = host.firstIndex(of: "%") { host = String(host[..<zone]) }
         if controlHosts.contains(host) || isLocalhostName(host) { return true }
+        if host == "ts.net" || host.hasSuffix(".ts.net") { return true }
         var v4 = in_addr(), v6 = in6_addr()
         if inet_aton(host, &v4) == 1 { return isLocalOrTailnet(v4: withUnsafeBytes(of: &v4) { Array($0) }) }
         guard inet_pton(AF_INET6, host, &v6) == 1 else { return false }
@@ -287,9 +290,9 @@ enum NavigationPolicy {
         guard scheme == "data" || url.absoluteString.utf8.count <= maxAddressBytes else { return .refuse }
         switch scheme {
         case "http", "https":
-            // Another site's page leaves for Safari, plain HTTP too: only Ovenlight's own views
-            // have the exception for ts.net. Not to Tailscale's sign-in or an address on the
-            // phone or the owner's network, whether tapped or not (a script's click counts as a tap).
+            // Another site's page leaves for Safari, plain HTTP too. Not to Tailscale's sign-in,
+            // a tailnet name or an address on the phone or the owner's network, whether tapped
+            // or not (a script's click counts as a tap).
             if isMainFrame, !isAppOrigin(url, appURL) {
                 return inStarter || isUnreachableForSafari(url.host ?? "", controlHosts: controlHosts) ? .refuse : .openExternally(url)
             }
