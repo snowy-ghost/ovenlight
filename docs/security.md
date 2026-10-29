@@ -660,7 +660,7 @@ its viewer's name. Owner and guests can post to `/__ovenlight/feedback`:
 
 When the inbox is full (1000 items or 500 MB), a new item replaces its sender's oldest,
 or the oldest overall if the sender has none there. `ovenlight feedback` lists it with
-the screenshot paths, and `status` shows the count and the latest notes.
+the screenshot paths, and `status` shows the count and who sent the latest three.
 
 ## On the computer
 
