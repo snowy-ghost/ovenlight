@@ -5246,3 +5246,55 @@ func TestMailboxAGuestsLongPathsStayUnderTheCap(t *testing.T) {
 		t.Errorf("the owner's copy current %v, the app left out %v", s.current(owner), s.d.pilot.box.tooLargeApps()["coach"])
 	}
 }
+
+// Keep Warm turned to the owner only while a round uploads a guest's copy holds back its
+// manifest: the check right before it reads the setting in force, not the round's.
+func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	before := s.manifest(tablet)
+	if before.Kind != mailbox.KindCopy {
+		t.Fatalf("Sam's slot: %+v", before)
+	}
+	slot := slotOf(t, tablet.device)
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxBody+"/") {
+			s.relay.mu.Lock()
+			s.relay.putHook = nil
+			s.relay.mu.Unlock()
+			s.keepWarm("coach", keepWarmOwner)
+		}
+	}
+	s.relay.mu.Unlock()
+	s.write("coach")
+	from := s.requests()
+	s.round(mailboxPace)
+	for _, put := range s.manifestPuts(from) {
+		if put == slot {
+			t.Errorf("Sam's copy went up after Keep Warm turned to the owner only")
+		}
+	}
+
+	// Turned off while a starter's bodies upload, its invite's starter doesn't go.
+	s = newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	lee := s.invite("coach", "Lee")
+	s.relay.mu.Lock()
+	s.relay.putHook = func(name string, _ []byte) {
+		if strings.HasPrefix(name, push.BoxBody+"/") {
+			s.relay.mu.Lock()
+			s.relay.putHook = nil
+			s.relay.mu.Unlock()
+			s.keepWarm("coach", keepWarmOff)
+		}
+	}
+	s.relay.mu.Unlock()
+	s.round(0)
+	if s.relay.object(lee.object) != nil {
+		t.Error("Lee's starter went up after Keep Warm turned off")
+	}
+}
