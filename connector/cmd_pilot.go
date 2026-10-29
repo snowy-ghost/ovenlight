@@ -67,7 +67,7 @@ func (d *daemon) handlePilotControl(req controlRequest, reply controlReply) cont
 }
 
 // resolvePeople turns what the owner typed into user IDs as apps see them: a user ID, a
-// guest's name, or the owner's login or label.
+// guest's name or person ID (as ovenlight guests prints it), or the owner's login or label.
 func (d *daemon) resolvePeople(app App, owner string, refs []string) ([]string, error) {
 	cfg := d.config()
 	var ids []string
@@ -86,7 +86,7 @@ func (d *daemon) resolvePeople(app App, owner string, refs []string) ([]string, 
 		var people []string
 		d.sh.mu.Lock()
 		for _, g := range d.sh.st.Guests {
-			if g.Active() && g.App == app.Slug && sameName(g.Name, ref) && !slices.Contains(people, g.UserID()) {
+			if g.Active() && g.App == app.Slug && (sameName(g.Name, ref) || g.Person == ref) && !slices.Contains(people, g.UserID()) {
 				people = append(people, g.UserID())
 			}
 		}

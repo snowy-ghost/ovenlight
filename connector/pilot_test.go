@@ -2190,6 +2190,10 @@ func TestResolvePeople(t *testing.T) {
 	if _, err := d.resolvePeople(app, owner, []string{"Kim"}); err == nil || !strings.Contains(err.Error(), "nobody called") {
 		t.Fatalf("unknown: %v", err)
 	}
+	// The person ID ovenlight guests prints, as share, revoke and guests --move take it.
+	if got, err := d.resolvePeople(app, owner, []string{strings.TrimPrefix(sam, "guest:")}); err != nil || !slices.Equal(got, []string{sam}) {
+		t.Fatalf("a person ID: %v, %v", got, err)
+	}
 	// A name with a character that doesn't show, as a group joiner may give, is found as
 	// revoke and share find it (see sameName).
 	d.sh.mu.Lock()
