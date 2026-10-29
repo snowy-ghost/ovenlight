@@ -15,6 +15,10 @@ const (
 	BoxStarter  = "s"
 )
 
+// MaxManifest is the most a manifest takes as JSON: the relay's cap on an m/ object, less
+// room for the seal and the seq.
+const MaxManifest = 1<<20 - 1<<10
+
 // StatusPaced is a wake the relay held back: the device was woken twice in the last hour.
 const StatusPaced = "paced"
 

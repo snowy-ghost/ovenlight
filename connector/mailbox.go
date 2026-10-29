@@ -78,9 +78,8 @@ var (
 // maxBoxApp is.
 var maxBoxObjects = 155_000
 
-// maxManifest is the most a copy's manifest takes as JSON: the relay's cap on an m/
-// object, less room for the seal and the seq.
-var maxManifest = 1<<20 - 1<<10
+// maxManifest is push.MaxManifest, which tests lower.
+var maxManifest = push.MaxManifest
 
 // maxStarterDepth is how many builds a starter takes at most in a round, each asking for
 // what the last one's answers named: the start page, its script, the data the script

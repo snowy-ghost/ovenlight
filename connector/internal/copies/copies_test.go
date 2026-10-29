@@ -1084,6 +1084,50 @@ func TestTheStartPageComesFirst(t *testing.T) {
 	}
 }
 
+// Past the budget, the most recently used paths are kept, however fast the app answers
+// the others, and the same ones while the app doesn't change. A recent path that fails
+// keeps its last answer ahead of older ones answered.
+func TestTheMostRecentPathsFitFirst(t *testing.T) {
+	s, c := storeIn(t)
+	var broken atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/photo"))
+		if err != nil {
+			w.Write([]byte("<h1>Photos</h1>"))
+			return
+		}
+		time.Sleep(time.Duration(n) * 15 * time.Millisecond) // the older, the sooner
+		if n == 9 && broken.Load() {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		w.Write(bytes.Repeat([]byte{byte('a' + n)}, 7<<20)) // four of these and the start page fit
+	})
+	opens(t, s, "sam", "/", "text/html")
+	for i := range 10 {
+		c.add(time.Second)
+		opens(t, s, "sam", "/photo"+strconv.Itoa(i), "")
+	}
+	want := []string{"/", "/photo6", "/photo7", "/photo8", "/photo9"}
+	var made []*Manifest
+	for build := range 3 {
+		broken.Store(build == 2)
+		s.Wrote()
+		man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, e := range man.Entries {
+			got = append(got, e.Path)
+		}
+		if !slices.Equal(got, want) || build > 0 && !slices.EqualFunc(man.Entries, made[0].Entries, func(x, y Entry) bool { return x.Body == y.Body }) {
+			t.Errorf("build %d kept %v", build, got)
+		}
+		made = append(made, man)
+	}
+}
+
 // A request that ended before its copy was asked for, or before what it got was noted,
 // leaves nothing behind: removing a guest ends their requests before deleting their copies.
 func TestACallerAlreadyGoneStartsNothing(t *testing.T) {
