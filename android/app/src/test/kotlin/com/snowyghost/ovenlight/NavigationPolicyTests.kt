@@ -124,6 +124,14 @@ class NavigationPolicyTests {
     }
 
     @Test
+    fun testOnlyAFrameShowsADataDocument() {
+        assertEquals("a frame of another site made one", NavigationPolicy.Decision.Refuse, decide("data:text/html,%3Cp%3Ehi%3C/p%3E"))
+        assertEquals("tapped too", NavigationPolicy.Decision.Refuse, decide("data:text/html;base64,PHA+aGk8L3A+", tapped = true))
+        assertEquals("a frame shows its own", NavigationPolicy.Decision.Allow, decide("data:text/html,%3Cp%3Ehi%3C/p%3E", mainFrame = false))
+        assertEquals(NavigationPolicy.Decision.Allow, decide("javascript:void(0)"))
+    }
+
+    @Test
     fun testThePageShowsOnlyTheAppsOwnBlobs() {
         assertEquals(NavigationPolicy.Decision.Allow, decide("blob:https://Alex-Mac.example.ts.net/6f1c"))
         assertEquals("a frame of another site made it", NavigationPolicy.Decision.Refuse, decide("blob:https://evil.example.com/6f1c"))
