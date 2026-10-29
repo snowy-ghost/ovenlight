@@ -125,6 +125,7 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -362,6 +363,8 @@ object SharingList {
  */
 data class SharingState(
     val machines: StateFlow<List<OwnerSharing.Machine>>,
+    /** What Pilot Light last read from each computer, which names it for a heading. */
+    val computers: StateFlow<Map<String, PilotLightComputer>> = MutableStateFlow(emptyMap()),
     /** The owner is connected, which the admin API needs. */
     val isAvailable: Boolean = true,
     /** The owner's node, for what Share says while it isn't connected. */
@@ -424,6 +427,7 @@ fun sharingState(model: AppModel): SharingState {
     var feedbackSeen by remember { mutableStateOf(preferences.getString(SharingList.FEEDBACK_SEEN_KEY)?.let(AdminAPI::parseDate)) }
     return SharingState(
         sharing.machines,
+        computers = model.pilotLight.computerStates,
         isAvailable = ownerEnabled && ownerState == NodeState.Ready,
         ownerState = ownerState,
         // Once a pass failed, its problem shows rather than a spinner while the next one runs.
@@ -546,6 +550,7 @@ internal fun <T : Any> PageStack(pages: SnapshotStateList<T>, content: @Composab
 @Composable
 private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (SharingPage) -> Unit, back: () -> Unit) {
     val machines by state.machines.collectAsState()
+    val computers by state.computers.collectAsState()
     val feedbackCount = SharingList.newFeedback(machines.flatMap { it.feedback }, state.feedbackSeen)
     val peopleCount = machines.sumOf { GuestPerson.all(it.guests.guests).size }
     LaunchedEffect(Unit) { state.refresh() }
@@ -557,7 +562,7 @@ private fun SharingListPage(state: SharingState, scroll: ScrollState, open: (Sha
                 machines.isEmpty() -> Unavailable(stringResource(R.string.sharing_no_computers), state.problem ?: stringResource(R.string.sharing_no_computers_detail))
             }
             for (machine in machines) {
-                SettingsGroup(header = if (machines.size > 1) machine.adminHost else stringResource(R.string.sharing_apps), footer = machine.problem?.let { { Footer(it) } }) {
+                SettingsGroup(header = if (machines.size > 1) machine.title(computers) else stringResource(R.string.sharing_apps), footer = machine.problem?.let { { Footer(it) } }) {
                     for (app in machine.apps) {
                         row(app.slug) { shape ->
                             SettingsRow(

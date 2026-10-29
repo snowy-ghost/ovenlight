@@ -6,6 +6,8 @@
     <string name="page_open_elsewhere_body">%1$s wants to open %2$s.</string>
     <!-- For an intent: link that names its app: the app's name, then the link, already quoted, then the other app's name. -->
     <string name="page_open_elsewhere_app_body">%1$s wants to open %2$s in %3$s.</string>
+    <!-- The title of a page's alert, confirm or prompt raised by a frame of another site: its address, then the app. -->
+    <string name="page_dialog_from_frame">%1$s in %2$s</string>
     <string name="page_prompt_field">Answer</string>
     <!-- On a page's dialog after several in a row. -->
     <string name="page_quiet_dialogs">Don’t let this app show more dialogs</string>

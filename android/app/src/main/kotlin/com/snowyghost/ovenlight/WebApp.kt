@@ -462,6 +462,16 @@ object NavigationPolicy {
         return page != null && origin(page)?.equals(origin(appURL)) == true
     }
 
+    /**
+     * How a question names the frame at [origin] when it isn't the app's own: its host, and its
+     * port when one is written (another port of the app's computer is another site). Null for
+     * the app itself, and for an address that can't be read, which the app answers for.
+     */
+    fun otherHost(origin: URI?, appURL: URI): String? {
+        if (origin == null || isAppOrigin(origin, appURL)) return null
+        return origin.host.orEmpty() + if (origin.port != -1) ":${origin.port}" else ""
+    }
+
     private fun origin(url: URI): Triple<String, String, Int>? {
         val scheme = url.scheme?.lowercase() ?: return null
         val port = url.port.takeIf { it != -1 } ?: when (scheme) {

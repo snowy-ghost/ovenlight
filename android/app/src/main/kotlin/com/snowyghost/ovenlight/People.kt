@@ -70,6 +70,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
     val resources = LocalResources.current
     val context = LocalContext.current
     val machines by state.machines.collectAsState()
+    val computers by state.computers.collectAsState()
     val groups = machines.map { it to GuestPerson.byActivity(it.guests) }.filter { it.second.isNotEmpty() }
     // On the screen's place, so the lock keeps a selection.
     var selecting by place::selecting
@@ -178,7 +179,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
                     if (machine.guests.openedSince != null) stringResource(R.string.people_recent_first) else null,
                     stringResource(R.string.people_removing_footer),
                 ).joinToString(" ")
-                SettingsGroup(header = if (groups.size > 1) machine.adminHost else null, footer = if (last) ({ Footer(footer) }) else null) {
+                SettingsGroup(header = if (groups.size > 1) machine.title(computers) else null, footer = if (last) ({ Footer(footer) }) else null) {
                     for (person in people) {
                         val ref = PersonRef(machine.id, person.id)
                         // Removing them would cancel App Review's open review invites: never in passing.

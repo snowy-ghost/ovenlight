@@ -360,6 +360,7 @@ class AppPage(
      */
     fun reload() {
         edges.allowDialogsAgain()
+        pool.rendererEnds.reset(app.id)
         failedLoads = 0
         appDownLoads = 0
         error.value = null
@@ -375,6 +376,13 @@ class AppPage(
     /** Reopening an app that couldn't reach its computer, or couldn't load, tries again. */
     fun reopened() {
         if (!loaded.value && (mutableGate.value == AppLoadGate.Unreachable || error.value != null)) reload()
+    }
+
+    /** The renderer ended on every load (see [RendererEnds]): the error, with Try Again to start over. */
+    fun failRenderer() {
+        OvenlightLog.w("${app.host}: the page's renderer keeps ending")
+        loadFailure = "page failed (renderer gone)"
+        error.value = ConnectionCopy.pageFailed
     }
 
     private fun openGate() {
@@ -1102,6 +1110,7 @@ class AppPage(
                 loaded.value = true
                 // Only a page that counts starts the tries over: an app-down one keeps its count.
                 error.value = null
+                pool.rendererEnds.reset(app.id)
                 failedLoads = 0
                 appDownLoads = 0
                 if (!inCopy) {
@@ -1161,6 +1170,8 @@ class AppPage(
             // Downloads need no renderer, and replacing the view would end them and their route.
             // A copy's page starts over in its copy.
             val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) }
+            // Off screen it starts over at the next open, so only an app in use counts.
+            if (shown || isDownloading) pool.rendererEnds.ended(app.id)
             if (isDownloading && !shown) {
                 rendererGone = true
                 copyWhenGone = copy

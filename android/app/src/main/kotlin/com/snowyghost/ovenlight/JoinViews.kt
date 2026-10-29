@@ -330,7 +330,7 @@ private fun clipboardText(context: Context): String {
 }
 
 /** Empties the clipboard if it still holds [text], as pasted: a copy the person made since stays. */
-private fun clearClipboard(context: Context, text: String) {
+internal fun clearClipboard(context: Context, text: String) {
     if (clipboardText(context) == text) context.getSystemService(ClipboardManager::class.java)?.clearPrimaryClip()
 }
 

@@ -123,17 +123,33 @@ class PageLoopTests {
     }
 
     /** A page's alert: whether it has been answered. */
-    private fun alert(message: String): () -> Boolean {
+    private fun alert(message: String, from: String = "https://recipes.e2e.ts.net/"): () -> Boolean {
         val (result, answer) = jsResult()
-        edges.chrome.onJsAlert(WebView(activity), "https://recipes.e2e.ts.net/", message, result)
+        edges.chrome.onJsAlert(WebView(activity), from, message, result)
         return { answer() != null }
     }
 
     /** A page's confirm: its answer, once it has one. */
-    private fun confirm(message: String): () -> Boolean? {
+    private fun confirm(message: String, from: String = "https://recipes.e2e.ts.net/"): () -> Boolean? {
         val (result, answer) = jsResult()
-        edges.chrome.onJsConfirm(WebView(activity), "https://recipes.e2e.ts.net/", message, result)
+        edges.chrome.onJsConfirm(WebView(activity), from, message, result)
         return answer
+    }
+
+    /** A page's alert and confirm name the frame of another site that raised them, as the camera question does, and the app when its own page did. */
+    @Test
+    fun testAPagesDialogsNameTheFrameThatRaisedThem() {
+        for ((from, host) in listOf(
+            "https://recipes.e2e.ts.net/" to null, "https://ads.example.com/banner" to "ads.example.com",
+            "https://recipes.e2e.ts.net:8443/" to "recipes.e2e.ts.net:8443",
+        )) {
+            alert("Hi", from)
+            assertEquals(from, host, (edges.dialog.value as PageEdges.Dialog.Alert).otherHost)
+            edges.dismiss(edges.dialog.value!!)
+            confirm("Sure?", from)
+            assertEquals(from, host, (edges.dialog.value as PageEdges.Dialog.Confirm).otherHost)
+            edges.dismiss(edges.dialog.value!!)
+        }
     }
 
     /**

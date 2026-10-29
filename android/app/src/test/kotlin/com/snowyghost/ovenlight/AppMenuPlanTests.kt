@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import java.net.URI
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -84,6 +85,32 @@ class AppMenuPlanTests {
             "Sam already has an invite. Use a name that tells them apart, like Sam L.",
             SharingCopy.namesakeWarning(sam, listed = false, place = "above"),
         )
+    }
+
+    /** A name that reads like one already there is its namesake, as the connector compares them: the phone's check can't pass what the connector refuses after the screen lock. */
+    @Test
+    fun testNamesakesAreFoundAsTheConnectorReadsNames() {
+        val list = AdminGuestList(guests = listOf(guest("Sam \u014Cno"), guest("Kim")), invites = listOf(invite("Lee Park")))
+        for (typed in listOf(
+            "sam \u014Dno", "Sam\u200B \u014Cno", "Sam\uFE0F\u00A0\u3000\u014Cno", "Sam   O\u0304no", "Sam\u2800\u014Cno", "KI\u3164M",
+            "  Lee\u2009Park ", "Kim\u034F",
+        )) {
+            assertNotNull(typed, GuestPerson.namesake(typed, list))
+        }
+        assertEquals("pSam \u014Cno", GuestPerson.namesake("Sam\u200B \u014Cno", list)?.id)
+        for (typed in listOf("Sam", "Sam\u014Cno", "Kimm", "Lee")) assertNull(typed, GuestPerson.namesake(typed, list))
+    }
+
+    /** With several computers, each is headed as Pilot Light names it, never by an app node's MagicDNS name. */
+    @Test
+    fun testAComputerIsHeadedByItsNameElseItsApps() {
+        fun app(slug: String) = AdminApp(slug = slug, name = slug.replaceFirstChar { it.uppercase() }, url = "https://$slug.t.ts.net/", online = true, shareable = true, guests = 0)
+        val machine = OwnerSharing.Machine(adminHost = "coach.t.ts.net", apps = listOf(app("coach"), app("notes")))
+        fun status(computer: String?) = PilotLightComputer.Status(PilotLightStatus(computer = computer))
+        assertEquals("Riley\u2019s Mac", machine.title(mapOf("coach.t.ts.net" to status("Riley\u2019s Mac"))))
+        assertEquals("The computer with Coach and Notes", machine.title(mapOf("coach.t.ts.net" to status(null))))
+        assertEquals("The computer with Coach and Notes", machine.title(mapOf("coach.t.ts.net" to PilotLightComputer.TooOld)))
+        assertEquals("The computer with Coach and Notes", machine.title(emptyMap()))
     }
 
     /** Removing a reviewer cancels the review invite too, and says what that means. */

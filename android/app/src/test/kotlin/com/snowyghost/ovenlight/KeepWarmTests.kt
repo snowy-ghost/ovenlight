@@ -102,6 +102,19 @@ class KeepWarmTests {
         assertNull("more than a copy may hold", CopyManifest.decode(with((0 until 9).map { JsonObject(full + mapOf("path" to JsonPrimitive("/$it"))) })))
     }
 
+    /** A header value with a control character would split the reply it is written into: the header goes, and the rest of the copy stays. A tab is fine. */
+    @Test
+    fun testDropsAHeaderWhoseValueHoldsAControlCharacter() {
+        val answer = Answer(
+            "/", headers = mapOf(
+                "Content-Type" to "text/html", "Referrer-Policy" to "no-referrer\r\nSet-Cookie: a=b",
+                "X-Frame-Options" to "DENY\n", "Content-Language" to "en\u007f", "Location" to "/a\tb",
+            ), body = "x",
+        )
+        val headers = CopyManifest.decode(manifest(listOf(answer)))?.entries?.first()?.headers
+        assertEquals(mapOf("Content-Type" to "text/html", "Location" to "/a\tb"), headers)
+    }
+
     // The store
 
     @Test

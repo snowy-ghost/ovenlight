@@ -215,8 +215,7 @@ class PageCapture(
     }
 
     /** How the prompt names [origin] when it isn't the app's own: its host, and its port when one is written. */
-    private fun otherHost(origin: URI): String? =
-        if (NavigationPolicy.isAppOrigin(origin, app.startURL)) null else origin.host.orEmpty() + if (origin.port != -1) ":${origin.port}" else ""
+    private fun otherHost(origin: URI): String? = NavigationPolicy.otherHost(origin, app.startURL)
 
     companion object {
         const val CHECK_EVERY_MILLIS = 250L

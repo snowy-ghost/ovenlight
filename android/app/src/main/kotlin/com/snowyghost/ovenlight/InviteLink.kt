@@ -241,9 +241,10 @@ data class InviteLink(
          * a variation selector, one of Unicode's other default-ignorables (Hangul fillers among
          * them) or a space.
          */
-        private fun shows(c: Int): Boolean =
-            Character.getType(c) != Character.FORMAT.toInt() && !Character.isWhitespace(c) && !Character.isSpaceChar(c) && c != 0x85 &&
-                notShowing.none { c in it }
+        private fun shows(c: Int): Boolean = !ignorable(c) && !Character.isWhitespace(c) && !Character.isSpaceChar(c) && c != 0x85
+
+        /** A format character, a variation selector or one of Unicode's other default-ignorables: it doesn't show. */
+        internal fun ignorable(c: Int): Boolean = Character.getType(c) == Character.FORMAT.toInt() || notShowing.any { c in it }
 
         private val notShowing = listOf(
             0x180B..0x180D, 0x180F..0x180F, 0xFE00..0xFE0F,
