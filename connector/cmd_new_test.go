@@ -117,12 +117,16 @@ func TestShellQuote(t *testing.T) {
 		}
 	}
 	// Double quotes work in PowerShell and in Git Bash, where an apostrophe stays and a
-	// backslash is literal, until the value holds a character they read: a quote, $ or a
-	// backtick. Then the single-quoted form is PowerShell's, which reads $ and ! literally
-	// and a doubled quote as one.
+	// backslash before another character is literal, until the value holds what they read:
+	// a quote, $, a backtick, !, or a backslash before another or at the end. Then the
+	// single-quoted form is PowerShell's, which reads those literally and a doubled quote
+	// as one.
 	for in, want := range map[string]string{
 		"Family List":      `"Family List"`,
-		"It's!":            `"It's!"`,
+		"It's!":            `'It''s!'`,
+		`\\srv\share`:      `'\\srv\share'`,
+		`C:\`:              `'C:\'`,
+		`C:\a\b c`:         `"C:\a\b c"`,
 		`C:\Users\O'Brien`: `"C:\Users\O'Brien"`,
 		"Sam\u2019s":       "\"Sam\u2019s\"",
 		`Say "hi"`:         `'Say "hi"'`,
