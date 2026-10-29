@@ -152,6 +152,21 @@ final class PushMessageTests: XCTestCase {
         XCTAssertNil(PushPresentation.of(blank, now: blank.at, seenBefore: false))
     }
 
+    /// The extension out of time shows what Apple delivered, quietly, with the sealed message and
+    /// its tap target left off.
+    func testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime() {
+        let arrived = UNMutableNotificationContent()
+        arrived.title = "Notification"
+        arrived.sound = .default
+        arrived.interruptionLevel = .timeSensitive
+        arrived.userInfo = ["s": "sealed", "key": "k"]
+        let shown = PushRendering.unopened(arrived)
+        XCTAssertEqual(shown.title, "Notification")
+        XCTAssertNil(shown.sound)
+        XCTAssertEqual(shown.interruptionLevel, .passive)
+        XCTAssertTrue(shown.userInfo.isEmpty)
+    }
+
     /// The all-clear (`up`) opens only under one of the owner's own apps' keys, as the
     /// alert does.
     func testAnUpOpensOnlyUnderAnOwnersKey() throws {
