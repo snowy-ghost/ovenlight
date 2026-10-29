@@ -413,7 +413,7 @@ phone: touch and hold one of your apps, then choose Share.
 
 `ovenlight guests` lists who has access, when each guest last opened your apps, and the
 open invites. `ovenlight revoke Sam` removes Sam from every app at once. From inside the app, Sam can send you a note and a
-screenshot with Send feedback, and `ovenlight feedback` lists what arrives.
+screenshot with Send Feedback, and `ovenlight feedback` lists what arrives.
 [docs/connector.md](docs/connector.md#share-an-app) covers the rest, such as token expiry,
 removing someone from one app and unpublishing a shareable app, and
 [docs/security.md](docs/security.md#the-policy-change) explains the policy change.
