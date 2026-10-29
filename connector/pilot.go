@@ -157,6 +157,22 @@ func (st *pilotState) mayWatch() string {
 	return st.Unanswered.Proof
 }
 
+// settle forgets what the state keeps of the relay's watch under proof, a request under
+// which the relay refused for good: the watch taken, the check-in with no answer and the
+// ask after an end. What another purchase holds stays, since the refusal left the relay's
+// watch as it was.
+func (st *pilotState) settle(proof string) {
+	if st.Watched == proof {
+		st.Watched, st.Took, st.QuietUntil = "", time.Time{}, time.Time{}
+	}
+	if st.Unanswered != nil && st.Unanswered.Proof == proof {
+		st.Unanswered = nil
+	}
+	if st.Ended != nil && st.Ended.Proof == proof {
+		st.Ended = nil
+	}
+}
+
 // refusal is a purchase's run of refusals: the purchase, and when it began.
 type refusal struct {
 	Proof string    `json:"proof"`
@@ -1525,13 +1541,13 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if lapsed {
 			// An older purchase that lapsed holds no watch the relay sends, so its stop, or
 			// the ask after one, is done.
-			st.Watched, st.Took, st.QuietUntil, st.Unanswered, st.Ended = "", time.Time{}, time.Time{}, nil, nil
+			st.settle(proof)
 		} else if len(down) == 0 {
 			// A refused stop can be the relay's own fault too, so the watch it may hold
 			// stays, and the stop goes again each minute, as does the ask after one
 			// (Ended), until the run passes refusedWhile or another purchase is watching.
 			if elsewhere || now.Sub(st.Refusal.At) >= refusedWhile {
-				st.Watched, st.Took, st.QuietUntil, st.Unanswered, st.Ended = "", time.Time{}, time.Time{}, nil, nil
+				st.settle(proof)
 			}
 		} else {
 			st.Unanswered = prior // the relay armed nothing with this one
@@ -1630,9 +1646,11 @@ func (p *pilot) stopWatch() error {
 	p.cut = false
 	now := p.now().Round(0)
 	if err := p.saveLocked(func(st *pilotState) {
-		st.Watched, st.Took, st.QuietUntil, st.Unanswered, st.Ended = "", time.Time{}, time.Time{}, nil, nil
 		if took {
+			st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
 			st.Ended = &sentCheckIn{Proof: watched, At: now}
+		} else {
+			st.settle(watched)
 		}
 		p.oweAllClearLocked(st, alertedAt, 0, now) // as a check-in's answer would
 	}); err != nil {
