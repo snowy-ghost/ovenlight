@@ -355,12 +355,12 @@ class KeepWarmTests {
     }
 
     /**
-     * Android only: a seal refused for the lock fails, and leaves every copy and the key as they
-     * were. Keystore says so itself while keyguard says unlocked, as some phones do after a face
-     * unlock.
+     * Android only: a seal refused for the lock, or with Keystore's word that the refusal may
+     * pass, fails, and leaves every copy and the key as they were. Keystore says it's the lock
+     * itself while keyguard says unlocked, as some phones do after a face unlock.
      */
     @Test
-    fun testASealRefusedWhileLockedDeletesNothing() {
+    fun testASealRefusedForNowDeletesNothing() {
         class Locked(key: SecretKey) : KeySeal(key) {
             var locked = false
             var refusal: InvalidKeyException? = null
@@ -378,6 +378,8 @@ class KeepWarmTests {
         seal.locked = false
         seal.refusal = UserNotAuthenticatedException()
         assertThrows(UserNotAuthenticatedException::class.java) { store.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID()) }
+        seal.refusal = passingRefusal()
+        assertThrows(InvalidKeyException::class.java) { store.writeBody("soup".toByteArray(), sha("soup"), UUID.randomUUID()) }
         seal.refusal = null
         assertNotNull("the copy, under the same key", store.copy(kept))
     }
