@@ -127,6 +127,12 @@ enum SharingCopy {
     static let someoneElse = "Someone Else"
     static let someoneYouShareWith = "Someone You Share With"
     static let someoneNew = "Someone New"
+    /// Why a typed name waits: `listed` when the person is among those to choose, `where` the list is.
+    static func namesakeWarning(_ namesake: GuestPerson, listed: Bool, where place: String) -> String {
+        listed
+            ? "\(namesake.name) is already in the list \(place). Choose them there, or use a name that tells them apart, like \(namesake.name) L."
+            : "\(namesake.name) already has an invite. Use a name that tells them apart, like \(namesake.name) L."
+    }
     static let move = "Move"
     /// A guest device as the owner knows it: whose it is, and when it joined when they have
     /// several. Its name in the network is random, and would say nothing.
@@ -594,20 +600,15 @@ struct InviteComposer: View {
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var groupLabel: String { groupName.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var people: [GuestPerson] { GuestPerson.everyone(in: machine.guests) }
     private var choices: [GuestPerson] { GuestPerson.invitable(in: machine.guests) }
 
     /// Someone already shared with who has the typed name.
-    private var namesake: GuestPerson? {
-        people.first { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
-    }
+    private var namesake: GuestPerson? { GuestPerson.namesake(of: trimmed, in: machine.guests) }
 
     /// Why Create waits, under the name, while an error isn't showing there instead.
     private var namesakeWarning: String? {
         guard let namesake, error == nil else { return nil }
-        return choices.contains { $0.id == namesake.id }
-            ? "\(namesake.name) is already in the list below. Choose them there, or use a name that tells them apart, like \(namesake.name) L."
-            : "\(namesake.name) already has an invite. Use a name that tells them apart, like \(namesake.name) L."
+        return SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "below")
     }
 
     var body: some View {

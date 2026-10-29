@@ -155,6 +155,13 @@ struct GuestPerson: Identifiable, Equatable {
         return out
     }
 
+    /// Someone already shared with or invited who has the typed name, as the connector
+    /// compares it: a new person can't take it.
+    static func namesake(of name: String, in list: AdminGuestList) -> GuestPerson? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return everyone(in: list).first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
     /// Those to offer for another invite: everyone but App Review while a review invite (made
     /// in the terminal) is open.
     static func invitable(in list: AdminGuestList) -> [GuestPerson] {

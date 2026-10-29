@@ -453,8 +453,13 @@ struct MoveDeviceSheet: View {
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var choices: [GuestPerson] { GuestPerson.invitable(in: machine.guests).filter { $0.id != person.id } }
 
+    /// Someone already shared with who has the typed name: the connector would refuse the move,
+    /// after Face ID.
+    private var namesake: GuestPerson? { chosen == nil ? GuestPerson.namesake(of: name, in: machine.guests) : nil }
+
     private var target: AdminMoveTarget? {
         if let chosen { return .person(chosen.id) }
+        guard namesake == nil else { return nil }
         return InviteLink.guestName(name).map { .new($0) }
     }
 
@@ -491,6 +496,9 @@ struct MoveDeviceSheet: View {
                 } footer: {
                     if let error {
                         ProblemLabel(error)
+                    } else if let namesake {
+                        Label(SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above"), systemImage: "person.2.fill")
+                            .labelStyle(.warning)
                     } else {
                         Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), deviceID: deviceID, of: person,
                                                     to: chosen, in: machine.guests))
