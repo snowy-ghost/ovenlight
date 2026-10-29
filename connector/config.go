@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -157,16 +158,22 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 	if err := readBeside(keepWarmPath(path), &keepWarm); err != nil {
 		return nil, true, err
 	}
-	for i := range c.Apps {
-		cmd := commands[c.Apps[i].Slug]
-		c.Apps[i].Run, c.Apps[i].Dir, c.Apps[i].KeepWarm = cmd.Run, cmd.Dir, keepWarm[c.Apps[i].Slug]
-		if err := c.Apps[i].Validate(); err != nil {
+	apps := c.Apps[:0]
+	for _, app := range c.Apps {
+		cmd := commands[app.Slug]
+		app.Run, app.Dir, app.KeepWarm = cmd.Run, cmd.Dir, keepWarm[app.Slug]
+		if err := app.Validate(); err != nil {
 			return nil, true, fmt.Errorf("%s: %w", path, err)
 		}
-		if j := slices.IndexFunc(c.Apps[:i], func(a App) bool { return a.Slug == c.Apps[i].Slug }); j >= 0 {
-			return nil, true, fmt.Errorf("%s: %q and %q both have the slug %s", path, c.Apps[j].Name, c.Apps[i].Name, c.Apps[i].Slug)
+		// Only a hand edit lists a slug twice, since every write replaces an app by its
+		// slug. 1.1.2 served such a config, so it still loads.
+		if j := slices.IndexFunc(apps, func(a App) bool { return a.Slug == app.Slug }); j >= 0 {
+			log.Printf("%s: %q and %q both have the slug %s: serving %q", path, apps[j].Name, app.Name, app.Slug, apps[j].Name)
+			continue
 		}
+		apps = append(apps, app)
 	}
+	c.Apps = apps
 	return c, true, nil
 }
 
