@@ -486,10 +486,12 @@ a laptop does. The connector checks this hourly:
   (`sudo pmset -a disablesleep 1`).
 - **Windows:** a battery that isn't a UPS, unless the lid action when plugged in is Do
   nothing.
-- **Linux:** any battery that isn't a device's, such as a mouse's, unless systemd is set
-  never to suspend: `AllowSuspend=no` in its sleep.conf, as
-  [a home server](always-on.md#a-computer-you-have) has it, `suspend.target` masked, or
-  logind set to ignore the lid, or only lock the screen, while plugged in.
+- **Linux:** any battery that isn't a device's, such as a mouse's, unless logind is set to
+  ignore the lid, or only lock the screen, while plugged in, or systemd is set never to
+  sleep: `suspend.target` or `sleep.target` masked, or the sleep.conf setting for the
+  lid's action set to `no`, as [a home server](always-on.md#a-computer-you-have) has it
+  (suspend reads `AllowSuspend`, hibernate `AllowHibernation`, and hybrid-sleep both). A
+  lid set to power off or reboot counts whatever those say.
 
 Change the alert in Ovenlight on your phone (Settings, Pilot Light, then this computer's
 Sleep alert), or here:
