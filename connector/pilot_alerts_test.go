@@ -541,7 +541,8 @@ func TestAllClearOwedAcrossRestarts(t *testing.T) {
 	first := opened(0)
 
 	// Restarted before the retry, it waits for the config, which names the owner's phones,
-	// and sends the same all-clear again once it's due.
+	// and then sends the same all-clear again at once. One that fails again waits 5
+	// minutes, as a first failure does.
 	clock.add(time.Minute)
 	restart()
 	d.mu.Lock()
@@ -562,9 +563,15 @@ func TestAllClearOwedAcrossRestarts(t *testing.T) {
 		t.Fatalf("the all-clear after a restart = %+v, was %+v", again, first)
 	}
 
+	clock.add(5*time.Minute - time.Second)
+	d.allClear(ctx)
+	if n := len(sends()); n != 2 {
+		t.Fatalf("all-clears within 5 minutes of a failed resumed one: %d, not 2", n)
+	}
+
 	// Delivered, it's owed no more, even after another restart.
 	relay.setResult(phone.token, push.Result{Status: push.StatusSent})
-	clock.add(5 * time.Minute)
+	clock.add(time.Second)
 	d.allClear(ctx)
 	restart()
 	for range 30 {
