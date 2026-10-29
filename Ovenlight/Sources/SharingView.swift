@@ -451,7 +451,9 @@ struct SharingAppView: View {
                                 GuestPersonRow(name: person.name, detail: person.summary(since: machine.guests.openedSince))
                             }
                             .swipeActions {
-                                Button("Remove", role: .destructive) { removing = person }
+                                // Not destructive, so the row stays while the confirmation asks.
+                                Button("Remove") { removing = person }
+                                    .tint(.red)
                                 Button("Add Device") { compose(.person(person)) }.tint(.accentColor)
                             }
                             .contextMenu {

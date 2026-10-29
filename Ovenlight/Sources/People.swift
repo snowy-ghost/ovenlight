@@ -78,7 +78,9 @@ struct SharingPeopleList: View {
                         // Removing them would cancel App Review's unused invites: never in passing.
                         .selectionDisabled(group.machine.guests.hasOpenInvites(person.id, review: true))
                         .swipeActions {
-                            Button("Remove", role: .destructive) { removing = [ref] }
+                            // Not destructive, so the row stays while the confirmation asks.
+                            Button("Remove") { removing = [ref] }
+                                .tint(.red)
                         }
                     }
                 } header: {
@@ -271,7 +273,8 @@ struct SharingPersonView: View {
                             GuestPersonRow(name: app.name, detail: GuestActivity(guests, since: since).caption)
                         }
                         .swipeActions {
-                            Button("Remove", role: .destructive) { removing = .app(app) }
+                            Button("Remove") { removing = .app(app) }
+                                .tint(.red)
                         }
                     }
                 }
@@ -286,7 +289,8 @@ struct SharingPersonView: View {
                             GuestPersonRow(name: "Joined \(joined.formatted(date: .abbreviated, time: .omitted))",
                                            detail: GuestActivity(guests, since: since).caption)
                                 .swipeActions {
-                                    Button("Remove", role: .destructive) { removing = .device(guests[0].deviceId) }
+                                    Button("Remove") { removing = .device(guests[0].deviceId) }
+                                        .tint(.red)
                                     if moves {
                                         Button(SharingCopy.someoneElse) {
                                             moving = Moving(machine: machine, person: person, deviceID: guests[0].deviceId, joined: joined)
