@@ -112,6 +112,7 @@ final class PushMessageTests: XCTestCase {
     func testAnAlertIsFreshForFiftyMinutes() throws {
         let sealedAt = Date(timeIntervalSince1970: 1_760_300_000)
         let down = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(47 * 60), seenBefore: false)).quiet)
         XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(49 * 60), seenBefore: false)).quiet)
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(51 * 60), seenBefore: false)).quiet)
     }
