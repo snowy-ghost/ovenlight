@@ -67,6 +67,9 @@ final class WebViewPool: ObservableObject {
             store.proxyConfigurations = direct ? [] : [MembershipNode.closedProxy]
         }
         view.allowsBackForwardNavigationGestures = true
+        // On (WebKit's default), the delegate's menu is the only one: off, a long press on a link
+        // shows nothing, and with no delegate it opens a Safari preview past the proxy.
+        view.allowsLinkPreview = true
         // Short pages still rubber-band, so pulling down at the top can bring the chrome back.
         view.scrollView.alwaysBounceVertical = true
         view.scrollView.contentInsetAdjustmentBehavior = .never
@@ -439,11 +442,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// while the path is checked again, and so does a copy (see `lookAgain`).
     func reload() {
         processEnds = 0
+        // The person's own say: a page whose process ends can't turn its stopped dialogs back on.
+        dialogs.stopped = false
         restart()
     }
 
-        // The person's own say: a page whose process ends can't turn its stopped dialogs back on.
-        dialogs.stopped = false
     /// Loads the page again, from Try Again or after its process ended.
     private func restart() {
         failedLoads = 0
@@ -1460,6 +1463,29 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         return nil
     }
+
+    /// A long press on a link offers Copy Link and nothing else. WebKit's own menu previews the
+    /// link in a Safari view, which loads it on the phone's own network past `NavigationPolicy`
+    /// and the proxy, and offers to open it, add it to the Reading List and share it.
+    func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+                 completionHandler: @escaping @MainActor (UIContextMenuConfiguration?) -> Void) {
+        completionHandler(Self.linkMenu(for: elementInfo.linkURL))
+    }
+
+    /// The menu of a link: no preview, and a single action. Nil for what isn't a link.
+    static func linkMenu(for link: URL?, copy: @escaping (URL) -> Void = { UIPasteboard.general.url = $0 }) -> UIContextMenuConfiguration? {
+        guard let link else { return nil }
+        let menu = copyMenu(for: link, copy: copy)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    }
+
+    static func copyMenu(for link: URL, copy: @escaping (URL) -> Void) -> UIMenu {
+        UIMenu(children: [UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in copy(link) }])
+    }
+
+    /// Nothing is left to open: the menu has no preview to tap.
+    func webView(_ webView: WKWebView, contextMenuForElement elementInfo: WKContextMenuElementInfo,
+                 willCommitWithAnimator animator: UIContextMenuInteractionCommitAnimating) {}
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
