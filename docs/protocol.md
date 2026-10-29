@@ -603,8 +603,8 @@ one someone shared, when its host is a `ts.net` name:
   minutes on, so a restart that comes back brings no alert. An uninstall, a rolled-back
   update, or a stop with the alert no longer wanted ends the watch
   (`POST /v1/heartbeat/stop`), so none follows. Unless the connector is being uninstalled,
-  an empty check-in or a stop that ends the watch is followed 15 minutes later by one more
-  empty check-in, so an alert the relay was still sending as the first landed is heard of too.
+  an empty check-in or a stop that ends the watch is followed by one more empty check-in
+  15 minutes later, or when the connector next runs, so an alert the relay was still sending as the first landed is heard of too.
   Once the relay has sent the alert, every
   check-in, empty or not, and every stop it takes answers `alertedAt`, when it sent it in
   Unix seconds, until one sends that `alertedAt` back as the last the connector heard, or
