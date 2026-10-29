@@ -1444,7 +1444,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let asking = frame.securityOrigin
         let decision = MediaCapturePolicy.decide(type: type, scheme: asking.protocol, host: asking.host, app: app,
                                                  ownersHosts: NodeManager.shared.ownersHosts,
-                                                 locked: OverlayPresenter.pageWindow == nil, onScreen: webView.window != nil,
+                                                 locked: OverlayPresenter.pageWindow == nil, onScreen: isOnScreen,
                                                  dialogsStopped: dialogs.stopped)
         // Refused in Settings, the request would fail without a word: say where to allow it.
         if decision != .deny, let device = MediaCapturePolicy.refusedDevice(for: type) {
@@ -1718,10 +1718,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// One at a time: a page's script can raise them without end.
     private weak var raised: UIViewController?
 
-    /// Does nothing while Ovenlight is locked, or while this page is kept off screen: a
-    /// page's script can fake a link tap, and Safari would open over another app.
+    /// Does nothing while Ovenlight is locked, behind its privacy cover, or while this page is
+    /// kept off screen: a page's script can fake a link tap, and Safari would open over
+    /// another app.
     func openExternally(_ url: URL) {
-        guard OverlayPresenter.pageWindow != nil, webView?.window != nil else { return }
+        guard isOnScreen else { return }
         if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             // A page that kept leaving for another site brought a new Safari view the moment
             // the last one closed. None opens once the person stops the page's dialogs.
@@ -1781,7 +1782,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// a share sheet is up, anything else waits for it to close, and anything waits for a
     /// presentation under way to finish; a page that goes meanwhile lets it go.
     private func present(_ controller: UIViewController, orElse fallback: @escaping () -> Void) {
-        guard let top = topController, webView?.window != nil else { return fallback() }
+        guard let top = topController, isOnScreen else { return fallback() }
         if let sheet = Self.openSheet(), controller !== sheet {
             return sheet.waiting.append { [weak self] in self?.present(controller, orElse: fallback) }
         }
@@ -1796,9 +1797,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         (controller as? ShareSheet)?.wasPresented()
     }
 
-    /// This page is the screen's top: no sheet of Ovenlight's, dialog or Safari view covers it.
+    /// This page is the screen's top: on screen, and no sheet of Ovenlight's, dialog or Safari
+    /// view covers it.
     var isOnTop: Bool {
-        guard let webView, let top = topController else { return false }
+        guard isOnScreen, let webView, let top = topController else { return false }
         return webView.isDescendant(of: top.view)
     }
 

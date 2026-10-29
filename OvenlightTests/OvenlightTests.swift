@@ -322,6 +322,15 @@ final class PageOverSheetsTests: XCTestCase {
         await withCheckedContinuation { done in signIn.dismiss(animated: false) { done.resume() } }
     }
 
+    /// With Ovenlight inactive (the app switcher, Control Center) the privacy cover is over the
+    /// pages: they are not on screen, so nothing they raise waits under it.
+    func testAPageUnderThePrivacyCoverIsNotOnTop() throws {
+        let (coordinator, _, overlay) = try pageOnTop()
+        XCTAssertTrue(coordinator.isOnTop)
+        overlay.update(isLocked: false, isActive: false)
+        XCTAssertFalse(coordinator.isOnTop)
+    }
+
     /// A script can click a call link without end: past a few in a row, an ask comes first.
     func testCallLinksCountWithThePagesDialogs() async throws {
         let (coordinator, top, _) = try pageOnTop()
