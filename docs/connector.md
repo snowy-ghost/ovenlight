@@ -431,8 +431,9 @@ policy. When any of that fails or has to wait, `unpublish` says what's left and 
 run, and [security.md](security.md#later-changes) has the details.
 
 Renaming your tailnet changes every app's address. Guests' phones keep the old ones, so
-every shared app stops opening for them with nothing to say why, and they need new
-invites. The tiles on your own phone for the old addresses go stale too.
+every shared app stops opening for them with nothing to say why. Invites sent before the
+rename name the old addresses too, so send each guest a new one. Your own phone adds each
+app at its new address, and its tiles for the old ones stop opening, so remove those.
 
 ## Notifications
 
