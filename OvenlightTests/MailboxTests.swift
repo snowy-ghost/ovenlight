@@ -1490,11 +1490,11 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.alertMe(nil, apps: ["Chores"]), "Alert me when the computer with Chores can’t be reached")
         XCTAssertEqual(PilotLightCopy.alertMe(nil, apps: []), "Alert me when your computer can’t be reached")
         XCTAssertEqual(PilotLightCopy.quietFooter("riley-mbp", apps: []),
-                       "riley-mbp can sleep then without an alert. If it still can’t be reached when they end, the alert comes then.")
+                       "riley-mbp can sleep then without an alert. If it still can’t be reached when they end, the alert comes within about 11 minutes.")
         XCTAssertEqual(PilotLightCopy.quietFooter(nil, apps: ["Chores"]),
-                       "The computer with Chores can sleep then without an alert. If it still can’t be reached when they end, the alert comes then.")
+                       "The computer with Chores can sleep then without an alert. If it still can’t be reached when they end, the alert comes within about 11 minutes.")
         XCTAssertEqual(PilotLightCopy.quietFooter(nil, apps: []),
-                       "Your computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes then.")
+                       "Your computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes within about 11 minutes.")
     }
 
     /// The connector holds the settings, so they change only while it answers: a computer

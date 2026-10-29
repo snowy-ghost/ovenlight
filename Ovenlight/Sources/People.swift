@@ -472,7 +472,13 @@ struct MoveDeviceSheet: View {
     /// Why Move waits, under the name, while an error isn't showing there instead.
     private var namesakeWarning: String? {
         guard let namesake, error == nil else { return nil }
-        return SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above")
+        return Self.warning(for: namesake, moving: person, choices: choices)
+    }
+
+    static func warning(for namesake: GuestPerson, moving person: GuestPerson, choices: [GuestPerson]) -> String {
+        namesake.id == person.id
+            ? SharingCopy.ownNameWarning(person)
+            : SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above")
     }
 
     private var target: AdminMoveTarget? {
@@ -546,6 +552,7 @@ struct MoveDeviceSheet: View {
             }
         }
         .holdingLinks(working)
+        .interactiveDismissDisabled(working)
     }
 
     private func move() async {

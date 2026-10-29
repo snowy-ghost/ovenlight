@@ -141,6 +141,10 @@ enum SharingCopy {
             ? "\(namesake.name) is already in the list \(place). Choose them there, or use a name that tells them apart, like \(namesake.name) L."
             : "\(namesake.name) already has an invite. Use a name that tells them apart, like \(namesake.name) L."
     }
+    /// The name typed for a device's move is its own person's, who has the device, not an invite.
+    static func ownNameWarning(_ person: GuestPerson) -> String {
+        "\(person.name) already has this device. To move it to another \(person.name), use a name that tells them apart, like \(person.name) L."
+    }
     static let move = "Move"
     /// A guest device as the owner knows it: whose it is, and when it joined when they have
     /// several. Its name in the network is random, and would say nothing.

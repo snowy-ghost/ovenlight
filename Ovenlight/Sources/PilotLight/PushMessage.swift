@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import UserNotifications
 
 /// A Pilot Light notification once opened: what a connector sealed for this iPhone
@@ -83,9 +84,9 @@ struct PushPresentation: Equatable {
     /// How old a message may be and still interrupt: a day for an app's, which waits at
     /// Apple while the iPhone is off, and 50 minutes for the sleep alert, which is sealed at
     /// the computer's last check-in, or with the end of quiet hours it was held to, and sent
-    /// at worst 47 minutes after (11 for two missed five-minute check-ins and a minute, 30
-    /// for the relay's deploy hold, 5 for its late wait and 1 for the lateness its late check
-    /// allows), with 3 more for delivery.
+    /// at worst 48 minutes after (11 for two missed five-minute check-ins and a minute, 30
+    /// for the relay's deploy hold, 1 for the minute its held retries are spread over, 5 for
+    /// its late wait and 1 for the lateness its late check allows), with 2 more for delivery.
     static let appNews: TimeInterval = 24 * 3600
     static let alertNews: TimeInterval = 50 * 60
 
@@ -137,9 +138,17 @@ struct PushPresentation: Equatable {
 struct PushSeen {
     var defaults: UserDefaults
     static let key = "pilotLight.seen"
+    /// Notifications arriving together can be worked out at once: each reads and writes its
+    /// records under this, so none is lost to another's write. Only the extension writes them
+    /// (the app's own defaults are another container's).
+    private static let writing = OSAllocatedUnfairLock()
 
     /// Notes the ID, reporting whether it was shown already.
     func note(_ id: String, now: Date) -> Bool {
+        Self.writing.withLock { noteLocked(id, now: now) }
+    }
+
+    private func noteLocked(_ id: String, now: Date) -> Bool {
         var seen = (defaults.dictionary(forKey: Self.key) as? [String: Double]) ?? [:]
         let since = now.timeIntervalSince1970 - PushPresentation.appNews
         seen = seen.filter { $0.value > since }
@@ -180,6 +189,10 @@ extension PushSeen {
     /// slack a relay's may be (`quietSlack`), as sent that far ahead. A few minutes ahead
     /// stays as sent, so an older message that comes late is still older than this one.
     func shown(_ key: String, at: Date, title: String, body: String, now: Date) {
+        Self.writing.withLock { shownLocked(key, at: at, title: title, body: body, now: now) }
+    }
+
+    private func shownLocked(_ key: String, at: Date, title: String, body: String, now: Date) {
         var all = newest(now: now)
         let sent = min(at.timeIntervalSince1970, now.timeIntervalSince1970 + PushPresentation.quietSlack)
         if let held = all[key], held.at > sent { return }

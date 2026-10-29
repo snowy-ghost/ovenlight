@@ -219,7 +219,7 @@ private struct AppPage: View {
         .announcing(coverStatus)
         .sheet(item: $sheet) { sheet in
             switch sheet {
-            case .login(let url): TailscaleSheet(signIn: url, sheet: $sheet)
+            case .login(let url): TailscaleSheet(signIn: url, sheet: $sheet, over: app)
             case .approve: TailscaleSheet(signIn: nil, sheet: $sheet)
             case .invite(let machine, let app): InviteComposer(machine: machine, app: app)
             default: EmptyView()

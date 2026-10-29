@@ -1000,7 +1000,7 @@ enum PilotLightCopy {
         "Alert me when \(Self.computer(computer, apps: apps)) can’t be reached"
     }
     static func quietFooter(_ computer: String?, apps: [String]) -> String {
-        "\(Self.computer(computer, apps: apps, start: true)) can sleep then without an alert. If it still can’t be reached when they end, the alert comes then."
+        "\(Self.computer(computer, apps: apps, start: true)) can sleep then without an alert. If it still can’t be reached when they end, the alert comes within about 11 minutes."
     }
     static func changeWhileOnline(_ computer: String?, apps: [String]) -> String {
         "Change these while \(Self.computer(computer, apps: apps)) is online."
