@@ -268,12 +268,13 @@ data class InviteLink(
 
         /**
          * A multi-label DNS name: letters, digits and hyphens, no port, and no IP address however
-         * it's written. A host whose last label is a number, decimal or hex, is an IPv4 address to
-         * URL parsers (0x7f.0.0.1, 127.1 and 0177.0.0.1 are all 127.0.0.1 in Chromium).
+         * it's written, and no name for the phone itself (`app.localhost`), which it dials past the
+         * node. A host whose last label is a number, decimal or hex, is an IPv4 address to URL
+         * parsers (0x7f.0.0.1, 127.1 and 0177.0.0.1 are all 127.0.0.1 in Chromium).
          */
         fun isDNSName(host: String): Boolean {
             val labels = host.split('.')
-            if (labels.size < 2 || host.length > 253 || numberLabel.matches(labels.last())) return false
+            if (labels.size < 2 || host.length > 253 || numberLabel.matches(labels.last()) || NavigationPolicy.isLocalhostName(host.lowercase())) return false
             return labels.all { label ->
                 label.isNotEmpty() && label.length <= 63 && !label.startsWith("-") && !label.endsWith("-") &&
                     label.all { it.isAsciiLetterOrDigit() || it == '-' }
