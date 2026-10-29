@@ -108,8 +108,9 @@ new, which renames that person; otherwise it changes too.
 
 ### Forwarding headers
 
-Incoming `X-Forwarded-*`, `X-Real-IP` and `Forwarded` are dropped (underscore spellings
-too), and the connector sets `X-Forwarded-For`, `X-Forwarded-Host` and
+Incoming `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `Client-IP`,
+`CF-Connecting-IP`, `X-Client-IP`, `X-Cluster-Client-IP` and `Fastly-Client-IP` are
+dropped (underscore spellings too), and the connector sets `X-Forwarded-For`, `X-Forwarded-Host` and
 `X-Forwarded-Proto`, except on Keep Warm's requests for a copy, which carry no
 `X-Forwarded-For` ([Keep Warm copies](#keep-warm-copies)). The request keeps its tailnet
 `Host` (`<slug>.<tailnet>.ts.net`).

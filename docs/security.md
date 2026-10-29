@@ -375,8 +375,9 @@ left, 30 days at most.
 - **Cross-site requests** get 403, except top-level link navigations
   ([app-contract.md](app-contract.md#cross-site-requests) has the exact rule).
 - **Headers.** Every incoming `Tailscale-*`, `Ovenlight-*`, `X-Ovenlight-*`,
-  `X-Forwarded-*`, `X-Real-IP` and `Forwarded` header is dropped, underscore spellings
-  too, because some frameworks map both to the same variable. The connector then sets
+  `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `Client-IP`,
+  `CF-Connecting-IP`, `X-Client-IP`, `X-Cluster-Client-IP` and `Fastly-Client-IP` header
+  is dropped, underscore spellings too, because some frameworks map both to the same variable. The connector then sets
   identity and forwarding headers itself.
 - **Upgrades.** Only WebSocket upgrades pass; any other gets 400, since a protocol such as
   h2c would carry requests past these checks.
@@ -651,8 +652,8 @@ its viewer's name. Owner and guests can post to `/__ovenlight/feedback`:
 
 - a note of up to 4000 characters, with control characters other than newlines and
   tabs stripped;
-- a whole PNG screenshot up to 5 MB, at most 8192 pixels a side and as many pixels as
-  4096 by 4096 (half that for a 16-bit PNG);
+- a whole PNG screenshot up to 5 MB, at most 8192 pixels a side, its long side at most 8
+  times its short one, and as many pixels as 4096 by 4096 (half that for a 16-bit PNG);
 - 30 an hour and one at a time per person. An upload that fails or is rejected still
   counts toward the 30; one refused because the person's last upload is still running
   doesn't.
