@@ -208,6 +208,7 @@ internal fun SharingPeopleList(state: SharingState, place: SharingPlace, scroll:
                                     selecting = true
                                     selection += ref
                                 }) else null,
+                                onLongClickLabel = stringResource(R.string.people_select),
                                 onClick = when {
                                     !selecting -> ({ open(SharingPage.Person(machine.id, person.id)) })
                                     selectable -> ({ if (selected) selection -= ref else selection += ref })

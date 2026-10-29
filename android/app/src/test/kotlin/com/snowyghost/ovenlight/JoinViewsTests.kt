@@ -136,6 +136,17 @@ class JoinViewsTests {
         inEveryLook(InviteLink.ParseError.NotAnInvite.message, "Invite link")
     }
 
+    /** A new link, typed or pasted, starts without the last one's warning. */
+    @Test
+    fun testTheWarningGoesWhenTheLinkChanges() {
+        show(JoinRequest())
+        composeRule.onNode(hasSetTextAction()).performTextInput("https://ovenlight.app/support")
+        tap("Continue")
+        node(InviteLink.ParseError.NotAnInvite.message).assertIsDisplayed()
+        composeRule.onNode(hasSetTextAction()).performTextInput("/more")
+        composeRule.onNodeWithText(InviteLink.ParseError.NotAnInvite.message).assertDoesNotExist()
+    }
+
     /** What was pasted stays on the clipboard unless it was an invite. */
     @Test
     fun testTextThatIsntAnInviteStaysOnTheClipboard() {
@@ -205,6 +216,20 @@ class JoinViewsTests {
         tap("Continue")
         composeRule.waitForIdle()
         assertFalse("pasted, and the cursor moved", clipboard.hasPrimaryClip())
+    }
+
+    /** A paste over a selection of about its own length is still a paste, so its invite leaves the clipboard. */
+    @Test
+    fun testPastingOverASelectionOfAboutTheSameLengthClearsTheInvite() {
+        val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+        show(JoinRequest())
+        val field = composeRule.onNode(hasSetTextAction())
+        field.performTextInput("x".repeat(link.length - 3))
+        clipboard.setPrimaryClip(ClipData.newPlainText(null, link))
+        field.performTextReplacement(link)
+        tap("Continue")
+        composeRule.waitForIdle()
+        assertFalse("pasted over the selection", clipboard.hasPrimaryClip())
     }
 
     @Test

@@ -29,6 +29,7 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -162,6 +163,14 @@ class SharingViewTests {
         val lee = AdminGuest("n9", "p9", "Lee", "book-club", claimedAt = ago(2), lastOpened = now.plusSeconds(60))
         machines.value = listOf(machine.copy(guests = machine.guests.copy(guests = machine.guests.guests + lee)))
         composeRule.onNodeWithText("Remove Kim").assertIsDisplayed()
+    }
+
+    /** TalkBack announces what a long press on a person does. */
+    @Test
+    fun testALongPressOnAPersonIsLabeledSelect() {
+        show(state(), SharingPage.People)
+        val row = composeRule.onAllNodes(hasText("Kim") and hasClickAction()).fetchSemanticsNodes().first()
+        assertEquals("Select", row.config[androidx.compose.ui.semantics.SemanticsActions.OnLongClick].label)
     }
 
     @Test
@@ -954,6 +963,16 @@ class SharingViewTests {
         show(state(), SharingPage.FeedbackItem(machine.id, "f1"))
         text("Couldn’t load the screenshot.").assertIsDisplayed()
         assertEquals(listOf("GET /v1/feedback/f1/screenshot"), requests.map { it.line() })
+    }
+
+    /** A crafted screenshot far taller than wide (3 by 3000) asks the scrolling column for a height Compose can't represent. */
+    @Test
+    fun testATallScreenshotOpensWithoutCrashing() {
+        val image = Bitmap.createBitmap(3, 3000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(255, 165, 0)) }
+        val png = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        answer = { FetchResponse(200, png) }
+        show(state(), SharingPage.FeedbackItem(machine.id, "f1"))
+        composeRule.waitUntil { composeRule.onAllNodes(hasContentDescription("Screenshot")).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test

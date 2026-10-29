@@ -409,9 +409,6 @@ class PilotLightStore(
      */
     val notificationQuestion: StateFlow<String?> = mutableNotificationQuestion
 
-    /** Purchases this launch asked notifications for, so a refusal isn't asked again. */
-    private val asked = mutableSetOf<String>()
-
     /** A purchase whose test didn't go yet, for want of an address: kept across launches, since push may start only in a later one. */
     private var testOwed: String?
         get() = preferences.getString(TEST_OWED_KEY)
@@ -494,7 +491,7 @@ class PilotLightStore(
      * person made (rule 6). True once it's settled or gone, else the job goes again later.
      */
     suspend fun settle(): Boolean {
-        if (unsettled) restore()
+        if (unsettled) restore(asking = false)
         return !unsettled
     }
 
@@ -531,13 +528,17 @@ class PilotLightStore(
         mutableReady.value = true
     }
 
-    /** Asks Play for this account's subscription, as Restore Purchases does, and hands it on. */
-    suspend fun restore(): Boolean {
+    /**
+     * Asks Play for this account's subscription, as Restore Purchases does, and hands it on. Only
+     * a restore the person started may raise Android's notification question ([asking]): one the
+     * app makes on its own sends the test if notifications are already allowed, else leaves it owed.
+     */
+    suspend fun restore(asking: Boolean = true): Boolean {
         lastRestore = now()
         val purchases = billing().purchases() ?: return false
         take(purchases)
         forward()
-        testPurchase()
+        testPurchase(asking)
         return true
     }
 
@@ -558,7 +559,7 @@ class PilotLightStore(
             is PurchaseUpdate.Purchases -> {
                 take(update.purchases)
                 forward()
-                testPurchase()
+                testPurchase(asking = true)
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
             // Play says the account has it, yet shows no purchase of ours: on account hold, which
@@ -572,10 +573,16 @@ class PilotLightStore(
      * Bought: the test notification, once Android shows notifications, which it asks for first
      * where it must. Once the test went for the purchase, nothing is asked again.
      */
-    private suspend fun purchased(proof: String) {
+    private suspend fun purchased(proof: String, asking: Boolean) {
         if (preferences.getString(PilotLightTest.SENT_KEY) == proof) return
         if (notificationsAllowed()) return test(proof)
-        if (!asked.add(proof)) return
+        if (!asking) {
+            testOwed = proof
+            return
+        }
+        // Once per purchase, ever: a refusal isn't asked again in a later launch.
+        if (preferences.getString(ASKED_KEY) == proof) return
+        preferences.putString(ASKED_KEY, proof)
         mutableNotificationQuestion.value = proof
     }
 
@@ -591,9 +598,12 @@ class PilotLightStore(
         testOwed?.let { test(it) }
     }
 
+    /** One test at a time, so a second ask for the same purchase waits and finds it sent. */
+    private val testing = Mutex()
+
     /** Only for this phone's own purchase: one owed for a purchase it no longer holds is dropped. */
-    private suspend fun test(proof: String) {
-        testOwed = if (proof != ownProof || sendTest(proof)) null else proof
+    private suspend fun test(proof: String) = testing.withLock {
+        testOwed = if (proof != ownProof || preferences.getString(PilotLightTest.SENT_KEY) == proof || sendTest(proof)) null else proof
     }
 
     /**
@@ -639,8 +649,8 @@ class PilotLightStore(
     }
 
     /** Bought here or found by a restore: the test, which goes once a purchase. Launched, so nothing that asked Play waits for it. */
-    private fun testPurchase() {
-        if (mutablePurchase.value != null) ownProof?.let { scope.launch { purchased(it) } }
+    private fun testPurchase(asking: Boolean) {
+        if (mutablePurchase.value != null) ownProof?.let { scope.launch { purchased(it, asking) } }
     }
 
     /**
@@ -652,7 +662,7 @@ class PilotLightStore(
      */
     suspend fun cameToFront() {
         val settled = token != null && acknowledged == token
-        if (!settled && (token != null || holdsOne || buying)) restore()
+        if (!settled && (token != null || holdsOne || buying)) restore(asking = false)
         // Play last said this phone has no purchase: the key its test is sealed to goes.
         if (token == null) forgetTestKey()
         // A test the relay couldn't get to this phone goes again, once a return.
@@ -695,7 +705,7 @@ class PilotLightStore(
         val hadOne = boughtHere || mutableComputers.value.values.any { computer ->
             (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof?.startsWith("play:") == true } == true
         }
-        if (hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore()
+        if (hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore(asking = false)
     }
 
     /**
@@ -845,6 +855,9 @@ class PilotLightStore(
         const val HEARD_NONE_KEY = "pilotLight.playHeardNone"
         const val BOUGHT_HERE_KEY = "pilotLight.playBoughtHere"
         const val TEST_OWED_KEY = "pilotLight.testOwed"
+
+        /** The purchase Android's notification question was asked for. */
+        const val ASKED_KEY = "pilotLight.notificationsAsked"
         const val ACTIVE_KEY = "pilotLight.activeComputers"
 
         /**
@@ -988,7 +1001,7 @@ object PilotLightCopy {
     const val TEST_BODY = "Notifications from your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     const val HEADLINE = "When your computer sleeps, Pilot Light stays lit."
     val pitch = listOf(
-        "Even while your computer sleeps, your apps open as you left them, and so do invites you send to someone.",
+        "While your computer sleeps, your apps open with what changed before it slept, even on a phone that wasn’t open then. People you invite by name can open theirs before they join.",
         "Hear when your computer can’t be reached.",
         "Your apps can notify you and the people you share them with.",
         "Sealed on your computer, so nobody in between can read them.",

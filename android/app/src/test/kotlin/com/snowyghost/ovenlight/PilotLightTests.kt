@@ -1072,6 +1072,75 @@ class PilotLightTests {
         testHeld?.complete(Unit)
     }
 
+    /** A refusal at purchase isn't asked again by a later launch that restores the same purchase. */
+    @Test
+    fun testARefusedNotificationQuestionIsntAskedInALaterLaunch() = runTest {
+        allowed = false
+        val first = store(FakeComputers("a.ts.net" to off))
+        first.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("play:t1", first.notificationQuestion.value)
+        first.notificationsAnswered(false)
+        owned = listOf(purchase("t1", acknowledged = true))
+        val relaunched = store(FakeComputers("a.ts.net" to off))
+        relaunched.opened(emptyList())
+        runCurrent()
+        assertNull("asked once per purchase, ever", relaunched.notificationQuestion.value)
+        assertEquals(emptyList<String>(), tests)
+    }
+
+    /** Android's question comes only from a purchase or a restore the person started: a return to the app that finds the purchase leaves the test owed. */
+    @Test
+    fun testOnlyAPurchaseOrARestoreTheyStartedRaisesTheNotificationQuestion() = runTest {
+        allowed = false
+        // The payment cleared while Ovenlight was closed.
+        store(FakeComputers("a.ts.net" to off)).apply {
+            opened(emptyList())
+            billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", PlayPurchase.State.Pending))))
+            runCurrent()
+        }
+        owned = listOf(purchase("t1"))
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.cameToFront()
+        runCurrent()
+        assertNull("the app found it on its own", store.notificationQuestion.value)
+        assertEquals(emptyList<String>(), tests)
+        allowed = true
+        store.cameToFront()
+        runCurrent()
+        assertEquals("the owed test goes once allowed", listOf("play:t1"), tests)
+        allowed = false
+        val restoring = store(FakeComputers("a.ts.net" to off))
+        preferences.remove(PilotLightTest.SENT_KEY)
+        restoring.restore()
+        runCurrent()
+        assertEquals("a restore they started asks", "play:t1", restoring.notificationQuestion.value)
+    }
+
+    /** Two things asking for the same owed test at once send it once: the second finds it sent. */
+    @Test
+    fun testTwoAsksForTheSameTestSendItOnce() = runTest {
+        testsGo = false
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("owed, no address yet", listOf("play:t1"), tests)
+        testsGo = true
+        testHeld = CompletableDeferred()
+        val arrived = async { store.addressArrived() }
+        val front = async { store.cameToFront() }
+        runCurrent()
+        // The relay took it: sendIfDue records that before it returns.
+        preferences.putString(PilotLightTest.SENT_KEY, "play:t1")
+        testHeld?.complete(Unit)
+        runCurrent()
+        arrived.await()
+        front.await()
+        assertEquals(listOf("play:t1", "play:t1"), tests)
+    }
+
     /** The launcher's card shows in one launch only, as the iPhone's tip shows once, and goes when closed. */
     @Test
     fun testTheCardShowsInOneLaunchOnly() = runTest {
