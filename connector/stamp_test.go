@@ -25,15 +25,29 @@ var (
 	stampSeed  = flag.Uint64("stamp-seed", 0, "TestAlertStampInvariants: the first run's seed (0 for one from the clock)")
 )
 
-// The sleep alert's stamps over random runs of what a computer, the relay and the owner's
-// phones go through: check-ins that land, fail before the relay, or reach it and lose
-// their answer; the relay's alarm sending the alert it holds, on time or late within its
-// window; all-clears that go, fail or go again; restarts and reboots; the alert turned
-// off and on, and quiet hours; the computer's clock drifting and set hours either way;
-// in some runs a relay whose Date or alertedAt lies; and a relay that answers alertedAt
-// on a check-in that watches nothing, as it will, or doesn't, as it does now. Two phones,
-// one on the iPhone's rules and one on Android's, take every message in any order. On
-// every step:
+// The numbers the model goes by, as docs/protocol.md's sleep alert section has them: a
+// phone counts a sleep alert as news for phoneAlertNews after max(at, until)
+// (PushPresentation.alertNews on both phones), the relay's alarm sends it up to
+// relayAlarmLate past its due (that section's worst case, less the 11 minutes of missed
+// check-ins and 2 for delivery), and the relay keeps a delivered alert's marker relayKeep.
+const (
+	phoneAlertNews = 53 * time.Minute
+	relayAlarmLate = 39 * time.Minute
+	relayKeep      = 30 * 24 * time.Hour
+)
+
+// The sleep alert's stamps and its all-clear over random runs of what a computer, the
+// relay and the owner's phones go through: check-ins and stops that land, fail before the
+// relay, or reach it and lose their answer, one or several in a row; the relay's alarm
+// sending the alert it holds, on time or late within its window; all-clears that go, fail,
+// reach the phones with their answer lost, or are refused 400, 402 or 403 by a faulty
+// relay version for a while, its check-ins too; restarts, reboots, uninstalls,
+// and a month off that outlasts the relay's marker; the alert turned off and on, and quiet
+// hours; the computer's clock drifting and set hours either way; in some runs a relay
+// whose Date or alertedAt lies; and in some a relay split between this version and the
+// live one, 87abdbb, which ignores the connector's echo, answers alertedAt on two
+// check-ins and none on a stop. Two phones, one on the iPhone's rules and one on
+// Android's, take every message in any order. On every step:
 //
 //  1. a held alert the relay sends shows on each phone over everything sealed before the
 //     relay sent it;
@@ -44,13 +58,24 @@ var (
 //  4. a stamp made on an honest relay's time is within the phones' 5 minutes of slack
 //     ahead of it, even after a relay lied, and each alertedAt the connector hears that
 //     differs from the last owes an all-clear;
-//  5. an all-clear owed is sent before it's dropped, within its day, whatever the switch.
+//  5. an all-clear owed is sent before it's dropped, within its day, whatever the switch;
+//  6. the relay's last alert has its all-clear on every phone once the computer has
+//     reached the relay since with a check-in, an empty one or a stop, whatever answers
+//     were lost and refusals came, unless the relay's marker passed relayKeep first, the
+//     live version forgot it after two answers both lost, or the all-clear's day of tries
+//     ran out (checked once a run, after a stretch with the relay well);
+//  7. with the alert off, a stretch of three minutes awake with the relay well ends any
+//     watch the relay holds, a check-in with no answer's included;
+//  8. a phone gets at most one all-clear for each alert: retries and restarts send the
+//     same id and at, which the phones take quietly in its own place (superseder and
+//     PushPresentation.of on the iPhone, superseded and of on Android);
+//  9. each all-clear answers an alert the relay delivered.
 //
 // (1) and (2) hold for stamps made on the relay's honest time, or, before the first answer
 // after a start, on a clock under a day behind or a few minutes ahead: a phone that took a
-// message stamped otherwise is left out of them for the day it remembers it. A failure
-// names its seed: -stamp-seed and -stamp-runs 1 repeat it, and -stamp-runs and
-// -stamp-steps make it a soak.
+// message stamped otherwise is left out of them for the day it remembers it. (6), (8) and
+// (9) hold while no answer's alertedAt lies. A failure names its seed: -stamp-seed and
+// -stamp-runs 1 repeat it, and -stamp-runs and -stamp-steps make it a soak.
 func TestAlertStampInvariants(t *testing.T) {
 	seed := *stampSeed
 	if seed == 0 {
@@ -75,9 +100,10 @@ type stampMsg struct {
 	call      int // the daemon call that made it
 	sent      int // a down's: the relay alarm that sent it, 0 for none yet
 	sentAt    time.Time
-	trusted   bool // stamped where (1) and (2) hold (see stampWorld.trust)
-	honest    bool // stamped on the relay's honest time
-	delivered bool // an all-clear's: the relay took it for the phones
+	trusted   bool  // stamped where (1) and (2) hold (see stampWorld.trust)
+	honest    bool  // stamped on the relay's honest time
+	delivered bool  // an all-clear's: the relay took it for the phones
+	alert     int64 // an all-clear's: the relay's alertedAt it answers
 }
 
 func (m *stampMsg) String() string { return fmt.Sprintf("%s %s at %d", m.kind, m.id[:6], m.at) }
@@ -93,6 +119,8 @@ type alertPhone struct {
 	shown   *stampMsg // what its notification for the computer shows
 	ups     []*stampMsg
 	taint   time.Time // until when (1) and (2) leave it out
+	// got is the all-clears the relay took for it, by the alert they answer, then by ID.
+	got map[int64]map[string]bool
 }
 
 // phoneRecord is PushSeen's newest for the computer's key: when it was sent, and whose
@@ -102,21 +130,21 @@ type phoneRecord struct {
 	msg *stampMsg
 }
 
-// take is what the phone does with a message from the computer, as PushPresentation.content
-// (PushMessage.swift:283-305) and PushDelivery.show (PushMessage.kt:301-325) have it, and
-// returns the newer message that supersedes it, or whether it sounds. Superseded, it shows
-// the newer one's words on the iPhone (swift:287-293) and posts nothing on Android
-// (kt:321). Both phones' rules are otherwise the same.
+// take is what the phone does with a message from the computer, as PushHandoff.content
+// and PushSeen.present on the iPhone and PushDelivery.show on Android have it, and returns
+// the newer message that supersedes it, or whether it sounds. Superseded, it shows the
+// newer one's words on the iPhone and posts nothing on Android. Both phones' rules are
+// otherwise the same.
 func (ph *alertPhone) take(m *stampMsg, now time.Time) (by *stampMsg, loud bool) {
-	since := now.Unix() - 24*3600 // appNews: records and IDs last a day (swift:153,173-175; kt:123,151-154)
-	// superseder (swift:182-186) and superseded (kt:135-138).
+	since := now.Unix() - 24*3600 // appNews: PushSeen's records and IDs last a day
+	// superseder on the iPhone, superseded on Android.
 	if n := ph.newest; n != nil && n.at > since && (n.at > m.at || m.kind == "up" && n.at == m.at) {
 		if !ph.android {
 			ph.shown = n.msg
 		}
 		return n.msg, false
 	}
-	// note (swift:151-160, kt:122-128).
+	// PushSeen.note.
 	for id, at := range ph.seen {
 		if at <= since {
 			delete(ph.seen, id)
@@ -124,18 +152,18 @@ func (ph *alertPhone) take(m *stampMsg, now time.Time) (by *stampMsg, loud bool)
 	}
 	_, seenBefore := ph.seen[m.id]
 	ph.seen[m.id] = now.Unix()
-	// of (swift:99-118, kt:85-108): a down is quiet seen before, more than quietSlack before
-	// its until, or more than alertNews after max(at, until); an up always is.
+	// PushPresentation.of: a down is quiet seen before, more than quietSlack before its
+	// until, or more than alertNews after max(at, until); an up always is.
 	quiet := true
 	if m.kind == "down" {
 		news, early := m.at, false
 		if m.until != 0 {
 			news, early = max(m.at, m.until), m.until-now.Unix() > 5*60
 		}
-		quiet = seenBefore || early || now.Unix()-news > 50*60
+		quiet = seenBefore || early || now.Unix()-news > int64(phoneAlertNews/time.Second)
 	}
-	// shown (swift:195-200, kt:145-148): sent more than quietSlack ahead counts as sent then,
-	// and an older one leaves the record as it is.
+	// PushSeen.shown: sent more than quietSlack ahead counts as sent then, and an older one
+	// leaves the record as it is.
 	sent := min(m.at, now.Unix()+5*60)
 	if n := ph.newest; n == nil || n.at <= since || n.at <= sent {
 		ph.newest = &phoneRecord{sent, m}
@@ -163,32 +191,47 @@ type stampWorld struct {
 	events []string
 	bad    string // what the relay's handler found broken
 	// rough runs set the computer's clock anywhere within 3 days; others keep it under a
-	// day behind and a few minutes ahead, where (1) and (2) hold before an answer.
-	rough, emptyAnswers bool
+	// day behind and a few minutes ahead, where (1) and (2) hold before an answer. split
+	// runs have the live version answer about half the check-ins and stops.
+	rough, split bool
+	// well has the relay take every request, with no lie and no fault, and on is the
+	// alert's switch.
+	well, on bool
 	// anchor is what the connector last heard of the relay's time since its start: "",
 	// "honest" or "lying", as a Date the connector cut to relayAhead counts. lastTrusted is
 	// whether its last stamp was trusted.
 	anchor      string
 	lastTrusted bool
-	// lies is how many more answers lie, by skew on their Date or by lieAlertedAt.
+	// lies is how many more answers lie, by skew on their Date or by lieAlertedAt, and
+	// refusing how many more sends and check-ins a faulty version refuses, with refusal.
 	lies         int
 	skew         time.Duration
 	lieAlertedAt int64
+	refusing     int
+	refusal      int
 	// heard is the alertedAt of each check-in answer that reached the connector in the
 	// call, owed the all-clear the connector last owed, and owedUntil its day's end.
 	heard     []int64
 	owed      string
 	owedUntil time.Time
-	// The relay's state: the watch's down messages and when its alarm sends them, and
-	// the alert it sent, until two check-ins have answered it.
+	// The relay's state: the watch's down messages and when its alarm sends them, and the
+	// alert it sent, until a check-in or stop echoes it, relayKeep passes or, on the live
+	// version, two check-ins have answered it.
 	watch   []*stampMsg
 	due     time.Time
 	alerted *relayAlerted
+	// What became of each alert the relay delivered, by its alertedAt: the last one, those
+	// an answer that reached the connector told (and lies, those that lied), those this
+	// version took a check-in or stop for while it held them, and those lost before an
+	// answer told them, to relayKeep, to the live version or to the all-clear's day.
+	last                          int64
+	sent, told, lied, reached     map[int64]bool
+	expired, lostToLive, dayEnded map[int64]bool
 }
 
 type relayAlerted struct {
 	at       time.Time
-	answered bool
+	answered bool // the live version's: one check-in has answered it
 }
 
 func (w *stampWorld) event(format string, args ...any) {
@@ -241,6 +284,7 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Every      int64 `json:"every"`
 		QuietUntil int64 `json:"quietUntil"`
+		AlertedAt  int64 `json:"alertedAt"` // the one the connector last heard
 		Down       []struct {
 			To     struct{ APNs struct{ Token string } }
 			Sealed string
@@ -254,6 +298,10 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	mode := []string{"ok", "ok", "ok", "ok", "ok", "ok", "ok", "cut", "lose", "busy"}[w.rng.IntN(10)]
+	if w.well {
+		mode = "ok"
+	}
+	live := w.split && w.rng.IntN(2) == 0
 	// Every down message is noted as the check-in carries it, even one that never reaches
 	// the relay: its stamp counts for what follows.
 	var down []*stampMsg
@@ -277,62 +325,60 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/send" && mode == "lose" && w.rng.IntN(2) == 0 {
 		mode = "fail" // the push service failed for each, in a way that may pass
 	}
-	w.event("relay: %s %s (%d down)", r.URL.Path, mode, len(down))
+	// A faulty version refuses every send, and about half the check-ins. A refused stop
+	// counts as done (see sendStop), so it refuses none.
+	if w.refusing > 0 && !w.well && mode != "cut" && (r.URL.Path == "/v1/send" || r.URL.Path == "/v1/heartbeat" && w.rng.IntN(2) == 0) {
+		w.refusing--
+		mode = "refuse"
+	}
+	if live {
+		mode += " (live)"
+	}
+	w.event("relay: %s %s (%d down, echoing %d)", r.URL.Path, mode, len(down), body.AlertedAt)
+	mode, _, _ = strings.Cut(mode, " ")
 	if mode == "cut" {
 		panic(http.ErrAbortHandler)
 	}
-	rw.Header().Set("Date", w.now.Add(w.skew).UTC().Format(http.TimeFormat))
-	// A lost answer's Date never reaches the connector, and one more than relayAhead ahead
-	// of a clock behind is cut to that, as a lie would be.
-	if mode != "lose" {
-		w.anchor = "honest"
-		if w.skew != 0 || w.clock.now().Sub(w.now) < -relayAhead {
-			w.anchor = "lying"
-		}
-	}
-	lieAlertedAt := w.lieAlertedAt
-	if w.lies > 0 {
+	skew, lieAlertedAt := w.skew, w.lieAlertedAt
+	if w.well {
+		skew, lieAlertedAt = 0, 0
+	} else if w.lies > 0 {
 		if w.lies--; w.lies == 0 {
 			w.skew, w.lieAlertedAt = 0, 0
 		}
 	}
-	if mode == "busy" {
+	rw.Header().Set("Date", w.now.Add(skew).UTC().Format(http.TimeFormat))
+	// A lost answer's Date never reaches the connector, and one more than relayAhead ahead
+	// of a clock behind is cut to that, as a lie would be.
+	if mode != "lose" {
+		w.anchor = "honest"
+		if skew != 0 || w.clock.now().Sub(w.now) < -relayAhead {
+			w.anchor = "lying"
+		}
+	}
+	switch mode {
+	case "busy":
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		rw.Write([]byte(`{"error": "busy", "code": "busy"}`))
+		return
+	case "refuse":
+		code := map[int]string{http.StatusBadRequest: "bad_request", http.StatusPaymentRequired: "not_subscribed", http.StatusForbidden: "too_many_connectors"}[w.refusal]
+		rw.WriteHeader(w.refusal)
+		fmt.Fprintf(rw, `{"error": "refused", "code": %q}`, code)
 		return
 	}
 	var reply any = map[string]any{}
 	switch r.URL.Path {
-	case "/v1/heartbeat":
-		// commit: one that watches nothing forgets the watch and the alert, answering it
-		// first on the relay to come; one that watches answers the alert twice.
-		said, a := int64(0), w.alerted
-		if a != nil && w.now.Sub(a.at) >= 30*24*time.Hour {
-			a = nil // KEEP
-		}
-		switch {
-		case len(down) == 0:
-			if a != nil && w.emptyAnswers {
-				said = a.at.Unix()
-			}
-			w.alerted = nil
-		case a == nil || a.answered:
-			if a != nil {
-				said = a.at.Unix()
-			}
-			w.alerted = nil
-		default:
-			said, a.answered = a.at.Unix(), true
-		}
-		if lieAlertedAt != 0 && (len(down) > 0 || w.emptyAnswers) {
+	case "/v1/heartbeat", "/v1/heartbeat/stop":
+		said := w.answer(body.AlertedAt, live, r.URL.Path == "/v1/heartbeat", mode != "lose")
+		if lieAlertedAt != 0 {
 			said = lieAlertedAt
 		}
 		w.watch = nil
 		if len(down) > 0 {
 			quiet := time.Unix(body.QuietUntil, 0)
 			w.watch, w.due = down, maxTime(w.now, quiet).Add(time.Duration(2*body.Every+60)*time.Second)
-			// Late within the window the phones allow: 37 minutes past due, and 2 for delivery.
-			w.due = w.due.Add(time.Duration(w.rng.IntN(37)) * time.Minute)
+			w.due = w.due.Add(time.Duration(w.rng.IntN(int(relayAlarmLate/time.Minute)+1)) * time.Minute)
 		}
 		beat := map[string]any{"watching": len(down) > 0}
 		if said != 0 {
@@ -341,9 +387,11 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 		reply = beat
 		if mode != "lose" {
 			w.heard = append(w.heard, said)
+			w.told[said] = true
+			if said == lieAlertedAt {
+				w.lied[said] = true
+			}
 		}
-	case "/v1/heartbeat/stop":
-		w.watch = nil
 	case "/v1/send":
 		var results []map[string]any
 		for _, out := range body.Messages {
@@ -362,6 +410,13 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 			}
 			kept.delivered = true
 			ph.queue = append(ph.queue, kept)
+			if ph.got[kept.alert] == nil {
+				ph.got[kept.alert] = map[string]bool{}
+			}
+			if ph.got[kept.alert][kept.id] = true; len(ph.got[kept.alert]) > 1 && len(w.lied) == 0 {
+				w.bad = fmt.Sprintf("(8) the %s got a second all-clear, %s, for the alert %d", ph.name, kept, kept.alert)
+				return
+			}
 			results = append(results, map[string]any{"status": "sent"})
 		}
 		reply = map[string]any{"results": results}
@@ -370,6 +425,38 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	}
 	json.NewEncoder(rw).Encode(reply)
+}
+
+// answer is the relay's alertedAt for a check-in (or else a stop) that echoed heard, as
+// the version answering keeps its marker: this one until an echo or relayKeep, the live
+// one for two check-ins, answering no stop. told is whether the answer reaches the
+// connector.
+func (w *stampWorld) answer(heard int64, live, checkIn, told bool) int64 {
+	a := w.alerted
+	if a == nil {
+		return 0
+	}
+	at := a.at.Unix()
+	switch {
+	case w.now.Sub(a.at) >= relayKeep:
+		w.expired[at] = !w.told[at]
+		w.alerted = nil
+		return 0
+	case !live:
+		w.reached[at] = true
+		if heard == at {
+			w.alerted = nil
+			return 0
+		}
+	case !checkIn:
+		return 0
+	case a.answered:
+		w.lostToLive[at] = !told && !w.told[at]
+		w.alerted = nil
+	default:
+		a.answered = true
+	}
+	return at
 }
 
 func maxTime(a, b time.Time) time.Time {
@@ -394,6 +481,7 @@ func (w *stampWorld) alarm() {
 		}
 	}
 	w.watch, w.alerted = nil, &relayAlerted{at: w.now}
+	w.last, w.sent[w.now.Unix()] = w.now.Unix(), true
 }
 
 // minutes moves time on a minute at a time, the relay's alarm and the phones running, and
@@ -478,13 +566,19 @@ func (w *stampWorld) daemon(event string, call func()) {
 			w.fail("(4) the connector heard a new alertedAt %d (after %d) and owes no all-clear", heard, before)
 		}
 	}
-	if w.owed != "" && owed == nil && !w.msgs[w.owed].delivered && w.clock.now().Before(w.owedUntil) {
-		w.fail("(5) the all-clear %s was dropped unsent", w.msgs[w.owed])
+	if w.owed != "" && owed == nil && !w.msgs[w.owed].delivered {
+		if w.clock.now().Before(w.owedUntil) {
+			w.fail("(5) the all-clear %s was dropped unsent", w.msgs[w.owed])
+		}
+		w.dayEnded[w.msgs[w.owed].alert] = true
 	}
 	if owed != nil && owed.ID != w.owed {
 		// Its at is the down its check-in carried, or a stamp of its own.
 		w.seq++
-		m := &stampMsg{id: owed.ID, kind: "up", at: owed.At, made: w.seq, call: w.calls}
+		m := &stampMsg{id: owed.ID, kind: "up", at: owed.At, made: w.seq, call: w.calls, alert: alertedAt}
+		if !w.sent[alertedAt] && !w.lied[alertedAt] {
+			w.fail("(9) the connector owes an all-clear for %d, an alert the relay never delivered", alertedAt)
+		}
 		carried := false
 		for _, down := range w.msgs {
 			if down.kind == "down" && down.call == w.calls && down.at == m.at {
@@ -528,20 +622,21 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 	d, _, _ := pilotDaemon(t)
 	start := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	w := &stampWorld{t: t, seed: seed, rng: rng, d: d, now: start, clock: &testClock{t: start, boot: time.Hour}, msgs: map[string]*stampMsg{},
-		lastTrusted: true, rough: rng.IntN(3) == 0, emptyAnswers: rng.IntN(2) == 0}
+		lastTrusted: true, rough: rng.IntN(3) == 0, split: rng.IntN(3) == 0, on: true,
+		sent: map[int64]bool{}, told: map[int64]bool{}, lied: map[int64]bool{}, reached: map[int64]bool{},
+		expired: map[int64]bool{}, lostToLive: map[int64]bool{}, dayEnded: map[int64]bool{}}
 	hostile := rng.IntN(3) == 0
 	w.Server = httptest.NewServer(http.HandlerFunc(w.serve))
 	t.Cleanup(w.Close)
 	w.attach(d.pilot)
-	w.phones = []*alertPhone{{name: "iPhone", dev: newDevice(t, "a1"), seen: map[string]int64{}},
-		{name: "Android phone", android: true, dev: newDevice(t, "b2"), seen: map[string]int64{}}}
+	w.phones = []*alertPhone{{name: "iPhone", dev: newDevice(t, "a1"), seen: map[string]int64{}, got: map[int64]map[string]bool{}},
+		{name: "Android phone", android: true, dev: newDevice(t, "b2"), seen: map[string]int64{}, got: map[int64]map[string]bool{}}}
 	register(d.nodes["coach"], ownerID, w.phones[0].dev.body(true))
 	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nPixel"}, w.phones[1].dev.body(true))
 	d.pilot.setProof(signedTransaction(monthly, start.Add(300*24*time.Hour)))
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.event("start: rough %v, hostile %v, the relay to come %v", w.rough, hostile, w.emptyAnswers)
-	on := true
+	w.event("start: rough %v, hostile %v, split %v", w.rough, hostile, w.split)
 	for range steps {
 		switch k := rng.IntN(100); {
 		case k < 45:
@@ -562,13 +657,29 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 			w.setOff(w.clock.now().Sub(w.now) + time.Duration(rng.IntN(61)-30)*time.Second)
 		case k < 72:
 			reboot := k >= 69
-			if !reboot && rng.IntN(2) == 0 {
+			switch {
+			case !reboot && rng.IntN(4) == 0:
+				w.daemon("a stop that ends the watch, to restart", func() {
+					d.pilot.end()
+					d.endHeartbeat()
+				})
+			case !reboot && rng.IntN(2) == 0:
 				w.daemon("stop to restart", d.endHeartbeat)
 			}
 			d.pilot.counts.flush()
 			if reboot {
 				n := 1 + rng.IntN(120)
+				if rng.IntN(20) == 0 {
+					n = int(relayKeep/time.Minute) + 1 + rng.IntN(24*60)
+				}
 				w.event("rebooting, off %d minutes", n)
+				if n > 25*60 {
+					// Past the latest alarm, the rest goes at once.
+					w.minutes(25*60, false)
+					w.now = w.now.Add(time.Duration(n-25*60) * time.Minute)
+					w.clock.add(time.Duration(n-25*60) * time.Minute)
+					n = 0
+				}
 				w.minutes(n, false)
 				w.clock.mu.Lock()
 				w.clock.boot = time.Minute
@@ -590,8 +701,11 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 			w.attach(again)
 			d.pilot, w.anchor = again, ""
 		case k < 77:
-			on = !on
-			w.daemon(fmt.Sprintf("the alert turned on %v", on), func() { setAlerts(d.pilot, on) })
+			w.on = !w.on
+			w.daemon(fmt.Sprintf("the alert turned on %v", w.on), func() { setAlerts(d.pilot, w.on) })
+			if !w.on && rng.IntN(2) == 0 {
+				w.offStretch()
+			}
 		case k < 80:
 			var quiet *quietHours
 			if rng.IntN(3) > 0 {
@@ -599,6 +713,9 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 				quiet = &quietHours{From: fmt.Sprintf("%02d:00", from), To: fmt.Sprintf("%02d:30", (from+1+rng.IntN(10))%24)}
 			}
 			w.daemon(fmt.Sprintf("quiet hours %v", quiet), func() { d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: quiet}) })
+		case k < 83:
+			w.refusing, w.refusal = 1+rng.IntN(4), []int{http.StatusBadRequest, http.StatusPaymentRequired, http.StatusForbidden}[rng.IntN(3)]
+			w.event("a faulty version refuses the next %d requests %d", w.refusing, w.refusal)
 		case k < 86 && hostile:
 			w.lies = 1 + rng.IntN(4)
 			if rng.IntN(2) == 0 {
@@ -613,9 +730,51 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 			}
 		}
 	}
+	w.settle()
 	for _, ph := range w.phones {
 		for len(ph.queue) > 0 {
 			w.deliver(ph)
 		}
+	}
+}
+
+// offStretch is three minutes awake with the relay well, after which (7) no watch is left
+// with the alert off.
+func (w *stampWorld) offStretch() {
+	w.event("three minutes with the relay well")
+	w.well = true
+	w.minutes(3, true)
+	w.well = false
+	if w.watch != nil {
+		w.fail("(7) the alert off, three minutes awake with the relay well leave its watch armed")
+	}
+}
+
+// settle runs the computer awake with the relay well, for up to two days, until it owes no
+// all-clear and the relay holds no marker it will hear of, then checks (6) and, with the
+// alert off, (7).
+func (w *stampWorld) settle() {
+	w.event("awake with the relay well")
+	w.well = true
+	for range 2 * 24 * 60 {
+		p := w.d.pilot
+		p.mu.Lock()
+		quiet := p.st.AllClear == nil && (w.alerted == nil || !w.on && p.st.mayWatch() == "")
+		p.mu.Unlock()
+		if quiet {
+			break
+		}
+		w.minutes(1, true)
+	}
+	w.well = false
+	if l := w.last; l != 0 && len(w.lied) == 0 && (w.reached[l] || w.told[l]) && !w.expired[l] && !w.lostToLive[l] && !w.dayEnded[l] {
+		for _, ph := range w.phones {
+			if len(ph.got[l]) == 0 {
+				w.fail("(6) the %s never got the all-clear for the relay's last alert, %d", ph.name, l)
+			}
+		}
+	}
+	if !w.on {
+		w.offStretch()
 	}
 }
