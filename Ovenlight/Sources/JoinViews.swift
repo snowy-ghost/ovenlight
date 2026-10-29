@@ -80,7 +80,12 @@ private struct InviteEntryView: View {
             Section {
                 PasteButton(payloadType: String.self) { strings in
                     guard let pasted = strings.first else { return }
-                    Task { @MainActor in use(pasted) }
+                    Task { @MainActor in
+                        // The link is the guest's key, which Copy Invite on the join page left on the
+                        // general pasteboard, shared with their other devices and kept: once it's
+                        // taken, it goes.
+                        if use(pasted) { InvitePasteboard.clear(ifHolding: pasted) }
+                    }
                 }
                 .buttonBorderShape(.capsule)
                 .frame(maxWidth: .infinity)
@@ -135,14 +140,26 @@ private struct InviteEntryView: View {
         .onChange(of: lock.isLocked) { _, locked in if locked { scanning = false } }
     }
 
-    private func use(_ text: String) {
+    /// Whether `text` was an invite link.
+    @discardableResult
+    private func use(_ text: String) -> Bool {
         do {
             found(.success(try InviteLink.parse(text: text)))
+            return true
         } catch {
             withAnimation { self.error = error.message }
             // The message shows under the field, away from VoiceOver's focus.
             AccessibilityNotification.Announcement(error.message).post()
+            return false
         }
+    }
+}
+
+enum InvitePasteboard {
+    /// Empties the pasteboard if it still holds `text`, the invite link just taken from it. A
+    /// write asks nothing of the person, and the read comes with the paste they just allowed.
+    static func clear(_ pasteboard: UIPasteboard = .general, ifHolding text: String) {
+        if pasteboard.string == text { pasteboard.items = [] }
     }
 }
 

@@ -216,6 +216,21 @@ final class InviteLinkTests: XCTestCase {
         let errors: [InviteLink.ParseError] = [.notAnInvite, .unsupportedVersion, .insecureControl, .missingField("key"), .invalidField("host")]
         for message in errors.map(\.message) { CopyRules.assertNeutral(message) }
     }
+
+    /// The link the guest pasted is their key, and Copy Invite left it on the general
+    /// pasteboard, where Universal Clipboard shares it and nothing expires it: taking it clears
+    /// it. Something copied since stays.
+    func testPastingTheInviteClearsItFromThePasteboard() {
+        let pasteboard = UIPasteboard(name: UIPasteboard.Name("InviteLinkTests.\(UUID().uuidString)"), create: true)!
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        pasteboard.string = "https://ovenlight.app/join#key"
+        InvitePasteboard.clear(pasteboard, ifHolding: "https://ovenlight.app/join#key")
+        XCTAssertNil(pasteboard.string)
+        XCTAssertFalse(pasteboard.hasStrings)
+        pasteboard.string = "Dinner at 7"
+        InvitePasteboard.clear(pasteboard, ifHolding: "https://ovenlight.app/join#key")
+        XCTAssertEqual(pasteboard.string, "Dinner at 7")
+    }
 }
 
 @MainActor
@@ -2008,6 +2023,36 @@ final class AppMenuPlanTests: XCTestCase {
         XCTAssertEqual(people[0].devices, "2 devices")
         XCTAssertEqual(people[1].devices, "1 device")
         XCTAssertEqual(people[1].id, "pKim")
+    }
+
+    /// A name that reads like one already there is its namesake, as the connector compares them:
+    /// the iPhone's check can't pass what the connector refuses after Face ID.
+    func testNamesakesAreFoundAsTheConnectorReadsNames() {
+        let list = AdminGuestList(guests: [guest("Sam Ōno"), guest("Kim")], invites: [invite("Lee Park")])
+        for typed in ["sam ōno", "Sam\u{200B} Ōno", "Sam\u{FE0F}\u{00A0}\u{3000}Ōno", "Sam   O\u{0304}no", "Sam\u{2800}Ōno", "KI\u{3164}M",
+                      "  Lee\u{2009}Park ", "Kim\u{034F}"] {
+            XCTAssertNotNil(GuestPerson.namesake(of: typed, in: list), typed)
+        }
+        XCTAssertEqual(GuestPerson.namesake(of: "Sam\u{200B} Ōno", in: list)?.id, "pSam Ōno")
+        for typed in ["Sam", "SamŌno", "Kimm", "Lee"] {
+            XCTAssertNil(GuestPerson.namesake(of: typed, in: list), typed)
+        }
+    }
+
+    /// With several computers, each is headed as Pilot Light names it, never by an app node's
+    /// MagicDNS name.
+    func testAComputerIsHeadedByItsNameElseItsApps() throws {
+        let app = { (slug: String) in AdminApp(slug: slug, name: slug.capitalized, url: "https://\(slug).t.ts.net/", online: true, shareable: true, guests: 0) }
+        let machine = OwnerSharing.Machine(adminHost: "coach.t.ts.net", apps: [app("coach"), app("notes")])
+        func status(_ computer: String?) throws -> PilotLightStore.Computer {
+            var fields: [String: Any] = ["active": false, "refused": false, "apps": []]
+            fields["computer"] = computer
+            return .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: fields)))
+        }
+        XCTAssertEqual(machine.title(computers: ["coach.t.ts.net": try status("Riley’s Mac")]), "Riley’s Mac")
+        XCTAssertEqual(machine.title(computers: ["coach.t.ts.net": try status(nil)]), "The computer with Coach and Notes")
+        XCTAssertEqual(machine.title(computers: ["coach.t.ts.net": .tooOld]), "The computer with Coach and Notes")
+        XCTAssertEqual(machine.title(computers: [:]), "The computer with Coach and Notes")
     }
 
     func testOwnerShareableAppCountsActiveGuestsOfThatApp() {
