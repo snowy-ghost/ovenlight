@@ -201,8 +201,6 @@ final class NavigationPolicyTests: XCTestCase {
                                               inStarter: false, controlHosts: InviteLink.tailscalePagesCantOpenHosts), .allow)
     }
 
-    /// A page-opened Safari view shares the data of Ovenlight's sign-in, so launch clears what
-    /// an earlier run left, unless the sign-in or Machines page is up and still needs it.
     /// RFC 8215's local-use NAT64 prefix never names a public destination, and its IPv4 address
     /// sits wherever the prefix length puts it: all of 64:ff9b:1::/48 is refused, public IPv4 inside or not.
     func testLocalUseNAT64AddressesAreRefused() {
@@ -215,6 +213,8 @@ final class NavigationPolicyTests: XCTestCase {
         }
     }
 
+    /// A page-opened Safari view shares the data of Ovenlight's sign-in, so launch clears what
+    /// an earlier run left, unless the sign-in or Machines page is up and still needs it.
     func testLaunchClearsTheSafariViewDataUnlessATailscaleSheetIsUp() {
         let saved = SafariView.forgetTailscaleSession
         defer { SafariView.forgetTailscaleSession = saved }
