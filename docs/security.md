@@ -484,7 +484,8 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   generic alert ("Ovenlight", "New notification") that the iPhone replaces once it opens
   the message. To Google, only the sealed message as data, which the Android phone opens
   and shows itself.
-  Never an app's name, the text or who it's from. The relay also keeps, for 30 days, a
+  Never an app's name or the text. The relay knows which computer sent it, by its random
+  ID, and the purchase that pays for it. It also keeps, for 30 days, a
   hash of each address a connector sent alerts to, to hold its notifications to 15 phones,
   with 5 more places kept for the owner's sleep alerts. A guest's device can use up the 15
   by registering new addresses, but not the 5, and an address keeps
