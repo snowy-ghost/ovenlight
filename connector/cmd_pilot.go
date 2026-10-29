@@ -318,6 +318,15 @@ func pilotLine(v *pilotView) string {
 	if v == nil {
 		return "Pilot Light: the running connector predates it; restart it."
 	}
+	if v.TwoOwners != nil {
+		return pilotStanding(v) + " But notifications and the sleep alert reach no phone while this computer's apps are signed in to two " +
+			"Tailscale accounts: `ovenlight doctor` says which."
+	}
+	return pilotStanding(v)
+}
+
+// pilotStanding is pilotLine for a running connector, without what two owners stop.
+func pilotStanding(v *pilotView) string {
 	devices := plural(v.Devices, "phone") + " registered"
 	var alert string
 	switch {

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2874,6 +2876,60 @@ func TestANodeThatFailedToStartWithALoginNamesItsUser(t *testing.T) {
 				t.Errorf("%d check-ins with no node running", n-wantBeats)
 			}
 		})
+	}
+}
+
+// A stray second login, with no owner recorded, is named where the owner looks: the admin
+// API answers two_owners, the status reply's pilot view names the stray app, pilot-light
+// and status say nothing reaches a phone, and doctor fails with the way out.
+func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	coach, notes := d.nodes["coach"], d.nodes["notes"]
+	for n, login := range map[*appNode]string{coach: ownerID.Login, notes: "alex@work.example"} {
+		n.setOwner("")
+		n.mu.Lock()
+		n.tags, n.owner = nil, login
+		n.mu.Unlock()
+	}
+	whoIsAs(coach, ownerID)
+	rec := adminCall(coach, http.MethodGet, "/v1/apps", "")
+	var refusal struct{ Error, Code string }
+	json.NewDecoder(rec.Body).Decode(&refusal)
+	if rec.Code != http.StatusForbidden || refusal.Code != codeTwoOwners || !strings.Contains(refusal.Error, "ovenlight doctor") {
+		t.Errorf("admin API for the first person: %d %+v", rec.Code, refusal)
+	}
+
+	client, server := net.Pipe()
+	defer client.Close()
+	go d.handleControl(server)
+	json.NewEncoder(client).Encode(controlRequest{Cmd: "status"})
+	var reply controlReply
+	if err := json.NewDecoder(client).Decode(&reply); err != nil || reply.PilotLight == nil {
+		t.Fatalf("status reply: %+v %v", reply, err)
+	}
+	two := reply.PilotLight.TwoOwners
+	if two == nil || two.First != ownerID.Login || !slices.Equal(two.Others, []appLogin{{"notes", "alex@work.example"}}) {
+		t.Fatalf("the pilot view's two owners: %+v", two)
+	}
+	if line := pilotLine(reply.PilotLight); !strings.Contains(line, "notifications and the sleep alert reach no phone") || !strings.Contains(line, "ovenlight doctor") {
+		t.Errorf("pilot-light says %q", line)
+	}
+	checks := ownerChecks(reply.PilotLight, &paths{state: d.stateDir})
+	if len(checks) != 1 || checks[0].Status != statusFail || checks[0].App != "notes" || checks[0].Actor != actorPerson ||
+		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "ovenlight unpublish notes") {
+		t.Errorf("doctor: %+v", checks)
+	}
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	d.noteTwoOwners()
+	d.noteTwoOwners() // the log says it once, as it begins
+	log.SetOutput(os.Stderr)
+	if n := strings.Count(logs.String(), "signed in to two Tailscale accounts (notes as alex@work.example, the rest as alex@example.com)"); n != 1 {
+		t.Errorf("logged %d times: %s", n, logs.String())
 	}
 }
 

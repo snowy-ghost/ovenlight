@@ -331,6 +331,9 @@ type pilotView struct {
 	MailboxHeldFor   string     `json:"mailboxHeldFor,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
+	// TwoOwners is set while two people's nodes leave this computer no owner, so its
+	// notifications and sleep alert reach no phone (see oneOwnerLocked).
+	TwoOwners *twoOwners `json:"twoOwners,omitempty"`
 }
 
 func (p *pilot) view() pilotView {
@@ -369,7 +372,7 @@ func (d *daemon) pilotView() pilotView {
 	for _, app := range d.config().Apps {
 		slugs = append(slugs, app.Slug)
 	}
-	v.Apps = d.pilot.counts.view(slugs)
+	v.Apps, v.TwoOwners = d.pilot.counts.view(slugs), d.oneOwner().two
 	tooLarge := d.pilot.box.tooLargeApps()
 	for i := range v.Apps {
 		v.Apps[i].TooLarge = tooLarge[v.Apps[i].Slug]
@@ -1471,6 +1474,7 @@ func (d *daemon) ownerPendingLocked(cfg Config) bool {
 type oneOwner struct {
 	login string // "" for no one
 	known bool
+	two   *twoOwners // the two people, when theirs leave it no one
 }
 
 // is reports whether userID is the computer's one owner, known by now.
@@ -1490,10 +1494,10 @@ func (d *daemon) oneOwnerLocked() oneOwner {
 		return oneOwner{}
 	}
 	owner, two := d.nodesOwnerLocked(d.cfg)
-	if d.cfg.Owner == "" && !two && d.ownerPendingLocked(d.cfg) {
+	if d.cfg.Owner == "" && two == nil && d.ownerPendingLocked(d.cfg) {
 		return oneOwner{}
 	}
-	return oneOwner{owner, true}
+	return oneOwner{owner, true, two}
 }
 
 // oneOwner is oneOwnerLocked, taking d.mu.

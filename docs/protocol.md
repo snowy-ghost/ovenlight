@@ -78,6 +78,7 @@ text with the header only.
 | `other_person` | the device belongs to another guest |
 | `name_taken` | a group invite claimed under a name taken here (see `POST /__ovenlight/claim`) |
 | `owner_only` | the admin API refused someone other than the owner; on port 443, a caller who is neither the owner nor a guest of this app |
+| `two_owners` | the admin API refused everyone: with no owner recorded, the apps' nodes are signed in to two Tailscale accounts, so the computer has no owner (`ovenlight doctor` names the app) |
 | `unknown_caller` | the node doesn't know the calling device yet; worth another try |
 | `not_found` | no such route, invite, guest, guest device or screenshot, or a guest name that matches several people |
 | `bad_request` | a malformed body, the wrong method, the wrong `Host`, a missing `X-Ovenlight-Request`, a cross-site request, an upgrade other than WebSocket, a group invite claimed without a name, a refused move, or a refused invite, a failed Tailscale API call included |
@@ -319,7 +320,8 @@ JSON, for the owner's Ovenlight only: an untagged device of the computer's one o
 recorded one, or else the one user every app's node names), by WhoIs. Anyone else, a
 second person's node included, gets 403 `owner_only`, and the tailnet policy closes the
 port to guests as well. With no owner recorded, it answers 503 `unavailable` while a node
-that is starting may still name another person. Requests that change something need the
+that is starting may still name another person, and 403 `two_owners` to both people while
+the apps' nodes are signed in to two Tailscale accounts. Requests that change something need the
 header `X-Ovenlight-Request: 1`, which a web page can't add to a cross-site request without a
 CORS preflight the API never grants.
 

@@ -350,8 +350,11 @@ func (n *appNode) refreshStatus() bool {
 // The owner's name as apps are shown it, when the network map has their profile, is
 // noted from the start, before any request of theirs.
 func (n *appNode) applyStatus(st *ipnstate.Status) bool {
-	named, ownerShown := false, ""
+	named, ownerShown, ownerChanged := false, "", false
 	defer func() {
+		if ownerChanged && n.host != nil {
+			n.host.noteTwoOwners()
+		}
 		if named && n.host != nil {
 			n.host.pilot.pokeMailbox()
 		}
@@ -421,6 +424,7 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 		if owner != n.owner && owner != "" {
 			n.logf("owner is %s", owner)
 		}
+		ownerChanged = owner != n.owner
 		n.owner, n.ownerName = owner, ownerName
 	}
 	if login := cmp.Or(n.cfgOwner, n.owner); login != "" {
