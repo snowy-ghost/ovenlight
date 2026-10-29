@@ -360,6 +360,20 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(down.interruptionLevel, .active, "the alert sounds")
     }
 
+    /// A computer whose clock runs a few minutes ahead: an older alert that comes late still
+    /// shows what is newer, not itself as news.
+    func testALateAlertFromAClockAFewMinutesAheadStillShowsWhatIsNewer() throws {
+        let (render, cleanup) = try sleepAlerts(#function)
+        defer { cleanup() }
+        let now = Date(timeIntervalSince1970: 1_760_301_300)
+        let up = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u1", "at": \#(1_760_301_300 + 60)}"#, now)
+        let late = try render(#"{"v": 1, "kind": "down", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k1", "id": "d1", "at": \#(1_760_301_300 + 30)}"#,
+                              now.addingTimeInterval(5))
+        XCTAssertEqual(late.title, up.title)
+        XCTAssertEqual(late.interruptionLevel, .passive)
+        XCTAssertNil(late.sound)
+    }
+
     func testSeenForgetsAfterADay() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.seen"))
         defaults.removePersistentDomain(forName: "PushTests.seen")

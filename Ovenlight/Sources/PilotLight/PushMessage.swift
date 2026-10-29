@@ -175,10 +175,12 @@ extension PushSeen {
         return newest.at > sent || (allClear && newest.at == sent) ? newest : nil
     }
 
-    /// Notes what was shown for `key`: from a clock ahead of the phone's, as sent now.
+    /// Notes what was shown for `key`: from a clock ahead of the phone's by more than the
+    /// slack a relay's may be (`quietSlack`), as sent that far ahead. A few minutes ahead
+    /// stays as sent, so an older message that comes late is still older than this one.
     func shown(_ key: String, at: Date, title: String, body: String, now: Date) {
         var all = newest(now: now)
-        let sent = min(at.timeIntervalSince1970, now.timeIntervalSince1970)
+        let sent = min(at.timeIntervalSince1970, now.timeIntervalSince1970 + PushPresentation.quietSlack)
         if let held = all[key], held.at > sent { return }
         all[key] = Newest(at: sent, title: title, body: body)
         defaults.set(try? JSONEncoder().encode(all), forKey: Self.newestKey)
