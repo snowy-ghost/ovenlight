@@ -2711,6 +2711,15 @@ func TestOwnerNameIsTheOneOwners(t *testing.T) {
 	}
 }
 
+// A blank Braille pattern reads as a space: it neither makes a name differ nor pads one.
+func TestNameKeyBrailleBlank(t *testing.T) {
+	for a, b := range map[string]string{"Sam\u2800Lee": "Sam Lee", "\u2800Sam\u2800": "Sam", "Sam\u2800 \u2800Lee": "Sam Lee"} {
+		if !sameName(a, b) {
+			t.Errorf("%q reads differently from %q", a, b)
+		}
+	}
+}
+
 // A guest's name is refused when it could read as another, or shows as nothing.
 func TestValidGuestName(t *testing.T) {
 	for name, want := range map[string]string{
@@ -2721,6 +2730,8 @@ func TestValidGuestName(t *testing.T) {
 		"Bob\u2028Admin":    "breaks a line",
 		"Bob\u2029Admin":    "breaks a line",
 		"\u3164":            "no visible characters",
+		"\u2800":            "no visible characters",
+		"\u2800 \u2800":     "no visible characters",
 		"\u200b":            "no visible characters",
 		"\u2060\u2060":      "no visible characters",
 		"Bob\x1b[2K":        "control characters",

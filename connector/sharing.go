@@ -627,13 +627,16 @@ func sameName(a, b string) bool { return strings.EqualFold(nameKey(a), nameKey(b
 
 // nameKey is a name as it reads, for comparing only, never to keep: without the
 // characters that don't show (format characters, variation selectors, the other
-// default-ignorable ones, such as the Hangul fillers), every run of spaces of any kind as
-// one plain space, trimmed, and composed (NFC) last, so a mark kept apart by a dropped
-// character composes too.
+// default-ignorable ones, such as the Hangul fillers), every run of spaces of any kind,
+// and U+2800 (Braille Pattern Blank), which shows as one, as one plain space, trimmed,
+// and composed (NFC) last, so a mark kept apart by a dropped character composes too.
 func nameKey(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+		switch {
+		case unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
 			return -1
+		case r == '\u2800':
+			return ' ' // a Braille pattern, not a space, that shows as one
 		}
 		return r
 	}, s)
