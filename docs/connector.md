@@ -467,7 +467,8 @@ hours end, and then wait for two check-ins and a minute, so a restart that comes
 brings none. One that doesn't, such as a Mac waiting at its login window, brings the
 alert about 26 minutes after it stopped. On Windows, a computer restart or a Stop ends
 the connector with no last check-in, so the alert comes on the usual schedule. Uninstalling
-the connector ends the watch, so no alert follows. `ovenlight pilot-light` says when the
+the connector ends the watch, so no alert follows, and so does an update that fails its
+trial and goes back, until a release with Pilot Light checks in again. `ovenlight pilot-light` says when the
 relay turns this computer away.
 
 The alert is on unless the computer runs on a battery and sleeps when its lid closes, as
