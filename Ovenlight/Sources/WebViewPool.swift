@@ -811,10 +811,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         return true
     }
 
-    /// `url`, when it's an address of the app's own.
+    /// `url`, when it's an address of the app's own. Not a blob of the app's origin, which
+    /// names a page's data rather than a page to go back to.
     private func appsOwn(_ url: URL) -> URL? {
-        url.scheme == "https" && Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(app.host)
-            && [nil, 443].contains(url.port) ? url : nil
+        url.scheme?.lowercased() != "blob" && NavigationPolicy.isAppOrigin(url, app.startURL) ? url : nil
     }
 
     /// Loads the first of `pages` the copy holds, or the start page, and returns it.

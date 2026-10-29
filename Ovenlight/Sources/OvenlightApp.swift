@@ -201,7 +201,7 @@ final class Router: ObservableObject {
     static func page(_ path: String?, of app: WebApp) -> URL? {
         guard let path, path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("\\"),
               let url = URL(string: path, relativeTo: app.startURL)?.absoluteURL,
-              url.scheme == app.startURL.scheme, url.host == app.startURL.host, url.port == app.startURL.port else { return nil }
+              NavigationPolicy.isAppOrigin(url, app.startURL) else { return nil }
         return url
     }
 
