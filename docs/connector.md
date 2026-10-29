@@ -168,7 +168,8 @@ own tailnet; apps on other people's computers come by invite.
 ### Keep Warm
 
 Ovenlight keeps a copy of each of your apps on your phone, and opens it, read-only, while
-this computer is asleep or offline. The copy holds the pages and data you opened, as the
+this computer is asleep or offline. That needs a connector newer than 1.1.2, which arrives
+by itself while [updates](#update) are on. The copy holds the pages and data you opened, as the
 app answered them for you. [app-contract.md](app-contract.md#keep-warm-copies) says what
 goes in it, and `--keep-warm` says whose phones keep one:
 
@@ -439,7 +440,7 @@ app at its new address, and its tiles for the old ones stop opening, so remove t
 
 With Pilot Light, a subscription you buy in Ovenlight on your phone (Settings, Pilot
 Light), your apps can notify the people who use them, and this computer tells your
-phone when it can't be reached.
+phone when it can't be reached. Like Keep Warm, it needs a connector newer than 1.1.2.
 
 ```sh
 ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --path /tonight
