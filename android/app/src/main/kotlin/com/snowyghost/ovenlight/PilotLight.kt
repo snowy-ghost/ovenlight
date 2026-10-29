@@ -91,7 +91,8 @@ data class PilotLightStatus(
                 sleepAlert = bool("alerts")?.let { on ->
                     SleepAlert(
                         on, byDefault = bool("alertsDefault") ?: return@let null, quiet = QuietHours.decode(fields["quiet"]),
-                        utcOffset = runCatching { fields.int("utcOffset")?.toInt() }.getOrNull(),
+                        // Within a day either way, in minutes: another can't be a zone, and the zone label prints it.
+                        utcOffset = runCatching { fields.int("utcOffset")?.takeIf { it in -1440..1440 }?.toInt() }.getOrNull(),
                     )
                 },
                 computer = fields.string("computer")?.takeIf { it.isNotBlank() },
