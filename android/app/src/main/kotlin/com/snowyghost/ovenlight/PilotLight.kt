@@ -409,9 +409,6 @@ class PilotLightStore(
      */
     val notificationQuestion: StateFlow<String?> = mutableNotificationQuestion
 
-    /** Purchases this launch asked notifications for, so a refusal isn't asked again. */
-    private val asked = mutableSetOf<String>()
-
     /** A purchase whose test didn't go yet, for want of an address: kept across launches, since push may start only in a later one. */
     private var testOwed: String?
         get() = preferences.getString(TEST_OWED_KEY)
@@ -575,7 +572,9 @@ class PilotLightStore(
     private suspend fun purchased(proof: String) {
         if (preferences.getString(PilotLightTest.SENT_KEY) == proof) return
         if (notificationsAllowed()) return test(proof)
-        if (!asked.add(proof)) return
+        // Once per purchase, ever: a refusal isn't asked again in a later launch.
+        if (preferences.getString(ASKED_KEY) == proof) return
+        preferences.putString(ASKED_KEY, proof)
         mutableNotificationQuestion.value = proof
     }
 
@@ -845,6 +844,9 @@ class PilotLightStore(
         const val HEARD_NONE_KEY = "pilotLight.playHeardNone"
         const val BOUGHT_HERE_KEY = "pilotLight.playBoughtHere"
         const val TEST_OWED_KEY = "pilotLight.testOwed"
+
+        /** The purchase Android's notification question was asked for. */
+        const val ASKED_KEY = "pilotLight.notificationsAsked"
         const val ACTIVE_KEY = "pilotLight.activeComputers"
 
         /**

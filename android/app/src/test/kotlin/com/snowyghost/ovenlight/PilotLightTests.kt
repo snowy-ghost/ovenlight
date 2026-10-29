@@ -1072,6 +1072,24 @@ class PilotLightTests {
         testHeld?.complete(Unit)
     }
 
+    /** A refusal at purchase isn't asked again by a later launch that restores the same purchase. */
+    @Test
+    fun testARefusedNotificationQuestionIsntAskedInALaterLaunch() = runTest {
+        allowed = false
+        val first = store(FakeComputers("a.ts.net" to off))
+        first.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("play:t1", first.notificationQuestion.value)
+        first.notificationsAnswered(false)
+        owned = listOf(purchase("t1", acknowledged = true))
+        val relaunched = store(FakeComputers("a.ts.net" to off))
+        relaunched.opened(emptyList())
+        runCurrent()
+        assertNull("asked once per purchase, ever", relaunched.notificationQuestion.value)
+        assertEquals(emptyList<String>(), tests)
+    }
+
     /** The launcher's card shows in one launch only, as the iPhone's tip shows once, and goes when closed. */
     @Test
     fun testTheCardShowsInOneLaunchOnly() = runTest {
