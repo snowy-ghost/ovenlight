@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -50,9 +51,12 @@ type daemon struct {
 	cfg      Config
 	loaded   bool // cfg was read from the config file, so apps missing from it are unpublished
 	noConfig bool // the last reload found no config file (logged once)
-	// failed is the apps whose node failed to start with no login on disk: it names no
-	// one until a later reload starts it.
-	failed map[string]bool
+	// failed is the apps whose node failed to start, each with the login its state on
+	// disk names (see nodeLogin), until a later reload starts it again.
+	failed map[string]string
+	// twoLogged is whether two people's nodes left the connector no owner when it last
+	// looked (see noteTwoOwners).
+	twoLogged bool
 
 	apiMu     sync.Mutex
 	apiClient controlAPI
@@ -227,15 +231,14 @@ func (d *daemon) servingApps(now time.Time) []string {
 }
 
 // signedOut reports whether every published app's node waits for a person to sign it in
-// again, so the computer serves nobody. With no apps, it doesn't.
+// again or failed to start, so the computer serves nobody. With no apps, it doesn't.
 func (d *daemon) signedOut(now time.Time) bool {
-	nodes := d.snapshot()
-	for _, n := range nodes {
+	for _, n := range d.snapshot() {
 		if !n.signedOut(now) {
 			return false
 		}
 	}
-	return len(nodes) > 0
+	return len(d.config().Apps) > 0
 }
 
 // errLocked is lockFile's answer when another process holds the lock.
@@ -372,14 +375,12 @@ func (d *daemon) reload() error {
 		if err := n.start(); err != nil {
 			log.Printf("[%s] can't start its node: %v", app.Slug, err)
 			n.dropUnusedKey()
-			if !nodeLoggedIn(n.dir) {
-				d.mu.Lock()
-				if d.failed == nil {
-					d.failed = map[string]bool{}
-				}
-				d.failed[app.Slug] = true
-				d.mu.Unlock()
+			d.mu.Lock()
+			if d.failed == nil {
+				d.failed = map[string]string{}
 			}
+			d.failed[app.Slug] = nodeLogin(n.dir)
+			d.mu.Unlock()
 			continue
 		}
 		d.mu.Lock()
@@ -387,6 +388,7 @@ func (d *daemon) reload() error {
 		d.mu.Unlock()
 		log.Printf("[%s] published %q -> 127.0.0.1:%d", app.Slug, app.Name, app.Port)
 	}
+	d.noteTwoOwners()
 	d.deleteUnpublishedCopies()
 	d.sweepCopies()
 	d.sweepPush(nil)
@@ -426,25 +428,70 @@ func (d *daemon) appOwner(cfg Config) string {
 	return owner
 }
 
-// nodesOwnerLocked is appOwner, and whether two people's untagged nodes share the
-// connector, with no owner recorded, so no one owns all its apps. d.mu is held.
-func (d *daemon) nodesOwnerLocked(cfg Config) (owner string, two bool) {
+// nodesOwnerLocked is appOwner, and, with no owner recorded, the two people whose
+// untagged nodes share the connector, when they do, so no one owns all its apps. A node
+// that failed to start counts as the login its state names. d.mu is held.
+func (d *daemon) nodesOwnerLocked(cfg Config) (owner string, two *twoOwners) {
 	if cfg.Owner != "" {
-		return cfg.Owner, false
+		return cfg.Owner, nil
 	}
-	for _, n := range d.nodes {
-		n.mu.Lock()
-		user := n.owner
-		n.mu.Unlock()
-		if user == "" {
-			continue
+	var others []appLogin
+	for _, app := range cfg.Apps {
+		user := d.failed[app.Slug]
+		if n := d.nodes[app.Slug]; n != nil {
+			n.mu.Lock()
+			user = n.owner
+			n.mu.Unlock()
 		}
-		if owner != "" && !policy.EqualFoldASCII(user, owner) {
-			return "", true
+		switch {
+		case user == "":
+		case owner == "":
+			owner = user
+		case !policy.EqualFoldASCII(user, owner):
+			others = append(others, appLogin{app.Slug, user})
 		}
-		owner = user
 	}
-	return owner, false
+	if others != nil {
+		return "", &twoOwners{owner, others}
+	}
+	return owner, nil
+}
+
+// noteTwoOwners logs when two people's nodes come to leave the connector no owner.
+func (d *daemon) noteTwoOwners() {
+	d.mu.Lock()
+	_, two := d.nodesOwnerLocked(d.cfg)
+	begins := two != nil && !d.twoLogged
+	d.twoLogged = two != nil
+	d.mu.Unlock()
+	if begins {
+		log.Printf("this computer's apps are signed in to two Tailscale accounts (%s), so no one owns it: the admin API turns both away, "+
+			"and notifications and the sleep alert reach no phone. `ovenlight doctor` says how to fix it", two)
+	}
+}
+
+// twoOwners is two people's untagged app nodes on a connector with no owner recorded,
+// which leave it no owner: First is the person behind the first such app in the config,
+// and Others the apps signed in as anyone else.
+type twoOwners struct {
+	First  string     `json:"first"`
+	Others []appLogin `json:"others"`
+}
+
+// appLogin is an app whose untagged node is signed in as Login.
+type appLogin struct {
+	Slug  string `json:"slug"`
+	Login string `json:"login"`
+}
+
+// String names each app and its login: "notes as sam@example.com, the rest as
+// alex@example.com".
+func (t *twoOwners) String() string {
+	var b strings.Builder
+	for _, o := range t.Others {
+		fmt.Fprintf(&b, "%s as %s, ", o.Slug, o.Login)
+	}
+	return b.String() + "the rest as " + t.First
 }
 
 // restartApp stops the app's process and starts it again, as published.

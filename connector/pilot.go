@@ -334,6 +334,9 @@ type pilotView struct {
 	MailboxHeldFor   string     `json:"mailboxHeldFor,omitempty"`
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
+	// TwoOwners is set while two people's nodes leave this computer no owner, so its
+	// notifications and sleep alert reach no phone (see oneOwnerLocked).
+	TwoOwners *twoOwners `json:"twoOwners,omitempty"`
 }
 
 func (p *pilot) view() pilotView {
@@ -372,7 +375,7 @@ func (d *daemon) pilotView() pilotView {
 	for _, app := range d.config().Apps {
 		slugs = append(slugs, app.Slug)
 	}
-	v.Apps = d.pilot.counts.view(slugs)
+	v.Apps, v.TwoOwners = d.pilot.counts.view(slugs), d.oneOwner().two
 	tooLarge := d.pilot.box.tooLargeApps()
 	for i := range v.Apps {
 		v.Apps[i].TooLarge = tooLarge[v.Apps[i].Slug]
@@ -965,15 +968,6 @@ func sameUser(a, b string) bool {
 	return policy.EqualFoldASCII(a, b)
 }
 
-// stillReaches reports whether a registration's device may still have the app's
-// notifications: the owner's, while they own it, or a guest's, while they're a guest.
-func (d *daemon) stillReaches(reg push.Registration, app App, owner string) bool {
-	if reg.Owner {
-		return owner == "" || sameUser(reg.UserID, owner)
-	}
-	return app.Shareable && d.sh.guestFor(reg.Device, app.Slug) != nil
-}
-
 // personOf is who a registration's device reaches its app as now, by user ID: the owner's
 // login it registered as, or the guest's person, which a move changes, so it's read from
 // the sharing state rather than kept. "" is no one.
@@ -987,7 +981,9 @@ func (d *daemon) personOf(reg push.Registration) string {
 	return ""
 }
 
-// reachesApp is whether a registration's device still reaches its app, published in cfg.
+// reachesApp is whether a registration's device still reaches its app, published in cfg,
+// so it may still have the app's notifications: the owner's, while they own it, or a
+// guest's, while they're a guest.
 func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
 	owners := map[string]string{}
 	for _, n := range d.snapshot() {
@@ -995,7 +991,14 @@ func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
 	}
 	return func(reg push.Registration) bool {
 		app, ok := cfg.Find(reg.App)
-		return ok && d.stillReaches(reg, app, owners[reg.App])
+		switch {
+		case !ok:
+			return false
+		case reg.Owner:
+			owner := owners[reg.App]
+			return owner == "" || sameUser(reg.UserID, owner)
+		}
+		return app.Shareable && d.sh.guestFor(reg.Device, app.Slug) != nil
 	}
 }
 
@@ -1455,14 +1458,14 @@ func (d *daemon) ownerDevices() (devices []push.Registration, known bool) {
 }
 
 // ownerPendingLocked reports whether an app's node may yet name its user, as after a
-// start: one not running yet (unless it failed to start with no login), or with no
-// network map this run while it waits for no person to sign it in. One that waits never
-// names it, and if it had a login, signedOut holds the check-ins, so the relay's watch
-// sends the alert. d.mu is held.
+// start: one not running yet (unless it failed to start, when its state names it), or
+// with no network map this run while it waits for no person to sign it in. One that waits
+// never names it, and if it had a login, signedOut holds the check-ins, so the relay's
+// watch sends the alert. d.mu is held.
 func (d *daemon) ownerPendingLocked(cfg Config) bool {
 	for _, app := range cfg.Apps {
 		n := d.nodes[app.Slug]
-		if n == nil && d.failed[app.Slug] {
+		if _, failed := d.failed[app.Slug]; n == nil && failed {
 			continue
 		}
 		if n == nil {
@@ -1482,6 +1485,7 @@ func (d *daemon) ownerPendingLocked(cfg Config) bool {
 type oneOwner struct {
 	login string // "" for no one
 	known bool
+	two   *twoOwners // the two people, when theirs leave it no one
 }
 
 // is reports whether userID is the computer's one owner, known by now.
@@ -1501,10 +1505,10 @@ func (d *daemon) oneOwnerLocked() oneOwner {
 		return oneOwner{}
 	}
 	owner, two := d.nodesOwnerLocked(d.cfg)
-	if d.cfg.Owner == "" && !two && d.ownerPendingLocked(d.cfg) {
+	if d.cfg.Owner == "" && two == nil && d.ownerPendingLocked(d.cfg) {
 		return oneOwner{}
 	}
-	return oneOwner{owner, true}
+	return oneOwner{owner, true, two}
 }
 
 // oneOwner is oneOwnerLocked, taking d.mu.

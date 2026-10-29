@@ -139,17 +139,43 @@ func nodeLoggedIn(dir string) bool { return len(nodeIDs(dir)) > 0 }
 // login profiles in its state. They tell this computer's node from another connector's
 // node for an app of the same slug, which carries the same tag.
 func nodeIDs(dir string) []string {
-	data, err := jsonfile.ReadFile(filepath.Join(dir, "tailscaled.state"))
-	var state map[string][]byte
-	var profiles map[string]struct{ NodeID string }
-	if err != nil || json.Unmarshal(data, &state) != nil || json.Unmarshal(state["_profiles"], &profiles) != nil {
-		return nil
-	}
 	var ids []string
+	profiles, _ := nodeProfiles(dir)
 	for _, p := range profiles {
 		ids = append(ids, p.NodeID)
 	}
 	return ids
+}
+
+// nodeLogin is the Tailscale login the node in dir is logged in as, by the current
+// profile in its state, or its only one: "" when it never logged in or is tagged, which
+// tsnet saves as the user tagged-devices.
+func nodeLogin(dir string) string {
+	profiles, current := nodeProfiles(dir)
+	for _, p := range profiles {
+		if login := p.UserProfile.LoginName; (p.Key == current || len(profiles) == 1) && login != "tagged-devices" {
+			return login
+		}
+	}
+	return ""
+}
+
+// nodeProfiles is the login profiles in the state of the node in dir, none when it
+// can't be read, and the key of the current one.
+func nodeProfiles(dir string) (profiles map[string]nodeProfile, current string) {
+	data, err := jsonfile.ReadFile(filepath.Join(dir, "tailscaled.state"))
+	var state map[string][]byte
+	if err != nil || json.Unmarshal(data, &state) != nil || json.Unmarshal(state["_profiles"], &profiles) != nil {
+		return nil, ""
+	}
+	return profiles, string(state["_current-profile"])
+}
+
+// nodeProfile is what the connector reads of an ipn.LoginProfile.
+type nodeProfile struct {
+	NodeID      string
+	Key         string
+	UserProfile struct{ LoginName string }
 }
 
 func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode {
@@ -324,8 +350,11 @@ func (n *appNode) refreshStatus() bool {
 // The owner's name as apps are shown it, when the network map has their profile, is
 // noted from the start, before any request of theirs.
 func (n *appNode) applyStatus(st *ipnstate.Status) bool {
-	named, ownerShown := false, ""
+	named, ownerShown, ownerChanged := false, "", false
 	defer func() {
+		if ownerChanged && n.host != nil {
+			n.host.noteTwoOwners()
+		}
 		if named && n.host != nil {
 			n.host.pilot.pokeMailbox()
 		}
@@ -395,6 +424,7 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 		if owner != n.owner && owner != "" {
 			n.logf("owner is %s", owner)
 		}
+		ownerChanged = owner != n.owner
 		n.owner, n.ownerName = owner, ownerName
 	}
 	if login := cmp.Or(n.cfgOwner, n.owner); login != "" {

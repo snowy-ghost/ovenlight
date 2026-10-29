@@ -1050,6 +1050,17 @@ func TestNodeLoggedIn(t *testing.T) {
 			t.Errorf("%s: %v", slug, got)
 		}
 	}
+	// Its login is the current profile's: a node signed in again as someone else keeps
+	// the old profile too.
+	write("blog", map[string][]byte{"_current-profile": []byte("profile-2"), "_profiles": []byte(`{
+		"p1": {"ID": "p1", "Key": "profile-1", "UserProfile": {"LoginName": "sam@example.com"}},
+		"p2": {"ID": "p2", "Key": "profile-2", "UserProfile": {"LoginName": "alex@example.com"}}}`)})
+	write("shop", map[string][]byte{"_profiles": []byte(`{"p1": {"ID": "p1", "Key": "profile-1", "UserProfile": {"LoginName": "tagged-devices"}}}`)})
+	for slug, want := range map[string]string{"blog": "alex@example.com", "shop": "", "coach": "", "notes": ""} {
+		if got := nodeLogin(nodeDir(state, slug)); got != want {
+			t.Errorf("%s's login: %q, want %q", slug, got, want)
+		}
+	}
 	// Without a login link yet, doctor says where it will be.
 	reply := &controlReply{Apps: []NodeStatus{{appInfo: appInfo{Slug: "coach"}, State: "needs-login"}}}
 	if c := nodeChecks(App{Name: "Coach", Slug: "coach", Port: 4317}, reply, &paths{})[0]; strings.Contains(c.Fix, "Open  ") || strings.Contains(c.Fix, "Open -") || !strings.Contains(c.Fix, "ovenlight status") {

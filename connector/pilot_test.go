@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2188,6 +2190,10 @@ func TestResolvePeople(t *testing.T) {
 	if _, err := d.resolvePeople(app, owner, []string{"Kim"}); err == nil || !strings.Contains(err.Error(), "nobody called") {
 		t.Fatalf("unknown: %v", err)
 	}
+	// The person ID ovenlight guests prints, as share, revoke and guests --move take it.
+	if got, err := d.resolvePeople(app, owner, []string{strings.TrimPrefix(sam, "guest:")}); err != nil || !slices.Equal(got, []string{sam}) {
+		t.Fatalf("a person ID: %v, %v", got, err)
+	}
 	// A name with a character that doesn't show, as a group joiner may give, is found as
 	// revoke and share find it (see sameName).
 	d.sh.mu.Lock()
@@ -2788,6 +2794,146 @@ func TestANodeThatFailedToStartDoesntHoldTheAdminAPI(t *testing.T) {
 	}
 	if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != http.StatusOK {
 		t.Errorf("with notes's node not started: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A node that failed to start names whoever its state on disk names, so it neither holds
+// the owner unknown nor drops out of the two-person check: the owner's keeps the check-ins
+// and the admin API going, and a second person's makes the computer no one's.
+func TestANodeThatFailedToStartWithALoginNamesItsUser(t *testing.T) {
+	for _, c := range []struct {
+		login string
+		owner bool
+	}{{ownerID.Login, true}, {"sam@example.com", false}} {
+		t.Run(c.login, func(t *testing.T) {
+			d, relay, clock := pilotDaemon(t)
+			coach := d.nodes["coach"]
+			d.mu.Lock()
+			d.cfg.Owner = ""
+			cfg := d.cfg
+			d.mu.Unlock()
+			coach.setOwner("")
+			coach.mu.Lock()
+			coach.tags, coach.owner, coach.reached = nil, ownerID.Login, true
+			coach.mu.Unlock()
+			if rec := register(coach, ownerID, newDevice(t, "a1").body(true)); rec.Code != http.StatusOK {
+				t.Fatalf("registering: %d %s", rec.Code, rec.Body)
+			}
+			d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+
+			dir := nodeDir(d.stateDir, "notes")
+			profiles := fmt.Sprintf(`{"p1": {"NodeID": "nNotes", "UserProfile": {"LoginName": %q}}}`, c.login)
+			state, _ := json.Marshal(map[string][]byte{"_profiles": []byte(profiles)})
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "tailscaled.state"), state, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0o500); err != nil { // tsnet can't write its state, so the node can't start
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(dir, 0o700) })
+			cfg.Apps = append(cfg.Apps, App{Name: "Notes", Slug: "notes", Port: 4400})
+			if err := cfg.Save(d.configPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.reload(); err != nil {
+				t.Fatal(err)
+			}
+			if d.node("notes") != nil {
+				t.Fatal("notes's node started")
+			}
+
+			devices, known := d.ownerDevices()
+			wantDevices, wantAdmin, wantBeats := 0, http.StatusForbidden, 0
+			if c.owner {
+				wantDevices, wantAdmin, wantBeats = 1, http.StatusOK, 3
+			}
+			if !known || len(devices) != wantDevices {
+				t.Errorf("the sleep alert goes to %d devices (known %v), want %d", len(devices), known, wantDevices)
+			}
+			for range 3 {
+				d.heartbeat()
+				clock.add(10 * time.Minute)
+			}
+			if n := len(relay.calls("/v1/heartbeat")); n != wantBeats {
+				t.Errorf("%d check-ins over 30 minutes, want %d", n, wantBeats)
+			}
+			if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != wantAdmin {
+				t.Errorf("admin API: %d %s, want %d", rec.Code, rec.Body, wantAdmin)
+			}
+			if !c.owner {
+				return
+			}
+			// With every app's node down, the computer serves nobody: the check-ins stop,
+			// so the relay's watch sends the alert.
+			d.mu.Lock()
+			delete(d.nodes, "coach")
+			d.failed["coach"] = ownerID.Login
+			d.mu.Unlock()
+			for range 3 {
+				d.heartbeat()
+				clock.add(10 * time.Minute)
+			}
+			if n := len(relay.calls("/v1/heartbeat")); n != wantBeats {
+				t.Errorf("%d check-ins with no node running", n-wantBeats)
+			}
+		})
+	}
+}
+
+// A stray second login, with no owner recorded, is named where the owner looks: the admin
+// API answers two_owners, the status reply's pilot view names the stray app, pilot-light
+// and status say nothing reaches a phone, and doctor fails with the way out.
+func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	coach, notes := d.nodes["coach"], d.nodes["notes"]
+	for n, login := range map[*appNode]string{coach: ownerID.Login, notes: "alex@work.example"} {
+		n.setOwner("")
+		n.mu.Lock()
+		n.tags, n.owner = nil, login
+		n.mu.Unlock()
+	}
+	whoIsAs(coach, ownerID)
+	rec := adminCall(coach, http.MethodGet, "/v1/apps", "")
+	var refusal struct{ Error, Code string }
+	json.NewDecoder(rec.Body).Decode(&refusal)
+	if rec.Code != http.StatusForbidden || refusal.Code != codeTwoOwners || !strings.Contains(refusal.Error, "ovenlight doctor") {
+		t.Errorf("admin API for the first person: %d %+v", rec.Code, refusal)
+	}
+
+	client, server := net.Pipe()
+	defer client.Close()
+	go d.handleControl(server)
+	json.NewEncoder(client).Encode(controlRequest{Cmd: "status"})
+	var reply controlReply
+	if err := json.NewDecoder(client).Decode(&reply); err != nil || reply.PilotLight == nil {
+		t.Fatalf("status reply: %+v %v", reply, err)
+	}
+	two := reply.PilotLight.TwoOwners
+	if two == nil || two.First != ownerID.Login || !slices.Equal(two.Others, []appLogin{{"notes", "alex@work.example"}}) {
+		t.Fatalf("the pilot view's two owners: %+v", two)
+	}
+	if line := pilotLine(reply.PilotLight); !strings.Contains(line, "notifications and the sleep alert reach no phone") || !strings.Contains(line, "ovenlight doctor") {
+		t.Errorf("pilot-light says %q", line)
+	}
+	checks := ownerChecks(reply.PilotLight, &paths{state: d.stateDir})
+	if len(checks) != 1 || checks[0].Status != statusFail || checks[0].App != "notes" || checks[0].Actor != actorPerson ||
+		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "ovenlight unpublish notes") {
+		t.Errorf("doctor: %+v", checks)
+	}
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	d.noteTwoOwners()
+	d.noteTwoOwners() // the log says it once, as it begins
+	log.SetOutput(os.Stderr)
+	if n := strings.Count(logs.String(), "signed in to two Tailscale accounts (notes as alex@work.example, the rest as alex@example.com)"); n != 1 {
+		t.Errorf("logged %d times: %s", n, logs.String())
 	}
 }
 

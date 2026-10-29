@@ -20,6 +20,7 @@ const (
 	codeOtherPerson   = "other_person"   // the device belongs to another guest
 	codeNameTaken     = "name_taken"     // a group invite's joiner typed the name of someone here
 	codeOwnerOnly     = "owner_only"
+	codeTwoOwners     = "two_owners" // with no owner recorded, the apps' nodes are signed in to two Tailscale accounts
 	codeNotFound      = "not_found"
 	codeBadRequest    = "bad_request"
 	codeRateLimited   = "rate_limited"

@@ -576,6 +576,9 @@ func runDoctor(cfg *Config, stateDir, configPath string) []Check {
 		checks = append(checks, nodeChecks(app, reply, p)...)
 	}
 	checks = append(checks, sharedPortChecks(cfg)...)
+	if status != nil {
+		checks = append(checks, ownerChecks(status.PilotLight, p)...)
+	}
 	return append(checks, sharingChecks(cfg, configPath, reply)...)
 }
 
@@ -782,6 +785,26 @@ func sharingChecks(cfg *Config, configPath string, reply *controlReply) []Check 
 			}
 			checks = append(checks, c)
 		}
+	}
+	return checks
+}
+
+// ownerChecks fails each app signed in to a second Tailscale account while that leaves
+// this computer no owner (pilotView.TwoOwners), with the way out: an app keeps its login
+// through an unpublish, so it goes from that account, and its node signs in again.
+func ownerChecks(v *pilotView, p *paths) []Check {
+	if v == nil || v.TwoOwners == nil {
+		return nil
+	}
+	var checks []Check
+	for _, o := range v.TwoOwners.Others {
+		checks = append(checks, Check{ID: "one-owner", App: o.Slug, Status: statusFail, Actor: actorPerson, URL: consoleMachines,
+			Message: fmt.Sprintf("its node is signed in as %s and the other apps' as %s, two Tailscale accounts, so no one owns this computer: "+
+				"the admin API turns both away, and notifications and the sleep alert reach no phone", o.Login, v.TwoOwners.First),
+			Fix: fmt.Sprintf("In the Tailscale admin console signed in as %s, remove %s (Machines). %s: open it and sign in as %s. "+
+				"Without that account, run `ovenlight unpublish %s`, delete %s, and publish the app again as it was. "+
+				"Unpublishing and publishing again without deleting that folder keeps the login. If %s is the account you meant, do this for the other apps instead",
+				o.Login, o.Slug, restartLoginFix(p), v.TwoOwners.First, o.Slug, nodeDir(p.state, o.Slug), o.Login)})
 	}
 	return checks
 }
