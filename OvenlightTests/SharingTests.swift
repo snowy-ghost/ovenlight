@@ -97,7 +97,7 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(error(connectorLink.replacingOccurrences(of: "app=echo-board", with: "app=..%2Fetc")), .invalidField("app"))
     }
 
-    func testRefusesLocalhostNamesAsInviteHosts() {
+    func testAnInviteHostCantBeALocalhostName() {
         for host in ["echo.localhost", "app.echo.localhost", "ECHO.LOCALHOST"] {
             XCTAssertEqual(error(connectorLink.replacingOccurrences(of: "echo-board.taildef456.ts.net", with: host)),
                            .invalidField("host"), host)
