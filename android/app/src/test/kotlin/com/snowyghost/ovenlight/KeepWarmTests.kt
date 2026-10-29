@@ -159,6 +159,28 @@ class KeepWarmTests {
         assertEquals("a later one", AdminAPI.parseDate("2026-10-11T16:00:00Z"), store.copy(id)?.manifest?.made)
     }
 
+    /**
+     * A mailbox commit is fetched at its copy's `made`, which can be days before now: the copy
+     * here, read from disk first, is checked against now, so a direct one fetched since isn't
+     * taken for one from ahead of the clock, deleted, and replaced with the older copy.
+     */
+    @Test
+    fun testAMailboxCommitChecksTheCopyHereAgainstNow() {
+        val seal = KeySeal.random()
+        val first = temporaryStore(seal)
+        val id = UUID.randomUUID()
+        val now = Instant.now()
+        val direct = now - java.time.Duration.ofHours(1)
+        for (answer in recipeBox) first.writeBody(answer.body.toByteArray(), sha(answer.body), id)
+        first.commit(manifest(recipeBox, made = CopyManifest.formatDate(direct)), direct, id)
+        val store = CopyStore(first.root, seal)
+        val older = now - java.time.Duration.ofDays(2)
+        assertThrows("made before the copy here", IllegalArgumentException::class.java) {
+            store.commit(manifest(recipeBox, made = CopyManifest.formatDate(older)), older, id, direct = false)
+        }
+        assertEquals(direct.truncatedTo(java.time.temporal.ChronoUnit.SECONDS), store.copy(id)?.manifest?.made)
+    }
+
     @Test
     fun testOldCopiesGo() {
         val store = temporaryStore()

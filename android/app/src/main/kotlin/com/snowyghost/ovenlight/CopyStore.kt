@@ -369,16 +369,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * main thread.
      */
     fun readStamp(storeID: UUID, now: Instant = Instant.now()): Stamp? {
-        know(storeID, now)
-        return stamp(storeID, now)
-    }
-
-    /** Reads the stamp from disk when it isn't known yet. */
-    private fun know(storeID: UUID, now: Instant) {
         if (stamps[storeID] == null) {
             // A commit or removal meanwhile knows better.
             (read(storeID, now) as? Known.Copy)?.let { if (stamps.putIfAbsent(storeID, it) == null) mutableStamped.update { count -> count + 1 } }
         }
+        return stamp(storeID, now)
     }
 
     /**
@@ -448,11 +443,12 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * Makes [manifest] the store's copy, fetched at [fetched]: its bodies must all be here, and it
      * must be built for the person this phone is at its computer ([person]), once one is known:
      * the first copy names them. One from the computer ([direct]) is its current build, and
-     * replaces the one here; one from the mailbox mustn't be older than it ([holdsNewer]). With none
+     * replaces the one here; one from the mailbox mustn't be older than it ([holdsNewer] at [now],
+     * as a mailbox copy's [fetched] is its `made`, which may be days before). With none
      * yet, it names them unless [names] is false, as for a starter: its claim may settle to the
      * person this phone already is, which the first whoami says. Bodies it doesn't name then go.
      */
-    fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID, direct: Boolean = true, names: Boolean = true) {
+    fun commit(manifest: ByteArray, fetched: Instant, storeID: UUID, direct: Boolean = true, names: Boolean = true, now: Instant = Instant.now()) {
         val decoded = CopyManifest.decode(manifest)
         val file = """{"fetched":"${CopyManifest.formatDate(fetched)}","manifest":""".toByteArray() + manifest + "}".toByteArray()
         val sealedFile = sealed(file, storeID, COPY_FILE)
@@ -460,7 +456,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
             val person = person(storeID)
             require(person == null || person == decoded.person) { "another person's" }
-            require(direct || !holdsNewer(decoded, storeID, fetched)) { "older than the same person's copy here" }
+            require(direct || !holdsNewer(decoded, storeID, now)) { "older than the same person's copy here" }
             making(storeID)
             write(copyFile(storeID), sealedFile)
             // After the copy, so a write cut short leaves it older, never newer, than the copy. No
@@ -484,10 +480,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * From its stamp, read from disk when not known yet ([readStamp]), so a copy [warm] hasn't read
      * still holds back an older one. Off the main thread.
      */
-    fun holdsNewer(copy: CopyManifest, storeID: UUID, now: Instant): Boolean {
-        know(storeID, now)
-        return (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { it.person == copy.person }?.let { minOf(it.made, it.fetched).isAfter(copy.made) } == true
-    }
+    fun holdsNewer(copy: CopyManifest, storeID: UUID, now: Instant): Boolean =
+        readStamp(storeID, now)?.takeIf { it.person == copy.person }?.let { minOf(it.made, it.fetched).isAfter(copy.made) } == true
 
     fun remove(storeID: UUID) = locked(storeID) {
         directory(storeID).deleteRecursively()
