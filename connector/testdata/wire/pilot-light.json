@@ -1,5 +1,6 @@
 {
   "active": true,
+  "refused": true,
   "expires": "2026-10-28T12:04:05.123-07:00",
   "alerts": true,
   "alertsDefault": true,
@@ -34,7 +35,8 @@
       "waits": [],
       "missing": 0,
       "old": 0,
-      "copiesOff": 4
+      "copiesOff": 4,
+      "tooLarge": true
     }
   ],
   "proof": "play:example-purchase-token"
