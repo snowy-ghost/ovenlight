@@ -491,7 +491,7 @@ class PilotLightStore(
      * person made (rule 6). True once it's settled or gone, else the job goes again later.
      */
     suspend fun settle(): Boolean {
-        if (unsettled) restore()
+        if (unsettled) restore(asking = false)
         return !unsettled
     }
 
@@ -528,13 +528,17 @@ class PilotLightStore(
         mutableReady.value = true
     }
 
-    /** Asks Play for this account's subscription, as Restore Purchases does, and hands it on. */
-    suspend fun restore(): Boolean {
+    /**
+     * Asks Play for this account's subscription, as Restore Purchases does, and hands it on. Only
+     * a restore the person started may raise Android's notification question ([asking]): one the
+     * app makes on its own sends the test if notifications are already allowed, else leaves it owed.
+     */
+    suspend fun restore(asking: Boolean = true): Boolean {
         lastRestore = now()
         val purchases = billing().purchases() ?: return false
         take(purchases)
         forward()
-        testPurchase()
+        testPurchase(asking)
         return true
     }
 
@@ -555,7 +559,7 @@ class PilotLightStore(
             is PurchaseUpdate.Purchases -> {
                 take(update.purchases)
                 forward()
-                testPurchase()
+                testPurchase(asking = true)
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
             // Play says the account has it, yet shows no purchase of ours: on account hold, which
@@ -569,9 +573,13 @@ class PilotLightStore(
      * Bought: the test notification, once Android shows notifications, which it asks for first
      * where it must. Once the test went for the purchase, nothing is asked again.
      */
-    private suspend fun purchased(proof: String) {
+    private suspend fun purchased(proof: String, asking: Boolean) {
         if (preferences.getString(PilotLightTest.SENT_KEY) == proof) return
         if (notificationsAllowed()) return test(proof)
+        if (!asking) {
+            testOwed = proof
+            return
+        }
         // Once per purchase, ever: a refusal isn't asked again in a later launch.
         if (preferences.getString(ASKED_KEY) == proof) return
         preferences.putString(ASKED_KEY, proof)
@@ -638,8 +646,8 @@ class PilotLightStore(
     }
 
     /** Bought here or found by a restore: the test, which goes once a purchase. Launched, so nothing that asked Play waits for it. */
-    private fun testPurchase() {
-        if (mutablePurchase.value != null) ownProof?.let { scope.launch { purchased(it) } }
+    private fun testPurchase(asking: Boolean) {
+        if (mutablePurchase.value != null) ownProof?.let { scope.launch { purchased(it, asking) } }
     }
 
     /**
@@ -651,7 +659,7 @@ class PilotLightStore(
      */
     suspend fun cameToFront() {
         val settled = token != null && acknowledged == token
-        if (!settled && (token != null || holdsOne || buying)) restore()
+        if (!settled && (token != null || holdsOne || buying)) restore(asking = false)
         // Play last said this phone has no purchase: the key its test is sealed to goes.
         if (token == null) forgetTestKey()
         // A test the relay couldn't get to this phone goes again, once a return.
@@ -694,7 +702,7 @@ class PilotLightStore(
         val hadOne = boughtHere || mutableComputers.value.values.any { computer ->
             (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof?.startsWith("play:") == true } == true
         }
-        if (hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore()
+        if (hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore(asking = false)
     }
 
     /**

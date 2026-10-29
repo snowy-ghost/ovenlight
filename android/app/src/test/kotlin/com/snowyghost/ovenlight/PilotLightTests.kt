@@ -1090,6 +1090,34 @@ class PilotLightTests {
         assertEquals(emptyList<String>(), tests)
     }
 
+    /** Android's question comes only from a purchase or a restore the person started: a return to the app that finds the purchase leaves the test owed. */
+    @Test
+    fun testOnlyAPurchaseOrARestoreTheyStartedRaisesTheNotificationQuestion() = runTest {
+        allowed = false
+        // The payment cleared while Ovenlight was closed.
+        store(FakeComputers("a.ts.net" to off)).apply {
+            opened(emptyList())
+            billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", PlayPurchase.State.Pending))))
+            runCurrent()
+        }
+        owned = listOf(purchase("t1"))
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.cameToFront()
+        runCurrent()
+        assertNull("the app found it on its own", store.notificationQuestion.value)
+        assertEquals(emptyList<String>(), tests)
+        allowed = true
+        store.cameToFront()
+        runCurrent()
+        assertEquals("the owed test goes once allowed", listOf("play:t1"), tests)
+        allowed = false
+        val restoring = store(FakeComputers("a.ts.net" to off))
+        preferences.remove(PilotLightTest.SENT_KEY)
+        restoring.restore()
+        runCurrent()
+        assertEquals("a restore they started asks", "play:t1", restoring.notificationQuestion.value)
+    }
+
     /** The launcher's card shows in one launch only, as the iPhone's tip shows once, and goes when closed. */
     @Test
     fun testTheCardShowsInOneLaunchOnly() = runTest {
