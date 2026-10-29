@@ -266,7 +266,8 @@ What a copy keeps:
   sent or kept.
 - **Limits:** each person's start page (`/`) and their 256 most recently used other
   paths, at most 8 queries of one path, up to 8 MB an answer and 32 MB a copy, its kept
-  headers included, with the start page kept first. A path counts as used each time the person's devices ask for
+  headers included, and about 1 MiB of paths and kept headers, the least recently used
+  dropped first, with the start page kept first. A path counts as used each time the person's devices ask for
   it. Since a browser takes cached answers without asking, a path the app answers for a
   new copy also counts as used when the person last opened the app. So a path stays
   while the person keeps opening the app and the app keeps answering it, and drops out

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -5191,8 +5192,9 @@ func TestStarterNamesItsInvite(t *testing.T) {
 	}
 }
 
-// A copy whose manifest would pass the relay's cap on one is left out, since the relay
-// would refuse it, and only that copy: the owner's still goes.
+// A copy whose manifest would pass the relay's cap on one, which copies.Store never builds,
+// is left out, since the relay would refuse it, and only that copy: the owner's still goes,
+// and the app isn't left out.
 func TestMailboxManifestPastTheRelaysCap(t *testing.T) {
 	was := maxManifest
 	t.Cleanup(func() { maxManifest = was })
@@ -5204,9 +5206,16 @@ func TestMailboxManifestPastTheRelaysCap(t *testing.T) {
 	for i := range 8 {
 		s.send("coach", samDev, http.MethodGet, fmt.Sprintf("/notes/%d-%s", i, strings.Repeat("x", 2000)), "")
 	}
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	s.round(0)
-	if !s.current(owner) || s.relay.object(slotOf(t, tablet.device)) != nil || !s.d.pilot.box.tooLargeApps()["coach"] {
-		t.Errorf("the owner's copy current %v, Sam's sent %v, left out %v", s.current(owner), s.relay.object(slotOf(t, tablet.device)) != nil, s.d.pilot.box.tooLargeApps()["coach"])
+	log.SetOutput(os.Stderr) // so what the round logged can be read
+	if !s.current(owner) || s.relay.object(slotOf(t, tablet.device)) != nil || s.d.pilot.box.tooLargeApps()["coach"] {
+		t.Errorf("the owner's copy current %v, Sam's sent %v, the app left out %v", s.current(owner), s.relay.object(slotOf(t, tablet.device)) != nil, s.d.pilot.box.tooLargeApps()["coach"])
+	}
+	if !strings.Contains(logs.String(), "Pilot Light: a copy of coach is left out of the mailbox, since its manifest passes the relay's cap\n") {
+		t.Errorf("logged: %s", logs.String())
 	}
 }
 

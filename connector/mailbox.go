@@ -885,8 +885,9 @@ func (r *boxRound) buildAll(round context.Context) {
 // refuses their start page, gets the off record on each device that had a copy, as a
 // direct copy's 404 wipes it, and a starter it refuses goes: each waits until the app
 // changes. A build that failed fails its job, and one the round didn't get to leaves the
-// round undone. A copy or starter whose manifest passes maxManifest is left out, and so
-// is an app past maxBoxApp: each waits until the app changes.
+// round undone. An app past maxBoxApp is left out, and so is a copy or starter whose
+// manifest passes maxManifest, which copies.Store never builds: each waits until the app
+// changes.
 func (r *boxRound) decide(app string, jobs []*job) {
 	var objs []*boxTarget
 	for _, j := range jobs {
@@ -918,18 +919,14 @@ func (r *boxRound) decide(app string, jobs []*job) {
 			}
 		}
 	}
-	var over []*boxTarget
 	objs = slices.DeleteFunc(objs, func(t *boxTarget) bool {
-		data, err := push.Marshal(t.man)
-		if err != nil || len(data) > maxManifest {
-			over = append(over, t)
-			return true
+		if data, err := push.Marshal(t.man); err == nil && len(data) <= maxManifest {
+			return false
 		}
-		return false
+		log.Printf("Pilot Light: a %s of %s is left out of the mailbox, since its manifest passes the relay's cap", t.man.Kind, app)
+		r.fare(t.job, jobLasting)
+		return true
 	})
-	if len(over) > 0 {
-		r.leaveOut(app, over)
-	}
 	if len(objs) == 0 {
 		return
 	}
@@ -937,12 +934,12 @@ func (r *boxRound) decide(app string, jobs []*job) {
 		r.leaveOut(app, objs)
 		return
 	}
-	r.tooLarge[app] = len(over) > 0
+	r.tooLarge[app] = false
 	r.targets = append(r.targets, objs...)
 }
 
-// leaveOut keeps these copies' and starters' slots as they are, since the mailbox can't
-// hold them, and status says so.
+// leaveOut keeps an app's slots as they are, in place of these copies and starters the
+// mailbox can't hold, and status says so.
 func (r *boxRound) leaveOut(app string, objs []*boxTarget) {
 	r.tooLarge[app] = true
 	for _, t := range objs {
