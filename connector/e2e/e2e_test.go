@@ -760,9 +760,16 @@ func TestSharingEndToEnd(t *testing.T) {
 			r.hs("nodes", "delete", "-i", n.ID.String(), "--force")
 		}
 	}
+	// One device list may be incomplete, so a sync that lacks Kim's device keeps her, and
+	// one a relistAfter (90 seconds, sharing.go) after it removes her.
+	out, _ = r.sv(false, "", "guests", "--sync", "--all")
+	if strings.Contains(out, "device deleted from the tailnet") {
+		t.Fatalf("guests after one sync without the device:\n%s", out)
+	}
+	time.Sleep(91 * time.Second)
 	out, _ = r.sv(false, "", "guests", "--sync", "--all")
 	if !strings.Contains(out, "device deleted from the tailnet") {
-		t.Fatalf("guests after sync:\n%s", out)
+		t.Fatalf("guests after a second sync without the device:\n%s", out)
 	}
 	if code, _, err := kim.do("GET", appURL+"/", "", nil); err == nil && code == 200 {
 		t.Fatal("a guest whose device was deleted still gets in")
