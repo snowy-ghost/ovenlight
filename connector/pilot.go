@@ -1118,7 +1118,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	proof, held := p.st.Proof, p.heldLocked(p.st.Proof)
 	watched, last, refused, full := p.st.Watched, p.lastBeat, p.refused, p.lineFull
 	armed, awake, stopFailed := p.armedLocked(now), p.wake.awake, p.stopFailed
-	quiet := p.st.Quiet
+	quiet, alertedAt := p.st.Quiet, p.st.AlertedAt
 	// A refusal while the relay may hold a watch can be its own fault, a bad version or
 	// one rolled back, a 402 included, so it's asked again a minute on, as a failure is,
 	// inside the relay's grace, and the purchase's hold waits. That goes on until the
@@ -1205,7 +1205,8 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	if grace > 0 && quietUntil.Before(now.Add(grace)) {
 		quietUntil = now.Add(grace)
 	}
-	msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), Key: key, ID: push.NewID(), At: now.Unix()}
+	// Newer than the last all-clear, which may carry the relay's time (see oweAllClearLocked).
+	msg := push.DownMessage{V: 1, Kind: "down", Computer: computerName(), Key: key, ID: push.NewID(), At: max(now.Unix(), alertedAt+1)}
 	if !quietUntil.IsZero() {
 		msg.Until = quietUntil.Unix()
 	}

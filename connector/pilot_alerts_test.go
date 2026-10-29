@@ -353,9 +353,9 @@ func TestAllClear(t *testing.T) {
 	if len(sends()) != 0 {
 		t.Fatal("an all-clear before any alert")
 	}
-	at := wireT0.Unix() + 600
+	at := wireT0.Unix() + 660 // two check-ins and a minute on, while the computer slept
 	alerted(at)
-	step(heartbeatEvery)
+	step(15 * time.Minute)
 	if len(sends()) != 1 {
 		t.Fatalf("all-clears after the relay's alertedAt: %d", len(sends()))
 	}
@@ -433,6 +433,52 @@ func TestAllClear(t *testing.T) {
 	}
 	if len(sends()) != n {
 		t.Fatalf("all-clears once the alert is back on: %d", len(sends())-n)
+	}
+}
+
+// The phones order a computer's alert and all-clear by their times, so the all-clear
+// takes the relay's alertedAt where the computer's clock is behind it, as after a power
+// cut on a computer with no clock of its own, and a later alert outranks that all-clear.
+func TestAllClearNewerThanItsAlertAfterAClockSetBack(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	down := func() push.DownMessage {
+		t.Helper()
+		d.heartbeat()
+		beats := relay.calls("/v1/heartbeat")
+		var msg push.DownMessage
+		openMessage(t, phone, beats[len(beats)-1].Body["down"].([]any)[0].(map[string]any)["sealed"].(string), &msg)
+		return msg
+	}
+
+	first := down()
+	relay.mu.Lock()
+	relay.alertedAt = first.At + 660
+	relay.mu.Unlock()
+	clock.add(time.Hour)
+	clock.step(-90 * time.Minute) // the power back, the clock 30 minutes behind the alert
+	again, err := openPilot(d.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.relay.Base, again.now, again.wake.boot = relay.URL, clock.now, clock.sinceBoot
+	d.pilot = again
+	down()
+	d.allClear(context.Background())
+	sends := relay.calls("/v1/send")
+	if len(sends) != 1 {
+		t.Fatalf("all-clears: %d", len(sends))
+	}
+	var up push.UpMessage
+	openMessage(t, phone, sends[0].Body["messages"].([]any)[0].(map[string]any)["sealed"].(string), &up)
+	if up.At <= first.At {
+		t.Fatalf("the all-clear's at %d isn't newer than its alert's, %d", up.At, first.At)
+	}
+	clock.add(heartbeatEvery) // the clock still behind
+	if next := down(); next.At <= up.At {
+		t.Fatalf("the next alert's at %d isn't newer than the all-clear's, %d", next.At, up.At)
 	}
 }
 
