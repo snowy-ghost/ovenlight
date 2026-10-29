@@ -488,8 +488,8 @@ a laptop does. The connector checks this hourly:
   nothing.
 - **Linux:** any battery that isn't a device's, such as a mouse's, unless logind is set to
   ignore the lid, or only lock the screen, while plugged in, or systemd is set never to
-  sleep: `suspend.target` or `sleep.target` masked, or the sleep.conf setting for the
-  lid's action set to `no`, as [a home server](always-on.md#a-computer-you-have) has it
+  sleep: `sleep.target` or the lid action's own target (such as `suspend.target`) masked,
+  or the sleep.conf setting for the lid's action set to `no`, as [a home server](always-on.md#a-computer-you-have) has it
   (suspend reads `AllowSuspend`, hibernate `AllowHibernation`, and hybrid-sleep both). A
   lid set to power off or reboot counts whatever those say.
 
@@ -712,11 +712,11 @@ found, or neither finds the problem, look here.
   work.** Access tokens expire. `ovenlight auth status --check` tests the one you stored,
   and `ovenlight auth set` replaces it ([Share an app](#share-an-app)).
 - **`status`, `guests` or `doctor` says the tailnet policy lets guest devices reach more
-  than their apps.** A rule in your policy, such as one whose source is `"*"` or
-  `autogroup:tagged`, includes guest devices, so anyone holding an invite link could join
-  with Tailscale's own app and reach what that rule allows. The connector checks on its
-  first guest sync, then hourly, and before each new invite, and makes no new invites
-  until the rule changes. `doctor` names each rule and the edit to make in the admin
+  than their apps.** A rule or setting in your policy, such as a rule whose source is
+  `"*"` or `autogroup:tagged`, includes guest devices, so anyone holding an invite link
+  could join with Tailscale's own app and reach what it allows. The connector checks on
+  its first guest sync, then hourly, and before each new invite, and makes no new invites
+  until the policy changes. `doctor` names each finding and the edit to make in the admin
   console (Access controls).
 - **A friend can't open an app you shared.** See
   [Support](https://ovenlight.app/support#friend-cant-open).
