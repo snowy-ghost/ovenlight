@@ -659,6 +659,47 @@ func TestSyncFindsTheWrittenPolicySafe(t *testing.T) {
 	}
 }
 
+// A policy that lets guest devices reach more stops new invites of every kind before a key
+// exists: the terminal hears what to change, a phone a sentence it can show. One it can't
+// read stops them too, and a fixed one lets them through and clears the warning.
+func TestMintRefusesWhileThePolicyLetsGuestsReachMore(t *testing.T) {
+	d, f := testDaemon(t)
+	written := writtenPolicy(t, "coach")
+	f.SetPolicy(withRule(t, written, map[string]any{"action": "accept", "src": []string{"*"}, "dst": []string{"tag:nas:*"}}))
+	if _, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false); err == nil || !strings.Contains(err.Error(), "tag:nas") ||
+		!strings.Contains(err.Error(), "autogroup:member") {
+		t.Errorf("terminal invite: %v", err)
+	}
+	if _, err := d.createInvite(guestRef{To: "App Review"}, "coach", "terminal", true); err == nil {
+		t.Error("review invite made")
+	}
+	for _, mint := range []func() (shareResult, error){
+		func() (shareResult, error) { return d.createInvite(guestRef{To: "Kim"}, "coach", "ovenlight", false) },
+		func() (shareResult, error) { return d.createGroupInvite("Book club", "coach", "ovenlight") },
+	} {
+		if _, err := mint(); err == nil || len(err.Error()) >= 1000 || strings.Contains(err.Error(), "tag:nas") || !strings.Contains(err.Error(), "ovenlight doctor on your computer") {
+			t.Errorf("phone invite: %v", err)
+		}
+	}
+	if cli, _ := warningsOf(t, d); !strings.Contains(cli, "tag:nas") {
+		t.Errorf("warning = %q", cli)
+	}
+	f.SetPolicy([]byte("{"))
+	if _, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false); err == nil || !strings.Contains(err.Error(), "HuJSON") {
+		t.Errorf("unreadable policy: %v", err)
+	}
+	if n := f.RequestCount("POST /api/v2/tailnet/-/keys"); n != 0 {
+		t.Errorf("%d keys minted", n)
+	}
+	f.SetPolicy(written)
+	if _, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false); err != nil {
+		t.Fatal(err)
+	}
+	if cli, _ := warningsOf(t, d); cli != "" {
+		t.Errorf("warning after the fix = %q", cli)
+	}
+}
+
 func TestSyncDistrustsAnotherTailnet(t *testing.T) {
 	d, f := testDaemon(t)
 	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)

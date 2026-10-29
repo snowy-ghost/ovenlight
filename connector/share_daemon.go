@@ -359,6 +359,21 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	case inv.Group:
 		ttl, desc = groupInviteTTL, "ovenlight group invite "+inv.ID
 	}
+	// Whoever holds the key could join with a stock client and reach whatever the policy
+	// lets guest devices reach, so no key is made while it lets them reach more than their
+	// apps, or can't be read. The check counts this key, and its answer replaces the sync's.
+	risks, err := d.checkPolicy(ctx, api, nil, []string{policy.GuestTag(app.Slug)})
+	switch {
+	case err != nil:
+		return shareResult{}, fmt.Errorf("no invite made: couldn't check the tailnet policy: %w", withAuthHint(err))
+	case len(risks) > 0 && inv.RequestedBy == "ovenlight": // a phone shows up to 1000 bytes
+		return shareResult{}, errors.New("No invite made: your tailnet policy lets guest devices reach more than their apps. Run ovenlight doctor on your computer to see what to change.")
+	case len(risks) > 0:
+		d.sh.mu.Lock()
+		fix := policyFix(&d.sh.st)
+		d.sh.mu.Unlock()
+		return shareResult{}, fmt.Errorf("no invite made: %s.\n%s", policyWarning(risks), fix)
+	}
 	key, err := api.CreateAuthKey(ctx, tsapi.KeyRequest{Tags: []string{policy.GuestTag(app.Slug)}, Reusable: inv.Review || inv.Group, Preauthorized: true,
 		Expiry: ttl, Description: desc})
 	if err != nil {
