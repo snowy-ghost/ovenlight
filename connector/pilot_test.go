@@ -2173,6 +2173,40 @@ func TestARefusedStopUnderAnOlderPurchaseEnds(t *testing.T) {
 	}
 }
 
+// A refusal under an older purchase settles only what's under it: the check-in under the
+// stored purchase whose answer was lost may have armed a watch, which is stopped next.
+func TestARefusalUnderAnOlderPurchaseKeepsTheStoredOnesWatch(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	setAlerts(d.pilot, false)
+	older, stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
+	d.pilot.setProof(stored)
+	if err := d.pilot.update(func(st *pilotState) {
+		st.Watched, st.Took = older, clock.now().Add(-time.Hour)
+		st.Unanswered = &sentCheckIn{Proof: stored, At: clock.now().Add(-time.Minute)}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refused := false
+	relay.mu.Lock()
+	relay.refuseFor = func(string) *push.Error {
+		if refused {
+			return nil
+		}
+		refused = true
+		return &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed} // the older purchase lapsed
+	}
+	relay.mu.Unlock()
+	for range 2 {
+		d.heartbeat()
+		clock.add(time.Minute)
+	}
+	beats := relay.calls("/v1/heartbeat")
+	if len(beats) != 2 || beats[0].Body["proof"] != older || beats[1].Body["proof"] != stored || d.pilot.st.mayWatch() != "" {
+		t.Fatalf("%d check-ins, the second under the stored purchase %v, still watched %v", len(beats), len(beats) == 2 && beats[1].Body["proof"] == stored, d.pilot.st.mayWatch() != "")
+	}
+}
+
 // The ask after a watch's end under an older purchase that lapsed, once the stored one
 // lapsed too, settles with its 402 and leaves the stored purchase refused: a phone can hand
 // a new one on, and after the stored purchase's day of hourly asks the relay hears nothing.
