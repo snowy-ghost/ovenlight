@@ -458,8 +458,8 @@ token lasts 90 days at most, and an OAuth client doesn't expire.
 ovenlight pilot-light
 ```
 
-says whether Pilot Light covers this computer. While it does, the connector checks in
-with Pilot Light's relay every five minutes, and when two check-ins go missing (the
+says whether Pilot Light covers this computer. While it does and the sleep alert is on,
+the connector checks in with Pilot Light's relay every five minutes, and when two check-ins go missing (the
 computer asleep or offline, or every app signed out: its sign-in expired, or it lost its
 login or its device approval), your phone gets an alert. An app still waiting for its
 first approval counts as signed out after the connector restarts, since its saved login
