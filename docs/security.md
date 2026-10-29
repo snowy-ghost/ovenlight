@@ -631,9 +631,10 @@ somewhere that isn't the owner's, so it is sealed like a message.
   pages never reach them, nor the path of any page the owner opened, nor an owner's path
   that merely answers everyone alike, such as a search in a path segment or an upload's
   unguessable URL, unless the app's own answers to the person invited name it. A leaked
-  link opens the starter until the invite is claimed or canceled (once the subscription
-  has ended, until up to two hours after the invite expires), as it can already join. A group invite has no starter: it belongs to no one, so there's no one to
-  build it as.
+  link opens the starter until the invite is claimed, canceled or expires, as it can
+  already join. Once the subscription has ended, a claim or cancel no longer deletes it,
+  and the relay keeps it as Retention says. A group invite has no starter: it belongs to
+  no one, so there's no one to build it as.
 - **Retention.** The relay deletes a starter within two hours after its invite expires (an
   hour's claim grace, then the alarm's hour), and everything a connector keeps 30 days and
   up to an hour after the connector last wrote with a purchase that counts.
