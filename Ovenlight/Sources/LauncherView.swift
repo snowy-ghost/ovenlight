@@ -302,26 +302,44 @@ struct TailscaleSheet: View {
     var over: WebApp?
     @ObservedObject private var node = NodeManager.shared
     @EnvironmentObject private var router: Router
+    /// The sign-in page on screen, once the node has moved on from `signIn` (`page`).
+    @State private var latest: URL?
 
     /// Sign-in and Machines pages on screen. A page's Safari view never opens meanwhile (`SafariData`).
     static var shown = 0
 
     var body: some View {
         if let signIn {
-            SafariView(url: signIn, keepsSession: true).ignoresSafeArea()
-                .onAppear { Self.shown += 1 }
-                .onDisappear {
-                    Self.shown -= 1
-                    Self.signInLeft($sheet, state: { [node] in node.state }, router: router, over: over)
-                }
-                .onChange(of: node.state) { _, state in
-                    if state.endsSignIn, case .login = sheet { sheet = nil }
-                }
+            let page = latest ?? signIn
+            // A new page takes the old one's place inside the sheet, which stays up: closing
+            // it would clear the sign-in the new page carries on from.
+            ZStack {
+                SafariView(url: page, keepsSession: true).id(page)
+            }
+            .ignoresSafeArea()
+            .onAppear { Self.shown += 1 }
+            .onDisappear {
+                Self.shown -= 1
+                Self.signInLeft($sheet, state: { [node] in node.state }, router: router, over: over)
+            }
+            .onChange(of: node.state) { _, state in
+                latest = Self.page(page, state: state)
+                if state.endsSignIn, case .login = sheet { sheet = nil }
+            }
         } else {
             SafariView(url: OwnerApprovalPrompt.machinesPage).ignoresSafeArea()
                 .onAppear { Self.shown += 1 }
                 .onDisappear { Self.shown -= 1 }
         }
+    }
+
+    /// The sign-in page to show: the node's latest. A node restarted mid sign-in (coming back
+    /// from an authenticator app can find its listener dead) signs in under a new key, at a new
+    /// link, and the old page would sign in the node that's gone. Between links, and after
+    /// the sign-in, the page stays.
+    static func page(_ page: URL, state: NodeState) -> URL {
+        if case .needsLogin(let url) = state { return url }
+        return page
     }
 
     /// A node the sign-in just started, which may still reach the approval: the status is

@@ -750,6 +750,27 @@ final class SafariClearTests: XCTestCase {
         XCTAssertEqual(cleared, 2)
     }
 
+    /// A node restarted mid sign-in (back from an authenticator app, its listener dead) asks
+    /// again at a new link, under a new key: the page moves to it, and keeps it through the
+    /// states between and after, rather than signing in the node that's gone.
+    func testTheSignInPageFollowsTheNodesLatestLink() {
+        let first = URL(string: "https://login.tailscale.com/a/abc123")!
+        let second = URL(string: "https://login.tailscale.com/a/def456")!
+        var state = NodeState.needsLogin(first)
+        var page = first
+        for event: NodeEvent in [.stop, .start, .backend(state: "NeedsLogin", authURL: nil)] {
+            state = NodeMachine.next(state, event)
+            page = TailscaleSheet.page(page, state: state)
+            XCTAssertEqual(page, first, "\(state)")
+        }
+        for event: NodeEvent in [.backend(state: "NeedsLogin", authURL: second), .backend(state: "Starting", authURL: nil),
+                                 .backend(state: "NeedsMachineAuth", authURL: nil)] {
+            state = NodeMachine.next(state, event)
+            page = TailscaleSheet.page(page, state: state)
+            XCTAssertEqual(page, second, "\(state)")
+        }
+    }
+
     /// An app opened over the waiting sign-in (a notification, a link) takes its place: the
     /// sign-in goes, and the app opens rather than the Machines page.
     func testAnAppOpenedOverTheSignInOpensInsteadOfTheMachinesPage() {
