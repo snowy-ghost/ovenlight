@@ -773,6 +773,18 @@ class MailboxTests {
         assertEquals(AdminAPI.parseDate("2026-10-24T09:30:00Z"), store.copy(storeID, later)?.manifest?.made)
     }
 
+    /**
+     * A wake in a launch whose stamps aren't read yet, as before [CopyStore.warm] is done, still
+     * leaves the newer direct copy on disk where it is.
+     */
+    @Test
+    fun testAMailboxCopyDoesntReplaceANewerDirectOneBeforeTheStampsAreRead() = runTest {
+        commitDirect(made = "2026-10-24T08:00:00Z", into = storeID)
+        relaunch()
+        assertEquals(Mailbox.Outcome.Unchanged, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(AdminAPI.parseDate("2026-10-24T08:00:00Z"), store.copy(storeID, now)?.manifest?.made)
+    }
+
     /** A revocation made after a copy from ahead of the phone's clock came is taken, and an `off` made before it came still isn't. */
     @Test
     fun testARevocationAfterACopyFromAheadOfThePhonesClockApplies() = runTest {

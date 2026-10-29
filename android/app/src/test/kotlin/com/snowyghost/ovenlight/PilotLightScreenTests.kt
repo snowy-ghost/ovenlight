@@ -26,6 +26,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -200,6 +201,17 @@ class PilotLightScreenTests {
         mapOf(mac to PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = alert, computer = name)))
 
     private fun openSheet() = composeRule.onNodeWithText(PilotLightCopy.SLEEP_ALERT).performScrollTo().performClick()
+
+    /** An offset beyond a day either way isn't a zone: it reads as none, so the zone label can't overflow. */
+    @Test
+    fun testAnOffsetBeyondADayReadsAsNone() {
+        fun offset(value: String) = PilotLightStatus.decode("""{"alerts": true, "alertsDefault": false, "utcOffset": $value}""".toByteArray()).sleepAlert?.utcOffset
+        assertNull(offset(Long.MAX_VALUE.toString()))
+        assertNull(offset("4294967356"))
+        assertNull(offset("1441"))
+        assertEquals(-1440, offset("-1440"))
+        assertEquals(840, offset("840"))
+    }
 
     /**
      * Each owner computer's Sleep alert row says On, Off or the quiet window, as the computer's

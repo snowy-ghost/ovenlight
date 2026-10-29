@@ -369,11 +369,16 @@ class CopyStore(val root: File, private val seal: CopySeal) {
      * main thread.
      */
     fun readStamp(storeID: UUID, now: Instant = Instant.now()): Stamp? {
+        know(storeID, now)
+        return stamp(storeID, now)
+    }
+
+    /** Reads the stamp from disk when it isn't known yet. */
+    private fun know(storeID: UUID, now: Instant) {
         if (stamps[storeID] == null) {
             // A commit or removal meanwhile knows better.
             (read(storeID, now) as? Known.Copy)?.let { if (stamps.putIfAbsent(storeID, it) == null) mutableStamped.update { count -> count + 1 } }
         }
-        return stamp(storeID, now)
     }
 
     /**
@@ -455,7 +460,7 @@ class CopyStore(val root: File, private val seal: CopySeal) {
             require(decoded != null && decoded.entries.all { hasBody(it.body, storeID) }) { "not a whole copy" }
             val person = person(storeID)
             require(person == null || person == decoded.person) { "another person's" }
-            require(direct || !holdsNewer(decoded, storeID)) { "older than the same person's copy here" }
+            require(direct || !holdsNewer(decoded, storeID, fetched)) { "older than the same person's copy here" }
             making(storeID)
             write(copyFile(storeID), sealedFile)
             // After the copy, so a write cut short leaves it older, never newer, than the copy. No
@@ -476,10 +481,13 @@ class CopyStore(val root: File, private val seal: CopySeal) {
     /**
      * Whether the store holds a copy a mailbox copy mustn't replace: the same person's, made after
      * it, or after it came if that's sooner, as [made] keeps it, from the computer or the mailbox.
-     * From its stamp: one not read yet holds nothing back.
+     * From its stamp, read from disk when not known yet ([readStamp]), so a copy [warm] hasn't read
+     * still holds back an older one. Off the main thread.
      */
-    fun holdsNewer(copy: CopyManifest, storeID: UUID): Boolean =
-        (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { it.person == copy.person }?.let { minOf(it.made, it.fetched).isAfter(copy.made) } == true
+    fun holdsNewer(copy: CopyManifest, storeID: UUID, now: Instant): Boolean {
+        know(storeID, now)
+        return (stamps[storeID] as? Known.Copy)?.stamp?.takeIf { it.person == copy.person }?.let { minOf(it.made, it.fetched).isAfter(copy.made) } == true
+    }
 
     fun remove(storeID: UUID) = locked(storeID) {
         directory(storeID).deleteRecursively()
