@@ -130,9 +130,10 @@ func clearNodeState(dir string) error {
 	return nil
 }
 
-// nodeLoggedIn reports whether the app's node has logged in: its state holds a login
-// profile, which tsnet saves once the node has one, not before.
-func nodeLoggedIn(stateDir, slug string) bool { return len(nodeIDs(nodeDir(stateDir, slug))) > 0 }
+// nodeLoggedIn reports whether the node in dir has logged in: its state holds a login
+// profile, which tsnet saves once the node has one, not just the machine key it saves as
+// it starts.
+func nodeLoggedIn(dir string) bool { return len(nodeIDs(dir)) > 0 }
 
 // nodeIDs lists the stable IDs of the devices the node in dir has logged in as, from the
 // login profiles in its state. They tell this computer's node from another connector's
@@ -208,10 +209,6 @@ func (n *appNode) setOwner(login string) {
 	n.cfgOwner = login
 }
 
-// hasState reports whether the node has logged in before: its state holds a login
-// profile, not just the machine key tsnet saves as it starts.
-func (n *appNode) hasState() bool { return len(nodeIDs(n.dir)) > 0 }
-
 func (n *appNode) upstream() *url.URL {
 	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(n.App().Port))}
 }
@@ -220,7 +217,8 @@ func (n *appNode) start() error {
 	if err := jsonfile.MkdirPrivate(n.dir); err != nil {
 		return err
 	}
-	if n.hasState() {
+	loggedIn := nodeLoggedIn(n.dir)
+	if loggedIn {
 		n.mu.Lock()
 		n.signedIn = true
 		n.mu.Unlock()
@@ -233,7 +231,7 @@ func (n *appNode) start() error {
 	// (interactive) login asks for the tag. An existing node keeps its identity;
 	// converting it is makeShareable's job.
 	var tags []string
-	if n.App().Shareable && n.authKey == "" && !n.hasState() {
+	if n.App().Shareable && n.authKey == "" && !loggedIn {
 		tags = []string{policy.AppTag(n.App().Slug)}
 	}
 	var logf func(string, ...any)

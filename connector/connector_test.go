@@ -1015,7 +1015,7 @@ func TestClearNodeStateKeepsCertificates(t *testing.T) {
 	if certs, _ := os.ReadDir(filepath.Join(dir, "certs")); len(certs) != 3 {
 		t.Errorf("certs left: %v", certs)
 	}
-	if nodeLoggedIn(state, "coach") {
+	if nodeLoggedIn(nodeDir(state, "coach")) {
 		t.Error("the node still looks logged in")
 	}
 
@@ -1044,11 +1044,8 @@ func TestNodeLoggedIn(t *testing.T) {
 	write("notes", map[string][]byte{"_machinekey": []byte("privkey:x")})
 	os.MkdirAll(nodeDir(state, "plants"), 0o700)
 	for slug, want := range map[string]bool{"coach": true, "notes": false, "plants": false, "none": false} {
-		if got := nodeLoggedIn(state, slug); got != want {
+		if got := nodeLoggedIn(nodeDir(state, slug)); got != want {
 			t.Errorf("%s: %v", slug, got)
-		}
-		if got := (&appNode{dir: nodeDir(state, slug)}).hasState(); got != want {
-			t.Errorf("%s: hasState %v", slug, got)
 		}
 	}
 	// Without a login link yet, doctor says where it will be.

@@ -386,7 +386,7 @@ func (d *daemon) reload() error {
 // asks for the tag.
 func (d *daemon) firstLoginKey(n *appNode, owner string) {
 	app := n.App()
-	if n.hasState() {
+	if nodeLoggedIn(n.dir) {
 		return
 	}
 	if app.Shareable {

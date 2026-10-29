@@ -89,21 +89,12 @@ func TestSleepAlertDefaultByBatteryAndLid(t *testing.T) {
 }
 
 func TestSleepsWithLidChecks(t *testing.T) {
-	const pmset = "System-wide power settings:\nCurrently in use:\n standby              1\n sleep                1\n displaysleep         10\n"
-	const disabled = "System-wide power settings:\n SleepDisabled\t\t1\nCurrently in use:\n sleep                0\n"
+	// A Mac's: an internal battery, not a UPS's. TestSleepCheck covers disablesleep.
 	const laptop = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=4653155)\t100%; charged; 0:00 remaining present: true\n"
 	const ups = "Now drawing from 'AC Power'\n -CP1500PFCLCD (id=1234)\t100%; AC attached; not charging present: true\n"
-	for _, c := range []struct {
-		name, pmset, batt string
-		want              bool
-	}{
-		{"a MacBook", pmset, laptop, true},
-		{"a MacBook with disablesleep", disabled, laptop, false},
-		{"a Mac mini", pmset, "Now drawing from 'AC Power'\n", false},
-		{"a Mac mini on a UPS", pmset, ups, false},
-	} {
-		if got := internalBattery(c.batt) && !sleepDisabled(c.pmset); got != c.want {
-			t.Errorf("%s: %v", c.name, got)
+	for batt, want := range map[string]bool{laptop: true, "Now drawing from 'AC Power'\n": false, ups: false} {
+		if internalBattery(batt) != want {
+			t.Errorf("%q: %v", batt, !want)
 		}
 	}
 

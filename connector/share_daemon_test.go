@@ -1283,8 +1283,8 @@ func TestMakeShareableWaitsForSavedNode(t *testing.T) {
 	n.mu.Unlock()
 	select {
 	case msg := <-done:
-		if !strings.Contains(msg, "already a shareable app node") || len(f.Keys) != 0 || !n.hasState() {
-			t.Errorf("%s; keys %+v, state kept %v", msg, f.Keys, n.hasState())
+		if !strings.Contains(msg, "already a shareable app node") || len(f.Keys) != 0 || !nodeLoggedIn(n.dir) {
+			t.Errorf("%s; keys %+v, state kept %v", msg, f.Keys, nodeLoggedIn(n.dir))
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("makeShareable kept waiting after the node ran")
@@ -1321,16 +1321,16 @@ func TestMakeShareableRekeysANodeThatLostItsLogin(t *testing.T) {
 		}
 		_, err := d.makeShareable("coach")
 		if !tc.rekey {
-			if err == nil || !strings.Contains(err.Error(), "connector stopped") || len(f.Keys) != 0 || !n.hasState() {
-				t.Errorf("%s: err = %v, keys %+v, state kept %v", name, err, f.Keys, n.hasState())
+			if err == nil || !strings.Contains(err.Error(), "connector stopped") || len(f.Keys) != 0 || !nodeLoggedIn(n.dir) {
+				t.Errorf("%s: err = %v, keys %+v, state kept %v", name, err, f.Keys, nodeLoggedIn(n.dir))
 			}
 			continue
 		}
 		if err == nil || !strings.Contains(err.Error(), "didn't start") {
 			t.Errorf("%s: err = %v", name, err)
 		}
-		if len(f.Keys) != 1 || !slices.Equal(f.Keys[0].Tags, []string{policy.AppTag("coach")}) || len(f.Devices) != 0 || n.hasState() {
-			t.Errorf("%s: keys %+v, devices %+v, state kept %v", name, f.Keys, f.Devices, n.hasState())
+		if len(f.Keys) != 1 || !slices.Equal(f.Keys[0].Tags, []string{policy.AppTag("coach")}) || len(f.Devices) != 0 || nodeLoggedIn(n.dir) {
+			t.Errorf("%s: keys %+v, devices %+v, state kept %v", name, f.Keys, f.Devices, nodeLoggedIn(n.dir))
 		}
 	}
 }
