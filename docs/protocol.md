@@ -593,7 +593,9 @@ one someone shared, when its host is a `ts.net` name:
   just over 1 for an alarm late enough to wait, 5 for that one wait, 1 for the next alarm's
   lateness as a deploy begins, 30 for the relay's deploy hold, 1 for the minute its held
   retries are spread over and 1 for the last alarm's lateness. Delivery takes 2 more, and
-  the 53 minutes after which a phone shows an alert quietly round that up. `key` is the
+  the 53 minutes after which a phone shows an alert quietly round that up. An alarm that
+  throws on a storage fault adds up to 6 more each time, since the relay tries it again 5
+  minutes on. `key` is the
   computer's own random ID, also sent in the clear as the message's `collapse`. When the alert would land in the owner's quiet
   hours, the check-in adds `quietUntil`, their end in Unix seconds, also sealed as
   `until`, and the relay waits two check-ins and a minute past it. The last check-in as
