@@ -493,8 +493,9 @@ a laptop does. The connector checks this hourly:
   or the sleep.conf setting for the lid's action set to `no`, as [a home server](always-on.md#a-computer-you-have) has it
   (suspend reads `AllowSuspend` and hibernate `AllowHibernation`, while hybrid-sleep and
   suspend-then-hibernate read `AllowHybridSleep` and `AllowSuspendThenHibernate` when set,
-  or else need both). A
-  lid set to power off or reboot counts whatever those say.
+  or else need both). A lid set to `sleep` counts unless every operation logind's
+  `SleepOperation` lists (by default suspend-then-hibernate, suspend and hibernate) is
+  ruled out that way. A lid set to power off or reboot counts whatever those say.
 
 Change the alert in Ovenlight on your phone (Settings, Pilot Light, then this computer's
 Sleep alert), or here:

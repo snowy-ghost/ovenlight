@@ -615,8 +615,9 @@ one someone shared, when its host is a `ts.net` name:
   check-in, empty or not, and every stop it takes answers `alertedAt`, when it sent it in
   Unix seconds, until one sends that `alertedAt` back as the last the connector heard, or
   for 30 days. On each new `alertedAt` the connector saves an all-clear for each phone the
-  alert went to (the ones the relay took in the last check-in it took that carried an alert)
-  before it sends `alertedAt` back, and sends each one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same
+  alert went to (the ones the relay took in the last answered check-in that carried an
+  alert, plus each phone a later check-in with no answer carried, since the relay may have
+  taken that one) before it sends `alertedAt` back, and sends each one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same
   `collapse`, so APNs and the phone put it in the alert's place, whether the alert is
   still on or not. A phone the relay's answer didn't reach, or that the push service
   failed for in a way that may pass, gets the same all-clear again 5 minutes on and
