@@ -39,7 +39,7 @@ func mailboxDaemon(t *testing.T) (*daemon, *fakeRelay, *testClock, *copyApp) {
 	d, relay, clock := pilotDaemon(t)
 	n, a := serveCopyApp(t, d)
 	n.copies.Now = clock.now
-	d.noteOwnerName(ownerID.Name) // as the node's status does
+	d.noteOwnerName(ownerID.Login, ownerID.Name) // as the node's status does
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
 	return d, relay, clock, a
 }
@@ -171,7 +171,7 @@ func TestMailboxRound(t *testing.T) {
 	}
 
 	// A change within the pace waits for it, then goes with a higher seq.
-	d.noteOwnerName("Alexandra")
+	d.noteOwnerName(ownerID.Login, "Alexandra")
 	clock.add(2 * time.Minute)
 	d.pilot.pokeMailbox()
 	d.mailboxRound()
@@ -1717,7 +1717,7 @@ func TestMailboxScenarios(t *testing.T) {
 				t.Errorf("the owner's copy: %q", s.start(owner))
 			}
 			// With no display name in Tailscale, it's built with none, as live requests are.
-			s.d.noteOwnerName(ownerID.Login)
+			s.d.noteOwnerName(ownerID.Login, ownerID.Login)
 			s.d.pilot.pokeMailbox()
 			s.round(mailboxPace)
 			a := s.apps["coach"]
@@ -5181,6 +5181,26 @@ func TestInviteSignsOnlyAStarterItWrites(t *testing.T) {
 	s.d.pilot.forgetProof()
 	if got := sign("Lee", false); got != "" {
 		t.Errorf("without Pilot Light: sign %q", got)
+	}
+}
+
+// The mailbox follows the link: an invite whose link carries no sign has no starter, even
+// once Pilot Light is active, since no phone looks for one.
+func TestNoStarterForAnUnsignedInvite(t *testing.T) {
+	s := newScene(t, "")
+	s.keepWarm("coach", keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	proof := s.d.pilot.st.Proof
+	s.d.pilot.forgetProof()
+	res, err := s.d.createInvite(guestRef{To: "Lee"}, "coach", "terminal", false)
+	if err != nil || linkField(t, res.Link, "sign") != "" {
+		t.Fatalf("an invite without Pilot Light: %v, link %s", err, res.Link)
+	}
+	s.d.pilot.setProof(proof)
+	signed := s.invite("coach", "Sam")
+	s.round(0)
+	if got := s.relay.objects(push.BoxStarter); len(got) != 1 || s.putsTo(signed.object) == 0 {
+		t.Errorf("starters %v, want only Sam's", got)
 	}
 }
 

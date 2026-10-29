@@ -123,15 +123,16 @@ fi
 # fetched again just before signing.
 wintoken() { az account get-access-token --resource https://codesigning.azure.net --query accessToken -o tsv; }
 
-# CI's Go (setup-go reads go-version-file: connector/go.mod), downloaded if need be.
-GOTOOLCHAIN="go$(awk '$1 == "go" { print $2; exit }' "$conn/go.mod")"
-export GOTOOLCHAIN
 # No Go workspace, go env file or GOFLAGS of this computer's changes what's built, which
 # the stamp checkstamp trusts wouldn't show, and go.mod and go.sum stay as committed. Only
-# the caches stay where that file puts them.
-GOCACHE="$(go env GOCACHE)"
-GOMODCACHE="$(go env GOMODCACHE)"
-export GOCACHE GOMODCACHE GOENV=off GOWORK=off GOFLAGS=-mod=readonly
+# the caches stay where that file puts them, read with the local go before any of that is
+# set. The go env file also names where a toolchain comes from, so GOENV=off and the pinned
+# toolchain go in together, and the first download uses go's default proxy and sum database.
+GOCACHE="$(GOTOOLCHAIN=local go env GOCACHE)"
+GOMODCACHE="$(GOTOOLCHAIN=local go env GOMODCACHE)"
+# CI's Go (setup-go reads go-version-file: connector/go.mod), downloaded if need be.
+GOTOOLCHAIN="go$(awk '$1 == "go" { print $2; exit }' "$conn/go.mod")"
+export GOCACHE GOMODCACHE GOENV=off GOWORK=off GOFLAGS=-mod=readonly GOTOOLCHAIN
 # Nor does anything else go reads from the environment (CC, the CGO_ flags, GOEXPERIMENT,
 # GOAMD64, GOARM64 and the rest): build and notices unset it all, so a release takes go's
 # defaults and only what they're passed. go env names them, and the ones for one GOARCH

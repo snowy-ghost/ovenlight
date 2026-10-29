@@ -2652,7 +2652,7 @@ func TestProofWithNoUntilAsked(t *testing.T) {
 }
 
 // A claim counts its wait only where Pilot Light gives a starter copy: on a personal
-// invite to an app whose Keep Warm isn't off.
+// invite to an app whose Keep Warm isn't off, opened while Pilot Light was active.
 func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 	d, _, _, _ := mailboxDaemon(t)
 	claim := func(res shareResult, err error, who, name string, app App) {
@@ -2674,6 +2674,11 @@ func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 	claim(res, err, "n-lee", "Lee", app)
 	res, err = d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
 	claim(res, err, "n-kim", "", app)
+	proof := d.pilot.st.Proof
+	d.pilot.forgetProof() // an invite opened without Pilot Light has a link with no sign, so no starter
+	res, err = d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	d.pilot.setProof(proof)
+	claim(res, err, "n-sam", "", app)
 	res, err = d.createInvite(guestRef{To: "Pat"}, "coach", "terminal", false)
 	d.cfg.Apps[0].KeepWarm = keepWarmOff // the invite's app, whichever node takes the claim
 	claim(res, err, "n-pat", "", app)
@@ -3032,6 +3037,15 @@ func TestANodeThatFailsToStartLeavesNoNetstackRunning(t *testing.T) {
 // A stray second login, with no owner recorded, is named where the owner looks: the admin
 // API answers two_owners, the status reply's pilot view names the stray app, pilot-light
 // and status say nothing reaches a phone, and doctor fails with the way out.
+// The line names only the apps signed in as each person: one that never signed in is
+// in neither list.
+func TestTwoOwnersNameTheAppsSignedIn(t *testing.T) {
+	two := &twoOwners{First: "sam@example.com", FirstApps: []string{"diary", "tasks"}, Others: []appLogin{{"notes", "alex@example.com"}}}
+	if got, want := two.String(), "notes as alex@example.com, diary as sam@example.com, tasks as sam@example.com"; got != want {
+		t.Errorf("String = %q, want %q", got, want)
+	}
+}
+
 func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	d, _, _ := pilotDaemon(t)
 	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
@@ -3066,7 +3080,7 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	if two == nil || two.First != ownerID.Login || !slices.Equal(two.FirstApps, []string{"coach"}) || !slices.Equal(two.Others, []appLogin{{"notes", "alex@work.example"}}) {
 		t.Fatalf("the pilot view's two owners: %+v", two)
 	}
-	if line := twoOwnersLine(two); line != "No one owns this computer: its apps are signed in to two Tailscale accounts (notes as alex@work.example, the rest as alex@example.com), "+
+	if line := twoOwnersLine(two); line != "No one owns this computer: its apps are signed in to two Tailscale accounts (notes as alex@work.example, coach as alex@example.com), "+
 		"so the admin API turns both away, and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says which app to sign in again." ||
 		strings.Contains(pilotLine(reply.PilotLight), "two Tailscale accounts") {
 		t.Errorf("pilot-light says %q, then %q", line, pilotLine(reply.PilotLight))
@@ -3089,7 +3103,7 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	log.SetOutput(&logs)
 	d.noteTwoOwners() // the log says it once, as it begins
 	log.SetOutput(os.Stderr)
-	if n := strings.Count(logs.String(), "signed in to two Tailscale accounts (notes as alex@work.example, the rest as alex@example.com)"); n != 1 {
+	if n := strings.Count(logs.String(), "signed in to two Tailscale accounts (notes as alex@work.example, coach as alex@example.com)"); n != 1 {
 		t.Errorf("logged %d times: %s", n, logs.String())
 	}
 }

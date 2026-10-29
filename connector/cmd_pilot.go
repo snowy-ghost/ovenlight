@@ -235,10 +235,10 @@ func savedWatch(stateDir string) (proof, connector string, err error) {
 }
 
 // pilotLightUsage is the pilot-light command's.
-const pilotLightUsage = "usage: ovenlight pilot-light [alerts on|off | alerts quiet HH:MM-HH:MM|off]"
+const pilotLightUsage = "usage: ovenlight pilot-light [alerts on|off|default | alerts quiet HH:MM-HH:MM|off]"
 
 // pilotLightRequest is the request for the pilot-light command's arguments: none, alerts
-// on or off, or alerts quiet with a window or off. The daemon checks the window.
+// on, off or default, or alerts quiet with a window or off. The daemon checks the window.
 func pilotLightRequest(pos []string) (controlRequest, error) {
 	req := controlRequest{Cmd: "pilot-light"}
 	var change any
@@ -251,6 +251,8 @@ func pilotLightRequest(pos []string) (controlRequest, error) {
 		return controlRequest{Cmd: "uninstalling"}, nil
 	case len(pos) == 2 && pos[0] == "alerts" && (pos[1] == "on" || pos[1] == "off"):
 		change = map[string]bool{"on": pos[1] == "on"}
+	case len(pos) == 2 && pos[0] == "alerts" && pos[1] == "default":
+		change = map[string]*bool{"on": nil}
 	case len(pos) == 3 && pos[0] == "alerts" && pos[1] == "quiet" && pos[2] == "off":
 		change = map[string]*quietHours{"quiet": nil}
 	case len(pos) == 3 && pos[0] == "alerts" && pos[1] == "quiet" && strings.Contains(pos[2], "-"):
@@ -320,14 +322,6 @@ func pilotRelayLines(v *pilotView, now time.Time) []string {
 	return lines
 }
 
-// pilotLine is Pilot Light in a line, for status and pilot-light.
-func pilotLine(v *pilotView) string {
-	if v == nil {
-		return "Pilot Light: the running connector predates it; restart it."
-	}
-	return pilotStanding(v)
-}
-
 // twoOwnersLine says, for status and pilot-light, that two people's nodes leave the
 // computer no owner, whether or not Pilot Light is on.
 func twoOwnersLine(two *twoOwners) string {
@@ -335,8 +329,11 @@ func twoOwnersLine(two *twoOwners) string {
 		"and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says which app to sign in again."
 }
 
-// pilotStanding is pilotLine for a running connector.
-func pilotStanding(v *pilotView) string {
+// pilotLine is Pilot Light in a line, for status and pilot-light.
+func pilotLine(v *pilotView) string {
+	if v == nil {
+		return "Pilot Light: the running connector predates it; restart it."
+	}
 	devices := plural(v.Devices, "phone") + " registered"
 	var alert string
 	switch {

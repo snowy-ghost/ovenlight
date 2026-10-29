@@ -607,6 +607,13 @@ func TestAccessLogKeepsABoundedPath(t *testing.T) {
 		t.Errorf("long path logged as %d bytes: %q", len(got), got)
 	}
 
+	if got := logMethod("GET"); got != "GET" {
+		t.Errorf("a known method changed: %q", got)
+	}
+	if got := logMethod(strings.Repeat("X", 60000)); got != strings.Repeat("X", 16)+"..." {
+		t.Errorf("a long method logged as %d bytes", len(got))
+	}
+
 	d, _ := testDaemon(t)
 	n := d.nodes["coach"]
 	whoIsAs(n, kimDev) // a guest device that never claimed an invite

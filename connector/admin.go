@@ -145,7 +145,7 @@ func (n *appNode) adminHandler() http.Handler {
 		rec := &statusRecorder{ResponseWriter: w}
 		c, ok := n.identify(r)
 		defer func() {
-			n.logf("admin %s %s %d %s user=%s role=%s", r.Method, logPath(r.URL.Path), rec.code(), time.Since(start).Round(time.Millisecond),
+			n.logf("admin %s %s %d %s user=%s role=%s", logMethod(r.Method), logPath(r.URL.Path), rec.code(), time.Since(start).Round(time.Millisecond),
 				orDash(c.logName()), orDash(string(c.Role)))
 		}()
 		if !ok || c.Role != RoleOwner {

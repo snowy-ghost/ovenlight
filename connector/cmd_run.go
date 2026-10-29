@@ -606,7 +606,8 @@ func readEnd(path string, limit int) ([]byte, error) {
 }
 
 // followLog copies what is added to the log to w until stop closes, moving on to the new
-// file when the log moves to <path>.1.
+// file when the log moves to <path>.1, and back to the start when it starts over in place
+// (Windows, where the move is refused).
 func followLog(path string, w io.Writer, every time.Duration, stop <-chan struct{}) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -635,6 +636,12 @@ func followLog(path string, w io.Writer, every time.Duration, stop <-chan struct
 			}
 			f.Close()
 			f = next
+		} else if err1 == nil && err2 == nil {
+			if off, err := f.Seek(0, io.SeekCurrent); err == nil && now.Size() < off {
+				if _, err := f.Seek(0, io.SeekStart); err != nil {
+					return err
+				}
+			}
 		}
 	}
 }

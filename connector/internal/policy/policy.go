@@ -1264,7 +1264,7 @@ func GrantedApps(body []byte) ([]string, error) {
 	var slugs []string
 	for _, r := range d.rules {
 		for _, dst := range r.dst {
-			if host, _ := hostOf(r.section, dst); isOvenlightTag(host) && IsAppTag(strings.ToLower(host)) {
+			if host, _ := hostOf(r.section, dst); IsAppTag(strings.ToLower(host)) {
 				slugs = append(slugs, strings.TrimPrefix(strings.ToLower(host), AppTagPrefix))
 			}
 		}

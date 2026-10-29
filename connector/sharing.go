@@ -87,6 +87,10 @@ type Invite struct {
 	// Ovenlight can reuse them to claim it, while they stay the person's. Devices of theirs
 	// that join later reach it through guestTags.
 	Devices []string `json:"devices,omitempty"`
+	// Signed is whether the invite's link carried the signing key (Link.Sign), so the phone
+	// looks for a starter copy: the mailbox builds starters for these invites only. An
+	// invite saved without it is taken as unsigned.
+	Signed bool `json:"signed,omitempty"`
 }
 
 // Guest is one person's device admitted to one app.

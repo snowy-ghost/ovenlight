@@ -70,7 +70,7 @@ Sharing (one-time setup: auth set, then publish --slug <slug> --shareable, which
 Pilot Light (the owner subscribes in Ovenlight on their phone):
   ovenlight notify <slug> (--to <person> ... | --everyone) --title <text> [--body <text>] [--path <path>] [--json]
   ovenlight pilot-light [--json]                  whether Pilot Light covers this computer, and until when
-  ovenlight pilot-light alerts on|off             the alert when this computer can't be reached
+  ovenlight pilot-light alerts on|off|default     the alert when this computer can't be reached
   ovenlight pilot-light alerts quiet 23:00-07:00  quiet hours in this computer's time (quiet off ends them)
 
 Every command also takes --config <file> and --state <dir>.

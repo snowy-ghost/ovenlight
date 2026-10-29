@@ -48,6 +48,17 @@ type feedbackRequest struct {
 // tooLarge marks a validation error about size, answered with codeTooLarge.
 type tooLarge struct{ error }
 
+// pageAddress is the page the feedback came from without its query or fragment, as the
+// access log keeps a path: either can hold a token or a share link's key, and feedback
+// reaches the owner's coding agent and its AI provider. The phones cut the fragment
+// already; this is the one place every phone's feedback goes through.
+func pageAddress(raw string) string {
+	if i := strings.IndexAny(raw, "?#"); i >= 0 {
+		raw = raw[:i]
+	}
+	return push.StripControl(raw, false)
+}
+
 // validateFeedback checks a request and returns the trimmed note and the decoded PNG
 // (nil when there is none).
 func validateFeedback(req feedbackRequest) (string, []byte, error) {
@@ -208,7 +219,7 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 		role = RoleGuest // the node's user but not the computer's owner: fenced for the owner's agent
 	}
 	fb := Feedback{ID: newID(), At: time.Now(), App: app.Slug, From: c.displayName(), Role: string(role), UserID: c.userID(),
-		Device: c.DeviceName, DeviceID: c.DeviceID, PageURL: push.StripControl(req.PageURL, false), Note: note}
+		Device: c.DeviceName, DeviceID: c.DeviceID, PageURL: pageAddress(req.PageURL), Note: note}
 	if img != nil {
 		dir := feedbackDir(d.stateDir)
 		fb.Screenshot, fb.ScreenshotBytes = fb.ID+".png", len(img)

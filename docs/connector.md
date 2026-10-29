@@ -797,9 +797,9 @@ to use an app list and state directory other than the installed connector's
   again ([Update](#update)).
 - `ovenlight update now --index <file>`: installs the release a canary index names right
   away. It's for testing a release ([development.md](development.md#releases)).
-- `ovenlight pilot-light [alerts on|off] [--json]`: whether Pilot Light covers this
-  computer, and turns its alert for when the computer can't be reached on or off
-  ([Notifications](#notifications)).
+- `ovenlight pilot-light [alerts on|off|default] [--json]`: whether Pilot Light covers
+  this computer, and turns its alert for when the computer can't be reached on or off,
+  or back to its default ([Notifications](#notifications)).
 - `ovenlight pilot-light alerts quiet 23:00-07:00` and `ovenlight pilot-light alerts
   quiet off`: sets the alert's quiet hours, in this computer's time, and ends them.
 - `ovenlight run`: runs the connector. Its background service does this, so use the
@@ -1052,4 +1052,5 @@ that's only stopped starts again within a minute.
 Leaving the connector stopped while the [sleep alert](#notifications) is on brings the alert,
 as a computer that sleeps does. To stop it without one, first run
 `ovenlight pilot-light alerts off` and give it two minutes to tell the relay. Once it's
-running again, `ovenlight pilot-light alerts on` turns the alert back on.
+running again, `ovenlight pilot-light alerts default` puts the alert back on its default
+(or `alerts on` turns it on).

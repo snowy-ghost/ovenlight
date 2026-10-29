@@ -240,9 +240,10 @@ func linuxBattery(fsys fs.FS) (bool, error) {
 
 // linuxSuspends is whether systemd takes this computer off the network when a laptop's
 // lid closes while plugged in, as Windows is judged: no with logind ignoring the lid or
-// only locking the screen, and for a sleep, with suspend.target or sleep.target masked,
-// or AllowSuspend=no in sleep.conf (as always-on.md has a server do). A lid that powers
-// off, halts or reboots takes it off whatever those say. fsys is the root.
+// only locking the screen, and for a sleep, with its target (or sleep.target) masked, or
+// its AllowSuspend or AllowHibernation set to no in sleep.conf (as always-on.md has a
+// server do): suspend needs the first, hibernate the second and hybrid-sleep both. A lid
+// that powers off, halts or reboots takes it off whatever those say. fsys is the root.
 func linuxSuspends(fsys fs.FS) (bool, error) {
 	login, err := systemdConf(fsys, "logind.conf", "[Login]")
 	if err != nil {
@@ -257,14 +258,18 @@ func linuxSuspends(fsys fs.FS) (bool, error) {
 			plugged = kv[1]
 		}
 	}
-	switch cmp.Or(plugged, lid) {
+	action := cmp.Or(plugged, lid)
+	switch action {
 	case "ignore", "lock":
 		return false, nil
 	case "poweroff", "halt", "reboot", "kexec":
 		return true, nil
 	}
+	if action != "hibernate" && action != "hybrid-sleep" {
+		action = "suspend"
+	}
 	for _, unit := range []string{"etc/systemd/system/", "run/systemd/system/"} {
-		for _, target := range []string{"suspend.target", "sleep.target"} {
+		for _, target := range []string{action + ".target", "sleep.target"} {
 			if dest, err := fs.ReadLink(fsys, unit+target); err == nil && dest == "/dev/null" {
 				return false, nil
 			}
@@ -274,19 +279,25 @@ func linuxSuspends(fsys fs.FS) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	suspends := true
+	allowed := map[string]bool{"AllowSuspend": true, "AllowHibernation": true}
 	for _, kv := range sleep {
-		if kv[0] != "AllowSuspend" {
+		if _, ok := allowed[kv[0]]; !ok {
 			continue
 		}
 		switch strings.ToLower(kv[1]) {
 		case "1", "yes", "y", "true", "t", "on":
-			suspends = true
+			allowed[kv[0]] = true
 		case "0", "no", "n", "false", "f", "off":
-			suspends = false
+			allowed[kv[0]] = false
 		}
 	}
-	return suspends, nil
+	switch action {
+	case "hibernate":
+		return allowed["AllowHibernation"], nil
+	case "hybrid-sleep":
+		return allowed["AllowSuspend"] && allowed["AllowHibernation"], nil
+	}
+	return allowed["AllowSuspend"], nil
 }
 
 // systemdConfDirs are where systemd looks for its configuration, first one first: a main

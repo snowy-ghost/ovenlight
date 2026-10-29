@@ -612,7 +612,7 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 	d.sh.mu.Lock()
 	var invites []Invite
 	for _, inv := range d.sh.st.Invites {
-		if inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) {
+		if inv.Signed && inv.open() && r.now.Before(inv.Expires.Add(claimGrace)) {
 			invites = append(invites, inv)
 		}
 	}

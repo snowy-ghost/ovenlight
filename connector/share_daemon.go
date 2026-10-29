@@ -338,6 +338,22 @@ func (d *daemon) createGroupInvite(label, slug, by string) (shareResult, error) 
 // a personal invite to an app whose Keep Warm isn't off.
 func startsWarm(inv Invite, app App) bool { return !inv.Group && app.KeepWarm != keepWarmOff }
 
+// inviteSign is the signing key the invite's link carries, or "" for none. It tells the
+// phone to look for a starter copy signed with this key, at a name derived from the link.
+// Whoever holds the link can take that name, so it goes only where this computer writes
+// the starter itself (see boxRound.plan): while Pilot Light is active, and Keep Warm isn't
+// off, for an invite that isn't a group's.
+func (d *daemon) inviteSign(inv Invite, app App) string {
+	if !startsWarm(inv, app) || !d.pilot.active() {
+		return ""
+	}
+	signer, err := d.pilot.signer()
+	if err != nil {
+		return ""
+	}
+	return mailbox.SigningKeyText(signer.Public().(ed25519.PublicKey))
+}
+
 // mintInvite creates the invite's guest key and records the invite. The key is
 // preauthorized whatever the tailnet's device approval setting; docs/security.md
 // (Invites) says why.
@@ -369,6 +385,8 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	if inv.Expires.IsZero() {
 		inv.Expires = time.Now().Add(ttl)
 	}
+	sign := d.inviteSign(inv, app)
+	inv.Signed = sign != ""
 	d.sh.mu.Lock()
 	// Ovenlight reuses a device the person already has in this tailnet (for another of your
 	// apps) instead of joining again, so that device needs this app's tag to reach the
@@ -413,14 +431,8 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	}
 	link := InviteLink{Control: d.controlURL(), Key: key.Key, Owner: cfg.OwnerLabel, App: app.Slug, Invite: inv.ID,
 		Host: n.DNSName(), Name: app.Name, To: inv.To, Group: inv.Group}
-	// sign tells the phone to look for a starter copy signed with this key, at a name
-	// derived from the link. Whoever holds the link can take that name, so it goes only
-	// where this computer writes the starter itself (see boxRound.plan): while Pilot Light
-	// is active, and Keep Warm isn't off, for an invite that isn't a group's.
-	if startsWarm(inv, app) && d.pilot.active() {
-		if signer, err := d.pilot.signer(); err == nil {
-			link.Sign = mailbox.SigningKeyText(signer.Public().(ed25519.PublicKey))
-		}
+	link.Sign = sign
+	if inv.Signed {
 		d.pilot.pokeMailbox() // its starter copy
 	}
 	res.Link, res.AppLink = link.String(), link.AppLink()
@@ -593,8 +605,9 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 			log.Printf("[%s] %s (%s, %s) claimed invite %s", invCopy.App, guestCopy.Name, caller.DeviceName, caller.DeviceID, invCopy.ID)
 		}
 		// A wait counts toward Pilot Light's card only where Pilot Light would have given
-		// the person a starter copy: by the invite's app, whichever node took the claim.
-		if ia, ok := cfg.Find(invCopy.App); ok && startsWarm(invCopy, ia) {
+		// the person a starter copy: by the invite's app, whichever node took the claim, and
+		// only for an invite whose link carried sign.
+		if ia, ok := cfg.Find(invCopy.App); ok && invCopy.Signed && startsWarm(invCopy, ia) {
 			d.pilot.counts.waited(invCopy.App, guestCopy.Name, time.Duration(min(max(body.Waited, 0), int64(maxWait/time.Second)))*time.Second)
 		}
 		d.sweepCopies() // the invite's starter copy, once it's used up
@@ -623,8 +636,12 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 }
 
 // noteOwnerName keeps the display name apps are shown for the owner (Ovenlight-User), so
-// no one joining with a group invite takes it, whatever the owner's label says.
-func (d *daemon) noteOwnerName(name string) {
+// no one joining with a group invite takes it, whatever the owner's label says. It takes
+// the name only of login when that is the computer's one owner.
+func (d *daemon) noteOwnerName(login, name string) {
+	if !d.oneOwner().is(login) {
+		return
+	}
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
 	if name == "" || d.sh.st.OwnerName == name {

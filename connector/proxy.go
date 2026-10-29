@@ -93,8 +93,8 @@ func (n *appNode) decide(c *caller) {
 	if c.Role != RoleGuest {
 		c.Guest = nil
 	}
-	if c.Role == RoleOwner && n.host != nil && n.host.oneOwner().is(c.Login) {
-		n.host.noteOwnerName(cmp.Or(c.Name, c.Login)) // Ovenlight-User, as applyIdentity sends it
+	if c.Role == RoleOwner && n.host != nil {
+		n.host.noteOwnerName(c.Login, cmp.Or(c.Name, c.Login)) // Ovenlight-User, as applyIdentity sends it
 	}
 }
 
@@ -154,7 +154,7 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			code = http.StatusSwitchingProtocols // the proxy hijacks without WriteHeader
 		}
 		user := c.logName()
-		n.logf("%s %s %d %s user=%s role=%s", r.Method, logPath(r.URL.Path), code,
+		n.logf("%s %s %d %s user=%s role=%s", logMethod(r.Method), logPath(r.URL.Path), code,
 			time.Since(start).Round(time.Millisecond), orDash(user), orDash(string(c.Role)))
 	}()
 
@@ -313,6 +313,25 @@ func logPath(path string) string {
 		cut--
 	}
 	return path[:cut] + "..."
+}
+
+// logMethod is a request method as the log keeps it: a known one as it is, anything else
+// without control characters and cut to 16 bytes, since a method has no length limit.
+func logMethod(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return m
+	}
+	m = push.StripControl(m, false)
+	if len(m) <= 16 {
+		return m
+	}
+	cut := 16
+	for cut > 0 && !utf8.RuneStart(m[cut]) {
+		cut--
+	}
+	return m[:cut] + "..."
 }
 
 func orDash(s string) string {

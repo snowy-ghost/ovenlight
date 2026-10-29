@@ -116,13 +116,20 @@ func TestShellQuote(t *testing.T) {
 			t.Errorf("quoteFor(linux, %q) = %s, want %s", in, got, want)
 		}
 	}
-	// PowerShell reads $ and ! literally in single quotes, and a doubled quote as one.
+	// Double quotes work in PowerShell and in Git Bash, where an apostrophe stays and a
+	// backslash is literal, until the value holds a character they read: a quote, $ or a
+	// backtick. Then the single-quoted form is PowerShell's, which reads $ and ! literally
+	// and a doubled quote as one.
 	for in, want := range map[string]string{
-		"Family List":      `'Family List'`,
+		"Family List":      `"Family List"`,
+		"It's!":            `"It's!"`,
+		`C:\Users\O'Brien`: `"C:\Users\O'Brien"`,
+		"Sam\u2019s":       "\"Sam\u2019s\"",
 		`Say "hi"`:         `'Say "hi"'`,
 		"It's $5!":         `'It''s $5!'`,
-		`C:\Users\O'Brien`: `'C:\Users\O''Brien'`,
-		"Sam\u2019s":       "'Sam\u2019\u2019s'",
+		"a`b":              "'a`b'",
+		"\u201chi\u201d":   "'\u201chi\u201d'",
+		"$5 Sam\u2019s":    "'$5 Sam\u2019\u2019s'",
 	} {
 		if got := quoteFor("windows", in); got != want {
 			t.Errorf("quoteFor(windows, %q) = %s, want %s", in, got, want)

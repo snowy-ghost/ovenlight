@@ -571,14 +571,17 @@ type appLogin struct {
 	Login string `json:"login"`
 }
 
-// String names each app and its login: "notes as sam@example.com, the rest as
-// alex@example.com".
+// String names each app signed in and its login: "notes as sam@example.com, diary as
+// alex@example.com". An app that never signed in is in neither list.
 func (t *twoOwners) String() string {
-	var b strings.Builder
+	var parts []string
 	for _, o := range t.Others {
-		fmt.Fprintf(&b, "%s as %s, ", o.Slug, o.Login)
+		parts = append(parts, o.Slug+" as "+o.Login)
 	}
-	return b.String() + "the rest as " + t.First
+	for _, slug := range t.FirstApps {
+		parts = append(parts, slug+" as "+t.First)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // restartApp stops the app's process and starts it again, as published.
