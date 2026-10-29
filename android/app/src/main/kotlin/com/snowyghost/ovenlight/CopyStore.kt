@@ -54,7 +54,7 @@ data class CopyManifest(
                 val headers = fields["headers"] as? JsonObject ?: throw SerializationException("headers")
                 Entry(
                     fields.requiredString("path"), Math.toIntExact(fields.requiredInt("status")),
-                    headers.mapValues { (name, _) -> headers.requiredString(name) }.filterKeys { it.lowercase() in copiedHeaders },
+                    headers.mapValues { (name, _) -> headers.requiredString(name) }.filter { (name, value) -> name.lowercase() in copiedHeaders && value.none(::splitsAReply) },
                     fields.requiredString("body"), fields.requiredInt("size"),
                 )
             }
@@ -70,6 +70,9 @@ data class CopyManifest(
         /** What a copy may hold, on top of the connector's own limits. */
         const val MAX_BODY = 8L shl 20
         const val MAX_TOTAL = 64L shl 20
+
+        /** A control character other than a tab: a header value holding one would split the reply it is written into. */
+        private fun splitsAReply(c: Char): Boolean = c != '\t' && Character.getType(c) == Character.CONTROL.toInt()
 
         /**
          * The headers a copy keeps, as the connector picks them (`copiedHeaders` and a
