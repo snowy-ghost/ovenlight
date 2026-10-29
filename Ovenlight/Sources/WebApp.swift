@@ -264,6 +264,10 @@ enum NavigationPolicy {
         if b[..<10].allSatisfy({ $0 == 0 }), b[10] == b[11], b[10] == 0 || b[10] == 0xff {
             return isLocalOrTailnet(v4: Array(b[12...]))
         }
+        // 64:ff9b::/96 (NAT64) carries the IPv4 address the same way.
+        if b[..<12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] {
+            return isLocalOrTailnet(v4: Array(b[12...]))
+        }
         // fc00::/7 (with Tailscale's fd7a:115c:a1e0::/48) and fe80::/10.
         return b[0] & 0xfe == 0xfc || b[0] == 0xfe && b[1] & 0xc0 == 0x80
     }
@@ -283,7 +287,7 @@ enum NavigationPolicy {
     /// an invite's signed page while its claim waits, which opens nothing else: no other site
     /// or app, whose view would load whatever the page put in the address.
     static func decide(url: URL, appURL: URL, isMainFrame: Bool, tapped: Bool, inStarter: Bool,
-                       controlHosts: Set<String>) -> Decision {
+                       controlHosts: Set<String>, download: Bool = false) -> Decision {
         let scheme = url.scheme?.lowercased() ?? ""
         // Chrome refuses an address over 2 MB, so no app needs one, and Ovenlight would otherwise
         // load a page's endless popup itself, or hand it to Safari, at gigabytes of memory.
@@ -300,7 +304,11 @@ enum NavigationPolicy {
         case "blob":
             // A frame of another site can make one too: the page shows only the app's own.
             return !isMainFrame || isAppOrigin(url, appURL) ? .allow : .refuse
-        case "about", "data", "javascript":
+        case "data":
+            // A frame of another site could replace the page with a document of its own. The
+            // app's pages show their own in frames, and `<a download>` saves one.
+            return !isMainFrame || download ? .allow : .refuse
+        case "about", "javascript":
             return .allow
         default:
             // Never Ovenlight's own scheme: a page could hand it an invite of its choosing.

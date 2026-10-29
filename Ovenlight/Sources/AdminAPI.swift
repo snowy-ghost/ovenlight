@@ -158,8 +158,29 @@ struct GuestPerson: Identifiable, Equatable {
     /// Someone already shared with or invited who has the typed name, as the connector
     /// compares it: a new person can't take it.
     static func namesake(of name: String, in list: AdminGuestList) -> GuestPerson? {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return everyone(in: list).first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        let key = nameKey(name)
+        return everyone(in: list).first { nameKey($0.name).caseInsensitiveCompare(key) == .orderedSame }
+    }
+
+    /// A name as it reads, as the connector's `nameKey` has it, for comparing only: without the
+    /// characters that don't show (format characters, variation selectors, the other
+    /// default-ignorable ones such as the Hangul fillers), every run of spaces of any kind
+    /// (the Braille blank too) as one plain space, trimmed, and composed last.
+    static func nameKey(_ name: String) -> String {
+        var words: [String] = []
+        var word = String.UnicodeScalarView()
+        for scalar in name.unicodeScalars {
+            let kind = scalar.properties
+            if kind.generalCategory == .format || kind.isVariationSelector || kind.isDefaultIgnorableCodePoint { continue }
+            if kind.isWhitespace || scalar == "\u{2800}" {
+                if !word.isEmpty { words.append(String(word)) }
+                word = String.UnicodeScalarView()
+            } else {
+                word.append(scalar)
+            }
+        }
+        if !word.isEmpty { words.append(String(word)) }
+        return words.joined(separator: " ").precomposedStringWithCanonicalMapping
     }
 
     /// Those to offer for another invite: everyone but App Review while a review invite (made
@@ -649,6 +670,14 @@ final class OwnerSharing: ObservableObject {
         /// Why the last refresh couldn't read this machine, which then shows as it was before.
         var problem: String?
         var id: String { adminHost }
+
+        /// What a screen with several computers heads this one with, as Pilot Light names it
+        /// (`PilotLightCopy.computer`): the name the connector gave, else its apps.
+        func title(computers: [String: PilotLightStore.Computer]) -> String {
+            var name: String?
+            if case .status(let status)? = computers[adminHost] { name = status.computer }
+            return PilotLightCopy.computer(name, apps: apps.map(\.name), start: true)
+        }
     }
 
     @Published private(set) var machines: [Machine] = []

@@ -249,6 +249,7 @@ private struct OfferToStopLinks: ViewModifier {
 struct SharingList: View {
     @EnvironmentObject private var registry: AppRegistry
     @ObservedObject private var sharing = OwnerSharing.shared
+    @ObservedObject private var pilotLight = PilotLightStore.shared
     @State private var showingPricing = false
     @AppStorage(FeedbackInbox.seenKey) private var feedbackSeenUntil: Double = 0
 
@@ -281,7 +282,7 @@ struct SharingList: View {
                         }
                     }
                 } header: {
-                    FormHeader { Text(sharing.machines.count > 1 ? machine.adminHost : "Apps") }
+                    FormHeader { Text(sharing.machines.count > 1 ? machine.title(computers: pilotLight.computers) : "Apps") }
                 } footer: {
                     FormFooter {
                         if let problem = machine.problem { ProblemLabel(problem) }

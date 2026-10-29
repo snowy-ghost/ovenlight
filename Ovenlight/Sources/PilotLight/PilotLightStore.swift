@@ -1008,7 +1008,7 @@ enum PilotLightCopy {
 
     static func tooOld(apps: [String]) -> String {
         let which = apps.isEmpty ? "One of your computers" : "The computer with \(apps.formatted(.list(type: .and)))"
-        return "\(which) needs the latest Ovenlight for Pilot Light. Install it there."
+        return "\(which) needs the latest Ovenlight for Pilot Light. It updates itself within a few days, or you can install it there now."
     }
 
     /// A computer whose purchase the relay turned down: it ended, or the store couldn’t confirm it.
@@ -1043,7 +1043,7 @@ enum PilotLightCopy {
         }
         if counts.missing > 0 { parts.append(times(counts.missing, "opening with no copy", "openings with no copy")) }
         if counts.old > 0 { parts.append(times(counts.old, "opening with an old copy", "openings with an old copy")) }
-        if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by a guest without a copy", "openings by guests without a copy")) }
+        if counts.copiesOff > 0 { parts.append(times(counts.copiesOff, "opening by someone Keep Warm keeps no copy for", "openings by people Keep Warm keeps no copy for")) }
         if counts.tooLarge { parts.append("too large to keep a copy of") }
         guard !parts.isEmpty else { return "Nothing missed this week." }
         let line = parts.joined(separator: ", ")

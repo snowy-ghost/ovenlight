@@ -80,6 +80,15 @@ final class CopyManifestTests: XCTestCase {
         json["entries"] = (0..<9).map { var e = entry; e["path"] = "/\($0)"; return e }
         XCTAssertNil(CopyManifest.decode(try JSONSerialization.data(withJSONObject: json)), "more than a copy may hold")
     }
+
+    /// A header value with a control character would split the reply it is written into: the
+    /// header goes, and the rest of the copy stays. A tab is fine.
+    func testDropsAHeaderWhoseValueHoldsAControlCharacter() throws {
+        let answer = Answer(path: "/", headers: ["Content-Type": "text/html", "Referrer-Policy": "no-referrer\r\nSet-Cookie: a=b",
+                                                 "X-Frame-Options": "DENY\n", "Content-Language": "en\u{7f}", "Location": "/a\tb"], body: "x")
+        let headers = try XCTUnwrap(CopyManifest.decode(try manifest([answer]))?.entries.first?.headers)
+        XCTAssertEqual(headers, ["Content-Type": "text/html", "Location": "/a\tb"])
+    }
 }
 
 final class CopyStoreTests: XCTestCase {
@@ -1365,6 +1374,85 @@ final class CoordinatorLoadTests: XCTestCase {
         coordinator.reload()
         let done = await loaded(coordinator)
         XCTAssertTrue(done, "still loading at \(webView.url?.absoluteString ?? "nil")")
+    }
+
+    /// A page whose process ends on every load is loaded again twice, then stops at an error
+    /// whose Try Again starts over, rather than loading for as long as it is on screen. A load
+    /// that finishes in between starts the count again.
+    func testAPageWhoseProcessKeepsEndingStopsLoading() async throws {
+        let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
+        defer { server.stop() }
+        let (coordinator, webView) = open(server)
+        defer { coordinator.stop() }
+        let done = await loaded(coordinator)
+        XCTAssertTrue(done)
+        func end() {
+            coordinator.pretend(gate: .ready)
+            coordinator.webViewWebContentProcessDidTerminate(webView)
+        }
+        for _ in 0..<2 {
+            end()
+            XCTAssertNil(coordinator.loadError)
+        }
+        end()
+        XCTAssertEqual(coordinator.loadError, ConnectionCopy.pageFailed)
+        coordinator.reload()
+        XCTAssertNil(coordinator.loadError, "Try Again starts over")
+        end()
+        XCTAssertNil(coordinator.loadError)
+    }
+
+    /// A frame of another site sends the top page to a document of its own (`top.location`
+    /// set to a `data:` address, which WebKit allows once the person has tapped, as a script
+    /// Ovenlight runs in the frame counts as): the app's page stays.
+    func testAFrameOfAnotherSiteCantReplaceThePageWithADataDocument() async throws {
+        let frame = try await PageServer(["/": .init(body: "<p>Other</p>")])
+        defer { frame.stop() }
+        let server = try await PageServer(["/": .init(body: #"<h1>Notes</h1><iframe src="http://127.0.0.1:\#(frame.port)/"></iframe>"#)])
+        defer { server.stop() }
+        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+        let coordinator = WebCoordinator(app: app, node: nil)
+        let log = DecisionLog(coordinator)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
+        webView.navigationDelegate = log
+        coordinator.webView = webView
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
+        let controller = UIViewController()
+        controller.view.addSubview(webView)
+        window.rootViewController = controller
+        window.isHidden = false
+        windows.append(window)
+        webView.load(URLRequest(url: app.startURL))
+        for _ in 0..<100 where log.frame == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let frameInfo = try XCTUnwrap(log.frame, "the frame never loaded")
+        _ = try await webView.evaluateJavaScript("top.location.href = 'data:text/html,%3Cp%3EOther%3C/p%3E'; 1", in: frameInfo, contentWorld: .page)
+        for _ in 0..<100 where log.decisions.last?.hasPrefix("data:") != true { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(log.decisions.last, "data:text/html,%3Cp%3EOther%3C/p%3E cancel")
+        XCTAssertEqual(webView.url?.scheme, "http")
+    }
+}
+
+/// Passes navigation callbacks on to a coordinator, noting the frame it loads in the page and
+/// what it decides about each navigation.
+@MainActor
+final class DecisionLog: NSObject, WKNavigationDelegate {
+    private weak var coordinator: WebCoordinator?
+    private(set) var decisions: [String] = []
+    private(set) var frame: WKFrameInfo?
+
+    init(_ coordinator: WebCoordinator) { self.coordinator = coordinator }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if action.targetFrame?.isMainFrame == false { frame = action.targetFrame }
+        let url = action.request.url?.absoluteString ?? "nil"
+        coordinator?.webView(webView, decidePolicyFor: action) { [weak self] policy in
+            self?.decisions.append("\(url) \(policy == .allow ? "allow" : policy == .cancel ? "cancel" : "download")")
+            decisionHandler(policy)
+        }
     }
 }
 

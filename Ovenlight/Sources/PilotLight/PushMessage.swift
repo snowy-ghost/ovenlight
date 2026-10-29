@@ -82,13 +82,11 @@ struct PushPresentation: Equatable {
     var quiet: Bool
 
     /// How old a message may be and still interrupt: a day for an app's, which waits at
-    /// Apple while the iPhone is off, and 50 minutes for the sleep alert, which is sealed at
-    /// the computer's last check-in, or with the end of quiet hours it was held to, and sent
-    /// at worst 48 minutes after (11 for two missed five-minute check-ins and a minute, 30
-    /// for the relay's deploy hold, 1 for the minute its held retries are spread over, 5 for
-    /// its late wait and 1 for the lateness its late check allows), with 2 more for delivery.
+    /// Apple while the iPhone is off, and 53 minutes for the sleep alert: its worst case
+    /// before the relay sends it, plus 2 minutes for delivery, rounded up (derived in
+    /// docs/protocol.md, the sleep alert).
     static let appNews: TimeInterval = 24 * 3600
-    static let alertNews: TimeInterval = 50 * 60
+    static let alertNews: TimeInterval = 53 * 60
 
     /// How far ahead of the end of its quiet hours an alert may come and still interrupt, for
     /// a relay's clock a little ahead of the phone's.
@@ -192,6 +190,28 @@ extension PushSeen {
         Self.writing.withLock { shownLocked(key, at: at, title: title, body: body, now: now) }
     }
 
+    enum Decision {
+        /// A newer message already shows for the computer: these are its words.
+        case newer(key: String, Newest)
+        /// What this message shows, nil when this version can't show it.
+        case shown(PushPresentation?)
+    }
+
+    /// What `message` shows, worked out and recorded under one hold of the lock, so two
+    /// messages for one computer arriving together can't both show their own words: the
+    /// second to take the lock sees the first's. `key` is the computer's, for its alert and
+    /// all-clear.
+    func present(_ message: PushMessage, key: String?, now: Date) -> Decision {
+        Self.writing.withLock {
+            if let key, let newer = superseder(of: key, at: message.at, allClear: message.kind == "up", now: now) {
+                return .newer(key: key, newer)
+            }
+            let shown = PushPresentation.of(message, now: now, seenBefore: noteLocked(message.id, now: now))
+            if let key, let shown { shownLocked(key, at: message.at, title: shown.title, body: shown.body, now: now) }
+            return .shown(shown)
+        }
+    }
+
     private func shownLocked(_ key: String, at: Date, title: String, body: String, now: Date) {
         var all = newest(now: now)
         let sent = min(at.timeIntervalSince1970, now.timeIntervalSince1970 + PushPresentation.quietSlack)
@@ -284,18 +304,18 @@ enum PushRendering {
         // A computer's alert and its all-clear go under its key, so the second replaces the
         // first: one that comes out of order can't show nothing, so it shows what is newer.
         let key = message.key.flatMap { !$0.isEmpty && (message.kind == "down" || message.kind == "up") ? $0 : nil }
-        if let key, let newer = seen.superseder(of: key, at: message.at, allClear: message.kind == "up", now: now) {
+        let shown: PushPresentation
+        switch seen.present(message, key: key, now: now) {
+        case .newer(let key, let newer):
             content.title = newer.title
             content.subtitle = ""
             content.body = newer.body
             content.threadIdentifier = PushPresentation.computers
             content.userInfo = ["s": sealed, "key": key]
             return quieted(content)
+        case .shown(let presentation?): shown = presentation
+        case .shown(nil): return unopened(delivered)
         }
-        guard let shown = PushPresentation.of(message, now: now, seenBefore: seen.note(message.id, now: now)) else {
-            return unopened(delivered)
-        }
-        if let key { seen.shown(key, at: message.at, title: shown.title, body: shown.body, now: now) }
         content.title = shown.title
         content.subtitle = shown.subtitle
         content.body = shown.body

@@ -121,16 +121,15 @@ final class PushMessageTests: XCTestCase {
         for i in 0..<200 { XCTAssertNotNil(seen.superseder(of: "c\(i)", at: now - 1, allClear: false, now: now), "c\(i)") }
     }
 
-    /// The worst case for a real alert, 48 minutes: two missed five-minute check-ins and a
-    /// minute, the relay's deploy hold and the minute its held retries are spread over, its late
-    /// wait and the lateness its late check allows, with 2 more for delivery. Older, it's one the
-    /// relay sends again, and interrupts nobody.
-    func testAnAlertIsFreshForFiftyMinutes() throws {
+    /// The worst case for a real alert, just over 50 minutes, with 2 more for delivery and rounded
+    /// up (docs/protocol.md, the sleep alert). Older, it's one the relay sends again, and
+    /// interrupts nobody.
+    func testAnAlertIsFreshForFiftyThreeMinutes() throws {
         let sealedAt = Date(timeIntervalSince1970: 1_760_300_000)
         let down = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
-        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(48 * 60), seenBefore: false)).quiet)
-        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(49 * 60), seenBefore: false)).quiet)
-        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(51 * 60), seenBefore: false)).quiet)
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(51 * 60), seenBefore: false)).quiet)
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(52 * 60), seenBefore: false)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(54 * 60), seenBefore: false)).quiet)
     }
 
     /// An alert that would have landed in the owner's quiet hours is sealed with their end
@@ -142,10 +141,10 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(down.until, until)
         XCTAssertEqual(down.key, "k")
         XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(22 * 60), seenBefore: false)).quiet)
-        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(51 * 60), seenBefore: false)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(54 * 60), seenBefore: false)).quiet)
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(60), seenBefore: true)).quiet)
         let early = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000, "until": 1760290000}"#)
-        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(early, now: sealedAt.addingTimeInterval(51 * 60), seenBefore: false)).quiet,
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(early, now: sealedAt.addingTimeInterval(54 * 60), seenBefore: false)).quiet,
                       "counted from the later of the two")
     }
 
@@ -395,6 +394,38 @@ final class PushMessageTests: XCTestCase {
         // A check-in seals its alert and the all-clear it owes with the same time: the alert wins.
         let tied = try render(#"{"v": 1, "kind": "up", "computer": "Riley’s Mac", "key": "k1", "id": "u2", "at": 1760302000}"#, now)
         XCTAssertEqual(tied.title, down.title)
+    }
+
+    /// A check-in seals its alert and the all-clear it owes with the same time, and the two can
+    /// arrive together: whichever the extension takes second sees the first, so the alert is
+    /// what the computer shows in the end, however they interleave.
+    func testAnAlertAndItsAllClearArrivingTogetherLeaveTheAlert() throws {
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let keys = [PushKeys.AppKey(account: PushKeys.account("chores.tailabc123.ts.net"), owner: true, key: key)]
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.together.pair"))
+        defaults.removePersistentDomain(forName: "PushTests.together.pair")
+        defer { defaults.removePersistentDomain(forName: "PushTests.together.pair") }
+        let seen = PushSeen(defaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_760_302_100)
+        let pairs = 400
+        var arrivals: [UNMutableNotificationContent] = []
+        for i in 0..<pairs {
+            for kind in ["down", "up"] {
+                let content = UNMutableNotificationContent()
+                content.userInfo = ["s": try PilotLightTest.seal(
+                    Data(#"{"v": 1, "kind": "\#(kind)", "computer": "Riley’s Mac", "apps": ["Chores"], "key": "k\#(i)", "id": "\#(kind)\#(i)", "at": 1760302000}"#.utf8),
+                    to: key.publicKey)]
+                arrivals.append(content)
+            }
+        }
+        let arrived = arrivals
+        DispatchQueue.concurrentPerform(iterations: arrived.count) { n in
+            _ = PushRendering.content(for: arrived[n], keys: keys, seen: seen, now: now)
+        }
+        for i in 0..<pairs {
+            let newest = seen.superseder(of: "k\(i)", at: now.addingTimeInterval(-3600), allClear: false, now: now)
+            XCTAssertEqual(newest?.title, "Riley’s Mac can’t be reached", "k\(i)")
+        }
     }
 
     /// A computer whose clock ran ahead, then was put right, still alerts: its message from the

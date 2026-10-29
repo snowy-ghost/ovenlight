@@ -21,6 +21,7 @@ struct GuestPersonRow: View {
 struct SharingPeopleList: View {
     @EnvironmentObject private var registry: AppRegistry
     @ObservedObject private var sharing = OwnerSharing.shared
+    @ObservedObject private var pilotLight = PilotLightStore.shared
     @State private var editMode = EditMode.inactive
     @State private var selection = Set<Ref>()
     @State private var removing: [Ref] = []
@@ -87,7 +88,7 @@ struct SharingPeopleList: View {
                         }
                     }
                 } header: {
-                    if groups.count > 1 { FormHeader { Text(group.machine.adminHost) } }
+                    if groups.count > 1 { FormHeader { Text(group.machine.title(computers: pilotLight.computers)) } }
                 } footer: {
                     FormFooter {
                         if group.id == groups.last?.id {
@@ -282,6 +283,9 @@ struct SharingPersonView: View {
                         .swipeActions {
                             Button("Remove") { removing = .app(app) }
                                 .tint(.red)
+                        }
+                        .contextMenu {
+                            Button("Remove from \(app.name)", systemImage: "person.fill.xmark", role: .destructive) { removing = .app(app) }
                         }
                     }
                 } header: {
@@ -498,7 +502,7 @@ struct MoveDeviceSheet: View {
                                 name = ""
                             } label: {
                                 LabeledContent(choice.name) {
-                                    if chosen?.id == choice.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                                    if chosen?.id == choice.id { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true) }
                                 }
                             }
                             .tint(.primary)
