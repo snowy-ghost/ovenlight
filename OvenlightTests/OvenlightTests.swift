@@ -242,6 +242,35 @@ private final class PageLoaded: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { done?.resume(throwing: error); done = nil }
 }
 
+/// A page runs under the sheets of Ovenlight's own, such as Tailscale's sign-in over a copy.
+@MainActor
+final class PageOverSheetsTests: XCTestCase {
+    /// What a page raises (a Safari view, a dialog) goes over its own screen, never over a sheet
+    /// of Ovenlight's, whose Tailscale sign-in a redirect in the Safari view could pass for its own.
+    func testAPageCantPresentOverASheetOfOvenlightsOwn() async throws {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        overlay.update(isLocked: false, isActive: true)
+        defer { overlay.update(isLocked: false, isActive: true) }
+        var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        while let presented = top.presentedViewController { top = presented }
+        let app = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
+        let coordinator = WebCoordinator(app: app, node: nil)
+        let webView = WKWebView(frame: top.view.bounds)
+        top.view.addSubview(webView)
+        coordinator.webView = webView
+        defer { webView.removeFromSuperview() }
+
+        XCTAssertTrue(coordinator.isOnTop)
+        let signIn = UIViewController()
+        top.present(signIn, animated: false)
+        defer { signIn.dismiss(animated: false) }
+        XCTAssertFalse(coordinator.isOnTop)
+        coordinator.openExternally(URL(string: "https://example.com/")!)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(signIn.presentedViewController, "the page's Safari view went over the sheet")
+    }
+}
+
 final class MediaCapturePolicyTests: XCTestCase {
     /// Locking pauses a page's sound and keeps it from starting any, until the unlock.
     @MainActor

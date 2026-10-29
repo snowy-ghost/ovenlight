@@ -1657,7 +1657,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
            transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
                DispatchQueue.main.async { self?.showWaitingDownloads() }
            }) { return }
-        if webView.isDescendant(of: top.view), raised == nil {
+        if isOnTop, raised == nil {
             // A page that downloaded about once a second brought a new sheet as each closed.
             let id = app.id
             return presentPageSheet(ask: "Download More Files?", "\(app.name) wants to download \(files.count) more \(files.count == 1 ? "file" : "files").",
@@ -1738,7 +1738,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in answer(true) })
             raised = alert
             presentPageDialog(alert, answer: answer)
-        } else {
+        } else if isOnTop {
             UIApplication.shared.open(url)
         }
     }
@@ -1774,8 +1774,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
            transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
                DispatchQueue.main.async { self?.present(controller, orElse: fallback) }
            }) { return }
+        // Never over a sheet of Ovenlight's own, such as Tailscale's sign-in, which the page
+        // sits under: a Safari view there could be taken for the sign-in's.
+        guard controller is ShareSheet || isOnTop else { return fallback() }
         top.present(controller, animated: true)
         (controller as? ShareSheet)?.wasPresented()
+    }
+
+    /// This page is the screen's top: no sheet of Ovenlight's, dialog or Safari view covers it.
+    var isOnTop: Bool {
+        guard let webView, let top = topController else { return false }
+        return webView.isDescendant(of: top.view)
     }
 
     /// The topmost controller on Ovenlight's own window; nil while locked.
