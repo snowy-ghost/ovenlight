@@ -339,7 +339,7 @@ func pilotLine(v *pilotView) string {
 	// Without Pilot Light, the setting is what applies once it's on.
 	alert := "the sleep alert is "
 	if !v.Active {
-		alert = "with it, the sleep alert will be "
+		alert = "with Pilot Light, the sleep alert will be "
 	}
 	switch {
 	case v.Alerts && v.AlertsDefault:
