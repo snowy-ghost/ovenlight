@@ -650,7 +650,7 @@ Owner and guests can post feedback to `/__ovenlight/feedback`:
 - a note of up to 4000 characters, with control characters other than newlines and
   tabs stripped;
 - a whole PNG screenshot up to 5 MB, at most 8192 pixels a side and as many pixels as
-  4096 by 4096;
+  4096 by 4096 (half that for a 16-bit PNG);
 - 30 an hour and one at a time per person. An upload that fails or is rejected still
   counts toward the 30; one refused because the person's last upload is still running
   doesn't.
