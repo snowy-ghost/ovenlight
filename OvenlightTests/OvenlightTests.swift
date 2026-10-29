@@ -201,6 +201,18 @@ final class NavigationPolicyTests: XCTestCase {
 
     /// A page-opened Safari view shares the data of Ovenlight's sign-in, so launch clears what
     /// an earlier run left, unless the sign-in or Machines page is up and still needs it.
+    /// RFC 8215's local-use NAT64 prefix never names a public destination, and its IPv4 address
+    /// sits wherever the prefix length puts it: all of 64:ff9b:1::/48 is refused, public IPv4 inside or not.
+    func testLocalUseNAT64AddressesAreRefused() {
+        for host in ["[64:ff9b:1::1]", "[64:ff9b:1::808:808]", "[64:ff9b:1:0:0:0:808:808]", "[64:ff9b:1:ffff:ffff:ffff:ffff:ffff]",
+                     "[64:FF9B:1::5db8:d70e]"] {
+            XCTAssertTrue(NavigationPolicy.isUnreachableForSafari(host, controlHosts: []), host)
+        }
+        for host in ["[64:ff9b::808:808]", "[64:ff9b:2::1]", "[64:ff9a:1::1]", "[2001:db8::1]"] {
+            XCTAssertFalse(NavigationPolicy.isUnreachableForSafari(host, controlHosts: []), host)
+        }
+    }
+
     func testLaunchClearsTheSafariViewDataUnlessATailscaleSheetIsUp() {
         let saved = SafariView.forgetTailscaleSession
         defer { SafariView.forgetTailscaleSession = saved }
