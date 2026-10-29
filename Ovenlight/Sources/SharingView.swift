@@ -684,7 +684,7 @@ struct InviteComposer: View {
                 .announcing(namesakeWarning)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(working) }
                     ToolbarItem(placement: .confirmationAction) {
                         if working {
                             ProgressView()
