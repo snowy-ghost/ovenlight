@@ -137,15 +137,15 @@ class PageEdges(
         /** A page's alert, confirm or prompt; past a few in a row it offers to stop them ([quietDialogs]). */
         sealed class FromPage(val message: String, val offersQuiet: Boolean) : Dialog()
 
-        class Alert(message: String, offersQuiet: Boolean, val answer: DialogAnswer<Unit>) : FromPage(message, offersQuiet) {
+        class Alert(message: String, offersQuiet: Boolean, val answer: DialogAnswer<Unit>, val otherHost: String? = null) : FromPage(message, offersQuiet) {
             override fun dropped() = answer.dropped()
         }
 
-        class Confirm(message: String, offersQuiet: Boolean, val answer: DialogAnswer<Boolean>) : FromPage(message, offersQuiet) {
+        class Confirm(message: String, offersQuiet: Boolean, val answer: DialogAnswer<Boolean>, val otherHost: String? = null) : FromPage(message, offersQuiet) {
             override fun dropped() = answer.dropped()
         }
 
-        class Prompt(message: String, offersQuiet: Boolean, val defaultText: String, val answer: DialogAnswer<String?>) : FromPage(message, offersQuiet) {
+        class Prompt(message: String, offersQuiet: Boolean, val defaultText: String, val answer: DialogAnswer<String?>, val otherHost: String? = null) : FromPage(message, offersQuiet) {
             override fun dropped() = answer.dropped()
         }
 
@@ -446,6 +446,9 @@ class PageEdges(
         lastDialogClosed = SystemClock.elapsedRealtime()
     }
 
+    /** The frame of another site that raised a dialog, which WebView names by its address, as the camera question names it. */
+    private fun askedBy(url: String?): String? = NavigationPolicy.otherHost(url?.let(NavigationPolicy::pageURI), app.startURL)
+
     /** A page's alert, confirm or prompt. */
     private fun fromPage(make: (offersQuiet: Boolean) -> Dialog.FromPage) {
         val dialog = make(nextInRun())
@@ -630,18 +633,18 @@ class PageEdges(
         override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean = !BuildConfig.DEBUG
 
         override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-            fromPage { quiet -> Dialog.Alert(cut(message), quiet, DialogAnswer(Unit) { result.confirm() }) }
+            fromPage { quiet -> Dialog.Alert(cut(message), quiet, DialogAnswer(Unit) { result.confirm() }, askedBy(url)) }
             return true
         }
 
         override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-            fromPage { quiet -> Dialog.Confirm(cut(message), quiet, DialogAnswer(false) { if (it) result.confirm() else result.cancel() }) }
+            fromPage { quiet -> Dialog.Confirm(cut(message), quiet, DialogAnswer(false) { if (it) result.confirm() else result.cancel() }, askedBy(url)) }
             return true
         }
 
         override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult): Boolean {
             fromPage { quiet ->
-                Dialog.Prompt(cut(message), quiet, cut(defaultValue), DialogAnswer<String?>(null) { if (it != null) result.confirm(it) else result.cancel() })
+                Dialog.Prompt(cut(message), quiet, cut(defaultValue), DialogAnswer<String?>(null) { if (it != null) result.confirm(it) else result.cancel() }, askedBy(url))
             }
             return true
         }
@@ -990,7 +993,8 @@ private fun PageDialog(edges: PageEdges, dialog: PageEdges.Dialog, appName: Stri
         if (stopMore) edges.quietDialogs()
         edges.dismiss(dialog)
     }
-    val title: @Composable () -> Unit = { Text(appName) }
+    val asker = (dialog as? PageEdges.Dialog.Alert)?.otherHost ?: (dialog as? PageEdges.Dialog.Confirm)?.otherHost ?: (dialog as? PageEdges.Dialog.Prompt)?.otherHost
+    val title: @Composable () -> Unit = { Text(asker?.let { stringResource(R.string.page_dialog_from_frame, it, appName) } ?: appName) }
     val quiet: @Composable () -> Unit = { if ((dialog as? PageEdges.Dialog.FromPage)?.offersQuiet == true) QuietChoice(stopMore) { stopMore = it } }
     when (dialog) {
         is PageEdges.Dialog.Alert -> AlertDialog(
