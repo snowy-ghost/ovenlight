@@ -21,6 +21,7 @@ struct OvenlightApp: App {
             // As access ending closes a guest's app: one open as it goes closes first.
             if let open = router?.openApp, open.discovered, !open.isShared { router?.closeForGood() }
             PilotLightStore.shared.ownerForgotten()
+            OwnerSharing.shared.forget()
             await registry?.removeDiscovered()
         }
         NodeManager.shared.owner.launcherApps = { [weak registry] in registry?.apps ?? [] }
