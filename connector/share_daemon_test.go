@@ -55,7 +55,7 @@ func testDaemon(t *testing.T) (*daemon, *tsapitest.Fake) {
 		t.Fatal(err)
 	}
 	d := &daemon{configPath: configPath, stateDir: state, sh: sh, nodes: map[string]*appNode{}, exits: make(chan string, 1),
-		cfg: Config{Owner: "alex@example.com", OwnerLabel: "Alex"}}
+		cfg: Config{Owner: "alex@example.com", OwnerLabel: "Alex"}, loaded: true}
 	// Cleanups run last first, so a claim's key deletion ends before the folder goes.
 	t.Cleanup(d.background.Wait)
 	addApp(d, App{Name: "Interview Coach", Slug: "coach", Port: 4317, Shareable: true})
@@ -517,7 +517,7 @@ func TestSyncDistrustsAnotherTailnet(t *testing.T) {
 	f.Devices = []tsapi.Device{{ID: "1", NodeID: "nWork", User: "alex@work.example", Authorized: true}}
 	d.mu.Lock()
 	apps := d.cfg.Apps
-	d.cfg.Apps = nil
+	d.cfg.Apps, d.loaded = nil, false
 	d.mu.Unlock()
 	if msg := d.syncOnce(); !strings.Contains(msg, "aren't connected yet") || d.sh.guestFor("nSam", "coach") == nil {
 		t.Errorf("before the config loads: %s", msg)
@@ -1622,7 +1622,7 @@ func TestSyncRetiresUnpublishedApps(t *testing.T) {
 	f.Devices = []tsapi.Device{{ID: "1", NodeID: "nMBP", User: "alex@example.com", Authorized: true}, {ID: "c", NodeID: "ncoach"}}
 	f.Mu.Unlock()
 	d.mu.Lock()
-	d.cfg.Apps = nil
+	d.cfg.Apps, d.loaded = nil, false
 	d.mu.Unlock()
 	d.syncOnce()
 	if len(d.guestList().Invites) != 1 {

@@ -101,6 +101,10 @@ type supervisors struct {
 	appEnv   func(slug string) []string // what the connector adds for one app (notifyEnv), or nil
 
 	orphans sync.Once // endOrphans, before the first apply starts anything
+	// halted closes as shutdown begins, before close stops the processes, so no app
+	// starts again meanwhile (see halt).
+	halted   chan struct{}
+	haltOnce sync.Once
 
 	mu        sync.Mutex
 	procs     map[string]*supervisor
@@ -113,7 +117,16 @@ type supervisors struct {
 
 func newSupervisors(logDir string) *supervisors {
 	return &supervisors{logDir: logDir, timings: defaultTimings, command: shellCommand, startCmd: (*exec.Cmd).Start, probe: probeFolder,
-		findEnv: func() ([]string, error) { return loginEnv(os.Environ()) }, procs: map[string]*supervisor{}}
+		findEnv: func() ([]string, error) { return loginEnv(os.Environ()) }, procs: map[string]*supervisor{}, halted: make(chan struct{})}
+}
+
+// halt has every process run on, but none start again once it ends, from shutdown's
+// first moment: close, which stops them, comes seconds later.
+func (s *supervisors) halt() {
+	if s == nil {
+		return
+	}
+	s.haltOnce.Do(func() { close(s.halted) })
 }
 
 // readEnv reads the login shell's environment again, for the commands started from now
@@ -381,8 +394,9 @@ type supervisor struct {
 	extraEnv []string
 	logf     func(format string, args ...any)
 
-	quit chan struct{}
-	done chan struct{}
+	quit   chan struct{}
+	halted <-chan struct{} // supervisors.halted: run on, but start nothing again
+	done   chan struct{}
 
 	mu sync.Mutex
 	st ProcessStatus
@@ -395,7 +409,7 @@ type supervisor struct {
 
 func (s *supervisors) start(app App) *supervisor {
 	p := &supervisor{app: app, t: s.timings, env: s.commandEnv, again: s.readEnvAgain, command: s.command, start: s.startCmd, probe: s.probe, out: io.Discard, record: filepath.Join(s.logDir, app.Slug+".pid"),
-		quit: make(chan struct{}), done: make(chan struct{})}
+		quit: make(chan struct{}), halted: s.halted, done: make(chan struct{})}
 	if s.appEnv != nil {
 		p.extraEnv = s.appEnv(app.Slug)
 	}
@@ -478,6 +492,8 @@ func (p *supervisor) loop() {
 		select {
 		case <-p.quit:
 			return
+		case <-p.halted:
+			return
 		case <-time.After(wait):
 		}
 		p.again()
@@ -486,6 +502,17 @@ func (p *supervisor) loop() {
 		p.st.Restarts++
 		p.mu.Unlock()
 	}
+}
+
+// halting is whether stop or a halt has come, so the command doesn't start.
+func (p *supervisor) halting() bool {
+	select {
+	case <-p.quit:
+	case <-p.halted:
+	default:
+		return false
+	}
+	return true
 }
 
 // runOnce runs the command until it exits or stop is called, and ends whatever it left
@@ -505,13 +532,11 @@ func (p *supervisor) runOnce() (why string, served, stopped bool) {
 	p.starting = true
 	p.mu.Unlock()
 	p.probe(p.app.Dir)
-	select {
-	case <-p.quit: // after starting is set, so stop either sees it set or this sees quit
+	if p.halting() { // after starting is set, so stop either sees it set or this sees quit
 		p.mu.Lock()
 		p.starting = false
 		p.mu.Unlock()
 		return "", false, true
-	default:
 	}
 	p.note("starting %q in %s (PORT=%d)", p.app.Run, p.app.Dir, p.app.Port) // before the command can print
 	if failed != "" {
@@ -689,7 +714,7 @@ func writeGroupRecord(path string, pid int) error {
 // bootID names this boot on Linux, whose start times count from the boot, so a record
 // from before a reboot can't match a process now. Elsewhere it's "": the start times
 // tell boots apart.
-func bootID() string {
+var bootID = func() string {
 	id, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	return strings.TrimSpace(string(id))
 }
@@ -744,10 +769,11 @@ func strayGroup(logDir, slug string) int {
 	return rec.PGID
 }
 
-// leads reports whether the recorded process is still running and leads its group.
+// leads reports whether the recorded process is still running and leads its group. A
+// record with no boot, as 1.1.2 wrote, matches on its start time alone, as 1.1.2 did.
 func leads(rec groupRecord) bool {
 	start, err := processStart(rec.PGID)
-	return err == nil && start == rec.Start && rec.Boot == bootID() && processGroup(rec.PGID) == rec.PGID
+	return err == nil && start == rec.Start && (rec.Boot == "" || rec.Boot == bootID()) && processGroup(rec.PGID) == rec.PGID
 }
 
 // endStrayGroup is endGroup for a group whose leader isn't this process's child.

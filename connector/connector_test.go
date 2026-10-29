@@ -470,17 +470,16 @@ func TestConfigRoundTrip(t *testing.T) {
 	}
 }
 
-// A config edited by hand to list a slug twice is refused, naming both apps, since the
-// daemon would serve one and a command change the other.
-// A config 1.1.2 served with a slug twice still loads, keeping the first, which every
-// write then changes or removes, so its next save drops the other.
-func TestConfigKeepsTheFirstOfASlugTwice(t *testing.T) {
+// A config 1.1.2 served with a slug twice still loads, keeping the last, which 1.1.2
+// served, and which every write then changes or removes, so its next save drops the
+// other.
+func TestConfigKeepsTheLastOfASlugTwice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, []byte(`{"apps": [{"name": "A", "slug": "x", "port": 3000}, {"name": "B", "slug": "x", "port": 4000}, {"name": "C", "slug": "y", "port": 5000}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadConfig(path)
-	if err != nil || len(cfg.Apps) != 2 || cfg.Apps[0].Name != "A" || cfg.Apps[1].Name != "C" {
+	if err != nil || len(cfg.Apps) != 2 || cfg.Apps[0].Name != "B" || cfg.Apps[0].Port != 4000 || cfg.Apps[1].Name != "C" {
 		t.Fatalf("loaded %+v, %v", cfg, err)
 	}
 }

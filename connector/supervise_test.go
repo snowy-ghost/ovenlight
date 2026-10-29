@@ -99,6 +99,22 @@ func TestSupervisorRunsTheCommandWithPortHostAndDir(t *testing.T) {
 	}
 }
 
+// Once shutdown halts the supervisors, a process that exits isn't started again, while
+// shutdown waits seconds before stopping them.
+func TestSupervisorHaltedStartsNoneAgain(t *testing.T) {
+	s, dir := testSupervisors(t, quick)
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "exit 3", Dir: dir}})
+	restarts := func() int { st, _ := procStatus(s, "coach"); return st.Restarts }
+	waitFor(t, func() bool { return restarts() >= 1 }, "a restart")
+	s.halt()
+	time.Sleep(50 * time.Millisecond) // a start under way when it halted
+	before := restarts()
+	time.Sleep(300 * time.Millisecond)
+	if after := restarts(); after != before {
+		t.Fatalf("restarted %d times after the halt", after-before)
+	}
+}
+
 // A process that exits at once is started again after a wait that doubles up to the
 // cap, never in a hot loop.
 func TestSupervisorBacksOff(t *testing.T) {
@@ -854,7 +870,9 @@ func TestEndOrphans(t *testing.T) {
 		t.Cleanup(func() { signalGroup(cmd.Process.Pid, true); <-exited })
 		return cmd.Process.Pid
 	}
-	orphan, other, rebooted := group(), group(), group()
+	defer func(id func() string) { bootID = id }(bootID)
+	bootID = func() string { return "this boot" } // as Linux names it
+	orphan, other, rebooted, older := group(), group(), group(), group()
 	if err := writeGroupRecord(filepath.Join(logDir, "coach.pid"), orphan); err != nil {
 		t.Fatal(err)
 	}
@@ -868,10 +886,16 @@ func TestEndOrphans(t *testing.T) {
 	}
 	data, _ = json.Marshal(groupRecord{PGID: rebooted, Start: start, Boot: "an earlier boot"})
 	os.WriteFile(filepath.Join(logDir, "tasks.pid"), data, 0o600)
+	// 1.1.2 recorded no boot, and its start time alone tells.
+	if start, err = processStart(older); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = json.Marshal(groupRecord{PGID: older, Start: start})
+	os.WriteFile(filepath.Join(logDir, "notes-1.1.2.pid"), data, 0o600)
 	os.WriteFile(filepath.Join(logDir, "junk.pid"), []byte("{"), 0o600)
 	// While no connector runs, status says what the last one left running.
-	if got := []int{strayGroup(logDir, "coach"), strayGroup(logDir, "notes"), strayGroup(logDir, "tasks"), strayGroup(logDir, "junk"), strayGroup(logDir, "none")}; !reflect.DeepEqual(got, []int{orphan, 0, 0, 0, 0}) {
-		t.Errorf("strayGroup: %v, want the orphan, %d, alone", got, orphan)
+	if got := []int{strayGroup(logDir, "coach"), strayGroup(logDir, "notes-1.1.2"), strayGroup(logDir, "notes"), strayGroup(logDir, "tasks"), strayGroup(logDir, "junk"), strayGroup(logDir, "none")}; !reflect.DeepEqual(got, []int{orphan, older, 0, 0, 0, 0}) {
+		t.Errorf("strayGroup: %v, want the orphans, %d and %d, alone", got, orphan, older)
 	}
 	if got := processLine(appStatus{UnsupervisedPID: orphan}); got != fmt.Sprintf("still running from the last connector (pid %d), unsupervised", orphan) {
 		t.Errorf("status: %s", got)
@@ -880,8 +904,8 @@ func TestEndOrphans(t *testing.T) {
 	s := newSupervisors(logDir)
 	s.timings = quick
 	s.apply(nil)
-	if groupAlive(orphan) {
-		t.Error("the recorded group is still running")
+	if groupAlive(orphan) || groupAlive(older) {
+		t.Error("a recorded group is still running")
 	}
 	if !groupAlive(other) || !groupAlive(rebooted) {
 		t.Error("a group whose leader isn't the recorded process was ended")

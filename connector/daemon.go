@@ -262,6 +262,7 @@ func lockStateDir(stateDir string) (*os.File, error) {
 // other mutators do, so it waits for a reload or conversion that is still starting a node.
 func (d *daemon) shutdown() {
 	close(d.stopping())
+	d.procs.halt()
 	d.awaitHeartbeatEnd()
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
@@ -421,10 +422,16 @@ func (d *daemon) firstLoginKey(n *appNode, owner string) {
 // appOwner is who an untagged app node must belong to: the recorded owner, or else the
 // one user behind the untagged app nodes already running. Call with d.mu held.
 func (d *daemon) appOwner(cfg Config) string {
+	owner, _ := d.nodesOwnerLocked(cfg)
+	return owner
+}
+
+// nodesOwnerLocked is appOwner, and whether two people's untagged nodes share the
+// connector, with no owner recorded, so no one owns all its apps. d.mu is held.
+func (d *daemon) nodesOwnerLocked(cfg Config) (owner string, two bool) {
 	if cfg.Owner != "" {
-		return cfg.Owner
+		return cfg.Owner, false
 	}
-	owner := ""
 	for _, n := range d.nodes {
 		n.mu.Lock()
 		user := n.owner
@@ -433,11 +440,11 @@ func (d *daemon) appOwner(cfg Config) string {
 			continue
 		}
 		if owner != "" && !policy.EqualFoldASCII(user, owner) {
-			return ""
+			return "", true
 		}
 		owner = user
 	}
-	return owner
+	return owner, false
 }
 
 // restartApp stops the app's process and starts it again, as published.

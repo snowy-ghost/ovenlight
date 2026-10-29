@@ -365,6 +365,7 @@ type bodySource struct {
 type boxRound struct {
 	d       *daemon
 	cfg     Config
+	owner   oneOwner // whom the owner's slots are for (see plan)
 	now     time.Time
 	gen     uint64 // the writes and pokes before it began (see stamp)
 	proof   string
@@ -464,12 +465,12 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 	held, copyOnly, gen := box.holdsLocked(now, proof), box.copyOnly, box.gen
 	box.mu.Unlock()
 	d.mu.Lock()
-	cfg, loaded := d.cfg, d.loaded
+	cfg, loaded, owner := d.cfg, d.loaded, d.oneOwnerLocked()
 	d.mu.Unlock()
 	if held && !copyOnly || refused || proof == "" || !loaded {
 		return nil
 	}
-	r := &boxRound{d: d, cfg: cfg, now: now, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
+	r := &boxRound{d: d, cfg: cfg, owner: owner, now: now, gen: gen, proof: proof, rec: box.ledger.Read(), sources: map[string]bodySource{}, jobs: map[string][]*job{},
 		drop: map[string]bool{}, unname: map[string]bool{}, owing: map[string]string{}, fresh: map[string]*mailbox.Recipient{}, tooLarge: box.tooLargeApps(), outcome: map[string]int{}}
 	r.plan()
 	if held {
@@ -492,7 +493,10 @@ func (d *daemon) mailboxPlan(now time.Time) *boxRound {
 // after that lands: a copy is only ever written over its own person's content or
 // nobody's. One with a live registration takes its person's copy, or off where the app
 // keeps it none. A guest's slot with no registration keeps a revocation, and holds no
-// copy. One whose phone registered a new key for the app goes.
+// copy. One whose phone registered a new key for the app goes. An owner's slot takes a
+// copy only as the computer's one owner's (see oneOwnerLocked): with two people's nodes it
+// turns off, its phone still reaching the app, and while that isn't known it holds what
+// it holds.
 func (r *boxRound) plan() {
 	d := r.d
 	nodes := map[string]*appNode{}
@@ -519,6 +523,9 @@ func (r *boxRound) plan() {
 	for _, key := range keys {
 		slot, had := r.rec.Slots[key]
 		reg, isLive := live[key]
+		if !r.owner.known && (isLive && reg.Owner || slot.For != nil && slot.For.Owner) {
+			continue
+		}
 		if isLive {
 			if to := recipient(reg.Registration); !reflect.DeepEqual(slot.For, to) {
 				slot.For = to
@@ -552,7 +559,7 @@ func (r *boxRound) plan() {
 			if slot.Kind != "" {
 				r.unname[key] = true
 			}
-		case !app.keepsCopiesFor(roleOf(reg.Registration)):
+		case !app.keepsCopiesFor(roleOf(reg.Registration)) || reg.Owner && !r.owner.is(reg.UserID):
 			if had {
 				r.revoke(key, slot, mailbox.KindOff)
 			}
@@ -625,7 +632,8 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 	}
 	for _, inv := range invites {
 		n := nodes[inv.App]
-		if _, ok := keeps(inv.App); !ok || n == nil || n.DNSName() == "" {
+		// A starter is built after the owner's copy, as the computer's one owner.
+		if _, ok := keeps(inv.App); !ok || n == nil || n.DNSName() == "" || !r.owner.is(n.ownerLogin()) {
 			continue
 		}
 		if key := starterKey(inv, n.DNSName()); key != "" && !r.drop[key] {
@@ -1133,10 +1141,9 @@ func (r *boxRound) stillReaches(t *boxTarget) bool {
 		inv := r.d.sh.st.invite(t.job.inv.ID)
 		return inv != nil && inv.open() && Guest{Person: inv.Person}.UserID() == t.as
 	}
-	app, ok := r.cfg.Find(t.app)
-	owner := t.job.n.ownerLogin()
-	return ok && len(r.d.pilot.reg.For(t.app, func(reg push.Registration) bool {
-		return reg.Device == t.to.Device && reg.Key == t.to.Key && r.d.stillReaches(reg, app, owner) && sameUser(r.d.personOf(reg), t.as)
+	reaches, _ := r.d.pilotReaches(r.cfg)
+	return len(r.d.pilot.reg.For(t.app, func(reg push.Registration) bool {
+		return reg.Device == t.to.Device && reg.Key == t.to.Key && reaches(reg) && sameUser(r.d.personOf(reg), t.as)
 	})) > 0
 }
 
@@ -1780,10 +1787,11 @@ func set(names []string) map[string]bool {
 	return out
 }
 
-// memberCaller is who a member's copy is built as, from the records: the owner, or an
-// active guest of the app. The owner's is built as userID, the tailnet login their phone
-// registered as, which the configured owner may match only regardless of case, so the
-// copy's whoami says exactly what the live one does.
+// memberCaller is who a member's copy is built as, from the records: the owner, while
+// they're the computer's one owner, or an active guest of the app. The owner's is built
+// as userID, the tailnet login their phone registered as, which the configured owner may
+// match only regardless of case, so the copy's whoami says exactly what the live one
+// does.
 func (d *daemon) memberCaller(n *appNode, userID string) (caller, bool) {
 	app := n.App()
 	if strings.HasPrefix(userID, "guest:") {
@@ -1797,7 +1805,7 @@ func (d *daemon) memberCaller(n *appNode, userID string) (caller, bool) {
 		return caller{}, false
 	}
 	owner := n.ownerLogin()
-	if owner == "" || !sameUser(userID, owner) {
+	if owner == "" || !sameUser(userID, owner) || !d.oneOwner().is(userID) {
 		return caller{}, false
 	}
 	n.mu.Lock()

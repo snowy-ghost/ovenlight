@@ -560,10 +560,12 @@ func TestRelayRefusalIsBounded(t *testing.T) {
 }
 
 func TestCheckProof(t *testing.T) {
-	// Any store's proof is opaque, an Apple one included: kept as given, never read.
+	// Any store's proof is opaque, an Apple one included: kept as given, never read. The
+	// relay refuses one with whitespace, so the connector does too.
 	for proof, want := range map[string]error{
-		"apple:eyJhbGciOiJFUzI1NiJ9.e30.sig": nil, "apple:junk": nil, "play:token-from-play.billing_1": nil, "web:license": nil,
+		"apple:eyJhbGciOiJFUzI1NiJ9.e30.sig": nil, "apple:junk": nil, "play:token-from-play.billing_1": nil, "web:license": nil, "play:a:b": nil,
 		"": ErrProof, "token": ErrProof, "play:": ErrProof, ":x": ErrProof, "Play:x": ErrProof, "pl4y:x": ErrProof,
+		"play:a b": ErrProof, "play:x\n": ErrProof, "apple:\tx": ErrProof, "play:x\u00a0y": ErrProof, "play:\ufeffx": ErrProof,
 		"play:" + strings.Repeat("a", 16<<10): ErrProof,
 	} {
 		if err := CheckProof(proof); !errors.Is(err, want) {

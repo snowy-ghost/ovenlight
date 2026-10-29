@@ -78,10 +78,34 @@ func rolledBack(t *testing.T, dir, installed string) *updateFailure {
 	return st.Failed
 }
 
+// watchedRelay saves a Pilot Light state in dir that names a watch for the sleep alert,
+// as a release on trial leaves it, and returns the relay it was taken from.
+func watchedRelay(t *testing.T, dir string) *fakeRelay {
+	relay := newFakeRelay(t)
+	t.Setenv("OVENLIGHT_DEV", "1")
+	t.Setenv("OVENLIGHT_RELAY_URL", relay.URL)
+	if err := os.WriteFile(pilotPath(dir), []byte(`{"watched": "proof1", "connector": "c1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return relay
+}
+
+// stoppedOnce checks that the relay was asked once to stop the watch watchedRelay saved:
+// the release put back may have no Pilot Light to check in again.
+func stoppedOnce(t *testing.T, relay *fakeRelay) {
+	t.Helper()
+	stops := relay.calls("/v1/heartbeat/stop")
+	if len(stops) != 1 || stops[0].Body["proof"] != "proof1" || stops[0].Body["connector"] != "c1" {
+		t.Errorf("the rollback's stops: %+v", stops)
+	}
+}
+
 // The release's first start counts itself, and a second start within the trial rolls
-// back: the failure recorded, .prev in place and the trial gone.
+// back: the failure recorded, .prev in place, the relay's watch stopped and the trial
+// gone.
 func TestTrialSecondStart(t *testing.T) {
 	dir, installed := trialRig(t, trialTo(t, "1.2.0", nsLatest))
+	relay := watchedRelay(t, dir)
 	clock := &fakeClock{at(0, 2, 31)}
 	if tr, exit := beginTrial(dir, "1.2.0", clock.now); tr == nil || exit {
 		t.Fatal("no trial")
@@ -100,6 +124,7 @@ func TestTrialSecondStart(t *testing.T) {
 	if u := readUpdateView(dir, "1.1.5", true, time.Now()); u.Failure == nil {
 		t.Error("status doesn't show the rollback")
 	}
+	stoppedOnce(t, relay)
 }
 
 // A clean stop during the trial, such as the computer restarting, marks it, and the next
@@ -428,10 +453,17 @@ func TestTrialDeadline(t *testing.T) {
 	}
 }
 
-// A release that deadlocks its daemon blocks tick, and the backstop still rolls it back:
-// it takes neither the daemon's locks nor the updater's.
+// A release that deadlocks its daemon blocks tick, and the backstop still rolls it back
+// and stops the relay's watch: it takes neither the daemon's locks nor the updater's, nor
+// the state's.
 func TestTrialBackstop(t *testing.T) {
 	tr, dir, installed := startTrialing(t, "coach")
+	relay := watchedRelay(t, dir)
+	lock, err := lockStateDir(dir) // held by the daemon that hung
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
 	d, _ := testDaemon(t)
 	d.upd = &updater{d: d, now: time.Now}
 	tr.attach(d)
@@ -454,6 +486,7 @@ func TestTrialBackstop(t *testing.T) {
 	if f := rolledBack(t, dir, installed); f.Version != "1.2.0" || !strings.Contains(f.Error, "didn't end its trial") {
 		t.Errorf("%+v", f)
 	}
+	stoppedOnce(t, relay)
 	select {
 	case <-ticked:
 		t.Error("tick wasn't stuck")

@@ -570,6 +570,13 @@ func (b *budget) take(e *Entry) bool {
 	return true
 }
 
+// give hands back what take took for an answer the build doesn't keep after all.
+func (b *budget) give(e *Entry) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.left, b.manifest = b.left+e.weight(), b.manifest+e.manifestSize()
+}
+
 func (b *budget) spent() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -622,7 +629,10 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	// answer, if it's recent enough and the budget still holds it.
 	now := s.Now()
 	keep := func(i int, res result, body []byte) result {
-		if res.outcome == kept && (!b.take(res.entry) || s.writeBody(m, res.entry.Body, body) != nil) {
+		if res.outcome == kept && !b.take(res.entry) {
+			res = result{outcome: failed}
+		} else if res.outcome == kept && s.writeBody(m, res.entry.Body, body) != nil {
+			b.give(res.entry)
 			res = result{outcome: failed}
 		}
 		if res.outcome == failed {

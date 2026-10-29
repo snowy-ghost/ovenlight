@@ -156,7 +156,8 @@ type pilot struct {
 	// it's sent again hourly until the relay answers it.
 	stopFailed bool
 	// lineFull is the check-in (see lineKey) whose every phone the relay refused, past its
-	// 20-phone line: sent again only hourly, or once the purchase or the phones change.
+	// line of push.SleepLinePhones: sent again only hourly, or once the purchase or the
+	// phones change.
 	lineFull string
 	// unpaid is the purchase the relay last answered 402 not_subscribed for, until it
 	// takes one: no request but the heartbeat's, and askRenewal's hourly ask within
@@ -168,7 +169,7 @@ type pilot struct {
 	heard time.Time
 	ask   bool
 	// sleepHeld is how many of the owner's phones the sleep alert can't reach, past the
-	// relay's 20-phone line, as of the last check-in.
+	// relay's push.SleepLinePhones, as of the last check-in.
 	sleepHeld int
 	// watchedElsewhere is whether the relay answered the last check-in 403 not_yours:
 	// another purchase is watching this computer, so it takes none under this one.
@@ -312,7 +313,7 @@ type pilotView struct {
 	Computer string `json:"computer"`
 	Devices  int    `json:"devices"` // devices registered for any app's notifications or copies
 	// SleepPhoneLimit is how many of the owner's phones the sleep alert can't reach, past
-	// the relay's 20 phones, as of the last check-in.
+	// the relay's push.SleepLinePhones, as of the last check-in.
 	SleepPhoneLimit int `json:"sleepPhoneLimit,omitempty"`
 	// SleepWatchedElsewhere is set while another purchase is watching this computer for
 	// the sleep alert, so the relay takes no check-in under this one (asked again hourly).
@@ -791,7 +792,7 @@ func (e *notifyError) Error() string { return e.msg }
 type notified struct {
 	Devices int `json:"devices"` // the phones it went to
 	// PhoneLimit is the phones it's for that the relay held it back from: past its line
-	// of 15 phones for this computer.
+	// of push.LinePhones for this computer.
 	PhoneLimit int `json:"phoneLimit,omitempty"`
 }
 
@@ -825,17 +826,22 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		// The phone shows a message only as the app whose host it names.
 		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "the app's node is still starting; try again in a moment", 0}
 	}
-	app, owner := n.App(), n.ownerLogin()
+	reaches, known := d.pilotReaches(d.config())
+	if !known {
+		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment", 0}
+	}
+	app := n.App()
 	devices := p.reg.For(slug, func(reg push.Registration) bool {
 		if !reg.Alerts || reg.To == nil || !everyone && !slices.ContainsFunc(to, func(id string) bool { return sameUser(id, d.personOf(reg)) }) {
 			return false
 		}
-		return d.stillReaches(reg, app, owner)
+		return reaches(reg)
 	})
 	if len(devices) == 0 {
 		return notified{}, nil
 	}
-	// The owner's go first, so a crowded 15-phone line turns guests away before the owner.
+	// The owner's go first, so a crowded line of push.LinePhones turns guests away before
+	// the owner.
 	slices.SortStableFunc(devices, func(a, b push.Registration) int {
 		switch {
 		case a.Owner == b.Owner:
@@ -900,7 +906,8 @@ func sealable(regs []push.Registration) []keyed {
 }
 
 // settle drops the registrations whose address their push service no longer takes,
-// counts the alerts the relay's 15-phone line held back, and says where the message went.
+// counts the alerts the relay's line of push.LinePhones held back, and says where the
+// message went.
 func (p *pilot) settle(slug string, regs []push.Registration, results []push.Result) notified {
 	var out notified
 	var gone []push.Address
@@ -1093,7 +1100,8 @@ func (p *pilot) noteAwake() {
 func (d *daemon) heartbeat() { d.checkInFor(0) }
 
 // checkInFor is the heartbeat's check-in. With a grace, as the connector stops, it is
-// the last: one that holds the alert for that long, sent only while the watch is armed.
+// the last: one that holds the alert for that long, sent only while the watch is armed,
+// or the stop of a watch no longer wanted.
 func (d *daemon) checkInFor(grace time.Duration) {
 	p := d.pilot
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
@@ -1143,8 +1151,15 @@ func (d *daemon) checkInFor(grace time.Duration) {
 		p.sleepHeld, p.lineFull, p.watchedElsewhere = 0, "", false
 		p.mu.Unlock()
 		return
-	case grace > 0 && !(want && armed):
-		return // the relay's watch, if any, stays as it is
+	case grace > 0 && !want:
+		// A watch no longer wanted ends through the relay's stop, which, unlike a
+		// check-in, it takes inside its minute.
+		if err := p.stopWatch(); err != nil {
+			log.Printf("Pilot Light: %v", err)
+		}
+		return
+	case grace > 0 && !armed:
+		return // the relay's watch stays as it is
 	case usable && on && d.signedOut(now):
 		return // the apps serve nobody, so the relay's watch sends the alert
 	case grace == 0 && since < time.Minute:
@@ -1156,7 +1171,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	case want && proof == refused && !dirty && since < again:
 		return // asked again hourly: a place can free up, as when another connector stops
 	case want && line == full && !dirty && since < time.Hour:
-		return // asked again hourly: a place on the 20-phone line frees up 30 days after its phone's last alert
+		return // asked again hourly: a place on the line of push.SleepLinePhones frees up 30 days after its phone's last alert
 	case grace == 0 && want && watched == proof && since < p.every && !dirty && refused != proof:
 		return
 	}
@@ -1263,7 +1278,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	case err == nil:
 		if len(held) != p.sleepHeld {
 			p.sleepHeld = len(held)
-			log.Printf("Pilot Light: the relay's 20-phone line keeps the sleep alert from %s of the owner's", plural(len(held), "phone"))
+			log.Printf("Pilot Light: the relay's %d-phone line keeps the sleep alert from %s of the owner's", push.SleepLinePhones, plural(len(held), "phone"))
 		}
 		p.refused, p.lineFull, p.watchedElsewhere = "", "", false
 		if len(down) > 0 && len(held) == len(down) {
@@ -1285,7 +1300,9 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		} else {
 			log.Printf("Pilot Light: the relay refused a check-in: %v", err)
 		}
-		if st.Refusal == nil || st.Refusal.Proof != proof {
+		// A refused stop under an older purchase is timed by the stored purchase's run, as
+		// two runs would keep beginning each other afresh.
+		if r := st.Refusal; r == nil || r.Proof != proof && !(len(down) == 0 && r.Proof == st.Proof) {
 			st.Refusal = &refusal{Proof: proof, At: now}
 		}
 		if len(down) == 0 {
@@ -1417,22 +1434,13 @@ func (d *daemon) awaitHeartbeatEnd() {
 }
 
 // ownerDevices is the owner's phones that take the sleep alert, from any app here, and
-// whether they're known yet: not before the config is read, nor, with no owner recorded,
-// while an app's node may yet name its user.
+// whether they're known yet (see oneOwnerLocked).
 func (d *daemon) ownerDevices() (devices []push.Registration, known bool) {
-	d.mu.Lock()
-	cfg, loaded := d.cfg, d.loaded
-	owner := d.appOwner(cfg)
-	pending := !loaded || owner == "" && d.ownerPendingLocked(cfg)
-	d.mu.Unlock()
-	switch {
-	case pending:
+	reaches, known := d.pilotReaches(d.config())
+	if !known {
 		return nil, false
-	case owner == "":
-		return nil, true // no one owner: Pilot Light is no one's
 	}
-	reaches := d.reachesApp(cfg)
-	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) || !sameUser(reg.UserID, owner) }), true
+	return slices.DeleteFunc(d.pilot.reg.Owners(), func(reg push.Registration) bool { return !reaches(reg) }), true
 }
 
 // ownerPendingLocked reports whether an app's node may yet name its user, as after a
@@ -1459,17 +1467,52 @@ func (d *daemon) ownerPendingLocked(cfg Config) bool {
 	return false
 }
 
-// computerOwner reports whether login is the computer's one owner, whose apps, guests,
-// feedback and Pilot Light the admin API answers for, and whether that's known yet: with
-// no owner recorded, a node still starting may name another person.
-func (d *daemon) computerOwner(login string) (owner, known bool) {
+// oneOwner is the computer's one owner, and whether that's known yet.
+type oneOwner struct {
+	login string // "" for no one
+	known bool
+}
+
+// is reports whether userID is the computer's one owner, known by now.
+func (o oneOwner) is(userID string) bool {
+	return o.known && o.login != "" && sameUser(userID, o.login)
+}
+
+// oneOwnerLocked is the computer's one owner, the one rule for whose apps, guests,
+// feedback and Pilot Light the admin API answers for, and whom notify, the sleep alert
+// and the mailbox serve as the owner. It's the recorded owner, or with none the one
+// person behind the untagged nodes. With two people's nodes on one connector it's no
+// one, for both. It isn't known before the config is read, nor, with no owner recorded
+// and no second person yet, while a node still starting may name another person. d.mu is
+// held.
+func (d *daemon) oneOwnerLocked() oneOwner {
+	if !d.loaded {
+		return oneOwner{}
+	}
+	owner, two := d.nodesOwnerLocked(d.cfg)
+	if d.cfg.Owner == "" && !two && d.ownerPendingLocked(d.cfg) {
+		return oneOwner{}
+	}
+	return oneOwner{owner, true}
+}
+
+// oneOwner is oneOwnerLocked, taking d.mu.
+func (d *daemon) oneOwner() oneOwner {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	o := d.appOwner(d.cfg)
-	if o != "" && d.cfg.Owner == "" && d.ownerPendingLocked(d.cfg) {
-		return false, false
-	}
-	return o != "" && sameUser(login, o), true
+	return d.oneOwnerLocked()
+}
+
+// pilotReaches is reachesApp for what Pilot Light sends, and whether the computer's one
+// owner is known yet: an owner's registration counts only as that owner's. The others
+// stay registered, and sweepPush, which forgets what reachesApp rejects, keeps them: a
+// second person's node or a start under way would otherwise leave the owner's phones
+// without the sleep alert and notifications until each opened Ovenlight again.
+func (d *daemon) pilotReaches(cfg Config) (reaches func(push.Registration) bool, known bool) {
+	owner, inApp := d.oneOwner(), d.reachesApp(cfg)
+	return func(reg push.Registration) bool {
+		return inApp(reg) && (!reg.Owner || owner.is(reg.UserID))
+	}, owner.known
 }
 
 // publishedNames is the names of up to max published apps, for the sleep alert, and how
