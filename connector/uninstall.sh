@@ -9,8 +9,8 @@
 set -euo pipefail
 
 # First the connector tells Pilot Light's relay to stop watching this computer, which a
-# stop alone leaves watching, so no sleep alert follows. An older connector, or none
-# running, has nothing to say.
+# stop alone leaves watching, so no sleep alert follows. With none running, the command
+# tells it itself. An older connector has nothing to say.
 stop_sleep_watch() { "$support/bin/ovenlight" pilot-light uninstalling --state "$support" >/dev/null 2>&1 || true; }
 
 case "$(uname -s)" in

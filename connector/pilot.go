@@ -1334,7 +1334,9 @@ func refusedForGood(err error) bool {
 func (d *daemon) endHeartbeat() {
 	select {
 	case <-d.pilot.ending:
-		d.stopHeartbeat()
+		if err := d.pilot.stopWatch(); err != nil {
+			log.Printf("Pilot Light: %v", err)
+		}
 	default:
 		d.checkInFor(restartGrace)
 		d.pilot.keepSent()
@@ -1359,15 +1361,14 @@ func (d *daemon) uninstalling() {
 	d.awaitHeartbeatEnd()
 }
 
-// stopHeartbeat tells the relay to stop watching this computer, so no sleep alert
-// follows.
-func (d *daemon) stopHeartbeat() {
-	p := d.pilot
+// stopWatch tells the relay to stop watching this computer, so no sleep alert follows.
+// With nothing watched it does nothing.
+func (p *pilot) stopWatch() error {
 	p.mu.Lock()
 	watched, cut := cmp.Or(p.st.Watched, p.unanswered), p.unanswered != ""
 	p.mu.Unlock()
 	if watched == "" {
-		return
+		return nil
 	}
 	if cut {
 		// A check-in with no answer may still be on its way: a moment makes it likelier,
@@ -1378,8 +1379,7 @@ func (d *daemon) stopHeartbeat() {
 	defer cancel()
 	err := p.relay.Stop(ctx, watched, p.connectorID())
 	if err != nil && !refusedForGood(err) {
-		log.Printf("Pilot Light: telling the relay this connector is stopping: %v", err)
-		return
+		return fmt.Errorf("telling the relay this connector is stopping: %w", err)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1387,9 +1387,10 @@ func (d *daemon) stopHeartbeat() {
 	st := p.st
 	st.Watched = ""
 	if err := jsonfile.Save(p.path, st); err != nil {
-		log.Printf("Pilot Light: %v", err)
+		return err
 	}
 	p.st = st
+	return nil
 }
 
 // awaitHeartbeatEnd waits, a few seconds at most, for the heartbeat loop's last request,

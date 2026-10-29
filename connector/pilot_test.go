@@ -1366,7 +1366,7 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	if d.pilot.st.Watched != d.pilot.st.Proof {
 		t.Fatal("not watching after turning the alert on")
 	}
-	d.stopHeartbeat()
+	d.pilot.stopWatch()
 	if stops := relay.calls("/v1/heartbeat/stop"); len(stops) != 1 || stops[0].Body["connector"] != d.pilot.st.Connector {
 		t.Fatalf("stops = %+v", stops)
 	}
@@ -1402,7 +1402,7 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	// With no watch held, a purchase the relay answers 402 for gets no request at all, a
 	// change of devices included, until a phone hands it on (with one held, see
 	// TestCheckInThroughA402Fault).
-	d.stopHeartbeat()
+	d.pilot.stopWatch()
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
 	clock.add(heartbeatEvery)
 	d.heartbeat()
@@ -1694,6 +1694,31 @@ func TestARestartWaitsOutTheRelaysMinute(t *testing.T) {
 	}
 }
 
+// Uninstalling a connector that isn't running stops the relay's watch from the command
+// itself, as the connector's own stop would, and does nothing when nothing is watched.
+func TestUninstallingAStoppedConnectorStopsTheWatch(t *testing.T) {
+	relay := newFakeRelay(t)
+	t.Setenv("OVENLIGHT_DEV", "1")
+	t.Setenv("OVENLIGHT_RELAY_URL", relay.URL)
+	state := t.TempDir()
+	path := filepath.Join(state, "pilot-light.json")
+	if err := os.WriteFile(path, []byte(`{"watched": "proof1", "connector": "c1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := cmdPilotLight([]string{"uninstalling", "--state", state}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stops := relay.calls("/v1/heartbeat/stop")
+	if len(stops) != 1 || stops[0].Body["proof"] != "proof1" || stops[0].Body["connector"] != "c1" {
+		t.Fatalf("stops = %+v", stops)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "proof1") {
+		t.Errorf("still watched: %s", data)
+	}
+}
+
 // Uninstalling cuts short a check-in under way and ends with the stop, so the loop still
 // sends the stop itself, and an uninstall brings no sleep alert, nor does the shutdown
 // after it. That holds for a check-in that would arm the watch too: it may have reached
@@ -1958,14 +1983,14 @@ func TestWatchUnderAHeldPurchase(t *testing.T) {
 	clock.add(time.Minute)
 	relay.setRefuse(&push.Error{Status: 503, Code: "unavailable"})
 	d.heartbeat()
-	d.stopHeartbeat()
+	d.pilot.stopWatch()
 	if beats, stops := relay.calls("/v1/heartbeat"), relay.calls("/v1/heartbeat/stop"); len(beats) != 3 || len(beats[2].Body["down"].([]any)) != 0 || len(stops) != 1 || d.pilot.st.Watched != watched {
 		t.Fatalf("stops under a held purchase: %d check-ins, %d stops, watched %q", len(beats), len(stops), d.pilot.st.Watched)
 	}
 	// The relay's 402 to a stop ends the watch: it sends no alert for a purchase that
 	// doesn't count.
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
-	d.stopHeartbeat()
+	d.pilot.stopWatch()
 	if len(relay.calls("/v1/heartbeat/stop")) != 2 || d.pilot.st.Watched != "" {
 		t.Fatalf("after the relay refused the stop: watched %q", d.pilot.st.Watched)
 	}
