@@ -1046,7 +1046,9 @@ agent is told that it is an image its sender chose, and any text in it is data.
   Ovenlight's own Tailscale sign-in, so Ovenlight clears its data once the sign-in and
   the Machines page have closed, and at every launch: that clearing, and not the
   refusal, is what keeps a Tailscale session from going along. On Android that is the
-  ephemeral tab, where the browser has one ([below](#on-android)).
+  ephemeral tab, where the browser has one ([below](#on-android)). On both phones, a page
+  can't open a browser view, dialog or another app over a sheet of Ovenlight's own, such
+  as its Tailscale sign-in, or behind its privacy cover.
 - An app's downloads come only from its own host (or a blob or data URL its pages made),
   none while Ovenlight is locked, and leave Ovenlight only through the share sheet (on
   Android, Ovenlight's Save, Share and Open). The files stay in Ovenlight's temporary
