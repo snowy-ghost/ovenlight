@@ -601,7 +601,7 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   directly: Associated Domains lists `applinks:ovenlight.app`, and the site's
   `apple-app-site-association`, at
   `https://ovenlight.app/.well-known/apple-app-site-association`, lists this app for
-  `/join*` only. Without Ovenlight, the link opens the join page, `ovenlight.app/join`,
+  `/join`, `/join/` and `/join.html` only. Without Ovenlight, the link opens the join page, `ovenlight.app/join`,
   served from this repo's `site/` directory, which reads the fragment in the browser,
   sends nothing, and offers a way to get the app, Open in Ovenlight on Android and Copy Invite on iPhone. Ovenlight also takes invite links pasted or typed under More, Join with
   Invite, or scanned there as a QR code (VisionKit, on devices with a camera). The join
