@@ -1101,13 +1101,13 @@ class PilotLightTests {
         }
     }
 
-    /** Play answering the product with no offer this account can have is no plan to show: the screen says it can't be bought here. */
+    /** Play answering the product with no offer this account can have is no plan to show: the screen says it isn't sold to the account. */
     @Test
-    fun testAProductWithNoOfferIsUnavailableNotBlank() {
-        assertEquals(PlayPlans.Failed(BillingProblem.Unavailable), PilotLightPlans.answer(emptyList()))
+    fun testAProductWithNoOfferIsNotSoldNotBlank() {
+        assertEquals(PlayPlans.Failed(BillingProblem.NotSold), PilotLightPlans.answer(emptyList()))
         assertEquals(
             "an offer with no phases is no plan",
-            PlayPlans.Failed(BillingProblem.Unavailable), PilotLightPlans.answer(listOf(PilotLightPlans.Offer("yearly", null, "year", emptyList()))),
+            PlayPlans.Failed(BillingProblem.NotSold), PilotLightPlans.answer(listOf(PilotLightPlans.Offer("yearly", null, "year", emptyList()))),
         )
         val monthly = PilotLightPlans.Offer("monthly", null, "month", listOf(PilotLightPlans.Phase("$4.99", 4_990_000, "P1M")))
         assertEquals(PlayPlans.Found(listOf(PilotLightPlan("monthly", "$4.99", "P1M", null, "month"))), PilotLightPlans.answer(listOf(monthly)))

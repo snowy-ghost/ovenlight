@@ -55,7 +55,7 @@ class PlayBilling(context: Context, private val updated: (PurchaseUpdate) -> Uni
         val (code, details) = answer.await()
         if (code != BillingResponseCode.OK) return PlayPlans.Failed(problem(code))
         // Play answered without the product: it isn't sold to this phone's account.
-        details ?: return PlayPlans.Failed(BillingProblem.Unavailable)
+        details ?: return PlayPlans.Failed(BillingProblem.NotSold)
         this.details = details
         return PilotLightPlans.answer(
             details.subscriptionOfferDetails.orEmpty().map { offer ->

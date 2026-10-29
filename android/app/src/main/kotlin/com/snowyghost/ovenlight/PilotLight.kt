@@ -252,7 +252,7 @@ object PilotLightPlans {
 
     /** What Play's [offers] come to: with no plan this account can have, Pilot Light isn't sold here. */
     fun answer(offers: List<Offer>): PlayPlans =
-        from(offers).takeIf { it.isNotEmpty() }?.let(PlayPlans::Found) ?: PlayPlans.Failed(BillingProblem.Unavailable)
+        from(offers).takeIf { it.isNotEmpty() }?.let(PlayPlans::Found) ?: PlayPlans.Failed(BillingProblem.NotSold)
 }
 
 /** What covers the owner, as the Pilot Light screen shows it. */
@@ -293,6 +293,8 @@ sealed interface PurchaseUpdate {
 /** Why Play couldn't, in the words the purchase screen shows. */
 enum class BillingProblem(val message: String) {
     Unavailable("Google Play can’t take payments on your phone right now."),
+    /** Play answered with no product or no plan this account can have. */
+    NotSold(PilotLightCopy.NOT_SOLD),
     Offline("Couldn’t reach Google Play. Check your connection and try again."),
     Failed("Google Play couldn’t finish the purchase. Try again in a moment."),
 }
@@ -992,6 +994,7 @@ object PilotLightCopy {
     const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
+    const val NOT_SOLD = "Pilot Light isn’t sold for your Google Play account."
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"
     const val COPY_LINE = "Copy a line for your agent"
     const val COPIED = "Copied"

@@ -193,6 +193,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
                     }
                 }
                 state.plansProblem == BillingProblem.Unavailable -> Footer(PilotLightCopy.UNAVAILABLE)
+                state.plansProblem == BillingProblem.NotSold -> Footer(PilotLightCopy.NOT_SOLD)
                 state.plansProblem != null -> Column {
                     Footer(BillingProblem.Offline.message)
                     TextButton(onClick = state.retry, modifier = Modifier.padding(horizontal = 4.dp)) { Text(stringResource(R.string.try_again)) }
