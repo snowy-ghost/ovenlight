@@ -223,8 +223,9 @@ func (u *updater) run(stop <-chan struct{}) {
 // computer has been awake. Go's timers stop while the computer sleeps, so a clock that
 // goes on through a sleep shows one: a run more than gap after the last means the
 // computer slept in between, and has been awake only since. That clock is the time since
-// boot (see sinceBoot), which a change of the wall clock leaves alone. Where it can't be
-// read, the wall clock stands in, and a run before the last counts as a sleep too.
+// boot (see sinceBoot), which a change of the wall clock leaves alone, and the time it has
+// been awake moves with such a change, so it's still now less the time awake. Where it
+// can't be read, the wall clock stands in, and a run before the last counts as a sleep too.
 type wakeWatch struct {
 	ran, awake time.Time
 	ranBoot    time.Duration        // the time since boot at ran; 0 when unread
@@ -240,6 +241,9 @@ func (w *wakeWatch) note(now time.Time, gap time.Duration) time.Time {
 	since := now.Sub(w.ran)
 	if boot > 0 && w.ranBoot > 0 {
 		since = boot - w.ranBoot
+		if !w.awake.IsZero() {
+			w.awake = w.awake.Add(now.Sub(w.ran) - since) // the wall clock's change
+		}
 	}
 	if !w.ran.IsZero() && (since > gap || since < 0) {
 		w.awake = now

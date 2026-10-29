@@ -965,17 +965,52 @@ func TestNoteAwake(t *testing.T) {
 	boot := time.Hour
 	u.wake = wakeWatch{ran: start, awake: start, boot: func() time.Duration { return boot }}
 	u.noteAwake(start)
+	// A clock change moves since when it has been awake with it.
 	boot += updateMinute
-	if !u.noteAwake(start.Add(2 * time.Hour)).Equal(start) {
+	if ahead := start.Add(2 * time.Hour); !u.noteAwake(ahead).Equal(ahead.Add(-updateMinute)) {
 		t.Error("a clock set ahead")
 	}
 	boot += updateMinute
-	if !u.noteAwake(start.Add(-time.Hour)).Equal(start) {
+	if back := start.Add(-time.Hour); !u.noteAwake(back).Equal(back.Add(-2 * updateMinute)) {
 		t.Error("a clock set back, with the time since boot")
 	}
 	boot += 10 * updateMinute
 	if slept := start.Add(time.Hour); !u.noteAwake(slept).Equal(slept) {
 		t.Error("a sleep, with the time since boot")
+	}
+}
+
+// A connector that starts in the night swaps after 10 minutes awake, whichever way the
+// wall clock is set meanwhile: an hour ahead doesn't count as time awake, and a start 5
+// hours ahead, put right a minute later, doesn't hold the swap past the night.
+func TestUpdaterAwakeThroughAClockChange(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		ahead, step time.Duration
+	}{{"set ahead", 0, time.Hour}, {"put right", 5 * time.Hour, -5 * time.Hour}} {
+		_, tu, _ := readyAt(t, false)
+		real := at(3, 2, 30)
+		started := real
+		tu.boot = func() time.Duration { return time.Hour + real.Sub(started) }
+		tu.clock.t = real.Add(c.ahead)
+		tu.start()
+		minute := func() {
+			real = real.Add(updateMinute)
+			tu.clock.t = tu.clock.t.Add(updateMinute)
+			tu.poll(context.Background())
+		}
+		minute()
+		tu.clock.t = tu.clock.t.Add(c.step)
+		for range 8 {
+			minute()
+		}
+		if len(tu.swaps) != 0 {
+			t.Errorf("%s: swapped after %s awake", c.name, real.Sub(started))
+		}
+		minute()
+		if len(tu.swaps) != 1 {
+			t.Errorf("%s: no swap after %s awake, at %s", c.name, real.Sub(started), tu.clock.t.Format("15:04"))
+		}
 	}
 }
 
