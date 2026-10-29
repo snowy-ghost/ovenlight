@@ -574,7 +574,7 @@ one someone shared, when its host is a `ts.net` name:
   host's, and a sleep alert or its all-clear only when that key is one of the owner's own
   apps'. So a connector can't make a tap open another owner's app, though the words are
   its own. A message it can't open keeps Apple's generic text and comes quietly, as do one
-  it has shown already, an app's older than a day, a sleep alert older than 50 minutes
+  it has shown already, an app's older than a day, a sleep alert older than 53 minutes
   (worked out under the sleep alert, below, and counted from `until` when that's later
   than `at`) or one that arrives more than 5 minutes before its `until`, and every
   all-clear: no sound or banner. A sleep alert or
@@ -588,11 +588,12 @@ one someone shared, when its host is a `ts.net` name:
   (`POST /v1/heartbeat`) carries a `down` message sealed for each of the owner's phones,
   `{"v": 1, "kind": "down", "computer", "apps", "more", "key", "id", "at", "until"}`, which
   the relay sends if the check-ins stop, as they do while every app's node is signed
-  out. It sends the alert at worst 48 minutes after the last check-in (or the end of the
-  quiet hours it was held to): 11 for two missed five-minute check-ins and a minute, 30
-  for the relay's deploy hold, 1 for the minute its held retries are spread over, 5 for its
-  late wait and 1 for the lateness its late check allows. Delivery takes 2 more, which
-  makes the 50 minutes after which a phone shows an alert quietly. `key` is the
+  out. It sends the alert at worst just over 50 minutes after the last check-in (or the end
+  of the quiet hours it was held to): 11 for two missed five-minute check-ins and a minute,
+  just over 1 for an alarm late enough to wait, 5 for that one wait, 1 for the next alarm's
+  lateness as a deploy begins, 30 for the relay's deploy hold, 1 for the minute its held
+  retries are spread over and 1 for the last alarm's lateness. Delivery takes 2 more, and
+  the 53 minutes after which a phone shows an alert quietly round that up. `key` is the
   computer's own random ID, also sent in the clear as the message's `collapse`. When the alert would land in the owner's quiet
   hours, the check-in adds `quietUntil`, their end in Unix seconds, also sealed as
   `until`, and the relay waits two check-ins and a minute past it. The last check-in as
