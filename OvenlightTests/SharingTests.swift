@@ -361,6 +361,26 @@ final class MembershipTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
     }
 
+    /// A restart that comes in while the node logs out and forgets, as a foreground check's on a
+    /// dead loopback, starts no node over the state being deleted. A caller can start it after.
+    @MainActor
+    func testARestartDuringTheLogoutStartsNoNode() async throws {
+        let id = "log-out-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"profile-1a2b":"AA=="}"#.utf8).write(to: directory.appendingPathComponent("tailscaled.state"))
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "log-out-test") }
+        var restarted: Bool?
+        node.sendLogout = { [weak node] _ in
+            await node?.restart()
+            restarted = node?.isRunning
+        }
+        await node.logOutAndForget()
+        XCTAssertEqual(restarted, false, "a restart during the logout started a node")
+        XCTAssertFalse(node.isRunning)
+        XCTAssertFalse(node.forgetting, "a caller can start it again")
+    }
+
     /// The invite counts as sent when the share sheet says a way to send it was used, not when it
     /// opens: a sheet canceled leaves the link unsent, so closing still asks.
     func testAnInviteCountsAsSentOnlyWhenTheShareSheetCompletes() {
