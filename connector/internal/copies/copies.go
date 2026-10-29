@@ -617,50 +617,77 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 			last[e.Path] = e
 		}
 	}
-	// keepLast is a failed request's last answer, if it's recent enough and the budget
-	// still holds it.
+	// keep is what the copy keeps of an answer or a failure, in turn: an answer past the
+	// budget, or whose body can't be written, failed, and a failed request keeps its last
+	// answer, if it's recent enough and the budget still holds it.
 	now := s.Now()
-	keepLast := func(i int) *Entry {
-		e, ok := last[requests[i].Path]
-		if !ok || now.Sub(requests[i].Answered) > requestTTL || !b.take(&e) {
-			return nil
+	keep := func(i int, res result, body []byte) result {
+		if res.outcome == kept && (!b.take(res.entry) || s.writeBody(m, res.entry.Body, body) != nil) {
+			res = result{outcome: failed}
 		}
-		return &e
+		if res.outcome == failed {
+			if e, ok := last[requests[i].Path]; ok && now.Sub(requests[i].Answered) <= requestTTL && b.take(&e) {
+				res.entry = &e
+			}
+		}
+		return res
 	}
 	results := make([]result, len(requests))
 	// The start page goes first, alone, answer or last answer, so the budget never runs out
 	// on it: a copy without its start page is never shown.
 	start := slices.IndexFunc(requests, func(r Request) bool { return r.Path == "/" })
 	if start >= 0 {
-		results[start] = s.fetchOne(ctx, m, requests[start], host, fetch, b)
+		res, body := fetchOne(ctx, requests[start], host, fetch)
 		switch {
-		case results[start].outcome == gone && !requests[start].Opened:
+		case res.outcome == gone && !requests[start].Opened:
 			// Never opened: this member's start page is elsewhere, and / goes like any path.
-		case results[start].outcome == gone && !refusedSince.IsZero() && s.Now().Sub(refusedSince) >= refusalGrace:
+		case res.outcome == gone && !refusedSince.IsZero() && s.Now().Sub(refusedSince) >= refusalGrace:
 			return nil, nil, nil, true, ErrNoCopy
-		case results[start].outcome == gone:
+		case res.outcome == gone:
 			// Refused only now, perhaps for a moment, as while a build tool empties its folder.
 			refused = true
-			results[start] = result{outcome: failed, entry: keepLast(start)}
-		case results[start].outcome == failed:
-			results[start].entry = keepLast(start)
+			res = result{outcome: failed}
 		}
+		results[start] = keep(start, res, body)
 	}
-	slots := make(chan struct{}, parallel)
-	var wg sync.WaitGroup
-	for i, r := range requests {
-		if i == start {
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			if !b.spent() {
-				results[i] = s.fetchOne(ctx, m, r, host, fetch, b)
+	// The rest are asked a few at a time, in order, and each waits for the one before to be
+	// kept or not: the most recently seen paths that fit are kept, the same ones while the
+	// app doesn't change, and each request holds at most one body while it waits.
+	next := make(chan int)
+	go func() {
+		defer close(next)
+		for i := range requests {
+			if i != start {
+				next <- i
 			}
-		}()
+		}
+	}()
+	decided := make([]chan struct{}, len(requests))
+	for i := range decided {
+		decided[i] = make(chan struct{})
+	}
+	if start >= 0 {
+		close(decided[start])
+	}
+	var wg sync.WaitGroup
+	for range parallel {
+		wg.Go(func() {
+			for i := range next {
+				var res result
+				var body []byte
+				if !b.spent() {
+					res, body = fetchOne(ctx, requests[i], host, fetch)
+				}
+				if res.outcome == gone && refused {
+					res = result{outcome: failed}
+				}
+				if i > 0 {
+					<-decided[i-1]
+				}
+				results[i] = keep(i, res, body)
+				close(decided[i])
+			}
+		})
 	}
 	wg.Wait()
 
@@ -668,9 +695,6 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	missed := false
 	for i, res := range results {
 		path := requests[i].Path
-		if res.outcome == gone && refused {
-			res.outcome = failed
-		}
 		switch res.outcome {
 		case kept:
 			answered = append(answered, path)
@@ -679,9 +703,6 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 			dropped = append(dropped, path)
 		case failed:
 			missed = true
-			if i != start {
-				res.entry = keepLast(i)
-			}
 			if res.entry != nil {
 				man.Entries = append(man.Entries, *res.entry)
 			}
@@ -697,35 +718,34 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	return man, answered, dropped, refused, nil
 }
 
-func (s *Store) fetchOne(ctx context.Context, m *member, r Request, host string, fetch Fetch, b *budget) result {
+// fetchOne asks the app for one path, and returns the body of an answer to keep, which
+// replay keeps or not in turn.
+func fetchOne(ctx context.Context, r Request, host string, fetch Fetch) (result, []byte) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	resp, err := fetch(ctx, r.Path, r.Accept)
 	if err != nil {
-		return result{outcome: failed}
+		return result{outcome: failed}, nil
 	}
 	defer resp.Body.Close()
 	// A 408 or 429 is the app busy, not refusing: a build asks for many paths at once.
 	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests {
-		return result{outcome: failed}
+		return result{outcome: failed}, nil
 	}
 	headers, ok := keptHeaders(resp, host)
 	if !keptStatus(resp.StatusCode) || NoStore(resp.Header) || isStream(resp.Header) || !ok {
-		return result{outcome: gone}
+		return result{outcome: gone}, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	switch {
 	case err != nil:
-		return result{outcome: failed}
+		return result{outcome: failed}, nil
 	case len(body) > maxBody:
-		return result{outcome: gone}
+		return result{outcome: gone}, nil
 	}
 	sum := sha256.Sum256(body)
 	e := &Entry{Path: r.Path, Status: resp.StatusCode, Headers: headers, Body: hex.EncodeToString(sum[:]), Size: int64(len(body))}
-	if !b.take(e) || s.writeBody(m, e.Body, body) != nil {
-		return result{outcome: failed}
-	}
-	return result{outcome: kept, entry: e}
+	return result{outcome: kept, entry: e}, body
 }
 
 // weight is what an entry takes of its copy's budget: its body and its kept headers.
