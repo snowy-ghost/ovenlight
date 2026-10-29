@@ -174,7 +174,7 @@ struct FeedbackSheet: View {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                         }
                     } description: {
-                        Text(ConnectionCopy.feedbackSentDetail(to: app.sharedBy))
+                        FormFooter { Text(ConnectionCopy.feedbackSentDetail(to: app.sharedBy)) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color.groupedBackground)

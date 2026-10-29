@@ -586,7 +586,7 @@ struct SettingsView: View {
                     }
                     .ovenlightRows()
                 }
-                Section("Support") {
+                Section {
                     Button { mail = .contactUs() } label: {
                         Label { Text("Contact Us") } icon: {
                             SettingsSymbol(systemName: "envelope.fill", color: .blue)
@@ -607,6 +607,8 @@ struct SettingsView: View {
                             SettingsSymbol(systemName: "doc.text.fill", color: .gray)
                         }
                     }
+                } header: {
+                    FormHeader { Text("Support") }
                 }
                 .tint(.primary)
                 .ovenlightRows()
@@ -664,7 +666,7 @@ struct AdvancedSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Details") {
+            Section {
                 LabeledContent("Status", value: node.state.summary)
                 if let account = node.status?.account {
                     LabeledContent("Tailscale Account", value: account.loginName)
@@ -673,6 +675,8 @@ struct AdvancedSettingsView: View {
                     LabeledContent("Tailnet", value: tailnet)
                 }
                 LabeledContent("This \(ConnectionCopy.device)", value: node.deviceName)
+            } header: {
+                FormHeader { Text("Details") }
             }
             .ovenlightRows()
         }

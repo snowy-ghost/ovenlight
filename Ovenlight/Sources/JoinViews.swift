@@ -41,7 +41,7 @@ struct JoinFlowView: View {
                             Image(systemName: "exclamationmark.circle")
                         }
                     } description: {
-                        Text(error.message)
+                        FormFooter { Text(error.message) }
                     } actions: {
                         Button { request.invite = nil } label: { Text("Try Another Invite").font(.headline) }
                             .buttonStyle(.ovenlightProminent)
@@ -104,7 +104,7 @@ private struct InviteEntryView: View {
                 Button("Continue") { use(text) }
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
-                Text("Or Type It")
+                FormHeader { Text("Or Type It") }
             } footer: {
                 FormFooter {
                     if let error {
