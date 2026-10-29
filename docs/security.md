@@ -296,6 +296,11 @@ a node's key expires within 30 days.
   joining again: `share` adds the new app's guest tag to that device, as does a claim
   from a phone that joins after the invite was made. Canceling the invite, or letting it
   expire, takes the tag back.
+- **Another control server.** An invite can come from a control server other than
+  Tailscale's, and Ovenlight warns before joining. It refuses one that names a `ts.net`
+  network, since only Tailscale's control server does, but that check covers only
+  Tailscale's names: two custom control servers can still claim each other's app hosts,
+  and the phone refuses the later invite as the same app.
 
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
