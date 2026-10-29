@@ -514,7 +514,7 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   interrupts nobody. The all-clear that follows the alert is sealed the same way. Both
   carry the relay's time, which the connector takes at most a day ahead of the
   computer's clock, so a relay that lies about the time can keep an alert news for about
-  a day at most.
+  a day longer than an honest one, about two days with the longest quiet hours.
 - **What else the relay learns from the sleep alert:** the end of the owner's quiet
   hours, as a time, on each check-in whose alert would land in them, and roughly when
   they start: a computer awake then starts sending that time about 11 minutes before they
@@ -523,8 +523,8 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   minutes after it, and after a Stop on Windows, which sends no last check-in, on the
   usual schedule), and when the watch ends for good (an uninstall, an update rolled back,
   or a stop with the alert no longer wanted), from the stop that ends it.
-  It also learns that it sent this computer's alert, which it keeps for up to 30
-  days to answer the check-in after with `alertedAt`. Each computer has a random ID that
+  It also learns that it sent this computer's alert, which it keeps to answer with
+  `alertedAt` until the connector sends that back, for up to 30 days. Each computer has a random ID that
   the alert and its all-clear carry in the clear as their collapse key, so the relay and
   Apple can tell that two messages concern the same computer, but not which computer it
   is. Google never gets it.

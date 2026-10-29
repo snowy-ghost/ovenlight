@@ -600,19 +600,22 @@ one someone shared, when its host is a `ts.net` name:
   the connector stops, for a restart or an update, sends a `quietUntil` at least 15
   minutes on, so a restart that comes back brings no alert. An uninstall, a rolled-back
   update, or a stop with the alert no longer wanted ends the watch
-  (`POST /v1/heartbeat/stop`), so none follows. A check-in that watches (one with `down`
-  messages) and that the relay takes after it sent the alert answers `alertedAt`, while an
-  empty one makes the relay forget the alert. On each `alertedAt` other than the last, an
-  empty check-in's answer included, the connector sends each phone the alert went to (the
-  ones the relay took in the check-in before) one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same
+  (`POST /v1/heartbeat/stop`), so none follows. Once the relay has sent the alert, every
+  check-in, empty or not, and every stop it takes answers `alertedAt`, when it sent it in
+  Unix seconds, until one sends that `alertedAt` back as the last the connector heard, or
+  for 30 days. On each new `alertedAt` the connector saves an all-clear for each phone the
+  alert went to (the ones the relay took in the last check-in it took) before it sends
+  `alertedAt` back, and sends each one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same
   `collapse`, so APNs and the phone put it in the alert's place, whether the alert is
-  still on or not. `at`, `until` and `quietUntil` go by the relay's time, as its answers'
-  `Date` header puts it, at most a day ahead of the computer's clock (the computer's own
-  clock until the first answer since the connector started), and each `at` comes after
-  the last one the connector kept, unless that one is more than 5 minutes ahead. The
-  all-clear takes the `at` of the alert its check-in carried, or one of its own after an
-  empty check-in, so it outranks every alert the relay sent before, and a tie goes to the
-  alert.
+  still on or not. A phone the relay's answer didn't reach, or that the push service
+  failed for in a way that may pass, gets the same all-clear again 5 minutes on and
+  doubling, for a day. `at`, `until` and `quietUntil` go by the relay's time, as its
+  answers' `Date` header puts it, at most a day ahead of the computer's clock (the
+  computer's own clock until the first answer since the connector started), and each `at`
+  comes after the last one the connector kept, unless that one is more than 5 minutes
+  ahead (a day, before the relay's first answer). The all-clear takes the `at` of the
+  alert its check-in carried, or one of its own after an empty check-in or a stop, so it
+  outranks every alert the relay sent before, and a tie goes to the alert.
 - **The purchase:** Ovenlight sends a proof (`PUT /v1/pilot-light`) only to the owner's
   computers whose Pilot Light isn't active: the phone's own purchase or, with none, one an
   active computer holds, whatever store sold it. It checks after a purchase or a renewal,
