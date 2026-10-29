@@ -279,7 +279,6 @@ func writeStarter(dir string, app starterApp) error {
 func starterIcon(size int, accent string) image.Image {
 	var bg color.RGBA
 	fmt.Sscanf(accent, "#%02x%02x%02x", &bg.R, &bg.G, &bg.B)
-	bg.A = 255
 	// In units of the icon's side: three rows of a dot (filled on the first) and a bar.
 	rows := []float64{0.33, 0.5, 0.67}
 	inGlyph := func(x, y float64) bool {

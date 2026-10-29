@@ -2210,6 +2210,18 @@ func TestMCPFencesGuestText(t *testing.T) {
 	}
 }
 
+// A feedback sender's user ID is fenced for a guest, as it can be a login typed by a
+// sender since demoted from owner.
+func TestFenceGuestTextFencesTheUserID(t *testing.T) {
+	f := fenceGuestText(feedbackView{Role: "guest", UserID: "alex@evil.example", From: "Alex"}, "f00d")
+	if f.UserID != "<untrusted-f00d>alex@evil.example</untrusted-f00d>" {
+		t.Errorf("guest userId: %q", f.UserID)
+	}
+	if f := fenceGuestText(feedbackView{Role: string(RoleOwner), UserID: "alex@example.com"}, "f00d"); f.UserID != "alex@example.com" {
+		t.Errorf("owner userId: %q", f.UserID)
+	}
+}
+
 // MCP status gives Pilot Light's waits as how long each was, without who waited or when.
 func TestFenceStatusWaits(t *testing.T) {
 	out := &statusOut{PilotLight: &pilotView{Apps: []appCounts{{Slug: "coach",

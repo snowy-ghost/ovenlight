@@ -202,7 +202,7 @@ func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode
 			IdleConnTimeout:     90 * time.Second,
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			n.logf("upstream error %s %s: %v", r.Method, logPath(r.URL.Path), err)
+			n.logf("upstream error %s %s: %v", logMethod(r.Method), logPath(r.URL.Path), err)
 			textError(w, http.StatusBadGateway, codeUnavailable, fmt.Sprintf("%s isn't responding on its computer right now. Try again in a moment.", n.App().Name))
 		},
 		ErrorLog: log.New(log.Writer(), prefix, log.LstdFlags),

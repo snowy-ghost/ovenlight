@@ -331,8 +331,9 @@ func fenceGuestText(f feedbackView, fence string) feedbackView {
 	if f.Role == string(RoleOwner) {
 		return f
 	}
-	// From too: someone joining with a group invite typed their own name.
-	f.From, f.Note, f.Device = fenced(f.From, fence), fenced(f.Note, fence), fenced(f.Device, fence)
+	// From too: someone joining with a group invite typed their own name. UserID is a
+	// login for a sender since demoted from owner.
+	f.From, f.UserID, f.Note, f.Device = fenced(f.From, fence), fenced(f.UserID, fence), fenced(f.Note, fence), fenced(f.Device, fence)
 	return f
 }
 
