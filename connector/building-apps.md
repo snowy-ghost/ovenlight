@@ -155,11 +155,8 @@ reads `~/.zprofile` but not `~/.zshrc`, and bash on Ubuntu and Debian skips what
 isn't found, nor one from a virtual environment activated in a terminal (run that from
 `.venv/bin`, above): for a simple command `publish` warns about it, and for any command
 `ovenlight logs <slug>` says command not found. Put the tool's directory first on `PATH`
-in the command, with the directory from `command -v node`:
-
-```sh
-ovenlight publish --slug recipes --run 'PATH=/path/to/node/bin:$PATH npm start'
-```
+in the command, with the directory from `command -v node`, such as
+`ovenlight publish --slug recipes --run 'PATH=/path/to/node/bin:$PATH npm start'`.
 
 A variable exported only in `~/.zshrc` or `~/.bashrc` is missing too, and nothing warns
 about it: keep settings the app needs in a file in its folder, outside the public one.

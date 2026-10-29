@@ -184,7 +184,10 @@ None of this is required: an app without it is still listed, by name.
 - **Other websites**: a main-frame navigation to any other host opens in a Safari sheet,
   not in the app's view. `window.open` and `target=_blank` to the app's own host load in
   the same view; no second window opens. So sign-in flows that redirect through another
-  site, or rely on a popup and `window.opener`, don't return to the app.
+  site, or rely on a popup and `window.opener`, don't return to the app. Tailscale's
+  sign-in and admin hosts, a custom control host, loopback, private, link-local and
+  tailnet IP addresses and `localhost` names are refused
+  ([What doesn't work](building-apps.md#what-doesnt-work)).
 - **Dialogs in a row**: the page's alerts, confirms and prompts count together with what
   it raises of Ovenlight's own (a camera or microphone question, a share sheet, a Safari
   sheet, another app a link opens), each within a second of the last one closing. Past
@@ -236,8 +239,7 @@ None of this is required: an app without it is still listed, by name.
   stripped of its component, selector, the page's flags and any extra that names an
   address, then opened in a task of its own with Ovenlight's new-task flag, and never
   reaches Ovenlight itself. `android-app:`, `file:` and `content:` links are refused, and
-  so
-  are a browser's own (`googlechrome:`, `firefox:`, `microsoft-edge:` and
+  so are a browser's own (`googlechrome:`, `firefox:`, `microsoft-edge:` and
   `samsunginternet:`). Tailscale's console and every network's control server are refused
   as web addresses, as on iPhone.
 
@@ -339,11 +341,12 @@ push service reads none of it ([security.md](security.md#pilot-light)).
   for has a phone that takes the app's notifications. `phoneLimit`, present when any, is
   the phones it's for that Pilot Light's relay held it back from: it sends a computer's
   notifications to at most 15 phones in 30 days, with 5 more places kept for its sleep
-  alerts, and a phone's place
-  frees up 30 days after its last one, so the owner makes room by removing guests who no
-  longer use the app. 400 `bad_request`, 401 for another token, 402 `not_subscribed`
-  without the owner's Pilot Light, 429 `rate_limited` with `Retry-After`, and 503
-  `unavailable` while Pilot Light's relay can't be reached.
+  alerts, and a phone's place frees up 30 days after its last one, so the owner makes
+  room by removing guests who no longer use the app. 400 `bad_request`, 401 for another
+  token, 402 `not_subscribed` without the owner's Pilot Light, 404 `not_found` for an app
+  no longer published, 429 `rate_limited` with `Retry-After`, 500 `internal` when the
+  connector couldn't send it, and 503 `unavailable` when it can't send now, as while
+  Pilot Light's relay can't be reached.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
   that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most 60
   messages an hour to one person and 600 an hour in all.
