@@ -449,8 +449,7 @@ var errNoCheckIn = errors.New("the relay's watch would have sent the sleep alert
 var errHeartbeatHeld = errors.New("the heartbeat loop holds Pilot Light's lock")
 
 // sleepWatchArmed reports whether the relay's watch for the sleep alert is armed, as the
-// swap records it: the alert is on, and the relay took a check-in that watches within the
-// two check-ins and a minute it waits, or its quiet hours hold the alert later.
+// swap records it: the alert is on and armedLocked.
 func (d *daemon) sleepWatchArmed(now time.Time) bool {
 	on, _ := d.pilot.alertsOn()
 	p := d.pilot
