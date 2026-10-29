@@ -1229,7 +1229,8 @@ func (d *daemon) syncOnce() string {
 	}
 	// A rule the owner adds later may let guest devices reach more than their apps, as
 	// anyone holding an invite's key could join with a stock client: checked on the first
-	// sync, then hourly, while a guest device or a key that may still join is in the tailnet.
+	// sync, then hourly, while an app is shareable (so a new invite could add a guest) or a
+	// guest device or a key that may still join is in the tailnet.
 	d.sh.mu.Lock()
 	keyTags, due := d.sh.st.prospectiveTags(cfg), d.sh.policyAt.IsZero() || d.sh.now().Sub(d.sh.policyAt) >= policyEvery
 	d.sh.mu.Unlock()
@@ -1313,7 +1314,7 @@ func (d *daemon) notePolicy(risks []string, err error, fetched time.Time) {
 	switch {
 	case len(risks) > 0 && !slices.Equal(risks, was):
 		log.Printf("policy check: %s", policyWarning(risks))
-	case len(risks) == 0 && len(was) > 0:
+	case len(risks) == 0 && len(was) > 0 && !fetched.IsZero(): // not when nothing was checked
 		log.Printf("policy check: the tailnet policy keeps guest devices to their apps again")
 	}
 }

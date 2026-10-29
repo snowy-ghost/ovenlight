@@ -2210,6 +2210,29 @@ func TestMCPFencesGuestText(t *testing.T) {
 	}
 }
 
+// With no shareable app and no guests nothing is checked, so a warning held from before
+// clears without the log claiming the policy now keeps guests to their apps.
+func TestSyncWithoutGuestsLogsNoAllClear(t *testing.T) {
+	d, f := testDaemon(t)
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
+	f.Mu.Unlock()
+	d.notePolicy([]string{"acls rule 2"}, nil, d.sh.now())
+	d.mu.Lock()
+	d.cfg.Apps[0].Shareable = false
+	d.mu.Unlock()
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	d.syncOnce()
+	if cli, _ := warningsOf(t, d); cli != "" {
+		t.Errorf("warning = %q", cli)
+	}
+	if strings.Contains(logs.String(), "keeps guest devices to their apps again") {
+		t.Errorf("log: %s", logs.String())
+	}
+}
+
 // A feedback sender's user ID is fenced for a guest, as it can be a login typed by a
 // sender since demoted from owner.
 func TestFenceGuestTextFencesTheUserID(t *testing.T) {

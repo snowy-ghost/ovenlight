@@ -150,11 +150,11 @@ leaves their edit alone.
 
 - `setup-sharing --rollback` restores the last backup, unless the backup would let guest
   devices reach more than their apps while a guest device or an open invite exists.
-- The connector rechecks the live policy on its first guest sync, then hourly while a
-  guest device or an invite key that may still join is in the tailnet, and before every
-  new invite. While a rule lets guest devices reach more than their apps, `status`,
-  `guests` and `doctor` warn, and it refuses new invites. It never edits the policy for
-  this: `doctor` says what to change.
+- The connector rechecks the live policy on its first guest sync, then hourly while an
+  app is shareable or a guest device or an invite key that may still join is in the
+  tailnet, and before every new invite. While a rule lets guest devices reach more than
+  their apps, `status`, `guests` and `doctor` warn, and it refuses new invites. It never
+  edits the policy for this: `doctor` says what to change.
 - `setup-sharing --owner <login>` changes the recorded owner. The new owner gets a rule
   of their own letting them reach the app nodes, and the earlier owner's rule stays as
   it is, with a note in the plan; remove it in the admin console when they no longer
