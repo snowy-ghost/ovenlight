@@ -43,7 +43,6 @@ class PageBridge(
     private val heard: (WebMessageCompat) -> Unit = {},
 ) {
     private val origin = originRule(appURL)?.let(Uri::parse)
-    private val host = appURL.host.orEmpty()
     private val main = Handler(Looper.getMainLooper())
 
     /** Ovenlight's end of the channel it offered last, and whether the page script took it. */
@@ -121,11 +120,11 @@ class PageBridge(
                 if (data.length > SMALL && !downloads.accepting) return
                 when (val parsed = PageMessage.parse(data)) {
                     PageMessage.Capture -> capture.capturing { runCatching { port.postMessage(WebMessageCompat(STOP)) } }
-                    is PageMessage.Click -> downloads.clicked(parsed.href, parsed.name, host)
+                    is PageMessage.Click -> downloads.clicked(parsed.href, parsed.name)
                     null -> Unit
                 }
             }
-            WebMessageCompat.TYPE_ARRAY_BUFFER -> if (downloads.accepting) downloads.blobMessage(message.arrayBuffer, host)
+            WebMessageCompat.TYPE_ARRAY_BUFFER -> if (downloads.accepting) downloads.blobMessage(message.arrayBuffer)
         }
     }
 

@@ -67,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -194,16 +195,17 @@ class PageEdges(
      * the person has answered. The person's answers to the page's questions ([open], [start])
      * check [mayAct] alone.
      */
-    private val mayRaise: Boolean
+    val mayRaise: Boolean
         get() = mayAct && !covered()
 
     /**
-     * A download may start: the page on screen, Ovenlight unlocked, nothing of Ovenlight's own
-     * over the page (as [mayRaise]), and the person hasn't stopped the page ([quiet]). The
-     * page's own download sheet doesn't count, so the files after the first one still come.
+     * A download may start: the page may raise ([mayRaise]: on screen, Ovenlight unlocked and in
+     * front, nothing of Ovenlight's own over the page), and the person hasn't stopped the page
+     * ([quiet]). The page's own download sheet doesn't count, so the files after the first one
+     * still come.
      */
     val mayDownload: Boolean
-        get() = isShown() && !isLocked.value && !covered() && !quiet
+        get() = mayRaise && !quiet
 
     // Navigation
 
@@ -403,8 +405,9 @@ class PageEdges(
 
     // Dialogs
 
+    /** Not over the capture question, whose Allow a page's double tap would otherwise reach once the page's dialog closed. */
     private fun show(dialog: Dialog) {
-        if (!mayRaise) return dialog.dropped()
+        if (!mayRaise || capture.prompt.value != null) return dialog.dropped()
         mutableDialog.value?.dropped()
         mutableDialog.value = dialog
     }
@@ -1075,13 +1078,22 @@ private fun SourceSheet(dialog: PageEdges.Dialog.ChooseSource, dismiss: () -> Un
 internal const val PROMPT_DELAY_MILLIS = 500L
 
 /**
+ * Whether a go-ahead tapped at [nowMillis] counts: its window has focus, and [PROMPT_DELAY_MILLIS]
+ * have passed since it showed or last took focus ([sinceMillis]).
+ */
+internal fun goAheadCounts(focused: Boolean, sinceMillis: Long, nowMillis: Long) = focused && nowMillis - sinceMillis >= PROMPT_DELAY_MILLIS
+
+/**
  * The go-ahead of one of Ovenlight's own prompts, shown for [prompt]. Not at once: the page's
- * own "tap twice here" can't land its second tap on it.
+ * own "tap twice here" can't land its second tap on it, not even once an alert of the page's
+ * that opened over the prompt closes, since the wait starts over as the prompt's window takes
+ * focus back.
  */
 @Composable
 internal fun GoAheadButton(prompt: Any, label: String, onClick: () -> Unit) {
-    val shownAt = remember(prompt) { SystemClock.uptimeMillis() }
-    TextButton(onClick = { if (SystemClock.uptimeMillis() - shownAt >= PROMPT_DELAY_MILLIS) onClick() }) { Text(label) }
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val since = remember(prompt, focused) { SystemClock.uptimeMillis() }
+    TextButton(onClick = { if (goAheadCounts(focused, since, SystemClock.uptimeMillis())) onClick() }) { Text(label) }
 }
 
 /** Chrome's way out of a page's dialog loop, on each dialog in its run ([PageEdges.nextInRun], [PageEdges.quietDialogs]). */

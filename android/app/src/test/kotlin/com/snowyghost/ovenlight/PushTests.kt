@@ -1306,7 +1306,7 @@ class PushMessageTests {
     fun testAnAlertIsFreshForFiftyMinutes() {
         val sealedAt = Instant.ofEpochSecond(1_760_300_000)
         val down = message("""{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "key": "$computerKey", "id": "d", "at": 1760300000}""")
-        assertFalse("the relay's worst case", PushPresentation.of(down, sealedAt.plusSeconds(47 * 60), seenBefore = false)!!.quiet)
+        assertFalse("the relay's worst case, 48 minutes", PushPresentation.of(down, sealedAt.plusSeconds(48 * 60), seenBefore = false)!!.quiet)
         assertFalse(PushPresentation.of(down, sealedAt.plusSeconds(49 * 60), seenBefore = false)!!.quiet)
         assertTrue(PushPresentation.of(down, sealedAt.plusSeconds(51 * 60), seenBefore = false)!!.quiet)
         assertTrue("shown already", PushPresentation.of(down, sealedAt.plusSeconds(60), seenBefore = true)!!.quiet)

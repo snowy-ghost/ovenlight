@@ -242,36 +242,33 @@ object MediaCapturePolicy {
         if (locked || !onScreen) return PermissionDecision.Deny
         val own = type == MediaCaptureType.Microphone && !app.isShared &&
             (app.discovered || Discovery.normalizedHost(app.host) in ownersHosts) &&
-            origin.scheme.equals("https", ignoreCase = true) &&
             NavigationPolicy.isAppOrigin(origin, app.startURL)
         return if (own) PermissionDecision.Grant else PermissionDecision.Prompt
     }
 }
 
 /**
- * Which downloads go ahead: only the app's own files (its host, or a blob or data URL its
- * pages made), and none while Ovenlight is locked. A blob or data URL a frame of another
- * site started never goes ahead. An http(s) one is checked by its host alone, since Android
- * can't tell which frame started it (docs/security.md). A download leaves Ovenlight only
- * through Ovenlight's Save, Share and Open sheet.
+ * Which downloads go ahead: only the app's own files (its origin, or a blob or data URL its
+ * pages made), and none while Ovenlight is locked. An http(s) one is checked by its URL alone,
+ * since Android can't tell which frame started it (docs/security.md). A download leaves
+ * Ovenlight only through Ovenlight's Save, Share and Open sheet.
  */
 object DownloadPolicy {
     /**
-     * [from]: the host of the frame that started it, when Ovenlight knows it. iOS's WebKit
-     * names the frame of an `<a download>` and no frame for a navigation response. Android's
-     * DownloadListener names none, so an http(s) download passes null and is checked by its
-     * URL alone, which must be of the app's own origin ([NavigationPolicy.isAppOrigin]), as a
-     * blob URL must. A blob or data URL arrives through the page script's report of the click
-     * that started it, which passes that message's origin host: a data URL goes ahead only
-     * with one from the app's own host.
+     * [fromAppPage]: the page script's report of the click that started it. iOS's WebKit names
+     * the frame of an `<a download>`; Android's DownloadListener names none, so an http(s)
+     * download is checked by its URL alone, which must be of the app's own origin
+     * ([NavigationPolicy.isAppOrigin]), as a blob URL must. A report reaches Ovenlight only from
+     * the main frame of the app's origin, on the channel offered to it (PageBridge), carrying
+     * what the page script there takes from frames of that same origin; no frame of another
+     * origin has a way to send one. So a data URL goes ahead only with a report.
      */
-    fun allows(url: URI, from: String?, appURL: URI, locked: Boolean): Boolean {
+    fun allows(url: URI, fromAppPage: Boolean, appURL: URI, locked: Boolean): Boolean {
         if (locked) return false
-        if (from != null && Discovery.normalizedHost(from) != Discovery.normalizedHost(appURL.host ?: "")) return false
         return when (url.scheme?.lowercase()) {
             "http", "https", "blob" -> NavigationPolicy.isAppOrigin(url, appURL)
             // Has no origin of its own: only one the app's own page started.
-            "data" -> from != null
+            "data" -> fromAppPage
             else -> false
         }
     }

@@ -76,35 +76,31 @@ class PageDownloadsTests {
 
     private fun start(url: String, type: String = "") = downloads.onDownloadStart(url, "agent", null, type, 0)
 
-    private fun blob(url: String, bytes: String, name: String = "note.txt", from: String = host) =
-        downloads.blob(PageBlob(url, name, "text/plain", bytes.toByteArray()), from)
+    private fun blob(url: String, bytes: String, name: String = "note.txt") =
+        downloads.blob(PageBlob(url, name, "text/plain", bytes.toByteArray()))
 
     @Test
     fun testADataURLNeedsTheClickThatStartedIt() {
         start("data:text/plain,nobody clicked")
         assertTrue("WebView's start alone makes nothing", shelf().isEmpty())
         clock += PageDownloads.PAIR_MILLIS + 1
-        downloads.clicked("data:text/plain,nobody clicked", "late.txt", host)
+        downloads.clicked("data:text/plain,nobody clicked", "late.txt")
         assertTrue("nor a click that came long after", shelf().isEmpty())
 
-        downloads.clicked("data:text/plain,first", "first.txt", host)
+        downloads.clicked("data:text/plain,first", "first.txt")
         start("data:text/plain,first")
         start("data:text/plain,second")
-        downloads.clicked("data:text/plain,second", "second.txt", host)
+        downloads.clicked("data:text/plain,second", "second.txt")
         val files = shelf(2).sortedBy { it.name }
         assertEquals(listOf("first.txt", "second.txt"), files.map { it.name })
         assertEquals("second", files[1].readText())
-
-        downloads.clicked("data:text/plain,elsewhere", "x.txt", "widget.example.com")
-        start("data:text/plain,elsewhere")
-        assertEquals("a click another site's frame reported starts nothing", 2, shelf(3).size)
     }
 
     @Test
     fun testADataURLJavaCantParseStillDownloads() {
         // WebView keeps this href as written; cut to 64 characters it ends inside the brackets.
         val odd = "data://${"a".repeat(58)}@[::1]/,hi"
-        downloads.clicked(odd, "odd.txt", host)
+        downloads.clicked(odd, "odd.txt")
         start(odd)
         assertEquals("odd.txt", shelf().single().name)
     }
@@ -132,12 +128,12 @@ class PageDownloadsTests {
 
     @Test
     fun testNothingStartsOffScreenOrLocked() {
-        downloads.clicked("data:text/plain,hidden", "a.txt", host)
+        downloads.clicked("data:text/plain,hidden", "a.txt")
         onScreen = false
         start("data:text/plain,hidden")
         onScreen = true
         locked = true
-        downloads.clicked("data:text/plain,locked", "b.txt", host)
+        downloads.clicked("data:text/plain,locked", "b.txt")
         start("data:text/plain,locked")
         locked = false
         start("https://cdn.example.com/export.csv")
@@ -147,9 +143,9 @@ class PageDownloadsTests {
 
     @Test
     fun testEmptyFilesAreSkippedAndUnnamedOnesNamedForTheirType() {
-        downloads.clicked("data:text/plain,", "empty.txt", host)
+        downloads.clicked("data:text/plain,", "empty.txt")
         start("data:text/plain,")
-        downloads.clicked("data:text/plain,named", "", host)
+        downloads.clicked("data:text/plain,named", "")
         start("data:text/plain,named")
         val files = shelf()
         assertEquals(1, files.size)
@@ -176,7 +172,7 @@ class PageDownloadsTests {
         free = PageDownloads.FREE_SPACE_FLOOR + 4
         answer = 200 to "flour,500\n"
         start("https://$host/export.csv")
-        downloads.clicked("data:text/plain,hello", "a.txt", host)
+        downloads.clicked("data:text/plain,hello", "a.txt")
         start("data:text/plain,hello")
         assertTrue(shelf().isEmpty())
         assertEquals("and the partial files went", 0, folder.listFiles()!!.size)
@@ -205,7 +201,7 @@ class PageDownloadsTests {
     fun testAnHttpDownloadTakesTheNameOfAClickReportedJustAfter() {
         downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
         Thread.sleep(120)
-        downloads.clicked("https://$host/export.csv", "Recipes export.csv", host)
+        downloads.clicked("https://$host/export.csv", "Recipes export.csv")
         assertEquals(listOf("Recipes export.csv"), shelf().map { it.name })
     }
 
@@ -236,12 +232,12 @@ class PageDownloadsTests {
     @Test
     fun testWhatWaitsToBePairedStaysSmall() {
         onScreen = false
-        downloads.clicked("data:text/plain,hidden", "a.txt", host)
+        downloads.clicked("data:text/plain,hidden", "a.txt")
         onScreen = true
         start("data:text/plain,hidden")
         assertTrue("a report off screen is dropped", shelf().isEmpty())
 
-        repeat(PageDownloads.PENDING_CLICKS + 1) { downloads.clicked("data:text/plain,$it", "$it.txt", host) }
+        repeat(PageDownloads.PENDING_CLICKS + 1) { downloads.clicked("data:text/plain,$it", "$it.txt") }
         start("data:text/plain,0")
         assertTrue("the oldest click went", shelf().isEmpty())
         start("data:text/plain,${PageDownloads.PENDING_CLICKS}")
@@ -257,7 +253,7 @@ class PageDownloadsTests {
     @Test
     fun testOnlySoManyFilesWaitForTheSheet() {
         repeat(PageDownloads.WAITING_FILES + 1) {
-            downloads.clicked("data:text/plain,$it", "$it.txt", host)
+            downloads.clicked("data:text/plain,$it", "$it.txt")
             start("data:text/plain,$it")
             shelf(minOf(it + 1, PageDownloads.WAITING_FILES))
         }
@@ -274,11 +270,11 @@ class PageDownloadsTests {
         assertEquals(listOf("export.csv"), failures)
 
         free = PageDownloads.FREE_SPACE_FLOOR + 4
-        downloads.clicked("data:text/plain,hello", "a.txt", host)
+        downloads.clicked("data:text/plain,hello", "a.txt")
         start("data:text/plain,hello")
         repeat(200) { if (failures.size < 2) Thread.sleep(10) }
         assertEquals(listOf("export.csv", "a.txt"), failures)
-        downloads.clicked("data:text/plain,goodbye", "", host)
+        downloads.clicked("data:text/plain,goodbye", "")
         start("data:text/plain,goodbye")
         repeat(200) { if (failures.size < 3) Thread.sleep(10) }
         assertEquals("no real name, so the file", listOf("export.csv", "a.txt", null), failures)

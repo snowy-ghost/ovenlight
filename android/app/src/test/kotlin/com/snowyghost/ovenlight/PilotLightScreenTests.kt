@@ -279,7 +279,7 @@ class PilotLightScreenTests {
         inEveryLook {
             assertShows(
                 "Alert me when riley-mini can’t be reached", PilotLightCopy.QUIET_HOURS,
-                "riley-mini can sleep then without an alert. If it still can’t be reached when they end, the alert comes then.",
+                "riley-mini can sleep then without an alert. If it still can’t be reached when they end, the alert comes within about 11 minutes.",
             )
         }
         assertLacks(PilotLightCopy.FROM, PilotLightCopy.computersTime(0))

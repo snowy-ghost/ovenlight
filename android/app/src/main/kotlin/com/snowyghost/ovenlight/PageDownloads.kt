@@ -101,8 +101,8 @@ class PageDownloads(
     private val now: () -> Long = SystemClock::elapsedRealtime,
 ) : DownloadListener {
     private class Started(val type: String, val at: Long)
-    private class Clicked(val name: String, val fromHost: String, val at: Long)
-    private class Read(val blob: PageBlob, val fromHost: String, val at: Long)
+    private class Clicked(val name: String, val at: Long)
+    private class Read(val blob: PageBlob, val at: Long)
 
     /** Blob and data URLs WebView started, and what the page script reported, by URL. */
     private val started = mutableMapOf<String, Started>()
@@ -127,7 +127,7 @@ class PageDownloads(
             "http", "https" -> {
                 // As Chromium writes it: java.net.URI refuses some of an app's own addresses.
                 val uri = NavigationPolicy.pageURI(url)
-                if (uri == null || !DownloadPolicy.allows(uri, from = null, appURL = appURL, locked = isLocked())) return log("refused a download from another site")
+                if (uri == null || !DownloadPolicy.allows(uri, fromAppPage = false, appURL = appURL, locked = isLocked())) return log("refused a download from another site")
                 fetch(url, userAgent, contentDisposition, mimetype, contentLength)
             }
             "blob", "data" -> {
@@ -142,23 +142,23 @@ class PageDownloads(
     }
 
     /** The page script saw a click on an `<a download>`: its name, and for a data URL, the go-ahead. */
-    fun clicked(href: String, name: String, fromHost: String) {
+    fun clicked(href: String, name: String) {
         forgetStale()
         if (!mayStart() || href.length > HREF_LIMIT) return
         clicks.remove(href)
-        clicks[href] = Clicked(name, fromHost, now())
+        clicks[href] = Clicked(name, now())
         keepPendingSmall()
         if (href.startsWith("data:", ignoreCase = true)) match(href)
     }
 
     /** The page script's message with a blob's bytes, read at the click; it's taken apart off the main thread. */
-    fun blobMessage(message: ByteArray, fromHost: String) {
+    fun blobMessage(message: ByteArray) {
         if (!mayStart() || parsing) return
         parsing = true
         scope.launch {
             try {
                 val blob = withContext(Dispatchers.Default) { PageMessage.blob(message) } ?: return@launch
-                blob(blob, fromHost)
+                blob(blob)
             } finally {
                 parsing = false
             }
@@ -166,12 +166,12 @@ class PageDownloads(
     }
 
     /** A blob's bytes, which the page script read as its `<a download>` was clicked. */
-    fun blob(blob: PageBlob, fromHost: String) {
+    fun blob(blob: PageBlob) {
         forgetStale()
         if (!mayStart()) return
         // One read waits at a time: a newer click replaces it.
         reads.clear()
-        reads[blob.href] = Read(blob, fromHost, now())
+        reads[blob.href] = Read(blob, now())
         keepPendingSmall()
         match(blob.href)
     }
@@ -202,7 +202,7 @@ class PageDownloads(
             val read = reads.remove(url) ?: return later()
             started.remove(url)
             val uri = runCatching { URI(url) }.getOrNull() ?: return
-            if (!DownloadPolicy.allows(uri, from = read.fromHost, appURL = appURL, locked = isLocked())) return log("refused a blob download")
+            if (!DownloadPolicy.allows(uri, fromAppPage = true, appURL = appURL, locked = isLocked())) return log("refused a blob download")
             val type = read.blob.type.ifEmpty { start.type }
             save(read.blob.name) { DataURL.Decoded(type, read.blob.bytes) }
         } else {
@@ -211,7 +211,7 @@ class PageDownloads(
             // A data URL has no origin of its own: only the app's page reporting the click counts.
             // The page's text isn't parsed, since a page can write one java.net.URI refuses.
             val uri = URI("data:,")
-            if (!DownloadPolicy.allows(uri, from = click.fromHost, appURL = appURL, locked = isLocked())) return log("refused a data download")
+            if (!DownloadPolicy.allows(uri, fromAppPage = true, appURL = appURL, locked = isLocked())) return log("refused a data download")
             save(click.name) { DataURL.decode(url) }
         }
     }

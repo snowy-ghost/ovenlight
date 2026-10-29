@@ -695,6 +695,10 @@ class SharingViewTests {
         // Lee is someone shared with already, so Move waits rather than being refused after the screen lock.
         inDialog("Lee is already in the list above. Choose them there, or use a name that tells them apart, like Lee L.").assertIsDisplayed()
         inDialog("Move").assertIsNotEnabled()
+        // Kim's own name: Kim has no invite here, but already has this device.
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("Kim")
+        inDialog("Kim already has this device. To move it to another Kim, use a name that tells them apart, like Kim L.").assertIsDisplayed()
+        inDialog("Move").assertIsNotEnabled()
         composeRule.onNode(hasSetTextAction()).performTextReplacement("Lea")
         inDialog("Move").performClick()
         composeRule.waitForIdle()

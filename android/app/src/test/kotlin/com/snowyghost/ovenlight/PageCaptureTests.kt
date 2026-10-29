@@ -55,7 +55,7 @@ class PageCaptureTests {
     private var refusedForGood = emptyList<String>()
 
     private fun TestScope.capture() = PageCapture(
-        app, ownersHosts = { setOf("coach.tailabc123.ts.net") }, isLocked = { locked }, isOnScreen = { onScreen }, covered = { covered }, scope = this,
+        app, ownersHosts = { setOf("coach.tailabc123.ts.net") }, isLocked = { locked }, isOnScreen = { onScreen }, mayRaise = { onScreen && !covered }, scope = this,
         permissions = { needed, refused, done ->
             asked += needed
             needed.filter { it in refusedForGood }.takeIf { it.isNotEmpty() }?.let(refused)

@@ -1088,7 +1088,7 @@ object PilotLightCopy {
     fun alertSwitch(computer: String) = "Alert me when $computer can’t be reached"
 
     /** [computer] as [computerFirst] gives it. */
-    fun quietFooter(computer: String) = "$computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes then."
+    fun quietFooter(computer: String) = "$computer can sleep then without an alert. If it still can’t be reached when they end, the alert comes within about 11 minutes."
 
     /** The sheet, read-only while the computer can't be reached, since the connector holds its settings. */
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."

@@ -611,6 +611,8 @@ private fun ChromePill(app: WebApp, icon: Bitmap?, actions: AppChromeActions, co
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
         tooltip = {
+            // Composed only while the tip shows: a page raises nothing over it, as over Ovenlight's other surfaces.
+            CoversPage()
             RichTooltip(
                 title = { Text(stringResource(R.string.chrome_tip_title)) },
                 action = { TextButton(onClick = controller::closeTip) { Text(stringResource(R.string.chrome_tip_action)) } },

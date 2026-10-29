@@ -495,7 +495,9 @@ private fun MoveDeviceSheet(state: SharingState, machine: OwnerSharing.Machine, 
                         // A failed move is announced: the connector's words, such as a name already taken.
                         supportingText = {
                             if (problem != null) FieldWarning(problem)
-                            else if (namesake != null) Text(SharingCopy.namesakeWarning(namesake, listed = choices.any { it.id == namesake.id }, place = "above"))
+                            else if (namesake != null) Text(
+                                if (namesake.id == person.id) SharingCopy.ownNameWarning(person) else SharingCopy.namesakeWarning(namesake, listed = choices.any { it.id == namesake.id }, place = "above"),
+                            )
                             else Text(SharingCopy.moveFooter(device, moving.deviceID, person, chosen, machine.guests))
                         },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),

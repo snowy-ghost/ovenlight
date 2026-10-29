@@ -199,6 +199,21 @@ class AppChromeTests {
         assertShown(recipes)
     }
 
+    /** Android only: the tip is one of Ovenlight's own surfaces over the page, so while it shows the page raises nothing (OvenlightCovers). */
+    @Test
+    fun testTheTipCoversThePageWhileItShows() {
+        val controller = ChromeController(MemoryStore())
+        loaded = true
+        show(recipes, controller)
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        assertTrue(OvenlightCovers.up)
+
+        composeRule.onNodeWithText("Got it").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Your apps are up here").assertDoesNotExist()
+        assertFalse(OvenlightCovers.up)
+    }
+
     /** The tip teaches the handle, which TalkBack never shows: it waits until TalkBack is off. */
     @Test
     fun testTalkBackGetsNoTip() {
