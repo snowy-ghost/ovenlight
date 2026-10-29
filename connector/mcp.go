@@ -367,7 +367,7 @@ func fenceStatus(out *statusOut, fence string) {
 			}
 		}
 		if two := v.TwoOwners; two != nil {
-			fenced2 := &twoOwners{First: fenced(two.First, fence)}
+			fenced2 := &twoOwners{First: fenced(two.First, fence), FirstApps: two.FirstApps}
 			for _, o := range two.Others {
 				fenced2.Others = append(fenced2.Others, appLogin{o.Slug, fenced(o.Login, fence)})
 			}

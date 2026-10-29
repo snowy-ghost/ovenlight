@@ -2989,7 +2989,7 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 		t.Fatalf("status reply: %+v %v", reply, err)
 	}
 	two := reply.PilotLight.TwoOwners
-	if two == nil || two.First != ownerID.Login || !slices.Equal(two.Others, []appLogin{{"notes", "alex@work.example"}}) {
+	if two == nil || two.First != ownerID.Login || !slices.Equal(two.FirstApps, []string{"coach"}) || !slices.Equal(two.Others, []appLogin{{"notes", "alex@work.example"}}) {
 		t.Fatalf("the pilot view's two owners: %+v", two)
 	}
 	if line := pilotLine(reply.PilotLight); !strings.Contains(line, "notifications and the sleep alert reach neither account's phones") || !strings.Contains(line, "ovenlight doctor") {
@@ -3000,10 +3000,14 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	cfg.Apps = slices.Clone(cfg.Apps)
 	i := slices.IndexFunc(cfg.Apps, func(a App) bool { return a.Slug == "notes" })
 	cfg.Apps[i].Run, cfg.Apps[i].Dir, cfg.Apps[i].KeepWarm = "npm start", "/srv/notes", keepWarmOff
-	checks := ownerChecks(reply.PilotLight, &cfg, &paths{state: d.stateDir}, plain)
+	p := &paths{state: d.stateDir}
+	checks := ownerChecks(reply.PilotLight, &cfg, p, plain)
+	unpublish := ovenlightCommand() + " unpublish" + pathFlags(p) + " notes"
 	if len(checks) != 1 || checks[0].Status != statusFail || checks[0].App != "notes" || checks[0].Actor != actorPerson ||
-		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "ovenlight unpublish notes") ||
-		!strings.Contains(checks[0].Fix, ` --slug notes --name "Notes" --port 4400 --keep-warm off --dir "/srv/notes" --run "npm start"`+"`. Then run `ovenlight unpublish notes`") {
+		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "run `"+unpublish+"`, delete") ||
+		!strings.Contains(checks[0].Fix, ` --slug notes --name "Notes" --port 4400 --keep-warm off --dir "/srv/notes" --run "npm start"`+"`. Then run `"+unpublish+"`") ||
+		!strings.Contains(checks[0].Fix, "open it in a private browser window and sign in as "+ownerID.Login) ||
+		!strings.HasSuffix(checks[0].Fix, "If alex@work.example is the account you meant, do this instead for coach, signing them in as alex@work.example") {
 		t.Errorf("doctor: %+v", checks)
 	}
 	log.SetOutput(&logs)
