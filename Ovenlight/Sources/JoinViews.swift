@@ -71,6 +71,7 @@ private struct InviteEntryView: View {
     @State private var text = ""
     @State private var error: String?
     @State private var scanning = false
+    @State private var pasteboard = InvitePasteboard()
 
     /// Even with the camera refused: the scanner then says where to allow it.
     private var canScan: Bool { DataScannerViewController.isSupported }
@@ -81,10 +82,8 @@ private struct InviteEntryView: View {
                 PasteButton(payloadType: String.self) { strings in
                     guard let pasted = strings.first else { return }
                     Task { @MainActor in
-                        // The link is the guest's key, which Copy Invite on the join page left on the
-                        // general pasteboard, shared with their other devices and kept: once it's
-                        // taken, it goes.
-                        if use(pasted) { InvitePasteboard.clear(ifHolding: pasted) }
+                        pasteboard.pasted(pasted)
+                        use(pasted)
                     }
                 }
                 .buttonBorderShape(.capsule)
@@ -106,6 +105,7 @@ private struct InviteEntryView: View {
                     .font(.callout.monospaced())
                     .submitLabel(.continue)
                     .onSubmit { use(text) }
+                    .onChange(of: text) { old, new in pasteboard.fieldChanged(from: old, to: new) }
                 Button("Continue") { use(text) }
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
@@ -140,11 +140,13 @@ private struct InviteEntryView: View {
         .onChange(of: lock.isLocked) { _, locked in if locked { scanning = false } }
     }
 
-    /// Whether `text` was an invite link.
+    /// Whether `text` was an invite link. Every way in comes through here once it parses.
     @discardableResult
     private func use(_ text: String) -> Bool {
         do {
-            found(.success(try InviteLink.parse(text: text)))
+            let invite = try InviteLink.parse(text: text)
+            pasteboard.taken(text)
+            found(.success(invite))
             return true
         } catch {
             withAnimation { self.error = error.message }
@@ -155,11 +157,37 @@ private struct InviteEntryView: View {
     }
 }
 
-enum InvitePasteboard {
-    /// Empties the pasteboard if it still holds `text`, the invite link just taken from it. A
-    /// write asks nothing of the person, and the read comes with the paste they just allowed.
-    static func clear(_ pasteboard: UIPasteboard = .general, ifHolding text: String) {
-        if pasteboard.string == text { pasteboard.items = [] }
+/// An invite taken by paste. The link is the guest's key, which Copy Invite on the join page
+/// left on the general pasteboard, shared with their other devices and kept: once it's taken,
+/// it goes. A paste is noted with the pasteboard's change count, which reads without iOS's
+/// paste prompt, and the pasteboard is emptied only while that count stands, so something
+/// copied since stays. Its content is never read, and a typed or scanned invite leaves it alone.
+struct InvitePasteboard {
+    private var text: String?
+    private var count = 0
+
+    /// The Paste button handed over `text`.
+    mutating func pasted(_ text: String, on pasteboard: UIPasteboard = .general) {
+        self.text = text
+        count = pasteboard.changeCount
+    }
+
+    /// The field took a whole invite in one change, as a paste does: typing and suggestions
+    /// add a few characters at a time, and never an invite of their own.
+    mutating func fieldChanged(from old: String, to new: String, on pasteboard: UIPasteboard = .general) {
+        let before = old.commonPrefix(with: new).count
+        let after = String(old.dropFirst(before).reversed()).commonPrefix(with: String(new.dropFirst(before).reversed())).count
+        let inserted = new.dropFirst(before).dropLast(after)
+        guard inserted.count > 1, (try? InviteLink.parse(text: String(inserted))) != nil else { return }
+        pasted(new, on: pasteboard)
+    }
+
+    /// An invite that parsed, `text` as entered: if it is the one pasted and nothing has been
+    /// copied since, the pasteboard is emptied. A write asks nothing of the person.
+    mutating func taken(_ text: String, from pasteboard: UIPasteboard = .general) {
+        defer { self = InvitePasteboard() }
+        guard text == self.text, pasteboard.changeCount == count else { return }
+        pasteboard.items = []
     }
 }
 
