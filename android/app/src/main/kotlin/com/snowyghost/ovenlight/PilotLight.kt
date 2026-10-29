@@ -1101,13 +1101,8 @@ object PilotLightCopy {
     }
 
     /** "11 PM" or "6:30 AM", or on a phone set to 24-hour time, "23:00". */
-    fun time(time: java.time.LocalTime, is24Hour: Boolean): String {
-        // ROOT keeps the digits Western on a phone set to another script's: the words around them are English.
-        if (is24Hour) return "%02d:%02d".format(Locale.ROOT, time.hour, time.minute)
-        val hour = (time.hour + 11) % 12 + 1
-        val minutes = if (time.minute == 0) "" else ":%02d".format(Locale.ROOT, time.minute)
-        return "$hour$minutes ${if (time.hour < 12) "AM" else "PM"}"
-    }
+    fun time(time: java.time.LocalTime, is24Hour: Boolean): String =
+        clockTime(time, is24Hour).let { if (!is24Hour && time.minute == 0) it.replace(":00", "") else it }
 
     /** Quiet hours' times are the computer's: said when its offset from UTC isn't the phone's. */
     fun computersTime(utcOffset: Int): String {

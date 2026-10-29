@@ -517,6 +517,50 @@ class SharingViewTests {
         ),
     )
 
+    /** The text of the one node whose text holds [part]. */
+    private fun textHolding(part: String) =
+        composeRule.onNode(hasText(part, substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("")
+
+    /** Runs [body] on a phone set to Arabic with its own digits, as times sit in English words that keep Western ones. */
+    private fun inArabicDigits(body: () -> Unit) {
+        val before = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG-u-nu-arab"))
+            body()
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
+
+    /** An invite's expiry time sits in English words, so it keeps Western digits on a phone set to another script's. */
+    @Test
+    @Config(qualifiers = "ar-rEG-w411dp-h891dp")
+    fun testAnInvitesExpiryTimeKeepsWesternDigits() = inArabicDigits {
+        val link = "https://ovenlight.app/join#v=1&control=https%3A%2F%2Fcontrolplane.tailscale.com&key=tskey-auth-k1&owner=Dimitri&app=book-club&invite=i9&host=book-club.tail1.ts.net&name=Book+Club&to=Jo"
+        answer = {
+            FetchResponse(
+                200,
+                """{"invite":{"id":"i9","to":"Jo","person":"p9","app":"book-club","state":"sent","expires":"${now.plusSeconds(86_400 * 7)}"},"link":"$link","message":"$link"}""".toByteArray(),
+            )
+        }
+        val composer = InviteComposer(machine, club)
+        composeRule.setContent { OvenlightTheme { InviteComposerDialog(composer, state(), rememberCoroutineScope(), onDismiss = {}) } }
+        composeRule.onNodeWithText("Their name, like Sam").performTextInput("Jo")
+        inDialog("Create").performClick()
+        composeRule.waitForIdle()
+        val line = textHolding("Works once. Expires")
+        assertTrue(line, Regex(""".*, at [0-9]{1,2}:[0-9]{2}( [AP]M)?\.""").matches(line))
+    }
+
+    /** As with an invite's expiry, the time feedback was sent keeps Western digits. */
+    @Test
+    @Config(qualifiers = "ar-rEG-w411dp-h891dp")
+    fun testFeedbackTimesKeepWesternDigits() = inArabicDigits {
+        show(state(), SharingPage.FeedbackItem(machine.id, "f1"))
+        val line = textHolding(" at ")
+        assertTrue(line, Regex("""[A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4} at [0-9]{1,2}:[0-9]{2}( [AP]M)?""").matches(line))
+    }
+
     /** Android only: an older connector, which lists no `can`, isn't offered a group invite. */
     @Test
     fun testInviteAGroupShowsOnlyWhereTheConnectorCan() {

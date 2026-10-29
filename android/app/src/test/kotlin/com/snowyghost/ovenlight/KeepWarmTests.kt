@@ -778,7 +778,15 @@ class KeepWarmTests {
         val afternoon = now.atZone(ZoneId.systemDefault()).withHour(15).withMinute(15).toInstant()
         val evening = afternoon.plusSeconds(3_600)
         assertEquals("Copy from 15:15", ConnectionCopy.copyFrom(afternoon, evening, hours24 = true))
-        assertEquals("Copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false).replace('\u202F', ' '))
+        assertEquals("Copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+        // The time sits in English words, so a phone set to Arabic keeps English's PM and Western digits.
+        val before = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
+            assertEquals("Copy from 3:15 PM", ConnectionCopy.copyFrom(afternoon, evening, hours24 = false))
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
         assertEquals("Copy 15:15", ConnectionCopy.copyTag(afternoon, evening, hours24 = true))
         assertFalse("an older copy gives its day", ConnectionCopy.copyFrom(now.minusSeconds(3 * 86_400), now, hours24 = false).contains(":"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", "Riley", now, now, hours24 = false).startsWith("Riley’s computer can’t be reached"))

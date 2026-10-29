@@ -120,7 +120,6 @@ import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -1117,7 +1116,7 @@ private fun InviteResultView(result: AdminShareResult, appName: String, composer
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(R.string.sharing_invite_title, invite.to), Modifier.semantics { heading() }, style = OvenType.displayTitle, textAlign = TextAlign.Center)
-                val at = DateFormat.getTimeFormat(context).format(Date.from(invite.expires))
+                val at = clockTime(invite.expires.atZone(ZoneId.systemDefault()).toLocalTime(), DateFormat.is24HourFormat(context))
                 Text(
                     if (invite.group) {
                         "${SharingCopy.groupPlaces(invite.places)} ${stringResource(R.string.sharing_expires_at, invite.expiresIn(), at)}"
@@ -1348,9 +1347,11 @@ private fun FeedbackDetail(state: SharingState, page: SharingPage.FeedbackItem, 
     }
 }
 
-/** "Oct 17, 2026 at 4:30 PM", the time as the phone shows times. */
-private fun sentAt(context: Context, at: Instant): String =
-    "${DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US).format(at.atZone(ZoneId.systemDefault()))} at ${DateFormat.getTimeFormat(context).format(Date.from(at))}"
+/** "Oct 17, 2026 at 4:30 PM", or "at 16:30" on a phone set to 24-hour time. */
+private fun sentAt(context: Context, at: Instant): String {
+    val local = at.atZone(ZoneId.systemDefault())
+    return "${DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US).format(local)} at ${clockTime(local.toLocalTime(), DateFormat.is24HourFormat(context))}"
+}
 
 /**
  * Screenshots fetched from the connectors while People & sharing is open: small for the list, up
