@@ -63,13 +63,14 @@ data class PushPresentation(
     companion object {
         /**
          * How old a message may be and still interrupt: a day for an app's, which waits at Google
-         * while the phone is off, and 45 minutes for the sleep alert, which is sealed at the
-         * computer's last check-in, or held to the end of quiet hours ([PushMessage.newsFrom]):
-         * the worst case for a real alert is two missed check-ins at 600 s, the relay's deploy
-         * hold and its late wait.
+         * while the phone is off, and 50 minutes for the sleep alert, which is sealed at the
+         * computer's last check-in, or held to the end of quiet hours ([PushMessage.newsFrom]).
+         * The relay sends a real alert at worst 47 minutes after: 11 for two missed five-minute
+         * check-ins and a minute, 30 for its deploy hold (twice its 15), 5 for its late wait, and
+         * the minute of lateness its late check allows. The rest is delivery slack.
          */
         val appNews: Duration = 24.hours
-        val alertNews: Duration = 45.minutes
+        val alertNews: Duration = 50.minutes
 
         /**
          * The slack a relay's clock may be ahead of the phone's: how long before the end of quiet

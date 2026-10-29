@@ -25,6 +25,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 private const val ownerSelf = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},"""
+/** A node state with a login in it, which [NodeManager.hasNoLogin] reads. */
+private const val savedLogin = """{"_machinekey":"bWs=","_profiles":"e30="}"""
 private const val laptop = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","OS":"macOS","Online":true,"UserID":1}"""
 
 // Android only: iOS doesn't unit test its managers, and the plan asks for these.
@@ -108,13 +110,20 @@ class NodeManagerTests {
         assertEquals("signing in again finds it", listOf("Recipe Box"), registry.apps.filter { it.discovered }.map { it.name })
     }
 
+    /**
+     * As on the iPhone: a Sign Out marks itself pending until its end, and the next launch
+     * finishes one the process died during, logging out the saved login first so the device
+     * doesn't stay listed on the owner's tailnet. Without the mark, a launch leaves everything.
+     */
     @Test
     fun testASignOutCutShortFinishesAtLaunch() = runTest {
-        val nodes = manager(FakeClients())
+        val clients = FakeClients()
+        val preferences = MemoryStore()
+        val nodes = manager(clients, preferences)
         val registry = offlineRegistry(File(folder, "apps"))
         nodes.onOwnerForgotten = registry::removeDiscovered
-        // What the process left dying during a Sign Out: owner mode off, the node's state and the
-        // apps found still there, and one removed by hand still dismissed.
+        // What the process left dying during a Sign Out: owner mode off, the mark, the node's
+        // saved login and the apps found still there, and one removed by hand still dismissed.
         val found = listOf(
             DiscoveredApp("recipe-box.tailabc123.ts.net", OvenlightManifest(name = "Recipe Box", version = 1)),
             DiscoveredApp("notes.tailabc123.ts.net", OvenlightManifest(name = "Notes", version = 1)),
@@ -122,17 +131,86 @@ class NodeManagerTests {
         registry.mergeDiscovered(found)
         registry.remove(registry.apps.single { it.name == "Notes" }.id)
         val state = nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }
-        File(state, "tailscaled.state").writeText("{}")
+        File(state, "tailscaled.state").writeText(savedLogin)
+        clients.status[Membership.ownerID] = status("Running")
 
         nodes.finishSignOut()
+        assertEquals("without the mark, nothing goes", 1, registry.apps.size)
+        assertTrue(state.exists())
+        assertTrue(clients.nodes.isEmpty())
+
+        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
+        nodes.finishSignOut()
+        val made = clients.nodes.single()
+        assertTrue("the saved login logs out", made.loggedOut)
+        assertTrue(made.closed)
+        assertEquals("from its saved state, without polling", 0, clients.statusReads)
         assertFalse("its login doesn't come back", state.exists())
+        assertFalse("the Sign Out is over", preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY))
         assertEquals(emptyList<WebApp>(), registry.apps)
         registry.mergeDiscovered(found)
         assertEquals("signing in again finds them all", listOf("Recipe Box", "Notes"), registry.apps.map { it.name })
 
         nodes.enableOwner()
+        preferences.putBoolean(NodeManager.SIGN_OUT_PENDING_KEY, true)
         nodes.finishSignOut()
         assertEquals("with owner mode on, nothing goes", 2, registry.apps.size)
+    }
+
+    /** A Sign Out after the owner's node closed, as a minute after Ovenlight leaves, logs out its saved login, and offline still forgets it. */
+    @Test
+    fun testSigningOutWithTheNodeClosedLogsOutItsSavedLogin() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.enableOwner()
+        advanceTimeBy(1_500)
+        File(nodes.stateDirectory(Membership.ownerID), "tailscaled.state").writeText(savedLogin)
+        nodes.closeAll()
+        assertFalse(nodes.owner.isRunning)
+
+        nodes.disableOwner()
+        assertEquals(2, clients.nodes.size)
+        assertTrue("the node made from its saved state logs out", clients.nodes[1].loggedOut)
+        assertTrue(clients.nodes[1].closed)
+        assertFalse(nodes.stateDirectory(Membership.ownerID).exists())
+
+        // Offline, the logout fails once its 5 s are up, and the state goes all the same.
+        nodes.enableOwner()
+        advanceTimeBy(1_500)
+        File(nodes.stateDirectory(Membership.ownerID), "tailscaled.state").writeText(savedLogin)
+        nodes.closeAll()
+        clients.logoutError = "context deadline exceeded"
+        nodes.disableOwner()
+        assertEquals(4, clients.nodes.size)
+        assertTrue(clients.nodes[3].closed)
+        assertFalse(nodes.stateDirectory(Membership.ownerID).exists())
+    }
+
+    /** A Leave while the guest's node isn't running logs out its saved login, so the phone doesn't stay listed on the inviter's tailnet. */
+    @Test
+    fun testLeavingWithTheNodeClosedLogsOutItsSavedLogin() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=echo-board.taildef456.ts.net" +
+                    "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        val membership = Membership(invite)
+        nodes.memberships.upsert(membership)
+        clients.status[membership.id] = status("Running")
+        val directory = nodes.stateDirectory(membership.id).apply { mkdirs() }
+        File(directory, "tailscaled.state").writeText(savedLogin)
+
+        nodes.removeGuest(membership.id)
+        val made = clients.nodes.single { it.id == membership.id }
+        assertTrue("logged out from its saved state", made.loggedOut)
+        assertTrue(made.closed)
+        assertFalse(directory.exists())
+        assertNull(nodes.memberships[membership.id])
     }
 
     @Test

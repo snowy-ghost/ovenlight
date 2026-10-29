@@ -576,8 +576,9 @@ class PilotLightStore(
         testOwed?.let { test(it) }
     }
 
+    /** Only for this phone's own purchase: one owed for a purchase it no longer holds is dropped. */
     private suspend fun test(proof: String) {
-        testOwed = if (sendTest(proof)) null else proof
+        testOwed = if (proof != ownProof || sendTest(proof)) null else proof
     }
 
     /**
@@ -627,8 +628,8 @@ class PilotLightStore(
         if (!settled && (token != null || holdsOne || buying)) restore()
         // Play last said this phone has no purchase: the key its test is sealed to goes.
         if (token == null) forgetTestKey()
-        // A test the relay couldn't get to this phone goes again, once a return, while the purchase is still this phone's.
-        testOwed?.takeIf { it == ownProof }?.let { test(it) }
+        // A test the relay couldn't get to this phone goes again, once a return.
+        testOwed?.let { test(it) }
     }
 
     /**
@@ -1100,13 +1101,8 @@ object PilotLightCopy {
     }
 
     /** "11 PM" or "6:30 AM", or on a phone set to 24-hour time, "23:00". */
-    fun time(time: java.time.LocalTime, is24Hour: Boolean): String {
-        // ROOT keeps the digits Western on a phone set to another script's: the words around them are English.
-        if (is24Hour) return "%02d:%02d".format(Locale.ROOT, time.hour, time.minute)
-        val hour = (time.hour + 11) % 12 + 1
-        val minutes = if (time.minute == 0) "" else ":%02d".format(Locale.ROOT, time.minute)
-        return "$hour$minutes ${if (time.hour < 12) "AM" else "PM"}"
-    }
+    fun time(time: java.time.LocalTime, is24Hour: Boolean): String =
+        clockTime(time, is24Hour).let { if (!is24Hour && time.minute == 0) it.replace(":00", "") else it }
 
     /** Quiet hours' times are the computer's: said when its offset from UTC isn't the phone's. */
     fun computersTime(utcOffset: Int): String {

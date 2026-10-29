@@ -185,7 +185,7 @@ data class InviteLink(
             }
 
             val key = required("key")
-            if (key.length > 256 || !key.all { it.code < 128 && !it.isAsciiWhitespace() }) throw ParseError.InvalidField("key")
+            if (key.length > 1024 || !key.all { it.code < 128 && !it.isAsciiWhitespace() }) throw ParseError.InvalidField("key")
             val app = required("app")
             if (app.length > 64 || !app.all { it.isAsciiLetterOrDigit() || it == '-' || it == '_' }) throw ParseError.InvalidField("app")
             val invite = required("invite")

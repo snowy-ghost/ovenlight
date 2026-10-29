@@ -332,8 +332,8 @@ class PilotLightTests {
 
     /**
      * The relay answers 200 whatever FCM said, so the test counts as sent only when its result
-     * is `sent`. Until then it stays owed and goes again once each return, while the purchase is
-     * still this phone's.
+     * is `sent`. Until then it stays owed and goes again once each return, or once an address
+     * comes, while the purchase is still this phone's.
      */
     @Test
     fun testTheTestIsSentOnlyWhenItReachesThePhone() = runTest {
@@ -357,10 +357,16 @@ class PilotLightTests {
         store.cameToFront()
         store.cameToFront()
         assertEquals("sent: not again", 3, tests.size)
-        // Owed for a purchase that's no longer this phone's: it isn't sent.
+        // Owed for a purchase that's no longer this phone's: it isn't sent, once an address comes
+        // or at a return, and it's owed no longer.
+        preferences.putString(PilotLightStore.TEST_OWED_KEY, "play:t0")
+        store.addressArrived()
+        assertEquals("once an address comes", 3, tests.size)
+        assertNull(preferences.getString(PilotLightStore.TEST_OWED_KEY))
         preferences.putString(PilotLightStore.TEST_OWED_KEY, "play:t0")
         store.cameToFront()
-        assertEquals(3, tests.size)
+        assertEquals("at a return", 3, tests.size)
+        assertNull(preferences.getString(PilotLightStore.TEST_OWED_KEY))
     }
 
     /**

@@ -282,7 +282,7 @@ class Mailbox(
                 // or replays lasts no longer than one fetched from the computer that day would.
                 val committed = store.fetching(target.storeID) {
                     bring(copy, manifest.sealedBodies, target.storeID, fetch) && currentCoroutineContext().isActive &&
-                        runCatching { store.commit(plain, minOf(now, copy.made), target.storeID, direct = false) }.isSuccess
+                        runCatching { store.commit(plain, minOf(now, copy.made), target.storeID, direct = false, now = now) }.isSuccess
                 }
                 if (!committed) return Outcome.Failed
                 ledger.set(MailboxLedger.Record(manifest.seq, etag, storeID), slot)
