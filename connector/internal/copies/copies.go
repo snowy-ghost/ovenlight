@@ -6,7 +6,6 @@
 package copies
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -27,6 +26,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 	"github.com/snowy-ghost/ovenlight/connector/seal"
 )
 
@@ -46,7 +46,7 @@ const (
 	seenEvery    = time.Hour           // a path seen again moves up at most this often
 	maxBody      = 8 << 20
 	maxCopy      = 32 << 20
-	maxManifest  = 1<<20 - 2<<10 // the mailbox's maxManifest, less 1 KiB for the manifest's fields besides its entries and whoami
+	maxManifest  = push.MaxManifest - 1<<10 // less 1 KiB for the manifest's fields besides its entries and whoami
 	parallel     = 4
 	fetchTimeout = 10 * time.Second
 	buildTimeout = 30 * time.Second
@@ -758,14 +758,10 @@ func (e *Entry) weight() int64 {
 }
 
 // manifestSize is what an entry takes of its copy's manifest as the mailbox writes it: its
-// JSON, with <, > and & as themselves, the newline standing for the comma before the next,
-// and entryExtra.
+// JSON, the comma before the next, and entryExtra.
 func (e *Entry) manifestSize() int64 {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	enc.Encode(e)
-	return int64(b.Len() + entryExtra)
+	data, _ := push.Marshal(e)
+	return int64(len(data) + 1 + entryExtra)
 }
 
 // copiedHeaders are the response headers a copy keeps: what the body is, and the security
