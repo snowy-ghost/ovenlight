@@ -1246,9 +1246,11 @@ func (d *daemon) syncOnce() string {
 	// A rule the owner adds later may let guest devices reach more than their apps, as
 	// anyone holding an invite's key could join with a stock client: checked on the first
 	// sync, then hourly, while an app is shareable (so a new invite could add a guest) or a
-	// guest device or a key that may still join is in the tailnet.
+	// guest device or a key that may still join is in the tailnet. A failed read is tried
+	// again at the next sync.
 	d.sh.mu.Lock()
-	tags, due := d.sh.st.prospectiveTags(cfg), d.sh.policyAt.IsZero() || d.sh.now().Sub(d.sh.policyAt) >= policyEvery
+	tags := d.sh.st.prospectiveTags(cfg)
+	due := d.sh.policyRead.IsZero() || d.sh.policyErr != "" || d.sh.now().Sub(d.sh.policyRead) >= policyEvery
 	d.sh.mu.Unlock()
 	guests := len(tags) > 0 || slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return slices.ContainsFunc(dev.Tags, policy.IsGuestTag) })
 	switch {
@@ -1314,10 +1316,7 @@ func (d *daemon) notePolicy(risks []string, err error, fetched time.Time) {
 	if !fetched.IsZero() && fetched.Before(d.sh.policyRead) {
 		return
 	}
-	d.sh.policyAt, d.sh.policyRead = time.Time{}, fetched
-	if err == nil && !fetched.IsZero() {
-		d.sh.policyAt = fetched
-	}
+	d.sh.policyRead = fetched
 	if err != nil {
 		if msg := withAuthHint(err).Error(); msg != d.sh.policyErr {
 			d.sh.policyErr = msg

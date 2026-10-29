@@ -189,12 +189,11 @@ type sharing struct {
 	// device of each registration, keyed by app and device, kept in memory: a restart
 	// waits for one more list.
 	pushMissed map[[2]string]time.Time
-	// policyRisks is what the tailnet policy lets guest devices reach beyond their apps, as
-	// of policyAt (zero until a read succeeds, so a failed one is retried at the next sync),
-	// and policyErr why the last check couldn't read it (see checkPolicy). policyRead is
-	// when the policy behind the answer held was fetched: an older answer is ignored.
+	// policyRisks is what the tailnet policy lets guest devices reach beyond their apps, and
+	// policyErr why the last check couldn't read it (see checkPolicy). policyRead is when
+	// the policy behind the answer held was fetched, zero when nothing was checked: an
+	// older answer is ignored.
 	policyRisks []string
-	policyAt    time.Time
 	policyRead  time.Time
 	policyErr   string
 	now         func() time.Time // the clock the guest list and the sync go by
