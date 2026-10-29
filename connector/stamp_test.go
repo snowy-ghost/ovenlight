@@ -65,7 +65,8 @@ const (
 //     live version forgot it after two answers both lost, or the all-clear's day of tries
 //     ran out (checked once a run, after a stretch with the relay well);
 //  7. with the alert off, a stretch of three minutes awake with the relay well ends any
-//     watch the relay holds, a check-in with no answer's included;
+//     watch the relay holds, a check-in with no answer's included, unless the clock was
+//     set forward through a run of refusals, which ends it early (see recentLocked);
 //  8. a phone gets at most one all-clear for each alert: retries and restarts send the
 //     same id and at, which the phones take quietly in its own place (superseder and
 //     PushPresentation.of on the iPhone, superseded and of on Android);
@@ -209,6 +210,9 @@ type stampWorld struct {
 	lieAlertedAt int64
 	refusing     int
 	refusal      int
+	// refusedAt is when each faulty refusal came, by the computer's clock then, which a
+	// run of refusals begins at.
+	refusedAt map[int64]time.Time
 	// heard is the alertedAt of each check-in answer that reached the connector in the
 	// call, owed the all-clear the connector last owed, and owedUntil its day's end.
 	heard     []int64
@@ -330,6 +334,9 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	if w.refusing > 0 && !w.well && mode != "cut" && (r.URL.Path == "/v1/send" || r.URL.Path == "/v1/heartbeat" && w.rng.IntN(2) == 0) {
 		w.refusing--
 		mode = "refuse"
+		if _, ok := w.refusedAt[w.clock.now().Unix()]; !ok {
+			w.refusedAt[w.clock.now().Unix()] = w.now
+		}
 	}
 	if live {
 		mode += " (live)"
@@ -624,7 +631,7 @@ func stampRun(t *testing.T, seed uint64, steps int) {
 	w := &stampWorld{t: t, seed: seed, rng: rng, d: d, now: start, clock: &testClock{t: start, boot: time.Hour}, msgs: map[string]*stampMsg{},
 		lastTrusted: true, rough: rng.IntN(3) == 0, split: rng.IntN(3) == 0, on: true,
 		sent: map[int64]bool{}, told: map[int64]bool{}, lied: map[int64]bool{}, reached: map[int64]bool{},
-		expired: map[int64]bool{}, lostToLive: map[int64]bool{}, dayEnded: map[int64]bool{}}
+		expired: map[int64]bool{}, lostToLive: map[int64]bool{}, dayEnded: map[int64]bool{}, refusedAt: map[int64]time.Time{}}
 	hostile := rng.IntN(3) == 0
 	w.Server = httptest.NewServer(http.HandlerFunc(w.serve))
 	t.Cleanup(w.Close)
@@ -745,9 +752,19 @@ func (w *stampWorld) offStretch() {
 	w.well = true
 	w.minutes(3, true)
 	w.well = false
-	if w.watch != nil {
-		w.fail("(7) the alert off, three minutes awake with the relay well leave its watch armed")
+	if w.watch == nil {
+		return
 	}
+	p := w.d.pilot
+	p.mu.Lock()
+	r, now := p.st.Refusal, p.now()
+	p.mu.Unlock()
+	if r != nil {
+		if at, ok := w.refusedAt[r.At.Unix()]; ok && now.Sub(r.At) >= refusedWhile && w.now.Sub(at) < refusedWhile {
+			return // the clock set forward ended the run of refusals early
+		}
+	}
+	w.fail("(7) the alert off, three minutes awake with the relay well leave its watch armed")
 }
 
 // settle runs the computer awake with the relay well, for up to two days, until it owes no
