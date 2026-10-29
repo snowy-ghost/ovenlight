@@ -337,7 +337,7 @@ func TestTrialPasses(t *testing.T) {
 	tr, dir, installed := startTrialing(t, "coach")
 	d, _ := testDaemon(t)
 	d.upd = &updater{d: d, now: tr.clock.now}
-	d.upd.st.Unpacked, d.upd.st.UnpackTries = "1.1.5", unpackTries-1
+	d.upd.st.Unpacked, d.upd.st.UnpackTries, d.upd.st.NextCheck = "1.1.5", unpackTries-1, at(1, 2, 30)
 	tr.attach(d)
 	if tr.pass(3 * time.Minute) {
 		t.Fatal("over in 3 minutes")
@@ -364,6 +364,9 @@ func TestTrialPasses(t *testing.T) {
 	}
 	if d.upd.st.UnpackTries != 0 || st.UnpackTries != 0 {
 		t.Fatalf("tries: %d, saved %d", d.upd.st.UnpackTries, st.UnpackTries)
+	}
+	if st.NextCheck.After(tr.clock.now()) {
+		t.Errorf("the next check, which refreshes the uninstall script, is at %v", st.NextCheck)
 	}
 	srv := newReleaseServer(t)
 	idx, _ := parseIndex(srv.publish("1.2.0", "1.1.0", "1.1.0", 1))

@@ -326,6 +326,7 @@ func (t *trial) tick() bool {
 	log.Printf("updates: %s passed its trial", t.rec.To)
 	u.st.Updated = &updateEvent{From: t.rec.From, To: t.rec.To, At: t.rec.At}
 	u.st.UnpackTries = 0 // the release's uninstall script gets its own tries
+	u.st.NextCheck = now // which refreshes that script, waiting on the trial until now
 	u.save()
 	syncDir(t.dir)
 	t.end()
