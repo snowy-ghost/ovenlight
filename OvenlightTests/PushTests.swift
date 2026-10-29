@@ -168,6 +168,23 @@ final class PushMessageTests: XCTestCase {
         XCTAssertTrue(shown.userInfo.isEmpty)
     }
 
+    /// Out of time after opening the message, which recorded it as shown, the extension hands
+    /// what it opened: a resend would come quietly, so the quiet form would lose it.
+    func testOutOfTimeTheExtensionHandsWhatItAlreadyOpened() {
+        let arrived = UNMutableNotificationContent()
+        arrived.title = "Notification"
+        arrived.sound = .default
+        var handoff = PushHandoff(arrived: arrived)
+        XCTAssertEqual(handoff.onExpiry.title, "Notification")
+        XCTAssertNil(handoff.onExpiry.sound, "nothing opened yet: what arrived, quietly")
+        let opened = UNMutableNotificationContent()
+        opened.title = "Riley’s Mac is asleep"
+        opened.sound = .default
+        handoff.computed = opened
+        XCTAssertEqual(handoff.onExpiry.title, "Riley’s Mac is asleep")
+        XCTAssertNotNil(handoff.onExpiry.sound)
+    }
+
     /// The all-clear (`up`) opens only under one of the owner's own apps' keys, as the
     /// alert does.
     func testAnUpOpensOnlyUnderAnOwnersKey() throws {

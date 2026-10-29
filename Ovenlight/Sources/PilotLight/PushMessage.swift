@@ -188,6 +188,16 @@ extension PushSeen {
     }
 }
 
+/// What the notification extension hands iOS when its time runs out: what it worked out,
+/// once it has, since working that out recorded the message as shown; until then, what
+/// arrived, quietly.
+struct PushHandoff {
+    let arrived: UNNotificationContent
+    var computed: UNNotificationContent?
+
+    var onExpiry: UNNotificationContent { computed ?? PushRendering.unopened(arrived) }
+}
+
 enum PushRendering {
     /// The message a sealed notification holds, from the app whose key opens it: an app's
     /// message only when it names that app's host, and the sleep alert only when that app
