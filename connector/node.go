@@ -280,6 +280,12 @@ func (n *appNode) start() error {
 		},
 	}
 	if err := n.srv.Start(); err != nil {
+		// A start that fails partway leaves what tsnet began running, its netstack's
+		// goroutines among them, and each reload tries the node again. Close stops it all,
+		// once tsnet got far enough to have anything to stop (Sys is set).
+		if n.srv.Sys() != nil {
+			n.srv.Close()
+		}
 		n.logs.Close()
 		return err
 	}
