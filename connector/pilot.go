@@ -965,15 +965,6 @@ func sameUser(a, b string) bool {
 	return policy.EqualFoldASCII(a, b)
 }
 
-// stillReaches reports whether a registration's device may still have the app's
-// notifications: the owner's, while they own it, or a guest's, while they're a guest.
-func (d *daemon) stillReaches(reg push.Registration, app App, owner string) bool {
-	if reg.Owner {
-		return owner == "" || sameUser(reg.UserID, owner)
-	}
-	return app.Shareable && d.sh.guestFor(reg.Device, app.Slug) != nil
-}
-
 // personOf is who a registration's device reaches its app as now, by user ID: the owner's
 // login it registered as, or the guest's person, which a move changes, so it's read from
 // the sharing state rather than kept. "" is no one.
@@ -987,7 +978,9 @@ func (d *daemon) personOf(reg push.Registration) string {
 	return ""
 }
 
-// reachesApp is whether a registration's device still reaches its app, published in cfg.
+// reachesApp is whether a registration's device still reaches its app, published in cfg,
+// so it may still have the app's notifications: the owner's, while they own it, or a
+// guest's, while they're a guest.
 func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
 	owners := map[string]string{}
 	for _, n := range d.snapshot() {
@@ -995,7 +988,14 @@ func (d *daemon) reachesApp(cfg Config) func(push.Registration) bool {
 	}
 	return func(reg push.Registration) bool {
 		app, ok := cfg.Find(reg.App)
-		return ok && d.stillReaches(reg, app, owners[reg.App])
+		switch {
+		case !ok:
+			return false
+		case reg.Owner:
+			owner := owners[reg.App]
+			return owner == "" || sameUser(reg.UserID, owner)
+		}
+		return app.Shareable && d.sh.guestFor(reg.Device, app.Slug) != nil
 	}
 }
 
