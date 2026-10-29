@@ -490,7 +490,9 @@ a laptop does. The connector checks this hourly:
   ignore the lid, or only lock the screen, while plugged in, or systemd is set never to
   sleep: `sleep.target` or the lid action's own target (such as `suspend.target`) masked,
   or the sleep.conf setting for the lid's action set to `no`, as [a home server](always-on.md#a-computer-you-have) has it
-  (suspend reads `AllowSuspend`, hibernate `AllowHibernation`, and hybrid-sleep both). A
+  (suspend reads `AllowSuspend` and hibernate `AllowHibernation`, while hybrid-sleep and
+  suspend-then-hibernate read `AllowHybridSleep` and `AllowSuspendThenHibernate` when set,
+  or else need both). A
   lid set to power off or reboot counts whatever those say.
 
 Change the alert in Ovenlight on your phone (Settings, Pilot Light, then this computer's
