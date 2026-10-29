@@ -528,7 +528,7 @@ func (t *trial) stopWatch() {
 	}
 	relay := &push.Relay{Base: relayURL()}
 	for try := 0; ; try++ {
-		_, err := sendStop(relay, proof, connector, 0)
+		_, _, err := sendStop(relay, proof, connector, 0)
 		if err == nil {
 			return
 		}

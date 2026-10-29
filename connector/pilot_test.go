@@ -2173,6 +2173,114 @@ func TestARefusedStopUnderAnOlderPurchaseEnds(t *testing.T) {
 	}
 }
 
+// The ask after a watch's end under an older purchase that lapsed, once the stored one
+// lapsed too, settles with its 402 and leaves the stored purchase refused: a phone can hand
+// a new one on, and after the stored purchase's day of hourly asks the relay hears nothing.
+func TestAnEndedAskUnderAnOlderLapsedPurchaseSettles(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	setAlerts(d.pilot, false)
+	notSubscribed := &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}
+	older, stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
+	d.pilot.setProof(older)
+	d.pilot.paid(older, notSubscribed)
+	if err := d.pilot.update(func(st *pilotState) { st.Ended = &sentCheckIn{Proof: older, At: clock.now()} }); err != nil {
+		t.Fatal(err)
+	}
+	d.pilot.setProof(stored)
+	d.pilot.paid(stored, notSubscribed)
+	relay.setRefuse(notSubscribed)
+	for range 2 * 24 * 120 {
+		d.heartbeat()
+		d.allClear(t.Context())
+		d.pilot.askRenewal(t.Context())
+		clock.add(30 * time.Second)
+	}
+	relay.mu.Lock()
+	n := len(relay.requests)
+	relay.mu.Unlock()
+	for range 24 * 120 {
+		d.heartbeat()
+		d.allClear(t.Context())
+		d.pilot.askRenewal(t.Context())
+		clock.add(30 * time.Second)
+	}
+	relay.mu.Lock()
+	n = len(relay.requests) - n
+	relay.mu.Unlock()
+	if v := d.pilotView(); n != 0 || v.Active || !v.Refused || d.pilot.st.Ended != nil {
+		t.Fatalf("on day 3: %d requests, active %v, refused %v, ended %v", n, v.Active, v.Refused, d.pilot.st.Ended != nil)
+	}
+	newer := signedTransaction(monthly, wireT0.Add(90*24*time.Hour))
+	if err := d.pilot.setProof(newer); err != nil || d.pilot.st.Proof != newer {
+		t.Fatalf("a purchase handed on: %v, stored %v", err, d.pilot.st.Proof == newer)
+	}
+}
+
+// The ask after a watch's end owes the all-clear for the alert it hears of to the phones
+// the alert went to, as the check-in that armed the watch had them, not every phone.
+func TestTheEndedAsksAllClearGoesWhereTheAlertWent(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	iphone, pixel := newDevice(t, "a1"), newDevice(t, "b2")
+	register(d.nodes["coach"], ownerID, iphone.body(true))
+	register(d.nodes["coach"], Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nPixel"}, pixel.body(true))
+	relay.mu.Lock()
+	relay.sleepRefused[pixel.token] = true // past the relay's line of phones
+	relay.mu.Unlock()
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	setAlerts(d.pilot, false)
+	clock.add(time.Minute)
+	d.heartbeat() // the empty check-in that ends the watch
+	relay.mu.Lock()
+	relay.alertedAt = clock.now().Unix() // the alarm's send it overtook landed
+	relay.mu.Unlock()
+	clock.add(endedWait)
+	d.heartbeat()
+	d.allClear(t.Context())
+	var to []string
+	for _, c := range relay.calls("/v1/send") {
+		for _, m := range c.Body["messages"].([]any) {
+			to = append(to, tokenOf(m))
+		}
+	}
+	if !slices.Equal(to, []string{iphone.token}) {
+		t.Fatalf("the all-clear went to %d phones, the alert to 1: %v", len(to), slices.Contains(to, pixel.token))
+	}
+}
+
+// The ask after a watch's end waits endedWait from the answer of the empty check-in that
+// ended it, however long that took to come.
+func TestTheEndedAskWaitsFromTheAnswer(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	setAlerts(d.pilot, false)
+	clock.add(time.Minute)
+	relay.mu.Lock()
+	relay.refuseFor = func(string) *push.Error {
+		clock.add(2 * time.Minute) // a slow answer
+		return nil
+	}
+	relay.mu.Unlock()
+	d.heartbeat() // the empty check-in that ends the watch
+	relay.mu.Lock()
+	relay.refuseFor = nil
+	relay.mu.Unlock()
+	beats := len(relay.calls("/v1/heartbeat"))
+	clock.add(endedWait - time.Minute)
+	d.heartbeat()
+	if n := len(relay.calls("/v1/heartbeat")) - beats; n != 0 {
+		t.Fatalf("asked %d times %v after the answer", n, endedWait-time.Minute)
+	}
+	clock.add(time.Minute)
+	d.heartbeat()
+	if n := len(relay.calls("/v1/heartbeat")) - beats; n != 1 {
+		t.Fatalf("asked %d times endedWait after the answer", n)
+	}
+}
+
 // The loop's ticks come a little early or late, and a wait of whole ticks still ends on
 // the tick it's due, not the one after.
 func TestCheckInOnTheTickItsDue(t *testing.T) {
