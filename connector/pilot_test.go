@@ -1807,8 +1807,9 @@ func TestUninstallingAStoppedConnectorStopsTheWatch(t *testing.T) {
 	relay := newFakeRelay(t)
 	t.Setenv("OVENLIGHT_DEV", "1")
 	t.Setenv("OVENLIGHT_RELAY_URL", relay.URL)
-	// It only reads the state: none is made where none was, and a damaged one stays.
-	for _, saved := range []string{"", "{", `{"connector": "c1"}`, `{"watched": "proof1", "connector": "c1"}`} {
+	// It only reads the state: none is made where none was, and a damaged one stays, read
+	// as openPilot reads it.
+	for _, saved := range []string{"", "{", `{"connector": "c1"}`, `{"watched": "proof1", "connector": "c1"}`, `{"watched": "proof2", "connector": "c2", "lastAt": "soon"}`} {
 		state := t.TempDir()
 		path := filepath.Join(state, "pilot-light.json")
 		if saved != "" {
@@ -1827,7 +1828,7 @@ func TestUninstallingAStoppedConnectorStopsTheWatch(t *testing.T) {
 		}
 	}
 	stops := relay.calls("/v1/heartbeat/stop")
-	if len(stops) != 1 || stops[0].Body["proof"] != "proof1" || stops[0].Body["connector"] != "c1" {
+	if len(stops) != 2 || stops[0].Body["proof"] != "proof1" || stops[0].Body["connector"] != "c1" || stops[1].Body["proof"] != "proof2" || stops[1].Body["connector"] != "c2" {
 		t.Fatalf("stops = %+v", stops)
 	}
 }

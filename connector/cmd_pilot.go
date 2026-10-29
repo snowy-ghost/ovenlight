@@ -230,7 +230,7 @@ func savedWatch(stateDir string) (proof, connector string, err error) {
 	}
 	var st pilotState
 	if json.Unmarshal(data, &st) != nil {
-		return "", "", nil // a damaged state names no watch to stop
+		st = salvagePilot(data) // what reads of it, as openPilot keeps
 	}
 	return st.mayWatch(), st.Connector, nil
 }
