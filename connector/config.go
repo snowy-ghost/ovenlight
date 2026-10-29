@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -161,6 +162,9 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 		c.Apps[i].Run, c.Apps[i].Dir, c.Apps[i].KeepWarm = cmd.Run, cmd.Dir, keepWarm[c.Apps[i].Slug]
 		if err := c.Apps[i].Validate(); err != nil {
 			return nil, true, fmt.Errorf("%s: %w", path, err)
+		}
+		if j := slices.IndexFunc(c.Apps[:i], func(a App) bool { return a.Slug == c.Apps[i].Slug }); j >= 0 {
+			return nil, true, fmt.Errorf("%s: %q and %q both have the slug %s", path, c.Apps[j].Name, c.Apps[i].Name, c.Apps[i].Slug)
 		}
 	}
 	return c, true, nil

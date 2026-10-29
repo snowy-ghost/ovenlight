@@ -34,6 +34,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi/tsapitest"
 	"tailscale.com/health"
+	"tailscale.com/health/healthmsg"
 	"tailscale.com/ipn/ipnstate"
 )
 
@@ -466,6 +467,18 @@ func TestConfigRoundTrip(t *testing.T) {
 	}
 	if !loaded.Remove("notes") || loaded.Remove("notes") {
 		t.Error("remove should succeed once")
+	}
+}
+
+// A config edited by hand to list a slug twice is refused, naming both apps, since the
+// daemon would serve one and a command change the other.
+func TestConfigRefusesASlugTwice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"apps": [{"name": "A", "slug": "x", "port": 3000}, {"name": "B", "slug": "x", "port": 4000}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), `"A" and "B"`) {
+		t.Fatalf("loaded: %v", err)
 	}
 }
 
@@ -1002,7 +1015,7 @@ func TestClearNodeStateKeepsCertificates(t *testing.T) {
 	if certs, _ := os.ReadDir(filepath.Join(dir, "certs")); len(certs) != 3 {
 		t.Errorf("certs left: %v", certs)
 	}
-	if nodeLoggedIn(state, "coach") {
+	if nodeLoggedIn(nodeDir(state, "coach")) {
 		t.Error("the node still looks logged in")
 	}
 
@@ -1031,11 +1044,8 @@ func TestNodeLoggedIn(t *testing.T) {
 	write("notes", map[string][]byte{"_machinekey": []byte("privkey:x")})
 	os.MkdirAll(nodeDir(state, "plants"), 0o700)
 	for slug, want := range map[string]bool{"coach": true, "notes": false, "plants": false, "none": false} {
-		if got := nodeLoggedIn(state, slug); got != want {
+		if got := nodeLoggedIn(nodeDir(state, slug)); got != want {
 			t.Errorf("%s: %v", slug, got)
-		}
-		if got := (&appNode{dir: nodeDir(state, slug)}).hasState(); got != want {
-			t.Errorf("%s: hasState %v", slug, got)
 		}
 	}
 	// Without a login link yet, doctor says where it will be.
@@ -1125,6 +1135,24 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 	}
 	if fix := restartLoginFix(&paths{config: "/tmp/c.json", state: "/tmp/s"}); strings.Contains(fix, "install script") || !strings.Contains(fix, "--state /tmp/s") {
 		t.Errorf("other paths: %s", fix)
+	}
+}
+
+// A node Tailnet Lock hasn't signed says so, in tsnet's words, in status and doctor.
+func TestNodeLockedOut(t *testing.T) {
+	app := App{Name: "Coach", Slug: "coach", Port: 4317}
+	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	n.applyStatus(&ipnstate.Status{BackendState: "Running", Health: []string{healthmsg.LockedOut}})
+	st := n.status()
+	if st.Error != healthmsg.LockedOut {
+		t.Errorf("status error %q", st.Error)
+	}
+	if c := nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, &paths{})[0]; c.Status != statusFail || c.Message != healthmsg.LockedOut {
+		t.Errorf("doctor: %+v", c)
+	}
+	n.applyStatus(&ipnstate.Status{BackendState: "Running"})
+	if st := n.status(); st.Error != "" {
+		t.Errorf("once signed: %q", st.Error)
 	}
 }
 

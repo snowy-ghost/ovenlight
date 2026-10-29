@@ -929,7 +929,7 @@ func (d *daemon) makeShareable(slug string) (string, error) {
 		// then lost its login, or whose key expired first, is keyed again below.
 		return waitTagged(n, app, d.stopping())
 	}
-	if n.hasState() {
+	if nodeLoggedIn(n.dir) {
 		if err := waitSettled(n, app, d.stopping()); err != nil {
 			return "", err
 		}

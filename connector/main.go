@@ -812,7 +812,7 @@ func cmdUnpublish(args []string) error {
 			fmt.Printf("Unpublished %s. The connector didn't confirm it (%v); it stops serving the app once it does, or when it next starts.\n", slug, reloadErr)
 			return nil
 		}
-		if !nodeLoggedIn(p.state, slug) {
+		if !nodeLoggedIn(nodeDir(p.state, slug)) {
 			fmt.Printf("Unpublished %s.\n", slug)
 			return nil
 		}

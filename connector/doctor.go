@@ -20,6 +20,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"tailscale.com/health/healthmsg"
 )
 
 // Check is one doctor finding. Fix says what to do about anything that isn't ok, Actor
@@ -457,10 +458,13 @@ func sleepDisabled(pmsetOutput string) bool {
 // internalBattery is whether `pmset -g batt` output shows a laptop's battery.
 func internalBattery(battOutput string) bool { return strings.Contains(battOutput, "InternalBattery") }
 
-// powercfgPath is Windows' own powercfg, not one earlier on PATH.
-func powercfgPath() string {
-	return filepath.Join(cmp.Or(os.Getenv("SystemRoot"), `C:\Windows`), "System32", "powercfg.exe")
-}
+// powercfgPath is Windows' own powercfg, not one earlier on PATH or in a folder the
+// environment names.
+func powercfgPath() string { return filepath.Join(systemDir, "powercfg.exe") }
+
+// systemDir is Windows' system folder, as GetSystemDirectory answers on Windows (see
+// pilot_alerts_windows.go).
+var systemDir = `C:\Windows\System32`
 
 // powercfgValues is the hex numbers in `powercfg /query` output for one setting, whose
 // last two are its value on power and on battery. Its labels are in the system's
@@ -829,6 +833,9 @@ func nodeChecks(app App, reply *controlReply, p *paths) []Check {
 	switch st.State {
 	case "serving", "running":
 		login.Status, login.Message = statusOK, fmt.Sprintf("logged in as %s, reachable at %s", orDash(st.Owner), orDash(st.URL))
+		if st.Error == healthmsg.LockedOut {
+			login.Status, login.Message = statusFail, st.Error
+		}
 	case "needs-login":
 		login.Status, login.Message = statusFail, "the node needs a one-time login"
 		login.Fix = "Open " + st.LoginURL + " and sign in with your Tailscale account"

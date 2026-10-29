@@ -171,7 +171,10 @@ func cmdPilotLight(args []string) error {
 		return err
 	}
 	reply, err := callDaemonWith(p.state, req, 15*time.Second)
-	if err != nil {
+	switch {
+	case errors.Is(err, errDaemonDown) && req.Cmd == "uninstalling":
+		return stopWatchHere(p.state)
+	case err != nil:
 		return daemonRequired(p, err)
 	}
 	if *asJSON {
@@ -184,6 +187,21 @@ func cmdPilotLight(args []string) error {
 		fmt.Println(line)
 	}
 	return nil
+}
+
+// stopWatchHere stops the relay's watch for a connector that isn't running, as its own
+// stop would, so uninstalling one that stopped or broke brings no sleep alert.
+func stopWatchHere(stateDir string) error {
+	lock, err := lockStateDir(stateDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	p, err := openPilot(stateDir)
+	if err != nil {
+		return err
+	}
+	return p.stopWatch()
 }
 
 // pilotLightUsage is the pilot-light command's.
@@ -313,7 +331,7 @@ func pilotLine(v *pilotView) string {
 		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
 			upperFirst(devices))
 	}
-	return "Pilot Light: off. The owner subscribes in Ovenlight on their phone, under Settings."
+	return "Pilot Light: off. The owner subscribes in Ovenlight on their phone, under Settings. " + upperFirst(alert) + "."
 }
 
 // countLines say, for each app with any, what Pilot Light's counts saw over the last

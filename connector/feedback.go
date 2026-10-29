@@ -203,7 +203,11 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 		writeError(w, http.StatusBadRequest, code, err.Error())
 		return
 	}
-	fb := Feedback{ID: newID(), At: time.Now(), App: app.Slug, From: c.displayName(), Role: string(c.Role), UserID: c.userID(),
+	role := c.Role
+	if owner, _ := d.computerOwner(c.Login); role == RoleOwner && !owner {
+		role = RoleGuest // the node's user but not the computer's owner: fenced for the owner's agent
+	}
+	fb := Feedback{ID: newID(), At: time.Now(), App: app.Slug, From: c.displayName(), Role: string(role), UserID: c.userID(),
 		Device: c.DeviceName, DeviceID: c.DeviceID, PageURL: push.StripControl(req.PageURL, false), Note: note}
 	if img != nil {
 		dir := feedbackDir(d.stateDir)

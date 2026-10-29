@@ -1366,7 +1366,7 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	if d.pilot.st.Watched != d.pilot.st.Proof {
 		t.Fatal("not watching after turning the alert on")
 	}
-	d.stopHeartbeat()
+	d.pilot.stopWatch()
 	if stops := relay.calls("/v1/heartbeat/stop"); len(stops) != 1 || stops[0].Body["connector"] != d.pilot.st.Connector {
 		t.Fatalf("stops = %+v", stops)
 	}
@@ -1402,7 +1402,7 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 	// With no watch held, a purchase the relay answers 402 for gets no request at all, a
 	// change of devices included, until a phone hands it on (with one held, see
 	// TestCheckInThroughA402Fault).
-	d.stopHeartbeat()
+	d.pilot.stopWatch()
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
 	clock.add(heartbeatEvery)
 	d.heartbeat()
@@ -1646,7 +1646,7 @@ func TestStoppingHoldsTheAlertForARestart(t *testing.T) {
 		register(d.nodes["coach"], ownerID, phone.body(true))
 		d.pilot.setProof(signedTransaction(monthly, c.at.Add(300*24*time.Hour)))
 		d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}})
-		go d.heartbeatLoop()
+		d.startHeartbeat()
 		waitFor(t, func() bool { d.pilot.mu.Lock(); defer d.pilot.mu.Unlock(); return d.pilot.st.Watched != "" }, "a check-in taken")
 		clock.step(c.at.Sub(clock.now()))
 		if c.cut {
@@ -1694,6 +1694,31 @@ func TestARestartWaitsOutTheRelaysMinute(t *testing.T) {
 	}
 }
 
+// Uninstalling a connector that isn't running stops the relay's watch from the command
+// itself, as the connector's own stop would, and does nothing when nothing is watched.
+func TestUninstallingAStoppedConnectorStopsTheWatch(t *testing.T) {
+	relay := newFakeRelay(t)
+	t.Setenv("OVENLIGHT_DEV", "1")
+	t.Setenv("OVENLIGHT_RELAY_URL", relay.URL)
+	state := t.TempDir()
+	path := filepath.Join(state, "pilot-light.json")
+	if err := os.WriteFile(path, []byte(`{"watched": "proof1", "connector": "c1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := cmdPilotLight([]string{"uninstalling", "--state", state}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stops := relay.calls("/v1/heartbeat/stop")
+	if len(stops) != 1 || stops[0].Body["proof"] != "proof1" || stops[0].Body["connector"] != "c1" {
+		t.Fatalf("stops = %+v", stops)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "proof1") {
+		t.Errorf("still watched: %s", data)
+	}
+}
+
 // Uninstalling cuts short a check-in under way and ends with the stop, so the loop still
 // sends the stop itself, and an uninstall brings no sleep alert, nor does the shutdown
 // after it. That holds for a check-in that would arm the watch too: it may have reached
@@ -1732,7 +1757,7 @@ func TestUninstallingCutsASlowCheckIn(t *testing.T) {
 		}))
 		d.pilot.relay.Base = slow.URL
 		clock.add(d.pilot.every)
-		go d.heartbeatLoop()
+		d.startHeartbeat()
 		select {
 		case <-arrived:
 		case <-time.After(10 * time.Second):
@@ -1958,14 +1983,14 @@ func TestWatchUnderAHeldPurchase(t *testing.T) {
 	clock.add(time.Minute)
 	relay.setRefuse(&push.Error{Status: 503, Code: "unavailable"})
 	d.heartbeat()
-	d.stopHeartbeat()
+	d.pilot.stopWatch()
 	if beats, stops := relay.calls("/v1/heartbeat"), relay.calls("/v1/heartbeat/stop"); len(beats) != 3 || len(beats[2].Body["down"].([]any)) != 0 || len(stops) != 1 || d.pilot.st.Watched != watched {
 		t.Fatalf("stops under a held purchase: %d check-ins, %d stops, watched %q", len(beats), len(stops), d.pilot.st.Watched)
 	}
 	// The relay's 402 to a stop ends the watch: it sends no alert for a purchase that
 	// doesn't count.
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
-	d.stopHeartbeat()
+	d.pilot.stopWatch()
 	if len(relay.calls("/v1/heartbeat/stop")) != 2 || d.pilot.st.Watched != "" {
 		t.Fatalf("after the relay refused the stop: watched %q", d.pilot.st.Watched)
 	}
@@ -2096,6 +2121,8 @@ func TestPilotLine(t *testing.T) {
 	for v, want := range map[*pilotView]string{
 		nil: "predates it",
 		{}:  "Pilot Light: off.",
+		// Alert settings changed before a purchase show they took.
+		{Quiet: &quietHours{"23:00", "07:00"}}:                   "under Settings. The sleep alert is off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
 		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 phone registered.",
 		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (`ovenlight pilot-light alerts on` turns it on), 2 phones",
 		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
@@ -2521,6 +2548,41 @@ func TestDamagedPilotLightStartsFresh(t *testing.T) {
 	}
 }
 
+// Turning the alert off while every app is signed out still reaches the relay: only a
+// watch still wanted waits for the apps.
+func TestTurningTheAlertOffWhileSignedOutStopsTheWatch(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	n.mu.Lock()
+	n.backend, n.signedIn = "NeedsLogin", true
+	n.mu.Unlock()
+	setAlerts(d.pilot, false)
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	if down, _ := beats[len(beats)-1].Body["down"].([]any); len(beats) != 2 || len(down) != 0 || d.pilot.st.Watched != "" {
+		t.Fatalf("%d check-ins, the last with %d alerts, watched %q", len(beats), len(down), d.pilot.st.Watched)
+	}
+}
+
+// A shutdown however soon after the start waits for the heartbeat loop, which sends the
+// restart grace check-in once.
+func TestAShutdownRightAfterTheStartChecksInOnce(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	d.startHeartbeat()
+	close(d.stopping())
+	d.awaitHeartbeatEnd()
+	if beats := len(relay.calls("/v1/heartbeat")); beats != 2 {
+		t.Fatalf("%d check-ins, want the first and the grace one", beats)
+	}
+}
+
 // While every published app's node waits for a person to sign it in again, its key
 // expired or its login or device approval lost, the computer serves nobody, so its check-ins
 // stop and the relay's watch sends the alert. A node waiting for its first approval, as
@@ -2578,6 +2640,33 @@ func TestSignedOutAppsHoldTheCheckIns(t *testing.T) {
 // With no owner recorded, Pilot Light is for the one person whose untagged nodes the apps
 // are. When two people's are, neither one's devices get the sleep alert, and neither can
 // manage Pilot Light.
+// With no owner recorded, the admin API waits while a node may yet name another person,
+// rather than answering for a computer that may not be all the caller's.
+func TestTheAdminAPIWaitsWhileANodeMayNameAnotherOwner(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	coach, notes := d.nodes["coach"], d.nodes["notes"]
+	for n, owner := range map[*appNode]string{coach: ownerID.Login, notes: ""} {
+		n.setOwner("")
+		n.mu.Lock()
+		n.tags, n.owner = nil, owner
+		n.mu.Unlock()
+	}
+	whoIsAs(coach, ownerID)
+	if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("while notes starts: %d %s", rec.Code, rec.Body)
+	}
+	notes.mu.Lock()
+	notes.owner = ownerID.Login
+	notes.mu.Unlock()
+	if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != http.StatusOK {
+		t.Errorf("once notes names the same person: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestPilotLightIsForTheOneOwner(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
 	sam := Identity{Login: "sam@example.com", Name: "Sam", DeviceID: "nSam"}
@@ -2608,15 +2697,25 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 		t.Errorf("%d check-ins", n)
 	}
 	whoIsAs(notes, sam)
-	if rec := adminCall(notes, http.MethodGet, "/v1/pilot-light", ""); rec.Code != http.StatusForbidden {
-		t.Errorf("Pilot Light for one of two people: %d", rec.Code)
+	for _, path := range []string{"/v1/pilot-light", "/v1/apps", "/v1/feedback?app=coach", "/v1/guests"} {
+		if rec := adminCall(notes, http.MethodGet, path, ""); rec.Code != http.StatusForbidden {
+			t.Errorf("%s for one of two people: %d", path, rec.Code)
+		}
 	}
-	// Once both apps are Sam's, Pilot Light is Sam's.
+	// What Sam writes reaches Alex's coding agent as someone else's words.
+	rec := httptest.NewRecorder()
+	notes.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://"+notes.DNSName()+feedbackPath, strings.NewReader(`{"note": "hi"}`)))
+	if fb, _ := readFeedback(d.stateDir, "notes", 1); rec.Code != http.StatusOK || len(fb) != 1 || fb[0].Role == string(RoleOwner) {
+		t.Errorf("Sam's feedback: %d %+v", rec.Code, fb)
+	}
+	// Once both apps are Sam's, the computer is Sam's.
 	coach.mu.Lock()
 	coach.owner = sam.Login
 	coach.mu.Unlock()
-	if rec := adminCall(notes, http.MethodGet, "/v1/pilot-light", ""); rec.Code != http.StatusOK {
-		t.Errorf("Pilot Light for the one owner: %d %s", rec.Code, rec.Body)
+	for _, path := range []string{"/v1/pilot-light", "/v1/apps"} {
+		if rec := adminCall(notes, http.MethodGet, path, ""); rec.Code != http.StatusOK {
+			t.Errorf("%s for the one owner: %d %s", path, rec.Code, rec.Body)
+		}
 	}
 	if got, _ := d.ownerDevices(); len(got) != 1 || got[0].UserID != sam.Login {
 		t.Errorf("the sleep alert goes to %+v", got)

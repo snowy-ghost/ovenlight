@@ -41,8 +41,8 @@ if ($existing -and (New-Object Security.Principal.NTAccount $existing.Principal.
 }
 if ($existing) {
   # First the connector tells Pilot Light's relay to stop watching this computer, which a
-  # stop alone leaves watching, so no sleep alert follows. An older connector, or none
-  # running, has nothing to say.
+  # stop alone leaves watching, so no sleep alert follows. With none running, the command
+  # tells it itself. An older connector has nothing to say.
   try { & $bin pilot-light uninstalling --state $support *> $null } catch {}
   Disable-ScheduledTask -TaskName $task | Out-Null # so a minute's try doesn't restart it
   Stop-ScheduledTask -TaskName $task

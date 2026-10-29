@@ -25,6 +25,7 @@ import (
 
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/health/healthmsg"
 	"tailscale.com/hostinfo"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
@@ -91,6 +92,7 @@ type appNode struct {
 	loggedURL string
 	noLinkAt  time.Time  // when the node began waiting for login without a link; zero when it isn't
 	loginErr  string     // tsnet's last login error, from its health warnings
+	lockedOut string     // tsnet's health warning while Tailnet Lock hasn't signed the node's key
 	noLinkLog bool       // the log has said why no link came, since noLinkAt
 	reached   bool       // the node has had a network map this run
 	expired   bool       // the node's key has expired
@@ -128,9 +130,10 @@ func clearNodeState(dir string) error {
 	return nil
 }
 
-// nodeLoggedIn reports whether the app's node has logged in: its state holds a login
-// profile, which tsnet saves once the node has one, not before.
-func nodeLoggedIn(stateDir, slug string) bool { return len(nodeIDs(nodeDir(stateDir, slug))) > 0 }
+// nodeLoggedIn reports whether the node in dir has logged in: its state holds a login
+// profile, which tsnet saves once the node has one, not just the machine key it saves as
+// it starts.
+func nodeLoggedIn(dir string) bool { return len(nodeIDs(dir)) > 0 }
 
 // nodeIDs lists the stable IDs of the devices the node in dir has logged in as, from the
 // login profiles in its state. They tell this computer's node from another connector's
@@ -206,10 +209,6 @@ func (n *appNode) setOwner(login string) {
 	n.cfgOwner = login
 }
 
-// hasState reports whether the node has logged in before: its state holds a login
-// profile, not just the machine key tsnet saves as it starts.
-func (n *appNode) hasState() bool { return len(nodeIDs(n.dir)) > 0 }
-
 func (n *appNode) upstream() *url.URL {
 	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(n.App().Port))}
 }
@@ -218,7 +217,8 @@ func (n *appNode) start() error {
 	if err := jsonfile.MkdirPrivate(n.dir); err != nil {
 		return err
 	}
-	if n.hasState() {
+	loggedIn := nodeLoggedIn(n.dir)
+	if loggedIn {
 		n.mu.Lock()
 		n.signedIn = true
 		n.mu.Unlock()
@@ -231,7 +231,7 @@ func (n *appNode) start() error {
 	// (interactive) login asks for the tag. An existing node keeps its identity;
 	// converting it is makeShareable's job.
 	var tags []string
-	if n.App().Shareable && n.authKey == "" && !n.hasState() {
+	if n.App().Shareable && n.authKey == "" && !loggedIn {
 		tags = []string{policy.AppTag(n.App().Slug)}
 	}
 	var logf func(string, ...any)
@@ -341,11 +341,19 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 	n.backend = st.BackendState
 	n.authURL = st.AuthURL
 	n.loginErr = ""
+	locked := ""
 	for _, h := range st.Health {
 		if e, ok := strings.CutPrefix(h, loginErrorHealth); ok {
 			n.loginErr = e
 		}
+		if h == healthmsg.LockedOut {
+			locked = h
+		}
 	}
+	if locked != "" && n.lockedOut == "" {
+		n.logf("%s", locked)
+	}
+	n.lockedOut = locked
 	if st.Self != nil {
 		n.reached = n.reached || st.Self.InNetworkMap
 		n.expired = st.Self.Expired || st.Self.KeyExpiry != nil && time.Now().After(*st.Self.KeyExpiry)
@@ -755,7 +763,7 @@ func (n *appNode) status() NodeStatus {
 		owner = n.owner
 	}
 	s := NodeStatus{appInfo: n.app.view(), Backend: n.backend, DNSName: n.dnsName, Owner: owner, NodeUser: n.owner, OwnerName: n.ownerName,
-		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: n.lastErr, Cert: n.cert, CertErr: n.certErr}
+		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: cmp.Or(n.lockedOut, n.lastErr), Cert: n.cert, CertErr: n.certErr}
 	switch {
 	// tsnet keeps serving when the node loses its login, though nobody can reach it then.
 	case n.serving && n.backend != "NeedsLogin" && n.backend != "NeedsMachineAuth":

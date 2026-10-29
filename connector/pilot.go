@@ -196,7 +196,7 @@ func openPilot(stateDir string) (*pilot, error) {
 	}
 	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(), wakeQuiet: wakeQuietFor(),
 		poke: make(chan struct{}, 1), ending: make(chan struct{}), tokens: map[string]string{}, lid: lidWatch{check: lidCheck}, wake: wakeWatch{boot: sinceBoot}, loc: time.Local,
-		relay: &push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector/" + version()}}
+		relay: &push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector"}}
 	data, err := jsonfile.ReadFile(p.path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -1018,11 +1018,17 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	}
 }
 
-// markConfigRead notes that the first reload read the config, or failed to.
-func (d *daemon) markConfigRead() {
-	if d.configRead != nil {
-		d.configReadOnce.Do(func() { close(d.configRead) })
-	}
+// startHeartbeat starts the heartbeat loop, whose last request awaitHeartbeatEnd waits
+// for however soon a shutdown comes.
+func (d *daemon) startHeartbeat() {
+	done := make(chan struct{})
+	d.pilot.mu.Lock()
+	d.pilot.loopDone = done
+	d.pilot.mu.Unlock()
+	go func() {
+		defer close(done)
+		d.heartbeatLoop()
+	}()
 }
 
 // heartbeatLoop keeps the relay watching for the sleep alert while Pilot Light covers
@@ -1032,23 +1038,6 @@ func (d *daemon) markConfigRead() {
 // short any check-in under way and ends with endHeartbeat's request.
 func (d *daemon) heartbeatLoop() {
 	p := d.pilot
-	p.mu.Lock()
-	p.loopDone = make(chan struct{})
-	p.mu.Unlock()
-	defer close(p.loopDone)
-	// Until the config is read, no app lists the owner's phones: a check-in then would
-	// stop a watch the relay holds for want of them.
-	if d.configRead != nil {
-		select {
-		case <-d.configRead:
-		case <-d.stopping():
-			d.endHeartbeat()
-			return
-		case <-p.ending:
-			d.endHeartbeat()
-			return
-		}
-	}
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for {
@@ -1151,7 +1140,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 		return
 	case grace > 0 && !(want && armed):
 		return // the relay's watch, if any, stays as it is
-	case d.signedOut(now):
+	case usable && on && d.signedOut(now):
 		return // the apps serve nobody, so the relay's watch sends the alert
 	case grace == 0 && since < time.Minute:
 		return // the relay takes one check-in a minute, and a stop's one more: its watch's due time stands
@@ -1334,7 +1323,9 @@ func refusedForGood(err error) bool {
 func (d *daemon) endHeartbeat() {
 	select {
 	case <-d.pilot.ending:
-		d.stopHeartbeat()
+		if err := d.pilot.stopWatch(); err != nil {
+			log.Printf("Pilot Light: %v", err)
+		}
 	default:
 		d.checkInFor(restartGrace)
 		d.pilot.keepSent()
@@ -1359,15 +1350,14 @@ func (d *daemon) uninstalling() {
 	d.awaitHeartbeatEnd()
 }
 
-// stopHeartbeat tells the relay to stop watching this computer, so no sleep alert
-// follows.
-func (d *daemon) stopHeartbeat() {
-	p := d.pilot
+// stopWatch tells the relay to stop watching this computer, so no sleep alert follows.
+// With nothing watched it does nothing.
+func (p *pilot) stopWatch() error {
 	p.mu.Lock()
 	watched, cut := cmp.Or(p.st.Watched, p.unanswered), p.unanswered != ""
 	p.mu.Unlock()
 	if watched == "" {
-		return
+		return nil
 	}
 	if cut {
 		// A check-in with no answer may still be on its way: a moment makes it likelier,
@@ -1378,8 +1368,7 @@ func (d *daemon) stopHeartbeat() {
 	defer cancel()
 	err := p.relay.Stop(ctx, watched, p.connectorID())
 	if err != nil && !refusedForGood(err) {
-		log.Printf("Pilot Light: telling the relay this connector is stopping: %v", err)
-		return
+		return fmt.Errorf("telling the relay this connector is stopping: %w", err)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1387,9 +1376,10 @@ func (d *daemon) stopHeartbeat() {
 	st := p.st
 	st.Watched = ""
 	if err := jsonfile.Save(p.path, st); err != nil {
-		log.Printf("Pilot Light: %v", err)
+		return err
 	}
 	p.st = st
+	return nil
 }
 
 // awaitHeartbeatEnd waits, a few seconds at most, for the heartbeat loop's last request,
@@ -1447,12 +1437,17 @@ func (d *daemon) ownerPendingLocked(cfg Config) bool {
 	return false
 }
 
-// pilotOwner reports whether login is the computer's one owner, whose Pilot Light it is.
-func (d *daemon) pilotOwner(login string) bool {
+// computerOwner reports whether login is the computer's one owner, whose apps, guests,
+// feedback and Pilot Light the admin API answers for, and whether that's known yet: with
+// no owner recorded, a node still starting may name another person.
+func (d *daemon) computerOwner(login string) (owner, known bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	owner := d.appOwner(d.cfg)
-	return owner != "" && sameUser(login, owner)
+	o := d.appOwner(d.cfg)
+	if o != "" && d.cfg.Owner == "" && d.ownerPendingLocked(d.cfg) {
+		return false, false
+	}
+	return o != "" && sameUser(login, o), true
 }
 
 // publishedNames is the names of up to max published apps, for the sleep alert, and how
