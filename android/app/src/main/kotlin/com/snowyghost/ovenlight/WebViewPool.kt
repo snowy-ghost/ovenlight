@@ -366,10 +366,9 @@ object DownloadPolicy {
 internal class RendererEnds {
     private val counts = mutableMapOf<UUID, Int>()
 
-    /** Notes one more end and says whether the page may load again. */
-    fun ended(id: UUID): Boolean {
+    /** Notes one more end; [exhausted] says whether the page may load again. */
+    fun ended(id: UUID) {
         counts[id] = (counts[id] ?: 0) + 1
-        return !exhausted(id)
     }
 
     fun exhausted(id: UUID): Boolean = (counts[id] ?: 0) > MAX

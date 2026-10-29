@@ -373,9 +373,13 @@ class AppPage(
         openGate()
     }
 
-    /** Reopening an app that couldn't reach its computer, or couldn't load, tries again. */
+    /**
+     * Reopening an app that couldn't reach its computer, or couldn't load, tries again. One stopped
+     * because its renderer keeps ending stays stopped: only Try Again starts that over.
+     */
     fun reopened() {
-        if (!loaded.value && (mutableGate.value == AppLoadGate.Unreachable || error.value != null)) reload()
+        val stopped = pool.rendererEnds.exhausted(app.id)
+        if (retriesOnReopen(loaded.value, mutableGate.value == AppLoadGate.Unreachable, error.value, stopped)) reload()
     }
 
     /** The renderer ended on every load (see [RendererEnds]): the error, with Try Again to start over. */
@@ -1188,6 +1192,10 @@ class AppPage(
         /** See [opened]: a loaded page counts only live, never as a Keep Warm copy, an error or Can't Reach. */
         fun opened(loaded: Boolean, copyMade: Instant?, error: String?, cantReach: Boolean): Boolean =
             loaded && copyMade == null && error == null && !cantReach
+
+        /** See [reopened]: a page that didn't load tries again, unless its renderer keeps ending. */
+        fun retriesOnReopen(loaded: Boolean, unreachable: Boolean, error: String?, rendererStopped: Boolean): Boolean =
+            !loaded && !rendererStopped && (unreachable || error != null)
 
         /** How long the empty page that takes a page's place may take to load (see [clearPage]). */
         internal val CLEARING_WAIT = 5.seconds
