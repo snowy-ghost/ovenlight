@@ -55,8 +55,6 @@ class AppPage(
     context: Context,
     /** The copy the page this one replaces showed: this one opens it at once as it was, when it has one. */
     private val copyBefore: ShownCopy? = null,
-    /** This page replaces one on screen ([WebViewPool.replace]), whose screen shows it next. */
-    private var replacement: Boolean = false,
 ) {
     /** What a copy on screen knew, for the page that replaces its own (see [WebViewPool.replace]). */
     data class ShownCopy(val looksForLive: Boolean, val returnTo: String?)
@@ -320,8 +318,6 @@ class AppPage(
     }
 
     internal fun onScreen() {
-        // A page replaced on screen comes on under the same screen: no reopen, so a stop stays.
-        if (replacement) replacement = false else edges.allowDialogsAgain()
         missCounted = false
         shown = true
         view.onResume()
@@ -364,6 +360,15 @@ class AppPage(
      */
     fun reload() {
         pool.rendererEnds.startOver(app.id)
+        restart()
+    }
+
+    /**
+     * Loads the page again: Try Again and Reload, a reopen of a page that didn't load, and an
+     * empty page that came late. Only the first two start the renderer count and the person's
+     * stop over.
+     */
+    private fun restart() {
         failedLoads = 0
         appDownLoads = 0
         error.value = null
@@ -377,12 +382,15 @@ class AppPage(
     }
 
     /**
-     * Reopening an app that couldn't reach its computer, or couldn't load, tries again. One stopped
-     * because its renderer keeps ending stays stopped: only Try Again starts that over.
+     * The app's screen took this page. Reopening an app that couldn't reach its computer, or
+     * couldn't load, tries again. One stopped because its renderer keeps ending stays stopped:
+     * only Try Again starts that over. Opened [fromLauncher], its stopped dialogs come back on
+     * (see [RendererEnds]).
      */
-    fun reopened() {
+    fun reopened(fromLauncher: Boolean) {
+        if (fromLauncher) edges.allowDialogsAgain()
         val stopped = pool.rendererEnds.exhausted(app.id)
-        if (retriesOnReopen(loaded.value, mutableGate.value == AppLoadGate.Unreachable, error.value, stopped)) reload()
+        if (retriesOnReopen(loaded.value, mutableGate.value == AppLoadGate.Unreachable, error.value, stopped)) restart()
     }
 
     /** The renderer keeps ending (see [RendererEnds]): the error, with Try Again to start over. */
@@ -1037,7 +1045,7 @@ class AppPage(
             OvenlightLog.i("${app.host}: the empty page came after its copy gave up, loading again")
             scope.launch {
                 copyOpening?.await()
-                if (!destroyed && copyMade.value == null) reload()
+                if (!destroyed && copyMade.value == null) restart()
             }
         }
 
@@ -1176,8 +1184,8 @@ class AppPage(
             // Downloads need no renderer, and replacing the view would end them and their route.
             // A copy's page starts over in its copy.
             val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo) }
-            // Off screen it starts over at the next open, so only an app in use counts.
-            pool.rendererEnds.ended(app.id, onScreen = shown || isDownloading)
+            // Off screen, locked or away it starts over at the next open, so only an end the person saw counts.
+            pool.rendererEnds.ended(app.id, seen = edges.mayAct)
             if (isDownloading && !shown) {
                 rendererGone = true
                 copyWhenGone = copy

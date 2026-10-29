@@ -29,7 +29,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextRange
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
@@ -193,6 +195,16 @@ class JoinViewsTests {
         tap("Continue")
         composeRule.waitForIdle()
         assertEquals("typed over what was pasted, so never read", link, clipboard.primaryClip?.getItemAt(0)?.text.toString())
+
+        // Pasted, then the cursor moved: still the paste's invite.
+        request.invite = null
+        composeRule.waitForIdle()
+        field.performTextClearance()
+        field.performTextInput(link)
+        field.performTextInputSelection(TextRange(0))
+        tap("Continue")
+        composeRule.waitForIdle()
+        assertFalse("pasted, and the cursor moved", clipboard.hasPrimaryClip())
     }
 
     @Test

@@ -289,7 +289,8 @@ private fun InviteEntry(canScan: Boolean, found: (InviteLink) -> Unit) {
                 label = { Text(stringResource(R.string.invite_link)) },
                 placeholder = { Text("https://ovenlight.app/join#…", style = monospace) },
                 textStyle = monospace,
-                inputTransformation = InputTransformation { pastedIn = length - originalText.length >= PASTED_AT_ONCE },
+                // A cursor move changes no text, and leaves the last edit as it was.
+                inputTransformation = InputTransformation { if (!asCharSequence().contentEquals(originalText)) pastedIn = length - originalText.length >= PASTED_AT_ONCE },
                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                 isError = error != null,
                 supportingText = error?.let { message -> { FieldWarning(message) } },

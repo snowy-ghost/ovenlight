@@ -248,7 +248,8 @@ class PageCapture(
  * camera, whatever other apps do. Android 10 has no such answer, so there it over-counts: its list
  * of recordings has every app's, and any of them counts as Ovenlight's. A camera is unavailable
  * while any app holds it, so there only one that went unavailable while Ovenlight's activity was
- * started counts, though another app taking one then (beside Ovenlight in split screen) still does.
+ * started counts, though another app taking one then still does: one beside Ovenlight in split
+ * screen, or one an app launched over Ovenlight opens before Ovenlight's onStop.
  */
 object CaptureMonitor {
     private val unavailable = mutableSetOf<String>()

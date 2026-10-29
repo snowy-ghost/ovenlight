@@ -136,11 +136,13 @@ class AdminAPITests {
                     )
                     assertNotNull(string(data, "expires"))
                     val status = PilotLightStatus.decode(data)
+                    assertTrue(status.refused)
                     assertEquals(SleepAlert(true, byDefault = true, quiet = QuietHours.decode(state["quiet"]), utcOffset = -420), status.sleepAlert)
                     assertNotNull(status.sleepAlert?.quiet)
                     assertEquals("Studio Mac", status.computer)
                     val apps = state["apps"] as JsonArray
                     assertEquals(listOf("coach", "chores"), apps.map { (it.jsonObject["slug"] as JsonPrimitive).content })
+                    assertEquals("the chores app's copy is too large", listOf(false, true), status.apps.map { it.tooLarge })
                     assertEquals(
                         listOf("copiesOff", "missing", "old", "phoneLimit", "refused", "slug", "waits"),
                         apps[0].jsonObject.keys.sorted(),

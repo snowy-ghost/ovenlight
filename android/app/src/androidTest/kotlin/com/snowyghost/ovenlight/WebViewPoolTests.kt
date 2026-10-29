@@ -17,6 +17,7 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -402,6 +403,33 @@ class WebViewPoolTests {
     }
 
     /**
+     * The person stopped a page whose renderer then ends on screen: the page that replaces it
+     * takes the stop from the pool, and stays stopped (see [RendererEnds]).
+     */
+    @Test
+    fun testAStoppedPageStaysStoppedThroughItsRenderersEnd() {
+        val app = recipes()
+        val first = open(app) { live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the live page") { onMain { first.hasLoadedOnce.value } }
+        onMain {
+            first.edges.quietDialogs()
+            assertTrue(first.view.webViewRenderProcess!!.terminate())
+        }
+        waitFor("the page dropped") { onMain { !pool.hasPage(app.id) } }
+        // As the app's screen takes the replacement.
+        val second = onMain {
+            pool.onScreen = null
+            pool.page(app).also {
+                pool.onScreen = app.id
+                it.reopened(fromLauncher = false)
+            }
+        }
+        assertNotSame(first, second)
+        assertTrue("still stopped", onMain { second.edges.quiet })
+    }
+
+    /**
      * A copy's page that moved to a blob: document it made gives way as any copy page does,
      * under an empty page the copy answers: the first look that finds the computer goes live,
      * and nothing the document sends reaches the computer once the address is back.
@@ -699,12 +727,14 @@ class WebViewPoolTests {
     /**
      * The empty page commits within the wait as the copy opens, and WebView tells of its finish
      * only after the wait gave up. The copy doesn't open then, and the page loads again through
-     * the gate, which finds the computer still away and opens the copy.
+     * the gate, which finds the computer still away and opens the copy. Loading again isn't Try
+     * Again: dialogs the person stopped stay stopped.
      */
     @Test
     fun testAnEmptyPageThatFinishesLateLoadsAgain() {
         val notes = liveNotes("<p>Notes</p>")
         val page = notes.page
+        onMain { page.edges.quietDialogs() }
         val inner = onMain { page.view.webViewClient }
         // Every callback the page's own client takes passes through, so only the finish differs.
         val forwards = HoldingFinish::class.java.declaredMethods.map { it.name to it.parameterTypes.toList() }.toSet()
@@ -719,6 +749,7 @@ class WebViewPoolTests {
             onMain { page.copyMade.value != null && page.hasLoadedOnce.value } && evaluate(page.view, "document.querySelector('h1')?.textContent") == "Recipe Box"
         }
         assertEquals("the copy as the empty page's finish came", false, holding.copyAsItFinished)
+        assertTrue("still stopped", onMain { page.edges.quiet })
     }
 
     /**
@@ -792,6 +823,44 @@ class WebViewPoolTests {
         onMain { model.registry.rename(listed.id, "Family Recipes") }
         composeRule.waitForIdle()
         assertEquals("Family Recipes", onMain { page.app.name })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /**
+     * Dialogs the person stopped come back only as the app opens again from the launcher: not as
+     * it comes back from the lock, whose root keeps what the app's screen saved, nor as its page
+     * is replaced on screen (see [RendererEnds]).
+     */
+    @Test
+    fun testOnlyAReopenFromTheLauncherTurnsStoppedDialogsBackOn() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://stopped.tail0000.ts.net/")) }
+        var locked by mutableStateOf(false)
+        var appOpen by mutableStateOf(true)
+        composeRule.setContent {
+            OvenlightTheme {
+                // As Root holds the launcher and the open app through the lock.
+                val saved = rememberSaveableStateHolder()
+                if (!locked) saved.SaveableStateProvider("root") { if (appOpen) AppHostView(model, listed, onClose = {}) }
+            }
+        }
+        composeRule.waitForIdle()
+        val page = onMain { model.pool.page(listed) }
+        onMain { page.edges.quietDialogs() }
+        composeRule.runOnIdle { locked = true }
+        composeRule.runOnIdle { locked = false }
+        composeRule.waitForIdle()
+        assertTrue("an unlock keeps the stop", onMain { page.edges.quiet })
+        onMain { model.pool.replace(page) }
+        composeRule.waitForIdle()
+        val replacement = onMain { model.pool.page(listed) }
+        assertNotSame(page, replacement)
+        assertTrue("so does a replacement on screen", onMain { replacement.edges.quiet })
+        composeRule.runOnIdle { appOpen = false }
+        composeRule.runOnIdle { appOpen = true }
+        composeRule.waitForIdle()
+        assertFalse("a reopen from the launcher lifts it", onMain { replacement.edges.quiet })
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }

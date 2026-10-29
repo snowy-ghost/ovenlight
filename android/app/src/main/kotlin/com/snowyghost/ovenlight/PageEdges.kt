@@ -185,11 +185,12 @@ class PageEdges(
     val chrome: WebChromeClient = Chrome()
 
     /**
-     * The page is on screen, unlocked, and Ovenlight is in front: its script keeps running
-     * while Ovenlight is away (in a picker, its own Custom Tab or another app), and the lock
-     * settles only on the return.
+     * The page is on screen, unlocked, and Ovenlight is in front: the person can see it. Its
+     * script keeps running while Ovenlight is away (in a picker, its own Custom Tab or another
+     * app), and the lock settles only on the return. Only then does its renderer's end count
+     * ([RendererEnds]).
      */
-    private val mayAct: Boolean
+    val mayAct: Boolean
         get() = isShown() && !isLocked.value && context.componentActivity()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
 
     /**
@@ -466,7 +467,7 @@ class PageEdges(
         stopDownloads()
     }
 
-    /** The app came back on screen (opened again, or unlocked): its page may show dialogs and download again. Try Again and Reload lift the stop through [RendererEnds.startOver]. */
+    /** The app opened again from the launcher: its page may show dialogs and download again. Try Again and Reload lift the stop through [RendererEnds.startOver]. */
     fun allowDialogsAgain() {
         stop.dialogsStopped = false
     }

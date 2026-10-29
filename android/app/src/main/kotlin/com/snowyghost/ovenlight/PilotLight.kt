@@ -537,6 +537,7 @@ class PilotLightStore(
         val purchases = billing().purchases() ?: return false
         take(purchases)
         forward()
+        testPurchase()
         return true
     }
 
@@ -557,6 +558,7 @@ class PilotLightStore(
             is PurchaseUpdate.Purchases -> {
                 take(update.purchases)
                 forward()
+                testPurchase()
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
             // Play says the account has it, yet shows no purchase of ours: on account hold, which
@@ -566,8 +568,12 @@ class PilotLightStore(
         }
     }
 
-    /** Bought: the test notification, once Android shows notifications, which it asks for first where it must. */
+    /**
+     * Bought: the test notification, once Android shows notifications, which it asks for first
+     * where it must. Once the test went for the purchase, nothing is asked again.
+     */
     private suspend fun purchased(proof: String) {
+        if (preferences.getString(PilotLightTest.SENT_KEY) == proof) return
         if (notificationsAllowed()) return test(proof)
         if (!asked.add(proof)) return
         mutableNotificationQuestion.value = proof
@@ -630,8 +636,11 @@ class PilotLightStore(
             }
         }
         if (unsettled) settleLater()
-        // Bought here or found by a restore: the test, which goes once a purchase.
-        if (bought != null) ownProof?.let { purchased(it) }
+    }
+
+    /** Bought here or found by a restore: the test, which goes once a purchase. Launched, so nothing that asked Play waits for it. */
+    private fun testPurchase() {
+        if (mutablePurchase.value != null) ownProof?.let { scope.launch { purchased(it) } }
     }
 
     /**
