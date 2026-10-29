@@ -700,12 +700,14 @@ class WebViewPoolTests {
     /**
      * The empty page commits within the wait as the copy opens, and WebView tells of its finish
      * only after the wait gave up. The copy doesn't open then, and the page loads again through
-     * the gate, which finds the computer still away and opens the copy.
+     * the gate, which finds the computer still away and opens the copy. Loading again isn't Try
+     * Again: dialogs the person stopped stay stopped.
      */
     @Test
     fun testAnEmptyPageThatFinishesLateLoadsAgain() {
         val notes = liveNotes("<p>Notes</p>")
         val page = notes.page
+        onMain { page.edges.quietDialogs() }
         val inner = onMain { page.view.webViewClient }
         // Every callback the page's own client takes passes through, so only the finish differs.
         val forwards = HoldingFinish::class.java.declaredMethods.map { it.name to it.parameterTypes.toList() }.toSet()
@@ -720,6 +722,7 @@ class WebViewPoolTests {
             onMain { page.copyMade.value != null && page.hasLoadedOnce.value } && evaluate(page.view, "document.querySelector('h1')?.textContent") == "Recipe Box"
         }
         assertEquals("the copy as the empty page's finish came", false, holding.copyAsItFinished)
+        assertTrue("still stopped", onMain { page.edges.quiet })
     }
 
     /**

@@ -360,6 +360,15 @@ class AppPage(
      */
     fun reload() {
         pool.rendererEnds.startOver(app.id)
+        restart()
+    }
+
+    /**
+     * Loads the page again: Try Again and Reload, a reopen of a page that didn't load, and an
+     * empty page that came late. Only the first two start the renderer count and the person's
+     * stop over.
+     */
+    private fun restart() {
         failedLoads = 0
         appDownLoads = 0
         error.value = null
@@ -381,7 +390,7 @@ class AppPage(
     fun reopened(fromLauncher: Boolean) {
         if (fromLauncher) edges.allowDialogsAgain()
         val stopped = pool.rendererEnds.exhausted(app.id)
-        if (retriesOnReopen(loaded.value, mutableGate.value == AppLoadGate.Unreachable, error.value, stopped)) reload()
+        if (retriesOnReopen(loaded.value, mutableGate.value == AppLoadGate.Unreachable, error.value, stopped)) restart()
     }
 
     /** The renderer keeps ending (see [RendererEnds]): the error, with Try Again to start over. */
@@ -1036,7 +1045,7 @@ class AppPage(
             OvenlightLog.i("${app.host}: the empty page came after its copy gave up, loading again")
             scope.launch {
                 copyOpening?.await()
-                if (!destroyed && copyMade.value == null) reload()
+                if (!destroyed && copyMade.value == null) restart()
             }
         }
 
