@@ -53,7 +53,7 @@ class PageLoopTests {
     private val job = Job()
     private val scope = CoroutineScope(job)
     private val app = WebApp(name = "Recipe Box", startURL = URI("https://recipes.e2e.ts.net/"))
-    private val lifecycle = AppLifecycle(scope, { 0L }, setAway = {}, closeNodes = {}, cameToFront = {})
+    private val lifecycle = AppLifecycle(scope, { 0L }, setAway = {}, stopCapture = {}, closeNodes = {}, cameToFront = {})
     private val capture = PageCapture(
         app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { true }, mayRaise = { edges.mayRaise }, scope = scope,
         permissions = { _, _, done -> done(true) }, holds = { true }, stillCapturing = { _ -> false }, destroy = {},

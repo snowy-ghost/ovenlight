@@ -16,6 +16,7 @@ import org.junit.Test
 class AppLifecycleTests {
     private class Recorder {
         var paused = false
+        var captureStops = 0
         var closes = 0
         var closed = 0
         var fronts = 0
@@ -23,7 +24,7 @@ class AppLifecycleTests {
 
     /** [clock] stands in for elapsedRealtime, which keeps counting while a frozen process's timers don't. */
     private fun TestScope.lifecycle(recorder: Recorder, clock: () -> Long = { testScheduler.currentTime }) = AppLifecycle(
-        backgroundScope, clock, setAway = { recorder.paused = it }, closeNodes = {
+        backgroundScope, clock, setAway = { recorder.paused = it }, stopCapture = { recorder.captureStops += 1 }, closeNodes = {
             recorder.closes += 1
             delay(1_000) // the nodes' stops take a moment
             recorder.closed += 1
@@ -40,6 +41,7 @@ class AppLifecycleTests {
         life.activityStopped()
         assertTrue(r.paused)
         assertTrue(life.isAway)
+        assertEquals("a stream doesn't run on while the person is elsewhere", 1, r.captureStops)
         advanceTimeBy(59_000)
         assertEquals(0, r.closes)
         advanceTimeBy(2_000)
@@ -74,6 +76,7 @@ class AppLifecycleTests {
         advanceTimeBy(4 * 60_000)
         assertFalse("polling goes on", r.paused)
         assertFalse("an excursion isn't away", life.isAway)
+        assertEquals("a recording made while choosing a file goes on", 0, r.captureStops)
         assertEquals(0, r.closes)
         life.activityStarted()
         advanceTimeBy(10 * 60_000)
@@ -88,6 +91,7 @@ class AppLifecycleTests {
         life.activityStopped()
         advanceTimeBy(5 * 60_000 + 1_000)
         assertTrue(r.paused)
+        assertEquals(1, r.captureStops)
         assertEquals(0, r.closes)
         advanceTimeBy(60_000)
         assertEquals(1, r.closes)
