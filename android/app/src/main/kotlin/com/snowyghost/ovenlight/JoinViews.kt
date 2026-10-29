@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -395,6 +397,54 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     // again after anything changes its height (a rotation, the font size).
     LaunchedEffect(warns) { if (warns) snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) } }
 
+    // The keyboard is up: on a phone on its side the actions go into what scrolls, so the name field keeps the room.
+    @OptIn(ExperimentalLayoutApi::class)
+    val imeVisible = WindowInsets.isImeVisible
+    val actions: @Composable () -> Unit = {
+        Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            @Composable
+            fun primary(label: String, enabled: Boolean = true, action: () -> Unit) = Button(
+                onClick = action, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            ) {
+                Text(label, style = MaterialTheme.typography.titleMedium)
+            }
+
+            val open = stringResource(R.string.join_open, invite.name)
+            when {
+                phase is JoinPhase.Joined -> primary(open) { added?.let(state.open) ?: close() }
+                phase == null && preflight is Preflight.AlreadyAdded -> {
+                    primary(open) { state.open(preflight.app) }
+                    // A new invite after the owner removed the app must reach its connector. A
+                    // group link names the person, as this phone's claim answered or whoami says.
+                    TextButton(onClick = { state.accept(invite, if (invite.isGroup) state.knownName(invite) else null) }) { Text(stringResource(R.string.join_again)) }
+                }
+                phase is JoinPhase.Failed && phase.error.isRetryable -> {
+                    if (starter != null) {
+                        primary(open) { state.open(starter) }
+                        TextButton(onClick = { state.retry(invite) }) { Text(stringResource(R.string.try_again)) }
+                    } else {
+                        primary(stringResource(R.string.try_again)) { state.retry(invite) }
+                    }
+                    TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                        Text(stringResource(R.string.join_stop))
+                    }
+                }
+                phase is JoinPhase.NameTaken -> {
+                    primary(stringResource(R.string.join_join), enabled = typed != null, action = join)
+                    TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                        Text(stringResource(R.string.join_stop))
+                    }
+                }
+                phase is JoinPhase.Failed || (phase == null && preflight is Preflight.Refused) -> primary(stringResource(R.string.join_done), action = close)
+                phase != null -> if (starter != null) primary(open) { state.open(starter) }
+                else -> {
+                    primary(stringResource(R.string.join_join), enabled = !invite.isGroup || typed != null, action = join)
+                    TextButton(onClick = close) { Text(stringResource(R.string.not_now)) }
+                }
+            }
+        }
+    }
+
     // The actions stay at the bottom; what's above them sits just over them rather than floating
     // mid-screen, and scrolls when it doesn't fit (the largest font sizes, a phone on its side).
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -493,50 +543,10 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                             )
                         }
                     }
+                    if (imeVisible) actions()
                 }
             }
-            Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                @Composable
-                fun primary(label: String, enabled: Boolean = true, action: () -> Unit) = Button(
-                    onClick = action, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                ) {
-                    Text(label, style = MaterialTheme.typography.titleMedium)
-                }
-
-                val open = stringResource(R.string.join_open, invite.name)
-                when {
-                    phase is JoinPhase.Joined -> primary(open) { added?.let(state.open) ?: close() }
-                    phase == null && preflight is Preflight.AlreadyAdded -> {
-                        primary(open) { state.open(preflight.app) }
-                        // A new invite after the owner removed the app must reach its connector. A
-                        // group link names the person, as this phone's claim answered or whoami says.
-                        TextButton(onClick = { state.accept(invite, if (invite.isGroup) state.knownName(invite) else null) }) { Text(stringResource(R.string.join_again)) }
-                    }
-                    phase is JoinPhase.Failed && phase.error.isRetryable -> {
-                        if (starter != null) {
-                            primary(open) { state.open(starter) }
-                            TextButton(onClick = { state.retry(invite) }) { Text(stringResource(R.string.try_again)) }
-                        } else {
-                            primary(stringResource(R.string.try_again)) { state.retry(invite) }
-                        }
-                        TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
-                            Text(stringResource(R.string.join_stop))
-                        }
-                    }
-                    phase is JoinPhase.NameTaken -> {
-                        primary(stringResource(R.string.join_join), enabled = typed != null, action = join)
-                        TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
-                            Text(stringResource(R.string.join_stop))
-                        }
-                    }
-                    phase is JoinPhase.Failed || (phase == null && preflight is Preflight.Refused) -> primary(stringResource(R.string.join_done), action = close)
-                    phase != null -> if (starter != null) primary(open) { state.open(starter) }
-                    else -> {
-                        primary(stringResource(R.string.join_join), enabled = !invite.isGroup || typed != null, action = join)
-                        TextButton(onClick = close) { Text(stringResource(R.string.not_now)) }
-                    }
-                }
-            }
+            if (!imeVisible) actions()
         }
     }
 }
