@@ -35,6 +35,10 @@ class AppLifecycle(
     /** The close of this time away has begun; it always runs to the end. */
     private var closing = false
 
+    /** The activity is started: between [activityStarted] and [activityStopped]. */
+    var started = false
+        private set
+
     /** Away, by the leaving rules: an excursion's first five minutes don't count. */
     val isAway: Boolean get() = leftAt != null
 
@@ -57,6 +61,7 @@ class AppLifecycle(
 
     /** The activity is in front again, which ends any excursion. */
     fun activityStarted() {
+        started = true
         away?.cancel()
         away = null
         val closeDue = !closing && closeIsDue()
@@ -71,6 +76,7 @@ class AppLifecycle(
 
     /** The activity stopped, not for a configuration change. */
     fun activityStopped() {
+        started = false
         away?.cancel()
         // A close from an earlier time away says nothing about this one.
         closing = false

@@ -2,16 +2,17 @@ package com.snowyghost.ovenlight
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ProcessLifecycleOwner
+import android.os.Process
 import android.provider.Settings
 import android.webkit.PermissionRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -242,17 +243,20 @@ class PageCapture(
 }
 
 /**
- * Whether Ovenlight still records or holds a camera. Android lists only the calling app's own
- * recordings. A camera is unavailable while any app holds it, so only one taken while Ovenlight
- * was in front counts as Ovenlight's: another app's, taken while Ovenlight was away, doesn't.
+ * Whether Ovenlight still records or holds a camera. From Android 11, Android answers for
+ * Ovenlight's own uid: its microphone and camera app ops are active while it records or holds a
+ * camera, whatever other apps do. Android 10 has no such answer, so there it over-counts: its list
+ * of recordings has every app's, and any of them counts as Ovenlight's. A camera is unavailable
+ * while any app holds it, so there only one that went unavailable while Ovenlight's activity was
+ * started counts, though another app taking one then (beside Ovenlight in split screen) still does.
  */
 object CaptureMonitor {
     private val unavailable = mutableSetOf<String>()
     private var watching = false
 
-    /** Starts following the cameras, from the first grant on. Main thread only. */
-    fun watch(context: Context) {
-        if (watching) return
+    /** Starts following the cameras on Android 10, from the first grant on, while [inFront] says Ovenlight's activity is started. Main thread only. */
+    fun watch(context: Context, inFront: () -> Boolean) {
+        if (watching || Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return
         watching = true
         context.getSystemService(CameraManager::class.java)?.registerAvailabilityCallback(object : CameraManager.AvailabilityCallback() {
             override fun onCameraAvailable(cameraId: String) {
@@ -260,13 +264,19 @@ object CaptureMonitor {
             }
 
             override fun onCameraUnavailable(cameraId: String) {
-                if (ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) unavailable += cameraId
+                if (inFront()) unavailable += cameraId
             }
         }, Handler(Looper.getMainLooper()))
     }
 
-    fun capturing(context: Context, camera: Boolean): Boolean =
-        context.getSystemService(AudioManager::class.java)?.activeRecordingConfigurations?.isNotEmpty() == true || (camera && unavailable.isNotEmpty())
+    fun capturing(context: Context, camera: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val ops = context.getSystemService(AppOpsManager::class.java) ?: return false
+            fun active(op: String) = ops.isOpActive(op, Process.myUid(), context.packageName)
+            return active(AppOpsManager.OPSTR_RECORD_AUDIO) || (camera && active(AppOpsManager.OPSTR_CAMERA))
+        }
+        return context.getSystemService(AudioManager::class.java)?.activeRecordingConfigurations?.isNotEmpty() == true || (camera && unavailable.isNotEmpty())
+    }
 }
 
 /**

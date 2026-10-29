@@ -178,7 +178,7 @@ class AppPage(
     val capture = PageCapture(
         app, ownersHosts = { nodes.ownersHosts }, isLocked = { pool.isLocked.value }, isOnScreen = { shown }, mayRaise = { edges.mayRaise }, scope = scope,
         permissions = { needed, refusedForGood, done ->
-            CaptureMonitor.watch(this.context)
+            CaptureMonitor.watch(this.context) { OvenlightApp.model.lifecycle.started }
             RuntimePermissions.request(this.context, needed, refusedForGood, done)
         },
         holds = { RuntimePermissions.holds(this.context, it) },
