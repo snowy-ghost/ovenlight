@@ -148,11 +148,7 @@ sudo dpkg-reconfigure tzdata
 On the 2 GB plan, also add a swap file, which gives a busy moment room:
 
 ```sh
-sudo fallocate -l 2G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile
-echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```
 
 Then, in the browser terminal, [set up the server](#set-up-the-server).
