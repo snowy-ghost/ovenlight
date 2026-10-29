@@ -661,6 +661,11 @@ func TestValidateFeedback(t *testing.T) {
 		{Note: "x", Screenshot: base64.StdEncoding.EncodeToString([]byte("GIF89a not a png"))},
 		{Note: "x", Screenshot: base64.StdEncoding.EncodeToString(make([]byte, maxScreenshot+10))},
 		{Note: "x", PageURL: strings.Repeat("u", 3000)},
+		{Screenshot: pngBase64(t, 8, 8192)},
+		{Screenshot: pngBase64(t, 801, 100)},
+	}
+	if _, _, err := validateFeedback(feedbackRequest{Screenshot: pngBase64(t, 100, 800)}); err != nil {
+		t.Errorf("a screenshot 8 times as tall as it's wide: %v", err)
 	}
 	for i, req := range bad {
 		if _, _, err := validateFeedback(req); err == nil {

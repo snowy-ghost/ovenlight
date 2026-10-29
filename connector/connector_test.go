@@ -642,7 +642,7 @@ func TestValidateFeedbackDecodesTheWholeScreenshot(t *testing.T) {
 	}
 	valid := encode(40, 30)
 	cases := map[string][]byte{
-		"too wide":         encode(maxScreenshotSide+1, 1),
+		"too wide":         encode(maxScreenshotSide+1, maxScreenshotSide/8+1),
 		"too many pixels":  encode(4200, 4200),
 		"header then junk": append(slices.Clone(valid[:33]), bytes.Repeat([]byte{0xAB}, 4096)...),
 		"trailing data":    append(slices.Clone(valid), 0),

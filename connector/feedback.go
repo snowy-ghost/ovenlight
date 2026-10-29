@@ -99,7 +99,10 @@ func validateFeedback(req feedbackRequest) (string, []byte, error) {
 	case color.RGBA64Model, color.NRGBA64Model, color.Gray16Model:
 		perPixel = 8
 	}
-	if cfg.Width > maxScreenshotSide || cfg.Height > maxScreenshotSide || cfg.Width*cfg.Height*perPixel > maxScreenshotPixels*4 {
+	// No composer makes a shape past 8:1, and one could ask a phone to lay it out taller
+	// than it can.
+	long, short := max(cfg.Width, cfg.Height), min(cfg.Width, cfg.Height)
+	if long > maxScreenshotSide || long > 8*short || cfg.Width*cfg.Height*perPixel > maxScreenshotPixels*4 {
 		return "", nil, errors.New("the screenshot's dimensions are implausible")
 	}
 	// Decoding all of it rejects a valid header followed by anything else.
