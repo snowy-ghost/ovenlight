@@ -689,7 +689,7 @@ func writeGroupRecord(path string, pid int) error {
 // bootID names this boot on Linux, whose start times count from the boot, so a record
 // from before a reboot can't match a process now. Elsewhere it's "": the start times
 // tell boots apart.
-func bootID() string {
+var bootID = func() string {
 	id, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	return strings.TrimSpace(string(id))
 }
@@ -744,10 +744,11 @@ func strayGroup(logDir, slug string) int {
 	return rec.PGID
 }
 
-// leads reports whether the recorded process is still running and leads its group.
+// leads reports whether the recorded process is still running and leads its group. A
+// record with no boot, as 1.1.2 wrote, matches on its start time alone, as 1.1.2 did.
 func leads(rec groupRecord) bool {
 	start, err := processStart(rec.PGID)
-	return err == nil && start == rec.Start && rec.Boot == bootID() && processGroup(rec.PGID) == rec.PGID
+	return err == nil && start == rec.Start && (rec.Boot == "" || rec.Boot == bootID()) && processGroup(rec.PGID) == rec.PGID
 }
 
 // endStrayGroup is endGroup for a group whose leader isn't this process's child.
