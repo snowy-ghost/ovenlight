@@ -251,6 +251,31 @@ class NodeManagerTests {
         assertFalse(nodes.stateDirectory(membership.id).exists())
     }
 
+    /** A start that comes as a node is forgotten finds its state gone and a folder of its own, never deleted from under the node it makes. */
+    @Test
+    fun testAStartCantSlipInBetweenALogOutsStopAndItsDelete() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=echo-board.taildef456.ts.net" +
+                    "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        val membership = Membership(invite)
+        nodes.memberships.upsert(membership)
+        val guest = nodes.guestNode(membership.id)!!
+        clients.status[membership.id] = status("Running")
+        val directory = nodes.stateDirectory(membership.id).apply { mkdirs() }
+        File(directory, "tailscaled.state").writeText("{}")
+
+        listOf(launch { guest.logOutAndForget() }, launch { guest.start() }).joinAll()
+        assertTrue("the node the start made is running", guest.isRunning)
+        assertTrue("on a folder that wasn't deleted from under it", directory.exists())
+        assertFalse("with nothing left of the old login", File(directory, "tailscaled.state").exists())
+    }
+
     @Test
     fun testRemovingAGuestLogsOutAndForgetsItsRoute() = runTest {
         val clients = FakeClients()
