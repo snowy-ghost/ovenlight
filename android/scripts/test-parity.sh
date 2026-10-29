@@ -28,7 +28,6 @@ testBlocksLoopbackAndLocalAddressesOnly         # iOS only: WebKit loads loopbac
 testTheRulesCompile                             # iOS only, as above: WebKit's content rule list
 testPagesAndTheirFramesHaveNoWebTransport       # iOS only: WebKit sends WebTransport past the proxy on iOS 26, Chromium refuses it behind one
 testRedirectsToAddressesComeBackAndNamesFollow  # iOS only, as above: a redirect could take URLSession to them past the proxy
-testSkipsLinksAndIconsOnOtherHosts              # iOS only, as above: a page's link or icon off its own host could name them
 testATakenBackDownloadHoldsItsPlaceForHalfAMinute  # iOS only: WebKit leaks a process assertion for each download a later navigation replaced; Android's DownloadListener holds none
 testPlainHTTPToATailnetNameIsRefused            # iPhone only: the App Transport Security exception for ts.net that Keep Warm needs; Android's proxy refuses plain HTTP (405, TestOnlyAConnectIsChallenged)
 testParsesARequestHead                          # iPhone only: WebView hands a copy its requests parsed, and Android has no HTTP parser
