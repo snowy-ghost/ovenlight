@@ -41,7 +41,8 @@ data class FeedbackPayload(
             // The connector counts code points, not what the eye sees as characters.
             if (trimmed.codePointCount(0, trimmed.length) > maxNote) throw Problem.NoteTooLong
             if (png != null && png.size > maxScreenshot) throw Problem.ScreenshotTooLarge
-            val page = pageURL?.toString() ?: ""
+            // Without its fragment, which can hold what the page keeps from its server, such as a share link's key.
+            val page = pageURL?.toString()?.substringBefore('#') ?: ""
             // The connector counts the URL's bytes. iOS counts characters, the same for the
             // ASCII URLs a web view reports.
             return FeedbackPayload(
