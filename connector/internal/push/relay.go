@@ -83,8 +83,7 @@ func (e *Error) Error() string {
 // Relay talks to Pilot Light's relay. Every request carries the owner's purchase, as a
 // proof from the store that sold it, and the connector's ID.
 type Relay struct {
-	Base      string
-	UserAgent string
+	Base string
 	// Answered takes what each answer the relay took says of the proof sent: until when
 	// the purchase counts, and the newer proof the relay holds for it (a renewal or a
 	// replaced token), "" for none, which the connector keeps in place of its own.
@@ -135,7 +134,7 @@ func batched[T any](ctx context.Context, r *Relay, path, proof, connector, field
 type Beat struct {
 	Watching bool `json:"watching"`
 	// Refused is the down messages, by index, the relay won't send: phones past the
-	// 10-phone line.
+	// 20-phone line.
 	Refused []int `json:"refused"`
 	// AlertedAt is when the relay delivered this computer's sleep alert, in Unix seconds,
 	// on the check-in it takes after that and the one after it: none otherwise.
@@ -209,9 +208,7 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 	for name, values := range header {
 		req.Header[name] = values
 	}
-	if r.UserAgent != "" {
-		req.Header.Set("User-Agent", r.UserAgent)
-	}
+	req.Header.Set("User-Agent", "ovenlight-connector") // no version: the relay needs none
 	resp, err := relayClient.Do(req)
 	if err != nil {
 		return err

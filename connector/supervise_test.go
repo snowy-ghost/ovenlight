@@ -854,16 +854,23 @@ func TestEndOrphans(t *testing.T) {
 		t.Cleanup(func() { signalGroup(cmd.Process.Pid, true); <-exited })
 		return cmd.Process.Pid
 	}
-	orphan, other := group(), group()
+	orphan, other, rebooted := group(), group(), group()
 	if err := writeGroupRecord(filepath.Join(logDir, "coach.pid"), orphan); err != nil {
 		t.Fatal(err)
 	}
 	// Another start time: a later process given the recorded pid.
 	data, _ := json.Marshal(groupRecord{PGID: other, Start: 1})
 	os.WriteFile(filepath.Join(logDir, "notes.pid"), data, 0o600)
+	// The same start time, but from before a reboot, which Linux counts from.
+	start, err := processStart(rebooted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ = json.Marshal(groupRecord{PGID: rebooted, Start: start, Boot: "an earlier boot"})
+	os.WriteFile(filepath.Join(logDir, "tasks.pid"), data, 0o600)
 	os.WriteFile(filepath.Join(logDir, "junk.pid"), []byte("{"), 0o600)
 	// While no connector runs, status says what the last one left running.
-	if got := []int{strayGroup(logDir, "coach"), strayGroup(logDir, "notes"), strayGroup(logDir, "junk"), strayGroup(logDir, "none")}; !reflect.DeepEqual(got, []int{orphan, 0, 0, 0}) {
+	if got := []int{strayGroup(logDir, "coach"), strayGroup(logDir, "notes"), strayGroup(logDir, "tasks"), strayGroup(logDir, "junk"), strayGroup(logDir, "none")}; !reflect.DeepEqual(got, []int{orphan, 0, 0, 0, 0}) {
 		t.Errorf("strayGroup: %v, want the orphan, %d, alone", got, orphan)
 	}
 	if got := processLine(appStatus{UnsupervisedPID: orphan}); got != fmt.Sprintf("still running from the last connector (pid %d), unsupervised", orphan) {
@@ -876,7 +883,7 @@ func TestEndOrphans(t *testing.T) {
 	if groupAlive(orphan) {
 		t.Error("the recorded group is still running")
 	}
-	if !groupAlive(other) {
+	if !groupAlive(other) || !groupAlive(rebooted) {
 		t.Error("a group whose leader isn't the recorded process was ended")
 	}
 	if left, _ := filepath.Glob(filepath.Join(logDir, "*.pid")); len(left) != 0 {

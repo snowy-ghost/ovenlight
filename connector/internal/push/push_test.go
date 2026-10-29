@@ -427,6 +427,9 @@ func TestRelayClient(t *testing.T) {
 	var got []map[string]any
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if agent := r.UserAgent(); agent != "ovenlight-connector" {
+			t.Errorf("%s: User-Agent %q", r.URL.Path, agent) // no version, nor Go's own
+		}
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
 		got, paths = append(got, body), append(paths, r.URL.Path)
@@ -446,7 +449,7 @@ func TestRelayClient(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(reply)
 		case "/v1/heartbeat":
-			// The second phone is past the 10-phone line.
+			// The second phone is past the 20-phone line.
 			reply := map[string]any{"watching": len(body["down"].([]any)) > 0}
 			if len(body["down"].([]any)) > 1 {
 				reply["refused"], reply["alertedAt"] = []int{1}, 1760300000

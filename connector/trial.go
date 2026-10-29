@@ -318,6 +318,9 @@ func (t *trial) tick() bool {
 	}
 	if err != nil {
 		t.rollback(err)
+		if d != nil {
+			d.pilot.end() // the release put back may have no Pilot Light to check in again
+		}
 		t.exit("rolled back to " + t.rec.From)
 		return true
 	}

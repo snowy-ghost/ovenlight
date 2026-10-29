@@ -141,8 +141,10 @@ type pilot struct {
 	// default, and loc the zone quiet hours are in: time.Local, but for tests.
 	lid lidWatch
 	loc *time.Location
-	// up is the all-clear owed to the owner's phones, if any.
-	up *allClear
+	// upNext is when the all-clear owed (st.AllClear) is next tried, and upWait the wait
+	// after that, from allClearWait.
+	upNext time.Time
+	upWait time.Duration
 	// wake is when the heartbeat loop last ran, and since when the computer has been
 	// awake: zero while it has been since the connector started.
 	wake wakeWatch
@@ -154,7 +156,7 @@ type pilot struct {
 	// it's sent again hourly until the relay answers it.
 	stopFailed bool
 	// lineFull is the check-in (see lineKey) whose every phone the relay refused, past its
-	// 10-phone line: sent again only hourly, or once the purchase or the phones change.
+	// 20-phone line: sent again only hourly, or once the purchase or the phones change.
 	lineFull string
 	// unpaid is the purchase the relay last answered 402 not_subscribed for, until it
 	// takes one: no request but the heartbeat's, and askRenewal's hourly ask within
@@ -166,7 +168,7 @@ type pilot struct {
 	heard time.Time
 	ask   bool
 	// sleepHeld is how many of the owner's phones the sleep alert can't reach, past the
-	// relay's 10-phone line, as of the last check-in.
+	// relay's 20-phone line, as of the last check-in.
 	sleepHeld int
 	// watchedElsewhere is whether the relay answered the last check-in 403 not_yours:
 	// another purchase is watching this computer, so it takes none under this one.
@@ -189,14 +191,17 @@ type pilot struct {
 	endOnce sync.Once
 }
 
+// pilotPath is where Pilot Light's state is kept.
+func pilotPath(stateDir string) string { return filepath.Join(stateDir, "pilot-light.json") }
+
 func openPilot(stateDir string) (*pilot, error) {
 	reg, err := push.OpenRegistry(filepath.Join(stateDir, "push.json"))
 	if err != nil {
 		return nil, err
 	}
-	p := &pilot{path: filepath.Join(stateDir, "pilot-light.json"), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(), wakeQuiet: wakeQuietFor(),
+	p := &pilot{path: pilotPath(stateDir), reg: reg, limit: push.NewLimiter(), now: time.Now, every: checkInEvery(), wakeQuiet: wakeQuietFor(),
 		poke: make(chan struct{}, 1), ending: make(chan struct{}), tokens: map[string]string{}, lid: lidWatch{check: lidCheck}, wake: wakeWatch{boot: sinceBoot}, loc: time.Local,
-		relay: &push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector"}}
+		relay: &push.Relay{Base: relayURL()}}
 	data, err := jsonfile.ReadFile(p.path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -238,7 +243,7 @@ func openPilot(stateDir string) (*pilot, error) {
 		return nil, err
 	}
 	p.counts = openCounts(stateDir, func() time.Time { return p.now() })
-	p.up = resumeAllClear(p.st)
+	p.upWait = allClearWait
 	// The first check-in waits out the relay's minute since the last one sent, and no more.
 	p.lastBeat = p.st.Sent
 	p.dirty.Store(true)
@@ -307,7 +312,7 @@ type pilotView struct {
 	Computer string `json:"computer"`
 	Devices  int    `json:"devices"` // devices registered for any app's notifications or copies
 	// SleepPhoneLimit is how many of the owner's phones the sleep alert can't reach, past
-	// the relay's 10 phones, as of the last check-in.
+	// the relay's 20 phones, as of the last check-in.
 	SleepPhoneLimit int `json:"sleepPhoneLimit,omitempty"`
 	// SleepWatchedElsewhere is set while another purchase is watching this computer for
 	// the sleep alert, so the relay takes no check-in under this one (asked again hourly).
@@ -786,7 +791,7 @@ func (e *notifyError) Error() string { return e.msg }
 type notified struct {
 	Devices int `json:"devices"` // the phones it went to
 	// PhoneLimit is the phones it's for that the relay held it back from: past its line
-	// of 10 phones for this computer.
+	// of 15 phones for this computer.
 	PhoneLimit int `json:"phoneLimit,omitempty"`
 }
 
@@ -830,7 +835,7 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	if len(devices) == 0 {
 		return notified{}, nil
 	}
-	// The owner's go first, so a crowded 10-phone line turns guests away before the owner.
+	// The owner's go first, so a crowded 15-phone line turns guests away before the owner.
 	slices.SortStableFunc(devices, func(a, b push.Registration) int {
 		switch {
 		case a.Owner == b.Owner:
@@ -895,7 +900,7 @@ func sealable(regs []push.Registration) []keyed {
 }
 
 // settle drops the registrations whose address their push service no longer takes,
-// counts the alerts the relay's 10-phone line held back, and says where the message went.
+// counts the alerts the relay's 15-phone line held back, and says where the message went.
 func (p *pilot) settle(slug string, regs []push.Registration, results []push.Result) notified {
 	var out notified
 	var gone []push.Address
@@ -1258,7 +1263,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	case err == nil:
 		if len(held) != p.sleepHeld {
 			p.sleepHeld = len(held)
-			log.Printf("Pilot Light: the relay's 10-phone line keeps the sleep alert from %s of the owner's", plural(len(held), "phone"))
+			log.Printf("Pilot Light: the relay's 20-phone line keeps the sleep alert from %s of the owner's", plural(len(held), "phone"))
 		}
 		p.refused, p.lineFull, p.watchedElsewhere = "", "", false
 		if len(down) > 0 && len(held) == len(down) {
@@ -1280,14 +1285,17 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		} else {
 			log.Printf("Pilot Light: the relay refused a check-in: %v", err)
 		}
+		if st.Refusal == nil || st.Refusal.Proof != proof {
+			st.Refusal = &refusal{Proof: proof, At: now}
+		}
 		if len(down) == 0 {
-			// A purchase the relay no longer takes has no alert to stop: it sends none
-			// for one that doesn't count.
-			st.Watched = ""
-		} else {
-			if st.Refusal == nil || st.Refusal.Proof != proof {
-				st.Refusal = &refusal{Proof: proof, At: now}
+			// A refused stop can be the relay's own fault too, so the watch it may hold
+			// stays, and the stop goes again each minute, until the run passes
+			// refusedWhile or another purchase is watching.
+			if elsewhere || now.Sub(st.Refusal.At) >= refusedWhile {
+				st.Watched = ""
 			}
+		} else {
 			p.refused, p.watchedElsewhere = proof, elsewhere
 		}
 	default:
@@ -1346,9 +1354,12 @@ func (p *pilot) keepSent() {
 // uninstalling has the heartbeat loop stop the relay's watch and end, as the uninstall
 // scripts ask before they remove the service, and waits for it a few seconds at most.
 func (d *daemon) uninstalling() {
-	d.pilot.endOnce.Do(func() { close(d.pilot.ending) })
+	d.pilot.end()
 	d.awaitHeartbeatEnd()
 }
+
+// end has the heartbeat loop stop the relay's watch as it ends, rather than hold it.
+func (p *pilot) end() { p.endOnce.Do(func() { close(p.ending) }) }
 
 // stopWatch tells the relay to stop watching this computer, so no sleep alert follows.
 // With nothing watched it does nothing.
@@ -1364,11 +1375,8 @@ func (p *pilot) stopWatch() error {
 		// not certain, to reach the relay before the stop, which refuses it then.
 		time.Sleep(stopAfterCut)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	err := p.relay.Stop(ctx, watched, p.connectorID())
-	if err != nil && !refusedForGood(err) {
-		return fmt.Errorf("telling the relay this connector is stopping: %w", err)
+	if err := sendStop(p.relay, watched, p.connectorID()); err != nil {
+		return err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1379,6 +1387,16 @@ func (p *pilot) stopWatch() error {
 		return err
 	}
 	p.st = st
+	return nil
+}
+
+// sendStop tells the relay to stop the watch held under proof for this connector.
+func sendStop(relay *push.Relay, proof, connector string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := relay.Stop(ctx, proof, connector); err != nil && !refusedForGood(err) {
+		return fmt.Errorf("telling the relay this connector is stopping: %w", err)
+	}
 	return nil
 }
 
@@ -1418,12 +1436,16 @@ func (d *daemon) ownerDevices() (devices []push.Registration, known bool) {
 }
 
 // ownerPendingLocked reports whether an app's node may yet name its user, as after a
-// start: one not running yet, or with no network map this run while it waits for no
-// person to sign it in. One that waits never names it, and if it had a login, signedOut
-// holds the check-ins, so the relay's watch sends the alert. d.mu is held.
+// start: one not running yet (unless it failed to start with no login), or with no
+// network map this run while it waits for no person to sign it in. One that waits never
+// names it, and if it had a login, signedOut holds the check-ins, so the relay's watch
+// sends the alert. d.mu is held.
 func (d *daemon) ownerPendingLocked(cfg Config) bool {
 	for _, app := range cfg.Apps {
 		n := d.nodes[app.Slug]
+		if n == nil && d.failed[app.Slug] {
+			continue
+		}
 		if n == nil {
 			return true
 		}

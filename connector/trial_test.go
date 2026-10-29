@@ -406,6 +406,11 @@ func TestTrialDeadline(t *testing.T) {
 	if len(tr.exits) != 1 || !strings.Contains(tr.exits[0], "1.1.5") {
 		t.Errorf("exits: %q", tr.exits)
 	}
+	select {
+	case <-d.pilot.ending: // the shutdown stops the relay's watch: the release put back may not check in
+	default:
+		t.Error("the relay's watch stays held after a rollback")
+	}
 
 	tr, dir, installed = startTrialing(t)
 	tr.pass(10 * time.Minute)

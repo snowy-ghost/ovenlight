@@ -996,7 +996,7 @@ func asNotify(err error, ne **notifyError) bool {
 	return ok
 }
 
-// The owner's phones go first in a notify, so when the relay's 10-phone line is crowded it
+// The owner's phones go first in a notify, so when the relay's 15-phone line is crowded it
 // turns guests away before the owner.
 func TestNotifyOwnerFirst(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
@@ -1040,7 +1040,7 @@ func TestNotifyLimits(t *testing.T) {
 	}
 }
 
-// A notify whose every phone is past the relay's 10-phone line says so, and how the
+// A notify whose every phone is past the relay's 15-phone line says so, and how the
 // owner makes room, on the command line and to an app that asks over HTTP.
 func TestNotifyPastThePhoneLine(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
@@ -1057,8 +1057,8 @@ func TestNotifyPastThePhoneLine(t *testing.T) {
 		t.Fatalf("POST /v1/notify: %d %s", rec.Code, rec.Body)
 	}
 	for sent, want := range map[notified]string{
-		{PhoneLimit: 1}:             "Sent to no phone: the relay's line of 10 phones for this computer is full, and the phones it's for are past it. " + phoneLineHelp,
-		{Devices: 2, PhoneLimit: 1}: "Sent to 2 phones. The relay's line of 10 phones for this computer is full, so 1 more phone didn't get it. " + phoneLineHelp,
+		{PhoneLimit: 1}:             "Sent to no phone: the relay's line of 15 phones for this computer is full, and the phones it's for are past it. " + phoneLineHelp,
+		{Devices: 2, PhoneLimit: 1}: "Sent to 2 phones. The relay's line of 15 phones for this computer is full, so 1 more phone didn't get it. " + phoneLineHelp,
 		{}:                          "Sent to no phone: nobody it's for has a phone that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there.",
 		{Devices: 1}:                "Sent to 1 phone.",
 	} {
@@ -1073,7 +1073,7 @@ func TestNotifyPastThePhoneLine(t *testing.T) {
 
 // Removing a guest, or unpublishing their app, forgets their devices' registrations.
 // Alerts go only to phones with an address that take them, and the sleep alert only to
-// the owner's phones with an address whose own switch says so. The relay's 10-phone line
+// the owner's phones with an address whose own switch says so. The relay's phone line
 // counts the alerts it held back, and the owner's phones the sleep alert can't reach
 // now, which every check-in says afresh.
 func TestWhoGetsWhat(t *testing.T) {
@@ -1124,7 +1124,7 @@ func TestWhoGetsWhat(t *testing.T) {
 	}
 }
 
-// A check-in whose every phone is past the relay's 10-phone line is sent again only
+// A check-in whose every phone is past the relay's 20-phone line is sent again only
 // hourly, and at once when the owner's sleep phones change.
 func TestSleepAlertPastTheLine(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
@@ -1700,22 +1700,28 @@ func TestUninstallingAStoppedConnectorStopsTheWatch(t *testing.T) {
 	relay := newFakeRelay(t)
 	t.Setenv("OVENLIGHT_DEV", "1")
 	t.Setenv("OVENLIGHT_RELAY_URL", relay.URL)
-	state := t.TempDir()
-	path := filepath.Join(state, "pilot-light.json")
-	if err := os.WriteFile(path, []byte(`{"watched": "proof1", "connector": "c1"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
+	// It only reads the state: none is made where none was, and a damaged one stays.
+	for _, saved := range []string{"", "{", `{"connector": "c1"}`, `{"watched": "proof1", "connector": "c1"}`} {
+		state := t.TempDir()
+		path := filepath.Join(state, "pilot-light.json")
+		if saved != "" {
+			if err := os.WriteFile(path, []byte(saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := cmdPilotLight([]string{"uninstalling", "--state", state}); err != nil {
 			t.Fatal(err)
+		}
+		if data, _ := os.ReadFile(path); string(data) != saved {
+			t.Errorf("%q: the state is now %q", saved, data)
+		}
+		if files, _ := os.ReadDir(state); len(files) > 2 { // the lock, and the state if any
+			t.Errorf("%q: %d files", saved, len(files))
 		}
 	}
 	stops := relay.calls("/v1/heartbeat/stop")
 	if len(stops) != 1 || stops[0].Body["proof"] != "proof1" || stops[0].Body["connector"] != "c1" {
 		t.Fatalf("stops = %+v", stops)
-	}
-	if data, _ := os.ReadFile(path); strings.Contains(string(data), "proof1") {
-		t.Errorf("still watched: %s", data)
 	}
 }
 
@@ -1996,6 +2002,36 @@ func TestWatchUnderAHeldPurchase(t *testing.T) {
 	}
 }
 
+// An empty check-in the relay refuses, as a bad version refuses every request, may leave
+// it holding the watch: it goes again each minute while the refusals run under
+// refusedWhile, as a watching one's does, and only then is the watch let go.
+func TestARefusedStopKeepsTheWatch(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	watched := d.pilot.st.Watched
+	if watched == "" {
+		t.Fatal("the relay isn't watching")
+	}
+	relay.setRefuse(&push.Error{Status: 400, Code: "bad_request"})
+	setAlerts(d.pilot, false)
+	for range 3 {
+		clock.add(time.Minute)
+		d.heartbeat()
+	}
+	if beats := relay.calls("/v1/heartbeat"); len(beats) != 4 || len(beats[3].Body["down"].([]any)) != 0 || d.pilot.st.Watched != watched {
+		t.Fatalf("refused stops: %d check-ins, watched %q", len(beats), d.pilot.st.Watched)
+	}
+	clock.add(refusedWhile)
+	d.heartbeat()
+	clock.add(time.Hour)
+	d.heartbeat()
+	if beats := relay.calls("/v1/heartbeat"); len(beats) != 5 || d.pilot.st.Watched != "" {
+		t.Fatalf("past refusedWhile: %d check-ins, watched %q", len(beats), d.pilot.st.Watched)
+	}
+}
+
 // The loop's ticks come a little early or late, and a wait of whole ticks still ends on
 // the tick it's due, not the one after.
 func TestCheckInOnTheTickItsDue(t *testing.T) {
@@ -2128,7 +2164,7 @@ func TestPilotLine(t *testing.T) {
 		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
 		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The sleep alert is on, 1 phone",
 		// Another store's purchase shows no product or expiry.
-		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 10 phones, 3 phones registered.",
+		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of the owner's, past the relay's 20 phones, 3 phones registered.",
 		{Refused: true, Devices: 1}:                                  "no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
 		// The sleep alert's default says why, and quiet hours show as this computer's time.
 		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the sleep alert is on (the default, since this computer isn't a laptop that sleeps when closed), 1 phone registered.",
@@ -2664,6 +2700,41 @@ func TestTheAdminAPIWaitsWhileANodeMayNameAnotherOwner(t *testing.T) {
 	notes.mu.Unlock()
 	if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != http.StatusOK {
 		t.Errorf("once notes names the same person: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A node that failed to start with no login on disk can't name anyone until a reload
+// starts it, so it doesn't hold the admin API.
+func TestANodeThatFailedToStartDoesntHoldTheAdminAPI(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	coach := d.nodes["coach"]
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	cfg := d.cfg
+	d.mu.Unlock()
+	coach.setOwner("")
+	coach.mu.Lock()
+	coach.tags, coach.owner = nil, ownerID.Login
+	coach.mu.Unlock()
+	whoIsAs(coach, ownerID)
+	cfg.Apps = append(cfg.Apps, App{Name: "Notes", Slug: "notes", Port: 4400})
+	if err := os.MkdirAll(filepath.Dir(nodeDir(d.stateDir, "notes")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nodeDir(d.stateDir, "notes"), nil, 0o600); err != nil { // its node can't make its folder
+		t.Fatal(err)
+	}
+	if err := cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.reload(); err != nil {
+		t.Fatal(err)
+	}
+	if d.node("notes") != nil {
+		t.Fatal("notes's node started")
+	}
+	if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != http.StatusOK {
+		t.Errorf("with notes's node not started: %d %s", rec.Code, rec.Body)
 	}
 }
 

@@ -54,8 +54,8 @@ type dayCounts struct {
 type appCounts struct {
 	Slug    string `json:"slug"`
 	Refused int    `json:"refused"`
-	// PhoneLimit is the notifications the relay held back: phones past the 10 a computer
-	// may send alerts to in 30 days.
+	// PhoneLimit is the notifications the relay held back: phones past the 15 a computer
+	// may send notifications to in 30 days.
 	PhoneLimit int         `json:"phoneLimit"`
 	Waits      []claimWait `json:"waits"`
 	Missing    int         `json:"missing"`
@@ -110,7 +110,7 @@ func (c *pilotCounts) add(slug string, change func(*dayCounts)) {
 // refused counts a notification refused for want of a purchase.
 func (c *pilotCounts) refused(slug string) { c.add(slug, func(d *dayCounts) { d.Refused++ }) }
 
-// phoneLimit counts n notifications the relay held back past its 10 phones.
+// phoneLimit counts n notifications the relay held back past its 15 phones.
 func (c *pilotCounts) phoneLimit(slug string, n int) {
 	if n > 0 {
 		c.add(slug, func(d *dayCounts) { d.PhoneLimit += n })
