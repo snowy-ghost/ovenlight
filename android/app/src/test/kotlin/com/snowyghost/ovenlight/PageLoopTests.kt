@@ -520,7 +520,7 @@ class PageLoopTests {
             return DownloadShelf.waiting.value[app.id].orEmpty().map { it.file.name }.sorted()
         }
         fun download(n: Int) {
-            downloads.clicked("data:text/plain,$n", "$n.txt", app.host)
+            downloads.clicked("data:text/plain,$n", "$n.txt")
             downloads.onDownloadStart("data:text/plain,$n", "agent", null, "", 0)
         }
         composeRule.setContent { Cover() }
