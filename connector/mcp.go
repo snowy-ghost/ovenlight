@@ -547,7 +547,7 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		}
 		return out, nil
 	case "feedback_list":
-		limit := args.Limit
+		limit := min(max(args.Limit, 0), 200)
 		if limit == 0 {
 			limit = 20
 		}

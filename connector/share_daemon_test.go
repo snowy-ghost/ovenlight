@@ -2154,6 +2154,31 @@ func TestSyncRetriesInviteKeyDeletion(t *testing.T) {
 	}
 }
 
+// feedback_list gives 20 items unless asked, and never more than 200.
+func TestMCPFeedbackListLimit(t *testing.T) {
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
+	sh, err := openSharing(p.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 205 {
+		sh.st.Feedback = append(sh.st.Feedback, Feedback{ID: fmt.Sprint("f", i), At: t0, App: "coach", From: "Alex", Role: "owner", Note: "hi"})
+	}
+	if err := sh.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	for limit, want := range map[string]int{"": 20, `{"limit": -1}`: 20, `{"limit": 5}`: 5, `{"limit": 500}`: 200} {
+		out, err := callTool("feedback_list", json.RawMessage(limit), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := reflect.ValueOf(out.(map[string]any)["feedback"]).Len(); got != want {
+			t.Errorf("limit %q: %d items, want %d", limit, got, want)
+		}
+	}
+}
+
 func TestMCPFencesGuestText(t *testing.T) {
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
