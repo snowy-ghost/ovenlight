@@ -404,17 +404,22 @@ object NavigationPolicy {
     /** Whether [host], in lower case, is a name for this phone itself, which the phone dials past the node. */
     fun isLocalhostName(host: String): Boolean = host in loopbackNames || host.endsWith(".localhost")
 
+    /** Whether [host], in lower case, is under `.local` (multicast DNS) or `home.arpa`, which only the local network answers. */
+    private fun isLocalNetworkName(host: String): Boolean =
+        host == "local" || host.endsWith(".local") || host == "home.arpa" || host.endsWith(".home.arpa")
+
     /**
-     * Whether [url] names one of [controlHosts], this phone, a name under `ts.net` (the browser
-     * would look it up in public DNS, where it isn't, and the app's own origin is allowed before
-     * this), or a local or tailnet address written as an IP address. Any other name that resolves
+     * Whether [url] names one of [controlHosts], this phone, a name only the local network
+     * answers, a name under `ts.net` (the browser would look it up in public DNS, where it isn't,
+     * and the app's own origin is allowed before this), or a local or tailnet address written as
+     * an IP address. Any other name that resolves
      * to one isn't known without a lookup, and opens in the browser as a link from any site can.
      */
     private fun isSignInOrLocal(url: URI, controlHosts: Set<String>): Boolean {
         // OkHttp reads the host as Chromium does; java.net.URI has none for `2130706433` or `0x7f.1`.
         val host = Discovery.normalizedHost(url.toString().toHttpUrlOrNull()?.host ?: url.bareHost ?: return true)
         if (host in controlHosts) return true
-        if (isLocalhostName(host)) return true
+        if (isLocalhostName(host) || isLocalNetworkName(host)) return true
         if (host == "ts.net" || host.endsWith(".ts.net")) return true
         val address = if (':' in host) ipv6(host) else ipv4(host)
         return address != null && address.let(::isLocalOrTailnet)
@@ -441,7 +446,7 @@ object NavigationPolicy {
     private fun ipv6(host: String): ByteArray? =
         runCatching { java.net.InetAddress.getByName(host.substringBefore('%')).address }.getOrNull()
 
-    /** Unspecified, loopback, private, link-local, or Tailscale's (100.64.0.0/10, fd7a:115c:a1e0::/48 inside fc00::/7), also as IPv4-compatible and NAT64 addresses write them. */
+    /** Unspecified, loopback, private, link-local, or Tailscale's (100.64.0.0/10, fd7a:115c:a1e0::/48 inside fc00::/7), also as IPv4-compatible, IPv4-translated and NAT64 addresses write them. */
     private fun isLocalOrTailnet(bytes: ByteArray): Boolean {
         val b = bytes.map { it.toInt() and 0xFF }
         return if (b.size == 4) {
@@ -450,8 +455,8 @@ object NavigationPolicy {
         } else if (b.take(10).all { it == 0 } && b[10] == b[11] && (b[10] == 0 || b[10] == 0xFF)) {
             // ::a.b.c.d (so :: and ::1) and ::ffff:a.b.c.d are the IPv4 address in the last four bytes.
             isLocalOrTailnet(bytes.copyOfRange(12, 16))
-        } else if (b.take(12) == listOf(0x00, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0)) {
-            // 64:ff9b::/96 (NAT64) carries it the same way.
+        } else if (b.take(12) == listOf(0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0) || b.take(12) == listOf(0x00, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0)) {
+            // ::ffff:0:a.b.c.d (IPv4-translated) and 64:ff9b::/96 (NAT64) carry it the same way.
             isLocalOrTailnet(bytes.copyOfRange(12, 16))
         } else {
             // 64:ff9b:1::/48 (RFC 8215), a network's own NAT64 prefix, is refused outright.
