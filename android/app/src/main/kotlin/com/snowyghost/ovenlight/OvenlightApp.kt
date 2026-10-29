@@ -193,7 +193,7 @@ class AppModel(context: Context) {
         makeBilling = { updated -> PlayBilling(context, updated) },
         scope = scope,
         sendTest = { proof ->
-            PilotLightTest.sendIfDue(proof, push.fcmAddress, pushKeys, Sealing.GoCore, preferences) { PilotLightTest.post(relay, PilotLightRelay.session(relay), it) }
+            PilotLightTest.sendIfDue(proof, push.fcmAddress, pushKeys, Sealing.GoCore, preferences, shows = { notices.enabled && notices.allows(PushChannels.PILOT_LIGHT) }) { PilotLightTest.post(relay, PilotLightRelay.session(relay), it) }
         },
         forgetTestKey = { withContext(Dispatchers.IO) { pushKeys.delete(PushKeys.SELF_HOST) } },
         notificationsAllowed = { Build.VERSION.SDK_INT < 33 || RuntimePermissions.holds(context, Manifest.permission.POST_NOTIFICATIONS) },

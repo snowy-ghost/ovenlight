@@ -884,17 +884,22 @@ object PilotLightTest {
         sortedMapOf("proof" to JsonPrimitive(proof), "sealed" to JsonPrimitive(sealed), "to" to PushRegistration.to(address)),
     ).toString()
 
-    /** Sends it unless it went for this purchase already: false while it's owed (no address yet, or the relay didn't take it). */
+    /**
+     * Sends it unless it went for this purchase already: false while it's owed (no address yet,
+     * no Pilot Light channel that [shows], or the relay didn't take it). A test sent where
+     * nothing shows would use up the one a purchase gets.
+     */
     suspend fun sendIfDue(
         proof: String,
         address: String?,
         keys: PushKeys,
         sealing: Sealing,
         preferences: KeyValueStore,
+        shows: () -> Boolean,
         post: suspend (body: String) -> Boolean,
     ): Boolean {
         if (preferences.getString(SENT_KEY) == proof) return true
-        if (address == null) return false
+        if (address == null || !shows()) return false
         val sealed = withContext(Dispatchers.IO) {
             val key = keys.key(PushKeys.SELF_HOST, owner = false, create = true) ?: return@withContext null
             runCatching { sealing.sealPush(sealing.publicKey(key), message()) }.getOrNull()
