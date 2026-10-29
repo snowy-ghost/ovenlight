@@ -159,6 +159,12 @@ func (st *pilotState) mayWatch() string {
 	return st.Unanswered.Proof
 }
 
+// endWatch forgets the relay's watch, as a request it took ends it, with ended the ask
+// after that (nil for none).
+func (st *pilotState) endWatch(ended *sentCheckIn) {
+	st.Watched, st.Took, st.QuietUntil, st.Unanswered, st.Ended = "", time.Time{}, time.Time{}, nil, ended
+}
+
 // settle forgets what the state keeps of the relay's watch under proof, a request under
 // which the relay refused for good: the watch taken, the check-in with no answer and the
 // ask after an end. What another purchase holds stays, since the refusal left the relay's
@@ -1510,11 +1516,11 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if len(down) > 0 && len(held) == len(down) {
 			p.lineFull = line
 		}
-		st.Ended = nil
+		var ended *sentCheckIn
 		if len(down) == 0 && st.mayWatch() != "" {
-			st.Ended = &sentCheckIn{Proof: proof, At: p.now().Round(0)} // the answer's time
+			ended = &sentCheckIn{Proof: proof, At: p.now().Round(0)} // the answer's time
 		}
-		st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
+		st.endWatch(ended)
 		if watching {
 			st.Watched, st.Took = proof, now
 			if !quietUntil.IsZero() {
@@ -1669,8 +1675,7 @@ func (p *pilot) stopWatch() error {
 	if err := p.saveLocked(func(st *pilotState) {
 		p.oweAllClearLocked(st, alertedAt, 0, now, st.Unanswered) // as a check-in's answer would
 		if took {
-			st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
-			st.Ended = &sentCheckIn{Proof: watched, At: now}
+			st.endWatch(&sentCheckIn{Proof: watched, At: now})
 		} else {
 			st.settle(watched)
 		}
