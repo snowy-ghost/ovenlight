@@ -274,8 +274,8 @@ enum NavigationPolicy {
 
     /// `tapped`: a link activated in the main frame. Other apps (mailto, tel...)
     /// open only then, never from a script or a frame. `inStarter`: the page is a starter copy,
-    /// an invite's signed page while its claim waits, which sends nothing out: no other site
-    /// or app opens, whose view would load whatever the page put in the address.
+    /// an invite's signed page while its claim waits, which opens nothing else: no other site
+    /// or app, whose view would load whatever the page put in the address.
     static func decide(url: URL, appHost: String, isMainFrame: Bool, tapped: Bool, inStarter: Bool,
                        controlHosts: Set<String>) -> Decision {
         let scheme = url.scheme?.lowercased() ?? ""
