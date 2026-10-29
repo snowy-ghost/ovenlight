@@ -424,13 +424,15 @@ func (t *trial) failure(d *daemon) error {
 	// must have tried a check-in in this process: lastBeat starts at the last one sent
 	// before it. One the relay refuses or can't take counts, so an outage keeps the
 	// release, and so does none while every app's node is signed out, which holds them on
-	// purpose. A loop that hangs holding its lock is left to the backstop.
+	// purpose, or after a wake past the relay's alert, which wakeQuiet holds. A loop that
+	// hangs holding its lock is left to the backstop.
 	if t.rec.Watched && !d.signedOut(t.now()) {
 		p := d.pilot
 		if !p.mu.TryLock() {
 			return errHeartbeatHeld
 		}
-		tried := !p.lastBeat.Equal(p.st.Sent)
+		alerted := !p.st.Took.IsZero() && p.alarmLocked().Before(p.wake.awake)
+		tried := alerted || !p.lastBeat.Equal(p.st.Sent)
 		p.mu.Unlock()
 		if !tried {
 			return fmt.Errorf("%s didn't check in within its trial: %w", t.rec.To, errNoCheckIn)
@@ -454,11 +456,7 @@ func (d *daemon) sleepWatchArmed(now time.Time) bool {
 	p := d.pilot
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	took := p.took
-	if p.quietUntil.After(took) {
-		took = p.quietUntil
-	}
-	return on && p.st.Watched != "" && now.Sub(took) < 2*p.every+time.Minute
+	return on && p.armedLocked(now)
 }
 
 // servesLoggedIn reports whether an app's node serves with its node logged in.

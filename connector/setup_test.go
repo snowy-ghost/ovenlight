@@ -167,8 +167,9 @@ func TestSetupSharingWithoutConnector(t *testing.T) {
 // a fresh timeout, and a rollback runs even when the one before it ran out.
 func TestSetupSharingTimeoutStartsAfterTheYes(t *testing.T) {
 	f, run, out := setupFixture(t, "")
-	run.apiTimeout = 100 * time.Millisecond
-	run.in = bufio.NewReader(slowReader{wait: 200 * time.Millisecond, text: "yes\n"})
+	// The yes takes twice the API timeout, which is still ample for the fake API under -race.
+	run.apiTimeout = time.Second
+	run.in = bufio.NewReader(slowReader{wait: 2 * time.Second, text: "yes\n"})
 	if _, err := run.apply(t.Context()); err != nil || len(f.PolicyWrites) != 1 {
 		t.Fatalf("err = %v, writes %d\n%s", err, len(f.PolicyWrites), out)
 	}
@@ -181,7 +182,7 @@ func TestSetupSharingTimeoutStartsAfterTheYes(t *testing.T) {
 		}
 		return map[string][]peerInfo{"coach": {}}, nil // the app node lost the owner
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond) // runs out during the check
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second) // runs out during the check
 	defer cancel()
 	if _, err := run.apply(ctx); err == nil || !strings.Contains(err.Error(), "rolled back") {
 		t.Fatalf("err = %v\n%s", err, out)

@@ -463,7 +463,9 @@ with Pilot Light's relay every five minutes, and when two check-ins go missing (
 computer asleep or offline, or every app signed out: its sign-in expired, or it lost its
 login or its device approval), your phone gets an alert. An app still waiting for its
 first approval counts as signed out after the connector restarts, since its saved login
-can't tell that wait from a lost approval. Once the computer is back, your phone gets an
+can't tell that wait from a lost approval. An app whose node can't start counts as
+signed out too, so when none of this computer's apps can start, your phone gets the
+alert. Once the computer is back, your phone gets an
 all-clear that takes the alert's place. After a sleep, that waits until the computer has
 been awake for 10 minutes, so a Mac's short wakes while it sleeps (Power Nap) bring no
 more alerts. When the connector stops for a restart or an
@@ -500,7 +502,9 @@ Give an off two minutes to reach the relay before you stop or uninstall the conn
 
 Quiet hours are one daily window, in this computer's own time, when it can sleep without
 an alert, as overnight. If it still can't be reached when they end, the alert comes
-within about 11 minutes, after two missed check-ins. They can cross midnight, last up to
+within about 11 minutes, after two missed check-ins. An alert due just before they begin
+can still arrive in them, since alerts wait up to about 30 minutes while Pilot Light's
+relay is updated. They can cross midnight, last up to
 23 hours, and follow a change of time zone once
 the connector restarts:
 

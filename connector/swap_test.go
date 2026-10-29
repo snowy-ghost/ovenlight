@@ -120,7 +120,7 @@ func TestSwapIn(t *testing.T) {
 	expired := time.Now().Add(-time.Hour)
 	d.nodes["poll"].serving, d.nodes["poll"].keyExpiry = true, &expired
 	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4319}) // logged in, not serving yet
-	d.pilot.st.Watched, d.pilot.took = "proof1", time.Now().Add(-5*time.Minute)
+	d.pilot.st.Watched, d.pilot.st.Took = "proof1", time.Now().Add(-5*time.Minute)
 	checked, err := statFile(next)
 	if err != nil {
 		t.Fatal(err)
