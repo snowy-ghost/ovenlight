@@ -514,8 +514,8 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   they start: a computer awake then starts sending that time about 11 minutes before they
   begin. It learns when the connector stops, from a last check-in that holds the alert
   15 minutes for a restart (so the alert of a stop that never comes back arrives about 26
-  minutes after it, and on Windows, where a restart sends no last check-in, on the usual
-  schedule), and when it's uninstalled, from the stop that ends the watch.
+  minutes after it, and after a Stop on Windows, which sends no last check-in, on the
+  usual schedule), and when it's uninstalled, from the stop that ends the watch.
   It also learns that it sent this computer's alert, which it keeps for up to 30
   days to answer the check-in after with `alertedAt`. Each computer has a random ID that
   the alert and its all-clear carry in the clear as their collapse key, so the relay and
@@ -582,8 +582,10 @@ somewhere that isn't the owner's, so it is sealed like a message.
   one, since the phone checks the connector's signature), so `sign` goes only where this
   computer writes the starter. Someone who relays a link can replace its `sign` with a key
   of their own and upload a starter signed with it: until the claim lands, the phone shows
-  their pages at the app's real address, under the owner's name. They can't send anything
-  out, but the pages can say anything. The claimed app then starts in a fresh data store.
+  their pages at the app's real address, under the owner's name. A starter copy opens no
+  other site or app on either phone (a link, `window.open` or a form to another site is
+  refused, since the phone's browser would load it over the phone's own internet), but the
+  pages can say anything. The claimed app then starts in a fresh data store.
   The phone derives the starter's name and key from the link's auth key, and opens a
   starter only when that key signed it and it names the link's host and invite, so a
   starter sealed again under another invite's key opens nowhere. A starter is built as the

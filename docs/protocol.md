@@ -577,6 +577,8 @@ one someone shared, when its host is a `ts.net` name:
   minutes before its `until`, and every all-clear: no sound or banner. A sleep alert or
   all-clear takes the place of the last one shown for the same computer (`key`): APNs
   replaces it by the collapse ID, and the extension also removes any left with that key.
+  One that arrives after a newer one for the same computer shows the newer one's words
+  instead.
 - **A tap** opens the app at the message's `path`, once Ovenlight is unlocked. A path that
   isn't on the app's own origin opens the app where it was.
 - **The sleep alert:** each check-in the connector sends Pilot Light's relay
@@ -613,7 +615,8 @@ On Android:
   it. Ovenlight tries each app's key, and shows an app's message only when the key that
   opened it is that host's, in that app's channel, with the same quiet cases as above. A
   computer's sleep alert and its all-clear go up under one tag, the computer's `key`, so
-  the all-clear takes the alert's place. A message it can't open is dropped.
+  the all-clear takes the alert's place. One that arrives after a newer one for the same
+  computer is dropped. A message it can't open is dropped.
 - **Channels:** one for each app with a connector, named after the app, and on the
   owner's phone one for the sleep alert and one for Pilot Light. A channel turned off in
   Android's settings, or all of Ovenlight's notifications turned off, sends `alerts` (or
