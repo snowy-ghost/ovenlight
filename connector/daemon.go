@@ -230,15 +230,32 @@ func (d *daemon) servingApps(now time.Time) []string {
 	return apps
 }
 
-// signedOut reports whether every published app's node waits for a person to sign it in
-// again or failed to start, so the computer serves nobody. With no apps, it doesn't.
+// signedOut reports whether every app in the config has a node waiting for a person to
+// sign it in again, or failed to start, so the computer serves nobody. An app with neither
+// is still starting, as every app is during a reload, so it doesn't count. With no apps,
+// it isn't signed out.
 func (d *daemon) signedOut(now time.Time) bool {
-	for _, n := range d.snapshot() {
+	d.mu.Lock()
+	var waiting []*appNode // the nodes to ask, outside d.mu: signedOut takes n.mu
+	for _, app := range d.cfg.Apps {
+		if _, failed := d.failed[app.Slug]; failed {
+			continue
+		}
+		n := d.nodes[app.Slug]
+		if n == nil {
+			d.mu.Unlock()
+			return false
+		}
+		waiting = append(waiting, n)
+	}
+	apps := len(d.cfg.Apps)
+	d.mu.Unlock()
+	for _, n := range waiting {
 		if !n.signedOut(now) {
 			return false
 		}
 	}
-	return len(d.config().Apps) > 0
+	return apps > 0
 }
 
 // errLocked is lockFile's answer when another process holds the lock.

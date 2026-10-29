@@ -479,8 +479,18 @@ func TestTrialBackstop(t *testing.T) {
 	tr.now = time.Now
 	ticked := make(chan bool, 1)
 	go func() { ticked <- tr.pass(time.Minute) }() // stuck on d.mu, as the release's own trial is
-	done := make(chan struct{})
-	go tr.backstop(func() { close(done) })
+	done, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		tr.backstop(func() { close(done) })
+	}()
+	// Before the clock hooks go back: a backstop still ticking returns once the trial ends.
+	defer func() {
+		tr.mu.Lock()
+		tr.ended = true
+		tr.mu.Unlock()
+		<-stopped
+	}()
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):

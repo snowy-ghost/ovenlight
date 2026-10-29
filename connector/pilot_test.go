@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -2732,6 +2733,53 @@ func TestSignedOutAppsHoldTheCheckIns(t *testing.T) {
 	}
 }
 
+// The computer is signed out once every app in the config has a node waiting for a person
+// to sign it in again or one that failed to start. An app with neither is still starting,
+// as every app is during a reload, so it isn't.
+func TestAnAppStillStartingIsNotSignedOut(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	signedOutApp := func(slug string) {
+		addApp(d, App{Slug: slug, Name: slug, Port: 4100})
+		n := d.nodes[slug]
+		n.mu.Lock()
+		n.backend, n.signedIn = "NeedsLogin", true
+		n.mu.Unlock()
+	}
+	for _, c := range []struct {
+		name   string
+		apps   []string // in the config
+		failed []string // in d.failed
+		out    []string // with a signed-out node
+		want   bool
+	}{
+		{"no apps", nil, nil, nil, false},
+		{"all starting", []string{"a", "b"}, nil, nil, false},
+		{"all failed", []string{"a", "b"}, []string{"a", "b"}, nil, true},
+		{"one failed, one signed out", []string{"a", "b"}, []string{"a"}, []string{"b"}, true},
+		{"one failed, one starting", []string{"a", "b"}, []string{"a"}, nil, false},
+		{"one signed out, one starting", []string{"a", "b"}, nil, []string{"a"}, false},
+	} {
+		d.mu.Lock()
+		d.cfg.Apps, d.nodes, d.failed = nil, map[string]*appNode{}, map[string]string{}
+		d.mu.Unlock()
+		for _, slug := range c.out {
+			signedOutApp(slug)
+		}
+		d.mu.Lock()
+		d.cfg.Apps = nil
+		for _, slug := range c.apps {
+			d.cfg.Apps = append(d.cfg.Apps, App{Slug: slug, Name: slug, Port: 4100})
+		}
+		for _, slug := range c.failed {
+			d.failed[slug] = ""
+		}
+		d.mu.Unlock()
+		if got := d.signedOut(wireT0); got != c.want {
+			t.Errorf("%s: signed out %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // With no owner recorded, Pilot Light is for the one person whose untagged nodes the apps
 // are. When two people's are, neither one's devices get the sleep alert, and neither can
 // manage Pilot Light.
@@ -2880,6 +2928,57 @@ func TestANodeThatFailedToStartWithALoginNamesItsUser(t *testing.T) {
 				t.Errorf("%d check-ins with no node running", n-wantBeats)
 			}
 		})
+	}
+}
+
+// netstackProcessors counts the gVisor TCP processor goroutines running, one set per
+// tsnet netstack that hasn't been closed.
+func netstackProcessors() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			return strings.Count(string(buf[:n]), "tcpip/transport/tcp.(*processor).start")
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+}
+
+// A node that fails to start after tsnet made its netstack closes it, so a reload that
+// tries the node again doesn't leave another netstack's goroutines running.
+func TestANodeThatFailsToStartLeavesNoNetstackRunning(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	dir := nodeDir(d.stateDir, "notes")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tailscaled.state"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil { // tsnet can't write its state, after it made its netstack
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	d.mu.Lock()
+	cfg := d.cfg
+	d.mu.Unlock()
+	cfg.Apps = append(cfg.Apps, App{Name: "Notes", Slug: "notes", Port: 4400})
+	if err := cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	before := netstackProcessors()
+	if err := d.reload(); err != nil {
+		t.Fatal(err)
+	}
+	if d.node("notes") != nil {
+		t.Fatal("notes's node started")
+	}
+	after := netstackProcessors()
+	for deadline := time.Now().Add(5 * time.Second); after > before && time.Now().Before(deadline); after = netstackProcessors() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if after > before {
+		t.Errorf("%d netstack goroutines running after the failed start, %d before", after, before)
 	}
 }
 
