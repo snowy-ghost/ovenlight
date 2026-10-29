@@ -82,12 +82,14 @@ class NavigationPolicyTests {
                 "https://100.101.102.103/", "http://100.64.0.1/",
                 // NAT64 spellings of loopback, 10.0.0.1, 192.168.1.1 and 100.64.0.1.
                 "http://[64:ff9b::7f00:1]/", "http://[64:ff9b::a00:1]/", "http://[64:ff9b::c0a8:101]/", "http://[64:ff9b::6440:1]/",
+                // The IPv4-compatible forms, ::a.b.c.d: loopback, 10.0.0.1, 192.168.1.1 and 100.64.0.1, and :: and ::1.
+                "http://[::7f00:1]/", "http://[::a00:1]/", "http://[::c0a8:101]/", "http://[::6440:1]/", "http://[::]/", "http://[::2]/",
                 // The browser would look a tailnet name up in public DNS, and another port of the app's own host is another site.
                 "https://budget.tail1234.ts.net/", "https://app.tail1234.ts.net:8443/api/apps", "https://Other.Tail9.TS.net./", "https://ts.net/",
             )) {
                 assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.Refuse, decide(text, tapped))
             }
-            for (text in listOf("https://example.com/", "https://app.ts.net.example.com/", "https://notts.net/", "http://172.32.0.1/", "http://100.128.0.1/", "http://8.8.8.8/", "https://notlocalhost.com/", "http://[64:ff9b::808:808]/")) {
+            for (text in listOf("https://example.com/", "https://app.ts.net.example.com/", "https://notts.net/", "http://172.32.0.1/", "http://100.128.0.1/", "http://8.8.8.8/", "https://notlocalhost.com/", "http://[64:ff9b::808:808]/", "http://[::808:808]/")) {
                 assertEquals("$text tapped=$tapped", NavigationPolicy.Decision.OpenExternally(URI(text)), decide(text, tapped))
             }
         }
