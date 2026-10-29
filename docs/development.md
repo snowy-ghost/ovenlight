@@ -218,7 +218,8 @@ take thirteen days), so batch what isn't urgent. A `--resign` restarts the wait 
 computer whose daily check fetches it before its moment to swap.
 
 Uploads go to the R2 bucket behind `https://downloads.ovenlight.app`, through `wrangler`
-(signed in with `npx wrangler@4.147.0 login`, or `CLOUDFLARE_API_TOKEN` and
+(the one `package-lock.json` pins, installed by `npm ci`; signed in with
+`node_modules/.bin/wrangler login`, or `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`):
 
 - `connector/<version>/`: the release's files, never replaced;
@@ -409,7 +410,7 @@ the repo, as 1.0.9's was (for example `{"latest": "1.2.0", "secure": "1.0.6"}`),
 it:
 
 ```sh
-npx wrangler@4.147.0 r2 object put ovenlight-downloads/connector/latest.json --file build/latest.json --content-type application/json --cache-control "public, max-age=300" --remote
+node_modules/.bin/wrangler r2 object put ovenlight-downloads/connector/latest.json --file build/latest.json --content-type application/json --cache-control "public, max-age=300" --remote
 ```
 
 Then release as in the first updater release: a version above every release so far,

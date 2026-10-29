@@ -1,0 +1,8 @@
+{
+  "name": "ovenlight-release-tools",
+  "private": true,
+  "description": "The tools that publish the connector and deploy the site, pinned.",
+  "devDependencies": {
+    "wrangler": "4.147.0"
+  }
+}

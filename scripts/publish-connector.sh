@@ -18,8 +18,8 @@
 # signed, so one that fails partway is finished by running it again, and dropped by signing
 # the next one.
 # latest/ and latest.json are uploaded fresh, never copied with a version's year-long cache.
-# Uploads go through wrangler, signed in with `npx wrangler@4.147.0 login` or
-# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+# Uploads go through the wrangler that package-lock.json pins (`npm ci` installs it), signed
+# in with `node_modules/.bin/wrangler login` or CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
 set -euo pipefail
 
 BUCKET=ovenlight-downloads
@@ -40,6 +40,7 @@ if [ "$mode" != resign ]; then
 fi
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+wrangler="$root/node_modules/.bin/wrangler"
 # shellcheck source=connector-release-lib.sh
 . "$root/scripts/connector-release-lib.sh"
 [ -z "$version" ] || canonical "$version" || refuse "versions look like 1.2.3, with no leading zeros or suffix, not $version"
@@ -81,10 +82,13 @@ put() {
     printf 'Content-Type: %s\nCache-Control: %s\n' "$type" "$3" > "$dry/headers/$1"
     return
   fi
-  npx --yes wrangler@4.147.0 r2 object put "$BUCKET/$1" --file "$2" --content-type "$type" --cache-control "$3" --remote
+  "$wrangler" r2 object put "$BUCKET/$1" --file "$2" --content-type "$type" --cache-control "$3" --remote
 }
 signin() {
-  if [ -z "$dry" ]; then npx --yes wrangler@4.147.0 r2 bucket info "$BUCKET" > /dev/null; fi
+  if [ -z "$dry" ]; then
+    [ -x "$wrangler" ] || refuse "no pinned wrangler: run npm ci in $root"
+    "$wrangler" r2 bucket info "$BUCKET" > /dev/null
+  fi
 }
 
 # checkarchive <archive>: refuses one the updater would, over the cap or with no binary in

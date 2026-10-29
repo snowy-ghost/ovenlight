@@ -44,13 +44,14 @@ date stays under a year away: `scripts/sitedocs` fails a month before it, so mov
 ## Deploying
 
 Deploy origin/master from a worktree of its own, not from a checkout someone may be
-editing. Use the pinned wrangler (signed in with `npx wrangler@4.147.0 login`), and put
-the commit in the version's message:
+editing. Use the pinned wrangler, which `npm ci` installs from the lockfile (signed in with
+`node_modules/.bin/wrangler login`), and put the commit in the version's message:
 
     git fetch origin
     git worktree add --detach /tmp/ovenlight-site origin/master
     cd /tmp/ovenlight-site
-    npx wrangler@4.147.0 deploy --message "$(git rev-parse HEAD)"
+    npm ci
+    node_modules/.bin/wrangler deploy --message "$(git rev-parse HEAD)"
 
 Then fetch every file back and compare it with the commit and the docs pages the deploy
 rendered from it, asking as a browser does (`Accept: text/html`), since Cloudflare can
@@ -64,16 +65,16 @@ inject scripts into the pages browsers get. Nothing should print:
 A page that differs only by an added script means a Cloudflare feature, such as Web
 Analytics, is injecting it: turn that off for the zone. Then, back in your own
 checkout, run `git worktree remove /tmp/ovenlight-site`. `scripts/publish-connector.sh`
-pins the same wrangler; change both together.
+runs the same wrangler, pinned in `package.json`.
 
 ## Rolling back
 
 Each deploy is a version of the Worker, with its own copy of the files. From the repo
-root, list the recent versions, each with its commit as the message, and roll back to
+root (after `npm ci`), list the recent versions, each with its commit as the message, and roll back to
 the one you want:
 
-    npx wrangler@4.147.0 versions list
-    npx wrangler@4.147.0 rollback <version-id> --message "<why>"
+    node_modules/.bin/wrangler versions list
+    node_modules/.bin/wrangler rollback <version-id> --message "<why>"
 
 Without a version ID, `rollback` goes back to the version deployed before the current
 one. Check the files as above, from a worktree of the commit now live, once `go run .` in its

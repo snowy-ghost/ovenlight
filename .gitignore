@@ -7,6 +7,9 @@ Frameworks/
 # Local wrangler state
 .wrangler/
 
+# The pinned release tools, installed with npm ci
+/node_modules/
+
 # The docs pages, which scripts/sitedocs renders from docs/
 /site/docs/
 /site/docs.html
