@@ -170,10 +170,10 @@ final class NavigationPolicyTests: XCTestCase {
     /// A page-opened Safari view shares the data of Ovenlight's sign-in, so launch clears what
     /// an earlier run left, unless the sign-in or Machines page is up and still needs it.
     func testLaunchClearsTheSafariViewDataUnlessATailscaleSheetIsUp() {
-        let saved = SafariView.clearWebsiteData
-        defer { SafariView.clearWebsiteData = saved }
+        let saved = SafariView.forgetTailscaleSession
+        defer { SafariView.forgetTailscaleSession = saved }
         var cleared = 0
-        SafariView.clearWebsiteData = { cleared += 1 }
+        SafariView.forgetTailscaleSession = { cleared += 1 }
         SafariView.forgetLeftoverTailscaleSession(sheet: .login(URL(string: "https://login.tailscale.com/a/abc123")!))
         SafariView.forgetLeftoverTailscaleSession(sheet: .approve)
         XCTAssertEqual(cleared, 0)
