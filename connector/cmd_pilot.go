@@ -212,7 +212,7 @@ func stopWatchHere(stateDir string) error {
 	if json.Unmarshal(data, &st) != nil || st.Watched == "" {
 		return nil // a damaged state names no watch to stop
 	}
-	return sendStop(&push.Relay{Base: relayURL(), UserAgent: "ovenlight-connector"}, st.Watched, st.Connector)
+	return sendStop(&push.Relay{Base: relayURL()}, st.Watched, st.Connector)
 }
 
 // pilotLightUsage is the pilot-light command's.

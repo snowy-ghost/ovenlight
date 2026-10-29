@@ -427,6 +427,9 @@ func TestRelayClient(t *testing.T) {
 	var got []map[string]any
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if agent := r.UserAgent(); agent != "ovenlight-connector" {
+			t.Errorf("%s: User-Agent %q", r.URL.Path, agent) // no version, nor Go's own
+		}
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
 		got, paths = append(got, body), append(paths, r.URL.Path)
