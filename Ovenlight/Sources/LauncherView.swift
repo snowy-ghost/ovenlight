@@ -303,22 +303,24 @@ struct TailscaleSheet: View {
     @ObservedObject private var node = NodeManager.shared
     @EnvironmentObject private var router: Router
 
+    /// Sign-in and Machines pages on screen. A page's Safari view never opens meanwhile (`SafariData`).
+    static var shown = 0
+
     var body: some View {
         if let signIn {
             SafariView(url: signIn, keepsSession: true).ignoresSafeArea()
+                .onAppear { Self.shown += 1 }
                 .onDisappear {
-                    // Closed in the second after Tailscale said Logged in, the node hasn't reached the approval yet.
-                    guard Self.mayReachApproval(node.state) else { return Self.signInClosed(&sheet, state: node.state, router: router, over: over) }
-                    let sheet = $sheet
-                    Task { [node, router, over] in
-                        await Self.signInClosed(sheet, state: { node.state }, router: router, over: over)
-                    }
+                    Self.shown -= 1
+                    Self.signInLeft($sheet, state: { [node] in node.state }, router: router, over: over)
                 }
                 .onChange(of: node.state) { _, state in
                     if state.endsSignIn, case .login = sheet { sheet = nil }
                 }
         } else {
             SafariView(url: OwnerApprovalPrompt.machinesPage).ignoresSafeArea()
+                .onAppear { Self.shown += 1 }
+                .onDisappear { Self.shown -= 1 }
         }
     }
 
@@ -331,18 +333,28 @@ struct TailscaleSheet: View {
         }
     }
 
-    /// The sign-in page closed with the node not yet at the approval: waits up to `wait` for it
-    /// before the sign-in goes, so a close right after Logged in still reaches the Machines
-    /// page. A sign-in or the Machines page opened meanwhile keeps the data, and clears it as it closes.
-    static func signInClosed(_ sheet: Binding<RootSheet?>, state: () -> NodeState, router: Router, over app: WebApp?,
-                             waiting wait: Duration = .seconds(5)) async {
-        let deadline = ContinuousClock.now + wait
-        while mayReachApproval(state()), ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(250))
-        }
-        switch sheet.wrappedValue {
-        case .login?, .approve?: return
-        default: signInClosed(&sheet.wrappedValue, state: state(), router: router, over: app)
+    /// The sign-in page left the screen. With the node not yet at the approval (closed in the
+    /// second after Tailscale said Logged in), waits up to `wait` for it before the sign-in
+    /// goes, so the Machines page still follows. A page's Safari view waits too
+    /// (`SafariData.holds`), with no clear that would take the sign-in from the Machines page,
+    /// until the sign-in goes or the Machines page is up. A sign-in or the Machines page on
+    /// screen by then keeps the data, and clears it as it closes.
+    @discardableResult
+    static func signInLeft(_ sheet: Binding<RootSheet?>, state: @escaping () -> NodeState, router: Router, over app: WebApp?,
+                           waiting wait: Duration = .seconds(5)) -> Task<Void, Never> {
+        SafariData.holds += 1
+        return Task {
+            defer { SafariData.holds -= 1 }
+            let deadline = ContinuousClock.now + wait
+            while mayReachApproval(state()), ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard shown == 0 else { return }
+            signInClosed(&sheet.wrappedValue, state: state(), router: router, over: app)
+            let handedOn = ContinuousClock.now
+            while case .approve? = sheet.wrappedValue, shown == 0, ContinuousClock.now < handedOn + .seconds(1) {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
         }
     }
 
@@ -359,24 +371,85 @@ struct TailscaleSheet: View {
     }
 }
 
+/// The browser data every Safari view of Ovenlight shares, the sign-in's included, and the one
+/// gate a page's own Safari view opens through (`WebCoordinator.openExternally`). The data is
+/// clean only once a clear has finished that began after any Safari view of Ovenlight's last
+/// came on screen or left it. A page's Safari view opens only on clean data, and never while
+/// Tailscale's sign-in or Machines page is up. A clear that hasn't finished by `timeout` leaves
+/// the data as it was, and the pages waiting for it open nothing. The clears as each Safari
+/// view goes keep the data tidy, but the gate counts on none of them.
+@MainActor
+enum SafariData {
+    /// Bumped as any Safari view of Ovenlight's comes on screen or leaves it.
+    private static var touched = 0
+    /// `touched` as the latest clear that finished began.
+    private static var clearedAt = -1
+    static var isClean: Bool { clearedAt == touched }
+    /// The latest clear, until it finishes or times out.
+    private static var underWay: (id: Int, from: Int)?
+    private static var clears = 0
+    /// Page Safari views waiting for clean data.
+    private static var waiting: [@MainActor (Bool) -> Void] = []
+    /// While the sign-in that just closed may still hand on to the Machines page: the pages
+    /// waiting start no clear (`TailscaleSheet.signInLeft`).
+    static var holds = 0 { didSet { settle() } }
+    static var timeout: Duration = .seconds(10)
+    /// Clears the data and calls back once it's done. A test swaps it to finish when it likes, or never.
+    static var clearData: @MainActor (@escaping @MainActor () -> Void) -> Void = { done in
+        SFSafariViewController.DataStore.default.clearWebsiteData { Task { @MainActor in done() } }
+    }
+
+    static func touch() { touched += 1 }
+
+    static func clear() {
+        clears += 1
+        let clear = (id: clears, from: touched)
+        underWay = clear
+        clearData {
+            clearedAt = max(clearedAt, clear.from)
+            if underWay?.id == clear.id { underWay = nil }
+            settle()
+        }
+        Task {
+            try? await Task.sleep(for: timeout)
+            guard underWay?.id == clear.id else { return }
+            underWay = nil
+            answer(false)
+        }
+    }
+
+    /// `open` with true once the data is clean, at once if it is already. Starts a clear unless
+    /// one under way began since the data was last touched. With false while a Tailscale sheet
+    /// is up, or once the clear has timed out.
+    static func whenClean(_ open: @escaping @MainActor (Bool) -> Void) {
+        waiting.append(open)
+        settle()
+    }
+
+    private static func settle() {
+        guard !waiting.isEmpty, holds == 0 else { return }
+        if TailscaleSheet.shown > 0 { return answer(false) }
+        if isClean { return answer(true) }
+        if underWay?.from != touched { clear() }
+    }
+
+    private static func answer(_ clean: Bool) {
+        let answers = waiting
+        waiting = []
+        answers.forEach { $0(clean) }
+    }
+}
+
 /// A web page in a Safari view inside Ovenlight, in a sheet (`SafariController`).
 struct SafariView: UIViewControllerRepresentable {
     let url: URL
     var keepsSession = false
 
-    /// Clears the browser data every Safari view of Ovenlight shares. Called as each one goes,
-    /// but never between the sign-in and the Machines page, which uses the sign-in. A test
-    /// swaps it to see when.
-    static var forgetTailscaleSession: () -> Void = { clearSharedData() }
-
-    /// Whether the clear of `clearSharedData` is still running: a Safari view a page opens waits
-    /// for it, since one opened meanwhile could still see the sign-in.
-    private(set) static var isClearing = false
-
-    static func clearSharedData() {
-        isClearing = true
-        SFSafariViewController.DataStore.default.clearWebsiteData { Task { @MainActor in isClearing = false } }
-    }
+    /// Clears the browser data every Safari view of Ovenlight shares, to keep it tidy: called as
+    /// each one goes, but never between the sign-in and the Machines page, which uses the
+    /// sign-in. What a page's Safari view opens on is `SafariData`'s to decide. A test swaps it
+    /// to see when.
+    static var forgetTailscaleSession: () -> Void = { SafariData.clear() }
 
     /// At launch, before a page can raise a Safari view: a sign-in an earlier version, or a
     /// kill with the sign-in or Machines page up, left behind. Not while either is up again.
@@ -395,9 +468,10 @@ struct SafariView: UIViewControllerRepresentable {
 }
 
 /// Every Safari view of Ovenlight's, a page's own included. They all share their browser data,
-/// so each forgets a Tailscale sign-in made in it (`SafariView.forgetTailscaleSession`) once
-/// it has left the screen for good: closed, or taken away with what it was presented over or
-/// sits in (an app's cover or a sheet that goes). Only the sign-in page `keepsSession`, which
+/// so each marks it touched as it comes on screen or leaves (`SafariData`), and forgets a
+/// Tailscale sign-in made in it (`SafariView.forgetTailscaleSession`) once it has left the
+/// screen for good: closed, or taken away with what it was presented over or sits in (an
+/// app's cover or a sheet that goes). Only the sign-in page `keepsSession`, which
 /// `TailscaleSheet` hands on to the Machines page or clears itself. A test fails if any other
 /// code shows a web page in Safari.
 final class SafariController: SFSafariViewController {
@@ -413,10 +487,12 @@ final class SafariController: SFSafariViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         shown = true
+        SafariData.touch()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        SafariData.touch()
         guard isGoing else { return }
         shown = false
         if !keepsSession { SafariView.forgetTailscaleSession() }
@@ -435,8 +511,12 @@ final class SafariController: SFSafariViewController {
 
     /// Let go some other way while it was on screen.
     deinit {
-        guard shown, !keepsSession else { return }
-        Task { @MainActor in SafariView.forgetTailscaleSession() }
+        guard shown else { return }
+        let keepsSession = keepsSession
+        Task { @MainActor in
+            SafariData.touch()
+            if !keepsSession { SafariView.forgetTailscaleSession() }
+        }
     }
 }
 

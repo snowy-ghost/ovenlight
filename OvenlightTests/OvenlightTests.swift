@@ -419,20 +419,25 @@ final class PageOverSheetsTests: XCTestCase {
         await withCheckedContinuation { done in signIn.dismiss(animated: false) { done.resume() } }
     }
 
-    /// The Safari view shares the data of Ovenlight's sign-in, which clears after the sign-in
-    /// closes: a page's own Safari view waits for the clear, and its next try opens.
+    /// The Safari view shares the data of Ovenlight's sign-in: a page's own Safari view, asked
+    /// for after another Safari view of Ovenlight's has been on screen, clears the data first,
+    /// and opens once the clear has finished.
     func testAPagesSafariViewWaitsForTheSignInToBeCleared() async throws {
         let (coordinator, top, _) = try pageOnTop()
         let link = URL(string: "https://example.com/")!
-        SafariView.forgetTailscaleSession()
+        let saved = SafariData.clearData
+        var finish: [@MainActor () -> Void] = []
+        SafariData.clearData = { finish.append($0) }
+        defer { SafariData.clearData = saved }
+        // As the sign-in leaving the screen does.
+        SafariData.touch()
         coordinator.openExternally(link)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertNil(top.presentedViewController, "the page's Safari view opened before the clear finished")
-        for _ in 0..<100 where top.presentedViewController == nil {
-            coordinator.openExternally(link)
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let safari = try XCTUnwrap(top.presentedViewController as? SFSafariViewController, "and the next try opens")
+        XCTAssertEqual(finish.count, 1, "the page's ask started the clear")
+        finish.forEach { $0() }
+        for _ in 0..<100 where top.presentedViewController == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let safari = try XCTUnwrap(top.presentedViewController as? SFSafariViewController, "and the same ask opens once it finishes")
         await withCheckedContinuation { done in safari.dismiss(animated: false) { done.resume() } }
     }
 
@@ -684,23 +689,25 @@ final class SafariClearTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(300))
             state = .awaitingApproval
         }
-        await TailscaleSheet.signInClosed(binding, state: { state }, router: router, over: nil, waiting: .seconds(5))
+        await TailscaleSheet.signInLeft(binding, state: { state }, router: router, over: nil, waiting: .seconds(5)).value
         guard case .approve? = sheet else { return XCTFail("the Machines page, once the node reached the approval") }
         XCTAssertEqual(cleared, 0, "the Machines page uses the sign-in")
 
         // Never signed in: it goes once the wait is over. One that starts meanwhile keeps the data.
         sheet = nil
         state = .starting
-        await TailscaleSheet.signInClosed(binding, state: { state }, router: router, over: nil, waiting: .milliseconds(400))
+        await TailscaleSheet.signInLeft(binding, state: { state }, router: router, over: nil, waiting: .milliseconds(400)).value
         XCTAssertNil(sheet)
         XCTAssertEqual(cleared, 1)
         sheet = .login(URL(string: "https://login.tailscale.com/a/def456")!)
-        await TailscaleSheet.signInClosed(binding, state: { state }, router: router, over: nil, waiting: .milliseconds(300))
-        XCTAssertEqual(cleared, 1, "the new sign-in clears it as it closes")
+        TailscaleSheet.shown += 1
+        await TailscaleSheet.signInLeft(binding, state: { state }, router: router, over: nil, waiting: .milliseconds(300)).value
+        TailscaleSheet.shown -= 1
+        XCTAssertEqual(cleared, 1, "the new sign-in, on screen, clears it as it closes")
         // Ready is no approval to wait for.
         sheet = nil
         state = .ready
-        await TailscaleSheet.signInClosed(binding, state: { state }, router: router, over: nil, waiting: .seconds(5))
+        await TailscaleSheet.signInLeft(binding, state: { state }, router: router, over: nil, waiting: .seconds(5)).value
         XCTAssertEqual(cleared, 2)
     }
 
@@ -717,6 +724,255 @@ final class SafariClearTests: XCTestCase {
         XCTAssertEqual(cleared, 1)
         router.sheetDismissed()
         XCTAssertEqual(router.openApp?.id, photos.id)
+    }
+}
+
+/// SplitMix64, for random runs that repeat from a fixed seed.
+struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+/// A page's own Safari view opens through one gate (`SafariData`) whatever order the rest comes
+/// in: Ovenlight's other Safari views coming and going, clears that finish late or never, the
+/// app's cover taken away from under the sign-in, the hand-off to the Machines page, and the
+/// node's state.
+@MainActor
+final class SafariGateTests: XCTestCase {
+    private let notes = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
+    private let photos = WebApp(name: "Photos", startURL: URL(string: "https://photos.tail1234.ts.net/")!, discovered: true)
+    private let signIn = URL(string: "https://login.tailscale.com/a/abc123")!
+    /// Counts what happens, so its order can be told.
+    private var step = 0
+    /// Clears begun and not finished, with the step each began at.
+    private var clears: [(began: Int, done: @MainActor () -> Void)] = []
+    private var lastClearBegan = -1
+
+    override func setUp() async throws {
+        try await super.setUp()
+        let (clear, timeout) = (SafariData.clearData, SafariData.timeout)
+        SafariData.clearData = { [weak self] done in
+            guard let self else { return }
+            step += 1
+            lastClearBegan = step
+            clears.append((step, done))
+        }
+        SafariData.timeout = .milliseconds(150)
+        addTeardownBlock { @MainActor in
+            SafariData.clearData = clear
+            SafariData.timeout = timeout
+        }
+        XCTAssertEqual(TailscaleSheet.shown, 0)
+        // Whatever an earlier test left, the data starts unclean.
+        SafariData.touch()
+    }
+
+    /// The verifier's case (a): a notification or link opens another app, which takes the app's
+    /// cover away with the sign-in sheet still on it. Nothing sets the cover's sheet back, so
+    /// it still reads the sign-in, and no Tailscale sheet is on screen: the sign-in goes.
+    func testASignInTakenAwayWithItsAppStillGoes() async {
+        let router = Router()
+        router.openApp = photos
+        var sheet: RootSheet? = .login(signIn)
+        let binding = Binding<RootSheet?>(get: { sheet }, set: { sheet = $0 })
+        await TailscaleSheet.signInLeft(binding, state: { [signIn] in .needsLogin(signIn) }, router: router, over: notes,
+                                        waiting: .milliseconds(300)).value
+        XCTAssertEqual(clears.count, 1, "the sign-in's data is cleared")
+    }
+
+    /// The verifier's case (b): a page asks for a Safari view while the sign-in that just closed
+    /// waits to see if it hands on to the Machines page. It waits, with no clear that would take
+    /// the sign-in from the Machines page, and opens once the sign-in's own clear has finished.
+    func testAPagesSafariViewAskedForDuringTheSignInsWaitWaitsForAClear() async throws {
+        let router = Router()
+        var sheet: RootSheet?
+        let binding = Binding<RootSheet?>(get: { sheet }, set: { sheet = $0 })
+        let closing = TailscaleSheet.signInLeft(binding, state: { .connecting }, router: router, over: nil, waiting: .seconds(1))
+        var opened: Bool?
+        SafariData.whenClean { opened = $0 }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(opened, "the page's Safari view opened during the wait")
+        XCTAssertTrue(clears.isEmpty, "a clear during the wait would take the sign-in from the Machines page")
+        await closing.value
+        XCTAssertNil(opened, "the page's Safari view opened before the clear finished")
+        XCTAssertEqual(clears.count, 1, "the sign-in went")
+        clears.removeFirst().done()
+        XCTAssertEqual(opened, true)
+    }
+
+    /// Which Safari view is on screen: the sign-in, the Machines page, one of Ovenlight's own
+    /// pages (pricing, Terms, Privacy), or the page's.
+    private enum Shown { case signIn, machines, other, page }
+
+    /// Random runs from fixed seeds. Wherever a page's Safari view opens, no Safari view of
+    /// Ovenlight's came on screen or left it since the last clear that finished began, and no
+    /// Tailscale sheet is up. One asked for on clean data opens at once with no clear, the
+    /// hand-off keeps the sign-in for the Machines page, and once all is settled a page's
+    /// Safari view still opens.
+    func testAPagesSafariViewOpensOnlyOnClearedDataThroughAnyOrderOfEvents() async throws {
+        for seed: UInt64 in [1, 7, 42, 2026] {
+            try await run(seed: seed, events: 80)
+        }
+    }
+
+    private func run(seed: UInt64, events: Int) async throws {
+        var random = SeededGenerator(state: seed)
+        clears = []
+        SafariData.touch()
+        let router = Router()
+        router.openApp = notes
+        var coverUp = true
+        // The app's cover's own sheet, which outlives the cover.
+        var sheet: RootSheet?
+        let binding = Binding<RootSheet?>(get: { sheet }, set: { sheet = $0 })
+        var state = NodeState.needsLogin(signIn)
+        var screen: Shown?
+        var lastTouch = step
+        // The step the latest clear that finished began at.
+        var cleanFrom = -1
+        var signInShownAt = 0
+        var asking = false
+        var closings: [Task<Void, Never>] = []
+
+        func touch() {
+            step += 1
+            lastTouch = step
+            SafariData.touch()
+        }
+        func signInGoes(stale: Bool) {
+            screen = nil
+            touch()
+            TailscaleSheet.shown -= 1
+            if !stale { sheet = nil }
+            closings.append(TailscaleSheet.signInLeft(binding, state: { state }, router: router, over: notes, waiting: .milliseconds(200)))
+        }
+        func goes() {
+            switch screen {
+            case .signIn?: return signInGoes(stale: false)
+            case .machines?:
+                TailscaleSheet.shown -= 1
+                sheet = nil
+            default: break
+            }
+            screen = nil
+            touch()
+            SafariView.forgetTailscaleSession()
+        }
+        func finish(_ index: Int) {
+            let clear = clears.remove(at: index)
+            cleanFrom = max(cleanFrom, clear.began)
+            clear.done()
+        }
+        func ask() {
+            step += 1
+            let clean = lastTouch < cleanFrom && TailscaleSheet.shown == 0 && SafariData.holds == 0
+            let begun = lastClearBegan
+            var answered = false
+            asking = true
+            SafariData.whenClean { [self] open in
+                answered = true
+                asking = false
+                guard open else { return }
+                XCTAssertLessThan(lastTouch, cleanFrom, "a Safari view of Ovenlight's came or went since the last clear that finished began (seed \(seed))")
+                XCTAssertEqual(TailscaleSheet.shown, 0, "over a Tailscale sheet (seed \(seed))")
+                // Otherwise `present` finds the page covered or gone.
+                guard screen == nil, coverUp else { return }
+                screen = .page
+                touch()
+            }
+            if clean {
+                XCTAssertTrue(answered && screen == .page, "clean data opens at once (seed \(seed))")
+                XCTAssertEqual(lastClearBegan, begun, "with no clear (seed \(seed))")
+            }
+        }
+
+        for _ in 0..<events {
+            // SwiftUI puts the Machines page up as soon as the hand-off asks for it.
+            if case .approve? = sheet, coverUp, screen == nil {
+                XCTAssertLessThan(lastClearBegan, signInShownAt, "the Machines page lost the sign-in (seed \(seed))")
+                screen = .machines
+                TailscaleSheet.shown += 1
+                touch()
+                continue
+            }
+            switch random.next() % 13 {
+            case 0 where screen == nil && SafariData.holds == 0:
+                screen = .other
+                touch()
+            case 1 where screen == .other, 1 where screen == .machines, 1 where screen == .page:
+                goes()
+            case 2 where screen == nil && coverUp && sheet == nil && SafariData.holds == 0:
+                screen = .signIn
+                sheet = .login(signIn)
+                TailscaleSheet.shown += 1
+                touch()
+                signInShownAt = step
+            case 3 where screen == .signIn:
+                signInGoes(stale: false)
+            case 4 where coverUp:
+                // A notification or link opens another app, or a sheet goes over the app: the
+                // cover goes, with whatever is on it.
+                if random.next() % 2 == 0 { router.open(photos) } else { router.present(.settings) }
+                coverUp = false
+                switch screen {
+                case .signIn?: signInGoes(stale: true)
+                case .machines?, .page?:
+                    if screen == .machines { TailscaleSheet.shown -= 1 }
+                    screen = nil
+                    touch()
+                    SafariView.forgetTailscaleSession()
+                default: break
+                }
+            case 5 where !coverUp && SafariData.holds == 0:
+                router.sheet = nil
+                router.openApp = notes
+                sheet = nil
+                coverUp = true
+            case 6:
+                state = [NodeState.needsLogin(signIn), .starting, .connecting, .awaitingApproval, .ready][Int(random.next() % 5)]
+                // The sign-in sheet's onChange closes it once the node no longer needs it.
+                if screen == .signIn, state.endsSignIn { signInGoes(stale: false) }
+            case 7 where !clears.isEmpty:
+                finish(Int(random.next() % UInt64(clears.count)))
+            case 8 where !clears.isEmpty:
+                // One that never finishes.
+                clears.remove(at: Int(random.next() % UInt64(clears.count)))
+            case 9, 10:
+                try await Task.sleep(for: .milliseconds(20 + Int(random.next() % 150)))
+            case 11 where screen == nil && coverUp && !asking, 12 where screen == nil && coverUp && !asking:
+                ask()
+            default: break
+            }
+        }
+
+        // Everything settles, and then a page's Safari view still opens.
+        if screen != nil, screen != .page { goes() }
+        for closing in closings { await closing.value }
+        if case .approve? = sheet, coverUp {
+            screen = .machines
+            TailscaleSheet.shown += 1
+            touch()
+            goes()
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        if screen == .page { goes() }
+        if !coverUp {
+            router.sheet = nil
+            router.openApp = notes
+            coverUp = true
+        }
+        XCTAssertFalse(asking, "an ask was never answered (seed \(seed))")
+        XCTAssertEqual(TailscaleSheet.shown, 0)
+        ask()
+        while screen != .page, !clears.isEmpty { finish(clears.count - 1) }
+        XCTAssertEqual(screen, .page, "a page's Safari view opens once its clear finishes (seed \(seed))")
+        goes()
     }
 }
 

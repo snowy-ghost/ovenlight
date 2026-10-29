@@ -1781,15 +1781,20 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard isOnScreen else { return }
         if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             // A page that kept leaving for another site brought a new Safari view the moment
-            // the last one closed. None opens once the person stops the page's dialogs, or while
-            // the sign-in's browser data is still being cleared: the page's next try lands after.
-            guard !dialogs.stopped, raised == nil, !SafariView.isClearing else { return }
+            // the last one closed. None opens once the person stops the page's dialogs. One opens
+            // only on browser data cleared since Ovenlight's other Safari views, the sign-in's
+            // included (`SafariData`), and waits for it as the page's one raised.
+            guard !dialogs.stopped, raised == nil else { return }
             presentPageSheet(ask: "Open Another Website?", "\(app.name) wants to open \(NavigationPolicy.target(of: url)).",
                              goAhead: "Open") { [weak self] in
                 guard let self else { return }
                 let safari = safariView(for: url)
                 raised = safari
-                present(safari) { [weak self] in self?.dialogs.closed() }
+                SafariData.whenClean { [weak self] clean in
+                    guard let self else { return }
+                    guard clean, !dialogs.stopped else { return dialogs.closed() }
+                    present(safari) { [weak self] in self?.dialogs.closed() }
+                }
             }
         } else if NavigationPolicy.asksBeforeOpening(url) {
             // Counted with the page's dialogs: a script can click such a link without end, and
@@ -1857,6 +1862,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // Never over a sheet of Ovenlight's own, such as Tailscale's sign-in, which the page
         // sits under: a Safari view there could be taken for the sign-in's.
         guard controller is ShareSheet || isOnTop else { return fallback() }
+        // A page's Safari view, on data still clean since `SafariData` let it through.
+        if controller is SafariController, !SafariData.isClean || TailscaleSheet.shown > 0 { return fallback() }
         top.present(controller, animated: true)
         (controller as? ShareSheet)?.wasPresented()
     }
