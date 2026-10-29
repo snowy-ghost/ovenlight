@@ -141,12 +141,15 @@ data class WebApp(
 
 /**
  * Folds apps found on the tailnet into the user's list: one tile per host, however the app got
- * there, and never one the user removed.
+ * there, and never one the user removed. A host a shared app holds stays its, as
+ * [AppRegistry.addShared] keeps one membership's host from another: discovery is the one way an
+ * app of the owner's becomes a connector's, with a push key under its host, and that key would be
+ * the one the shared app's connector holds.
  */
 object DiscoveryMerge {
     fun merge(found: List<DiscoveredApp>, into: List<WebApp>, dismissedHosts: Set<String>): List<WebApp> {
         val apps = into.toMutableList()
-        val seen = mutableSetOf<String>()
+        val seen = into.filter { it.isShared }.map { Discovery.normalizedHost(it.host) }.toMutableSet()
         for (item in found) {
             val host = Discovery.normalizedHost(item.host)
             if (host.isEmpty() || host in dismissedHosts || !seen.add(host)) continue

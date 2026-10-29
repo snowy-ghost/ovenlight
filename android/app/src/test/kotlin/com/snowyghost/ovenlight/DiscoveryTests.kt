@@ -60,6 +60,28 @@ class DiscoveryTests {
         assertEquals("Notes 2", renamed[1].name)
     }
 
+    /**
+     * A host a shared app holds stays its: a computer of the owner's listing the same name
+     * neither adds a tile beside it nor turns one added by its address into a connector's app,
+     * so no owner's push key is made for a host whose key another owner's connector has.
+     */
+    @Test
+    fun testDiscoveryLeavesAHostASharedAppHolds() {
+        val shared = WebApp(name = "Echo Board", startURL = URI("https://echo.tailabc123.ts.net/"), membershipID = "m1")
+        val typed = WebApp(name = "notes.tailabc123.ts.net", startURL = URI("https://notes.tailabc123.ts.net/"))
+        val sharedNotes = WebApp(name = "Notes", startURL = URI("https://notes.tailabc123.ts.net/"), membershipID = "m2")
+        val found = listOf(
+            DiscoveredApp("Echo.tailabc123.ts.net.", OvenlightManifest(name = "Echo", version = 1)),
+            DiscoveredApp("notes.tailabc123.ts.net", OvenlightManifest(name = "Notes", version = 1)),
+            DiscoveredApp("coach.tailabc123.ts.net", OvenlightManifest(name = "Coach", version = 1)),
+        )
+        val merged = DiscoveryMerge.merge(found, into = listOf(shared, typed, sharedNotes), dismissedHosts = emptySet())
+        assertEquals(listOf("Echo Board", "notes.tailabc123.ts.net", "Notes", "Coach"), merged.map { it.name })
+        assertFalse(merged[0].discovered)
+        assertFalse(merged[1].discovered)
+        assertTrue(merged[3].discovered)
+    }
+
     /** Self is user 42 on tailabc123.ts.net; tagged nodes belong to the tagged-devices user. */
     private val trustStatus = """
     {"BackendState":"Running","Self":{"DNSName":"ovenlight-abc123.tailabc123.ts.net.","OS":"iOS","Online":true,"UserID":42},
