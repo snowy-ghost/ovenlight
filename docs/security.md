@@ -500,9 +500,10 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   the message. To Google, only the sealed message as data, which the Android phone opens
   and shows itself.
   Never an app's name or the text. The relay knows which computer sent it, by its random
-  ID, and the purchase that pays for it. After a purchase, the owner's phone itself
-  sends the relay a test notification request, again until one reaches the phone, with
-  the purchase and its push address, from the phone's own IP address. It also keeps, for 30 days, a
+  ID, and the purchase that pays for it. After a purchase, or a restore that finds one,
+  the owner's phone itself sends the relay a test notification request, again until one
+  reaches the phone, with the purchase and its push address, from the phone's own IP
+  address. It also keeps, for 30 days, a
   hash of each address a connector sent alerts to, to hold its notifications to 15 phones,
   with 5 more places kept for the owner's sleep alerts. A guest's device can use up the 15
   by registering new addresses, but not the 5, and an address keeps
