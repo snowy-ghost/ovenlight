@@ -41,6 +41,11 @@ struct SharingPeopleList: View {
         var id: String { machine.id }
     }
 
+    /// A person App Review's invite protects can't be chosen, and says why while choosing.
+    static func detail(_ summary: String, selecting: Bool, reviewed: Bool) -> String {
+        selecting && reviewed ? SharingCopy.cancelReview : summary
+    }
+
     private var groups: [MachinePeople] {
         sharing.machines.map { MachinePeople(machine: $0, people: GuestPerson.byActivity($0.guests)) }.filter { !$0.people.isEmpty }
     }
@@ -69,7 +74,10 @@ struct SharingPeopleList: View {
                 Section {
                     ForEach(group.people) { person in
                         let ref = Ref(machineID: group.machine.id, person: person.id)
-                        let row = GuestPersonRow(name: person.name, detail: person.summary(since: group.machine.guests.openedSince))
+                        let reviewed = group.machine.guests.hasOpenInvites(person.id, review: true)
+                        let row = GuestPersonRow(name: person.name,
+                                                 detail: Self.detail(person.summary(since: group.machine.guests.openedSince),
+                                                                     selecting: editMode.isEditing, reviewed: reviewed))
                         // While selecting, a plain row: a link there shows dimmed.
                         Group {
                             if editMode.isEditing {
@@ -80,7 +88,7 @@ struct SharingPeopleList: View {
                         }
                         .tag(ref)
                         // Removing them would cancel App Review's unused invites: never in passing.
-                        .selectionDisabled(group.machine.guests.hasOpenInvites(person.id, review: true))
+                        .selectionDisabled(reviewed)
                         .swipeActions {
                             // Not destructive, so the row stays while the confirmation asks.
                             Button("Remove") { removing = [ref] }
@@ -296,10 +304,11 @@ struct SharingPersonView: View {
                     .sorted { $0.map(\.claimedAt).min()! < $1.map(\.claimedAt).min()! }
                 if devices.count > 1 {
                     Section {
-                        ForEach(devices, id: \.first!.deviceId) { guests in
+                        let labels = SharingCopy.joinedLabels(devices.map { $0.map(\.claimedAt).min()! })
+                        ForEach(Array(devices.enumerated()), id: \.element.first!.deviceId) { index, guests in
                             let joined = guests.map(\.claimedAt).min()!
                             let moves = machine.guests.canMove(guests)
-                            GuestPersonRow(name: "Joined \(joined.formatted(date: .abbreviated, time: .omitted))",
+                            GuestPersonRow(name: labels[index],
                                            detail: GuestActivity(guests, since: since).caption)
                                 .swipeActions {
                                     Button("Remove") { removing = .device(guests[0].deviceId) }
