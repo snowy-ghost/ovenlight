@@ -24,15 +24,12 @@ func WriteFile(path string, data []byte) error {
 	if err := MkdirPrivate(dir); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*") // created 0600
+	tmp, err := createTemp(dir, "."+filepath.Base(path)+"-*") // owner-only from the start
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	err = restrict(tmp.Name()) // before the data is in it
-	if err == nil {
-		_, err = tmp.Write(data)
-	}
+	_, err = tmp.Write(data)
 	if err == nil {
 		err = tmp.Sync() // F_FULLFSYNC on macOS
 	}

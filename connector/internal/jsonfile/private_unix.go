@@ -23,8 +23,8 @@ func CheckPrivate(path string) error {
 	return nil
 }
 
-// restrict leaves the file as os.CreateTemp made it, mode 0600.
-func restrict(string) error { return nil }
+// createTemp is os.CreateTemp, which makes the file mode 0600.
+func createTemp(dir, pattern string) (*os.File, error) { return os.CreateTemp(dir, pattern) }
 
 // rename renames from over to, then syncs the directory so a power loss can't undo the
 // rename. That sync is best effort, since some file systems refuse it: the file is saved
