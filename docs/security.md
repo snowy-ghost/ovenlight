@@ -635,8 +635,8 @@ somewhere that isn't the owner's, so it is sealed like a message.
   has ended, until up to two hours after the invite expires), as it can already join. A group invite has no starter: it belongs to no one, so there's no one to
   build it as.
 - **Retention.** The relay deletes a starter within two hours after its invite expires (an
-  hour's claim grace, then the alarm's hour), and everything a connector keeps 30 days and up to an hour after the connector last wrote
-  with a purchase that counts.
+  hour's claim grace, then the alarm's hour), and everything a connector keeps 30 days and
+  up to an hour after the connector last wrote with a purchase that counts.
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
   direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it is
   unlocked.
