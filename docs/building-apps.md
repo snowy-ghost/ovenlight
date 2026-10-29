@@ -45,7 +45,8 @@ public files, and not in `/tmp`. A new version sent to an always-on computer lea
 - **Popups and `window.opener`.** `window.open` and `target="_blank"` to the app's own
   address load in the same view; any other site opens in a browser on top of Ovenlight,
   except Tailscale's sign-in and admin hosts and a custom control host, loopback, private,
-  link-local and tailnet IP addresses, and `localhost` names, which are refused.
+  link-local and tailnet IP addresses, `localhost` names, and names under `ts.net` other
+  than the app's own origin (another port of its host included), which are refused.
 - **Service workers.** Ovenlight doesn't run them. While the computer is away, Ovenlight
   shows its own read-only copy instead ([below](#when-the-computer-is-away)).
 - **WebRTC and WebTransport.** They aren't available: their traffic would go around

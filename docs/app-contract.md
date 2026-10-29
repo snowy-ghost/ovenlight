@@ -186,8 +186,9 @@ None of this is required: an app without it is still listed, by name.
   app's own origin (scheme, host and port) load in the same view; no second window opens.
   So sign-in flows that redirect through another site, or rely on a popup and
   `window.opener`, don't return to the app. Tailscale's sign-in and admin hosts, a custom
-  control host, loopback, private, link-local and tailnet IP addresses and `localhost`
-  names are refused ([What doesn't work](building-apps.md#what-doesnt-work)).
+  control host, loopback, private, link-local and tailnet IP addresses, `localhost`
+  names, and names under `ts.net` other than the app's own origin (another port of its host
+  included) are refused ([What doesn't work](building-apps.md#what-doesnt-work)).
 - **Dialogs in a row**: the page's alerts, confirms and prompts count together with what
   it raises of Ovenlight's own (a camera or microphone question, a share sheet, a Safari
   sheet, another app a link opens), each within a second of the last one closing. Past
