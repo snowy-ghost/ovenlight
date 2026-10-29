@@ -511,8 +511,10 @@ func (t *trial) restore(loop *daemon) {
 	t.end()
 }
 
-// stopRetries is how many times more a rollback's stop goes, stopRetryAfter apart, when
-// the relay can't be reached: a start just after a power cut can come before the network.
+// stopRetryAfter is the wait between a rollback's stops. While the relay gives no answer,
+// as at a start just after a power cut, which can come before the network, they go on for
+// up to restartGrace, by when the watch has sent its alert anyway, and the release put
+// back starts after. An answer that fails gets stopRetries more.
 var stopRetries, stopRetryAfter = 2, 10 * time.Second
 
 // stopWatch stops the relay's watch for the sleep alert that the state names, since the
@@ -528,12 +530,14 @@ func (t *trial) stopWatch() {
 		return
 	}
 	relay := &push.Relay{Base: relayURL()}
+	start := time.Now()
 	for try := 0; ; try++ {
 		_, _, err := sendStop(relay, proof, connector, 0)
 		if err == nil {
 			return
 		}
-		if try == stopRetries {
+		var answered *push.Error
+		if errors.As(err, &answered) && try >= stopRetries || time.Since(start) >= restartGrace {
 			log.Printf("Pilot Light: %v", err)
 			return
 		}

@@ -130,6 +130,33 @@ func TestTrialSecondStart(t *testing.T) {
 	stoppedOnce(t, relay)
 }
 
+// A rollback at a start before the network is up stops the relay's watch once a route
+// comes, though that takes more than stopRetries.
+func TestTrialRollbackStopWaitsForTheNetwork(t *testing.T) {
+	dir, installed := trialRig(t, trialTo(t, "1.2.0", nsLatest))
+	relay := watchedRelay(t, dir)
+	cuts := stopRetries + 3
+	relay.refuseFor = func(path string) *push.Error {
+		if path != "/v1/heartbeat/stop" || cuts == 0 {
+			return nil
+		}
+		cuts--
+		return errCut
+	}
+	defer func(after time.Duration) { stopRetryAfter = after }(stopRetryAfter)
+	stopRetryAfter = time.Millisecond
+	clock := &fakeClock{at(0, 2, 31)}
+	beginTrial(dir, "1.2.0", clock.now)
+	clock.t = at(0, 2, 32)
+	if tr, exit := beginTrial(dir, "1.2.0", clock.now); tr != nil || !exit {
+		t.Fatal("a second start went on")
+	}
+	rolledBack(t, dir, installed)
+	if stops := relay.calls("/v1/heartbeat/stop"); len(stops) != stopRetries+4 {
+		t.Errorf("the rollback's stops: %d, not %d", len(stops), stopRetries+4)
+	}
+}
+
 // A clean stop during the trial, such as the computer restarting, marks it, and the next
 // start begins it afresh. A start after that with no clean stop rolls back.
 func TestTrialCleanStop(t *testing.T) {
