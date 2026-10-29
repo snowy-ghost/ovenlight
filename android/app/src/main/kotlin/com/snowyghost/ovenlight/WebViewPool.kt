@@ -93,7 +93,7 @@ class WebViewPool(
     internal fun hasPage(id: UUID): Boolean = id in pages
 
     /** Ends every page's microphone and camera streams, on screen or not, so none runs under the lock. */
-    fun stopCapture() = pages.values.forEach { it.capture.stop() }
+    fun stopCapture() = pages.values.forEach { it.capture.stop(byOvenlight = true) }
 
     /**
      * Pages' timers pause while Ovenlight is away (AppLifecycle's leaving rules), never during an

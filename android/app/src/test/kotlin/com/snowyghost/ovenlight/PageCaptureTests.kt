@@ -291,6 +291,34 @@ class PageCaptureTests {
         assertEquals("let go within the wait, it stays", 1, destroyed)
     }
 
+    /**
+     * Ovenlight leaving or locking stops capture while the page is still the one on screen: the
+     * backstop still checks the system, and a view that holds on goes. The page leaving the
+     * screen by itself ends the wait once it is back.
+     */
+    @Test
+    fun testStoppingBecauseOvenlightLeftRunsTheBackstopWithThePageOnScreen() = runTest {
+        val capture = capture()
+        capture.onPermissionRequest(Request(own, audio))
+        capturing = true
+        capture.stop()
+        advanceTimeBy(PageCapture.STOP_WAIT_MILLIS + 1)
+        assertEquals("a page that is still on screen is capturing for the person", 0, destroyed)
+
+        capture.stop(byOvenlight = true)
+        advanceTimeBy(PageCapture.STOP_WAIT_MILLIS - 1)
+        assertEquals("the system is given two seconds to let go", 0, destroyed)
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals(1, destroyed)
+
+        capture.stop(byOvenlight = true)
+        advanceTimeBy(PageCapture.STOP_WAIT_MILLIS / 2)
+        capturing = false
+        advanceTimeBy(PageCapture.STOP_WAIT_MILLIS)
+        assertEquals("let go within the wait, it stays", 1, destroyed)
+    }
+
     /** A page granted only the microphone holds no camera, so one held after the stop isn't its. */
     @Test
     fun testAHeldCameraCountsOnlyForAPageGrantedOne() = runTest {
