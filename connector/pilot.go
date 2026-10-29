@@ -198,6 +198,7 @@ type pilot struct {
 	tokens    map[string]string // notify token -> slug, for the apps the connector runs, new each run
 	notifyURL string
 	lastBeat  time.Time // the last check-in tried, on the wall clock
+	malformed bool      // whether the relay answered it 400, refused before it touches any watch
 	// lid is whether the computer sleeps when its lid closes, for the sleep alert's
 	// default, and loc the zone quiet hours are in: time.Local, but for tests.
 	lid lidWatch
@@ -1487,7 +1488,8 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	watching, held := beat.Watching, beat.Refused
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.lastBeat = now
+	var bad *push.Error
+	p.lastBeat, p.malformed = now, errors.As(err, &bad) && bad.Status == http.StatusBadRequest
 	st := p.st
 	p.cut, p.stopFailed = false, false
 	switch {

@@ -422,17 +422,18 @@ func (t *trial) failure(d *daemon) error {
 	}
 	// A watch armed at the swap goes off unless the heartbeat loop keeps it, so the loop
 	// must have tried a check-in in this process: lastBeat starts at the last one sent
-	// before it. One the relay refuses or can't take counts, so an outage keeps the
-	// release, and so does none while every app's node is signed out, which holds them on
-	// purpose, or after a wake past the relay's alert, which wakeQuiet holds. A loop that
-	// hangs holding its lock is left to the backstop.
+	// before it. One the relay can't take, or refuses for its purchase, counts, so an
+	// outage keeps the release, as does none while every app's node is signed out, which
+	// holds them on purpose, or after a wake past the relay's alert, which wakeQuiet
+	// holds. One it found malformed doesn't: its 400 comes before it touches the watch.
+	// A loop that hangs holding its lock is left to the backstop.
 	if t.rec.Watched && !d.signedOut(t.now()) {
 		p := d.pilot
 		if !p.mu.TryLock() {
 			return errHeartbeatHeld
 		}
 		alerted := p.st.mayWatch() != "" && p.alarmLocked().Before(p.wake.awake)
-		tried := alerted || !p.lastBeat.Equal(p.st.Sent)
+		tried := alerted || !p.lastBeat.Equal(p.st.Sent) && !p.malformed
 		p.mu.Unlock()
 		if !tried {
 			return fmt.Errorf("%s didn't check in within its trial: %w", t.rec.To, errNoCheckIn)

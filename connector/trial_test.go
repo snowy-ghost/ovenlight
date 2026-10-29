@@ -692,7 +692,8 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 	if updateHour != time.Hour {
 		t.Skip("a compressed schedule")
 	}
-	start := func(t *testing.T) (*trialing, *daemon, string, string) {
+	down := &push.Error{Status: http.StatusServiceUnavailable, Message: "down"}
+	start := func(t *testing.T, refuse *push.Error) (*trialing, *daemon, string, string) {
 		rec := trialTo(t, "1.2.0", nsLatest)
 		rec.Apps, rec.Watched = []string{"coach"}, true
 		dir, installed := trialRig(t, rec)
@@ -705,7 +706,7 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 		d.pilot.now = tr.clock.now
 		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
 		d.pilot.setProof(signedTransaction(monthly, tr.clock.t.Add(30*24*time.Hour)))
-		relay.setRefuse(&push.Error{Status: http.StatusServiceUnavailable, Message: "down"})
+		relay.setRefuse(refuse)
 		d.stateDir = dir
 		d.upd = &updater{d: d, now: tr.clock.now}
 		d.nodes["coach"].serving = true
@@ -714,7 +715,7 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 	}
 
 	t.Run("none tried", func(t *testing.T) {
-		tr, _, dir, installed := start(t)
+		tr, _, dir, installed := start(t, down)
 		relay := watchedRelay(t, dir)
 		if !tr.pass(11 * time.Minute) {
 			t.Fatal("not over")
@@ -728,18 +729,38 @@ func TestTrialNeedsACheckIn(t *testing.T) {
 		stoppedOnce(t, relay)
 	})
 
-	t.Run("the relay down", func(t *testing.T) {
-		tr, d, dir, installed := start(t)
+	// The relay down, or refusing the purchase, keeps the release.
+	for name, refuse := range map[string]*push.Error{
+		"the relay down": down,
+		"not subscribed": {Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr, d, dir, installed := start(t, refuse)
+			tr.pass(2 * time.Minute)
+			d.heartbeat()
+			tr.pass(9 * time.Minute)
+			if tr.running() || len(tr.exits) != 0 || readFile(t, installed) != "new" || exists(filepath.Join(dir, updateTrialFile)) {
+				t.Errorf("didn't pass (exits %q)", tr.exits)
+			}
+		})
+	}
+
+	t.Run("a malformed check-in", func(t *testing.T) {
+		// The relay refuses a 400 before it touches the watch, which then goes off.
+		tr, d, dir, installed := start(t, &push.Error{Status: http.StatusBadRequest, Code: "bad_request"})
 		tr.pass(2 * time.Minute)
 		d.heartbeat()
 		tr.pass(9 * time.Minute)
-		if tr.running() || len(tr.exits) != 0 || readFile(t, installed) != "new" || exists(filepath.Join(dir, updateTrialFile)) {
-			t.Errorf("didn't pass (exits %q)", tr.exits)
+		if f := rolledBack(t, dir, installed); !strings.Contains(f.Error, "check in") {
+			t.Errorf("%+v", f)
+		}
+		if len(tr.exits) != 1 {
+			t.Errorf("exits: %q", tr.exits)
 		}
 	})
 
 	t.Run("signed out", func(t *testing.T) {
-		tr, d, _, installed := start(t)
+		tr, d, _, installed := start(t, down)
 		expired := tr.clock.t.Add(-time.Hour)
 		d.nodes["coach"].keyExpiry = &expired
 		tr.pass(11 * time.Minute)
