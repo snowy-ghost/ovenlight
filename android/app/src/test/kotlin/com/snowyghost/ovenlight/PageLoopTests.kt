@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.snowyghost.ovenlight.MediaCapturePolicy.MediaCaptureType
 import java.io.File
 import java.lang.reflect.Proxy
 import java.net.URI
@@ -47,20 +48,21 @@ import org.robolectric.shadows.ShadowSystemClock
 /** A page that asks in a loop, through its capture questions, download sheets or trips to another site, can't trap the person. */
 @RunWith(AndroidJUnit4::class)
 class PageLoopTests {
-    private val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+    private val activityController = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+    private val activity = activityController.get()
     private val job = Job()
     private val scope = CoroutineScope(job)
     private val app = WebApp(name = "Recipe Box", startURL = URI("https://recipes.e2e.ts.net/"))
     private val lifecycle = AppLifecycle(scope, { 0L }, setAway = {}, closeNodes = {}, cameToFront = {})
     private val capture = PageCapture(
-        app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { true }, covered = OvenlightCovers::up, scope = scope,
+        app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { true }, mayRaise = { edges.mayRaise }, scope = scope,
         permissions = { _, _, done -> done(true) }, holds = { true }, stillCapturing = { _ -> false }, destroy = {},
     )
     private var downloadsStopped = 0
 
     /** One of Ovenlight's own surfaces is up over the page: the app's menu, as [cover] composes it. */
     private var menuUp by mutableStateOf(false)
-    private val edges = PageEdges(
+    private val edges: PageEdges = PageEdges(
         app, WebView(activity), activity, scope, MutableStateFlow(false), lifecycle, capture, isShown = { true }, covered = OvenlightCovers::up,
         home = {}, stopDownloads = { downloadsStopped += 1 }, controlHosts = { NavigationPolicy.tailscalePages },
         inStarter = { false },
@@ -440,6 +442,27 @@ class PageLoopTests {
         composeRule.waitForIdle()
         assertFalse(after())
         composeRule.onNodeWithText("Another question").assertIsDisplayed()
+    }
+
+    /**
+     * A download and a page's first camera request need Ovenlight in front, as its dialogs and
+     * tabs do: its script keeps running while Ovenlight is in a picker or another app.
+     */
+    @Test
+    fun testNoDownloadOrCameraRequestWhileOvenlightIsAway() {
+        activityController.pause()
+        assertFalse(edges.mayDownload)
+        val away = AskForCamera()
+        edges.chrome.onPermissionRequest(away)
+        assertTrue("refused", away.denied)
+        assertNull("and no question", capture.prompt.value)
+
+        activityController.resume()
+        assertTrue(edges.mayDownload)
+        val back = AskForCamera()
+        edges.chrome.onPermissionRequest(back)
+        assertFalse(back.denied)
+        assertEquals(MediaCaptureType.Camera, capture.prompt.value?.type)
     }
 
     /**

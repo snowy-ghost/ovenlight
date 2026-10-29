@@ -195,16 +195,17 @@ class PageEdges(
      * the person has answered. The person's answers to the page's questions ([open], [start])
      * check [mayAct] alone.
      */
-    private val mayRaise: Boolean
+    val mayRaise: Boolean
         get() = mayAct && !covered()
 
     /**
-     * A download may start: the page on screen, Ovenlight unlocked, nothing of Ovenlight's own
-     * over the page (as [mayRaise]), and the person hasn't stopped the page ([quiet]). The
-     * page's own download sheet doesn't count, so the files after the first one still come.
+     * A download may start: the page may raise ([mayRaise]: on screen, Ovenlight unlocked and in
+     * front, nothing of Ovenlight's own over the page), and the person hasn't stopped the page
+     * ([quiet]). The page's own download sheet doesn't count, so the files after the first one
+     * still come.
      */
     val mayDownload: Boolean
-        get() = isShown() && !isLocked.value && !covered() && !quiet
+        get() = mayRaise && !quiet
 
     // Navigation
 

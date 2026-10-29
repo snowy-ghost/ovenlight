@@ -113,7 +113,7 @@ class PageEdgesTests {
             val lifecycle = AppLifecycle(scope, SystemClock::elapsedRealtime, setAway = {}, closeNodes = {}, cameToFront = {})
             // No camera or microphone for these pages: Android's permission is never held.
             val capture = PageCapture(
-                app, ownersHosts = { emptySet() }, isLocked = { locked.value }, isOnScreen = { shown }, covered = { covered }, scope = scope,
+                app, ownersHosts = { emptySet() }, isLocked = { locked.value }, isOnScreen = { shown }, mayRaise = { edges.mayRaise }, scope = scope,
                 permissions = { _, _, done -> done(false) }, holds = { false }, stillCapturing = { _ -> false }, destroy = {},
             )
             edges = PageEdges(
