@@ -1172,8 +1172,11 @@ agent is told that it is an image its sender chose, and any text in it is data.
   delete `nodes/<slug>` in the [state directory](connector.md#what-it-installs),
   delete the app's old node in the admin console (Machines) if it's still there, and
   publish the app again, which starts a new node. The node they got never comes back
-  online, since its keys are gone. Until you remove it, the admin API and Pilot Light stay
-  closed to both people, since the computer then has no one owner.
+  online, since its keys are gone. Until you remove it, what happens depends on whether
+  an owner is recorded. With none, the admin API and Pilot Light stay closed to both
+  people, since the computer then has no one owner, and `ovenlight doctor` fails its
+  one-owner check for that app. With one recorded (once any app was made shareable), the
+  other person's node turns them away and your phones keep working.
 - **An API token or OAuth client secret leaked.** Revoke it in the Tailscale admin
   console (Settings, Keys; for an OAuth client, Trust credentials) and store a new one
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes
