@@ -832,6 +832,23 @@ func TestRemovedDeviceCantClaimAnInviteThatListedIt(t *testing.T) {
 	}
 }
 
+// Someone the owner took off an app can't get it back through the invite of someone who
+// has never had a device, opened on another of their phones, as with a group link.
+func TestRemovedPersonCantSettleIntoTheApp(t *testing.T) {
+	st := sharingState{
+		Guests: []Guest{
+			{DeviceID: "nSam1", Person: "p-sam", Name: "Sam", App: "coach"},
+			{DeviceID: "nSam1", Person: "p-sam", Name: "Sam", App: "notes", RemovedAt: &t0},
+			{DeviceID: "nSam2", Person: "p-sam", Name: "Sam", App: "coach"},
+		},
+		Invites: []Invite{sentInvite("i1", "Lee", "notes", "k1")},
+	}
+	dev := Identity{Tagged: true, Tags: []string{policy.GuestTag("notes")}, DeviceID: "nSam2"}
+	if _, _, _, err := st.claimInvite(hashKey("k1"), "notes", shareableApps, dev, t0, "", ""); err != errNotInvited {
+		t.Errorf("claim = %v, want %v", err, errNotInvited)
+	}
+}
+
 // Removing a person cancels their open invites, and only theirs.
 func TestCancelInvitesOf(t *testing.T) {
 	st := sharingState{

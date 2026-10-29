@@ -394,8 +394,8 @@ func (st *sharingState) claimInvite(keyHash, via string, apps []string, caller I
 	}
 	to := inv.To
 	switch {
-	case inv.Group && person != "" && st.personRemovedFrom(person, app):
-		return nil, nil, false, errNotInvited // the owner took them off the app: a group link can't bring them back
+	case (inv.Group || settle) && person != "" && st.personRemovedFrom(person, app):
+		return nil, nil, false, errNotInvited // the owner took them off the app: a group link or another's invite can't bring them back
 	case inv.Group && person != "":
 		to = st.people()[person]
 	case inv.Group:
