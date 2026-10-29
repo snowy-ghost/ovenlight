@@ -640,8 +640,8 @@ connector replaces the uninstall script in `~/ovenlight-connector` (where the in
 command and Install by hand put it) with its release's own, within a minute of the
 update's 10-minute trial passing (with updates off, the old script may still be there), so
 after that it deletes the copies. An uninstall script older than the running connector also brings the sleep
-alert, so run `ovenlight pilot-light alerts off` and give it two minutes to tell the
-relay first, or use the current release's script. If you ran the script from another
+alert, so turn the sleep alert off first ([Notifications](#notifications)), or use the
+current release's script. If you ran the script from another
 folder, or from a clone, and it is older than the current release, use the current
 release's, or delete the `copies` folder yourself: in
 `~/Library/Application Support/ovenlight` on a Mac, in
@@ -943,8 +943,8 @@ Each release from 1.0.1 on also stays in its own folder, such as
 in `allowed_signers` as it was at that release's tag. The release you updated from is in
 `ovenlight status`'s Last update line. To install an older release and stay on it, first
 run `ovenlight update off`, or the connector may move to the newest again. To go back to a
-release before Pilot Light, also run `ovenlight pilot-light alerts off` and give it two
-minutes to tell the relay, or the sleep alert stays armed. Check the download on a Mac
+release before Pilot Light, also turn the sleep alert off first
+([Notifications](#notifications)), or it stays armed. Check the download on a Mac
 or Linux with its version in place of `1.0.9`, and the Linux changes above:
 
 ```sh
@@ -1060,7 +1060,7 @@ that's only stopped starts again within a minute.
 - Restart: `Stop-ScheduledTask ovenlight; Start-ScheduledTask ovenlight`
 
 Leaving the connector stopped while the [sleep alert](#notifications) is on brings the alert,
-as a computer that sleeps does. To stop it without one, first run
-`ovenlight pilot-light alerts off` and give it two minutes to tell the relay. Once it's
+as a computer that sleeps does. To stop it without one, first turn
+the sleep alert off ([Notifications](#notifications)). Once it's
 running again, `ovenlight pilot-light alerts default` puts the alert back on its default
 (or `alerts on` turns it on).
