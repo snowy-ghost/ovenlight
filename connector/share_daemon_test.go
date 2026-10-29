@@ -2394,6 +2394,53 @@ func TestANameNeverGrantsAnotherPersonsDevices(t *testing.T) {
 	waitFor(t, func() bool { return keyDeleted(d, res.Invite.ID) }, "Sam's spent key to be deleted")
 }
 
+// A name taken while the key was minted refuses the invite, which stays recorded as
+// canceled with its key while the key can't be deleted, so the sync deletes it later.
+func TestANameTakenDuringTheMintKeepsTheKeyTracked(t *testing.T) {
+	d, f := testDaemon(t)
+	var deletes atomic.Bool
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && !deletes.Load() {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		f.Server.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(down.Close)
+	creds := f.TokenCredentials()
+	creds.BaseURL = down.URL
+	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), creds); err != nil {
+		t.Fatal(err)
+	}
+	f.BeforeCreateKey = func() {
+		d.sh.mu.Lock()
+		d.sh.st.Invites = append(d.sh.st.Invites, Invite{ID: "other", To: "Sam", Person: "pOther", App: "coach", State: inviteSent, Expires: time.Now().Add(time.Hour)})
+		d.sh.mu.Unlock()
+	}
+	_, err := d.mintInvite(Invite{ID: "mine", To: "Sam", Person: "pSam", App: "coach", RequestedBy: "terminal", Created: time.Now()})
+	if !errors.As(err, new(errNameTaken)) {
+		t.Fatalf("minted under a taken name: %v", err)
+	}
+	f.Mu.Lock()
+	key := f.Keys[len(f.Keys)-1]
+	f.Mu.Unlock()
+	d.sh.mu.Lock()
+	spent := d.sh.st.spentKeys()
+	d.sh.mu.Unlock()
+	if len(spent) != 1 || spent[0].ID != "mine" || spent[0].KeyID != key.ID {
+		t.Fatalf("the key nothing could delete isn't tracked: %+v", spent)
+	}
+	deletes.Store(true)
+	api, err := d.api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.deleteInviteKey(t.Context(), api, spent[0], true)
+	if !keyDeleted(d, "mine") {
+		t.Error("the key wasn't deleted once the API answered")
+	}
+}
+
 // A person's second device joins as the same person: apps see one user.
 func TestASecondDeviceIsTheSameUser(t *testing.T) {
 	d, _ := testDaemon(t)
@@ -3066,7 +3113,8 @@ func TestValidGuestName(t *testing.T) {
 	}
 }
 
-// An invite whose save failed is undone, so no one lists it as open or tags a device for it.
+// An invite whose save failed is undone, so no one lists it as open or tags a device for
+// it, and its key is deleted.
 func TestInviteUndoneWhenItsSaveFails(t *testing.T) {
 	d, _ := wireDaemon(t)
 	os.MkdirAll(d.stateDir, 0o700)
@@ -3077,9 +3125,9 @@ func TestInviteUndoneWhenItsSaveFails(t *testing.T) {
 	_, err2 := d.createGroupInvite("Family chat", "coach", "ovenlight")
 	os.Chmod(d.stateDir, 0o700)
 	d.sh.mu.Lock()
-	invites, groups := len(d.sh.st.Invites), len(d.sh.st.Groups)
+	list := slices.Concat(d.sh.st.Invites, d.sh.st.Groups)
 	d.sh.mu.Unlock()
-	if err1 == nil || err2 == nil || invites != 0 || groups != 0 {
-		t.Errorf("%v, %v: %d invites, %d groups", err1, err2, invites, groups)
+	if err1 == nil || err2 == nil || slices.ContainsFunc(list, Invite.open) || slices.ContainsFunc(list, func(inv Invite) bool { return inv.KeyID != "" }) {
+		t.Errorf("%v, %v: %+v", err1, err2, list)
 	}
 }

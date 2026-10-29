@@ -412,30 +412,31 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	// app and claim. It is recorded first: if tagging fails, the sync adds the tag. A group
 	// invite is no one's, so it tags no device ahead of its claim: a phone already here
 	// claims it through an app it holds. It goes in a list of its own (see Invite.Group).
-	if inv.Group {
+	// One refused as it's recorded is kept canceled with its key, so the sync deletes the
+	// key if it can't be deleted now.
+	var refused error
+	switch {
+	case inv.Group:
 		d.sh.st.Groups = append(d.sh.st.Groups, inv)
-	} else {
+	case d.sh.st.nameTaken(inv):
+		refused, inv.State = d.sh.st.nameTakenBy(inv.To), inviteCanceled
+		d.sh.st.Invites = append(d.sh.st.Invites, inv)
+	default:
 		inv.Devices = d.sh.st.otherDevicesOf(inv.Person, inv.App)
-		if d.sh.st.nameTaken(inv) {
-			err := d.sh.st.nameTakenBy(inv.To)
-			d.sh.mu.Unlock()
-			api.DeleteKey(ctx, key.ID)
-			return shareResult{}, err
-		}
 		d.sh.st.Invites = append(d.sh.st.Invites, inv)
 	}
 	err = d.sh.saveLocked()
-	if err != nil { // undone, so no one lists it as open or tags a device for it
-		mine := func(i Invite) bool { return i.ID == inv.ID }
-		d.sh.st.Invites, d.sh.st.Groups = slices.DeleteFunc(d.sh.st.Invites, mine), slices.DeleteFunc(d.sh.st.Groups, mine)
+	if refused == nil && err != nil { // undone, so no one lists it as open or tags a device for it
+		inv.State = inviteCanceled
+		d.sh.st.invite(inv.ID).State = inviteCanceled
 	}
 	names := map[string]string{}
 	for _, g := range d.sh.st.Guests {
 		names[g.DeviceID] = g.DeviceName
 	}
 	d.sh.mu.Unlock()
-	if err != nil {
-		api.DeleteKey(ctx, key.ID)
+	if err = cmp.Or(refused, err); err != nil {
+		d.deleteInviteKey(ctx, api, inv, false)
 		return shareResult{}, err
 	}
 	log.Printf("invite %s for %q to %s: key %s, expires %s, review %v, group %v (requested by %s)", inv.ID, inv.To, inv.App, key.ID,
