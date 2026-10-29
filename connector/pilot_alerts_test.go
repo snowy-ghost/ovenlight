@@ -69,18 +69,19 @@ func TestSleepAlertDefaultByBatteryAndLid(t *testing.T) {
 		t.Fatalf("back to the default: %d check-ins, watched %q, alerts %v", beats(), d.pilot.st.Watched, v.Alerts)
 	}
 
-	// Set up as a server since (disablesleep), the laptop's alert comes on within the hour.
+	// Set up as a server since (disablesleep), the laptop's alert comes on within the hour,
+	// past the one more empty check-in that follows the watch's end.
 	laptop.Store(false)
 	for clock.now().Before(wireT0.Add(time.Hour - time.Minute)) {
 		clock.add(time.Minute)
 		d.heartbeat()
 	}
-	if beats() != 2 {
+	if beats() != 3 {
 		t.Fatal("asked about the lid again within the hour")
 	}
 	clock.add(time.Minute)
 	d.heartbeat()
-	if v := d.pilot.view(); beats() != 3 || d.pilot.st.Watched == "" || !v.Alerts || !v.AlertsDefault {
+	if v := d.pilot.view(); beats() != 4 || d.pilot.st.Watched == "" || !v.Alerts || !v.AlertsDefault {
 		t.Fatalf("an hour on: %d check-ins, alerts %v", beats(), v.Alerts)
 	}
 	if n := checks.Load(); n != 2 {
@@ -411,7 +412,8 @@ func TestAllClear(t *testing.T) {
 		t.Fatal("a retry changed its collapse key")
 	}
 
-	// Failing all day, it's tried at 0, 5, 15, 35, 75, 155, 315, 635 and 1275 minutes.
+	// Failing all day, it's tried at 0, 5, 15, 35, 75, 155, 315, 635, 1275 and, the last
+	// try inside its day, 1435 minutes.
 	alerted(at + 7200)
 	relay.setResult(phone.token, push.Result{Status: push.StatusFailed, Passing: true})
 	step(heartbeatEvery)
@@ -420,8 +422,8 @@ func TestAllClear(t *testing.T) {
 		clock.add(time.Minute)
 		d.allClear(ctx)
 	}
-	if n := len(sends()) - before; n != 9 {
-		t.Fatalf("tries in two days of failures: %d, not 9", n)
+	if n := len(sends()) - before; n != 10 {
+		t.Fatalf("tries in two days of failures: %d, not 10", n)
 	}
 
 	// The alert turned off still sends the all-clear owed, as the alert it follows went,

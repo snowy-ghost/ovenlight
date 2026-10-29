@@ -473,7 +473,12 @@ func (d *daemon) allClear(ctx context.Context) {
 	if p.st.AllClear == nil || p.st.AllClear.ID != owed.ID {
 		return // a newer one replaced it
 	}
-	p.upNext, p.upWait = now.Add(p.upWait), 2*p.upWait
+	// The day's last try lands inside it.
+	next = now.Add(p.upWait)
+	if last := owed.Until.Add(-allClearWait); now.Before(last) && next.After(last) {
+		next = last
+	}
+	p.upNext, p.upWait = next, 2*p.upWait
 	if err := p.saveLocked(func(st *pilotState) {
 		left := *st.AllClear
 		left.To = again
