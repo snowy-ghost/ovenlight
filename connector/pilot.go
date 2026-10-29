@@ -55,9 +55,11 @@ const (
 	// alert, so a restart or an update brings none, and one that never comes back, as at
 	// a FileVault Mac's login window, brings it then.
 	restartGrace = 15 * time.Minute
-	// endedWait is how long after a request that ended the relay's watch the connector
-	// asks once more (see Ended): past the 15 minutes an alarm on the relay's platform may
-	// run, a send that request overtook has landed.
+	// endedWait is how long after the answer to a request that ended the relay's watch the
+	// connector asks once more (see Ended), by when a send that request overtook has
+	// landed. That rests on an assumption no source here confirms: that Cloudflare ends a
+	// Durable Object alarm's run within 15 minutes of wall-clock time, since the relay's
+	// push fetches carry no timeout of their own.
 	endedWait = 15 * time.Minute
 	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
 	// every minute while the relay may hold a watch, or else askRenewal's hourly ask,
@@ -123,8 +125,8 @@ type pilotState struct {
 	// answers one or refuses it: one with no answer may have reached the relay and armed
 	// the watch (see mayWatch).
 	Unanswered *sentCheckIn `json:"unanswered,omitempty"`
-	// Ended is the empty check-in or stop that last ended the relay's watch, until the
-	// relay answers one more empty check-in endedWait after it: the relay's alarm may have
+	// Ended is the empty check-in or stop that last ended the relay's watch, at its answer,
+	// until the relay answers one more empty check-in endedWait after that: the relay's alarm may have
 	// been sending the watch's alert as it landed, and delivered it after the answer.
 	Ended *sentCheckIn `json:"ended,omitempty"`
 	// Sent is when the connector sent its last check-in, kept as it stops, so the next
@@ -1484,7 +1486,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		}
 		st.Ended = nil
 		if len(down) == 0 && st.mayWatch() != "" {
-			st.Ended = &sentCheckIn{Proof: proof, At: now}
+			st.Ended = &sentCheckIn{Proof: proof, At: p.now().Round(0)} // the answer's time
 		}
 		st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
 		if watching {

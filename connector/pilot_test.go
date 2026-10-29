@@ -2249,6 +2249,38 @@ func TestTheEndedAsksAllClearGoesWhereTheAlertWent(t *testing.T) {
 	}
 }
 
+// The ask after a watch's end waits endedWait from the answer of the empty check-in that
+// ended it, however long that took to come.
+func TestTheEndedAskWaitsFromTheAnswer(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	setAlerts(d.pilot, false)
+	clock.add(time.Minute)
+	relay.mu.Lock()
+	relay.refuseFor = func(string) *push.Error {
+		clock.add(2 * time.Minute) // a slow answer
+		return nil
+	}
+	relay.mu.Unlock()
+	d.heartbeat() // the empty check-in that ends the watch
+	relay.mu.Lock()
+	relay.refuseFor = nil
+	relay.mu.Unlock()
+	beats := len(relay.calls("/v1/heartbeat"))
+	clock.add(endedWait - time.Minute)
+	d.heartbeat()
+	if n := len(relay.calls("/v1/heartbeat")) - beats; n != 0 {
+		t.Fatalf("asked %d times %v after the answer", n, endedWait-time.Minute)
+	}
+	clock.add(time.Minute)
+	d.heartbeat()
+	if n := len(relay.calls("/v1/heartbeat")) - beats; n != 1 {
+		t.Fatalf("asked %d times endedWait after the answer", n)
+	}
+}
+
 // The loop's ticks come a little early or late, and a wait of whole ticks still ends on
 // the tick it's due, not the one after.
 func TestCheckInOnTheTickItsDue(t *testing.T) {
