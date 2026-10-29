@@ -504,7 +504,7 @@ ovenlight pilot-light alerts quiet 23:00-07:00
 ```
 
 `ovenlight pilot-light alerts quiet off` ends them. Both settings change only while the
-computer is online, since the connector holds them.
+connector runs, and from your phone only while the computer is online.
 
 One Pilot Light purchase covers 10 computers. A computer takes a place the first time it
 uses the purchase, and the place frees 30 days after that computer last reached the relay.
@@ -920,8 +920,10 @@ Each release from 1.0.1 on also stays in its own folder, such as
 `https://downloads.ovenlight.app/connector/1.0.9/`, with its checksums signed by the keys
 in `allowed_signers` as it was at that release's tag. The release you updated from is in
 `ovenlight status`'s Last update line. To install an older release and stay on it, first
-run `ovenlight update off`, or the connector may move to the newest again. Check it on a
-Mac or Linux with its version in place of `1.0.9`, and the Linux changes above:
+run `ovenlight update off`, or the connector may move to the newest again. To go back to a
+release before Pilot Light, also run `ovenlight pilot-light alerts off` and give it two
+minutes to tell the relay, or the sleep alert stays armed. Check the download on a Mac
+or Linux with its version in place of `1.0.9`, and the Linux changes above:
 
 ```sh
 mkdir -p ~/ovenlight-connector && cd ~/ovenlight-connector
