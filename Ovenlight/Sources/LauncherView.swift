@@ -452,12 +452,7 @@ struct AddAppView: View {
                 } else {
                     Section {
                         Text(AppAddress.signInFirst)
-                        if !node.ownerEnabled {
-                            Button("Use My Own Computers") {
-                                node.enableOwner()
-                                dismiss()
-                            }
-                        } else if case .needsLogin(let url) = node.state {
+                        if case .needsLogin(let url) = node.state {
                             Button("Sign In to Your Computers") { router.present(.login(url)) }
                         } else if node.state == .awaitingApproval {
                             Button(ConnectionCopy.approveDevice) { router.present(.approve) }
