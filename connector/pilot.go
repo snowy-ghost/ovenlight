@@ -1080,11 +1080,12 @@ func (d *daemon) heartbeatLoop() {
 // process exits.
 func (d *daemon) untilStop(timeout time.Duration) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	stopping, ending := d.stopping(), d.pilot.ending
 	go func() {
 		select {
-		case <-d.stopping():
+		case <-stopping:
 			cancel()
-		case <-d.pilot.ending:
+		case <-ending:
 			cancel()
 		case <-ctx.Done():
 		}
