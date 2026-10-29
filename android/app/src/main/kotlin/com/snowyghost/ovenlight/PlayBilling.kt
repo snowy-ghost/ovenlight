@@ -57,14 +57,14 @@ class PlayBilling(context: Context, private val updated: (PurchaseUpdate) -> Uni
         // Play answered without the product: it isn't sold to this phone's account.
         details ?: return PlayPlans.Failed(BillingProblem.Unavailable)
         this.details = details
-        return PlayPlans.Found(PilotLightPlans.from(
+        return PilotLightPlans.answer(
             details.subscriptionOfferDetails.orEmpty().map { offer ->
                 PilotLightPlans.Offer(
                     offer.basePlanId, offer.offerId, offer.offerToken,
                     offer.pricingPhases.pricingPhaseList.map { PilotLightPlans.Phase(it.formattedPrice, it.priceAmountMicros, it.billingPeriod) },
                 )
             },
-        ))
+        )
     }
 
     override suspend fun purchases(): List<PlayPurchase>? {

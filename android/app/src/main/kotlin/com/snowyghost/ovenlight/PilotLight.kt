@@ -249,6 +249,10 @@ object PilotLightPlans {
         val renews = offer.phases.lastOrNull() ?: return@mapNotNull null
         PilotLightPlan(basePlan, renews.price, renews.period, offer.phases.firstOrNull { it.micros == 0L }?.period, offer.token)
     }.sortedBy { listOf("yearly", "monthly").indexOf(it.basePlan).let { index -> if (index < 0) 2 else index } }
+
+    /** What Play's [offers] come to: with no plan this account can have, Pilot Light isn't sold here. */
+    fun answer(offers: List<Offer>): PlayPlans =
+        from(offers).takeIf { it.isNotEmpty() }?.let(PlayPlans::Found) ?: PlayPlans.Failed(BillingProblem.Unavailable)
 }
 
 /** What covers the owner, as the Pilot Light screen shows it. */
