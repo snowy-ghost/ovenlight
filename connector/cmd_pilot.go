@@ -230,7 +230,7 @@ func savedWatch(stateDir string) (proof, connector string, err error) {
 	}
 	var st pilotState
 	if json.Unmarshal(data, &st) != nil {
-		return "", "", nil // a damaged state names no watch to stop
+		st = salvagePilot(data) // what reads of it, as openPilot keeps
 	}
 	return st.mayWatch(), st.Connector, nil
 }
@@ -336,16 +336,20 @@ func pilotLine(v *pilotView) string {
 		return "Pilot Light: the running connector predates it; restart it."
 	}
 	devices := plural(v.Devices, "phone") + " registered"
-	var alert string
+	// Without Pilot Light, the setting is what applies once it's on.
+	alert := "the sleep alert is "
+	if !v.Active {
+		alert = "with it, the sleep alert will be "
+	}
 	switch {
 	case v.Alerts && v.AlertsDefault:
-		alert = "the sleep alert is on (the default, since this computer isn't a laptop that sleeps when closed)"
+		alert += "on (the default, since this computer isn't a laptop that sleeps when closed)"
 	case v.Alerts:
-		alert = "the sleep alert is on"
+		alert += "on"
 	case v.AlertsDefault:
-		alert = "the sleep alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on)"
+		alert += "off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on)"
 	default:
-		alert = "the sleep alert is off (`ovenlight pilot-light alerts on` turns it on)"
+		alert += "off (`ovenlight pilot-light alerts on` turns it on)"
 	}
 	switch {
 	case v.SleepWatchedElsewhere:

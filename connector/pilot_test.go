@@ -1807,8 +1807,9 @@ func TestUninstallingAStoppedConnectorStopsTheWatch(t *testing.T) {
 	relay := newFakeRelay(t)
 	t.Setenv("OVENLIGHT_DEV", "1")
 	t.Setenv("OVENLIGHT_RELAY_URL", relay.URL)
-	// It only reads the state: none is made where none was, and a damaged one stays.
-	for _, saved := range []string{"", "{", `{"connector": "c1"}`, `{"watched": "proof1", "connector": "c1"}`} {
+	// It only reads the state: none is made where none was, and a damaged one stays, read
+	// as openPilot reads it.
+	for _, saved := range []string{"", "{", `{"connector": "c1"}`, `{"watched": "proof1", "connector": "c1"}`, `{"watched": "proof2", "connector": "c2", "lastAt": "soon"}`} {
 		state := t.TempDir()
 		path := filepath.Join(state, "pilot-light.json")
 		if saved != "" {
@@ -1827,7 +1828,7 @@ func TestUninstallingAStoppedConnectorStopsTheWatch(t *testing.T) {
 		}
 	}
 	stops := relay.calls("/v1/heartbeat/stop")
-	if len(stops) != 1 || stops[0].Body["proof"] != "proof1" || stops[0].Body["connector"] != "c1" {
+	if len(stops) != 2 || stops[0].Body["proof"] != "proof1" || stops[0].Body["connector"] != "c1" || stops[1].Body["proof"] != "proof2" || stops[1].Body["connector"] != "c2" {
 		t.Fatalf("stops = %+v", stops)
 	}
 }
@@ -2302,7 +2303,8 @@ func TestPilotLine(t *testing.T) {
 		nil: "predates it",
 		{}:  "Pilot Light: off.",
 		// Alert settings changed before a purchase show they took.
-		{Quiet: &quietHours{"23:00", "07:00"}}:                   "under Settings. The sleep alert is off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
+		{Quiet: &quietHours{"23:00", "07:00"}}:                   "under Settings. With it, the sleep alert will be off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
+		{Alerts: true, AlertsDefault: true}:                      "under Settings. With it, the sleep alert will be on (the default, since this computer isn't a laptop that sleeps when closed).",
 		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 phone registered.",
 		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (`ovenlight pilot-light alerts on` turns it on), 2 phones",
 		{Refused: true, Expires: &exp, Devices: 2}:               "no longer takes the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",

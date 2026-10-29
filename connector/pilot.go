@@ -55,6 +55,10 @@ const (
 	// alert, so a restart or an update brings none, and one that never comes back, as at
 	// a FileVault Mac's login window, brings it then.
 	restartGrace = 15 * time.Minute
+	// endedWait is how long after a request that ended the relay's watch the connector
+	// asks once more (see Ended): past the 15 minutes an alarm on the relay's platform may
+	// run, a send that request overtook has landed.
+	endedWait = 15 * time.Minute
 	// refusedWhile is how long a run of refusals is asked on from its start: a check-in
 	// every minute while the relay may hold a watch, or else askRenewal's hourly ask,
 	// which bypasses hold. A day after the first look at a held alert the relay forgets
@@ -118,6 +122,10 @@ type pilotState struct {
 	// answers one or refuses it: one with no answer may have reached the relay and armed
 	// the watch (see mayWatch).
 	Unanswered *sentCheckIn `json:"unanswered,omitempty"`
+	// Ended is the empty check-in or stop that last ended the relay's watch, until the
+	// relay answers one more empty check-in endedWait after it: the relay's alarm may have
+	// been sending the watch's alert as it landed, and delivered it after the answer.
+	Ended *sentCheckIn `json:"ended,omitempty"`
 	// Sent is when the connector sent its last check-in, kept as it stops, so the next
 	// process waits out the relay's minute since (see openPilot).
 	Sent time.Time `json:"sent,omitzero"`
@@ -128,7 +136,7 @@ type pilotState struct {
 	Refusal *refusal `json:"refusal,omitempty"`
 }
 
-// sentCheckIn is a check-in that watches, under Proof, sent At with quiet hours to
+// sentCheckIn is a check-in under Proof, sent At: one that watches with quiet hours to
 // QuietUntil (zero for none), or the latest of these over a run with no answer.
 type sentCheckIn struct {
 	Proof      string    `json:"proof"`
@@ -465,9 +473,10 @@ func (p *pilot) hold(proof string) error {
 func (p *pilot) heldLocked(proof string) bool { return proof != "" && p.unpaid == proof && !p.ask }
 
 // paid notes how the relay answered a request under proof: a 402 not_subscribed is kept,
-// and anything it took clears one, letting the heartbeat and the mailbox go again. Any
-// answer about the stored purchase is the one a phone handing it on asked for (ask), but
-// for the relay's failure or its rate limit, after which askRenewal asks again.
+// and anything it took clears one, letting the heartbeat, the mailbox and at once the
+// all-clear owed go again. Any answer about the stored purchase is the one a phone
+// handing it on asked for (ask), but for the relay's failure or its rate limit, after
+// which askRenewal asks again.
 func (p *pilot) paid(proof string, err error) {
 	var e *push.Error
 	answered := err == nil || errors.As(err, &e) && e.Status < 500 && e.Status != http.StatusTooManyRequests
@@ -484,7 +493,7 @@ func (p *pilot) paid(proof string, err error) {
 		p.unpaid = proof
 		p.refuseLocked(proof)
 	case err == nil && p.unpaid == proof:
-		p.unpaid = ""
+		p.unpaid, p.upNext, p.upWait = "", time.Time{}, allClearWait
 		if !p.mayHoldLocked(proof, p.now()) {
 			p.pokeHeartbeat() // held until now (see heartbeat)
 		}
@@ -609,12 +618,9 @@ func (p *pilot) setProof(proof string) error {
 		}
 		return nil
 	}
-	st := p.st
-	st.Proof, st.Until = proof, nil
-	if err := jsonfile.Save(p.path, st); err != nil {
+	if err := p.saveLocked(func(st *pilotState) { st.Proof, st.Until = proof, nil }); err != nil {
 		return err
 	}
-	p.st = st
 	p.ask, p.heard = true, time.Time{}
 	p.pokeHeartbeat()
 	p.pokeMailbox()
@@ -1179,7 +1185,10 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	proof, held := p.st.Proof, p.heldLocked(p.st.Proof)
 	watched, last, refused, full := p.st.mayWatch(), p.lastBeat, p.refused, p.lineFull
 	armed, awake, stopFailed := p.armedLocked(now), p.wake.awake, p.stopFailed
-	quiet := p.st.Quiet
+	quiet, ended := p.st.Quiet, p.st.Ended
+	if ended != nil && p.heldLocked(ended.Proof) {
+		ended = nil // the relay answers nothing more under it
+	}
 	// A refusal while the relay may hold a watch can be its own fault, a bad version or
 	// one rolled back, a 402 included, so it's asked again a minute on, as a failure is,
 	// inside the relay's grace, and the purchase's hold waits. That goes on until the
@@ -1201,6 +1210,11 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	owners := sealable(devices)
 	want := usable && on && len(owners) > 0
 	line := lineKey(proof, owners)
+	if !want && watched == "" && ended != nil {
+		if wait := now.Sub(ended.At); wait < 0 || wait >= endedWait {
+			watched = ended.Proof // asked once more, as a watch is ended
+		}
+	}
 	again := time.Hour
 	if mayHold {
 		again = time.Minute
@@ -1466,6 +1480,10 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		if len(down) > 0 && len(held) == len(down) {
 			p.lineFull = line
 		}
+		st.Ended = nil
+		if len(down) == 0 && st.mayWatch() != "" {
+			st.Ended = &sentCheckIn{Proof: proof, At: now}
+		}
 		st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
 		if watching {
 			st.Watched, st.Took = proof, now
@@ -1499,10 +1517,10 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		}
 		if len(down) == 0 {
 			// A refused stop can be the relay's own fault too, so the watch it may hold
-			// stays, and the stop goes again each minute, until the run passes
-			// refusedWhile or another purchase is watching.
+			// stays, and the stop goes again each minute, as does the ask after one
+			// (Ended), until the run passes refusedWhile or another purchase is watching.
 			if elsewhere || now.Sub(st.Refusal.At) >= refusedWhile {
-				st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
+				st.Watched, st.Took, st.QuietUntil, st.Unanswered, st.Ended = "", time.Time{}, time.Time{}, nil, nil
 			}
 		} else {
 			st.Unanswered = prior // the relay armed nothing with this one
@@ -1599,13 +1617,15 @@ func (p *pilot) stopWatch() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.cut = false
-	st := p.st
-	st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
-	p.oweAllClearLocked(&st, alertedAt, 0, p.now().Round(0)) // as a check-in's answer would
-	if err := jsonfile.Save(p.path, st); err != nil {
+	now := p.now().Round(0)
+	if err := p.saveLocked(func(st *pilotState) {
+		st.Watched, st.Took, st.QuietUntil, st.Unanswered = "", time.Time{}, time.Time{}, nil
+		st.Ended = &sentCheckIn{Proof: watched, At: now}
+		p.oweAllClearLocked(st, alertedAt, 0, now) // as a check-in's answer would
+	}); err != nil {
 		return err
 	}
-	p.st, p.acked = st, st.AlertedAt
+	p.acked = p.st.AlertedAt
 	return nil
 }
 
