@@ -47,7 +47,8 @@ puts the app on your phone and on the phone of anyone you invite, and it opens w
 the phone is online, at home or away.
 
 Your computer is the server. The app and its data stay on it and off the public internet,
-and your apps open while it's on and awake. It can be your laptop or a computer at home
+except what you send through [Pilot Light](https://ovenlight.app/privacy#pilot-light), if you
+subscribe, sealed for the people it's meant for. Your apps open while it's on and awake. It can be your laptop or a computer at home
 that stays on. If you can't keep one at home, [a server you rent](#where-your-apps-run)
 works too. You install Ovenlight's connector on it and sign up for a Tailscale account,
 which is free for personal use. The people you share with only install Ovenlight on their
