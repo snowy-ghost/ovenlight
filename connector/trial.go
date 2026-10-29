@@ -43,6 +43,9 @@ type updateTrial struct {
 	Starts int `json:"starts"`
 	// Started is To's last counted start: a Windows boot after it stands in for a clean stop.
 	Started time.Time `json:"started,omitzero"`
+	// Watched is whether the relay's watch for the sleep alert was armed at the swap: To's
+	// heartbeat loop must then try a check-in within the trial.
+	Watched bool `json:"watched,omitempty"`
 }
 
 // serviceStart reports whether args (os.Args[1:]) start the connector as the installed
@@ -59,9 +62,10 @@ var serviceTrial *trial
 // as the service. It runs quietFor of time awake from the start, before flag parsing, so
 // a release that hangs while starting is caught too. It passes when the daemon is up,
 // every app recorded at the swap has served again with its node logged in, the binary
-// has verified the index that brought it, and its updater polls. Otherwise .prev comes
-// back: at the deadline, or by backstop when the trial can't end there, as when the
-// daemon deadlocks or the updater doesn't poll.
+// has verified the index that brought it, its updater polls, and, when the sleep alert's
+// watch was armed at the swap, its heartbeat loop has tried a check-in. Otherwise .prev
+// comes back: at the deadline, or by backstop when the trial can't end there, as when
+// the daemon deadlocks or the updater doesn't poll.
 type trial struct {
 	rec  updateTrial
 	dir  string // the state folder, the binary's bin/..
@@ -294,6 +298,9 @@ func (t *trial) tick() bool {
 		return false
 	}
 	err := t.failure(d)
+	if err == errHeartbeatHeld {
+		return false
+	}
 	// A pass holds the updater's lock, taken before the trial's as poll takes them, and
 	// needs its loop to have polled within the last 3 minutes awake, which a clock set back
 	// can't fake: a release whose updater hangs holding the lock, or never polls, would
@@ -402,17 +409,52 @@ func (t *trial) failure(d *daemon) error {
 		return fmt.Errorf("%s's updater didn't start", t.rec.To)
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	var missing []string
 	for _, slug := range t.rec.Apps {
 		if !t.served[slug] {
 			missing = append(missing, slug)
 		}
 	}
+	t.mu.Unlock()
 	if len(missing) > 0 {
 		return fmt.Errorf("%s didn't serve again with its node logged in within %s's trial", strings.Join(missing, ", "), t.rec.To)
 	}
+	// A watch armed at the swap goes off unless the heartbeat loop keeps it, so the loop
+	// must have tried a check-in in this process: lastBeat starts at the last one sent
+	// before it. One the relay refuses or can't take counts, so an outage keeps the
+	// release, and so does none while every app's node is signed out, which holds them on
+	// purpose. A loop that hangs holding its lock is left to the backstop.
+	if t.rec.Watched && !d.signedOut(t.now()) {
+		p := d.pilot
+		if !p.mu.TryLock() {
+			return errHeartbeatHeld
+		}
+		tried := !p.lastBeat.Equal(p.st.Sent)
+		p.mu.Unlock()
+		if !tried {
+			return fmt.Errorf("%s didn't check in for the sleep alert within its trial, so the relay's watch would have sent it", t.rec.To)
+		}
+	}
 	return nil
+}
+
+// errHeartbeatHeld is failure's answer while the heartbeat loop holds Pilot Light's lock:
+// the trial waits, as for the updater's.
+var errHeartbeatHeld = errors.New("the heartbeat loop holds Pilot Light's lock")
+
+// sleepWatchArmed reports whether the relay's watch for the sleep alert is armed, as the
+// swap records it: the alert is on, and the relay took a check-in that watches within the
+// two check-ins and a minute it waits, or its quiet hours hold the alert later.
+func (d *daemon) sleepWatchArmed(now time.Time) bool {
+	on, _ := d.pilot.alertsOn()
+	p := d.pilot
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	took := p.took
+	if p.quietUntil.After(took) {
+		took = p.quietUntil
+	}
+	return on && p.st.Watched != "" && now.Sub(took) < 2*p.every+time.Minute
 }
 
 // servesLoggedIn reports whether an app's node serves with its node logged in.
