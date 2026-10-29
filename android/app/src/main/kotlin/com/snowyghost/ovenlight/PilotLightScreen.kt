@@ -291,7 +291,8 @@ private fun Computers(state: PilotLightScreenState) {
                                 }) {
                                     Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE)
+                                    // Announced as it turns to Copied, which Android 12 and earlier don't confirm.
+                                    Text(if (copied) PilotLightCopy.COPIED else PilotLightCopy.COPY_LINE, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                                 }
                             }
                         }
@@ -301,15 +302,15 @@ private fun Computers(state: PilotLightScreenState) {
             }
         }
     }
-    sheetFor?.let { host ->
+    // Only while Pilot Light is on and the computer has its sleep alert; one that closed for
+    // losing either stays closed when it comes back.
+    val shown = sheetFor?.takeIf { state.active && (state.computers[it] as? PilotLightComputer.Status)?.status?.sleepAlert != null }
+    LaunchedEffect(shown) { if (shown == null) sheetFor = null }
+    shown?.let { host ->
         // However it closes, the screen leaving included.
         DisposableEffect(host) { onDispose { state.alertSheetClosed(host) } }
-        val status = (state.computers[host] as? PilotLightComputer.Status)?.status
-        val alert = status?.sleepAlert
-        if (alert == null || !state.active) {
-            sheetFor = null
-            return@let
-        }
+        val status = (state.computers[host] as? PilotLightComputer.Status)?.status ?: return@let
+        val alert = status.sleepAlert ?: return@let
         ModalBottomSheet(onDismissRequest = { sheetFor = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), dragHandle = { SheetDragHandle() }) {
             SleepAlertSheet(
                 PilotLightCopy.computer(status.computer, state.appsOn(host)), PilotLightCopy.computerFirst(status.computer, state.appsOn(host)),

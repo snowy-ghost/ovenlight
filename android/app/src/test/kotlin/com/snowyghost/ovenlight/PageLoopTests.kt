@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import android.Manifest
+import android.content.Intent
 import android.net.Uri
 import android.webkit.PermissionRequest
 import android.webkit.WebResourceRequest
@@ -48,6 +49,7 @@ class PageLoopTests {
     private val edges = PageEdges(
         app, WebView(activity), activity, scope, MutableStateFlow(false), lifecycle, capture, isShown = { true },
         home = {}, stopDownloads = { downloadsStopped += 1 }, controlHosts = { NavigationPolicy.tailscalePages },
+        inStarter = { false },
     )
 
     @get:Rule
@@ -143,7 +145,8 @@ class PageLoopTests {
         go("https://example.com/?4")
         assertSame("and isn't replaced", asked, edges.dialog.value)
         go("https://example.com/tapped", tapped = true)
-        assertEquals("a link the person taps opens every time", 1, opened())
+        assertEquals("nor does a tapped link, which a script can click", 0, opened())
+        assertSame(asked, edges.dialog.value)
 
         edges.quietDialogs()
         edges.dismiss(asked)
@@ -198,6 +201,40 @@ class PageLoopTests {
         go("mailto:sam@example.com", tapped = true)
         assertEquals("stopped, the page opens no other app", 0, opened())
         assertNull("nor asks", edges.dialog.value)
+    }
+
+    /**
+     * A tapped link to another site counts in the run as the page's own trips do: a script that
+     * clicks one as each tab closes is asked about from the fourth, and once the person stops
+     * the page, no site opens, nor an intent: link's page.
+     */
+    @Test
+    fun testSiteLinksCountWithThePagesDialogs() {
+        repeat(3) {
+            go("https://example.com/", tapped = true)
+            assertEquals(1, opened())
+            edges.inFront()
+        }
+        go("https://example.com/", tapped = true)
+        assertEquals("the fourth in a row asks first", 0, opened())
+        val asked = edges.dialog.value as PageEdges.Dialog.OpenSite
+        edges.quietDialogs()
+        edges.dismiss(asked)
+        go("https://example.com/", tapped = true)
+        go("intent://example.com/#Intent;scheme=https;end", tapped = true)
+        assertEquals("stopped, the page opens no other site", 0, opened())
+        assertNull("nor asks", edges.dialog.value)
+    }
+
+    /** Other apps and the page's tabs open in tasks of their own, so Recents never brings one back under Ovenlight's card past the unlock. */
+    @Test
+    fun testOtherAppsAndSitesOpenInTasksOfTheirOwn() {
+        for (link in listOf("tel:+15555550100", "https://example.com/")) {
+            go(link, tapped = true)
+            val started = shadowOf(activity).nextStartedActivity
+            assertTrue(link, started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+            edges.inFront()
+        }
     }
 
     /** An intent: link to a web page opens it as a plain link to it does, through the same checks. */

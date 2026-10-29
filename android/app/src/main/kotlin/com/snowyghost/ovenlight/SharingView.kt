@@ -1148,7 +1148,11 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(painterResource(if (copied) R.drawable.ic_check else R.drawable.ic_content_copy), contentDescription = null)
-                        Text(stringResource(if (copied) R.string.sharing_copied else R.string.sharing_copy_link), style = MaterialTheme.typography.titleMedium)
+                        // Announced as it turns to Copied, which Android 12 and earlier don't confirm.
+                        Text(
+                            stringResource(if (copied) R.string.sharing_copied else R.string.sharing_copy_link), style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
                     }
                 }
             }

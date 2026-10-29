@@ -17,6 +17,7 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/logpolicy"
+	"tailscale.com/tsnet"
 	"tailscale.com/types/key"
 )
 
@@ -60,6 +61,27 @@ func TestAClosedNodeNeverStarts(t *testing.T) {
 		t.Fatalf("a new node for the same membership: %v", err)
 	}
 	again.Close()
+}
+
+// A peer that has just left the netmap is no longer one tsnet's dialer finds, so it
+// would dial the address out the phone's own network: a tailnet address goes only
+// through the node's netstack, and a node that hasn't started has none to dial.
+func TestATailnetAddressIsDialedOnlyThroughTheNetstack(t *testing.T) {
+	srv := &tsnet.Server{Dir: t.TempDir(), ControlURL: "http://127.0.0.1:1", Ephemeral: true, Logf: func(string, ...any) {}}
+	defer srv.Close()
+	n := &Node{srv: srv}
+	for _, s := range []string{"100.101.102.103:80", "[fd7a:115c:a1e0::9]:443"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		c, err := n.dial(ctx, netip.MustParseAddrPort(s))
+		cancel()
+		if err == nil {
+			c.Close()
+			t.Errorf("%s connected", s)
+		}
+		if srv.Sys() != nil {
+			t.Fatalf("%s went through tsnet's dialer, which starts the node", s)
+		}
+	}
 }
 
 // unhashable stands for tailscale.com/client/local's error for an answer other than 200.

@@ -1,7 +1,5 @@
 package com.snowyghost.ovenlight
 
-import android.os.Build
-import android.security.KeyStoreException
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import com.snowyghost.ovenlight.core.Core
 import java.io.File
@@ -150,15 +148,17 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
     private fun opened(host: String, saved: Saved): ByteArray? = runCatching { open(host, saved) }.getOrNull()
 
     /**
-     * [key] sealed under [host]. A key refused twice is missing (as before the first key) or
-     * broken for good, so a new one takes its place: the keys sealed under the old one open no
-     * more, and each app makes and registers a new key as it would a first.
+     * [key] sealed under [host]. A key refused twice, and not with Keystore's word that the
+     * refusal may pass, is missing (as before the first key) or broken for good, so a new one
+     * takes its place: the keys sealed under the old one open no more, and each app makes and
+     * registers a new key as it would a first.
      */
     private fun sealed(key: ByteArray, host: String): ByteArray {
-        repeat(2) {
+        repeat(2) { tries ->
             try {
                 return seal.seal(key, host)
-            } catch (_: GeneralSecurityException) {
+            } catch (refusal: GeneralSecurityException) {
+                if (tries == 1 && refusal.mayPass()) throw refusal
             }
         }
         seal.newKey()
@@ -184,7 +184,3 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         private val json = Json { ignoreUnknownKeys = true }
     }
 }
-
-/** Whether Keystore says this refusal may pass, which it can say from Android 13. */
-private fun Throwable.mayPass(): Boolean =
-    Build.VERSION.SDK_INT >= 33 && generateSequence(this) { it.cause }.any { it is KeyStoreException && it.isTransientFailure }

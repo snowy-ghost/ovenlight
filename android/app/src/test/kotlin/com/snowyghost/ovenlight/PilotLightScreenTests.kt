@@ -4,8 +4,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -65,6 +68,8 @@ class PilotLightScreenTests {
         composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = active, boughtHere = true, plans = listOf(yearly), computers = computers), onBack = {}) } }
         assertShows(PilotLightCopy.COPY_LINE)
         composeRule.onAllNodesWithText(PilotLightCopy.COPY_LINE).assertCountEquals(1)
+        composeRule.onNodeWithText(PilotLightCopy.COPY_LINE).performScrollTo().performClick()
+        composeRule.onNodeWithText(PilotLightCopy.COPIED).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         active = true
         assertLacks(PilotLightCopy.COPY_LINE)
     }
@@ -294,6 +299,20 @@ class PilotLightScreenTests {
             """{"quiet":{"from":"23:00","to":"07:00"}}""",
             SleepAlertChange(SleepAlert(on = false), SleepAlert(on = true, byDefault = true, quiet = QuietHours.NIGHT)).body.toString(),
         )
+    }
+
+    /** The sheet closes as Pilot Light lapses, and stays closed when it comes back. */
+    @Test
+    fun testTheSleepAlertSheetClosesAsPilotLightLapses() {
+        var state by mutableStateOf(PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true)), appsOn = { listOf("Recipes") }))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        openSheet()
+        assertShows(PilotLightCopy.QUIET_HOURS)
+        state = state.copy(active = false)
+        assertLacks(PilotLightCopy.QUIET_HOURS)
+        state = state.copy(active = true)
+        assertShows(PilotLightCopy.SLEEP_ALERT)
+        assertLacks(PilotLightCopy.QUIET_HOURS)
     }
 
     /** Under the switch, while the owner never set it, why it's on or off. Quiet hours name the computer's time when it isn't the phone's. */

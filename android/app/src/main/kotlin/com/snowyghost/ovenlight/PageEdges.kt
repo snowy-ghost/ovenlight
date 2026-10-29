@@ -123,6 +123,8 @@ class PageEdges(
     private val stopDownloads: () -> Unit,
     /** Tailscale's pages and every network's control server (NodeManager.controlHosts): a page never sends the person to them. */
     private val controlHosts: () -> Set<String>,
+    /** The page is a starter copy, whose invite is still being claimed ([NavigationPolicy.decide]); a Keep Warm copy of a live app is not. */
+    private val inStarter: () -> Boolean,
 ) {
     /** A dialog the page or Ovenlight shows over the page, one at a time. */
     sealed class Dialog {
@@ -187,7 +189,7 @@ class PageEdges(
     /** The page's client's shouldOverrideUrlLoading: true stops the navigation. */
     fun shouldOverrideUrlLoading(request: WebResourceRequest): Boolean {
         val url = NavigationPolicy.pageURI(request.url.toString()) ?: return true
-        return when (val decision = NavigationPolicy.decide(url, app.host, request.isForMainFrame, request.hasGesture(), controlHosts())) {
+        return when (val decision = decide(url, request.isForMainFrame, request.hasGesture())) {
             NavigationPolicy.Decision.Allow -> false
             NavigationPolicy.Decision.Refuse -> {
                 OvenlightLog.i("${app.host}: refused a ${url.scheme ?: "schemeless"} link")
@@ -196,15 +198,19 @@ class PageEdges(
             is NavigationPolicy.Decision.OpenExternally -> {
                 // WebView may name a redirect stopped here to the page's callbacks too ([skipped]).
                 stopped = decision.url to SystemClock.elapsedRealtime()
-                if (request.hasGesture()) openExternally(decision.url) else trip(decision.url)
+                openExternally(decision.url)
                 true
             }
         }
     }
 
+    /** The policy's decision on an address for this page. */
+    private fun decide(url: URI, isMainFrame: Boolean, tapped: Boolean): NavigationPolicy.Decision =
+        NavigationPolicy.decide(url, app.host, isMainFrame, tapped, controlHosts(), inStarter())
+
     /** A main-frame address as the policy judges one the page went to by itself; one that can't be read is refused. */
     private fun judge(url: String): NavigationPolicy.Decision =
-        NavigationPolicy.pageURI(url)?.let { NavigationPolicy.decide(it, app.host, isMainFrame = true, tapped = false, controlHosts()) } ?: NavigationPolicy.Decision.Refuse
+        NavigationPolicy.pageURI(url)?.let { decide(it, isMainFrame = true, tapped = false) } ?: NavigationPolicy.Decision.Refuse
 
     /** What the view shows (not what a callback names) is an app's own page. */
     private fun showsAppPage(): Boolean = view.url?.let(::judge) == NavigationPolicy.Decision.Allow
@@ -288,7 +294,7 @@ class PageEdges(
         }
     }
 
-    /** Web pages open in a Custom Tab, an excursion; the dialer opens at once, unless the run asks first ([nextInRun]); every other app is asked about first. */
+    /** Web pages open in a Custom Tab, an excursion, as a [trip]; the dialer opens at once, unless the run asks first ([nextInRun]); every other app is asked about first. */
     fun openExternally(url: URI) {
         if (!mayAct) return
         val scheme = url.scheme?.lowercase()
@@ -296,15 +302,12 @@ class PageEdges(
             OvenlightLog.i("${app.host}: refused a $scheme link too long to hand on")
             return
         }
-        if (scheme == "http" || scheme == "https") {
-            openSite(url)
-            return
-        }
+        if (scheme == "http" || scheme == "https") return trip(url)
         // An intent: link to a web page is that page, through the checks a plain link to it gets.
         val page = if (scheme == "intent") pageIn(url.toString()) else null
         if (page != null) {
-            if (NavigationPolicy.decide(page, app.host, isMainFrame = true, tapped = true, controlHosts()) is NavigationPolicy.Decision.OpenExternally) {
-                openSite(page)
+            if (decide(page, isMainFrame = true, tapped = true) is NavigationPolicy.Decision.OpenExternally) {
+                trip(page)
             } else {
                 OvenlightLog.i("${app.host}: refused an intent link to a web page")
             }
@@ -338,10 +341,11 @@ class PageEdges(
     private var onTrip = false
 
     /**
-     * A trip to another site no known tap started, such as a sign-in's redirect or a POST
-     * ([skipped]): one at a time, none while a dialog shows or the last trip's tab is open.
-     * Each counts in the run with the page's dialogs, so a page that sends the person off again
-     * as each tab closes is asked about, with the way out, rather than opening a tab each time.
+     * A trip to another site, tapped or not, such as a sign-in's redirect or a POST ([skipped]):
+     * one at a time, none while a dialog shows or the last trip's tab is open. Each counts in
+     * the run with the page's dialogs, since a script can click a link once it has a tap, so a
+     * page that sends the person off again as each tab closes is asked about, with the way out,
+     * rather than opening a tab each time.
      */
     private fun trip(url: URI) {
         if (quiet || onTrip || mutableDialog.value != null) return OvenlightLog.i("${app.host}: refused a trip to another site")
@@ -366,10 +370,14 @@ class PageEdges(
         return if (own) null else intent
     }
 
-    /** Another app opens only from the page on screen, unlocked; it takes the person out of Ovenlight. */
+    /**
+     * Another app opens only from the page on screen, unlocked; it takes the person out of
+     * Ovenlight, in a task of its own, never under Ovenlight's card, where Recents would bring
+     * it back without the unlock.
+     */
     private fun start(intent: Intent) {
         if (!mayAct) return
-        context.startOrFalse(intent)
+        context.startOrFalse(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     // Dialogs

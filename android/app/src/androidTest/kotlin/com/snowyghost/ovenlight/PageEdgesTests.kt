@@ -118,7 +118,7 @@ class PageEdgesTests {
             edges = PageEdges(
                 app, view, activity, scope, locked, lifecycle, capture, isShown = { shown },
                 home = { homes += 1; view.loadDataWithBaseURL(base, home, "text/html", "utf-8", base) }, stopDownloads = {},
-                controlHosts = { NavigationPolicy.tailscalePages },
+                controlHosts = { NavigationPolicy.tailscalePages }, inStarter = { false },
             )
             view.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -235,7 +235,7 @@ class PageEdgesTests {
 
         // The same tap on an intent for another app asks first, and opens it as cleaned.
         seen.clear()
-        loadLink("intent://scan/#Intent;scheme=zxing;package=com.example.reader;launchFlags=0x10000000;end")
+        loadLink("intent://scan/#Intent;scheme=zxing;package=com.example.reader;launchFlags=0x18000000;end")
         tap()
         tapped("intent:")
         val asked = edges.dialog.value as PageEdges.Dialog.OpenElsewhere
@@ -253,7 +253,7 @@ class PageEdgesTests {
         assertEquals(Intent.ACTION_VIEW, opened.action)
         assertEquals("zxing://scan/", opened.dataString)
         assertEquals("com.example.reader", opened.`package`)
-        assertEquals(0, opened.flags)
+        assertEquals("none of the page's flags, only its own task", Intent.FLAG_ACTIVITY_NEW_TASK, opened.flags)
         assertNull(opened.component)
     }
 

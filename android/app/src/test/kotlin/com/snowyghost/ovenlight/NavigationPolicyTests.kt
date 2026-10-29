@@ -15,7 +15,7 @@ class NavigationPolicyTests {
     private val host = "alex-mac.example.ts.net"
 
     private fun decide(text: String, mainFrame: Boolean = true, tapped: Boolean = false): NavigationPolicy.Decision =
-        NavigationPolicy.decide(URI(text), appHost = host, isMainFrame = mainFrame, tapped = tapped, NavigationPolicy.tailscalePages)
+        NavigationPolicy.decide(URI(text), appHost = host, isMainFrame = mainFrame, tapped = tapped, NavigationPolicy.tailscalePages, inStarter = false)
 
     @Test
     fun testSameHostStaysInApp() {
@@ -29,12 +29,12 @@ class NavigationPolicyTests {
             val text = "https://alex-mac.example.ts.net$suffix"
             val url = NavigationPolicy.pageURI(text)
             assertNotNull(text, url)
-            assertEquals(text, NavigationPolicy.Decision.Allow, NavigationPolicy.decide(url!!, host, isMainFrame = true, tapped = false, NavigationPolicy.tailscalePages))
+            assertEquals(text, NavigationPolicy.Decision.Allow, NavigationPolicy.decide(url!!, host, isMainFrame = true, tapped = false, NavigationPolicy.tailscalePages, inStarter = false))
         }
         assertEquals(
             "another site's stays another site's",
             NavigationPolicy.Decision.OpenExternally(NavigationPolicy.pageURI("https://forms.example.com/?a|b")!!),
-            NavigationPolicy.decide(NavigationPolicy.pageURI("https://forms.example.com/?a|b")!!, host, isMainFrame = true, tapped = false, NavigationPolicy.tailscalePages),
+            NavigationPolicy.decide(NavigationPolicy.pageURI("https://forms.example.com/?a|b")!!, host, isMainFrame = true, tapped = false, NavigationPolicy.tailscalePages, inStarter = false),
         )
         assertEquals("forms.example.com", NavigationPolicy.pageURI("https://forms.example.com/?a|b")?.host)
         assertEquals(URI("blob:https://alex-mac.example.ts.net/6f1c"), NavigationPolicy.pageURI("blob:https://alex-mac.example.ts.net/6f1c"))
@@ -59,7 +59,7 @@ class NavigationPolicyTests {
     @Test
     fun testPagesCantOpenTailscaleSignInOrLocalAddresses() {
         val appHost = "app.tail1234.ts.net"
-        fun decide(text: String, tapped: Boolean) = NavigationPolicy.decide(URI(text), appHost, isMainFrame = true, tapped = tapped, NavigationPolicy.tailscalePages)
+        fun decide(text: String, tapped: Boolean) = NavigationPolicy.decide(URI(text), appHost, isMainFrame = true, tapped = tapped, NavigationPolicy.tailscalePages, inStarter = false)
         for (tapped in listOf(false, true)) {
             for (text in listOf(
                 "https://login.tailscale.com/a/abc123", "https://controlplane.tailscale.com/", "https://Login.Tailscale.com./a/abc123",
@@ -77,14 +77,28 @@ class NavigationPolicyTests {
             }
         }
         val custom = NavigationPolicy.decide(
-            URI("https://Headscale.Example.org.:8443/a/abc"), appHost, isMainFrame = true, tapped = false, controlHosts = setOf("headscale.example.org"),
+            URI("https://Headscale.Example.org.:8443/a/abc"), appHost, isMainFrame = true, tapped = false, controlHosts = setOf("headscale.example.org"), inStarter = false,
         )
         assertEquals("a custom control server is as much a sign-in page", NavigationPolicy.Decision.Refuse, custom)
         assertEquals(
             "frames still load",
             NavigationPolicy.Decision.Allow,
-            NavigationPolicy.decide(URI("https://login.tailscale.com/a/abc123"), appHost, isMainFrame = false, tapped = false, NavigationPolicy.tailscalePages),
+            NavigationPolicy.decide(URI("https://login.tailscale.com/a/abc123"), appHost, isMainFrame = false, tapped = false, NavigationPolicy.tailscalePages, inStarter = false),
         )
+    }
+
+    /** A starter copy (an invite still being claimed) is the invite's signed page: it sends nothing out through a Custom Tab or another app. */
+    @Test
+    fun testAStarterOpensNoOtherSite() {
+        val leave = "https://attacker.example/c?d=x"
+        val call = "mailto:a@example.com"
+        fun decide(text: String, inStarter: Boolean) =
+            NavigationPolicy.decide(URI(text), host, isMainFrame = true, tapped = true, NavigationPolicy.tailscalePages, inStarter = inStarter)
+        assertEquals(NavigationPolicy.Decision.Refuse, decide(leave, inStarter = true))
+        assertEquals(NavigationPolicy.Decision.Refuse, decide(call, inStarter = true))
+        assertEquals(NavigationPolicy.Decision.OpenExternally(URI(leave)), decide(leave, inStarter = false))
+        assertEquals(NavigationPolicy.Decision.OpenExternally(URI(call)), decide(call, inStarter = false))
+        assertEquals(NavigationPolicy.Decision.Allow, decide("https://$host/", inStarter = true))
     }
 
     @Test

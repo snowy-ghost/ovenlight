@@ -920,14 +920,28 @@ class PushTests {
     }
 }
 
-/** A seal whose open fails with [failure] while it's set. */
+/** A seal whose open fails with [failure], and whose seal with [sealFailure], while each is set. */
 private class FlakySeal : KeySeal(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()) {
     var failure: Exception? = null
+    var sealFailure: GeneralSecurityException? = null
 
     override fun open(sealed: ByteArray, name: String): ByteArray {
         failure?.let { throw it }
         return super.open(sealed, name)
     }
+
+    override fun seal(plain: ByteArray, name: String): ByteArray {
+        sealFailure?.let { throw it }
+        return super.seal(plain, name)
+    }
+}
+
+/** A refusal as Keystore gives one it says may pass, from Android 13: a busy backend's. */
+fun passingRefusal(): InvalidKeyException {
+    val busy = android.security.KeyStoreException::class.java.getDeclaredConstructor(Int::class.javaPrimitiveType, String::class.java)
+        .apply { isAccessible = true }.newInstance(-28, "Keystore operation failed")
+    assertTrue("a KeyMint code Keystore calls transient", busy.isTransientFailure)
+    return InvalidKeyException("Keystore operation failed", busy)
 }
 
 /** Android only: the push keys' Keystore key, through a stand-in for Keystore. */
@@ -946,16 +960,30 @@ class PushKeySealTests {
             val host = "chores.example.ts.net"
             val key = keys.key(host, owner = true, create = true)!!
             val onDisk = file.readText()
-            val busy = android.security.KeyStoreException::class.java.getDeclaredConstructor(Int::class.javaPrimitiveType, String::class.java)
-                .apply { isAccessible = true }.newInstance(-28, "Keystore operation failed")
-            assertTrue("a KeyMint code Keystore calls transient", busy.isTransientFailure)
-            seal.failure = InvalidKeyException("Keystore operation failed", busy)
+            seal.failure = passingRefusal()
             assertNull("it waits", keys.key(host, owner = true, create = true))
             assertEquals("and the saved key is kept", onDisk, file.readText())
             seal.failure = InvalidKeyException("Keystore operation failed")
             val replaced = keys.key(host, owner = true, create = true)
             assertNotNull("one with no word that it may pass is replaced", replaced)
             assertFalse(key.contentEquals(replaced))
+        } finally {
+            file.delete()
+        }
+    }
+
+    /** A seal Keystore refuses twice, saying the refusal may pass, makes no key and keeps the one every other push key is sealed under. */
+    @Test
+    fun testASealKeystoreSaysMayPassKeepsTheKey() {
+        val file = File.createTempFile("push-keys", ".json").also { it.delete() }
+        try {
+            val seal = FlakySeal()
+            val keys = PushKeys(file, seal, FakeSealing())
+            val chores = keys.key("chores.example.ts.net", owner = true, create = true)!!
+            seal.sealFailure = passingRefusal()
+            assertNull("no key for now", keys.key("guide.other.ts.net", owner = false, create = true))
+            seal.sealFailure = null
+            assertArrayEquals("the saved key still opens", chores, keys.key("chores.example.ts.net", owner = true, create = false))
         } finally {
             file.delete()
         }

@@ -80,8 +80,11 @@ class CustomTabsTests {
         val page = shadowOf(context).nextStartedActivity
         assertEquals(browser, page.`package`)
         assertTrue("a page's tab", page.getBooleanExtra(CustomTabsIntent.EXTRA_ENABLE_EPHEMERAL_BROWSING, false))
+        assertTrue("in a task of its own, never under Ovenlight's card", page.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         assertTrue(CustomTabs.open(context, URI("https://login.tailscale.com/a/abc"), lifecycle, keepAlive = true))
-        assertFalse("the sign-in's tab", shadowOf(context).nextStartedActivity.getBooleanExtra(CustomTabsIntent.EXTRA_ENABLE_EPHEMERAL_BROWSING, false))
+        val signIn = shadowOf(context).nextStartedActivity
+        assertFalse("the sign-in's tab", signIn.getBooleanExtra(CustomTabsIntent.EXTRA_ENABLE_EPHEMERAL_BROWSING, false))
+        assertEquals("in Ovenlight's task, which singleTask's return closes", 0, signIn.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     @Test

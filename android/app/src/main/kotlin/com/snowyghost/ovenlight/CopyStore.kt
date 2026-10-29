@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
+import android.security.KeyStoreException
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
@@ -207,6 +208,10 @@ class KeystoreSeal(
 
 /** The seal has no key in Keystore: none made yet, or one gone. Keystore's own refusals, passing ones among them, are other InvalidKeyExceptions. */
 class MissingKeyException : InvalidKeyException("no key")
+
+/** Whether Keystore says this refusal may pass, which it can say from Android 13: the seal's key isn't broken then. */
+fun Throwable.mayPass(): Boolean =
+    Build.VERSION.SDK_INT >= 33 && generateSequence(this) { it.cause }.any { it is KeyStoreException && it.isTransientFailure }
 
 /**
  * The copies on this phone, one per app's data store: a copy is part of what the app keeps
@@ -532,10 +537,11 @@ class CopyStore(val root: File, private val seal: CopySeal) {
 
     /**
      * [plain] sealed as the store's file [name]. A fetch runs only while Ovenlight is in use, so
-     * a key refused twice, and not for the lock, is missing (as before the first copy) or broken
-     * for good (as KeyMint leaves one after a firmware update). Then every copy goes, since none
-     * can be read again and a fetch would count their bodies as here, and a new key takes its
-     * place: the next fetch brings every body again. The second try waits for any new key
+     * a key refused twice, and not for the lock or with Keystore's word that the refusal may
+     * pass, is missing (as before the first copy) or broken for good (as KeyMint leaves one
+     * after a firmware update). Then every copy goes, since none can be read again and a fetch
+     * would count their bodies as here, and a new key takes its place: the next fetch brings
+     * every body again. The second try waits for any new key
      * another seal is making, so the bodies sealed at once share one.
      */
     private fun sealed(plain: ByteArray, storeID: UUID, name: String): ByteArray {
@@ -549,8 +555,8 @@ class CopyStore(val root: File, private val seal: CopySeal) {
                 return seal.seal(plain, under)
             } catch (refusal: GeneralSecurityException) {
                 // The lock's refusal: Keystore's own word for it (which some phones also give after
-                // a face unlock), or any refusal while the phone is locked.
-                if (refusal is UserNotAuthenticatedException || seal.isLocked) throw refusal
+                // a face unlock), or any refusal while the phone is locked. Or one that may pass.
+                if (refusal is UserNotAuthenticatedException || seal.isLocked || refusal.mayPass()) throw refusal
             }
             removeAll()
             seal.newKey()

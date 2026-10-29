@@ -295,6 +295,7 @@ class AppPage(
                 DownloadShelf.drop(app.id)
             },
             controlHosts = { nodes.controlHosts },
+            inStarter = { copyMade.value != null && pool.guests.isClaiming(app) },
         )
         view.webViewClient = Client()
         view.webChromeClient = edges.chrome
