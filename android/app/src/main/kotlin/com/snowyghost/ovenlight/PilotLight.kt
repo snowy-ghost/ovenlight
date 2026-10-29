@@ -555,7 +555,6 @@ class PilotLightStore(
             is PurchaseUpdate.Purchases -> {
                 take(update.purchases)
                 forward()
-                ownProof?.takeIf { mutablePurchase.value != null }?.let { purchased(it) }
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
             // Play says the account has it, yet shows no purchase of ours: on account hold, which
@@ -629,6 +628,8 @@ class PilotLightStore(
             }
         }
         if (unsettled) settleLater()
+        // Bought here or found by a restore: the test, which goes once a purchase.
+        if (bought != null) ownProof?.let { purchased(it) }
     }
 
     /**
