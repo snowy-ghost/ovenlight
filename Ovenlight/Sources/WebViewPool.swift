@@ -80,6 +80,8 @@ final class WebViewPool: ObservableObject {
         view.navigationDelegate = coordinator
         view.uiDelegate = coordinator
         coordinator.webView = view
+        // One made while locked missed the lock's pause: it stays quiet until the unlock.
+        if OverlayPresenter.pageWindow == nil { Self.setMediaSuspended(true, in: view) }
         // Every app waits for its host to answer before the first navigation, however it's
         // reached (see AppLoadGate).
         coordinator.openGate()
