@@ -19,6 +19,7 @@ import (
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/tsnet"
+	"tailscale.com/wgengine/netstack"
 )
 
 // Node is one membership's tsnet node: the owner's, or one per inviting owner.
@@ -388,13 +389,43 @@ func (n *Node) endpoints() []netip.Prefix {
 	return out
 }
 
+// inTailscaleRanges reports whether ip is in CGNAT or Tailscale's IPv6 range, where
+// the node's peers are.
+func inTailscaleRanges(ip netip.Addr) bool {
+	return tsaddr.CGNATRange().Contains(ip) || tsaddr.TailscaleULARange().Contains(ip)
+}
+
 // isPeer asks for a fresh status on a miss only for an address in Tailscale's ranges,
 // where a peer that just appeared would be: a public address costs no wait.
 func (n *Node) isPeer(ctx context.Context, ip netip.Addr) bool {
-	tailnet := tsaddr.CGNATRange().Contains(ip) || tsaddr.TailscaleULARange().Contains(ip)
-	return n.peer(ctx, tailnet, func(p *ipnstate.PeerStatus) bool { return slices.Contains(p.TailscaleIPs, ip) }) != nil
+	return n.peer(ctx, inTailscaleRanges(ip), func(p *ipnstate.PeerStatus) bool { return slices.Contains(p.TailscaleIPs, ip) }) != nil
 }
 
+// dial goes to an address in Tailscale's ranges only through the node's netstack, as
+// tsnet dials a peer. tsnet's dialer sends one missing from the live netmap out the
+// phone's own network, so a peer that left since isPeer's status gets no connection
+// rather than whatever answers there.
 func (n *Node) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
-	return n.srv.Dial(ctx, "tcp", addr.String())
+	if !inTailscaleRanges(addr.Addr()) {
+		return n.srv.Dial(ctx, "tcp", addr.String())
+	}
+	var ns *netstack.Impl
+	if sys := n.srv.Sys(); sys != nil {
+		impl, _ := sys.Netstack.GetOK()
+		ns, _ = impl.(*netstack.Impl)
+	}
+	if ns == nil {
+		return nil, errors.New("node not started")
+	}
+	v4, v6 := n.srv.TailscaleIPs()
+	src := v4
+	if addr.Addr().Is6() {
+		src = v6
+	}
+	c, err := ns.DialContextTCPWithBind(ctx, src, addr)
+	if err != nil {
+		// Not a nil *gonet.TCPConn in the interface.
+		return nil, err
+	}
+	return c, nil
 }
