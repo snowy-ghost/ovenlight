@@ -2002,6 +2002,36 @@ func TestWatchUnderAHeldPurchase(t *testing.T) {
 	}
 }
 
+// An empty check-in the relay refuses, as a bad version refuses every request, may leave
+// it holding the watch: it goes again each minute while the refusals run under
+// refusedWhile, as a watching one's does, and only then is the watch let go.
+func TestARefusedStopKeepsTheWatch(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	watched := d.pilot.st.Watched
+	if watched == "" {
+		t.Fatal("the relay isn't watching")
+	}
+	relay.setRefuse(&push.Error{Status: 400, Code: "bad_request"})
+	setAlerts(d.pilot, false)
+	for range 3 {
+		clock.add(time.Minute)
+		d.heartbeat()
+	}
+	if beats := relay.calls("/v1/heartbeat"); len(beats) != 4 || len(beats[3].Body["down"].([]any)) != 0 || d.pilot.st.Watched != watched {
+		t.Fatalf("refused stops: %d check-ins, watched %q", len(beats), d.pilot.st.Watched)
+	}
+	clock.add(refusedWhile)
+	d.heartbeat()
+	clock.add(time.Hour)
+	d.heartbeat()
+	if beats := relay.calls("/v1/heartbeat"); len(beats) != 5 || d.pilot.st.Watched != "" {
+		t.Fatalf("past refusedWhile: %d check-ins, watched %q", len(beats), d.pilot.st.Watched)
+	}
+}
+
 // The loop's ticks come a little early or late, and a wait of whole ticks still ends on
 // the tick it's due, not the one after.
 func TestCheckInOnTheTickItsDue(t *testing.T) {

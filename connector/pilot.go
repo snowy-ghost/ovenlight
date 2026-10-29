@@ -1283,14 +1283,17 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		} else {
 			log.Printf("Pilot Light: the relay refused a check-in: %v", err)
 		}
+		if st.Refusal == nil || st.Refusal.Proof != proof {
+			st.Refusal = &refusal{Proof: proof, At: now}
+		}
 		if len(down) == 0 {
-			// A purchase the relay no longer takes has no alert to stop: it sends none
-			// for one that doesn't count.
-			st.Watched = ""
-		} else {
-			if st.Refusal == nil || st.Refusal.Proof != proof {
-				st.Refusal = &refusal{Proof: proof, At: now}
+			// A refused stop can be the relay's own fault too, so the watch it may hold
+			// stays, and the stop goes again each minute, until the run passes
+			// refusedWhile or another purchase is watching.
+			if elsewhere || now.Sub(st.Refusal.At) >= refusedWhile {
+				st.Watched = ""
 			}
+		} else {
 			p.refused, p.watchedElsewhere = proof, elsewhere
 		}
 	default:
