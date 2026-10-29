@@ -1018,11 +1018,17 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	}
 }
 
-// markConfigRead notes that the first reload read the config, or failed to.
-func (d *daemon) markConfigRead() {
-	if d.configRead != nil {
-		d.configReadOnce.Do(func() { close(d.configRead) })
-	}
+// startHeartbeat starts the heartbeat loop, whose last request awaitHeartbeatEnd waits
+// for however soon a shutdown comes.
+func (d *daemon) startHeartbeat() {
+	done := make(chan struct{})
+	d.pilot.mu.Lock()
+	d.pilot.loopDone = done
+	d.pilot.mu.Unlock()
+	go func() {
+		defer close(done)
+		d.heartbeatLoop()
+	}()
 }
 
 // heartbeatLoop keeps the relay watching for the sleep alert while Pilot Light covers
@@ -1032,23 +1038,6 @@ func (d *daemon) markConfigRead() {
 // short any check-in under way and ends with endHeartbeat's request.
 func (d *daemon) heartbeatLoop() {
 	p := d.pilot
-	p.mu.Lock()
-	p.loopDone = make(chan struct{})
-	p.mu.Unlock()
-	defer close(p.loopDone)
-	// Until the config is read, no app lists the owner's phones: a check-in then would
-	// stop a watch the relay holds for want of them.
-	if d.configRead != nil {
-		select {
-		case <-d.configRead:
-		case <-d.stopping():
-			d.endHeartbeat()
-			return
-		case <-p.ending:
-			d.endHeartbeat()
-			return
-		}
-	}
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for {
@@ -1151,7 +1140,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 		return
 	case grace > 0 && !(want && armed):
 		return // the relay's watch, if any, stays as it is
-	case d.signedOut(now):
+	case want && d.signedOut(now):
 		return // the apps serve nobody, so the relay's watch sends the alert
 	case grace == 0 && since < time.Minute:
 		return // the relay takes one check-in a minute, and a stop's one more: its watch's due time stands

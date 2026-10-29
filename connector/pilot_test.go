@@ -1646,7 +1646,7 @@ func TestStoppingHoldsTheAlertForARestart(t *testing.T) {
 		register(d.nodes["coach"], ownerID, phone.body(true))
 		d.pilot.setProof(signedTransaction(monthly, c.at.Add(300*24*time.Hour)))
 		d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}})
-		go d.heartbeatLoop()
+		d.startHeartbeat()
 		waitFor(t, func() bool { d.pilot.mu.Lock(); defer d.pilot.mu.Unlock(); return d.pilot.st.Watched != "" }, "a check-in taken")
 		clock.step(c.at.Sub(clock.now()))
 		if c.cut {
@@ -1757,7 +1757,7 @@ func TestUninstallingCutsASlowCheckIn(t *testing.T) {
 		}))
 		d.pilot.relay.Base = slow.URL
 		clock.add(d.pilot.every)
-		go d.heartbeatLoop()
+		d.startHeartbeat()
 		select {
 		case <-arrived:
 		case <-time.After(10 * time.Second):
@@ -2543,6 +2543,41 @@ func TestDamagedPilotLightStartsFresh(t *testing.T) {
 		if _, err := p.signer(); err != nil || p.st.Connector == "" || p.st.Connector == "c1" {
 			t.Errorf("%s: started with %+v, %v", name, p.st, err)
 		}
+	}
+}
+
+// Turning the alert off while every app is signed out still reaches the relay: only a
+// watch still wanted waits for the apps.
+func TestTurningTheAlertOffWhileSignedOutStopsTheWatch(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	n.mu.Lock()
+	n.backend, n.signedIn = "NeedsLogin", true
+	n.mu.Unlock()
+	setAlerts(d.pilot, false)
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	if down, _ := beats[len(beats)-1].Body["down"].([]any); len(beats) != 2 || len(down) != 0 || d.pilot.st.Watched != "" {
+		t.Fatalf("%d check-ins, the last with %d alerts, watched %q", len(beats), len(down), d.pilot.st.Watched)
+	}
+}
+
+// A shutdown however soon after the start waits for the heartbeat loop, which sends the
+// restart grace check-in once.
+func TestAShutdownRightAfterTheStartChecksInOnce(t *testing.T) {
+	d, relay, _ := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	d.startHeartbeat()
+	close(d.stopping())
+	d.awaitHeartbeatEnd()
+	if beats := len(relay.calls("/v1/heartbeat")); beats != 2 {
+		t.Fatalf("%d check-ins, want the first and the grace one", beats)
 	}
 }
 

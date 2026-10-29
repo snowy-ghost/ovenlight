@@ -829,50 +829,34 @@ func restartWithNoOwner(t *testing.T) (*daemon, *fakeRelay, *testClock, *appNode
 	return d, relay, clock, coach, phone
 }
 
-// At a start, the heartbeat loop waits for the config to be read before it decides who the
-// owner's phones are, so a watch the relay holds isn't stopped for want of them. Until a
-// config is read, it neither checks in nor stops the watch.
+// At a start, until the config is read no app lists the owner's phones, so the heartbeat
+// neither checks in nor stops a watch the relay holds. The first read brings the check-in
+// at once.
 func TestHeartbeatWaitsForTheConfig(t *testing.T) {
-	for _, read := range []bool{true, false} {
-		d, relay, clock := pilotDaemon(t)
-		register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
-		d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
-		d.heartbeat()
-		clock.add(heartbeatEvery)
-		d.mu.Lock()
-		cfg := d.cfg
-		d.cfg = Config{}
-		d.mu.Unlock()
-		d.configRead = make(chan struct{})
-		if !read {
-			d.mu.Lock()
-			d.loaded = false // as when config.json can't be read
-			d.mu.Unlock()
-		}
-		go d.heartbeatLoop()
-		time.Sleep(100 * time.Millisecond)
-		if n := len(relay.calls("/v1/heartbeat")); n != 1 {
-			t.Fatalf("check-ins before the config is read: %d", n-1)
-		}
-		if !read {
-			d.markConfigRead()
-			time.Sleep(2 * time.Second)
-			if n, stops := len(relay.calls("/v1/heartbeat")), len(relay.calls("/v1/heartbeat/stop")); n != 1 || stops != 0 {
-				t.Fatalf("with no config read: %d check-ins and %d stops after the first", n-1, stops)
-			}
-			close(d.stopping())
-			d.awaitHeartbeatEnd()
-			continue
-		}
-		d.mu.Lock()
-		d.cfg = cfg
-		d.mu.Unlock()
-		d.markConfigRead()
-		waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) == 2 }, "a check-in")
-		if down := len(relay.calls("/v1/heartbeat")[1].Body["down"].([]any)); down != 1 {
-			t.Fatalf("the check-in carried %d alerts", down)
-		}
-		close(d.stopping())
-		d.awaitHeartbeatEnd()
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	clock.add(heartbeatEvery)
+	d.mu.Lock()
+	d.loaded = false // as at a start, or while config.json can't be read
+	cfg := d.cfg
+	d.mu.Unlock()
+	d.startHeartbeat()
+	time.Sleep(100 * time.Millisecond)
+	if n, stops := len(relay.calls("/v1/heartbeat")), len(relay.calls("/v1/heartbeat/stop")); n != 1 || stops != 0 {
+		t.Fatalf("before the config is read: %d check-ins and %d stops after the first", n-1, stops)
 	}
+	if err := cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.reload(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(relay.calls("/v1/heartbeat")) == 2 }, "a check-in")
+	if down := len(relay.calls("/v1/heartbeat")[1].Body["down"].([]any)); down != 1 {
+		t.Fatalf("the check-in carried %d alerts", down)
+	}
+	close(d.stopping())
+	d.awaitHeartbeatEnd()
 }
