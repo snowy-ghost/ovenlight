@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.icu.text.Collator
 import android.icu.text.RuleBasedCollator
 import java.net.URI
+import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -213,8 +214,31 @@ data class GuestPerson(val id: String, val name: String, val guests: List<AdminG
          * compares it: a new person can't take it.
          */
         fun namesake(of: String, list: AdminGuestList): GuestPerson? {
-            val name = of.trimmingWhitespaceAndNewlines()
-            return everyone(list).firstOrNull { it.name.equals(name, ignoreCase = true) }
+            val key = nameKey(of)
+            return everyone(list).firstOrNull { nameKey(it.name).equals(key, ignoreCase = true) }
+        }
+
+        /**
+         * A name as it reads, as the connector's `nameKey` has it, for comparing only: without the
+         * characters that don't show (format characters, variation selectors, the other
+         * default-ignorable ones such as the Hangul fillers), every run of spaces of any kind
+         * (the Braille blank too) as one plain space, trimmed, and composed last.
+         */
+        fun nameKey(name: String): String {
+            val words = mutableListOf<String>()
+            val word = StringBuilder()
+            name.codePoints().forEach { c ->
+                when {
+                    InviteLink.ignorable(c) -> {}
+                    Character.isWhitespace(c) || Character.isSpaceChar(c) || c == 0x85 || c == 0x2800 -> {
+                        if (word.isNotEmpty()) words += word.toString()
+                        word.setLength(0)
+                    }
+                    else -> word.appendCodePoint(c)
+                }
+            }
+            if (word.isNotEmpty()) words += word.toString()
+            return Normalizer.normalize(words.joinToString(" "), Normalizer.Form.NFC)
         }
 
         /**
@@ -807,6 +831,14 @@ class OwnerSharing(
     ) {
         val id: String get() = adminHost
         val hosts: List<String> get() = listOf(adminHost) + apps.mapNotNull { it.host }
+
+        /**
+         * What a screen with several computers heads this one with, as Pilot Light names it
+         * ([PilotLightCopy.computerFirst]): the name the connector gave, else its apps, never
+         * the app node's MagicDNS name.
+         */
+        fun title(computers: Map<String, PilotLightComputer>): String =
+            PilotLightCopy.computerFirst((computers[adminHost] as? PilotLightComputer.Status)?.status?.computer, apps.map { it.name })
     }
 
     /** One computer's listing, as [vouched] keeps it. */
