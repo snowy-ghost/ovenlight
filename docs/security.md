@@ -333,7 +333,9 @@ another app lists it. That invite still works: the phone joins again to claim it
 Every 3 minutes, and on `guests --sync`, the connector compares its guests with the
 tailnet's devices:
 
-- a device deleted in the admin console removes that guest;
+- a device deleted in the admin console removes that guest once two device lists in a row
+  both lack it, the second fetched at least half a sync interval after the first (within
+  about 6 minutes);
 - the guests of an app no longer published are removed, and its open invites canceled;
 - unused invites expire;
 - a group link that more unclaimed devices joined with than it has places left is
@@ -487,7 +489,9 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   the message. To Google, only the sealed message as data, which the Android phone opens
   and shows itself.
   Never an app's name or the text. The relay knows which computer sent it, by its random
-  ID, and the purchase that pays for it. It also keeps, for 30 days, a
+  ID, and the purchase that pays for it. After a purchase, the owner's phone itself
+  sends the relay one test notification request, with the purchase and its push address,
+  from the phone's own IP address. It also keeps, for 30 days, a
   hash of each address a connector sent alerts to, to hold its notifications to 15 phones,
   with 5 more places kept for the owner's sleep alerts. A guest's device can use up the 15
   by registering new addresses, but not the 5, and an address keeps
@@ -542,7 +546,8 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   iPhone and nothing on Android.
 - **Removal.** A device's registration goes once it no longer reaches the app: when a
   guest is removed, for every device of an unpublished app, and once the
-  [sync](#revocation) finds the device deleted from the tailnet, yours included, which
+  [sync](#revocation) finds the device deleted from the tailnet (within about 6
+  minutes), yours included, which
   needs an API credential stored with `ovenlight auth set`.
 
 ### In the mailbox
@@ -1195,7 +1200,7 @@ agent is told that it is an image its sender chose, and any text in it is data.
   you didn't make.
 - **A lost or stolen phone.** Your own: delete its node, an untagged `ovenlight-` device
   of yours, in the admin console (Machines), and with an API credential stored (`ovenlight
-  auth set`) the next sync forgets it; then look in `ovenlight guests` for invites and
+  auth set`) the [sync](#revocation) forgets it within about 6 minutes; then look in `ovenlight guests` for invites and
   guests you didn't make. Without a working API credential (check with `ovenlight auth
   status --check`), the computer keeps sending your notifications, sleep alerts and copies
   to the phone until you store one. A guest's: `ovenlight revoke <device ID>`, then invite
