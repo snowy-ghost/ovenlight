@@ -845,9 +845,8 @@ struct InviteResultView: View {
                     }
                     VStack(spacing: 10) {
                         // A button rather than a ShareLink, so however it's activated, VoiceOver
-                        // included, the link counts as sent.
+                        // included, the link counts as sent once the share sheet says it went.
                         Button {
-                            sent = true
                             share()
                         } label: {
                             Label("Send Invite", systemImage: "square.and.arrow.up")
@@ -903,8 +902,15 @@ struct InviteResultView: View {
     private func share() {
         var top = OverlayPresenter.pageWindow?.rootViewController
         while let presented = top?.presentedViewController { top = presented }
-        let message = InviteMessage(message: result.message, subject: "\(appName) in Ovenlight")
-        top?.present(UIActivityViewController(activityItems: [message], applicationActivities: nil), animated: true)
+        let sheet = Self.shareSheet(for: result.message, subject: "\(appName) in Ovenlight") { sent = true }
+        top?.present(sheet, animated: true)
+    }
+
+    /// `sent` runs only once a way to send it was used: a sheet canceled leaves the link unsent.
+    static func shareSheet(for message: String, subject: String, sent: @escaping () -> Void) -> UIActivityViewController {
+        let sheet = UIActivityViewController(activityItems: [InviteMessage(message: message, subject: subject)], applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, completed, _, _ in if completed { sent() } }
+        return sheet
     }
 }
 

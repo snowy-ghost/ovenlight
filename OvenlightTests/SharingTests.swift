@@ -270,6 +270,19 @@ final class MembershipTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path), "its state goes")
     }
 
+    /// The invite counts as sent when the share sheet says a way to send it was used, not when it
+    /// opens: a sheet canceled leaves the link unsent, so closing still asks.
+    func testAnInviteCountsAsSentOnlyWhenTheShareSheetCompletes() {
+        var sent = 0
+        let sheet = InviteResultView.shareSheet(for: "Join Chores", subject: "Chores in Ovenlight") { sent += 1 }
+        let handler = sheet.completionWithItemsHandler
+        XCTAssertNotNil(handler)
+        handler?(nil, false, nil, nil)
+        XCTAssertEqual(sent, 0, "canceled")
+        handler?(.message, true, nil, nil)
+        XCTAssertEqual(sent, 1)
+    }
+
     func testJoinKeyOnlyUntilJoined() {
         var membership = Membership(invite: invite())
         XCTAssertNil(membership.joinKey)
