@@ -2677,6 +2677,40 @@ func TestOwnerNameNoted(t *testing.T) {
 	}
 }
 
+// With two people's nodes on one connector the computer has no owner, so neither's name
+// is the one apps are shown for it: a node's status poll or a request of its person
+// leaves what the one owner's name was.
+func TestOwnerNameIsTheOneOwners(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	coach, notes := d.nodes["coach"], d.nodes["notes"]
+	ownerName := func() string {
+		d.sh.mu.Lock()
+		defer d.sh.mu.Unlock()
+		return d.sh.st.OwnerName
+	}
+	coach.setOwner("")
+	notes.setOwner("")
+	coach.applyStatus(signedInAs(coach, ownerID.Login))
+	notes.applyStatus(signedInAs(notes, ownerID.Login))
+	if got := ownerName(); got != ownerID.Login {
+		t.Fatalf("the one owner's name: %q", got)
+	}
+	sam := Identity{Login: "sam@example.com", Name: "Sam", DeviceID: "nSam"}
+	notes.applyStatus(signedInAs(notes, sam.Login))
+	if got := ownerName(); got != ownerID.Login {
+		t.Errorf("a second person's status poll set the owner's name to %q", got)
+	}
+	whoIsAs(notes, sam)
+	adminCall(notes, "GET", "/v1/apps", "")
+	if got := ownerName(); got != ownerID.Login {
+		t.Errorf("a second person's request set the owner's name to %q", got)
+	}
+}
+
 // A guest's name is refused when it could read as another, or shows as nothing.
 func TestValidGuestName(t *testing.T) {
 	for name, want := range map[string]string{
