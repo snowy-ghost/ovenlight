@@ -24,7 +24,8 @@ final class PilotLightStore: ObservableObject {
     /// then goes to the top.
     @Published private(set) var willAutoRenew = true
     /// A renewal that failed and may still go through (billing grace or retry): the screen
-    /// keeps Manage Subscription and offers nothing meanwhile.
+    /// keeps Manage Subscription and offers nothing meanwhile. Not covered: the relay takes no
+    /// purchase in billing retry, so Settings doesn't say On.
     @Published private(set) var isLapsing = false
     /// Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered.
     @Published private(set) var computers: [String: Computer] = [:] {
@@ -77,7 +78,7 @@ final class PilotLightStore: ObservableObject {
         case none
     }
 
-    var coverage: Coverage { Self.coverage(entitled: transaction != nil || isLapsing, computers: computers, remembered: remembered, now: .now) }
+    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, now: .now) }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
 
@@ -641,9 +642,13 @@ struct PilotLightView: View {
         coverage == .own || loaded ? coverage : nil
     }
 
+    /// A subscription in billing retry is still the iPhone's own for the screen: Manage
+    /// Subscription stays, and no offer shows over it.
+    private var coverage: PilotLightStore.Coverage { store.isLapsing ? .own : store.coverage }
+
     var body: some View {
         Group {
-            switch Self.shown(store.coverage, loaded: loaded) {
+            switch Self.shown(coverage, loaded: loaded) {
             case nil:
                 ProgressView()
             case .elsewhere?:
@@ -706,7 +711,7 @@ struct PilotLightView: View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             VStack(spacing: 16) {
                 // The store has no control of its own for changing or cancelling a subscription.
-                if store.coverage == .own {
+                if coverage == .own {
                     Button(PilotLightCopy.manage) { managing = true }
                         .buttonStyle(.bordered)
                     notificationsOff
@@ -717,7 +722,7 @@ struct PilotLightView: View {
                         .buttonStyle(.bordered)
                 }
                 PilotLightPitch()
-                PilotLightComputers(computers: store.computers, apps: registry.apps, covered: store.coverage != .none)
+                PilotLightComputers(computers: store.computers, apps: registry.apps, covered: coverage != .none)
                 // Terms and Privacy, as App Review asks of a subscription, where the store would
                 // show its own. Those push Safari under this page's Back, a second way out whose
                 // Close shuts the whole sheet. These open in a sheet, as Settings opens the
@@ -940,7 +945,7 @@ struct PilotLightCard: View {
     @ObservedObject private var store = PilotLightStore.shared
 
     var body: some View {
-        if !store.isActive, let line = PilotLightTip.line(for: store.computers, name: { slug, host in
+        if !store.isActive, !store.isLapsing, let line = PilotLightTip.line(for: store.computers, name: { slug, host in
             PilotLightComputers.name(of: slug, on: host, apps: registry.apps)
         }) {
             TipView(PilotLightTip(line: line)) { _ in router.present(.pilotLight) }
