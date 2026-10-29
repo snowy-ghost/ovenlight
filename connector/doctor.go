@@ -577,7 +577,7 @@ func runDoctor(cfg *Config, stateDir, configPath string) []Check {
 	}
 	checks = append(checks, sharedPortChecks(cfg)...)
 	if status != nil {
-		checks = append(checks, ownerChecks(status.PilotLight, p)...)
+		checks = append(checks, ownerChecks(status.PilotLight, cfg, p)...)
 	}
 	return append(checks, sharingChecks(cfg, configPath, reply)...)
 }
@@ -792,23 +792,41 @@ func sharingChecks(cfg *Config, configPath string, reply *controlReply) []Check 
 // ownerChecks fails each app signed in to a second Tailscale account while that leaves
 // this computer no owner (pilotView.TwoOwners), with the way out: an app keeps its login
 // through an unpublish, so it goes from that account, and its node signs in again.
-func ownerChecks(v *pilotView, p *paths) []Check {
+func ownerChecks(v *pilotView, cfg *Config, p *paths) []Check {
 	if v == nil || v.TwoOwners == nil {
 		return nil
 	}
 	var checks []Check
 	for _, o := range v.TwoOwners.Others {
+		// Unpublishing forgets the app, so the command that publishes it again comes first.
+		again, publish := "", "publish the app again"
+		if app, ok := cfg.Find(o.Slug); ok {
+			again, publish = "first copy the command that publishes the app again as it is now: `"+publishAgain(p, app)+"`. Then ", "run that command"
+		}
 		checks = append(checks, Check{ID: "one-owner", App: o.Slug, Status: statusFail, Actor: actorPerson, URL: consoleMachines,
 			Message: fmt.Sprintf("its node is signed in as %s but another app's as %s, so no one owns this computer: "+
 				"the admin API turns both away, and notifications and the sleep alert reach neither account's phones", o.Login, v.TwoOwners.First),
 			Fix: fmt.Sprintf("In the Tailscale admin console signed in as %s, remove %s (Machines). %s: open it and sign in as %s. "+
-				"If you can't sign in as %s, run `ovenlight unpublish %s`, delete %s (publishing again without deleting it keeps the login), "+
-				"publish the app again as it was, and sign in as %s if it asks. "+
+				"If you can't sign in as %s, %srun `ovenlight unpublish %s`, delete %s (publishing again without deleting it keeps the login), "+
+				"%s, and sign in as %s if it asks. "+
 				"If %s is the account you meant, do this instead for the apps signed in as %s, signing them in as %s",
-				o.Login, o.Slug, restartLoginFix(p), v.TwoOwners.First, o.Login, o.Slug, nodeDir(p.state, o.Slug), v.TwoOwners.First,
+				o.Login, o.Slug, restartLoginFix(p), v.TwoOwners.First, o.Login, again, o.Slug, nodeDir(p.state, o.Slug), publish, v.TwoOwners.First,
 				o.Login, v.TwoOwners.First, o.Login)})
 	}
 	return checks
+}
+
+// publishAgain is the command that publishes app as the config has it now: its name,
+// port, Keep Warm setting and command.
+func publishAgain(p *paths, app App) string {
+	cmd := fmt.Sprintf("%s --name %s --port %d", republish(p, app.Slug), shellQuote(app.Name), app.Port)
+	if app.KeepWarm != "" {
+		cmd += " --keep-warm " + app.KeepWarm
+	}
+	if app.Run != "" {
+		cmd += " --dir " + shellQuote(app.Dir) + " --run " + shellQuote(app.Run)
+	}
+	return cmd
 }
 
 // keyExpiryWarning is how long before a node's key expires doctor warns about it.

@@ -1067,9 +1067,15 @@ func TestNotifyPastThePhoneLine(t *testing.T) {
 		{}:                          "Sent to no phone: nobody it's for has a phone that takes this app's notifications yet. Ovenlight registers a phone when it opens the app there.",
 		{Devices: 1}:                "Sent to 1 phone.",
 	} {
-		if got := notifiedLine(sent); got != want {
+		if got := notifiedLine(sent, false); got != want {
 			t.Errorf("%+v:\n got %q\nwant %q", sent, got, want)
 		}
+	}
+	if got := notifiedLine(notified{}, true); !strings.Contains(got, "signed in to two Tailscale accounts") || !strings.Contains(got, "ovenlight doctor") {
+		t.Errorf("no phone with two owners: %q", got)
+	}
+	if got := notifiedLine(notified{Devices: 1}, true); got != "Sent to 1 phone." {
+		t.Errorf("a phone with two owners: %q", got)
 	}
 	if !strings.Contains(phoneLineHelp, "ovenlight revoke <name>") {
 		t.Errorf("the line's help doesn't say how to make room: %q", phoneLineHelp)
@@ -2989,9 +2995,15 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 	if line := pilotLine(reply.PilotLight); !strings.Contains(line, "notifications and the sleep alert reach neither account's phones") || !strings.Contains(line, "ovenlight doctor") {
 		t.Errorf("pilot-light says %q", line)
 	}
-	checks := ownerChecks(reply.PilotLight, &paths{state: d.stateDir})
+	// Its fix gives the command that publishes the app again as it is, since unpublishing forgets it.
+	cfg := d.config()
+	cfg.Apps = slices.Clone(cfg.Apps)
+	i := slices.IndexFunc(cfg.Apps, func(a App) bool { return a.Slug == "notes" })
+	cfg.Apps[i].Run, cfg.Apps[i].Dir, cfg.Apps[i].KeepWarm = "npm start", "/srv/notes", keepWarmOff
+	checks := ownerChecks(reply.PilotLight, &cfg, &paths{state: d.stateDir})
 	if len(checks) != 1 || checks[0].Status != statusFail || checks[0].App != "notes" || checks[0].Actor != actorPerson ||
-		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "ovenlight unpublish notes") {
+		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "ovenlight unpublish notes") ||
+		!strings.Contains(checks[0].Fix, ` --slug notes --name "Notes" --port 4400 --keep-warm off --dir "/srv/notes" --run "npm start"`+"`. Then run `ovenlight unpublish notes`") {
 		t.Errorf("doctor: %+v", checks)
 	}
 	log.SetOutput(&logs)
