@@ -1118,6 +1118,29 @@ class PilotLightTests {
         assertEquals("a restore they started asks", "play:t1", restoring.notificationQuestion.value)
     }
 
+    /** Two things asking for the same owed test at once send it once: the second finds it sent. */
+    @Test
+    fun testTwoAsksForTheSameTestSendItOnce() = runTest {
+        testsGo = false
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals("owed, no address yet", listOf("play:t1"), tests)
+        testsGo = true
+        testHeld = CompletableDeferred()
+        val arrived = async { store.addressArrived() }
+        val front = async { store.cameToFront() }
+        runCurrent()
+        // The relay took it: sendIfDue records that before it returns.
+        preferences.putString(PilotLightTest.SENT_KEY, "play:t1")
+        testHeld?.complete(Unit)
+        runCurrent()
+        arrived.await()
+        front.await()
+        assertEquals(listOf("play:t1", "play:t1"), tests)
+    }
+
     /** The launcher's card shows in one launch only, as the iPhone's tip shows once, and goes when closed. */
     @Test
     fun testTheCardShowsInOneLaunchOnly() = runTest {

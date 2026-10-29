@@ -598,9 +598,12 @@ class PilotLightStore(
         testOwed?.let { test(it) }
     }
 
+    /** One test at a time, so a second ask for the same purchase waits and finds it sent. */
+    private val testing = Mutex()
+
     /** Only for this phone's own purchase: one owed for a purchase it no longer holds is dropped. */
-    private suspend fun test(proof: String) {
-        testOwed = if (proof != ownProof || sendTest(proof)) null else proof
+    private suspend fun test(proof: String) = testing.withLock {
+        testOwed = if (proof != ownProof || preferences.getString(PilotLightTest.SENT_KEY) == proof || sendTest(proof)) null else proof
     }
 
     /**
