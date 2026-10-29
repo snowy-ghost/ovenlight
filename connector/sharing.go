@@ -147,6 +147,9 @@ type sharingState struct {
 	// unclaimedSince is when the sync first saw each unclaimed guest device, on the
 	// monotonic clock, so time asleep doesn't count (see reconcile).
 	unclaimedSince map[string]time.Time
+	// missed is the active guests' devices the last sync's list lacked, kept in memory: a
+	// restart forgets it, which only waits for one more list (see reconcile).
+	missed map[string]bool
 }
 
 // groupsFile is groups.json.
@@ -931,7 +934,8 @@ func (r syncResult) changed() bool { return len(r.Removed)+len(r.Expired)+len(r.
 // Only devices with a guest tag of apps are listed, so a second connector's guests never
 // show up here.
 // now is when the device list was fetched: a guest who claimed after that is missing
-// from it, not gone.
+// from it, not gone. A guest is removed only when a later sync's list lacks the device
+// too (see missed), since one list may be incomplete, and a device that reappears is kept.
 func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now time.Time) syncResult {
 	var r syncResult
 	ours := func(tag string) bool {
@@ -942,11 +946,14 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 		present[d.NodeID] = d
 	}
 	known := map[string]bool{}
+	missed := map[string]bool{}
 	for i := range st.Guests {
 		g := &st.Guests[i]
 		known[g.DeviceID] = true
 		_, inTailnet := present[g.DeviceID]
 		switch {
+		case g.Active() && !inTailnet && !g.ClaimedAt.After(now) && slices.Contains(apps, g.App) && !st.missed[g.DeviceID]:
+			missed[g.DeviceID] = true
 		case g.Active() && !inTailnet && !g.ClaimedAt.After(now) && slices.Contains(apps, g.App):
 			at := now
 			g.RemovedAt, g.RemovedWhy, g.DeviceGone = &at, "device deleted from the tailnet", true
@@ -955,6 +962,7 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 			g.DeviceGone = true
 		}
 	}
+	st.missed = missed
 	for _, list := range []*[]Invite{&st.Invites, &st.Groups} {
 		for i := range *list {
 			if inv := &(*list)[i]; inv.State == inviteSent && now.After(inv.Expires.Add(claimGrace)) {

@@ -482,6 +482,9 @@ func TestSyncRemovesDeletedGuests(t *testing.T) {
 		{ID: "3", NodeID: "nServer", Name: "server", Tags: []string{"tag:server"}},
 		{ID: "c", NodeID: "ncoach"},
 	}
+	if msg := d.syncOnce(); !strings.Contains(msg, "0 guests removed") || d.sh.guestFor("nSam", "coach") == nil {
+		t.Errorf("first sync: %s", msg)
+	}
 	msg := d.syncOnce()
 	if !strings.Contains(msg, "1 guests removed") || d.sh.guestFor("nSam", "coach") != nil {
 		t.Errorf("sync: %s", msg)

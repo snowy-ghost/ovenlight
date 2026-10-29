@@ -415,8 +415,8 @@ func TestReconcile(t *testing.T) {
 		{NodeID: "nMBP", User: "alex@example.com", Authorized: true},
 	}
 	res := st.reconcile(devices, []string{"coach"}, t0)
-	if len(res.Removed) != 1 || !strings.Contains(res.Removed[0], "Kim") || st.Guests[1].Active() || !st.Guests[1].DeviceGone {
-		t.Errorf("removed = %v, guests %+v", res.Removed, st.Guests)
+	if len(res.Removed) != 0 || !st.Guests[1].Active() {
+		t.Errorf("removed on one list = %v, guests %+v", res.Removed, st.Guests)
 	}
 	if changes := st.changesFor(res.Devices); len(changes) != 1 || changes[0].DeviceID != "nPat" || !changes[0].delete() {
 		t.Errorf("device changes = %+v, want nPat deleted", changes)
@@ -430,9 +430,30 @@ func TestReconcile(t *testing.T) {
 	if !st.Guests[0].Active() {
 		t.Error("a present guest was removed")
 	}
-	// Running again changes nothing more.
+	// A later list without the device removes the guest, and running again changes nothing more.
+	if again := st.reconcile(devices, []string{"coach"}, t0); len(again.Removed) != 1 || !strings.Contains(again.Removed[0], "Kim") || st.Guests[1].Active() || !st.Guests[1].DeviceGone {
+		t.Errorf("second reconcile removed %v, guests %+v", again.Removed, st.Guests)
+	}
 	if again := st.reconcile(devices, []string{"coach"}, t0); again.changed() {
-		t.Errorf("second reconcile changed %+v", again)
+		t.Errorf("third reconcile changed %+v", again)
+	}
+}
+
+// One device list that lacks a guest's device doesn't remove the guest, which a list that
+// is short, or from another moment, would wrongly do: a later list that lacks it does,
+// and a device that comes back starts over.
+func TestReconcileNeedsTwoListsToRemoveAGuest(t *testing.T) {
+	st := sharingState{Guests: []Guest{{DeviceID: "nSam", Name: "Sam", App: "coach"}}}
+	without := []tsapi.Device{{NodeID: "nMBP", User: "alex@example.com", Authorized: true}}
+	with := append([]tsapi.Device{{NodeID: "nSam", Tags: []string{guestTag}, Authorized: true}}, without...)
+	for i, step := range []struct {
+		list    []tsapi.Device
+		removed bool
+	}{{without, false}, {with, false}, {without, false}, {without, true}} {
+		res := st.reconcile(step.list, []string{"coach"}, t0)
+		if got := len(res.Removed) == 1; got != step.removed || st.Guests[0].Active() == step.removed {
+			t.Fatalf("list %d: removed %v, guest active %v", i+1, res.Removed, st.Guests[0].Active())
+		}
 	}
 }
 
