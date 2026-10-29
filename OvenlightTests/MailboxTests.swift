@@ -1224,6 +1224,10 @@ final class PilotLightActivationTests: XCTestCase {
         // Counted until its expiry and the relay's 3 days of grace, however long it sleeps.
         XCTAssertEqual(coverage(["a.ts.net": expires], at: expires + 3 * day - 60), .elsewhere, "in the grace")
         XCTAssertEqual(coverage(["a.ts.net": expires], at: expires + 3 * day + 60), .none, "past it")
+        // An asleep computer's last answer, kept this launch, lapses the same way.
+        let asleep = ["a.ts.net": try status(active: true, expires: expires)]
+        XCTAssertEqual(coverage([:], computers: asleep, at: expires + 3 * day - 60), .elsewhere, "its last answer, in the grace")
+        XCTAssertEqual(coverage([:], computers: asleep, at: expires + 3 * day + 60), .none, "its last answer, past it")
 
         var kept = PilotLightStore.remembering([:], computers: ["a.ts.net": try status(active: true, expires: expires), "b.ts.net": .tooOld,
                                                                 "c.ts.net": try status(active: true)], owners: [], now: now)
@@ -1321,21 +1325,22 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// Without a purchase of its own, the screen shows nothing until this opening has read the
-    /// owner's computers, so an owner covered through another store is never offered a second
-    /// subscription meanwhile.
+    /// owner's computers, or one answered earlier this launch, so an owner covered through
+    /// another store is never offered a second subscription meanwhile.
     @MainActor
     func testTheOfferWaitsForTheComputers() {
         for coverage in [PilotLightStore.Coverage.elsewhere, .none] {
-            XCTAssertNil(PilotLightView.shown(coverage, loaded: false))
-            XCTAssertEqual(PilotLightView.shown(coverage, loaded: true), coverage)
+            XCTAssertNil(PilotLightView.shown(coverage, loaded: false, answered: false))
+            XCTAssertEqual(PilotLightView.shown(coverage, loaded: false, answered: true), coverage, "a computer answered earlier this launch")
+            XCTAssertEqual(PilotLightView.shown(coverage, loaded: true, answered: false), coverage)
         }
     }
 
     /// This iPhone's own purchase shows at once, with no wait for a computer that may sleep.
     @MainActor
     func testOwnPurchaseShowsWithoutWaiting() {
-        XCTAssertEqual(PilotLightView.shown(.own, loaded: false), .own)
-        XCTAssertEqual(PilotLightView.shown(.own, loaded: true), .own)
+        XCTAssertEqual(PilotLightView.shown(.own, loaded: false, answered: false), .own)
+        XCTAssertEqual(PilotLightView.shown(.own, loaded: true, answered: false), .own)
     }
 
     /// The card speaks of the first thing Pilot Light would have helped with: a wait, then a

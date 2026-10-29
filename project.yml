@@ -71,7 +71,7 @@ targets:
         NSFaceIDUsageDescription: Ovenlight uses Face ID so only you can open your apps.
         NSLocalNetworkUsageDescription: Ovenlight uses your local network to reach the computer an app runs on directly when it’s nearby, which is faster. Apps still open if you don’t allow this.
         NSMicrophoneUsageDescription: Apps you open in Ovenlight can record audio when you ask them to, for example to record a voice note.
-        # WebKit's long-press Save to Photos on a page's image.
+        # The share sheet's Save Image, for an image a page downloads.
         NSPhotoLibraryAddUsageDescription: Ovenlight saves images you choose from your apps to your photo library.
         # Pilot Light's mailbox: the relay's wake (a background push) and background refresh
         # bring copies the owner's computer left there (MailboxRefresh).

@@ -85,10 +85,12 @@ final class PilotLightStore: ObservableObject {
     /// `entitled` is any purchase this iPhone holds, one in a billing grace period, past its
     /// expiry, included: the relay still takes it, and Apple's sheet is where to fix the payment.
     /// A computer that hasn't answered this launch counts as it last said, until its time in
-    /// `remembered` and the relay's grace pass.
+    /// `remembered` and the relay's grace pass. An answer of one asleep since lapses the same way.
     static func coverage(entitled: Bool, computers: [String: Computer], remembered: [String: Date], now: Date) -> Coverage {
         if entitled { return .own }
-        let answered = computers.values.contains { if case .status(let status) = $0 { status.active } else { false } }
+        let answered = computers.values.contains {
+            if case .status(let status) = $0 { status.active && status.expires.map { now <= $0 + grace } ?? true } else { false }
+        }
         let unanswered = remembered.contains { host, until in computers[host] == nil && now <= until + grace }
         return answered || unanswered ? .elsewhere : .none
     }
@@ -648,10 +650,11 @@ struct PilotLightView: View {
     static let policies = "[Terms of Use](\(terms.absoluteString)) and [Privacy Policy](\(AppLinks.privacyPolicy.absoluteString))"
 
     /// What the screen shows: this iPhone's own purchase at once, else nothing until this
-    /// opening has read the owner's computers, so an owner covered through another store is
-    /// never offered a second subscription meanwhile.
-    static func shown(_ coverage: PilotLightStore.Coverage, loaded: Bool) -> PilotLightStore.Coverage? {
-        coverage == .own || loaded ? coverage : nil
+    /// opening has read the owner's computers, or one of them `answered` earlier this launch,
+    /// so an owner covered through another store is never offered a second subscription
+    /// meanwhile, and the screen doesn't wait out a computer that just went to sleep.
+    static func shown(_ coverage: PilotLightStore.Coverage, loaded: Bool, answered: Bool) -> PilotLightStore.Coverage? {
+        coverage == .own || loaded || answered ? coverage : nil
     }
 
     /// A subscription in billing retry is still the iPhone's own for the screen: Manage
@@ -660,7 +663,7 @@ struct PilotLightView: View {
 
     var body: some View {
         Group {
-            switch Self.shown(coverage, loaded: loaded) {
+            switch Self.shown(coverage, loaded: loaded, answered: !store.computers.isEmpty) {
             case nil:
                 ProgressView()
             case .elsewhere?:
@@ -1104,6 +1107,7 @@ struct SleepAlertSheet: View {
     let apps: [String]
     @ObservedObject private var store = PilotLightStore.shared
     @ObservedObject private var node = NodeManager.shared
+    @ObservedObject private var push = PushRegistration.shared
     @Environment(\.dismiss) private var dismiss
     /// The settings as changed here, ahead of the computer's answer.
     @State private var changed: SleepAlert?
@@ -1153,6 +1157,7 @@ struct SleepAlertSheet: View {
             } footer: {
                 FormFooter {
                     VStack(alignment: .leading, spacing: 8) {
+                        if push.denied { ProblemLabel(PilotLightCopy.notificationsOff) }
                         if let failure { ProblemLabel(failure) }
                         if readOnly, failure != offline { Text(offline) }
                         if let note = alert.defaultNote { Text(note) }

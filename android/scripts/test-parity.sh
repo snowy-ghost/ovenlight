@@ -74,6 +74,9 @@ testReloadingAFormsResultDoesNotResendTheForm  # iPhone only: WebView's reload o
 testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime  # iPhone only: the notification service extension's time limit. Android's FCM data message is drawn by the app itself, with no fallback text to deliver
 testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder  # StoreKit only, as above: Android has no trial reminder to leave
 testAPagesSafariViewWaitsForTheSignInToBeCleared  # iPhone only: Android's Custom Tabs have no Safari data to clear, since a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
+testASignInTakenAwayWithItsAppStillGoes  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs
+testAPagesSafariViewAskedForDuringTheSignInsWaitWaitsForAClear  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs
+testAPagesSafariViewOpensOnlyOnClearedDataThroughAnyOrderOfEvents  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs
 testOutOfTimeTheExtensionHandsWhatItAlreadyOpened  # iPhone only: the notification service extension's time limit. Android draws its own notifications from FCM data messages
 testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage  # iPhone only: the shared Safari view data. Android's other Custom Tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession), and docs/security.md names the rest
 testTheSignInPageHandsItsSignInToTheMachinesPage  # iPhone only, as above

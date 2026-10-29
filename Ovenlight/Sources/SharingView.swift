@@ -886,6 +886,7 @@ struct InviteResultView: View {
                                                           options: [.localOnly: true, .expirationDate: invite.expires])
                             copied = true
                             sent = true
+                            AccessibilityNotification.Announcement("Copied").post()
                         } label: {
                             Label(copied ? "Copied" : "Copy Link", systemImage: copied ? "checkmark" : "doc.on.doc")
                                 .fontWeight(.semibold)

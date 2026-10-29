@@ -560,8 +560,8 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
 - **Lock.** What locking holds back is in [security.md](security.md#on-the-phone).
   `WebViewPool.stopCapture` ends the microphone and camera streams already running.
 - **Permissions.** Besides the camera (scanning invite codes, and pages when allowed) and
-  the microphone (pages), Ovenlight asks to add to the photo library, for Save to Photos
-  on an image in a page.
+  the microphone (pages), Ovenlight asks to add to the photo library, for the share
+  sheet's Save Image on an image a page downloads.
 - **Launcher.** It works like the Home Screen: one scrolling grid of icons, 4 columns (3
   at large text sizes). Long-press an icon for its menu, or empty space (or More, Edit
   Apps) to edit: icons jiggle, show a remove badge and drag to a new place among

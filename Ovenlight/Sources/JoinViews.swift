@@ -105,7 +105,6 @@ private struct InviteEntryView: View {
                     .font(.callout.monospaced())
                     .submitLabel(.continue)
                     .onSubmit { use(text) }
-                    .onChange(of: text) { old, new in pasteboard.fieldChanged(from: old, to: new) }
                 Button("Continue") { use(text) }
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
@@ -161,7 +160,9 @@ private struct InviteEntryView: View {
 /// left on the general pasteboard, shared with their other devices and kept: once it's taken,
 /// it goes. A paste is noted with the pasteboard's change count, which reads without iOS's
 /// paste prompt, and the pasteboard is emptied only while that count stands, so something
-/// copied since stays. Its content is never read, and a typed or scanned invite leaves it alone.
+/// copied since stays. Its content is never read. Only the Paste button counts: the field
+/// can't tell a paste from a drop or dictation, so an invite entered there, or scanned, leaves
+/// the pasteboard alone.
 struct InvitePasteboard {
     private var text: String?
     private var count = 0
@@ -170,16 +171,6 @@ struct InvitePasteboard {
     mutating func pasted(_ text: String, on pasteboard: UIPasteboard = .general) {
         self.text = text
         count = pasteboard.changeCount
-    }
-
-    /// The field took a whole invite in one change, as a paste does: typing and suggestions
-    /// add a few characters at a time, and never an invite of their own.
-    mutating func fieldChanged(from old: String, to new: String, on pasteboard: UIPasteboard = .general) {
-        let before = old.commonPrefix(with: new).count
-        let after = String(old.dropFirst(before).reversed()).commonPrefix(with: String(new.dropFirst(before).reversed())).count
-        let inserted = new.dropFirst(before).dropLast(after)
-        guard inserted.count > 1, (try? InviteLink.parse(text: String(inserted))) != nil else { return }
-        pasted(new, on: pasteboard)
     }
 
     /// An invite that parsed, `text` as entered: if it is the one pasted and nothing has been
