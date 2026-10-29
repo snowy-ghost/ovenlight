@@ -165,10 +165,9 @@ var lidCheck = sleepsWithLid
 type lidWatch struct {
 	mu      sync.Mutex
 	check   func() (bool, error)
-	at      time.Time     // when the last check started, failed or not, zero before one
+	at      time.Time     // when the last check to end started, failed or not, zero before one
 	sleeps  bool          // the last good check's answer, no before one
 	running chan struct{} // closed when the check under way ends, nil when none is
-	tried   bool          // the first check ended, failed or not
 	failing bool          // the last check failed, logged once until one succeeds
 }
 
@@ -180,7 +179,7 @@ func (w *lidWatch) sleepsWithLid(now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if running := w.running; running != nil {
-		if !w.tried {
+		if w.at.IsZero() {
 			w.mu.Unlock()
 			<-running
 			w.mu.Lock()
@@ -201,7 +200,7 @@ func (w *lidWatch) sleepsWithLid(now time.Time) bool {
 	} else if !w.failing {
 		log.Printf("Pilot Light: checking whether this computer sleeps when its lid closes: %v", err)
 	}
-	w.failing, w.tried = err != nil, true
+	w.failing = err != nil
 	w.running = nil
 	close(running)
 	return w.sleeps
