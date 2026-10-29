@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 // updateTrialFile is the last update's trial, in the state folder while it runs.
@@ -319,7 +320,7 @@ func (t *trial) tick() bool {
 	if err != nil {
 		t.rollback(err)
 		if d != nil {
-			d.pilot.end() // the release put back may have no Pilot Light to check in again
+			d.pilot.end() // so the heartbeat loop ends with a stop, not one more check-in
 		}
 		t.exit("rolled back to " + t.rec.From)
 		return true
@@ -438,9 +439,9 @@ func (t *trial) failed(why error) func(*updateState) {
 	}
 }
 
-// restore puts .prev back in place of the binary on trial, and ends the trial. Either way
-// a binary is at the service's path once it returns, for the service to start once the
-// connector exits.
+// restore puts .prev back in place of the binary on trial, stops the relay's watch and
+// ends the trial: every rollback goes through it. Either way a binary is at the service's
+// path once it returns, for the service to start once the connector exits.
 func (t *trial) restore() {
 	installed := installedBinary(t.dir)
 	// A crash once .prev is back starts it, and it ends the trial, which isn't its own.
@@ -455,7 +456,38 @@ func (t *trial) restore() {
 		log.Printf("updates: syncing %s: %v", filepath.Dir(installed), err)
 		return
 	}
+	t.stopWatch()
 	t.end()
+}
+
+// stopRetries is how many times more a rollback's stop goes, stopRetryAfter apart, when
+// the relay can't be reached: a start just after a power cut can come before the network.
+var stopRetries, stopRetryAfter = 2, 10 * time.Second
+
+// stopWatch stops the relay's watch for the sleep alert that the state names, since the
+// release put back may have no Pilot Light to check in again or end it, and its alert
+// would go while the computer serves. It reads the state without its lock, which a daemon
+// that hung may hold.
+func (t *trial) stopWatch() {
+	proof, connector, err := savedWatch(t.dir)
+	if err != nil {
+		log.Printf("Pilot Light: reading the watch to stop: %v", err)
+	}
+	if proof == "" {
+		return
+	}
+	relay := &push.Relay{Base: relayURL()}
+	for try := 0; ; try++ {
+		err := sendStop(relay, proof, connector)
+		if err == nil {
+			return
+		}
+		if try == stopRetries {
+			log.Printf("Pilot Light: %v", err)
+			return
+		}
+		time.Sleep(stopRetryAfter)
+	}
 }
 
 // end removes the trial.
