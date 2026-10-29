@@ -1346,9 +1346,12 @@ func (p *pilot) keepSent() {
 // uninstalling has the heartbeat loop stop the relay's watch and end, as the uninstall
 // scripts ask before they remove the service, and waits for it a few seconds at most.
 func (d *daemon) uninstalling() {
-	d.pilot.endOnce.Do(func() { close(d.pilot.ending) })
+	d.pilot.end()
 	d.awaitHeartbeatEnd()
 }
+
+// end has the heartbeat loop stop the relay's watch as it ends, rather than hold it.
+func (p *pilot) end() { p.endOnce.Do(func() { close(p.ending) }) }
 
 // stopWatch tells the relay to stop watching this computer, so no sleep alert follows.
 // With nothing watched it does nothing.
