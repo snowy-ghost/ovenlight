@@ -193,6 +193,9 @@ object SharingCopy {
     fun namesakeWarning(namesake: GuestPerson, listed: Boolean, place: String) =
         if (listed) "${namesake.name} is already in the list $place. Choose them there, or use a name that tells them apart, like ${namesake.name} L."
         else "${namesake.name} already has an invite. Use a name that tells them apart, like ${namesake.name} L."
+
+    /** The name typed for a device's move is its own person's, who has the device, not an invite. */
+    fun ownNameWarning(person: GuestPerson) = "${person.name} already has this device. To move it to another ${person.name}, use a name that tells them apart, like ${person.name} L."
     const val move = "Move"
 
     /**
