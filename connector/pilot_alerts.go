@@ -238,11 +238,31 @@ func linuxBattery(fsys fs.FS) (bool, error) {
 	return false, nil
 }
 
-// linuxSuspends is whether systemd lets closing a laptop's lid suspend this computer: no
-// with suspend.target or sleep.target masked, AllowSuspend=no in sleep.conf (as
-// always-on.md has a server do), or logind doing anything but sleep when the lid closes
-// while plugged in, as Windows is judged. fsys is the root.
+// linuxSuspends is whether systemd takes this computer off the network when a laptop's
+// lid closes while plugged in, as Windows is judged: no with logind ignoring the lid or
+// only locking the screen, and for a sleep, with suspend.target or sleep.target masked,
+// or AllowSuspend=no in sleep.conf (as always-on.md has a server do). A lid that powers
+// off, halts or reboots takes it off whatever those say. fsys is the root.
 func linuxSuspends(fsys fs.FS) (bool, error) {
+	login, err := systemdConf(fsys, "logind.conf", "[Login]")
+	if err != nil {
+		return true, err
+	}
+	lid, plugged := "suspend", "" // plugged in, the lid does as on battery unless set
+	for _, kv := range login {
+		switch kv[0] {
+		case "HandleLidSwitch":
+			lid = kv[1]
+		case "HandleLidSwitchExternalPower":
+			plugged = kv[1]
+		}
+	}
+	switch cmp.Or(plugged, lid) {
+	case "ignore", "lock":
+		return false, nil
+	case "poweroff", "halt", "reboot", "kexec":
+		return true, nil
+	}
 	for _, unit := range []string{"etc/systemd/system/", "run/systemd/system/"} {
 		for _, target := range []string{"suspend.target", "sleep.target"} {
 			if dest, err := fs.ReadLink(fsys, unit+target); err == nil && dest == "/dev/null" {
@@ -266,27 +286,7 @@ func linuxSuspends(fsys fs.FS) (bool, error) {
 			suspends = false
 		}
 	}
-	if !suspends {
-		return false, nil
-	}
-	login, err := systemdConf(fsys, "logind.conf", "[Login]")
-	if err != nil {
-		return true, err
-	}
-	lid, plugged := "suspend", "" // plugged in, the lid does as on battery unless set
-	for _, kv := range login {
-		switch kv[0] {
-		case "HandleLidSwitch":
-			lid = kv[1]
-		case "HandleLidSwitchExternalPower":
-			plugged = kv[1]
-		}
-	}
-	switch cmp.Or(plugged, lid) {
-	case "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate":
-		return true, nil
-	}
-	return false, nil
+	return suspends, nil
 }
 
 // systemdConfDirs are where systemd looks for its configuration, first one first: a main

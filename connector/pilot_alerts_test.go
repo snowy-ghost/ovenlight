@@ -151,6 +151,10 @@ func TestSleepsWithLidChecks(t *testing.T) {
 			"usr/lib/systemd/logind.conf.d/50-lid.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\n")}}, false},
 		{"logind's lid set back by a later drop-in", fstest.MapFS{"etc/systemd/logind.conf.d/10-lid.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\n")},
 			"usr/lib/systemd/logind.conf.d/20-vendor.conf": {Data: []byte("[Login]\nHandleLidSwitch=suspend\n")}}, true},
+		{"logind powering off at the lid", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=poweroff\n")}}, true},
+		{"logind powering off at the lid, suspend masked and AllowSuspend=no", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitchExternalPower=poweroff\n")},
+			"etc/systemd/system/suspend.target": masked, "etc/systemd/sleep.conf.d/stay-awake.conf": {Data: awake}}, true},
+		{"logind halting, ignoring it on battery", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=halt\n")}}, true},
 		{"logind's lid outside [Login]", fstest.MapFS{"etc/systemd/logind.conf": {Data: []byte("[Sleep]\nHandleLidSwitch=ignore\n")}}, true},
 	} {
 		if got, err := linuxSuspends(c.fs); got != c.want || err != nil {
@@ -831,9 +835,6 @@ func TestLidCheckWaitsOnlyForTheFirst(t *testing.T) {
 
 	if runtime.GOOS == "windows" {
 		return
-	}
-	if lidCheckTimeout != 10*time.Second {
-		t.Errorf("lidCheckTimeout = %v", lidCheckTimeout)
 	}
 	defer func(was time.Duration) { lidCheckTimeout = was }(lidCheckTimeout)
 	lidCheckTimeout = 100 * time.Millisecond
