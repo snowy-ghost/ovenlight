@@ -565,8 +565,10 @@ somewhere that isn't the owner's, so it is sealed like a message.
   spend that pace, and other computers' copies and removals then reach the phone when it
   next opens or when the hour resets. Nothing is exposed.
 - **Removal.** Removing a guest, or unpublishing an app, seals a `removed` record for each
-  of that person's devices, and turning copies off seals an `off` record. Each is kept for
-  30 days, and the wake that tells a phone of it carries the record itself, so the phone
+  of that person's devices the mailbox holds a copy for, and turning copies off seals an
+  `off` record. A phone with only a direct copy (of an app the mailbox leaves out, or
+  before its first mailbox copy) drops it when Ovenlight next goes online, 30 days at most
+  ([Keep Warm](#keep-warm)). Each record is kept for 30 days, and the wake that tells a phone of it carries the record itself, so the phone
   can act on it with no network. A wake that carries a record differs from one that
   announces a copy, so the relay can tell that a computer revoked something on that
   phone, and Apple or Google that the phone had something revoked, though not what or
