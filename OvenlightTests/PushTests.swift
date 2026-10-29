@@ -106,6 +106,21 @@ final class PushMessageTests: XCTestCase {
                        "a count that would overflow")
     }
 
+    /// Notifications arriving together each note what they showed: none is lost to another's
+    /// write.
+    func testMessagesNotedAtOnceAreAllKept() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PushTests.together"))
+        defaults.removePersistentDomain(forName: "PushTests.together")
+        let seen = PushSeen(defaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_760_300_060)
+        DispatchQueue.concurrentPerform(iterations: 200) { i in
+            _ = seen.note("m\(i)", now: now)
+            seen.shown("c\(i)", at: now, title: "Asleep", body: "", now: now)
+        }
+        XCTAssertEqual((defaults.dictionary(forKey: PushSeen.key) as? [String: Double])?.count, 200)
+        for i in 0..<200 { XCTAssertNotNil(seen.superseder(of: "c\(i)", at: now - 1, allClear: false, now: now), "c\(i)") }
+    }
+
     /// The worst case for a real alert, 48 minutes: two missed five-minute check-ins and a
     /// minute, the relay's deploy hold and the minute its held retries are spread over, its late
     /// wait and the lateness its late check allows, with 2 more for delivery. Older, it's one the

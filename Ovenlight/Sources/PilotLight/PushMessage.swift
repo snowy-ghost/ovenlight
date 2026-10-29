@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import UserNotifications
 
 /// A Pilot Light notification once opened: what a connector sealed for this iPhone
@@ -137,9 +138,17 @@ struct PushPresentation: Equatable {
 struct PushSeen {
     var defaults: UserDefaults
     static let key = "pilotLight.seen"
+    /// Notifications arriving together can be worked out at once: each reads and writes its
+    /// records under this, so none is lost to another's write. Only the extension writes them
+    /// (the app's own defaults are another container's).
+    private static let writing = OSAllocatedUnfairLock()
 
     /// Notes the ID, reporting whether it was shown already.
     func note(_ id: String, now: Date) -> Bool {
+        Self.writing.withLock { noteLocked(id, now: now) }
+    }
+
+    private func noteLocked(_ id: String, now: Date) -> Bool {
         var seen = (defaults.dictionary(forKey: Self.key) as? [String: Double]) ?? [:]
         let since = now.timeIntervalSince1970 - PushPresentation.appNews
         seen = seen.filter { $0.value > since }
@@ -180,6 +189,10 @@ extension PushSeen {
     /// slack a relay's may be (`quietSlack`), as sent that far ahead. A few minutes ahead
     /// stays as sent, so an older message that comes late is still older than this one.
     func shown(_ key: String, at: Date, title: String, body: String, now: Date) {
+        Self.writing.withLock { shownLocked(key, at: at, title: title, body: body, now: now) }
+    }
+
+    private func shownLocked(_ key: String, at: Date, title: String, body: String, now: Date) {
         var all = newest(now: now)
         let sent = min(at.timeIntervalSince1970, now.timeIntervalSince1970 + PushPresentation.quietSlack)
         if let held = all[key], held.at > sent { return }
