@@ -36,6 +36,21 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(link.appURL.absoluteString, "https://echo-board.taildef456.ts.net/")
     }
 
+    /// A control server that isn't Tailscale's can't name its network under ts.net, where it
+    /// would hold a real Tailscale app's host with a starter copy.
+    func testAnInviteUnderTsNetNeedsTailscalesOwnControl() throws {
+        let other = connectorLink.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "https%3A%2F%2Fheadscale.example.net")
+        XCTAssertEqual(error(other), .insecureControl)
+        XCTAssertEqual(error(other.replacingOccurrences(of: "taildef456.ts.net", with: "ts.net")), .insecureControl, "the apex itself")
+        XCTAssertEqual(error(other.replacingOccurrences(of: "echo-board.taildef456.ts.net", with: "echo-board.TS.NET.")), .insecureControl, "as normalized")
+        let port = connectorLink.replacingOccurrences(of: "controlplane.tailscale.com", with: "controlplane.tailscale.com%3A8443")
+        XCTAssertEqual(error(port), .insecureControl, "another port of Tailscale's name isn't its server")
+        XCTAssertNoThrow(try parse(connectorLink))
+        XCTAssertNoThrow(try parse(connectorLink.replacingOccurrences(of: "controlplane", with: "login")))
+        XCTAssertNoThrow(try parse(other.replacingOccurrences(of: "taildef456.ts.net", with: "home.example.net")), "an owner's own domain")
+        XCTAssertNoThrow(try parse(other.replacingOccurrences(of: "taildef456.ts.net", with: "notts.net")))
+    }
+
     func testReadsTheUniversalLink() throws {
         let link = try parse(connectorLink)
         XCTAssertEqual(try parse(universalLink), link)
@@ -120,10 +135,11 @@ final class InviteLinkTests: XCTestCase {
     }
 
     func testLocalHTTPControlOnlyForDevelopmentOnThisMachine() throws {
-        let local = connectorLink.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2F127.0.0.1%3A18092")
+        let home = connectorLink.replacingOccurrences(of: "echo-board.taildef456.ts.net", with: "echo-board.home.example.net")
+        let local = home.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2F127.0.0.1%3A18092")
         XCTAssertEqual(error(local), .insecureControl)
         XCTAssertEqual(try parse(local, local: true).control.port, 18092)
-        let remote = connectorLink.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2Fevil.example")
+        let remote = home.replacingOccurrences(of: "https%3A%2F%2Fcontrolplane.tailscale.com", with: "http%3A%2F%2Fevil.example")
         XCTAssertEqual(error(remote, local: true), .insecureControl)
     }
 
@@ -153,7 +169,8 @@ final class InviteLinkTests: XCTestCase {
     func testControlServerAndNetwork() throws {
         let link = try parse(connectorLink)
         XCTAssertTrue(link.usesTailscaleControl)
-        let other = try parse(connectorLink.replacingOccurrences(of: "controlplane.tailscale.com", with: "hs.example.com"))
+        let other = try parse(connectorLink.replacingOccurrences(of: "controlplane.tailscale.com", with: "hs.example.com")
+            .replacingOccurrences(of: "taildef456.ts.net", with: "home.example.net"))
         XCTAssertFalse(other.usesTailscaleControl)
 
         XCTAssertTrue(link.isNetwork("Taildef456.ts.net."))
