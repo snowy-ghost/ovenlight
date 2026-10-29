@@ -807,7 +807,8 @@ config or the state.
    on Windows), puts the new one in its place and exits. The service starts the new one.
 6. The new release has 10 minutes of time awake to serve every app that was serving before,
    with its node logged in, to verify the signed index that brought it with its own
-   built-in keys, and to have its own updater running. If it crashes, or misses any of
+   built-in keys, to have its own updater running, and, while the sleep alert watches the
+   computer, to try a check-in with the relay. If it crashes, or misses any of
    these in that time, the previous binary goes back and the update is tried again at the
    start of the next night, busy or not. One that hangs so that its trial can't end goes
    back after 15 minutes awake. A restart starts the 10 minutes again, though on Windows
