@@ -97,7 +97,7 @@ appear on their own, and if one doesn't, `ovenlight doctor` says why.
 - The connector's MCP server, with these tools:
   - `guide`: the guide to building an app that works and feels at home in Ovenlight.
   - `status`: your published apps, their addresses, whether each one answers, counts of
-    your guests, invites and feedback, and the connector's updates.
+    your guests, invites and feedback, the connector's updates and Pilot Light.
   - `doctor`: checks the whole setup and gives a fix for anything wrong.
   - `check_app`: how one app will look and work on the phone, with fixes.
   - `publish`: makes an app its own device in your tailnet, with an HTTPS address, or

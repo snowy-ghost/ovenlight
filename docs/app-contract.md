@@ -108,8 +108,9 @@ new, which renames that person; otherwise it changes too.
 
 ### Forwarding headers
 
-Incoming `X-Forwarded-*`, `X-Real-IP` and `Forwarded` are dropped (underscore spellings
-too), and the connector sets `X-Forwarded-For`, `X-Forwarded-Host` and
+Incoming `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `Client-IP`,
+`CF-Connecting-IP`, `X-Client-IP`, `X-Cluster-Client-IP` and `Fastly-Client-IP` are
+dropped (underscore spellings too), and the connector sets `X-Forwarded-For`, `X-Forwarded-Host` and
 `X-Forwarded-Proto`, except on Keep Warm's requests for a copy, which carry no
 `X-Forwarded-For` ([Keep Warm copies](#keep-warm-copies)). The request keeps its tailnet
 `Host` (`<slug>.<tailnet>.ts.net`).
@@ -348,7 +349,8 @@ push service reads none of it ([security.md](security.md#pilot-light)).
   token, 402 `not_subscribed` without the owner's Pilot Light, 404 `not_found` for an app
   no longer published, 429 `rate_limited` with `Retry-After`, 500 `internal` when the
   connector couldn't send it, and 503 `unavailable` when it can't send now: while Pilot
-  Light's relay can't be reached, or the computer's apps are still starting.
+  Light's relay can't be reached, the owner's purchase is in use on its 10 computers, or
+  the computer's apps are still starting.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
   that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most 60
   messages an hour to one person and 600 an hour in all.

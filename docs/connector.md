@@ -168,7 +168,8 @@ own tailnet; apps on other people's computers come by invite.
 ### Keep Warm
 
 Ovenlight keeps a copy of each of your apps on your phone, and opens it, read-only, while
-this computer is asleep or offline. The copy holds the pages and data you opened, as the
+this computer is asleep or offline. That needs connector 1.2.0 or later, which arrives by
+itself while [updates](#update) are on. The copy holds the pages and data you opened, as the
 app answered them for you. [app-contract.md](app-contract.md#keep-warm-copies) says what
 goes in it, and `--keep-warm` says whose phones keep one:
 
@@ -313,7 +314,7 @@ phone.
 | Tool | Arguments | What it does |
 |---|---|---|
 | `guide` | none | The building guide, as `ovenlight guide` prints it |
-| `status` | none | What `ovenlight status --json` shows: your apps, their addresses, whether each answers, sharing and updates |
+| `status` | none | What `ovenlight status --json` shows: your apps, their addresses, whether each answers, sharing, updates and Pilot Light |
 | `doctor` | none | The checks `ovenlight doctor` runs, each problem with its fix |
 | `check_app` | `slug` | The checks `ovenlight check` runs: how one app will look and work on the phone |
 | `publish` | `name`, with `port` for a new app, and an existing app's `slug` to update it or change its name | Publishes an app or updates one, keeping the command the connector runs for it |
@@ -439,7 +440,7 @@ app at its new address, and its tiles for the old ones stop opening, so remove t
 
 With Pilot Light, a subscription you buy in Ovenlight on your phone (Settings, Pilot
 Light), your apps can notify the people who use them, and this computer tells your
-phone when it can't be reached.
+phone when it can't be reached. Like Keep Warm, it needs connector 1.2.0 or later.
 
 ```sh
 ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --path /tonight
@@ -467,7 +468,7 @@ can't tell that wait from a lost approval. An app whose node can't start counts 
 signed out too, so when none of this computer's apps can start, your phone gets the
 alert. Once the computer is back, your phone gets an
 all-clear that takes the alert's place, even if you turned the alert off meanwhile.
-After a sleep, that waits until the computer has been awake for 10 minutes, so a Mac's
+After a sleep, while the alert is on, that waits until the computer has been awake for 10 minutes, so a Mac's
 short wakes while it sleeps (Power Nap) bring no more alerts. When the connector stops for a restart or an
 update, its last check-in has the relay hold the alert for 15 minutes, or until quiet
 hours end, and then wait for two check-ins and a minute, so a restart that comes back
@@ -492,8 +493,9 @@ a laptop does. The connector checks this hourly:
   or the sleep.conf setting for the lid's action set to `no`, as [a home server](always-on.md#a-computer-you-have) has it
   (suspend reads `AllowSuspend` and hibernate `AllowHibernation`, while hybrid-sleep and
   suspend-then-hibernate read `AllowHybridSleep` and `AllowSuspendThenHibernate` when set,
-  or else need both). A
-  lid set to power off or reboot counts whatever those say.
+  or else need both). A lid set to `sleep` counts unless every operation logind's
+  `SleepOperation` lists (by default suspend-then-hibernate, suspend and hibernate) is
+  ruled out that way. A lid set to power off or reboot counts whatever those say.
 
 Change the alert in Ovenlight on your phone (Settings, Pilot Light, then this computer's
 Sleep alert), or here:
@@ -640,8 +642,8 @@ connector replaces the uninstall script in `~/ovenlight-connector` (where the in
 command and Install by hand put it) with its release's own, within a minute of the
 update's 10-minute trial passing (with updates off, the old script may still be there), so
 after that it deletes the copies. An uninstall script older than the running connector also brings the sleep
-alert, so run `ovenlight pilot-light alerts off` and give it two minutes to tell the
-relay first, or use the current release's script. If you ran the script from another
+alert, so turn the sleep alert off first ([Notifications](#notifications)), or use the
+current release's script. If you ran the script from another
 folder, or from a clone, and it is older than the current release, use the current
 release's, or delete the `copies` folder yourself: in
 `~/Library/Application Support/ovenlight` on a Mac, in
@@ -943,8 +945,8 @@ Each release from 1.0.1 on also stays in its own folder, such as
 in `allowed_signers` as it was at that release's tag. The release you updated from is in
 `ovenlight status`'s Last update line. To install an older release and stay on it, first
 run `ovenlight update off`, or the connector may move to the newest again. To go back to a
-release before Pilot Light, also run `ovenlight pilot-light alerts off` and give it two
-minutes to tell the relay, or the sleep alert stays armed. Check the download on a Mac
+release before Pilot Light, also turn the sleep alert off first
+([Notifications](#notifications)), or it stays armed. Check the download on a Mac
 or Linux with its version in place of `1.0.9`, and the Linux changes above:
 
 ```sh
@@ -1060,7 +1062,7 @@ that's only stopped starts again within a minute.
 - Restart: `Stop-ScheduledTask ovenlight; Start-ScheduledTask ovenlight`
 
 Leaving the connector stopped while the [sleep alert](#notifications) is on brings the alert,
-as a computer that sleeps does. To stop it without one, first run
-`ovenlight pilot-light alerts off` and give it two minutes to tell the relay. Once it's
+as a computer that sleeps does. To stop it without one, first turn
+the sleep alert off ([Notifications](#notifications)). Once it's
 running again, `ovenlight pilot-light alerts default` puts the alert back on its default
 (or `alerts on` turns it on).

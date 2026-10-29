@@ -287,7 +287,7 @@ longer takes its address. How messages are sealed:
 
 ### `POST /__ovenlight/feedback`
 
-Owner and guests. Body:
+Owner and guests, from Ovenlight itself. Body:
 
 ```json
 {"note": "The timer skips a second", "pageUrl": "https://interview-coach.example.ts.net/q/3", "screenshotPngBase64": "..."}
@@ -295,7 +295,8 @@ Owner and guests. Body:
 
 A note, a screenshot or both. Answers `{"id"}` on success, 400 (`bad_request`, or
 `too_large` over a size limit) for a bad body, 405 `bad_request` for a method other
-than POST, 429 (`rate_limited`) over the rate limit or while the same person's previous
+than POST, 403 `bad_request` for a request with `Origin` or `Sec-Fetch-Site`, as a page
+sends, 429 (`rate_limited`) over the rate limit or while the same person's previous
 upload is still running, and 500 `internal` when the screenshot can't be stored. There
 is no 507: a full inbox makes room instead. Limits: [security.md](security.md#feedback).
 
@@ -614,8 +615,9 @@ one someone shared, when its host is a `ts.net` name:
   check-in, empty or not, and every stop it takes answers `alertedAt`, when it sent it in
   Unix seconds, until one sends that `alertedAt` back as the last the connector heard, or
   for 30 days. On each new `alertedAt` the connector saves an all-clear for each phone the
-  alert went to (the ones the relay took in the last check-in it took that carried an alert)
-  before it sends `alertedAt` back, and sends each one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same
+  alert went to (the ones the relay took in the last answered check-in that carried an
+  alert, plus each phone a later check-in with no answer carried, since the relay may have
+  taken that one) before it sends `alertedAt` back, and sends each one all-clear, `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same
   `collapse`, so APNs and the phone put it in the alert's place, whether the alert is
   still on or not. A phone the relay's answer didn't reach, or that the push service
   failed for in a way that may pass, gets the same all-clear again 5 minutes on and
@@ -637,8 +639,9 @@ On Android:
 
 - **Asking:** Android 13 and later start with notifications off. Once a computer's reply
   first says an app can send this phone notifications, Ovenlight shows a line naming the
-  app, then Android's own `POST_NOTIFICATIONS` question, once. After a purchase, the
-  owner's phone asks Android's question again before Pilot Light's test notification.
+  app, then Android's own `POST_NOTIFICATIONS` question, once. After a purchase, or a restore that
+  finds one, the owner's phone asks Android's question again before Pilot Light's test
+  notification.
 - **The keys:** one for each app, made on first use, kept in Ovenlight's own storage
   sealed with an Android Keystore key, and left out of backups. Each app's connector gets
   only that app's public key.

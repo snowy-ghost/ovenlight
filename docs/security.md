@@ -375,8 +375,9 @@ left, 30 days at most.
 - **Cross-site requests** get 403, except top-level link navigations
   ([app-contract.md](app-contract.md#cross-site-requests) has the exact rule).
 - **Headers.** Every incoming `Tailscale-*`, `Ovenlight-*`, `X-Ovenlight-*`,
-  `X-Forwarded-*`, `X-Real-IP` and `Forwarded` header is dropped, underscore spellings
-  too, because some frameworks map both to the same variable. The connector then sets
+  `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `Client-IP`,
+  `CF-Connecting-IP`, `X-Client-IP`, `X-Cluster-Client-IP` and `Fastly-Client-IP` header
+  is dropped, underscore spellings too, because some frameworks map both to the same variable. The connector then sets
   identity and forwarding headers itself.
 - **Upgrades.** Only WebSocket upgrades pass; any other gets 400, since a protocol such as
   h2c would carry requests past these checks.
@@ -500,9 +501,10 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   the message. To Google, only the sealed message as data, which the Android phone opens
   and shows itself.
   Never an app's name or the text. The relay knows which computer sent it, by its random
-  ID, and the purchase that pays for it. After a purchase, the owner's phone itself
-  sends the relay a test notification request, again until one reaches the phone, with
-  the purchase and its push address, from the phone's own IP address. It also keeps, for 30 days, a
+  ID, and the purchase that pays for it. After a purchase, or a restore that finds one,
+  the owner's phone itself sends the relay a test notification request, again until one
+  reaches the phone, with the purchase and its push address, from the phone's own IP
+  address. It also keeps, for 30 days, a
   hash of each address a connector sent alerts to, to hold its notifications to 15 phones,
   with 5 more places kept for the owner's sleep alerts. A guest's device can use up the 15
   by registering new addresses, but not the 5, and an address keeps
@@ -644,12 +646,14 @@ somewhere that isn't the owner's, so it is sealed like a message.
 
 ## Feedback
 
-Owner and guests can post feedback to `/__ovenlight/feedback`:
+Only Ovenlight itself posts feedback: the connector refuses a post with `Origin` or
+`Sec-Fetch-Site`, which a web page's requests carry, so an app's own page can't post in
+its viewer's name. Owner and guests can post to `/__ovenlight/feedback`:
 
 - a note of up to 4000 characters, with control characters other than newlines and
   tabs stripped;
-- a whole PNG screenshot up to 5 MB, at most 8192 pixels a side and as many pixels as
-  4096 by 4096;
+- a whole PNG screenshot up to 5 MB, at most 8192 pixels a side, its long side at most 8
+  times its short one, and as many pixels as 4096 by 4096 (half that for a 16-bit PNG);
 - 30 an hour and one at a time per person. An upload that fails or is rejected still
   counts toward the 30; one refused because the person's last upload is still running
   doesn't.
@@ -837,7 +841,7 @@ config or the state.
 6. The new release has 10 minutes of time awake to serve every app that was serving before,
    with its node logged in, to verify the signed index that brought it with its own
    built-in keys, to have its own updater running, and, while the sleep alert watches the
-   computer, to try a check-in with the relay. If it crashes, or misses any of
+   computer, to send the relay a check-in it doesn't refuse as malformed. If it crashes, or misses any of
    these in that time, the previous binary goes back and the update is tried again at the
    start of the next night, busy or not. One that hangs so that its trial can't end goes
    back after 15 minutes awake. A restart starts the 10 minutes again, though on Windows
