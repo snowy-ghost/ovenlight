@@ -153,6 +153,7 @@ fun FeedbackSheet(
     // A note would be lost: closing asks first.
     var askingToDiscard by remember { mutableStateOf(false) }
     val close = { if (note.text.isNotBlank() && result != FeedbackResult.Sent) askingToDiscard = true else onDismiss() }
+    CoversPage()
     Dialog(
         onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnBackPress = !sending),

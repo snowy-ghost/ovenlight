@@ -84,10 +84,10 @@ import okhttp3.Request
  */
 class PageDownloads(
     private val appID: UUID,
-    private val appHost: String,
+    private val appURL: URI,
     private val folder: File,
     private val scope: CoroutineScope,
-    /** The page is on screen with its window's focus (no dialog or sheet of Ovenlight's over it), Ovenlight unlocked, and the person hasn't stopped the page ([PageEdges.quiet]): only then may a download start. */
+    /** Only while this holds may a download start ([PageEdges.mayDownload]). */
     private val mayStart: () -> Boolean,
     private val isLocked: () -> Boolean,
     /** A client through the proxy on the app's route key, with the profile's cookies. */
@@ -127,7 +127,7 @@ class PageDownloads(
             "http", "https" -> {
                 // As Chromium writes it: java.net.URI refuses some of an app's own addresses.
                 val uri = NavigationPolicy.pageURI(url)
-                if (uri == null || !DownloadPolicy.allows(uri, from = null, appHost = appHost, locked = isLocked())) return log("refused a download from another site")
+                if (uri == null || !DownloadPolicy.allows(uri, from = null, appURL = appURL, locked = isLocked())) return log("refused a download from another site")
                 fetch(url, userAgent, contentDisposition, mimetype, contentLength)
             }
             "blob", "data" -> {
@@ -202,7 +202,7 @@ class PageDownloads(
             val read = reads.remove(url) ?: return later()
             started.remove(url)
             val uri = runCatching { URI(url) }.getOrNull() ?: return
-            if (!DownloadPolicy.allows(uri, from = read.fromHost, appHost = appHost, locked = isLocked())) return log("refused a blob download")
+            if (!DownloadPolicy.allows(uri, from = read.fromHost, appURL = appURL, locked = isLocked())) return log("refused a blob download")
             val type = read.blob.type.ifEmpty { start.type }
             save(read.blob.name) { DataURL.Decoded(type, read.blob.bytes) }
         } else {
@@ -211,7 +211,7 @@ class PageDownloads(
             // A data URL has no origin of its own: only the app's page reporting the click counts.
             // The page's text isn't parsed, since a page can write one java.net.URI refuses.
             val uri = URI("data:,")
-            if (!DownloadPolicy.allows(uri, from = click.fromHost, appHost = appHost, locked = isLocked())) return log("refused a data download")
+            if (!DownloadPolicy.allows(uri, from = click.fromHost, appURL = appURL, locked = isLocked())) return log("refused a data download")
             save(click.name) { DataURL.decode(url) }
         }
     }
@@ -365,7 +365,7 @@ class PageDownloads(
         "Download" + (MimeTypeMap.getSingleton().getExtensionFromMimeType(type.lowercase())?.let { ".$it" } ?: "")
 
     private fun log(line: String) {
-        OvenlightLog.i("$appHost: $line")
+        OvenlightLog.i("${appURL.host}: $line")
     }
 
     companion object {

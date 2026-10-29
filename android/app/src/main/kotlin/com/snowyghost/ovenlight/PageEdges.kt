@@ -117,8 +117,8 @@ class PageEdges(
     /** Answers the page's camera and microphone requests (PageCapture). */
     private val capture: PageCapture,
     private val isShown: () -> Boolean,
-    /** The page's window has the focus: none of Ovenlight's own dialogs or sheets is over it ([mayRaise]). */
-    private val hasFocus: () -> Boolean,
+    /** One of Ovenlight's own dialogs, sheets or menus is over the page ([OvenlightCovers], [mayRaise]). */
+    private val covered: () -> Boolean,
     /** Loads the app's start page again, through the same checks as its first load. */
     private val home: () -> Unit,
     /** Stops the page's downloads under way and drops its waiting files, as the person stops the page ([quietDialogs]). */
@@ -188,13 +188,22 @@ class PageEdges(
 
     /**
      * What the page itself starts (a dialog, a tab, another app, a file pick, full screen) needs
-     * [mayAct] and the window's focus too: a dialog or sheet of Ovenlight's own, such as the
-     * invite composer, the feedback sheet or a menu's dialog, takes the focus, and a prompt or a
-     * tab raised over it could pass for Ovenlight's. The person's answers to Ovenlight's questions
-     * ([open], [start]) check [mayAct] alone, since their own dialog holds the focus then.
+     * [mayAct] and nothing of Ovenlight's own over the page, such as the invite composer, the
+     * feedback sheet or a menu: a prompt or a tab raised over one could pass for Ovenlight's. The
+     * page's own dialogs, sheets and capture question don't count, so a page can ask again once
+     * the person has answered. The person's answers to the page's questions ([open], [start])
+     * check [mayAct] alone.
      */
     private val mayRaise: Boolean
-        get() = mayAct && hasFocus()
+        get() = mayAct && !covered()
+
+    /**
+     * A download may start: the page on screen, Ovenlight unlocked, nothing of Ovenlight's own
+     * over the page (as [mayRaise]), and the person hasn't stopped the page ([quiet]). The
+     * page's own download sheet doesn't count, so the files after the first one still come.
+     */
+    val mayDownload: Boolean
+        get() = isShown() && !isLocked.value && !covered() && !quiet
 
     // Navigation
 
@@ -218,7 +227,7 @@ class PageEdges(
 
     /** The policy's decision on an address for this page. */
     private fun decide(url: URI, isMainFrame: Boolean, tapped: Boolean): NavigationPolicy.Decision =
-        NavigationPolicy.decide(url, app.host, isMainFrame, tapped, controlHosts(), inStarter())
+        NavigationPolicy.decide(url, app.startURL, isMainFrame, tapped, controlHosts(), inStarter())
 
     /** A main-frame address as the policy judges one the page went to by itself; one that can't be read is refused. */
     private fun judge(url: String): NavigationPolicy.Decision =
@@ -852,6 +861,28 @@ class CaptureFileProvider : FileProvider() {
         fun emptyAtLaunch(context: Context) {
             folder(context).listFiles()?.forEach(File::delete)
         }
+    }
+}
+
+/**
+ * Ovenlight's own dialogs, sheets and menus that are up, each counted while it is composed
+ * ([CoversPage]). They are windows of their own, over whatever page shows, so while one is up a
+ * page raises nothing ([PageEdges.mayRaise]): what it raised would sit over Ovenlight's and
+ * could pass for it. The page's own dialogs, sheets and capture question never count, nor do
+ * WebView's own popups. Main thread only.
+ */
+object OvenlightCovers {
+    internal var count = 0
+
+    val up: Boolean get() = count > 0
+}
+
+/** Marks the dialog, sheet or menu it is composed in as one of Ovenlight's own, over the page ([OvenlightCovers]). */
+@Composable
+fun CoversPage() {
+    DisposableEffect(Unit) {
+        OvenlightCovers.count += 1
+        onDispose { OvenlightCovers.count -= 1 }
     }
 }
 

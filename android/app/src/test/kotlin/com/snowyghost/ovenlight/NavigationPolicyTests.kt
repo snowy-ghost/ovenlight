@@ -13,13 +13,24 @@ import org.junit.Test
 
 class NavigationPolicyTests {
     private val host = "alex-mac.example.ts.net"
+    private val appURL = URI("https://$host/")
 
     private fun decide(text: String, mainFrame: Boolean = true, tapped: Boolean = false): NavigationPolicy.Decision =
-        NavigationPolicy.decide(URI(text), appHost = host, isMainFrame = mainFrame, tapped = tapped, NavigationPolicy.tailscalePages, inStarter = false)
+        NavigationPolicy.decide(URI(text), appURL = appURL, isMainFrame = mainFrame, tapped = tapped, NavigationPolicy.tailscalePages, inStarter = false)
 
     @Test
-    fun testSameHostStaysInApp() {
-        assertEquals(NavigationPolicy.Decision.Allow, decide("https://alex-mac.example.ts.net:8443/cards"))
+    fun testTheAppsOwnOriginStaysInApp() {
+        assertEquals(NavigationPolicy.Decision.Allow, decide("https://alex-mac.example.ts.net/cards"))
+        assertEquals(NavigationPolicy.Decision.Allow, decide("https://Alex-Mac.example.ts.net.:443/cards"))
+    }
+
+    /** Another port or scheme of the app's computer, such as its node's admin API, is another site. */
+    @Test
+    fun testAnotherPortOfTheAppsComputerIsAnotherSite() {
+        for (text in listOf("https://alex-mac.example.ts.net:8443/api/apps", "http://alex-mac.example.ts.net/cards")) {
+            assertEquals(text, NavigationPolicy.Decision.OpenExternally(URI(text)), decide(text))
+        }
+        assertEquals(NavigationPolicy.Decision.Refuse, decide("blob:https://alex-mac.example.ts.net:8443/6f1c"))
     }
 
     /** Addresses Chromium writes that java.net.URI refuses as written: read through OkHttp, they stay in the app. */
@@ -29,12 +40,12 @@ class NavigationPolicyTests {
             val text = "https://alex-mac.example.ts.net$suffix"
             val url = NavigationPolicy.pageURI(text)
             assertNotNull(text, url)
-            assertEquals(text, NavigationPolicy.Decision.Allow, NavigationPolicy.decide(url!!, host, isMainFrame = true, tapped = false, NavigationPolicy.tailscalePages, inStarter = false))
+            assertEquals(text, NavigationPolicy.Decision.Allow, NavigationPolicy.decide(url!!, appURL, isMainFrame = true, tapped = false, NavigationPolicy.tailscalePages, inStarter = false))
         }
         assertEquals(
             "another site's stays another site's",
             NavigationPolicy.Decision.OpenExternally(NavigationPolicy.pageURI("https://forms.example.com/?a|b")!!),
-            NavigationPolicy.decide(NavigationPolicy.pageURI("https://forms.example.com/?a|b")!!, host, isMainFrame = true, tapped = false, NavigationPolicy.tailscalePages, inStarter = false),
+            NavigationPolicy.decide(NavigationPolicy.pageURI("https://forms.example.com/?a|b")!!, appURL, isMainFrame = true, tapped = false, NavigationPolicy.tailscalePages, inStarter = false),
         )
         assertEquals("forms.example.com", NavigationPolicy.pageURI("https://forms.example.com/?a|b")?.host)
         assertEquals(URI("blob:https://alex-mac.example.ts.net/6f1c"), NavigationPolicy.pageURI("blob:https://alex-mac.example.ts.net/6f1c"))
@@ -58,8 +69,8 @@ class NavigationPolicyTests {
     /** A page can't raise Tailscale's approval page, or reach this phone's own network, in the browser Ovenlight's sign-in used. */
     @Test
     fun testPagesCantOpenTailscaleSignInOrLocalAddresses() {
-        val appHost = "app.tail1234.ts.net"
-        fun decide(text: String, tapped: Boolean) = NavigationPolicy.decide(URI(text), appHost, isMainFrame = true, tapped = tapped, NavigationPolicy.tailscalePages, inStarter = false)
+        val appURL = URI("https://app.tail1234.ts.net/")
+        fun decide(text: String, tapped: Boolean) = NavigationPolicy.decide(URI(text), appURL, isMainFrame = true, tapped = tapped, NavigationPolicy.tailscalePages, inStarter = false)
         for (tapped in listOf(false, true)) {
             for (text in listOf(
                 "https://login.tailscale.com/a/abc123", "https://controlplane.tailscale.com/", "https://Login.Tailscale.com./a/abc123",
@@ -77,13 +88,13 @@ class NavigationPolicyTests {
             }
         }
         val custom = NavigationPolicy.decide(
-            URI("https://Headscale.Example.org.:8443/a/abc"), appHost, isMainFrame = true, tapped = false, controlHosts = setOf("headscale.example.org"), inStarter = false,
+            URI("https://Headscale.Example.org.:8443/a/abc"), appURL, isMainFrame = true, tapped = false, controlHosts = setOf("headscale.example.org"), inStarter = false,
         )
         assertEquals("a custom control server is as much a sign-in page", NavigationPolicy.Decision.Refuse, custom)
         assertEquals(
             "frames still load",
             NavigationPolicy.Decision.Allow,
-            NavigationPolicy.decide(URI("https://login.tailscale.com/a/abc123"), appHost, isMainFrame = false, tapped = false, NavigationPolicy.tailscalePages, inStarter = false),
+            NavigationPolicy.decide(URI("https://login.tailscale.com/a/abc123"), appURL, isMainFrame = false, tapped = false, NavigationPolicy.tailscalePages, inStarter = false),
         )
     }
 
@@ -93,7 +104,7 @@ class NavigationPolicyTests {
         val leave = "https://attacker.example/c?d=x"
         val call = "mailto:a@example.com"
         fun decide(text: String, inStarter: Boolean) =
-            NavigationPolicy.decide(URI(text), host, isMainFrame = true, tapped = true, NavigationPolicy.tailscalePages, inStarter = inStarter)
+            NavigationPolicy.decide(URI(text), appURL, isMainFrame = true, tapped = true, NavigationPolicy.tailscalePages, inStarter = inStarter)
         assertEquals(NavigationPolicy.Decision.Refuse, decide(leave, inStarter = true))
         assertEquals(NavigationPolicy.Decision.Refuse, decide(call, inStarter = true))
         assertEquals(NavigationPolicy.Decision.OpenExternally(URI(leave)), decide(leave, inStarter = false))
@@ -112,7 +123,7 @@ class NavigationPolicyTests {
 
     @Test
     fun testThePageShowsOnlyTheAppsOwnBlobs() {
-        assertEquals(NavigationPolicy.Decision.Allow, decide("blob:https://Alex-Mac.example.ts.net:8443/6f1c"))
+        assertEquals(NavigationPolicy.Decision.Allow, decide("blob:https://Alex-Mac.example.ts.net/6f1c"))
         assertEquals("a frame of another site made it", NavigationPolicy.Decision.Refuse, decide("blob:https://evil.example.com/6f1c"))
         assertEquals(NavigationPolicy.Decision.Refuse, decide("blob:null/6f1c"))
         assertEquals("a frame shows its own", NavigationPolicy.Decision.Allow, decide("blob:https://evil.example.com/6f1c", mainFrame = false))

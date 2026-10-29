@@ -139,6 +139,7 @@ fun NoEmailAppDialog(draft: MailDraft, onDismiss: () -> Unit) {
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
         onDismiss()
     }
+    CoversPage()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.mail_no_app_title)) },

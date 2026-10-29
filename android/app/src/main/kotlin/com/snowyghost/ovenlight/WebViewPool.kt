@@ -259,18 +259,17 @@ object DownloadPolicy {
     /**
      * [from]: the host of the frame that started it, when Ovenlight knows it. iOS's WebKit
      * names the frame of an `<a download>` and no frame for a navigation response. Android's
-     * DownloadListener names none, so an http(s) download passes null and is checked by the
-     * URL's host alone. A blob or data URL arrives through the page script's report of the
-     * click that started it, which passes that message's origin host: a data URL goes ahead
-     * only with one from the app's own host.
+     * DownloadListener names none, so an http(s) download passes null and is checked by its
+     * URL alone, which must be of the app's own origin ([NavigationPolicy.isAppOrigin]), as a
+     * blob URL must. A blob or data URL arrives through the page script's report of the click
+     * that started it, which passes that message's origin host: a data URL goes ahead only
+     * with one from the app's own host.
      */
-    fun allows(url: URI, from: String?, appHost: String, locked: Boolean): Boolean {
-        val app = Discovery.normalizedHost(appHost)
+    fun allows(url: URI, from: String?, appURL: URI, locked: Boolean): Boolean {
         if (locked) return false
-        if (from != null && Discovery.normalizedHost(from) != app) return false
+        if (from != null && Discovery.normalizedHost(from) != Discovery.normalizedHost(appURL.host ?: "")) return false
         return when (url.scheme?.lowercase()) {
-            "http", "https" -> Discovery.normalizedHost(url.host ?: "") == app
-            "blob" -> NavigationPolicy.blobHost(url) == app
+            "http", "https", "blob" -> NavigationPolicy.isAppOrigin(url, appURL)
             // Has no origin of its own: only one the app's own page started.
             "data" -> from != null
             else -> false

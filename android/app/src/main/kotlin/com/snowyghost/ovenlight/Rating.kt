@@ -84,6 +84,7 @@ object StorePage {
 @Composable
 fun RatingDialog(answered: () -> Unit) {
     val context = LocalContext.current
+    CoversPage()
     AlertDialog(
         onDismissRequest = answered,
         title = { Text(stringResource(R.string.rate_ovenlight)) },

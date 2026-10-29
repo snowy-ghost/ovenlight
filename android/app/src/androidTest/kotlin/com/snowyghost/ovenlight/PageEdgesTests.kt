@@ -71,7 +71,7 @@ class PageEdgesTests {
     private val scope = MainScope()
     private val locked = MutableStateFlow(false)
     @Volatile private var shown = true
-    @Volatile private var focused = true
+    @Volatile private var covered = false
 
     /** Whether the page's layer is composed: as in the app, it isn't while the page is off screen or locked. */
     private var layered by mutableStateOf(true)
@@ -113,11 +113,11 @@ class PageEdgesTests {
             val lifecycle = AppLifecycle(scope, SystemClock::elapsedRealtime, setAway = {}, closeNodes = {}, cameToFront = {})
             // No camera or microphone for these pages: Android's permission is never held.
             val capture = PageCapture(
-                app, ownersHosts = { emptySet() }, isLocked = { locked.value }, isOnScreen = { shown }, hasFocus = { focused }, scope = scope,
+                app, ownersHosts = { emptySet() }, isLocked = { locked.value }, isOnScreen = { shown }, covered = { covered }, scope = scope,
                 permissions = { _, _, done -> done(false) }, holds = { false }, stillCapturing = { _ -> false }, destroy = {},
             )
             edges = PageEdges(
-                app, view, activity, scope, locked, lifecycle, capture, isShown = { shown }, hasFocus = { focused },
+                app, view, activity, scope, locked, lifecycle, capture, isShown = { shown }, covered = { covered },
                 home = { homes += 1; view.loadDataWithBaseURL(base, home, "text/html", "utf-8", base) }, stopDownloads = {},
                 controlHosts = { NavigationPolicy.tailscalePages }, inStarter = { false },
             )

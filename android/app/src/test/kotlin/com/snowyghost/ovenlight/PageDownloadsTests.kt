@@ -2,6 +2,7 @@ package com.snowyghost.ovenlight
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
+import java.net.URI
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,7 +54,7 @@ class PageDownloadsTests {
     // Made in the test, once the folder is.
     private val downloads by lazy {
         PageDownloads(
-            app, host, folder, scope, mayStart = { onScreen && !locked }, isLocked = { locked },
+            app, URI("https://$host/"), folder, scope, mayStart = { onScreen && !locked }, isLocked = { locked },
             client = { server }, freeBytes = { free }, failed = { failures += it }, now = { clock },
         )
     }
@@ -186,7 +187,7 @@ class PageDownloadsTests {
         held = java.util.concurrent.CountDownLatch(1)
         var busy = false
         val downloads = PageDownloads(
-            app, host, folder, scope, mayStart = { true }, isLocked = { false },
+            app, URI("https://$host/"), folder, scope, mayStart = { true }, isLocked = { false },
             client = { server }, freeBytes = { free }, busy = { busy = it }, now = { clock },
         )
         downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
