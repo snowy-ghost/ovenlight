@@ -1236,7 +1236,7 @@ func (d *daemon) syncOnce() string {
 	guests := len(keyTags) > 0 || slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return slices.ContainsFunc(dev.Tags, policy.IsGuestTag) })
 	switch {
 	case !guests:
-		d.notePolicy(nil, nil, false)
+		d.notePolicy(nil, nil, time.Time{})
 	case due:
 		d.checkPolicy(ctx, api, policyDevices(devices), keyTags)
 	}
@@ -1276,24 +1276,30 @@ func (d *daemon) checkPolicy(ctx context.Context, api controlAPI, devices []poli
 	if !ok {
 		return nil, nil
 	}
+	fetched := d.sh.now()
 	live, err := pr.GetPolicy(ctx)
 	var risks []string
 	if err == nil {
 		risks, err = policy.GuestExposure(live.Body, devices, keyTags)
 	}
-	d.notePolicy(risks, err, true)
+	d.notePolicy(risks, err, fetched)
 	return risks, err
 }
 
-// notePolicy keeps a policy check's answer and logs each change. A policy it couldn't read
-// or parse says nothing either way, so the risks found last stay. Without guests nothing
-// is checked, and the next sync with guests checks at once.
-func (d *daemon) notePolicy(risks []string, err error, checked bool) {
+// notePolicy keeps a policy check's answer and logs each change. fetched is when the
+// policy was read, zero when nothing was checked for lack of guests, and an answer older
+// than the one held is ignored. A policy it couldn't read or parse says nothing either way,
+// so the risks found last stay, and the next sync reads it again. Without guests nothing is
+// checked, and the next sync with guests checks at once.
+func (d *daemon) notePolicy(risks []string, err error, fetched time.Time) {
 	d.sh.mu.Lock()
 	defer d.sh.mu.Unlock()
-	d.sh.policyAt = time.Time{}
-	if checked {
-		d.sh.policyAt = d.sh.now()
+	if !fetched.IsZero() && fetched.Before(d.sh.policyRead) {
+		return
+	}
+	d.sh.policyAt, d.sh.policyRead = time.Time{}, fetched
+	if err == nil && !fetched.IsZero() {
+		d.sh.policyAt = fetched
 	}
 	if err != nil {
 		if msg := withAuthHint(err).Error(); msg != d.sh.policyErr {

@@ -617,6 +617,37 @@ func TestSyncWarnsOfAPolicyLettingGuestsReachMore(t *testing.T) {
 	}
 }
 
+// A policy read that fails is retried at the next sync, not an hour on.
+func TestSyncRetriesAPolicyItCouldNotRead(t *testing.T) {
+	d, f := testDaemon(t)
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "k", NodeID: "nKim", Name: "kim-iphone", Tags: []string{guestTag}}}
+	f.Mu.Unlock()
+	f.SetPolicy([]byte("{"))
+	d.syncOnce()
+	f.SetPolicy(withRule(t, writtenPolicy(t, "coach"), map[string]any{"action": "accept", "src": []string{"*"}, "dst": []string{"tag:nas:*"}}))
+	d.syncOnce()
+	if cli, _ := warningsOf(t, d); f.RequestCount(policyPath) != 2 || !strings.Contains(cli, "tag:nas") {
+		t.Errorf("%d reads after a failed one, warning %q", f.RequestCount(policyPath), cli)
+	}
+}
+
+// An answer from a read older than the one held, a sync's against a mint's, is ignored.
+func TestNotePolicyIgnoresAnOlderRead(t *testing.T) {
+	d, _ := testDaemon(t)
+	at := d.sh.now()
+	d.notePolicy([]string{"acls rule 2"}, nil, at)
+	d.notePolicy(nil, nil, at.Add(-time.Second))
+	d.notePolicy(nil, errors.New("down"), at.Add(-time.Second))
+	if cli, _ := warningsOf(t, d); !strings.Contains(cli, "acls rule 2") {
+		t.Errorf("warning after an older read = %q", cli)
+	}
+	d.notePolicy(nil, nil, at.Add(time.Second))
+	if cli, _ := warningsOf(t, d); cli != "" {
+		t.Errorf("warning after a newer read = %q", cli)
+	}
+}
+
 // doctor reads the policy itself, and fails one that lets guest devices reach more.
 func TestDoctorFailsAPolicyLettingGuestsReachMore(t *testing.T) {
 	d, f := testDaemon(t)
