@@ -1097,7 +1097,8 @@ func (p *pilot) noteAwake() {
 func (d *daemon) heartbeat() { d.checkInFor(0) }
 
 // checkInFor is the heartbeat's check-in. With a grace, as the connector stops, it is
-// the last: one that holds the alert for that long, sent only while the watch is armed.
+// the last: one that holds the alert for that long, sent only while the watch is armed,
+// or the stop of a watch no longer wanted.
 func (d *daemon) checkInFor(grace time.Duration) {
 	p := d.pilot
 	now := p.now().Round(0) // the wall clock, which goes on while the computer sleeps
@@ -1147,8 +1148,15 @@ func (d *daemon) checkInFor(grace time.Duration) {
 		p.sleepHeld, p.lineFull, p.watchedElsewhere = 0, "", false
 		p.mu.Unlock()
 		return
-	case grace > 0 && !(want && armed):
-		return // the relay's watch, if any, stays as it is
+	case grace > 0 && !want:
+		// A watch no longer wanted ends through the relay's stop, which, unlike a
+		// check-in, it takes inside its minute.
+		if err := p.stopWatch(); err != nil {
+			log.Printf("Pilot Light: %v", err)
+		}
+		return
+	case grace > 0 && !armed:
+		return // the relay's watch stays as it is
 	case usable && on && d.signedOut(now):
 		return // the apps serve nobody, so the relay's watch sends the alert
 	case grace == 0 && since < time.Minute:
@@ -1463,7 +1471,9 @@ type oneOwner struct {
 }
 
 // is reports whether userID is the computer's one owner, known by now.
-func (o oneOwner) is(userID string) bool { return o.known && o.login != "" && sameUser(userID, o.login) }
+func (o oneOwner) is(userID string) bool {
+	return o.known && o.login != "" && sameUser(userID, o.login)
+}
 
 // oneOwnerLocked is the computer's one owner, the one rule for whose apps, guests,
 // feedback and Pilot Light the admin API answers for, and whom notify, the sleep alert

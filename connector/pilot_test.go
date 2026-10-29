@@ -1695,6 +1695,25 @@ func TestARestartWaitsOutTheRelaysMinute(t *testing.T) {
 	}
 }
 
+// A stop within a minute of turning the alert off, while the relay's watch is armed,
+// ends that watch through /v1/heartbeat/stop, which takes it inside the relay's minute,
+// so the computer's going quiet sends no alert.
+func TestAStopRightAfterTheAlertGoesOffEndsTheWatch(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	d.heartbeat()
+	if d.pilot.st.Watched == "" {
+		t.Fatal("the relay isn't watching")
+	}
+	clock.add(20 * time.Second)
+	setAlerts(d.pilot, false)
+	d.endHeartbeat()
+	if stops := relay.calls("/v1/heartbeat/stop"); len(stops) != 1 || len(relay.calls("/v1/heartbeat")) != 1 || d.pilot.st.Watched != "" {
+		t.Fatalf("%d stops, %d check-ins, watched %q", len(stops), len(relay.calls("/v1/heartbeat")), d.pilot.st.Watched)
+	}
+}
+
 // Uninstalling a connector that isn't running stops the relay's watch from the command
 // itself, as the connector's own stop would, and does nothing when nothing is watched.
 func TestUninstallingAStoppedConnectorStopsTheWatch(t *testing.T) {
