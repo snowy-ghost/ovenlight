@@ -1739,8 +1739,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             presentPageSheet(ask: "Open Another Website?", "\(app.name) wants to open \(NavigationPolicy.target(of: url)).",
                              goAhead: "Open") { [weak self] in
                 guard let self else { return }
-                let safari = SFSafariViewController(url: url)
-                safari.delegate = self
+                let safari = safariView(for: url)
                 raised = safari
                 present(safari) { [weak self] in self?.dialogs.closed() }
             }
@@ -1768,10 +1767,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    /// The person closed a Safari view the page opened: a Tailscale sign-in made in it goes,
-    /// as for every Safari view of Ovenlight's.
+    /// A Safari view for a site the page leaves for. It forgets a Tailscale sign-in made in it
+    /// once it has gone, however it goes (`SafariController`).
+    func safariView(for url: URL) -> SafariController {
+        let safari = SafariController(url: url)
+        safari.delegate = self
+        return safari
+    }
+
+    /// The person closed a Safari view the page opened.
     func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
-        SafariView.forgetTailscaleSession()
         dialogs.closed()
     }
 

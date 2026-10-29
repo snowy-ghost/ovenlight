@@ -103,10 +103,11 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(decide("https://Alex-Mac.example.ts.net.:443/cards"), .allow)
     }
 
-    /// Another port or scheme of the app's computer, such as its node's admin API, is another site.
+    /// Another port or scheme of the app's computer, such as its node's admin API, is another
+    /// site, and a tailnet name is refused rather than looked up in public DNS.
     func testAnotherPortOfTheAppsComputerIsAnotherSite() {
         for text in ["https://alex-mac.example.ts.net:8443/api/apps", "http://alex-mac.example.ts.net/cards"] {
-            XCTAssertEqual(decide(text), .openExternally(URL(string: text)!), text)
+            XCTAssertEqual(decide(text), .refuse, text)
         }
         XCTAssertEqual(decide("blob:https://alex-mac.example.ts.net:8443/6f1c"), .refuse)
     }
@@ -115,9 +116,9 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(decide("http://alex-mac.example.ts.net/", mainFrame: false), .refuse)
         XCTAssertEqual(decide("http://Alex-Mac.example.ts.net.:8080/", mainFrame: false), .refuse)
         XCTAssertEqual(decide("http://127.0.0.1:4317/", mainFrame: false), .allow)
-        // Another host's page leaves for Safari, as before Keep Warm.
-        let nas = URL(string: "http://nas.example.ts.net:5000/")!
-        XCTAssertEqual(decide(nas.absoluteString), .openExternally(nas))
+        // Another tailnet host's page doesn't leave for Safari either, which would look it up in
+        // public DNS.
+        XCTAssertEqual(decide("http://nas.example.ts.net:5000/"), .refuse)
     }
 
     /// An address past 2 MB is neither loaded nor handed on. A data URL is the page's own
@@ -150,7 +151,7 @@ final class NavigationPolicyTests: XCTestCase {
     }
 
     /// A page can't raise Tailscale's sign-in or approval page, or an address on the owner's
-    /// own network, in the Safari view Ovenlight also uses for its own sign-in.
+    /// own network or a tailnet name, in the Safari view Ovenlight also uses for its own sign-in.
     func testPagesCantOpenTailscaleSignInOrLocalAddresses() {
         let appURL = URL(string: "https://app.tail1234.ts.net/")!
         func decide(_ text: String, tapped: Bool = false) -> NavigationPolicy.Decision {
@@ -162,11 +163,15 @@ final class NavigationPolicyTests: XCTestCase {
                      "http://192.168.1.1/apply.cgi", "http://127.0.0.1:8080/", "http://2130706433/", "http://0x7f.1/",
                      "http://0177.0.0.1/", "http://localhost:3000/", "http://app.localhost/", "http://[fe80::1]/",
                      "http://[::1]/", "http://[::ffff:7f00:1]/", "http://[fd7a:115c:a1e0::1]/", "http://10.0.0.1/",
-                     "http://172.20.1.1/", "http://169.254.169.254/", "http://0.0.0.0/", "https://100.101.102.103/"] {
+                     "http://172.20.1.1/", "http://169.254.169.254/", "http://0.0.0.0/", "https://100.101.102.103/",
+                     // Safari would look a tailnet name up in public DNS, and another port of the
+                     // app's own host is another site.
+                     "https://budget.tail1234.ts.net/", "https://app.tail1234.ts.net:8443/api/apps", "https://Other.Tail9.TS.net./",
+                     "https://ts.net/"] {
             XCTAssertEqual(decide(text), .refuse, text)
             XCTAssertEqual(decide(text, tapped: true), .refuse, text + " tapped")
         }
-        for text in ["https://example.com/", "https://budget.tail1234.ts.net/", "http://172.32.0.1/", "http://100.128.0.1/"] {
+        for text in ["https://example.com/", "https://app.ts.net.example.com/", "https://notts.net/", "http://172.32.0.1/", "http://100.128.0.1/"] {
             XCTAssertEqual(decide(text), .openExternally(URL(string: text)!), text)
         }
         // A custom control server is refused as well; frames stay the content rules' business.
@@ -191,62 +196,6 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(cleared, 1)
         SafariView.forgetLeftoverTailscaleSession(sheet: .settings)
         XCTAssertEqual(cleared, 2)
-    }
-
-    /// Every Safari view of Ovenlight's shares its browser data with the others, so each one
-    /// forgets a Tailscale sign-in made in it as it closes: the pricing, Terms and Privacy
-    /// pages, the Machines page and any other. Only the sign-in page keeps it, for the
-    /// Machines page.
-    @MainActor func testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage() {
-        let saved = SafariView.forgetTailscaleSession
-        defer { SafariView.forgetTailscaleSession = saved }
-        var cleared = 0
-        SafariView.forgetTailscaleSession = { cleared += 1 }
-        let pages = [AppLinks.tailscalePricing, PilotLightView.terms, AppLinks.privacyPolicy, OwnerApprovalPrompt.machinesPage]
-        for url in pages {
-            SafariView.dismantleUIViewController(SFSafariViewController(url: url), coordinator: SafariView(url: url).makeCoordinator())
-        }
-        XCTAssertEqual(cleared, pages.count)
-        let signIn = URL(string: "https://login.tailscale.com/a/abc123")!
-        SafariView.dismantleUIViewController(SFSafariViewController(url: signIn),
-                                             coordinator: SafariView(url: signIn, keepsSession: true).makeCoordinator())
-        XCTAssertEqual(cleared, pages.count)
-    }
-
-    /// The sign-in page closed while the iPhone waits for approval hands its sign-in to the
-    /// Machines page, which clears it as it closes. Closed any other way, the sign-in goes.
-    @MainActor func testTheSignInPageHandsItsSignInToTheMachinesPage() {
-        let saved = SafariView.forgetTailscaleSession
-        defer { SafariView.forgetTailscaleSession = saved }
-        var cleared = 0
-        SafariView.forgetTailscaleSession = { cleared += 1 }
-        var sheet: RootSheet?
-        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval)
-        guard case .approve = sheet else { return XCTFail("on to the Machines page") }
-        XCTAssertEqual(cleared, 0, "the Machines page uses the sign-in")
-        let machines = OwnerApprovalPrompt.machinesPage
-        SafariView.dismantleUIViewController(SFSafariViewController(url: machines), coordinator: SafariView(url: machines).makeCoordinator())
-        XCTAssertEqual(cleared, 1)
-
-        sheet = nil
-        TailscaleSheet.signInClosed(&sheet, state: .ready)
-        XCTAssertNil(sheet)
-        XCTAssertEqual(cleared, 2)
-        sheet = .settings
-        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval)
-        guard case .settings = sheet else { return XCTFail("another sheet took its place") }
-        XCTAssertEqual(cleared, 3)
-    }
-
-    /// A Safari view a page opened forgets a sign-in made in it once the person closes it.
-    @MainActor func testAPagesSafariViewForgetsTheSignInAsItCloses() {
-        let saved = SafariView.forgetTailscaleSession
-        defer { SafariView.forgetTailscaleSession = saved }
-        var cleared = 0
-        SafariView.forgetTailscaleSession = { cleared += 1 }
-        let page = WebCoordinator(app: WebApp(name: "Notes", startURL: URL(string: "https://\(host)/")!), node: nil)
-        page.safariViewControllerDidFinish(SFSafariViewController(url: URL(string: "https://example.com/")!))
-        XCTAssertEqual(cleared, 1)
     }
 
     /// A starter copy (an invite still being claimed) is the invite's signed page: it can send
@@ -453,6 +402,242 @@ final class PageOverSheetsTests: XCTestCase {
         let ask = try XCTUnwrap(top.presentedViewController as? UIAlertController, "no ask for a script's call links")
         XCTAssertEqual(ask.title, "Open in Another App?")
         ask.dismiss(animated: false)
+    }
+}
+
+/// Every Safari view of Ovenlight's shares its browser data with the others, a page's own
+/// included, so each forgets a Tailscale sign-in made in it once it has left the screen for
+/// good: closed, or taken away with the app it was opened over. Only the sign-in page keeps it,
+/// for the Machines page.
+@MainActor
+final class SafariClearTests: XCTestCase {
+    private var cleared = 0
+    private let notes = WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true)
+    private let photos = WebApp(name: "Photos", startURL: URL(string: "https://photos.tail1234.ts.net/")!, discovered: true)
+    private let link = URL(string: "https://example.com/")!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        let saved = SafariView.forgetTailscaleSession
+        SafariView.forgetTailscaleSession = { [weak self] in self?.cleared += 1 }
+        addTeardownBlock { @MainActor in SafariView.forgetTailscaleSession = saved }
+    }
+
+    /// A window of its own, in the test host's scene, with `root` at its root.
+    private func window(_ root: UIViewController) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = root
+        window.isHidden = false
+        addTeardownBlock { @MainActor in
+            root.dismiss(animated: false)
+            window.isHidden = true
+        }
+        return window
+    }
+
+    private func until(_ what: String, _ done: () -> Bool) async throws {
+        for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(done(), what)
+    }
+
+    private func present(_ controller: UIViewController, on presenter: UIViewController) async {
+        await withCheckedContinuation { done in presenter.present(controller, animated: false) { done.resume() } }
+    }
+
+    private func dismiss(_ controller: UIViewController) async {
+        await withCheckedContinuation { done in controller.dismiss(animated: false) { done.resume() } }
+    }
+
+    /// The verifier's case: the root takes away the cover a page's Safari view sits on, and the
+    /// view never hears Done. One clear, and none more once the view is let go.
+    func testAPagesSafariViewForgetsTheSignInWhenWhatItSitsOnGoes() async throws {
+        let root = UIViewController()
+        _ = try window(root)
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .fullScreen
+        await present(cover, on: root)
+        let page = WebCoordinator(app: notes, node: nil)
+        var safari: SFSafariViewController? = page.safariView(for: link)
+        await present(safari!, on: cover)
+        XCTAssertEqual(cleared, 0)
+        await dismiss(root)
+        XCTAssertNil(safari?.presentingViewController)
+        XCTAssertEqual(cleared, 1)
+        safari = nil
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(cleared, 1)
+    }
+
+    /// Done, or a swipe, dismisses the view itself.
+    func testAPagesSafariViewForgetsTheSignInAsItIsDismissed() async throws {
+        let root = UIViewController()
+        _ = try window(root)
+        let safari = WebCoordinator(app: notes, node: nil).safariView(for: link)
+        await present(safari, on: root)
+        await dismiss(safari)
+        XCTAssertEqual(cleared, 1)
+    }
+
+    /// Ovenlight's root as far as the open app goes: its cover and sheet, driven by a Router.
+    private struct CoverHost: View {
+        @ObservedObject var router: Router
+
+        var body: some View {
+            Color.clear
+                .fullScreenCover(item: $router.openApp, onDismiss: router.appDismissed) { app in
+                    Color.white.onAppear { router.appAppeared(app) }
+                }
+                .sheet(item: $router.sheet, onDismiss: router.sheetDismissed) { _ in
+                    Color.white.onAppear(perform: router.sheetAppeared)
+                }
+        }
+    }
+
+    /// Notes open, with a Safari view its page raised over it; `takeAway` then does what
+    /// Ovenlight does, and the view goes with the cover.
+    private func safariOverNotes(_ takeAway: (Router) -> Void) async throws {
+        let router = Router()
+        let host = UIHostingController(rootView: CoverHost(router: router))
+        _ = try window(host)
+        router.open(notes)
+        try await until("the app's cover shows") { host.presentedViewController.map { !$0.isBeingPresented } ?? false }
+        let cover = try XCTUnwrap(host.presentedViewController)
+        let safari = WebCoordinator(app: notes, node: nil).safariView(for: link)
+        await present(safari, on: cover)
+        XCTAssertEqual(cleared, 0)
+        takeAway(router)
+        try await until("the Safari view went") { safari.presentingViewController == nil && safari.viewIfLoaded?.window == nil }
+        XCTAssertEqual(cleared, 1)
+    }
+
+    func testATappedNotificationForAnotherAppTakesThePagesSafariViewAway() async throws {
+        try await safariOverNotes { $0.openNotification(host: photos.host, path: nil, apps: [notes, photos]) }
+    }
+
+    func testAnOvenlightLinkTakesThePagesSafariViewAway() async throws {
+        try await safariOverNotes { $0.handle(URL(string: "ovenlight://open?app=Photos")!, apps: [notes, photos]) }
+    }
+
+    func testOpeningAnotherAppTakesThePagesSafariViewAway() async throws {
+        try await safariOverNotes { $0.open(photos) }
+    }
+
+    func testASheetOverTheAppTakesThePagesSafariViewAway() async throws {
+        try await safariOverNotes { $0.present(.settings) }
+    }
+
+    func testClosingTheAppForGoodTakesThePagesSafariViewAway() async throws {
+        try await safariOverNotes { $0.closeForGood() }
+    }
+
+    /// Going to the background dismisses nothing: the lock and the privacy cover are a window
+    /// over Ovenlight's own. The Safari view stays where it was, so its sign-in stays too until
+    /// it closes.
+    func testThePagesSafariViewStaysUnderTheLockWithItsSignIn() async throws {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        overlay.update(isLocked: false, isActive: true)
+        var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        while let presented = top.presentedViewController { top = presented }
+        // A page's Safari view sits on its app's cover, as in Ovenlight. The root's own task
+        // (`forgetLeftoverTailscaleSession`) runs again once it shows after one of UIKit's covers.
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .fullScreen
+        await present(cover, on: top)
+        let safari = WebCoordinator(app: notes, node: nil).safariView(for: link)
+        await present(safari, on: cover)
+        overlay.update(isLocked: false, isActive: false)
+        overlay.update(isLocked: true, isActive: false)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(safari.presentingViewController === cover, "the lock took the Safari view away")
+        XCTAssertEqual(cleared, 0)
+        overlay.update(isLocked: false, isActive: true)
+        await dismiss(safari)
+        XCTAssertEqual(cleared, 1)
+        await dismiss(cover)
+    }
+
+    /// Ovenlight's own pages in a Safari view (pricing, Terms, Privacy, the Machines page) each
+    /// forget the sign-in as their sheet closes; the sign-in page doesn't.
+    func testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage() async throws {
+        let root = UIViewController()
+        _ = try window(root)
+        let pages = [AppLinks.tailscalePricing, PilotLightView.terms, AppLinks.privacyPolicy, OwnerApprovalPrompt.machinesPage]
+        for url in pages {
+            await present(UIHostingController(rootView: SafariView(url: url)), on: root)
+            await dismiss(root)
+        }
+        XCTAssertEqual(cleared, pages.count)
+        await present(UIHostingController(rootView: SafariView(url: URL(string: "https://login.tailscale.com/a/abc123")!, keepsSession: true)), on: root)
+        await dismiss(root)
+        XCTAssertEqual(cleared, pages.count)
+    }
+
+    /// The sign-in page closed while the iPhone waits for approval hands its sign-in to the
+    /// Machines page, which clears it as it closes (above). Closed any other way, the sign-in goes.
+    func testTheSignInPageHandsItsSignInToTheMachinesPage() {
+        var sheet: RootSheet?
+        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval)
+        guard case .approve = sheet else { return XCTFail("on to the Machines page") }
+        XCTAssertEqual(cleared, 0, "the Machines page uses the sign-in")
+
+        sheet = nil
+        TailscaleSheet.signInClosed(&sheet, state: .ready)
+        XCTAssertNil(sheet)
+        XCTAssertEqual(cleared, 1)
+        sheet = .settings
+        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval)
+        guard case .settings = sheet else { return XCTFail("another sheet took its place") }
+        XCTAssertEqual(cleared, 2)
+    }
+}
+
+/// Every web page Ovenlight shows in a Safari view goes through `SafariController`, which
+/// forgets a Tailscale sign-in as it goes. This reads the app's and the extension's source, so
+/// any other way to a web page fails here until it goes through `SafariController` or is
+/// allowed below, with why it isn't a Safari view.
+final class SafariPathsTests: XCTestCase {
+    private static let ways = try! NSRegularExpression(pattern: [
+        #"SFSafariViewController\s*(\(|\.init\b)"#, #"class\s+\w+\s*:\s*SFSafariViewController\b"#, #"ASWebAuthenticationSession"#,
+        #"UIApplication\.shared\.open\b"#, #"\bopenURL\b"#, #"extensionContext\b"#, #"\bLink\s*\("#, #"\]\((https?:|\\\()"#,
+    ].joined(separator: "|"))
+
+    /// Each line, as written, under its file's name.
+    private static let allowed: [String: String] = [
+        "LauncherView.swift: final class SafariController: SFSafariViewController {": "the one Safari view",
+        "WebViewPool.swift: if settings, let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }": "Settings",
+        "JoinViews.swift: if let settings = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(settings) }": "Settings",
+        "PilotLightStore.swift: if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }": "Settings",
+        "WebViewPool.swift: let answer = pageAnswer(fallback: false) { open in if open { UIApplication.shared.open(url) } }": "another app: http and https go to SafariController",
+        "WebViewPool.swift: if isOnTop { UIApplication.shared.open(url) }": "a call: http and https go to SafariController",
+        "Support.swift: @Environment(\\.openURL) private var openURL": "mailto, below",
+        "Support.swift: openURL(url)": "a mailto link, for Mail",
+        "LauncherView.swift: Link(destination: AppLinks.writeReview) {": "the App Store app",
+        "HomeScreenGrid.swift: var text = try! AttributedString(markdown: \"Apps you publish with the [Ovenlight connector](https://ovenlight.app/support#own-computer) on your computers show up here. If one doesn’t, run ovenlight doctor on its computer.\")":
+            "Ovenlight's public site, in the Safari app, which keeps its data apart from Ovenlight's Safari views",
+        "SharingView.swift: Text(LocalizedStringKey(\"\\(tagged) [Learn More](\\(AppLinks.tailscalePricing.absoluteString))\"))": "the openURL below",
+        "SharingView.swift: .environment(\\.openURL, OpenURLAction { _ in": "shows the page in a SafariView",
+        "PilotLightStore.swift: static let policies = \"[Terms of Use](\\(terms.absoluteString)) and [Privacy Policy](\\(AppLinks.privacyPolicy.absoluteString))\"": "the openURL below",
+        "PilotLightStore.swift: .environment(\\.openURL, OpenURLAction { url in": "shows the page in a SafariView",
+    ]
+
+    func testEveryWebPageInSafariGoesThroughSafariController() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        var found: Set<String> = []
+        for folder in ["Ovenlight", "OvenlightNotifications"] {
+            let files = try XCTUnwrap(FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil))
+            for case let file as URL in files where file.pathExtension == "swift" {
+                for line in try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines) {
+                    let code = line.trimmingCharacters(in: .whitespaces)
+                    guard !code.hasPrefix("//"),
+                          Self.ways.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil else { continue }
+                    let key = "\(file.lastPathComponent): \(code)"
+                    XCTAssertNotNil(Self.allowed[key], "\(key)\nshows a web page some way other than SafariController, which forgets the sign-in")
+                    found.insert(key)
+                }
+            }
+        }
+        XCTAssertEqual(Set(Self.allowed.keys).subtracting(found), [], "allowed, but no longer in the source")
     }
 }
 

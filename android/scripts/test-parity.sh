@@ -76,7 +76,15 @@ testAPagesSafariViewWaitsForTheSignInToBeCleared  # iPhone only: Android's Custo
 testOutOfTimeTheExtensionHandsWhatItAlreadyOpened  # iPhone only: the notification service extension's time limit. Android draws its own notifications from FCM data messages
 testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage  # iPhone only: the shared Safari view data. Android's other Custom Tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession), and docs/security.md names the rest
 testTheSignInPageHandsItsSignInToTheMachinesPage  # iPhone only, as above
-testAPagesSafariViewForgetsTheSignInAsItCloses  # iPhone only, as above
+testAPagesSafariViewForgetsTheSignInWhenWhatItSitsOnGoes  # iPhone only, as above
+testAPagesSafariViewForgetsTheSignInAsItIsDismissed  # iPhone only, as above
+testATappedNotificationForAnotherAppTakesThePagesSafariViewAway  # iPhone only, as above
+testAnOvenlightLinkTakesThePagesSafariViewAway  # iPhone only, as above
+testOpeningAnotherAppTakesThePagesSafariViewAway  # iPhone only, as above
+testASheetOverTheAppTakesThePagesSafariViewAway  # iPhone only, as above
+testClosingTheAppForGoodTakesThePagesSafariViewAway  # iPhone only, as above
+testThePagesSafariViewStaysUnderTheLockWithItsSignIn  # iPhone only, as above
+testEveryWebPageInSafariGoesThroughSafariController  # iPhone only, as above
 EOF
 }
 

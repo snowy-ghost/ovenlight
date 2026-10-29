@@ -319,15 +319,12 @@ struct TailscaleSheet: View {
     }
 }
 
-/// A web page in a Safari view inside Ovenlight. Every one shares its browser data with the
-/// others, a page's own included, so each forgets a Tailscale sign-in made in it once it has
-/// closed (`forgetTailscaleSession`), unless it `keepsSession`: only the sign-in page, which
-/// `TailscaleSheet` hands on to the Machines page or clears itself.
+/// A web page in a Safari view inside Ovenlight, in a sheet (`SafariController`).
 struct SafariView: UIViewControllerRepresentable {
     let url: URL
     var keepsSession = false
 
-    /// Clears the browser data every Safari view of Ovenlight shares. Called as each one closes,
+    /// Clears the browser data every Safari view of Ovenlight shares. Called as each one goes,
     /// but never between the sign-in and the Machines page, which uses the sign-in. A test
     /// swaps it to see when.
     static var forgetTailscaleSession: () -> Void = { clearSharedData() }
@@ -350,21 +347,56 @@ struct SafariView: UIViewControllerRepresentable {
         }
     }
 
-    final class Coordinator {
-        let keepsSession: Bool
-        init(keepsSession: Bool) { self.keepsSession = keepsSession }
+    func makeUIViewController(context: Context) -> SafariController {
+        SafariController(url: url, keepsSession: keepsSession)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(keepsSession: keepsSession) }
+    func updateUIViewController(_ controller: SafariController, context: Context) {}
+}
 
-    func makeUIViewController(context: Context) -> SFSafariViewController {
-        SFSafariViewController(url: url)
+/// Every Safari view of Ovenlight's, a page's own included. They all share their browser data,
+/// so each forgets a Tailscale sign-in made in it (`SafariView.forgetTailscaleSession`) once
+/// it has left the screen for good: closed, or taken away with what it was presented over or
+/// sits in (an app's cover or a sheet that goes). Only the sign-in page `keepsSession`, which
+/// `TailscaleSheet` hands on to the Machines page or clears itself. A test fails if any other
+/// code shows a web page in Safari.
+final class SafariController: SFSafariViewController {
+    let keepsSession: Bool
+    /// On screen since it last forgot.
+    private var shown = false
+
+    init(url: URL, keepsSession: Bool = false) {
+        self.keepsSession = keepsSession
+        super.init(url: url, configuration: Configuration())
     }
 
-    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        shown = true
+    }
 
-    static func dismantleUIViewController(_ controller: SFSafariViewController, coordinator: Coordinator) {
-        if !coordinator.keepsSession { forgetTailscaleSession() }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard isGoing else { return }
+        shown = false
+        if !keepsSession { SafariView.forgetTailscaleSession() }
+    }
+
+    /// It, or what it sits in or was presented over, is being dismissed or removed: not merely
+    /// covered by something it presented.
+    private var isGoing: Bool {
+        var controller: UIViewController? = self
+        while let current = controller {
+            if current.isBeingDismissed || current.isMovingFromParent { return true }
+            controller = current.parent ?? current.presentingViewController
+        }
+        return false
+    }
+
+    /// Let go some other way while it was on screen.
+    deinit {
+        guard shown, !keepsSession else { return }
+        Task { @MainActor in SafariView.forgetTailscaleSession() }
     }
 }
 
