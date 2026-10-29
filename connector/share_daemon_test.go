@@ -791,6 +791,31 @@ func TestGuestRequestIsTrackedBeforeTheRoleCheck(t *testing.T) {
 	}
 }
 
+// The page's query and fragment can hold a token or a share link's key, and feedback
+// reaches the owner's coding agent and its AI provider, so only the address is kept.
+func TestFeedbackKeepsNoQueryOrFragment(t *testing.T) {
+	d, _ := testDaemon(t)
+	for _, page := range []string{"https://coach.tail1.ts.net/q/3?code=abc&round=2#k=1", "https://coach.tail1.ts.net/q/3?round=2", "https://coach.tail1.ts.net/q/3#k=1"} {
+		body, _ := json.Marshal(feedbackRequest{Note: "the timer skips", PageURL: page})
+		rec := httptest.NewRecorder()
+		g := &Guest{DeviceID: "nSam", Person: "nSam", Name: "Sam", App: "coach"}
+		d.handleFeedback(rec, httptest.NewRequest("POST", feedbackPath, strings.NewReader(string(body))),
+			caller{Identity: samDev, Role: RoleGuest, Guest: g}, d.cfg.Apps[0])
+		if rec.Code != 200 {
+			t.Fatalf("feedback: %d %s", rec.Code, rec.Body)
+		}
+	}
+	items, err := readFeedback(d.stateDir, "coach", 0)
+	if err != nil || len(items) != 3 {
+		t.Fatalf("feedback list: %v %v", items, err)
+	}
+	for _, fb := range items {
+		if fb.PageURL != "https://coach.tail1.ts.net/q/3" {
+			t.Errorf("page kept as %q", fb.PageURL)
+		}
+	}
+}
+
 func TestFeedbackIsStoredWithScreenshot(t *testing.T) {
 	d, _ := testDaemon(t)
 	body, _ := json.Marshal(feedbackRequest{Note: "the timer \x1b[2Jskips\r\n\tagain\u009b", PageURL: "https://coach.tail1.ts.net/q/3\n\x07",
