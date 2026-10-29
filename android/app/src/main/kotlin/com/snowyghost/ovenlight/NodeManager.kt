@@ -368,20 +368,24 @@ class MembershipNode(
     suspend fun stop(forget: Boolean = false) = withContext(NonCancellable) {
     generation += 1
     mutableStatus.value = null // so a wait on this node reads the next one's status, not this one's last
-    lifecycle.withLock {
+    lifecycle.withLock { close(forget) }
+    }
+
+    /** [stop]'s work, under the lifecycle lock. */
+    private suspend fun close(forget: Boolean) {
         pollJob?.cancel()
         pollJob = null
         cachedFetch = null
         send(NodeEvent.Stop)
         node?.let { node ->
             withContext(io) { runCatching { node.close() }.onFailure { log("$id: close failed: ${it.message}") } }
-            this@MembershipNode.node = null
+            this.node = null
         }
         if (forget) withContext(io) { stateDirectory(id).deleteRecursively() }
     }
-    }
 
-    private suspend fun launch(settings: Settings, current: Int) {
+    /** Makes and starts the node, and unless it starts only to log out ([logOutAndForget]), polls it. */
+    private suspend fun launch(settings: Settings, current: Int, polls: Boolean = true) {
         val directory = stateDirectory(id).apply { mkdirs() }
         if (withContext(io) { NodeManager.hasNoLogin(directory) }) registeredWith = settings.authKey
         val node = try {
@@ -411,7 +415,7 @@ class MembershipNode(
         loginLostPolls = 0
         absence = PeerAbsence()
         log("$id: node started")
-        pollJob = scope.launch { poll(current) }
+        if (polls) pollJob = scope.launch { poll(current) }
     }
 
     /**
@@ -453,13 +457,29 @@ class MembershipNode(
     /** The MagicDNS suffix of the network the node is in, read from the node now. */
     suspend fun magicDNSSuffix(): String? = readStatus()?.tailnet?.magicDNSSuffix
 
-    /** Logs the node out of its network, closes it and deletes its state. */
+    /**
+     * Logs the node out of its network, closes it and deletes its state. A node that isn't
+     * running, but has a saved login, starts from it first, so the device doesn't stay listed
+     * on the network. A logout that can't finish within its 5 s, as offline, still forgets the state.
+     */
     suspend fun logOutAndForget() = withContext(NonCancellable) {
         // Its next start must not route them again, into whatever network it signs in to.
         loggingOut(this@MembershipNode)
-        // After any start under way, so the node it makes is logged out, not closed with its state deleted.
-        lifecycle.withLock { node }?.let { node -> withContext(io) { runCatching { node.logout() } } }
-        stop(forget = true)
+        // After any start under way, so the node it makes is logged out, not closed with its
+        // state deleted, and all under the lock, so a start that comes meanwhile makes a node of
+        // its own once the state is gone.
+        lifecycle.withLock {
+            if (node == null) {
+                settings()?.takeUnless { withContext(io) { NodeManager.hasNoLogin(stateDirectory(id)) } }?.let { settings ->
+                    generation += 1
+                    launch(settings, generation, polls = false)
+                }
+            }
+            node?.let { node -> withContext(io) { runCatching { node.logout() }.onFailure { log("$id: logout failed: ${it.message}") } } }
+            generation += 1
+            mutableStatus.value = null
+            close(forget = true)
+        }
         registeredWith = null
         preferences.remove(onlineReportedKey)
         mutableAnswers.value = null
@@ -815,25 +835,29 @@ class NodeManager(
      */
     suspend fun disableOwner() = withContext(NonCancellable) {
         mutableOwnerEnabled.value = false
+        preferences.putBoolean(SIGN_OUT_PENDING_KEY, true)
         preferences.remove(OWNER_ENABLED_KEY)
-        owner.logOutAndForget()
-        clients.forget(Membership.ownerID)
-        // Once the node has stopped, so no discovery from before can bring them back.
         forgetOwner()
     }
 
+    /** The end of a Sign Out: the owner's node logs out and goes, then what it found. */
     private suspend fun forgetOwner() {
+        owner.logOutAndForget()
+        clients.forget(Membership.ownerID)
+        // Once the node has stopped, so no discovery from before can bring them back.
         rememberOwnerSuffix(null)
         onOwnerForgotten()
+        preferences.remove(SIGN_OUT_PENDING_KEY)
     }
 
     /**
-     * Finishes a Sign Out the process died during, at launch: with owner mode off, the owner's
-     * node state and the apps found on the owner's computers go. Nothing is there to go otherwise.
+     * Finishes a Sign Out the process died during, at launch, as [disableOwner] does: a saved
+     * login logs out first, so the device doesn't stay listed, then the owner's node state and
+     * the apps found on the owner's computers go. Only after a Sign Out that set
+     * [SIGN_OUT_PENDING_KEY], which its end clears.
      */
     suspend fun finishSignOut() = withContext(NonCancellable) {
-        if (mutableOwnerEnabled.value) return@withContext
-        withContext(io) { stateDirectory(Membership.ownerID).deleteRecursively() }
+        if (mutableOwnerEnabled.value || !preferences.getBoolean(SIGN_OUT_PENDING_KEY)) return@withContext
         forgetOwner()
     }
 
@@ -995,6 +1019,9 @@ class NodeManager(
     companion object {
         const val OWNER_SUFFIX_KEY = "ownTailnetSuffix"
         const val OWNER_ENABLED_KEY = "ownTailnetEnabled"
+
+        /** Set from the start of a Sign Out to its end, as on the iPhone. */
+        const val SIGN_OUT_PENDING_KEY = "ownerSignOutPending"
         const val HOST_NAME_KEY = "tailnetHostName"
         const val CONTROL_URL_KEY = "controlURL"
         const val AUTH_KEY_KEY = "authKey"
