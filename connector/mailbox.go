@@ -885,8 +885,9 @@ func (r *boxRound) buildAll(round context.Context) {
 // refuses their start page, gets the off record on each device that had a copy, as a
 // direct copy's 404 wipes it, and a starter it refuses goes: each waits until the app
 // changes. A build that failed fails its job, and one the round didn't get to leaves the
-// round undone. An app past maxBoxApp, or with a manifest past maxManifest, is left out,
-// and waits until it changes.
+// round undone. An app past maxBoxApp is left out, and so is a copy or starter whose
+// manifest passes maxManifest, which copies.Store never builds: each waits until the app
+// changes.
 func (r *boxRound) decide(app string, jobs []*job) {
 	var objs []*boxTarget
 	for _, j := range jobs {
@@ -918,13 +919,18 @@ func (r *boxRound) decide(app string, jobs []*job) {
 			}
 		}
 	}
+	objs = slices.DeleteFunc(objs, func(t *boxTarget) bool {
+		if data, err := push.Marshal(t.man); err == nil && len(data) <= maxManifest {
+			return false
+		}
+		log.Printf("Pilot Light: a %s of %s is left out of the mailbox, since its manifest passes the relay's cap", t.man.Kind, app)
+		r.fare(t.job, jobLasting)
+		return true
+	})
 	if len(objs) == 0 {
 		return
 	}
-	if r.bodiesSize(app, objs) > maxBoxApp || slices.ContainsFunc(objs, func(t *boxTarget) bool {
-		data, err := push.Marshal(t.man)
-		return err != nil || len(data) > maxManifest
-	}) {
+	if r.bodiesSize(app, objs) > maxBoxApp {
 		r.leaveOut(app, objs)
 		return
 	}

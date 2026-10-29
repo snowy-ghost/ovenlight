@@ -31,6 +31,7 @@ type copyApp struct {
 	down      atomic.Bool       // every path answers 503
 	refuses   string            // the user whose start page is 403
 	fails     string            // the user every path answers 500
+	notesCSP  string            // when set, the Content-Security-Policy of every /notes/ page
 	hang      chan struct{}     // while set, every path waits for it to close
 	hangFor   string            // with hang, only this user's paths wait
 	writes    atomic.Int64      // the writes answered, which the start page counts once there are any
@@ -48,7 +49,7 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.live = append(a.live, r.Header.Clone())
 	}
-	refuses, fails, hang, after := a.refuses, a.fails, a.hang, a.afterCopy
+	refuses, fails, hang, after, csp := a.refuses, a.fails, a.hang, a.afterCopy, a.notesCSP
 	if a.hangFor != "" && r.Header.Get("Ovenlight-User") != a.hangFor {
 		hang = nil
 	}
@@ -115,6 +116,9 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		if strings.HasPrefix(r.URL.Path, "/notes/") {
 			w.Header().Set("Content-Type", "text/html")
+			if csp != "" {
+				w.Header().Set("Content-Security-Policy", csp)
+			}
 			w.Write([]byte("<script src=/app.js></script>")) // the same page at every path
 			return
 		}

@@ -3,7 +3,9 @@ package copies
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -642,31 +644,27 @@ func TestTheLimitHoldsOnDisk(t *testing.T) {
 	}
 }
 
-// Kept headers count toward the copy's limit as its bodies do: a huge header on every
-// answer can't make a copy, and so a manifest, past it.
-func TestKeptHeadersCountTowardTheLimit(t *testing.T) {
+// Paths and kept headers count toward the copy's manifest as the mailbox writes it: many
+// long paths, each answered with a long header, can't make one past the relay's cap, and
+// the start page stays.
+func TestTheManifestStaysUnderTheRelaysCap(t *testing.T) {
 	s, _ := storeIn(t)
-	csp := "default-src 'self' " + strings.Repeat("x", 1<<20)
+	csp := "default-src 'self' " + strings.Repeat("x", 2000)
 	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", csp)
-		w.Write([]byte("small"))
+		w.Write([]byte("<script src=/app.js></script>"))
 	})
-	for i := range 64 {
-		opens(t, s, "sam", "/asset"+strconv.Itoa(i), "")
+	opens(t, s, "sam", "/", "text/html")
+	for i := range maxRequests {
+		opens(t, s, "sam", fmt.Sprintf("/notes/%03d-%s", i, strings.Repeat("x", 2000)), "")
 	}
 	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var size int64
-	for _, e := range man.Entries {
-		size += e.Size
-		for name, value := range e.Headers {
-			size += int64(len(name) + len(value))
-		}
-	}
-	if size > maxCopy || entry(man, "/") == nil {
-		t.Errorf("%d entries, %d bytes with their headers, limit %d", len(man.Entries), size, maxCopy)
+	data, _ := json.Marshal(man)
+	if size := len(data) + len(man.Entries)*entryExtra; size > maxManifest || entry(man, "/") == nil || len(man.Entries) > maxRequests {
+		t.Errorf("%d entries, %d bytes as the mailbox writes them, limit %d", len(man.Entries), size, maxManifest)
 	}
 }
 

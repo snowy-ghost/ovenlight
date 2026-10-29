@@ -349,7 +349,7 @@ func countLines(v *pilotView, apps []appStatus) []string {
 				plural(a.CopiesOff, "time"), a.Slug))
 		}
 		if a.TooLarge {
-			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB or name too many paths, or would fill the mailbox past the 155,000 files it can hold", maxBoxApp>>20))
+			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB or would fill the mailbox past the 155,000 files it can hold", maxBoxApp>>20))
 		}
 		for j := 1; j < len(said); j++ {
 			said[j] = upperFirst(said[j])
