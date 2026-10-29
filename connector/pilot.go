@@ -1289,7 +1289,9 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		} else {
 			log.Printf("Pilot Light: the relay refused a check-in: %v", err)
 		}
-		if st.Refusal == nil || st.Refusal.Proof != proof {
+		// A refused stop under an older purchase is timed by the stored purchase's run, as
+		// two runs would keep beginning each other afresh.
+		if r := st.Refusal; r == nil || r.Proof != proof && !(len(down) == 0 && r.Proof == st.Proof) {
 			st.Refusal = &refusal{Proof: proof, At: now}
 		}
 		if len(down) == 0 {

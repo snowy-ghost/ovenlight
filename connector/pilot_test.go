@@ -2033,6 +2033,39 @@ func TestARefusedStopKeepsTheWatch(t *testing.T) {
 	}
 }
 
+// A refused stop under an older purchase is timed by the stored purchase's run of
+// refusals, not one of its own: two runs would keep beginning each other afresh, and the
+// stop would go each minute for good.
+func TestARefusedStopUnderAnOlderPurchaseEnds(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	d.heartbeat()
+	watched := d.pilot.st.Watched
+	if watched == "" {
+		t.Fatal("the relay isn't watching")
+	}
+	stored := signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
+	d.pilot.mu.Lock()
+	d.pilot.st.Proof = stored
+	d.pilot.mu.Unlock()
+	setAlerts(d.pilot, false)
+	relay.setRefuse(&push.Error{Status: 400, Code: "bad_request"})
+	notSubscribed := &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}
+	clock.add(time.Minute)
+	d.heartbeat() // the stop, refused
+	clock.add(time.Minute)
+	d.pilot.paid(stored, notSubscribed) // a request under the stored purchase, refused
+	clock.add(time.Minute)
+	d.heartbeat()
+	clock.add(refusedWhile)
+	d.pilot.paid(stored, notSubscribed) // as askRenewal asks again
+	d.heartbeat()
+	if d.pilot.st.Watched != "" {
+		t.Fatalf("past refusedWhile: watched %q after %d check-ins", d.pilot.st.Watched, len(relay.calls("/v1/heartbeat")))
+	}
+}
+
 // The loop's ticks come a little early or late, and a wait of whole ticks still ends on
 // the tick it's due, not the one after.
 func TestCheckInOnTheTickItsDue(t *testing.T) {
