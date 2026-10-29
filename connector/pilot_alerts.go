@@ -241,9 +241,11 @@ func linuxBattery(fsys fs.FS) (bool, error) {
 // linuxSuspends is whether systemd takes this computer off the network when a laptop's
 // lid closes while plugged in, as Windows is judged: no with logind ignoring the lid or
 // only locking the screen, and for a sleep, with its target (or sleep.target) masked, or
-// its AllowSuspend or AllowHibernation set to no in sleep.conf (as always-on.md has a
-// server do): suspend needs the first, hibernate the second and hybrid-sleep both. A lid
-// that powers off, halts or reboots takes it off whatever those say. fsys is the root.
+// its setting in sleep.conf set to no (as always-on.md has a server do): AllowSuspend for
+// suspend, AllowHibernation for hibernate, and AllowHybridSleep or
+// AllowSuspendThenHibernate for the two that use both, each of which, unset, is the
+// first two together, as sleep.conf(5) has it. A lid that powers off, halts or reboots
+// takes it off whatever those say. fsys is the root.
 func linuxSuspends(fsys fs.FS) (bool, error) {
 	login, err := systemdConf(fsys, "logind.conf", "[Login]")
 	if err != nil {
@@ -265,8 +267,10 @@ func linuxSuspends(fsys fs.FS) (bool, error) {
 	case "poweroff", "halt", "reboot", "kexec":
 		return true, nil
 	}
-	if action != "hibernate" && action != "hybrid-sleep" {
-		action = "suspend"
+	key := map[string]string{"suspend": "AllowSuspend", "hibernate": "AllowHibernation",
+		"hybrid-sleep": "AllowHybridSleep", "suspend-then-hibernate": "AllowSuspendThenHibernate"}[action]
+	if key == "" {
+		action, key = "suspend", "AllowSuspend"
 	}
 	for _, unit := range []string{"etc/systemd/system/", "run/systemd/system/"} {
 		for _, target := range []string{action + ".target", "sleep.target"} {
@@ -279,25 +283,20 @@ func linuxSuspends(fsys fs.FS) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	allowed := map[string]bool{"AllowSuspend": true, "AllowHibernation": true}
+	set := map[string]bool{}
 	for _, kv := range sleep {
-		if _, ok := allowed[kv[0]]; !ok {
-			continue
-		}
 		switch strings.ToLower(kv[1]) {
 		case "1", "yes", "y", "true", "t", "on":
-			allowed[kv[0]] = true
+			set[kv[0]] = true
 		case "0", "no", "n", "false", "f", "off":
-			allowed[kv[0]] = false
+			set[kv[0]] = false
 		}
 	}
-	switch action {
-	case "hibernate":
-		return allowed["AllowHibernation"], nil
-	case "hybrid-sleep":
-		return allowed["AllowSuspend"] && allowed["AllowHibernation"], nil
+	allowed := func(key string) bool { on, ok := set[key]; return on || !ok }
+	if _, ok := set[key]; ok || action == "suspend" || action == "hibernate" {
+		return allowed(key), nil
 	}
-	return allowed["AllowSuspend"], nil
+	return allowed("AllowSuspend") && allowed("AllowHibernation"), nil
 }
 
 // systemdConfDirs are where systemd looks for its configuration, first one first: a main
