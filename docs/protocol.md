@@ -317,10 +317,10 @@ Past them, an upgrade other than WebSocket gets 400 `bad_request`, also in plain
 
 JSON, for the owner's Ovenlight only: an untagged device of the computer's one owner (the
 recorded one, or else the one user every app's node names), by WhoIs. Anyone else, a
-second person's node included, gets 403 `owner_only`, "the admin API is for the owner
-only", and the tailnet policy closes the port to guests as well. With no owner recorded,
-it answers 503 `unavailable` while a node that is starting may still name another person. Requests that change something need the header
-`X-Ovenlight-Request: 1`, which a web page can't add to a cross-site request without a
+second person's node included, gets 403 `owner_only`, and the tailnet policy closes the
+port to guests as well. With no owner recorded, it answers 503 `unavailable` while a node
+that is starting may still name another person. Requests that change something need the
+header `X-Ovenlight-Request: 1`, which a web page can't add to a cross-site request without a
 CORS preflight the API never grants.
 
 | Route | Does |
@@ -477,9 +477,9 @@ and one sealed again under another invite's key, which the phone refuses.
    elsewhere logs out; one that joined earlier just doesn't claim.
 4. It posts the key to `https://<host>/__ovenlight/claim` through that node. An answer
    with the code `used_elsewhere`, `other_person`, `not_invited`, `bad_request` or
-   `not_found` is final. Anything else, `unknown_caller` while the connector doesn't
-   know the new device yet and any answer without a known code among them, is retried
-   for up to 25 seconds; the invite is then kept for Try Again.
+   `not_found` is final, and `name_taken` is too: the phone asks for another name.
+   Anything else, `unknown_caller` while the connector doesn't know the new device yet
+   and any answer without a known code among them, is retried for up to 25 seconds; the invite is then kept for Try Again.
 
 A second invite from the same owner (same control server and network) reuses the node
 and only claims. The node may not reach the invite's app yet: the invite's host is

@@ -466,12 +466,8 @@ hours end, and then wait for two check-ins and a minute, so a restart that comes
 brings none. One that doesn't, such as a Mac waiting at its login window, brings the
 alert about 26 minutes after it stopped. On Windows, a computer restart or a Stop ends
 the connector with no last check-in, so the alert comes on the usual schedule. Uninstalling
-the connector ends the watch, so no alert follows. While the relay may hold this computer's
-sleep watch, a check-in it refuses is tried again every minute for a day and 15 minutes
-from the first refusal, then hourly, or once to end the watch if the purchase has lapsed.
-A refusal with no watch held, because another purchase is watching the computer, or
-because the 10-phone line is full, stays hourly. A relay failure is tried again every
-minute.
+the connector ends the watch, so no alert follows. `ovenlight pilot-light` says when the
+relay turns this computer away.
 
 The alert is on unless the computer runs on a battery and sleeps when its lid closes, as
 a laptop does. The connector checks this hourly:
