@@ -1325,8 +1325,9 @@ final class CoordinatorLoadTests: XCTestCase {
     }
 
     /// The coordinator of a page at `server`, in a window, with its first load started.
-    private func open(_ server: PageServer) -> (WebCoordinator, WKWebView) {
-        let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+    /// A new coordinator and view for `app`, or for a new app.
+    private func open(_ server: PageServer, as app: WebApp? = nil) -> (WebCoordinator, WKWebView) {
+        let app = app ?? WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
         let coordinator = WebCoordinator(app: app, node: nil)
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -1493,9 +1494,9 @@ final class CoordinatorLoadTests: XCTestCase {
 
     /// Random runs from fixed seeds, on a clock of the test's. The page stops exactly when three
     /// on-screen ends came, each within a minute of the one before, since the last Try Again or
-    /// Reload (or since the coordinator was made). Ends days apart never stop it. The dialogs the
-    /// person stopped stay stopped until Try Again or Reload, or the app opened again
-    /// (`PageDialogs`), whatever the renderer does.
+    /// Reload, through the pool replacing the app's coordinator. Ends days apart never stop it.
+    /// Opening a stopped app again leaves it stopped. The dialogs the person stopped stay stopped
+    /// until Try Again, Reload or the app opened again, and an unlock leaves them so (`RendererEnds`).
     func testRendererEndsKeepTheirRuleThroughAnyOrderOfEvents() async throws {
         let server = try await PageServer(["/": .init(body: "<h1>Notes</h1>")])
         defer { server.stop() }
@@ -1504,7 +1505,8 @@ final class CoordinatorLoadTests: XCTestCase {
         for seed: UInt64 in [3, 11, 64, 1999] {
             var random = SeededGenerator(state: seed)
             var now = ContinuousClock.now
-            var (coordinator, webView) = open(server)
+            let app = WebApp(name: "Probe", startURL: URL(string: "http://localhost:\(server.port)/")!)
+            var (coordinator, webView) = open(server, as: app)
             coordinator.rendererEnds = RendererEnds(now: { now })
             // The model: the on-screen ends counted, each within a minute of the one before.
             var ends: [ContinuousClock.Instant] = []
@@ -1520,7 +1522,7 @@ final class CoordinatorLoadTests: XCTestCase {
                 if dialogsStopped { XCTAssertTrue(coordinator.dialogs.stopped, "\(what): the stopped dialogs came back (seed \(seed))") }
             }
             for _ in 0..<60 {
-                switch random.next() % 10 {
+                switch random.next() % 11 {
                 case 0, 1:
                     coordinator.pretend(gate: .ready)
                     coordinator.webViewWebContentProcessDidTerminate(webView)
@@ -1544,22 +1546,31 @@ final class CoordinatorLoadTests: XCTestCase {
                     }
                     check("a load finished")
                 case 4:
-                    // The pool let it go, and the app opens anew.
+                    // The pool let the view go, as under memory pressure, and the app opens anew:
+                    // the count and the stop are the pool's, the dialogs the new page's.
                     coordinator.stop()
-                    (coordinator, webView) = open(server)
-                    coordinator.rendererEnds = RendererEnds(now: { now })
-                    startOver()
+                    (coordinator, webView) = open(server, as: app)
+                    dialogsStopped = false
                     check("a new coordinator")
                 case 5:
-                    // Closed and opened again: the same coordinator, which turns the dialogs back on.
+                    // Opened again from the launcher, as AppHostView does.
                     coordinator.appeared()
                     dialogsStopped = false
+                    if stopped { XCTAssertFalse(coordinator.retriesOnReopen, "a page its renderer stopped stays stopped as it opens (seed \(seed))") }
+                    if coordinator.retriesOnReopen {
+                        coordinator.reload()
+                        startOver()
+                    }
                     check("opened again")
                 case 6:
+                    // Unlocked, or back in front.
+                    coordinator.pageAppeared(cameToFront: true)
+                    check("unlocked")
+                case 7:
                     let seconds: [UInt64] = [1 + random.next() % 59, 61 + random.next() % 3600, 3600 + random.next() % (3 * 86_400)]
                     now += .seconds(Int64(seconds[Int(random.next() % 3)]))
                     check("time went by")
-                case 7:
+                case 8:
                     // Try Again or Reload.
                     coordinator.reload()
                     startOver()
@@ -2832,10 +2843,22 @@ final class KeepWarmSessionTests: XCTestCase {
     /// The empty page commits within `clearingWait` as the copy opens from a link that
     /// couldn't reach the computer, and WebKit tells of its finish only after the wait gave
     /// up. The copy doesn't open, and the page loads again.
+    /// Loading again is no Try Again: the dialogs the person stopped stay stopped, and the
+    /// renderer ends counted still count.
     func testAnEmptyPageThatFinishesLateLoadsAgain() async throws {
+        var page: WebCoordinator?
         let (_, opened) = try await copyOpens(over: "<p>Notes</p>", tapped: true, running: "''",
-                                              holdingFinish: WebCoordinator.clearingWait + .milliseconds(500))
+                                              holdingFinish: WebCoordinator.clearingWait + .milliseconds(500)) { coordinator, _ in
+            coordinator.dialogs.stopped = true
+            _ = coordinator.rendererEnds.ended()
+            _ = coordinator.rendererEnds.ended()
+            page = coordinator
+        }
         XCTAssertFalse(opened, "the empty page's finish came in time")
+        let coordinator = try XCTUnwrap(page)
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertTrue(coordinator.dialogs.stopped, "loading again turned the dialogs back on")
+        XCTAssertTrue(coordinator.rendererEnds.ended(), "loading again started the count over")
     }
 
     /// The page's process ends as the live page gives way to the empty one, from a link that

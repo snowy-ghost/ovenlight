@@ -30,6 +30,9 @@ final class WebViewPool: ObservableObject {
         }
     }
 
+    /// Each app's renderer ends, kept as its view is dropped and made again (`RendererEnds`).
+    var rendererEnds: [UUID: RendererEnds] = [:]
+
     /// Drops the app's waiting files and deletes them, when the app goes or its data does.
     func dropWaitingDownloads(of id: UUID) {
         for file in waitingDownloads.removeValue(forKey: id) ?? [] { DownloadPolicy.removeFolder(of: file) }
@@ -307,8 +310,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// First navigations that failed at the connection level after the probe answered.
     private var failedLoads = 0
     private static let maxFailedLoads = 2
-    /// The page's process ending on screen, counted by `RendererEnds`' rule. Not private, for tests.
-    var rendererEnds = RendererEnds()
+    /// The page's process ending on screen, counted by `RendererEnds`' rule. The pool's, so a
+    /// new coordinator for the app keeps it. Settable for tests.
+    var rendererEnds: RendererEnds {
+        get { WebViewPool.shared.rendererEnds[app.id] ?? RendererEnds() }
+        set { WebViewPool.shared.rendererEnds[app.id] = newValue }
+    }
     /// First pages the connector answered for because the app itself was down.
     private var appDownLoads = 0
     /// One of them was just cancelled, which WebKit reports as a failed load.
@@ -435,6 +442,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         pageAppeared()
     }
 
+    /// Reopening an app that couldn't reach its computer, or couldn't load, tries again.
+    /// Not one its renderer ends stopped, which waits for Try Again (`RendererEnds`).
+    var retriesOnReopen: Bool {
+        !hasLoadedOnce && ([.unreachable, .notConnected].contains(gate) || loadError != nil) && !rendererEnds.stopped
+    }
+
     /// Try Again, and Reload from the app menu. A page that already loaded stays on screen
     /// while the path is checked again, and so does a copy (see `lookAgain`).
     func reload() {
@@ -462,6 +475,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func openGate() {
+        // A page its renderer ends stopped, in a view the pool made anew, stays stopped.
+        guard !rendererEnds.stopped else { return fail(ConnectionCopy.pageFailed, "page process ended") }
         gateTask?.cancel()
         gateTask = Task { [weak self] in await self?.runGate() }
     }
@@ -1272,10 +1287,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             hasLoadedOnce = false
             unloads += 1
             Task { [weak self] in
-                // After the opening that gave up on it, if it hasn't finished (see `reload`).
+                // After the opening that gave up on it, if it hasn't finished (see `restart`).
+                // No Try Again: the stopped dialogs and the renderer ends counted stay.
                 _ = await self?.copyOpening?.value
                 guard let self, !stopped else { return }
-                if copyMade != nil { _ = await showCopy() } else { reload() }
+                if copyMade != nil { _ = await showCopy() } else { restart() }
             }
         }
         guard isCurrent(navigation) else { return }
@@ -2077,12 +2093,14 @@ struct PageNavigations {
     }
 }
 
-/// A page's renderer ends, the coordinator's for its app. An end counts only while the page is
+/// A page's renderer ends, held by the pool per app. An end counts only while the page is
 /// on screen. An end more than `gap` after the previous counted end starts the count over. The
 /// third end, each within `gap` of the one before, stops the page on This page couldn't load
 /// with no further reload. A finished load doesn't start the count over: only Try Again or
 /// Reload does. Dialogs the person stopped stay stopped across a renderer end: only Try Again
-/// or Reload turns them back on.
+/// or Reload turns them back on. Reopening means one thing here: opening the app again from
+/// the launcher turns stopped dialogs back on but leaves a stopped page stopped, an unlock
+/// changes neither, and the count and the stop outlive the pool replacing the app's view.
 struct RendererEnds {
     static let limit = 3
     static let gap: Duration = .seconds(60)

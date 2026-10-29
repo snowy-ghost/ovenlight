@@ -285,10 +285,14 @@ enum NavigationPolicy {
         ["local", "home.arpa"].contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
-    /// Other browsers' schemes, which open the address they carry in that browser, outside
-    /// `isUnreachableForSafari`.
-    static let browserSchemes: Set<String> = ["x-safari-http", "x-safari-https", "googlechrome", "googlechromes", "firefox",
-                                              "microsoft-edge-http", "microsoft-edge-https"]
+    /// Other browsers' schemes, as each documents or registers them (lowercased), which open the
+    /// address they carry in that browser, outside `isUnreachableForSafari`. No such list can be
+    /// complete, and none needs to be: what keeps the sign-in from going along is the Safari
+    /// view's clean data (`SafariData`), never this list.
+    static let browserSchemes: Set<String> = [
+        "x-safari-http", "x-safari-https", "googlechrome", "googlechromes", "googlechrome-x-callback", "firefox",
+        "firefox-focus", "firefox-klar", "brave", "ddgquicklink", "microsoft-edge-http", "microsoft-edge-https",
+    ]
 
     private static func isLocalOrTailnet(v4 b: [UInt8]) -> Bool {
         switch (b[0], b[1]) {

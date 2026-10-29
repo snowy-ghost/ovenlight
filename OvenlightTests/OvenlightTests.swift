@@ -278,8 +278,10 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(decide("about:blank"), .allow)
         // Another browser's scheme would carry a refused address past `isUnreachableForSafari`.
         for link in ["x-safari-https://login.tailscale.com/a/x", "X-Safari-HTTP://192.168.1.1/", "googlechromes://login.tailscale.com/",
-                     "googlechrome://10.0.0.1/", "firefox://open-url?url=http://192.168.1.1/", "microsoft-edge-https://login.tailscale.com/",
-                     "microsoft-edge-http://10.0.0.1/"] {
+                     "googlechrome://10.0.0.1/", "googlechrome-x-callback://x-callback-url/open/?url=http%3A%2F%2F10.0.0.1%2F",
+                     "firefox://open-url?url=http://192.168.1.1/", "firefox-focus://open-url?url=http://10.0.0.1/",
+                     "firefox-klar://open-url?url=http://10.0.0.1/", "brave://open-url?url=http://10.0.0.1/",
+                     "ddgQuickLink://10.0.0.1/", "microsoft-edge-https://login.tailscale.com/", "microsoft-edge-http://10.0.0.1/"] {
             XCTAssertEqual(decide(link, tapped: true), .refuse, link)
         }
     }
@@ -651,10 +653,19 @@ final class SafariClearTests: XCTestCase {
     func testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage() async throws {
         let root = UIViewController()
         _ = try window(root)
+        // Each one coming and going leaves the data unclean for a page's Safari view (`SafariData`).
+        let savedClear = SafariData.clearData
+        SafariData.clearData = { done in done() }
+        defer { SafariData.clearData = savedClear }
         let pages = [AppLinks.tailscalePricing, PilotLightView.terms, AppLinks.privacyPolicy, OwnerApprovalPrompt.machinesPage]
         for url in pages {
+            SafariData.clear()
+            XCTAssertTrue(SafariData.isClean)
             await present(UIHostingController(rootView: SafariView(url: url)), on: root)
+            XCTAssertFalse(SafariData.isClean, "shown: \(url)")
+            SafariData.clear()
             await dismiss(root)
+            XCTAssertFalse(SafariData.isClean, "gone: \(url)")
         }
         XCTAssertEqual(cleared, pages.count)
         await present(UIHostingController(rootView: SafariView(url: URL(string: "https://login.tailscale.com/a/abc123")!, keepsSession: true)), on: root)
@@ -700,9 +711,26 @@ final class SafariClearTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(300))
             state = .awaitingApproval
         }
+        // The Machines page comes up a moment after the sheet turns to it.
+        let machines = Task {
+            while true {
+                if case .approve? = sheet { break }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            TailscaleSheet.shown += 1
+        }
         await TailscaleSheet.signInLeft(binding, state: { state }, router: router, over: nil, waiting: .seconds(5)).value
+        await machines.value
+        TailscaleSheet.shown -= 1
         guard case .approve? = sheet else { return XCTFail("the Machines page, once the node reached the approval") }
         XCTAssertEqual(cleared, 0, "the Machines page uses the sign-in")
+        // One that never comes up, as when the root shows something else: the sign-in goes.
+        sheet = nil
+        state = .awaitingApproval
+        await TailscaleSheet.signInLeft(binding, state: { state }, router: router, over: nil, waiting: .seconds(5)).value
+        XCTAssertEqual(cleared, 1, "no Machines page within a second of the hand-off")
+        cleared = 0
 
         // Never signed in: it goes once the wait is over. One that starts meanwhile keeps the data.
         sheet = nil
