@@ -576,8 +576,9 @@ class PilotLightStore(
         testOwed?.let { test(it) }
     }
 
+    /** Only for this phone's own purchase: one owed for a purchase it no longer holds is dropped. */
     private suspend fun test(proof: String) {
-        testOwed = if (sendTest(proof)) null else proof
+        testOwed = if (proof != ownProof || sendTest(proof)) null else proof
     }
 
     /**
@@ -627,8 +628,8 @@ class PilotLightStore(
         if (!settled && (token != null || holdsOne || buying)) restore()
         // Play last said this phone has no purchase: the key its test is sealed to goes.
         if (token == null) forgetTestKey()
-        // A test the relay couldn't get to this phone goes again, once a return, while the purchase is still this phone's.
-        testOwed?.takeIf { it == ownProof }?.let { test(it) }
+        // A test the relay couldn't get to this phone goes again, once a return.
+        testOwed?.let { test(it) }
     }
 
     /**
