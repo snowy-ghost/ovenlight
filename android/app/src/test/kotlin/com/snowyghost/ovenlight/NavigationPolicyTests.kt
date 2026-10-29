@@ -124,7 +124,7 @@ class NavigationPolicyTests {
     }
 
     @Test
-    fun testOnlyAFrameShowsADataDocument() {
+    fun testNoDataDocumentLoadsInTheMainFrame() {
         assertEquals("a frame of another site made one", NavigationPolicy.Decision.Refuse, decide("data:text/html,%3Cp%3Ehi%3C/p%3E"))
         assertEquals("tapped too", NavigationPolicy.Decision.Refuse, decide("data:text/html;base64,PHA+aGk8L3A+", tapped = true))
         assertEquals("a frame shows its own", NavigationPolicy.Decision.Allow, decide("data:text/html,%3Cp%3Ehi%3C/p%3E", mainFrame = false))

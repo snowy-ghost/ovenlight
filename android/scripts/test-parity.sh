@@ -87,6 +87,8 @@ testThePagesSafariViewStaysUnderTheLockWithItsSignIn  # iPhone only, as above
 testEveryWebPageInSafariGoesThroughSafariController  # iPhone only, as above
 testAnAppOpenedOverTheSignInOpensInsteadOfTheMachinesPage  # iPhone only: Android hands off as the sign-in tab returns, which already skips the Machines page once something else has opened (MainActivity.returnedFromTab)
 testMessagesNotedAtOnceAreAllKept  # iPhone only: the extension's threads. Android's PushSeen holds one lock through each call (synchronized(PushSeen))
+testAnAlertAndItsAllClearArrivingTogetherLeaveTheAlert  # iPhone only: the extension's threads, as above. Firebase hands the service one message at a time on a single thread that waits for each, and both orders of a tied pair are in testALateAllClearDoesntReplaceANewerAlert
+testAFrameOfAnotherSiteCantReplaceThePageWithADataDocument  # iPhone only: drives WebKit's navigation delegate with a real frame. Android's shouldOverrideUrlLoading sees the same navigation as a main-frame request, which testNoDataDocumentLoadsInTheMainFrame refuses
 testAMoveToTheDevicesOwnPersonsNameSaysTheyHaveIt  # iPhone only by name: Android checks the same words in its move sheet's test, testADeviceMovesToSomeoneElse
 EOF
 }

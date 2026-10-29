@@ -1220,6 +1220,14 @@ class PushMessageTests {
         same.receive(mapOf("s" to sealing.sealPush(up.replace("1760301200", "1760302000"), key)), now)
         assertEquals("an all-clear as old as the alert posts nothing", 1, tied.posted.size)
         assertFalse(tied.posted.single().shown.quiet)
+
+        // The other way round, the alert replaces the all-clear it arrived after.
+        val reversed = FakeNotices()
+        val other = PushDelivery({ keys }, sealing, reversed, PushSeen(MemoryStore())) {}
+        other.receive(mapOf("s" to sealing.sealPush(up.replace("1760301200", "1760302000"), key)), now)
+        other.receive(mapOf("s" to sealing.sealPush(down, key)), now)
+        assertEquals(2, reversed.posted.size)
+        assertFalse("the alert is what the shade ends on", reversed.posted.last().shown.quiet)
     }
 
     /** A computer whose clock ran ahead, then was put right, still alerts: its message from the future counts as sent when it came. */

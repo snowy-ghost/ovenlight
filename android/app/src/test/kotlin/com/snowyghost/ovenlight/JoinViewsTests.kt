@@ -144,6 +144,19 @@ class JoinViewsTests {
         assertEquals("Pizza night at 7", clipboard.primaryClip?.getItemAt(0)?.text.toString())
     }
 
+    /** The pasted link is the guest's key: taking it clears it, and a copy made since stays. */
+    @Test
+    fun testPastingTheInviteClearsItFromThePasteboard() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText(null, "https://ovenlight.app/join#key"))
+        clearClipboard(context, "https://ovenlight.app/join#key")
+        assertFalse(clipboard.hasPrimaryClip())
+        clipboard.setPrimaryClip(ClipData.newPlainText(null, "Dinner at 7"))
+        clearClipboard(context, "https://ovenlight.app/join#key")
+        assertEquals("Dinner at 7", clipboard.primaryClip?.getItemAt(0)?.text.toString())
+    }
+
     @Test
     fun testALinkThatIsntUsableOffersAnother() {
         show(JoinRequest(URI("ovenlight://join?v=2&control=https%3A%2F%2Fcontrolplane.tailscale.com")))
