@@ -644,6 +644,41 @@ func TestTheLimitHoldsOnDisk(t *testing.T) {
 	}
 }
 
+// An answer whose body can't be written gives its share of the limit back, so the last
+// answers kept in its place still fit.
+func TestAnUnwrittenBodyLeavesTheLimitForTheLastAnswer(t *testing.T) {
+	s, c := storeIn(t)
+	var version atomic.Int32
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			w.Write([]byte("start"))
+			return
+		}
+		w.Write(bytes.Repeat([]byte(r.URL.Path+strconv.Itoa(int(version.Load()))), (7<<20)/(len(r.URL.Path)+1)))
+	})
+	for i := range 4 {
+		opens(t, s, "sam", "/photo"+strconv.Itoa(i), "")
+	}
+	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || len(first.Entries) != 5 {
+		t.Fatalf("first build: %+v, %v", first, err)
+	}
+	version.Add(1)
+	bodies := filepath.Join(s.dir, "bodies")
+	if err := os.Chmod(bodies, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(bodies, 0o700) })
+	c.add(Fresh)
+	second, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	for i := range 4 {
+		p := "/photo" + strconv.Itoa(i)
+		if err != nil || entry(second, p) == nil || entry(second, p).Body != entry(first, p).Body {
+			t.Fatalf("%s's last answer wasn't kept: %+v, %v", p, second, err)
+		}
+	}
+}
+
 // Paths and kept headers count toward the copy's manifest as the mailbox writes it: many
 // long paths, each answered with a long header, can't make one past the relay's cap, and
 // the start page stays.
