@@ -235,12 +235,12 @@ a node's key expires within 30 days.
   name invites show for you, or as a device, invite or person ID here. It compares the
   names composed (Unicode NFC), without case, without invisible characters (format
   characters, variation selectors and the other default-ignorable ones, such as the
-  Hangul fillers), with every run of spaces as one and trimmed, and never changes the
-  name it keeps. Any name, yours included, is refused with a line or paragraph
-  separator, with no visible character, with any Unicode direction mark (U+200E, U+200F
-  and U+061C included) or with `=?`, which apps would read as an encoded name. A name that
-  merely looks like another isn't refused, so apps tell you apart from guests by role,
-  never by name. The refusal tells whoever holds the link that a name is taken here, so
+  Hangul fillers), with every run of spaces as one (U+2800, the blank Braille pattern,
+  counts as a space) and trimmed, and never changes the name it keeps. Any name, yours
+  included, is refused with a line or paragraph separator, with no visible character,
+  with any Unicode direction mark (U+200E, U+200F and U+061C included) or with `=?`,
+  which apps would read as an encoded name. A name that merely looks like another isn't
+  refused, so apps tell you apart from guests by role, never by name. The refusal tells whoever holds the link that a name is taken here, so
   each phone learns that at most 3 times per link, and is then refused it. The link as a
   whole tells that at most 30 times, 3 for each of its places, and then takes no one new,
   whatever name they type: only a phone that already belongs to someone you share with

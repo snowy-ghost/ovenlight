@@ -724,7 +724,7 @@ func TestDoctorCredentialAndKeyExpiry(t *testing.T) {
 	soon, later := time.Now().Add(10*24*time.Hour), time.Now().Add(60*24*time.Hour)
 	for expiry, warn := range map[*time.Time]bool{&soon: true, &later: false, nil: false} {
 		reply := &controlReply{Apps: []NodeStatus{{appInfo: cfg.Apps[0].view(), State: "serving", KeyExpiry: expiry}}}
-		got := slices.ContainsFunc(nodeChecks(cfg.Apps[0], reply, &paths{}), func(c Check) bool { return c.ID == "key-expiry" && c.Status == statusWarn })
+		got := slices.ContainsFunc(nodeChecks(cfg.Apps[0], reply, &paths{}, plain), func(c Check) bool { return c.ID == "key-expiry" && c.Status == statusWarn })
 		if got != warn {
 			t.Errorf("key expiring %v: warned %v", expiry, got)
 		}
@@ -804,7 +804,7 @@ func TestShareableNodeLoginIsRepublish(t *testing.T) {
 	if st.State != "needs-login" || st.LoginURL != "" {
 		t.Errorf("shareable: %+v", st)
 	}
-	if checks := nodeChecks(n.App(), &controlReply{Apps: []NodeStatus{st}}, &paths{}); checks[0].Fix != "ovenlight publish --slug coach --shareable" {
+	if checks := nodeChecks(n.App(), &controlReply{Apps: []NodeStatus{st}}, &paths{}, plain); checks[0].Fix != "ovenlight publish --slug coach --shareable" {
 		t.Errorf("doctor fix: %q", checks[0].Fix)
 	}
 	n.app.Shareable = false
@@ -1073,7 +1073,7 @@ func TestNodeLoggedIn(t *testing.T) {
 	}
 	// Without a login link yet, doctor says where it will be.
 	reply := &controlReply{Apps: []NodeStatus{{appInfo: appInfo{Slug: "coach"}, State: "needs-login"}}}
-	if c := nodeChecks(App{Name: "Coach", Slug: "coach", Port: 4317}, reply, &paths{})[0]; strings.Contains(c.Fix, "Open  ") || strings.Contains(c.Fix, "Open -") || !strings.Contains(c.Fix, "ovenlight status") {
+	if c := nodeChecks(App{Name: "Coach", Slug: "coach", Port: 4317}, reply, &paths{}, plain)[0]; strings.Contains(c.Fix, "Open  ") || strings.Contains(c.Fix, "Open -") || !strings.Contains(c.Fix, "ovenlight status") {
 		t.Errorf("no link: %+v", c)
 	}
 }
@@ -1109,7 +1109,7 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 	}
 	installed := &paths{config: defaultConfigPath(), state: defaultStateDir()}
 	check := func(app App, st NodeStatus) Check {
-		return nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, installed)[0]
+		return nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, installed, plain)[0]
 	}
 	fresh := &ipnstate.PeerStatus{}
 	for _, loginErr := range []string{"", refused} {
@@ -1170,7 +1170,7 @@ func TestNodeLockedOut(t *testing.T) {
 	if st.Error != healthmsg.LockedOut {
 		t.Errorf("status error %q", st.Error)
 	}
-	if c := nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, &paths{})[0]; c.Status != statusFail || c.Message != healthmsg.LockedOut {
+	if c := nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, &paths{}, plain)[0]; c.Status != statusFail || c.Message != healthmsg.LockedOut {
 		t.Errorf("doctor: %+v", c)
 	}
 	n.applyStatus(&ipnstate.Status{BackendState: "Running"})
@@ -1189,7 +1189,7 @@ func TestNodeWaitingForApproval(t *testing.T) {
 	if st.State != "needs-approval" {
 		t.Errorf("state %q", st.State)
 	}
-	c := nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, &paths{})[0]
+	c := nodeChecks(app, &controlReply{Apps: []NodeStatus{st}}, &paths{}, plain)[0]
 	if c.Status != statusFail || c.Actor != actorPerson || c.URL != consoleMachines || !strings.HasPrefix(c.Fix, "Approve coach ") {
 		t.Errorf("doctor: %+v", c)
 	}

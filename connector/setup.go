@@ -492,6 +492,9 @@ func (s *setupRun) restore(parent context.Context) error {
 	}
 	s.printf("Restoring %s would change the live policy like this:\n\n%s\n", path, policy.Diff(string(cur.Body), string(backup)))
 	s.printf("Shareable app nodes and guests stop working without the Ovenlight rules.\n")
+	if lost := lostApps(cur.Body, backup); len(lost) > 0 {
+		s.printf("It removes the grants of %s: their guests' phones read that as access ended, and delete the app after about three minutes.\n", strings.Join(lost, ", "))
+	}
 	if !s.confirm("Type yes to restore the backup: ") {
 		s.printf("Nothing changed.\n")
 		return errNotConfirmed
@@ -516,6 +519,16 @@ func (s *setupRun) restore(parent context.Context) error {
 	}
 	s.printf("Restored %s.\n", path)
 	return nil
+}
+
+// lostApps are the apps whose node cur lets someone reach and backup doesn't.
+func lostApps(cur, backup []byte) []string {
+	was, err1 := policy.GrantedApps(cur)
+	now, err2 := policy.GrantedApps(backup)
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	return slices.DeleteFunc(was, func(slug string) bool { return slices.Contains(now, slug) })
 }
 
 // openKeyTags are the tags of the tailnet's auth keys that can still be used.

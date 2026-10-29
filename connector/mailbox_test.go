@@ -2613,6 +2613,27 @@ func TestMailboxScenarios(t *testing.T) {
 			s.live(time.Hour)
 		}})
 	}
+	cases = append(cases, scenario{"20 a starter built under the node's old name, which changes", func(t *testing.T, s *scene) {
+		s.keepWarm("coach", keepWarmEveryone)
+		s.phone("coach", ownerID, "Alex", "a1", true)
+		st := s.inviteFor("coach", guestRef{To: "Eugene"}, "Eugene")
+		s.round(0)
+		if s.starterOf(st) == nil {
+			t.Fatal("no starter under the old name")
+		}
+		const renamed = "coach-2.tail1.ts.net"
+		nodeUp(s.d.nodes["coach"], renamed)
+		s.round(time.Hour)
+		if s.starterOf(st) != nil {
+			t.Error("the starter built under the old name stayed")
+		}
+		st.gone = true
+		s.round(time.Hour) // the new one, written once the relay deleted the old
+		now, _ := seal.Starter(sha256.Sum256([]byte(st.link.Key)), renamed)
+		if s.relay.object(push.BoxStarter+"/"+now) == nil {
+			t.Error("no starter under the new name")
+		}
+	}})
 	cases = append(cases, scenario{"20 a starter for the only phone a person had, renamed while its app's node is down", func(t *testing.T, s *scene) {
 		s.keepWarm("coach", keepWarmEveryone)
 		s.phone("coach", ownerID, "Alex", "a1", true)

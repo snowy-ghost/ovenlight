@@ -1254,6 +1254,25 @@ func CheckRestore(backup []byte, devices []Device, keyTags []string) error {
 	return &Refusal{Reasons: reasons, Suggestion: "  Guest devices may reach only their own app's node, on port " + strconv.Itoa(cfg.Port) + ".\n  Revoke the guests (`ovenlight revoke <name>`) and cancel their open invites\n  (`ovenlight share --cancel <id>`; `ovenlight guests` lists both). Guest devices that\n  never claimed an invite can't be revoked: delete them in the Tailscale admin console\n  (Machines). Then run it again,\n  or edit the backup's rules like that and restore it by hand in the admin console (Access controls)."}
 }
 
+// GrantedApps are the slugs of the apps whose node some rule of the policy lets someone
+// reach, sorted.
+func GrantedApps(body []byte) ([]string, error) {
+	d, err := parseDoc(body)
+	if err != nil {
+		return nil, err
+	}
+	var slugs []string
+	for _, r := range d.rules {
+		for _, dst := range r.dst {
+			if host, _ := hostOf(r.section, dst); isOvenlightTag(host) && IsAppTag(strings.ToLower(host)) {
+				slugs = append(slugs, strings.TrimPrefix(strings.ToLower(host), AppTagPrefix))
+			}
+		}
+	}
+	slices.Sort(slugs)
+	return slices.Compact(slugs), nil
+}
+
 // union appends to an owner rule's destinations the tags it lacks, and returns the list
 // and the tags added.
 func union(r rule, tags []string, cfg Config) ([]string, []string) {

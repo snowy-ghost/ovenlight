@@ -479,13 +479,16 @@ func (d *daemon) nodesOwnerLocked(cfg Config) (owner string, two *twoOwners) {
 		}
 	}
 	var others []appLogin
+	var firstApps []string
 	for _, l := range logins {
-		if !policy.EqualFoldASCII(l.Login, owner) {
+		if policy.EqualFoldASCII(l.Login, owner) {
+			firstApps = append(firstApps, l.Slug)
+		} else {
 			others = append(others, l)
 		}
 	}
 	if others != nil {
-		return "", &twoOwners{owner, others}
+		return "", &twoOwners{owner, firstApps, others}
 	}
 	return owner, nil
 }
@@ -554,10 +557,12 @@ func (d *daemon) noteTwoOwners() {
 
 // twoOwners is two people's untagged app nodes on a connector with no owner recorded,
 // which leave it no owner: First is the person most apps are signed in as (the earliest
-// in the config, of two as many), and Others the apps signed in as anyone else.
+// in the config, of two as many), FirstApps the apps signed in as First, and Others the
+// apps signed in as anyone else.
 type twoOwners struct {
-	First  string     `json:"first"`
-	Others []appLogin `json:"others"`
+	First     string     `json:"first"`
+	FirstApps []string   `json:"firstApps"`
+	Others    []appLogin `json:"others"`
 }
 
 // appLogin is an app whose untagged node is signed in as Login.

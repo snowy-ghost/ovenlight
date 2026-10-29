@@ -460,7 +460,7 @@ func TestDoctorActors(t *testing.T) {
 		Apps:  []NodeStatus{{appInfo: appInfo{Slug: "coach"}, State: "needs-login", LoginURL: "https://login.tailscale.com/a/x", DNSName: testHost, KeyExpiry: &soon}},
 		Certs: map[string]string{},
 	}
-	checks := nodeChecks(App{Name: "Coach", Slug: "coach", Port: 4317}, reply, &paths{})
+	checks := nodeChecks(App{Name: "Coach", Slug: "coach", Port: 4317}, reply, &paths{}, plain)
 	if c := findCheck(t, checks, "node-login"); c.Actor != actorPerson || c.URL != "https://login.tailscale.com/a/x" {
 		t.Errorf("login: %+v", c)
 	}
@@ -469,7 +469,7 @@ func TestDoctorActors(t *testing.T) {
 	}
 
 	reply.Apps[0].State, reply.Certs["coach"] = "serving", "no certificate"
-	if c := findCheck(t, nodeChecks(App{Slug: "coach"}, reply, &paths{}), "certificate"); c.Actor != actorPerson || c.URL != consoleDNS {
+	if c := findCheck(t, nodeChecks(App{Slug: "coach"}, reply, &paths{}, plain), "certificate"); c.Actor != actorPerson || c.URL != consoleDNS {
 		t.Errorf("certificate: %+v", c)
 	}
 	if nodeHost(App{Slug: "coach"}, reply) != testHost || nodeHost(App{Slug: "other"}, reply) != "" || nodeHost(App{Slug: "coach"}, nil) != "" {

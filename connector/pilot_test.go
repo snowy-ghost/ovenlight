@@ -1281,14 +1281,52 @@ func TestSweepPushDeletedDevice(t *testing.T) {
 	clock.add(time.Since(clock.now()) + time.Hour)
 	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPixel"}, newDevice(t, "c3").body(true))
 
-	d.syncOnce()
-	var left []string
-	for _, reg := range d.pilot.reg.All() {
-		left = append(left, reg.App+" "+reg.Device)
+	devices := func() []string {
+		var left []string
+		for _, reg := range d.pilot.reg.All() {
+			left = append(left, reg.App+" "+reg.Device)
+		}
+		slices.Sort(left)
+		return left
 	}
-	slices.Sort(left)
-	if want := []string{"coach nPixel", "coach nSam", "notes nMBP"}; !slices.Equal(left, want) {
-		t.Fatalf("registrations after the sync: %v, want %v", left, want)
+	d.syncOnce()
+	if left := devices(); len(left) != 4 {
+		t.Fatalf("registrations after one list: %v", left)
+	}
+	d.syncOnce()
+	if want := []string{"coach nPixel", "coach nSam", "notes nMBP"}; !slices.Equal(devices(), want) {
+		t.Fatalf("registrations after the second list: %v, want %v", devices(), want)
+	}
+}
+
+// One list missing a device may be incomplete, so it drops nothing: a registration goes
+// when the next list lacks its device too, and a device back in between clears the note.
+func TestSweepPushWaitsForASecondList(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	f := tsapitest.New()
+	t.Cleanup(f.Close)
+	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	coach := tsapi.Device{ID: "c", NodeID: "ncoach", Tags: []string{policy.AppTag("coach")}}
+	phone := tsapi.Device{ID: "1", NodeID: ownerID.DeviceID, User: ownerID.Login, Authorized: true}
+	for i, step := range []struct {
+		list []tsapi.Device
+		kept bool
+	}{
+		{[]tsapi.Device{coach}, true},        // the first list lacking the phone
+		{[]tsapi.Device{coach, phone}, true}, // the phone is back
+		{[]tsapi.Device{coach}, true},        // lacking it again is a first list
+		{[]tsapi.Device{coach}, false},       // and a second in a row drops it
+	} {
+		f.Mu.Lock()
+		f.Devices = step.list
+		f.Mu.Unlock()
+		d.syncOnce()
+		if got := len(d.pilot.reg.All()) == 1; got != step.kept {
+			t.Fatalf("after list %d: registered = %v, want %v", i+1, got, step.kept)
+		}
 	}
 }
 
@@ -2989,21 +3027,27 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 		t.Fatalf("status reply: %+v %v", reply, err)
 	}
 	two := reply.PilotLight.TwoOwners
-	if two == nil || two.First != ownerID.Login || !slices.Equal(two.Others, []appLogin{{"notes", "alex@work.example"}}) {
+	if two == nil || two.First != ownerID.Login || !slices.Equal(two.FirstApps, []string{"coach"}) || !slices.Equal(two.Others, []appLogin{{"notes", "alex@work.example"}}) {
 		t.Fatalf("the pilot view's two owners: %+v", two)
 	}
-	if line := pilotLine(reply.PilotLight); !strings.Contains(line, "notifications and the sleep alert reach neither account's phones") || !strings.Contains(line, "ovenlight doctor") {
-		t.Errorf("pilot-light says %q", line)
+	if line := twoOwnersLine(two); line != "No one owns this computer: its apps are signed in to two Tailscale accounts (notes as alex@work.example, the rest as alex@example.com), "+
+		"so the admin API turns both away, and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says which app to sign in again." ||
+		strings.Contains(pilotLine(reply.PilotLight), "two Tailscale accounts") {
+		t.Errorf("pilot-light says %q, then %q", line, pilotLine(reply.PilotLight))
 	}
 	// Its fix gives the command that publishes the app again as it is, since unpublishing forgets it.
 	cfg := d.config()
 	cfg.Apps = slices.Clone(cfg.Apps)
 	i := slices.IndexFunc(cfg.Apps, func(a App) bool { return a.Slug == "notes" })
 	cfg.Apps[i].Run, cfg.Apps[i].Dir, cfg.Apps[i].KeepWarm = "npm start", "/srv/notes", keepWarmOff
-	checks := ownerChecks(reply.PilotLight, &cfg, &paths{state: d.stateDir})
+	p := &paths{state: d.stateDir}
+	checks := ownerChecks(reply.PilotLight, &cfg, p, plain)
+	unpublish := ovenlightCommand() + " unpublish" + pathFlags(p) + " notes"
 	if len(checks) != 1 || checks[0].Status != statusFail || checks[0].App != "notes" || checks[0].Actor != actorPerson ||
-		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "ovenlight unpublish notes") ||
-		!strings.Contains(checks[0].Fix, ` --slug notes --name "Notes" --port 4400 --keep-warm off --dir "/srv/notes" --run "npm start"`+"`. Then run `ovenlight unpublish notes`") {
+		!strings.Contains(checks[0].Message, "alex@work.example") || !strings.Contains(checks[0].Fix, "run `"+unpublish+"`, delete") ||
+		!strings.Contains(checks[0].Fix, ` --slug notes --name `+shellQuote("Notes")+` --port 4400 --keep-warm off --dir `+shellQuote("/srv/notes")+` --run `+shellQuote("npm start")+"`. Then run `"+unpublish+"`") ||
+		!strings.Contains(checks[0].Fix, "open it in a private browser window and sign in as "+ownerID.Login) ||
+		!strings.HasSuffix(checks[0].Fix, "If alex@work.example is the account you meant, do this instead for coach, signing them in as alex@work.example") {
 		t.Errorf("doctor: %+v", checks)
 	}
 	log.SetOutput(&logs)

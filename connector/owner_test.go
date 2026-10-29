@@ -100,21 +100,28 @@ var (
 )
 
 // ownerModel is what an owner run's apps went through, as Tailscale and the disk hold it:
-// each app's saved login, which the last sign-in on its node wrote.
+// each app's saved login, which the last sign-in on its node wrote, and the person its
+// running node's status last named, which may be another.
 type ownerModel struct {
 	recorded string            // the owner recorded in the config, if any
 	saved    map[string]string // each app's saved login, "" for none or tagged
+	status   map[string]string // the person each running node's status named, "" for tagged; none before it names one
 	inConfig map[string]bool
 }
 
 // owner is who should own the computer: the recorded owner, or with none the one person
-// behind the configured apps' saved logins, "" for no one.
+// behind the configured apps: each running node's status names, and any other's saved
+// login, "" for no one.
 func (m *ownerModel) owner() string {
 	if m.recorded != "" {
 		return m.recorded
 	}
 	one := ""
-	for slug, login := range m.saved {
+	for slug := range m.inConfig {
+		login := m.saved[slug]
+		if named, ok := m.status[slug]; ok {
+			login = named
+		}
 		switch {
 		case !m.inConfig[slug] || login == "":
 		case one == "":
@@ -130,7 +137,8 @@ func (m *ownerModel) owner() string {
 // without a recorded owner: a node signing in, as one person or another, with its device
 // approved or not, or tagged; losing its network map, as when its key expires or its
 // device is removed; failing to start; the connector restarting; an app unpublished, with
-// or without its folder, and published again; a replaced node's late status. On every step
+// or without its folder, and published again; a replaced node's late status; a running
+// node's status naming someone other than its saved login. On every step
 // nobody but the owner passes the admin API, Pilot Light's or feedback's owner check, and
 // a lone owner who signed in is never refused. A failure names its seed: -owner-seed and
 // -owner-runs 1 repeat it, and -owner-runs and -owner-steps make it a soak.
@@ -153,7 +161,7 @@ func ownerRun(t *testing.T, seed uint64, steps int) {
 	rng := rand.New(rand.NewPCG(seed, 0))
 	people := []Identity{ownerID, {Login: "sam@example.com", Name: "Sam", DeviceID: "nSam"}, {Login: "eve@evil.example", Name: "Eve", DeviceID: "nEve"}}
 	d, _, _ := pilotDaemon(t)
-	m := &ownerModel{saved: map[string]string{}, inConfig: map[string]bool{}}
+	m := &ownerModel{saved: map[string]string{}, status: map[string]string{}, inConfig: map[string]bool{}}
 	if rng.IntN(2) == 0 {
 		m.recorded = ownerID.Login
 	}
@@ -186,6 +194,7 @@ func ownerRun(t *testing.T, seed uint64, steps int) {
 			if !m.inConfig[slug] {
 				delete(d.nodes, slug)
 				delete(d.failed, slug)
+				delete(m.status, slug)
 				retired = append(retired, n)
 			}
 		}
@@ -195,7 +204,7 @@ func ownerRun(t *testing.T, seed uint64, steps int) {
 	signIn := func(n *appNode, who string, backend string) {
 		slug := n.App().Slug
 		saveLogin(t, d.stateDir, slug, who)
-		m.saved[slug] = who
+		m.saved[slug], m.status[slug] = who, who
 		st := signedInAs(n, who)
 		st.BackendState = backend
 		n.applyStatus(st)
@@ -207,13 +216,14 @@ func ownerRun(t *testing.T, seed uint64, steps int) {
 		d.mu.Unlock()
 		who := people[rng.IntN(len(people))].Login
 		var event string
-		switch k := rng.IntN(12); {
+		switch k := rng.IntN(13); {
 		case !m.inConfig[slug]:
 			event = "publish " + slug
 			m.inConfig[slug] = true
 			reload()
 		case n == nil && !failed && k < 9:
 			event = "start " + slug
+			delete(m.status, slug)
 			n = newAppNode(App{Name: slug, Slug: slug, Port: 4400}, d.stateDir, devOptions{}, d)
 			n.setOwner(m.recorded)
 			d.mu.Lock()
@@ -238,7 +248,7 @@ func ownerRun(t *testing.T, seed uint64, steps int) {
 		case k == 4:
 			event = "sign " + slug + " in with a tagged key"
 			saveLogin(t, d.stateDir, slug, "tagged-devices")
-			m.saved[slug] = ""
+			m.saved[slug], m.status[slug] = "", ""
 			st := signedInAs(n, "tagged-devices")
 			tags := tsviews.SliceOf([]string{policy.AppTag(slug)})
 			st.Self.Tags = &tags
@@ -257,6 +267,7 @@ func ownerRun(t *testing.T, seed uint64, steps int) {
 			}
 			d.nodes, d.failed, d.persons = map[string]*appNode{}, map[string]bool{}, nil
 			d.mu.Unlock()
+			m.status = map[string]string{}
 			reload()
 		case k == 8 && len(retired) > 0:
 			old := retired[rng.IntN(len(retired))]
@@ -271,6 +282,10 @@ func ownerRun(t *testing.T, seed uint64, steps int) {
 				m.saved[slug] = ""
 			}
 			reload()
+		case k == 10:
+			event = slug + "'s status names " + who + ", its saved login unchanged"
+			m.status[slug] = who
+			n.applyStatus(signedInAs(n, who))
 		default:
 			event = slug + " runs on"
 			n.applyStatus(&ipnstate.Status{BackendState: "Running"})

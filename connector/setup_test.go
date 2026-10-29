@@ -336,12 +336,17 @@ func TestSetupSharingRefusesTaggedTailnet(t *testing.T) {
 }
 
 func TestSetupSharingRestoreBackup(t *testing.T) {
-	f, run, _ := setupFixture(t, "yes\nyes\n")
+	f, run, out := setupFixture(t, "yes\nyes\n")
+	run.apps = []string{"coach"}
 	if _, err := run.apply(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	out.Reset()
 	if err := run.restore(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	if want := "It removes the grants of coach: their guests' phones read that as access ended, and delete the app after about three minutes.\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("restore doesn't name the apps it removes:\n%s", out)
 	}
 	if string(f.Policy) != defaultPolicy {
 		t.Errorf("restore left:\n%s", f.Policy)

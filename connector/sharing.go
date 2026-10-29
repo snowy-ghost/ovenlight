@@ -147,6 +147,9 @@ type sharingState struct {
 	// unclaimedSince is when the sync first saw each unclaimed guest device, on the
 	// monotonic clock, so time asleep doesn't count (see reconcile).
 	unclaimedSince map[string]time.Time
+	// missed is the active guests' devices the last sync's list lacked, kept in memory: a
+	// restart forgets it, which only waits for one more list (see reconcile).
+	missed map[string]bool
 }
 
 // groupsFile is groups.json.
@@ -175,7 +178,10 @@ type sharing struct {
 	// a group link can't be asked about names without end. Memory is enough: a restart
 	// lets a few more.
 	nameTaken map[[2]string]int
-	now       func() time.Time // the clock the guest list is read by
+	// pushMissed is the registrations, keyed by app and device, the last sync's list lacked
+	// the device of, kept in memory: a restart waits for one more list.
+	pushMissed map[[2]string]bool
+	now        func() time.Time // the clock the guest list is read by
 }
 
 func sharingPath(stateDir string) string { return filepath.Join(stateDir, sharingFileName) }
@@ -627,13 +633,16 @@ func sameName(a, b string) bool { return strings.EqualFold(nameKey(a), nameKey(b
 
 // nameKey is a name as it reads, for comparing only, never to keep: without the
 // characters that don't show (format characters, variation selectors, the other
-// default-ignorable ones, such as the Hangul fillers), every run of spaces of any kind as
-// one plain space, trimmed, and composed (NFC) last, so a mark kept apart by a dropped
-// character composes too.
+// default-ignorable ones, such as the Hangul fillers), every run of spaces of any kind,
+// and U+2800 (Braille Pattern Blank), which shows as one, as one plain space, trimmed,
+// and composed (NFC) last, so a mark kept apart by a dropped character composes too.
 func nameKey(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+		switch {
+		case unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
 			return -1
+		case r == '\u2800':
+			return ' ' // a Braille pattern, not a space, that shows as one
 		}
 		return r
 	}, s)
@@ -928,7 +937,8 @@ func (r syncResult) changed() bool { return len(r.Removed)+len(r.Expired)+len(r.
 // Only devices with a guest tag of apps are listed, so a second connector's guests never
 // show up here.
 // now is when the device list was fetched: a guest who claimed after that is missing
-// from it, not gone.
+// from it, not gone. A guest is removed only when a later sync's list lacks the device
+// too (see missed), since one list may be incomplete, and a device that reappears is kept.
 func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now time.Time) syncResult {
 	var r syncResult
 	ours := func(tag string) bool {
@@ -939,11 +949,14 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 		present[d.NodeID] = d
 	}
 	known := map[string]bool{}
+	missed := map[string]bool{}
 	for i := range st.Guests {
 		g := &st.Guests[i]
 		known[g.DeviceID] = true
 		_, inTailnet := present[g.DeviceID]
 		switch {
+		case g.Active() && !inTailnet && !g.ClaimedAt.After(now) && slices.Contains(apps, g.App) && !st.missed[g.DeviceID]:
+			missed[g.DeviceID] = true
 		case g.Active() && !inTailnet && !g.ClaimedAt.After(now) && slices.Contains(apps, g.App):
 			at := now
 			g.RemovedAt, g.RemovedWhy, g.DeviceGone = &at, "device deleted from the tailnet", true
@@ -952,6 +965,7 @@ func (st *sharingState) reconcile(devices []tsapi.Device, apps []string, now tim
 			g.DeviceGone = true
 		}
 	}
+	st.missed = missed
 	for _, list := range []*[]Invite{&st.Invites, &st.Groups} {
 		for i := range *list {
 			if inv := &(*list)[i]; inv.State == inviteSent && now.After(inv.Expires.Add(claimGrace)) {

@@ -93,7 +93,7 @@ func (n *appNode) decide(c *caller) {
 	if c.Role != RoleGuest {
 		c.Guest = nil
 	}
-	if c.Role == RoleOwner && n.host != nil {
+	if c.Role == RoleOwner && n.host != nil && n.host.oneOwner().is(c.Login) {
 		n.host.noteOwnerName(cmp.Or(c.Name, c.Login)) // Ovenlight-User, as applyIdentity sends it
 	}
 }

@@ -505,8 +505,10 @@ func windowsSleepCheck(powercfgOutput string) Check {
 }
 
 // runDoctor combines the app checks with what the daemon knows about each node, and
-// checks sharing when any app is shareable.
-func runDoctor(cfg *Config, stateDir, configPath string) []Check {
+// checks sharing when any app is shareable. quote marks a Tailscale login a node
+// reports, which whoever signed the node in chose: plain for a person's terminal, fenced
+// for an agent (see fenceStatus).
+func runDoctor(cfg *Config, stateDir, configPath string, quote func(string) string) []Check {
 	var checks []Check
 	p := &paths{config: configPath, state: stateDir}
 	reply, err := callDaemon(stateDir, "certs", 2*time.Minute)
@@ -573,11 +575,11 @@ func runDoctor(cfg *Config, stateDir, configPath string) []Check {
 		if reply == nil {
 			continue
 		}
-		checks = append(checks, nodeChecks(app, reply, p)...)
+		checks = append(checks, nodeChecks(app, reply, p, quote)...)
 	}
 	checks = append(checks, sharedPortChecks(cfg)...)
 	if status != nil {
-		checks = append(checks, ownerChecks(status.PilotLight, cfg, p)...)
+		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
 	}
 	return append(checks, sharingChecks(cfg, configPath, reply)...)
 }
@@ -789,15 +791,21 @@ func sharingChecks(cfg *Config, configPath string, reply *controlReply) []Check 
 	return checks
 }
 
+// plain is the quote for a login shown as it is.
+func plain(s string) string { return s }
+
 // ownerChecks fails each app signed in to a second Tailscale account while that leaves
 // this computer no owner (pilotView.TwoOwners), with the way out: an app keeps its login
 // through an unpublish, so it goes from that account, and its node signs in again.
-func ownerChecks(v *pilotView, cfg *Config, p *paths) []Check {
+func ownerChecks(v *pilotView, cfg *Config, p *paths, quote func(string) string) []Check {
 	if v == nil || v.TwoOwners == nil {
 		return nil
 	}
 	var checks []Check
+	first := quote(v.TwoOwners.First)
+	unpublish := ovenlightCommand() + " unpublish" + pathFlags(p)
 	for _, o := range v.TwoOwners.Others {
+		login := quote(o.Login)
 		// Unpublishing forgets the app, so the command that publishes it again comes first.
 		again, publish := "", "publish the app again"
 		if app, ok := cfg.Find(o.Slug); ok {
@@ -805,13 +813,13 @@ func ownerChecks(v *pilotView, cfg *Config, p *paths) []Check {
 		}
 		checks = append(checks, Check{ID: "one-owner", App: o.Slug, Status: statusFail, Actor: actorPerson, URL: consoleMachines,
 			Message: fmt.Sprintf("its node is signed in as %s but another app's as %s, so no one owns this computer: "+
-				"the admin API turns both away, and notifications and the sleep alert reach neither account's phones", o.Login, v.TwoOwners.First),
-			Fix: fmt.Sprintf("In the Tailscale admin console signed in as %s, remove %s (Machines). %s: open it and sign in as %s. "+
-				"If you can't sign in as %s, %srun `ovenlight unpublish %s`, delete %s (publishing again without deleting it keeps the login), "+
+				"the admin API turns both away, and notifications and the sleep alert reach neither account's phones", login, first),
+			Fix: fmt.Sprintf("In the Tailscale admin console signed in as %s, remove %s (Machines). %s: open it in a private browser window and sign in as %s. "+
+				"If you can't sign in as %s, %srun `%s`, delete %s (publishing again without deleting it keeps the login), "+
 				"%s, and sign in as %s if it asks. "+
-				"If %s is the account you meant, do this instead for the apps signed in as %s, signing them in as %s",
-				o.Login, o.Slug, restartLoginFix(p), v.TwoOwners.First, o.Login, again, o.Slug, nodeDir(p.state, o.Slug), publish, v.TwoOwners.First,
-				o.Login, v.TwoOwners.First, o.Login)})
+				"If %s is the account you meant, do this instead for %s, signing them in as %s",
+				login, o.Slug, restartLoginFix(p), first, login, again, unpublish+" "+o.Slug, nodeDir(p.state, o.Slug), publish, first,
+				login, strings.Join(v.TwoOwners.FirstApps, ", "), login)})
 	}
 	return checks
 }
@@ -866,7 +874,7 @@ func noLinkCheck(st NodeStatus, p *paths) *Check {
 	return c
 }
 
-func nodeChecks(app App, reply *controlReply, p *paths) []Check {
+func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) string) []Check {
 	st := nodeStatus(app.Slug, reply)
 	if st == nil {
 		return []Check{{ID: "node", App: app.Slug, Status: statusFail, Message: "the connector has no node for this app",
@@ -875,7 +883,7 @@ func nodeChecks(app App, reply *controlReply, p *paths) []Check {
 	login := Check{ID: "node-login", App: app.Slug}
 	switch st.State {
 	case "serving", "running":
-		login.Status, login.Message = statusOK, fmt.Sprintf("logged in as %s, reachable at %s", orDash(st.Owner), orDash(st.URL))
+		login.Status, login.Message = statusOK, fmt.Sprintf("logged in as %s, reachable at %s", orDash(quote(st.Owner)), orDash(st.URL))
 		if st.Error == healthmsg.LockedOut {
 			login.Status, login.Message = statusFail, st.Error
 		}
