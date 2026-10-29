@@ -23,8 +23,8 @@ final class PilotLightStore: ObservableObject {
     /// False once the subscription is set not to renew: the Pilot Light screen's mail link
     /// then goes to the top.
     @Published private(set) var willAutoRenew = true
-    /// A renewal that failed and may still go through (billing grace or retry): no offer
-    /// shows meanwhile.
+    /// A renewal that failed and may still go through (billing grace or retry): the screen
+    /// keeps Manage Subscription and offers nothing meanwhile.
     @Published private(set) var isLapsing = false
     /// Each of the owner's computers, by admin host, as `GET /v1/pilot-light` last answered.
     @Published private(set) var computers: [String: Computer] = [:] {
@@ -77,7 +77,7 @@ final class PilotLightStore: ObservableObject {
         case none
     }
 
-    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, now: .now) }
+    var coverage: Coverage { Self.coverage(entitled: transaction != nil || isLapsing, computers: computers, remembered: remembered, now: .now) }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
 
@@ -940,7 +940,7 @@ struct PilotLightCard: View {
     @ObservedObject private var store = PilotLightStore.shared
 
     var body: some View {
-        if !store.isActive, !store.isLapsing, let line = PilotLightTip.line(for: store.computers, name: { slug, host in
+        if !store.isActive, let line = PilotLightTip.line(for: store.computers, name: { slug, host in
             PilotLightComputers.name(of: slug, on: host, apps: registry.apps)
         }) {
             TipView(PilotLightTip(line: line)) { _ in router.present(.pilotLight) }
