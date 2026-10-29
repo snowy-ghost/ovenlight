@@ -406,7 +406,9 @@ class MembershipNode(
             send(NodeEvent.Error(ConnectionCopy.couldNotStart))
             return
         }
-        if (current != generation) {
+        // A node made only to log out ([polls] false) is the lock holder's own: a stop that lands
+        // meanwhile still closes it, after the logout, and bumping the generation is no reason to close it first.
+        if (polls && current != generation) {
             withContext(io) { runCatching { node.close() } }
             return
         }

@@ -178,6 +178,25 @@ class NodeManagerTests {
         assertFalse("its state goes", state.exists())
     }
 
+    /** A stop that lands while the node is being made only to log out still gets it logged out: the stop closes it afterwards. */
+    @Test
+    fun testAStopDuringALogOutsStartStillLogsOut() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        val state = nodes.stateDirectory(Membership.ownerID).apply { mkdirs() }
+        File(state, "tailscaled.state").writeText(savedLogin)
+        clients.onStart = { launch { nodes.owner.stop() } }
+
+        nodes.owner.logOutAndForget()
+        advanceTimeBy(5_000)
+        val made = clients.nodes.single()
+        assertTrue("logged out before its state went", made.loggedOut)
+        assertTrue(made.closed)
+        assertFalse(nodes.owner.isRunning)
+        assertFalse("its state goes", state.exists())
+    }
+
     /**
      * Use My Own Computers tapped while launch finishes a Sign Out, as its saved login logs out or
      * as what it found goes: the owner's node starts once the forget is done, as after a Sign Out.
