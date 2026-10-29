@@ -2578,6 +2578,33 @@ func TestSignedOutAppsHoldTheCheckIns(t *testing.T) {
 // With no owner recorded, Pilot Light is for the one person whose untagged nodes the apps
 // are. When two people's are, neither one's devices get the sleep alert, and neither can
 // manage Pilot Light.
+// With no owner recorded, the admin API waits while a node may yet name another person,
+// rather than answering for a computer that may not be all the caller's.
+func TestTheAdminAPIWaitsWhileANodeMayNameAnotherOwner(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	coach, notes := d.nodes["coach"], d.nodes["notes"]
+	for n, owner := range map[*appNode]string{coach: ownerID.Login, notes: ""} {
+		n.setOwner("")
+		n.mu.Lock()
+		n.tags, n.owner = nil, owner
+		n.mu.Unlock()
+	}
+	whoIsAs(coach, ownerID)
+	if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("while notes starts: %d %s", rec.Code, rec.Body)
+	}
+	notes.mu.Lock()
+	notes.owner = ownerID.Login
+	notes.mu.Unlock()
+	if rec := adminCall(coach, http.MethodGet, "/v1/apps", ""); rec.Code != http.StatusOK {
+		t.Errorf("once notes names the same person: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestPilotLightIsForTheOneOwner(t *testing.T) {
 	d, relay, _ := pilotDaemon(t)
 	sam := Identity{Login: "sam@example.com", Name: "Sam", DeviceID: "nSam"}
@@ -2608,15 +2635,25 @@ func TestPilotLightIsForTheOneOwner(t *testing.T) {
 		t.Errorf("%d check-ins", n)
 	}
 	whoIsAs(notes, sam)
-	if rec := adminCall(notes, http.MethodGet, "/v1/pilot-light", ""); rec.Code != http.StatusForbidden {
-		t.Errorf("Pilot Light for one of two people: %d", rec.Code)
+	for _, path := range []string{"/v1/pilot-light", "/v1/apps", "/v1/feedback?app=coach", "/v1/guests"} {
+		if rec := adminCall(notes, http.MethodGet, path, ""); rec.Code != http.StatusForbidden {
+			t.Errorf("%s for one of two people: %d", path, rec.Code)
+		}
 	}
-	// Once both apps are Sam's, Pilot Light is Sam's.
+	// What Sam writes reaches Alex's coding agent as someone else's words.
+	rec := httptest.NewRecorder()
+	notes.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://"+notes.DNSName()+feedbackPath, strings.NewReader(`{"note": "hi"}`)))
+	if fb, _ := readFeedback(d.stateDir, "notes", 1); rec.Code != http.StatusOK || len(fb) != 1 || fb[0].Role == string(RoleOwner) {
+		t.Errorf("Sam's feedback: %d %+v", rec.Code, fb)
+	}
+	// Once both apps are Sam's, the computer is Sam's.
 	coach.mu.Lock()
 	coach.owner = sam.Login
 	coach.mu.Unlock()
-	if rec := adminCall(notes, http.MethodGet, "/v1/pilot-light", ""); rec.Code != http.StatusOK {
-		t.Errorf("Pilot Light for the one owner: %d %s", rec.Code, rec.Body)
+	for _, path := range []string{"/v1/pilot-light", "/v1/apps"} {
+		if rec := adminCall(notes, http.MethodGet, path, ""); rec.Code != http.StatusOK {
+			t.Errorf("%s for the one owner: %d %s", path, rec.Code, rec.Body)
+		}
 	}
 	if got, _ := d.ownerDevices(); len(got) != 1 || got[0].UserID != sam.Login {
 		t.Errorf("the sleep alert goes to %+v", got)

@@ -160,10 +160,15 @@ func (n *appNode) adminHandler() http.Handler {
 			writeError(rec, http.StatusForbidden, codeBadRequest, "send the header "+adminHeader+": 1")
 		case d == nil:
 			writeError(rec, http.StatusServiceUnavailable, codeUnavailable, "not available")
-		case strings.HasPrefix(r.URL.Path, "/v1/pilot-light") && !d.pilotOwner(c.Login):
-			writeError(rec, http.StatusForbidden, codeOwnerOnly, "Pilot Light is for the owner of all this computer's apps")
 		default:
-			mux.ServeHTTP(rec, r)
+			switch owner, known := d.computerOwner(c.Login); {
+			case !known:
+				writeError(rec, http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment")
+			case !owner:
+				writeError(rec, http.StatusForbidden, codeOwnerOnly, "the admin API is for the owner of all this computer's apps")
+			default:
+				mux.ServeHTTP(rec, r)
+			}
 		}
 	})
 }

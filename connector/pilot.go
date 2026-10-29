@@ -1447,12 +1447,17 @@ func (d *daemon) ownerPendingLocked(cfg Config) bool {
 	return false
 }
 
-// pilotOwner reports whether login is the computer's one owner, whose Pilot Light it is.
-func (d *daemon) pilotOwner(login string) bool {
+// computerOwner reports whether login is the computer's one owner, whose apps, guests,
+// feedback and Pilot Light the admin API answers for, and whether that's known yet: with
+// no owner recorded, a node still starting may name another person.
+func (d *daemon) computerOwner(login string) (owner, known bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	owner := d.appOwner(d.cfg)
-	return owner != "" && sameUser(login, owner)
+	o := d.appOwner(d.cfg)
+	if o != "" && d.cfg.Owner == "" && d.ownerPendingLocked(d.cfg) {
+		return false, false
+	}
+	return o != "" && sameUser(login, o), true
 }
 
 // publishedNames is the names of up to max published apps, for the sleep alert, and how
