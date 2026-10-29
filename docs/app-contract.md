@@ -187,17 +187,17 @@ None of this is required: an app without it is still listed, by name.
   site, or rely on a popup and `window.opener`, don't return to the app.
 - **Dialogs in a row**: the page's alerts, confirms and prompts count together with what
   it raises of Ovenlight's own (a camera or microphone question, a share sheet, a Safari
-  sheet), each within a second of the last one closing. Past three in a row, Ovenlight
-  offers to stop the page's dialogs. Once stopped, the page gets no more dialogs,
-  downloads, camera, microphone or Safari sheets until the app is reloaded or opened
-  again.
+  sheet, another app a link opens), each within a second of the last one closing. Past
+  three in a row, Ovenlight offers to stop the page's dialogs. Once stopped, the page gets
+  no more dialogs, downloads, camera, microphone, Safari sheets or other apps until the
+  app is reloaded or opened again.
 - **Navigations**: a page's own (reloads, redirects, links it clicks itself) are capped at
   200 in 10 seconds, and refused past that until the 10 seconds are up, so a redirect loop
   stops instead of freezing the app. Back and the app menu's Reload always go.
 - **Other apps**: a page can't open `ovenlight://` links directly. Other apps open only
   from a link activated in the page's main frame, and Ovenlight first asks "Open in
   another app?" naming the link, except for `tel:`, `facetime:` and `facetime-audio:`,
-  where iOS asks.
+  where iOS asks, until a fourth in a row, which Ovenlight asks about too.
 
 ## In the Android app
 
@@ -229,7 +229,7 @@ None of this is required: an app without it is still listed, by name.
 - **Navigations**: capped as on iPhone.
 - **Dialogs in a row**: as on iPhone.
 - **Other apps**: as on iPhone, with `tel:` the only scheme that opens without the
-  question, since the dialer waits for the person to call. An `intent:` link to a web
+  question (until a fourth in a row), since the dialer waits for the person to call. An `intent:` link to a web
   page opens as a plain link to it would, with the same refusals and tab. Any other is
   stripped of its component, selector, flags and any extra that names an address, and never
   reaches Ovenlight itself. `android-app:`, `file:` and `content:` links are refused, and so
