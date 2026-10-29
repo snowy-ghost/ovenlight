@@ -884,17 +884,22 @@ object PilotLightTest {
         sortedMapOf("proof" to JsonPrimitive(proof), "sealed" to JsonPrimitive(sealed), "to" to PushRegistration.to(address)),
     ).toString()
 
-    /** Sends it unless it went for this purchase already: false while it's owed (no address yet, or the relay didn't take it). */
+    /**
+     * Sends it unless it went for this purchase already: false while it's owed (no address yet,
+     * no Pilot Light channel that [shows], or the relay didn't take it). A test sent where
+     * nothing shows would use up the one a purchase gets.
+     */
     suspend fun sendIfDue(
         proof: String,
         address: String?,
         keys: PushKeys,
         sealing: Sealing,
         preferences: KeyValueStore,
+        shows: () -> Boolean,
         post: suspend (body: String) -> Boolean,
     ): Boolean {
         if (preferences.getString(SENT_KEY) == proof) return true
-        if (address == null) return false
+        if (address == null || !shows()) return false
         val sealed = withContext(Dispatchers.IO) {
             val key = keys.key(PushKeys.SELF_HOST, owner = false, create = true) ?: return@withContext null
             runCatching { sealing.sealPush(sealing.publicKey(key), message()) }.getOrNull()
@@ -1095,9 +1100,10 @@ object PilotLightCopy {
 
     /** "11 PM" or "6:30 AM", or on a phone set to 24-hour time, "23:00". */
     fun time(time: java.time.LocalTime, is24Hour: Boolean): String {
-        if (is24Hour) return "%02d:%02d".format(time.hour, time.minute)
+        // ROOT keeps the digits Western on a phone set to another script's: the words around them are English.
+        if (is24Hour) return "%02d:%02d".format(Locale.ROOT, time.hour, time.minute)
         val hour = (time.hour + 11) % 12 + 1
-        val minutes = if (time.minute == 0) "" else ":%02d".format(time.minute)
+        val minutes = if (time.minute == 0) "" else ":%02d".format(Locale.ROOT, time.minute)
         return "$hour$minutes ${if (time.hour < 12) "AM" else "PM"}"
     }
 
@@ -1106,7 +1112,7 @@ object PilotLightCopy {
         val sign = if (utcOffset < 0) "-" else "+"
         val hours = kotlin.math.abs(utcOffset) / 60
         val minutes = kotlin.math.abs(utcOffset) % 60
-        val offset = if (utcOffset == 0) "UTC" else "UTC$sign$hours${if (minutes == 0) "" else ":%02d".format(minutes)}"
+        val offset = if (utcOffset == 0) "UTC" else "UTC$sign$hours${if (minutes == 0) "" else ":%02d".format(Locale.ROOT, minutes)}"
         return "In the computer’s own time ($offset)"
     }
 

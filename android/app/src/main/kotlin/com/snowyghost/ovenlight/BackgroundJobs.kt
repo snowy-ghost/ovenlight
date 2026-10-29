@@ -63,8 +63,10 @@ class BackgroundJobs : JobService() {
             val jobs = context.getSystemService(JobScheduler::class.java) ?: return
             // Scheduling the same job again would stop it while it runs.
             if (jobs.getPendingJob(SETTLE) != null) return
+            // Kept across a restart of the phone (RECEIVE_BOOT_COMPLETED): Play refunds a purchase not acknowledged in 3 days.
             val job = JobInfo.Builder(SETTLE, ComponentName(context, BackgroundJobs::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPersisted(true)
                 .setBackoffCriteria(10 * 60_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                 .build()
             systemCall("schedule the Pilot Light job", 0) { jobs.schedule(job) }

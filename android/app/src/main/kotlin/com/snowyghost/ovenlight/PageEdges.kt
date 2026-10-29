@@ -117,6 +117,8 @@ class PageEdges(
     /** Answers the page's camera and microphone requests (PageCapture). */
     private val capture: PageCapture,
     private val isShown: () -> Boolean,
+    /** The page's window has the focus: none of Ovenlight's own dialogs or sheets is over it ([mayRaise]). */
+    private val hasFocus: () -> Boolean,
     /** Loads the app's start page again, through the same checks as its first load. */
     private val home: () -> Unit,
     /** Stops the page's downloads under way and drops its waiting files, as the person stops the page ([quietDialogs]). */
@@ -183,6 +185,16 @@ class PageEdges(
      */
     private val mayAct: Boolean
         get() = isShown() && !isLocked.value && context.componentActivity()?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+
+    /**
+     * What the page itself starts (a dialog, a tab, another app, a file pick, full screen) needs
+     * [mayAct] and the window's focus too: a dialog or sheet of Ovenlight's own, such as the
+     * invite composer, the feedback sheet or a menu's dialog, takes the focus, and a prompt or a
+     * tab raised over it could pass for Ovenlight's. The person's answers to Ovenlight's questions
+     * ([open], [start]) check [mayAct] alone, since their own dialog holds the focus then.
+     */
+    private val mayRaise: Boolean
+        get() = mayAct && hasFocus()
 
     // Navigation
 
@@ -296,7 +308,7 @@ class PageEdges(
 
     /** Web pages open in a Custom Tab, an excursion, as a [trip]; the dialer opens at once, unless the run asks first ([nextInRun]); every other app is asked about first. */
     fun openExternally(url: URI) {
-        if (!mayAct) return
+        if (!mayRaise) return
         val scheme = url.scheme?.lowercase()
         if (url.toString().length > NavigationPolicy.maxHandOffLength) {
             OvenlightLog.i("${app.host}: refused a $scheme link too long to hand on")
@@ -350,7 +362,7 @@ class PageEdges(
     private fun trip(url: URI) {
         if (quiet || onTrip || mutableDialog.value != null) return OvenlightLog.i("${app.host}: refused a trip to another site")
         // Off screen, locked or away nothing opens, nor what's too long to hand on, as openExternally logs.
-        if (!mayAct || url.toString().length > NavigationPolicy.maxHandOffLength) return openExternally(url)
+        if (!mayRaise || url.toString().length > NavigationPolicy.maxHandOffLength) return openExternally(url)
         if (nextInRun()) return show(Dialog.OpenSite(url))
         onTrip = openSite(url)
     }
@@ -383,7 +395,7 @@ class PageEdges(
     // Dialogs
 
     private fun show(dialog: Dialog) {
-        if (!mayAct) return dialog.dropped()
+        if (!mayRaise) return dialog.dropped()
         mutableDialog.value?.dropped()
         mutableDialog.value = dialog
     }
@@ -496,7 +508,7 @@ class PageEdges(
     private fun chooseFiles(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams) {
         val answer = DialogAnswer<Array<Uri>?>(null) { callback.onReceiveValue(it) }
         val activity = context.componentActivity()
-        if (!mayAct || activity == null) return answer.dropped()
+        if (!mayRaise || activity == null) return answer.dropped()
         val multiple = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
         val mime = { ext: String -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) }
         when (val kind = FileChoice.kind(params.acceptTypes?.toList().orEmpty(), params.isCaptureEnabled, mime, filesForMedia = Build.VERSION.SDK_INT < 30)) {
@@ -637,7 +649,7 @@ class PageEdges(
             // Refused once the page is back in front ([inFront]), never before: Chromium drops an
             // end that comes before it has finished entering full screen (a tenth of a second or
             // so), and then neither this request nor any later one of the page's ever settles.
-            if (!mayAct) {
+            if (!mayRaise) {
                 refusedFullscreen?.onCustomViewHidden()
                 refusedFullscreen = callback
                 return

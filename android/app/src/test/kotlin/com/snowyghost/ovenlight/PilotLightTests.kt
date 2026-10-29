@@ -1071,6 +1071,36 @@ class PilotLightTests {
         }
     }
 
+    /** The sleep alert's times sit in English words, so a phone set to Arabic or Hindi digits still shows Western ones. */
+    @Test
+    fun testQuietHoursTimesStayInWesternDigits() {
+        val before = java.util.Locale.getDefault()
+        try {
+            for (tag in listOf("ar-EG-u-nu-arab", "hi-IN-u-nu-deva", "fa-IR")) {
+                java.util.Locale.setDefault(java.util.Locale.forLanguageTag(tag))
+                assertEquals(tag, "6:30 AM", PilotLightCopy.time(java.time.LocalTime.of(6, 30), is24Hour = false))
+                assertEquals(tag, "23:05", PilotLightCopy.time(java.time.LocalTime.of(23, 5), is24Hour = true))
+                assertEquals(tag, "In the computer’s own time (UTC+5:30)", PilotLightCopy.computersTime(330))
+            }
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
+    }
+
+    /** A test sent where nothing shows (notifications off, or no Pilot Light channel yet) would use up the one a purchase gets. */
+    @Test
+    fun testTheTestWaitsForAChannelThatShowsIt() = runTest {
+        val keys = PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing)
+        val posted = mutableListOf<String>()
+        var shows = false
+        suspend fun send() = PilotLightTest.sendIfDue("play:t1", FakeAddress.fid(1), keys, sealing, preferences, shows = { shows }) { posted += it; true }
+        assertFalse("nothing shows it", send())
+        assertTrue(posted.isEmpty())
+        shows = true
+        assertTrue("it goes once a channel does", send())
+        assertEquals(1, posted.size)
+    }
+
     /** The test after a purchase opens only with this phone's own key: no connector holds it. */
     @Test
     fun testTheTestOpensOnlyWithTheSelfKey() = runTest {
@@ -1096,7 +1126,7 @@ class PilotLightTests {
         PushDelivery({ keys.all() }, sealing, notices, PushSeen(MemoryStore())) {}.receive(mapOf("s" to sealed), now)
         assertEquals(listOf(PushChannels.PILOT_LIGHT), notices.posted.map { it.channel })
         val posted = mutableListOf<String>()
-        suspend fun send(address: String?) = PilotLightTest.sendIfDue("play:t1", address, keys, sealing, preferences) { posted += it; true }
+        suspend fun send(address: String?) = PilotLightTest.sendIfDue("play:t1", address, keys, sealing, preferences, shows = { true }) { posted += it; true }
         assertFalse("no address yet", send(null))
         assertTrue(send(FakeAddress.fid(1)))
         assertTrue("sent before", send(FakeAddress.fid(1)))

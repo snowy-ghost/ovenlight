@@ -847,6 +847,12 @@ class InviteComposer(
     /** The invite was sent or its link copied, so closing loses nothing. */
     var linkUsed by mutableStateOf(false)
 
+    /**
+     * When the Sharesheet opened, to tell a copy made there from before it (System.currentTimeMillis). Held here,
+     * with [linkUsed], so turning the phone or a recreated window doesn't forget it.
+     */
+    var sheetOpened by mutableStateOf<Long?>(null)
+
     /** An invite being made, or made and not sent yet, which a link must not close (iOS's `holdingLinks`). */
     val holdsLinks: Boolean get() = working || (result != null && !linkUsed)
 
@@ -924,7 +930,7 @@ fun InviteComposerDialog(composer: InviteComposer, sharing: SharingState, scope:
     ) {
         FullScreenDialogBars()
         val result = composer.result
-        if (result != null) InviteResultView(result, composer.app.name, used = { composer.linkUsed = true }, close) else InviteForm(composer, sharing, scope, onDismiss)
+        if (result != null) InviteResultView(result, composer.app.name, composer, close) else InviteForm(composer, sharing, scope, onDismiss)
         if (askingToClose) {
             Confirmation(
                 stringResource(R.string.sharing_close_unsent_title), stringResource(R.string.sharing_close_unsent_message),
@@ -1076,7 +1082,8 @@ private fun NewPersonField(composer: InviteComposer, onDone: () -> Unit) {
 
 /** A fresh invite: its code for in person, and the link to send, shown this once. */
 @Composable
-private fun InviteResultView(result: AdminShareResult, appName: String, used: () -> Unit, onDismiss: () -> Unit) {
+private fun InviteResultView(result: AdminShareResult, appName: String, composer: InviteComposer, onDismiss: () -> Unit) {
+    val used = { composer.linkUsed = true }
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val invite = result.invite
@@ -1096,10 +1103,9 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
     }
     // Before Android 15 its own Copy answers nothing either: a clip set since the Sharesheet opened
     // is the message it copied. Android lets Ovenlight see the clipboard only once its window has focus.
-    var sheetOpened by remember { mutableStateOf<Long?>(null) }
     val focused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(focused) {
-        val since = sheetOpened ?: return@LaunchedEffect
+        val since = composer.sheetOpened ?: return@LaunchedEffect
         if (focused && clipSetSince(context.getSystemService(ClipboardManager::class.java), since)) currentUsed()
     }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1135,7 +1141,7 @@ private fun InviteResultView(result: AdminShareResult, appName: String, used: ()
             Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = {
-                        sheetOpened = System.currentTimeMillis()
+                        composer.sheetOpened = System.currentTimeMillis()
                         sendInvite(context, result.message, subject)
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),

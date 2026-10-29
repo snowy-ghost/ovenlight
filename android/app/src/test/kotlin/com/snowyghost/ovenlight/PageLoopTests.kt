@@ -3,7 +3,10 @@ package com.snowyghost.ovenlight
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.webkit.JsResult
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.lang.reflect.Proxy
 import java.net.URI
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
@@ -42,12 +46,15 @@ class PageLoopTests {
     private val app = WebApp(name = "Recipe Box", startURL = URI("https://recipes.e2e.ts.net/"))
     private val lifecycle = AppLifecycle(scope, { 0L }, setAway = {}, closeNodes = {}, cameToFront = {})
     private val capture = PageCapture(
-        app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { true }, scope = scope,
+        app, ownersHosts = { emptySet() }, isLocked = { false }, isOnScreen = { true }, hasFocus = { focused }, scope = scope,
         permissions = { _, _, done -> done(true) }, holds = { true }, stillCapturing = { _ -> false }, destroy = {},
     )
     private var downloadsStopped = 0
+
+    /** Whether the page's window has the focus: it doesn't while one of Ovenlight's own dialogs or sheets is over it. */
+    private var focused = true
     private val edges = PageEdges(
-        app, WebView(activity), activity, scope, MutableStateFlow(false), lifecycle, capture, isShown = { true },
+        app, WebView(activity), activity, scope, MutableStateFlow(false), lifecycle, capture, isShown = { true }, hasFocus = { focused },
         home = {}, stopDownloads = { downloadsStopped += 1 }, controlHosts = { NavigationPolicy.tailscalePages },
         inStarter = { false },
     )
@@ -87,6 +94,68 @@ class PageLoopTests {
         override fun deny() {
             denied = true
         }
+    }
+
+    /** A page's alert, as WebView hands it on: [JsResult]'s constructor is hidden from apps, so Robolectric's real class is built by reflection. */
+    private fun alert(message: String): Pair<JsResult, () -> Boolean> {
+        var answered = false
+        val receiver = Proxy.newProxyInstance(
+            javaClass.classLoader, arrayOf(Class.forName("android.webkit.JsResult\$ResultReceiver")),
+        ) { _, _, _ -> answered = true; null }
+        val result = Class.forName("android.webkit.JsResult").getConstructor(receiver.javaClass.interfaces.first()).newInstance(receiver) as JsResult
+        edges.chrome.onJsAlert(WebView(activity), "https://recipes.e2e.ts.net/", message, result)
+        return result to { answered }
+    }
+
+    /**
+     * What a page raises (a dialog, a tab, another app, a file pick, a download, the microphone)
+     * goes over its own screen, never over a sheet of Ovenlight's own, such as the invite
+     * composer or the feedback sheet, which could be taken for Ovenlight's. The person's own
+     * answers to Ovenlight's questions still work, though their dialog holds the focus.
+     */
+    @Test
+    fun testAPageCantPresentOverASheetOfOvenlightsOwn() {
+        focused = false
+        val (_, answered) = alert("Enter your password")
+        assertNull("no alert over the sheet", edges.dialog.value)
+        assertTrue("answered at once, with its fallback", answered())
+        go("https://accounts.example.com/sign-in")
+        go("https://example.com/", tapped = true)
+        go("tel:+15555550100", tapped = true)
+        go("mailto:sam@example.com", tapped = true)
+        assertEquals("no tab and no other app", 0, opened())
+        assertNull("nor a question about one", edges.dialog.value)
+        val files = object : ValueCallback<Array<Uri>> {
+            var answers = 0
+            override fun onReceiveValue(value: Array<Uri>?) {
+                answers += 1
+            }
+        }
+        val input = object : WebChromeClient.FileChooserParams() {
+            override fun getMode() = MODE_OPEN
+            override fun getAcceptTypes() = arrayOf("image/*")
+            override fun isCaptureEnabled() = false
+            override fun getTitle(): CharSequence? = null
+            override fun getFilenameHint(): String? = null
+            override fun createIntent() = Intent()
+        }
+        edges.chrome.onShowFileChooser(WebView(activity), files, input)
+        assertEquals("a file input is answered with nothing", 1, files.answers)
+
+        focused = true
+        go("tel:+15555550100", tapped = true)
+        assertEquals("in front again, the dialer opens", 1, opened())
+        edges.inFront()
+        go("https://example.com/", tapped = true)
+        assertEquals(1, opened())
+        edges.inFront()
+
+        // The person's Allow in a dialog of their own: it holds the focus, and the app still opens.
+        go("mailto:sam@example.com", tapped = true)
+        val asked = edges.dialog.value as PageEdges.Dialog.OpenElsewhere
+        focused = false
+        edges.open(asked)
+        assertEquals("their answer is theirs", 1, opened())
     }
 
     /** The tabs and other activities opened since the last look. */

@@ -361,8 +361,11 @@ class MembershipNode(
     }
     }
 
-    /** Closes the node, keeping its state on disk. Finishes even when its caller is canceled (see [start]). */
-    suspend fun stop() = withContext(NonCancellable) {
+    /**
+     * Closes the node, keeping its state on disk, or with [forget] deleting it before any start
+     * waiting on the stop can run. Finishes even when its caller is canceled (see [start]).
+     */
+    suspend fun stop(forget: Boolean = false) = withContext(NonCancellable) {
     generation += 1
     mutableStatus.value = null // so a wait on this node reads the next one's status, not this one's last
     lifecycle.withLock {
@@ -370,9 +373,11 @@ class MembershipNode(
         pollJob = null
         cachedFetch = null
         send(NodeEvent.Stop)
-        val node = node ?: return@withLock
-        withContext(io) { runCatching { node.close() }.onFailure { log("$id: close failed: ${it.message}") } }
-        this@MembershipNode.node = null
+        node?.let { node ->
+            withContext(io) { runCatching { node.close() }.onFailure { log("$id: close failed: ${it.message}") } }
+            this@MembershipNode.node = null
+        }
+        if (forget) withContext(io) { stateDirectory(id).deleteRecursively() }
     }
     }
 
@@ -454,8 +459,7 @@ class MembershipNode(
         loggingOut(this@MembershipNode)
         // After any start under way, so the node it makes is logged out, not closed with its state deleted.
         lifecycle.withLock { node }?.let { node -> withContext(io) { runCatching { node.logout() } } }
-        stop()
-        withContext(io) { stateDirectory(id).deleteRecursively() }
+        stop(forget = true)
         registeredWith = null
         preferences.remove(onlineReportedKey)
         mutableAnswers.value = null

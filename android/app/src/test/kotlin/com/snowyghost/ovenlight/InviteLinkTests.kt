@@ -135,6 +135,16 @@ class InviteLinkTests {
         assertEquals(InviteLink.ParseError.InvalidField("app"), error(connectorLink.replace("app=echo-board", "app=..%2Fetc")))
     }
 
+    /** The phone dials a localhost name itself, past the node. */
+    @Test
+    fun testAnInviteHostCantBeALocalhostName() {
+        for (host in listOf("app.localhost", "a.b.localhost", "localhost.localdomain", "localhost6.localdomain6", "APP.LOCALHOST")) {
+            assertEquals(host, InviteLink.ParseError.InvalidField("host"), error(connectorLink.replace("echo-board.taildef456.ts.net", host)))
+        }
+        assertTrue("a name that only contains it is fine", InviteLink.isDNSName("localhost.example.ts.net"))
+        assertTrue(InviteLink.isDNSName("notlocalhost.ts.net"))
+    }
+
     @Test
     fun testLocalHTTPControlOnlyForDevelopmentOnThisMachine() {
         val local = connectorLink.replace("https%3A%2F%2Fcontrolplane.tailscale.com", "http%3A%2F%2F127.0.0.1%3A18092")

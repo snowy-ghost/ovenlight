@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -184,6 +187,36 @@ class JoinViewsTests {
             composeRule.onNodeWithText(ConnectionCopy.joinTitle("Riley", "Echo Board")).assertIsDisplayed()
             composeRule.onNodeWithText("Join").assertIsDisplayed()
         }
+    }
+
+    /**
+     * On a phone on its side with the keyboard up, the actions go in with what scrolls, so the
+     * name field keeps the room the keyboard leaves and the focused field shows whole.
+     */
+    @Test
+    @Config(qualifiers = "w915dp-h412dp")
+    fun testOnItsSideTheKeyboardLeavesRoomForTheNameField() {
+        state = JoinState(accept = { _, _ -> })
+        show(JoinRequest(Result.success(invite.copy(to = "", group = true))))
+        val decor = (composeRule.onRoot().fetchSemanticsNode().root as ViewRootForTest).view.rootView
+        val keyboard = (composeRule.density.run { 200.dp.roundToPx() })
+        composeRule.runOnUiThread {
+            ViewCompat.dispatchApplyWindowInsets(
+                decor,
+                WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
+                    .setVisible(WindowInsetsCompat.Type.ime(), true)
+                    .build(),
+            )
+        }
+        composeRule.waitForIdle()
+        val field = composeRule.onNode(hasSetTextAction())
+        field.performScrollTo()
+        // The bounds in the root are cut to what shows, so the sizes tell whether the field could show whole.
+        val room = composeRule.onNode(hasScrollAction() and !hasSetTextAction()).fetchSemanticsNode().size.height
+        val needed = field.fetchSemanticsNode().size.height
+        assertTrue("what scrolls ($room px) holds the field ($needed px)", room >= needed)
+        node("Join").assertIsDisplayed()
     }
 
     /** And another connection server's warning shows with Join, at the largest font too, where the question scrolls to it. */
