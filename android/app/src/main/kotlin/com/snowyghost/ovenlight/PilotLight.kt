@@ -1003,7 +1003,7 @@ object PilotLightCopy {
     const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get alerts or the sleep alert."
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
-    const val NOT_SOLD = "Pilot Light isn’t sold for your Google Play account."
+    const val NOT_SOLD = "Google Play doesn’t sell Pilot Light to your account."
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"
     const val COPY_LINE = "Copy a line for your agent"
     const val COPIED = "Copied"
