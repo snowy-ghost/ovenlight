@@ -51,7 +51,8 @@ struct CopyManifest: Decodable, Equatable {
     /// Decodes and checks a manifest: a known version, and a copy no larger than a copy may
     /// be. An entry this build can't use (a path off the app's own origin, a status a copy
     /// doesn't keep, a body that isn't a hash or is too large, a path seen before) is left
-    /// out, and costs only itself.
+    /// out, and costs only itself, as does a header whose value holds a control character, which
+    /// would split the reply it is written into.
     static func decode(_ data: Data) -> CopyManifest? {
         guard var manifest = try? AdminAPI.decoder.decode(CopyManifest.self, from: data), manifest.version == version else { return nil }
         var paths = Set<String>()
@@ -60,7 +61,9 @@ struct CopyManifest: Decodable, Equatable {
                 && isHash(entry.body) && (0...maxBody).contains(entry.size) && paths.insert(entry.path).inserted
         }
         for index in manifest.entries.indices {
-            manifest.entries[index].headers = manifest.entries[index].headers.filter { copiedHeaders.contains($0.key.lowercased()) }
+            manifest.entries[index].headers = manifest.entries[index].headers.filter {
+                copiedHeaders.contains($0.key.lowercased()) && !$0.value.unicodeScalars.contains { $0 != "\t" && $0.properties.generalCategory == .control }
+            }
         }
         return manifest.entries.reduce(0) { $0 + $1.size } <= maxTotal ? manifest : nil
     }

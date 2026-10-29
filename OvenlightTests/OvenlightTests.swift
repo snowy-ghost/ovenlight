@@ -127,7 +127,21 @@ final class NavigationPolicyTests: XCTestCase {
         let pad = String(repeating: "a", count: NavigationPolicy.maxAddressBytes)
         XCTAssertEqual(decide("https://alex-mac.example.ts.net/big?pad=" + pad), .refuse)
         XCTAssertEqual(decide("https://example.com/big?pad=" + pad, tapped: true), .refuse)
-        XCTAssertEqual(decide("data:text/plain," + pad), .allow)
+        XCTAssertEqual(decide("data:text/plain," + pad, mainFrame: false), .allow)
+    }
+
+    /// A frame of another site can send the main frame to a data document of its own, so none
+    /// loads there, except for `<a download>`. A frame shows its own, and about: stays.
+    func testNoDataDocumentLoadsInTheMainFrame() {
+        let data = URL(string: "data:text/html,%3Cp%3Ehi%3C/p%3E")!
+        func decide(mainFrame: Bool, download: Bool = false) -> NavigationPolicy.Decision {
+            NavigationPolicy.decide(url: data, appURL: URL(string: "https://\(host)/")!, isMainFrame: mainFrame, tapped: false, inStarter: false,
+                                    controlHosts: [], download: download)
+        }
+        XCTAssertEqual(decide(mainFrame: true), .refuse)
+        XCTAssertEqual(decide(mainFrame: false), .allow)
+        XCTAssertEqual(decide(mainFrame: true, download: true), .allow)
+        XCTAssertEqual(self.decide("about:blank"), .allow)
     }
 
     /// A popup loads in the app's own view as Ovenlight's load, so only the app's own pages
@@ -167,11 +181,14 @@ final class NavigationPolicyTests: XCTestCase {
                      // Safari would look a tailnet name up in public DNS, and another port of the
                      // app's own host is another site.
                      "https://budget.tail1234.ts.net/", "https://app.tail1234.ts.net:8443/api/apps", "https://Other.Tail9.TS.net./",
-                     "https://ts.net/"] {
+                     "https://ts.net/",
+                     // NAT64 spellings of loopback, 10.0.0.1, 192.168.1.1 and 100.64.0.1.
+                     "http://[64:ff9b::7f00:1]/", "http://[64:ff9b::a00:1]/", "http://[64:ff9b::c0a8:101]/", "http://[64:ff9b::6440:1]/"] {
             XCTAssertEqual(decide(text), .refuse, text)
             XCTAssertEqual(decide(text, tapped: true), .refuse, text + " tapped")
         }
-        for text in ["https://example.com/", "https://app.ts.net.example.com/", "https://notts.net/", "http://172.32.0.1/", "http://100.128.0.1/"] {
+        for text in ["https://example.com/", "https://app.ts.net.example.com/", "https://notts.net/", "http://172.32.0.1/", "http://100.128.0.1/",
+                     "http://[64:ff9b::808:808]/"] {
             XCTAssertEqual(decide(text), .openExternally(URL(string: text)!), text)
         }
         // A custom control server is refused as well; frames stay the content rules' business.
@@ -312,6 +329,29 @@ private final class FakeNavigationAction: WKNavigationAction {
     override var targetFrame: WKFrameInfo? { nil }
 }
 
+/// A frame of `origin`'s, as WebKit hands it to a delegate: the one a script message comes from.
+@MainActor
+private final class FrameProbe: NSObject, WKScriptMessageHandler {
+    private var found: CheckedContinuation<WKFrameInfo, Never>?
+
+    static func frame(at origin: String) async -> WKFrameInfo {
+        let probe = FrameProbe()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(probe, name: "probe")
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        return await withCheckedContinuation { continuation in
+            probe.found = continuation
+            webView.loadHTMLString("<script>webkit.messageHandlers.probe.postMessage(1)</script>", baseURL: URL(string: origin))
+        }
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        found?.resume(returning: message.frameInfo)
+        found = nil
+    }
+}
+
 private final class LoadRecorder: WKWebView {
     var loads: [URLRequest] = []
     override func load(_ request: URLRequest) -> WKNavigation? {
@@ -380,6 +420,25 @@ final class PageOverSheetsTests: XCTestCase {
         }
         let safari = try XCTUnwrap(top.presentedViewController as? SFSafariViewController, "and the next try opens")
         await withCheckedContinuation { done in safari.dismiss(animated: false) { done.resume() } }
+    }
+
+    /// A page's alert, confirm and prompt name the frame of another site that raised them, as
+    /// the camera question does, and the app when its own page did.
+    func testAPagesDialogsNameTheFrameThatRaisedThem() async throws {
+        let (coordinator, top, _) = try pageOnTop()
+        let webView = try XCTUnwrap(coordinator.webView)
+        for (origin, title) in [("https://notes.tail1234.ts.net", "Notes"), ("https://ads.example.com", "ads.example.com in Notes"),
+                                ("https://notes.tail1234.ts.net:8443", "notes.tail1234.ts.net:8443 in Notes")] {
+            let frame = await FrameProbe.frame(at: origin)
+            coordinator.webView(webView, runJavaScriptAlertPanelWithMessage: "Hi", initiatedByFrame: frame) {}
+            var ask = top.presentedViewController as? UIAlertController
+            for _ in 0..<50 where ask == nil {
+                try await Task.sleep(for: .milliseconds(100))
+                ask = top.presentedViewController as? UIAlertController
+            }
+            XCTAssertEqual(try XCTUnwrap(ask).title, title)
+            await withCheckedContinuation { done in top.dismiss(animated: false) { done.resume() } }
+        }
     }
 
     /// With Ovenlight inactive (the app switcher, Control Center) the privacy cover is over the
@@ -620,7 +679,7 @@ final class SafariClearTests: XCTestCase {
 final class SafariPathsTests: XCTestCase {
     private static let ways = try! NSRegularExpression(pattern: [
         #"SFSafariViewController\s*(\(|\.init\b)"#, #"class\s+\w+\s*:\s*SFSafariViewController\b"#, #"ASWebAuthenticationSession"#,
-        #"UIApplication\.shared\.open\b"#, #"\bopenURL\b"#, #"extensionContext\b"#, #"\bLink\s*\("#, #"\]\((https?:|\\\()"#,
+        #"\bSFAuthenticationSession\b"#, #"\bprefersInApp\b"#, #"UIApplication\.shared\.open\b"#, #"\bopenURL\b"#, #"extensionContext\b"#, #"\bLink\s*\("#, #"\]\((https?:|\\\()"#,
     ].joined(separator: "|"))
 
     /// Each line, as written, under its file's name.
@@ -1138,7 +1197,7 @@ final class AppRegistryTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let defaults = UserDefaults.standard
-        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey]
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey, NodeManager.hostNameKey]
         let saved = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
         let nodes = NodeManager.shared
@@ -1175,7 +1234,9 @@ final class AppRegistryTests: XCTestCase {
         let before = await stores()
         XCTAssertTrue(before.contains(found.dataStoreID))
 
+        defaults.set("old-device-name", forKey: NodeManager.hostNameKey)
         await nodes.disableOwner()
+        XCTAssertNil(defaults.string(forKey: NodeManager.hostNameKey), "the next sign-in picks a new device name")
         XCTAssertFalse(nodes.owner.forgetting, "signing in again can start it")
         XCTAssertEqual(registry.apps.map(\.id), [handAdded.id, shared.id])
         XCTAssertEqual(nodes.discovered, [], "what the node found goes with it, so nothing merges it back")

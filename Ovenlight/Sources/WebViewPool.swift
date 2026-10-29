@@ -304,6 +304,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// First navigations that failed at the connection level after the probe answered.
     private var failedLoads = 0
     private static let maxFailedLoads = 2
+    /// Times the page's process ended on screen since a load that finished, which Try Again
+    /// starts over: a page that ends it on every load would be loaded for good.
+    private var processEnds = 0
+    private static let maxProcessEnds = 2
     /// First pages the connector answered for because the app itself was down.
     private var appDownLoads = 0
     /// One of them was just cancelled, which WebKit reports as a failed load.
@@ -433,6 +437,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Try Again, and Reload from the app menu. A page that already loaded stays on screen
     /// while the path is checked again, and so does a copy (see `lookAgain`).
     func reload() {
+        processEnds = 0
+        restart()
+    }
+
+    /// Loads the page again, from Try Again or after its process ended.
+    private func restart() {
         dialogs.stopped = false
         failedLoads = 0
         appDownLoads = 0
@@ -1128,7 +1138,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return
         }
         let decision = NavigationPolicy.decide(url: url, appURL: app.startURL, isMainFrame: isMainFrame, tapped: Self.isTap(action),
-                                                  inStarter: showsStarter, controlHosts: NodeManager.shared.controlHosts)
+                                                  inStarter: showsStarter, controlHosts: NodeManager.shared.controlHosts,
+                                                  download: action.shouldPerformDownload)
         // A notification's page, as its live load starts, counts as the person's own.
         let notified = isMainFrame && opening != nil && url == opening
         if isMainFrame { opening = nil }
@@ -1269,6 +1280,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         loadError = nil
         failedLoads = 0
         appDownLoads = 0
+        processEnds = 0
         if copyMade == nil {
             firstPage = nil
             if returnTo != nil { liveAfterCopy += 1 }
@@ -1318,7 +1330,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// and load errors come back. On screen the path is checked and the page loads again, or
     /// a copy's page shows again at once; off screen the pool drops the view, and the next
     /// open starts over, unless a download is under way: it runs outside the page, and
-    /// dropping the view would cancel it.
+    /// dropping the view would cancel it. A page whose process ends again and again stops
+    /// at an error whose Try Again starts over.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // The page from before went with its process, all an entry's clearing waits for: the
         // copy's page loads in a new one. Leaving shows the copy's page again, and the next
@@ -1328,7 +1341,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         unloads += 1
         guard gate == .ready || gate == .copy else { return }
         guard webView.window != nil || isDownloading else { return WebViewPool.shared.discard(app.id) }
-        if copyMade != nil { Task { _ = await showCopy() } } else { reload() }
+        processEnds += 1
+        guard processEnds <= Self.maxProcessEnds else { return fail(ConnectionCopy.pageFailed, "page process ended") }
+        if copyMade != nil { Task { _ = await showCopy() } } else { restart() }
     }
 
     private func handle(_ error: Error) {
@@ -1493,10 +1508,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         presentPageDialog(alert, answer: answer)
     }
 
+    /// What a panel is titled: the app, or as the camera question names it, the frame of
+    /// another site in it that raised the panel.
+    private func panelTitle(of frame: WKFrameInfo) -> String {
+        frame.securityOrigin.url.map { MediaCapturePolicy.asker($0, in: app) } ?? app.name
+    }
+
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
         let answer = pageAnswer(fallback: ()) { _ in completionHandler() }
-        let alert = UIAlertController(title: app.name, message: PageDialogs.cut(message), preferredStyle: .alert)
+        let alert = UIAlertController(title: panelTitle(of: frame), message: PageDialogs.cut(message), preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in answer(()) })
         presentPageDialog(alert, answer: answer)
     }
@@ -1504,7 +1525,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
         let answer = pageAnswer(fallback: false, completionHandler)
-        let alert = UIAlertController(title: app.name, message: PageDialogs.cut(message), preferredStyle: .alert)
+        let alert = UIAlertController(title: panelTitle(of: frame), message: PageDialogs.cut(message), preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in answer(false) })
         alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in answer(true) })
         presentPageDialog(alert, answer: answer)
@@ -1514,7 +1535,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                  defaultText: String?, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor (String?) -> Void) {
         let answer = pageAnswer(fallback: nil, completionHandler)
-        let alert = UIAlertController(title: app.name, message: PageDialogs.cut(prompt), preferredStyle: .alert)
+        let alert = UIAlertController(title: panelTitle(of: frame), message: PageDialogs.cut(prompt), preferredStyle: .alert)
         alert.addTextField { field in
             field.text = defaultText.map(PageDialogs.cut)
             // Also what VoiceOver calls the field; the page's question is the alert's message.

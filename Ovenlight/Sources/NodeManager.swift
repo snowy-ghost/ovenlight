@@ -1121,6 +1121,8 @@ final class NodeManager: ObservableObject {
         await owner.forget()
         // Once the node has stopped, so no discovery from before can bring them back.
         MembershipNode.rememberOwnerSuffix(nil)
+        // The next sign-in, on this tailnet or another, shows up under a new name.
+        UserDefaults.standard.removeObject(forKey: Self.hostNameKey)
         await onOwnerForgotten()
         UserDefaults.standard.removeObject(forKey: Self.signOutPendingKey)
         await owner.startAfresh(starting: ownerEnabled)
@@ -1362,12 +1364,13 @@ final class NodeManager: ObservableObject {
         return assigned.flatMap { $0.isEmpty ? nil : $0 } ?? hostName
     }
 
-    /// The owner's node's name, chosen once so the device keeps it. Guest nodes each
+    /// The owner's node's name, chosen once so the device keeps it, until Sign Out. Guest nodes each
     /// have their own (`Membership.hostName`).
+    static let hostNameKey = "tailnetHostName"
     static var hostName: String {
-        if let name = UserDefaults.standard.string(forKey: "tailnetHostName") { return name }
+        if let name = UserDefaults.standard.string(forKey: hostNameKey) { return name }
         let name = Membership.randomHostName()
-        UserDefaults.standard.set(name, forKey: "tailnetHostName")
+        UserDefaults.standard.set(name, forKey: hostNameKey)
         return name
     }
 
