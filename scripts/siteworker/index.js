@@ -37,6 +37,10 @@ export default {
     }
     headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
     headers.set("Content-Length", String(end - start + 1));
-    return new Response(asset.body.pipeThrough(slice(start, end + 1)), { status: 206, headers });
+    // A streamed body loses its Content-Length, so the slice goes through a stream that
+    // keeps it.
+    const fixed = new FixedLengthStream(end - start + 1);
+    asset.body.pipeThrough(slice(start, end + 1)).pipeTo(fixed.writable);
+    return new Response(fixed.readable, { status: 206, headers });
   },
 };
