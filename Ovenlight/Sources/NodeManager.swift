@@ -1128,7 +1128,8 @@ final class NodeManager: ObservableObject {
     /// unset, and the next launch finishes it.
     func finishSignOut() async {
         guard !ownerEnabled, UserDefaults.standard.bool(forKey: Self.signOutPendingKey) else { return }
-        try? FileManager.default.removeItem(at: Self.stateDirectory(for: Membership.ownerID))
+        // As `disableOwner` does: a saved login logs out first, so the device doesn't stay listed.
+        await owner.forget()
         await forgetOwner()
     }
 

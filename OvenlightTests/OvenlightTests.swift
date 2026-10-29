@@ -820,7 +820,11 @@ final class AppRegistryTests: XCTestCase {
         let nodes = NodeManager.shared
         let registry = makeRegistry(dir)
         let hook = nodes.onOwnerForgotten
-        nodes.onOwnerForgotten = { await registry.removeDiscovered() }
+        var forgettingWhenForgotten: Bool?
+        nodes.onOwnerForgotten = {
+            forgettingWhenForgotten = nodes.owner.forgetting
+            await registry.removeDiscovered()
+        }
         defer { nodes.onOwnerForgotten = hook }
         // Signing out deletes the owner's node state: the test host's own waits aside.
         let state = NodeManager.stateDirectory(for: Membership.ownerID)
@@ -873,6 +877,8 @@ final class AppRegistryTests: XCTestCase {
         await nodes.finishSignOut()
         XCTAssertFalse(FileManager.default.fileExists(atPath: state.path), "its login doesn't come back")
         XCTAssertEqual(registry.apps.map(\.id), [handAdded.id, shared.id])
+        XCTAssertEqual(forgettingWhenForgotten, true, "the node logs out and forgets first, as a Sign Out does")
+        XCTAssertFalse(nodes.owner.forgetting, "and may start again after")
     }
 
     func testAMissingFileIsEmptyAndSaves() throws {
