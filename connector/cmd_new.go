@@ -177,8 +177,10 @@ func shellQuote(s string) string { return quoteFor(runtime.GOOS, s) }
 // (Git Bash's history), or a backslash that comes before another or ends s (Git Bash reads
 // it as an escape, as in a UNC path or a drive root). Then it gets PowerShell's single
 // quotes, doubling the quote and each curly one.
-// Residual: a value with both an apostrophe and a ! has no form that reads alike in
-// PowerShell and Git Bash (the single-quoted one loses the apostrophe in Git Bash).
+// Residual: a value with an apostrophe and anything that forces single quotes ($, a
+// backtick, a straight or curly double quote, !, or a doubled or trailing backslash) has
+// no form that reads alike in PowerShell and Git Bash: Git Bash reads the single-quoted
+// one without its straight apostrophe, and with a curly one doubled.
 // Windows PowerShell 5.1 mangles a double quote in a value passed to a program,
 // whatever the quoting, so a name with one is not fully pasteable there.
 func quoteFor(goos, s string) string {
