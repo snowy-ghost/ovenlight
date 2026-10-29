@@ -1378,6 +1378,14 @@ final class PilotLightSleepAlertTests: XCTestCase {
 
     private let us = Locale(identifier: "en_US")
 
+    /// An offset beyond a day either way isn't a zone: it reads as none, and `zone` never multiplies it.
+    func testAnOffsetBeyondADayReadsAsNone() throws {
+        XCTAssertNil(try status(["utcOffset": Int.max]).utcOffset)
+        XCTAssertNil(try status(["utcOffset": 1441]).utcOffset)
+        XCTAssertEqual(try status(["utcOffset": -1440]).utcOffset, -1440)
+        XCTAssertEqual(try status(["utcOffset": 840]).utcOffset, 840)
+    }
+
     func testTheSleepAlertRowShowsTheSetting() throws {
         let quiet = try status(["alerts": true, "alertsDefault": false, "quiet": ["from": "23:00", "to": "07:00"], "utcOffset": -300,
                                 "computer": "Riley’s Mac"])

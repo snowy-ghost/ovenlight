@@ -347,7 +347,8 @@ final class PilotLightStore: ObservableObject {
 
 /// The reminder the free trial promises, two days before it ends, as a local notification
 /// with a fixed ID, so each refresh replaces it. It goes once the subscription is set not
-/// to renew, since there's then nothing to be reminded of.
+/// to renew, since there's then nothing to be reminded of, or isn't a trial. A refresh that
+/// read no subscription at all leaves it: its own date bounds it.
 enum TrialReminder {
     static let id = "pilotLight.trialReminder"
     static let before: TimeInterval = 2 * 24 * 3600
@@ -515,7 +516,8 @@ struct PilotLightStatus: Decodable, Equatable {
         alerts = (try? c.decodeIfPresent(Bool.self, forKey: .alerts)).flatMap { $0 }
         alertsDefault = try? c.decodeIfPresent(Bool.self, forKey: .alertsDefault)
         quiet = (try? c.decodeIfPresent(QuietHours.self, forKey: .quiet)).flatMap { $0 }
-        utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }
+        // Within a day either way, in minutes: another can't be a zone, and `zone` multiplies it.
+        utcOffset = (try? c.decodeIfPresent(Int.self, forKey: .utcOffset)).flatMap { $0 }.flatMap { (-1440...1440).contains($0) ? $0 : nil }
         computer = (try? c.decodeIfPresent(String.self, forKey: .computer)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
