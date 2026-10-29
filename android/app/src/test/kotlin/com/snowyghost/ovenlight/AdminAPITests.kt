@@ -130,7 +130,7 @@ class AdminAPITests {
                     assertEquals(
                         listOf(
                             "active", "alerts", "alertsDefault", "apps", "computer", "devices", "expires", "proof", "quiet",
-                            "sleepPhoneLimit", "utcOffset",
+                            "refused", "sleepPhoneLimit", "utcOffset",
                         ),
                         state.keys.sorted(),
                     )
