@@ -146,6 +146,8 @@ struct FeedbackSheet: View {
                         }
                     }
                     .ovenlightRows()
+                    // The switch is the row's own control, read once by VoiceOver, not as a value beside a label.
+                    .labeledContentStyle(.automatic)
                 }
             }
             .ovenlightGroupedBackground()

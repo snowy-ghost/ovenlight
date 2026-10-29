@@ -534,6 +534,8 @@ struct SettingsView: View {
                     }
                 }
                 .ovenlightRows()
+                // The picker is the row's own control, read once by VoiceOver, not as a value beside a label.
+                .labeledContentStyle(.automatic)
                 SharedSettingsSections()
                 if node.ownerEnabled {
                     Section {
