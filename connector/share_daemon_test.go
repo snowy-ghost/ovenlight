@@ -700,6 +700,34 @@ func TestMintRefusesWhileThePolicyLetsGuestsReachMore(t *testing.T) {
 	}
 }
 
+// With no guest device and no open key, the policy is still judged against the guests the
+// next invite could add: a refused invite leaves doctor failing and the warning in place
+// after the sync, which logs no false all-clear.
+func TestPolicyIsJudgedAgainstTheNextInvitesGuests(t *testing.T) {
+	d, f := testDaemon(t)
+	f.SetPolicy(withRule(t, writtenPolicy(t, "coach"), map[string]any{"action": "accept", "src": []string{"*"}, "dst": []string{"tag:nas:*"}}))
+	f.Mu.Lock()
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
+	f.Mu.Unlock()
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	if _, err := d.createInvite(guestRef{To: "Kim"}, "coach", "ovenlight", false); err == nil {
+		t.Fatal("invite made")
+	}
+	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
+	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "acls rule 2") {
+		t.Errorf("doctor: %+v", c)
+	}
+	d.syncOnce()
+	if cli, _ := warningsOf(t, d); !strings.Contains(cli, "acls rule 2") {
+		t.Errorf("warning after the sync = %q", cli)
+	}
+	if strings.Contains(logs.String(), "keeps guest devices to their apps again") {
+		t.Errorf("log: %s", logs.String())
+	}
+}
+
 func TestSyncDistrustsAnotherTailnet(t *testing.T) {
 	d, f := testDaemon(t)
 	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)

@@ -1064,6 +1064,19 @@ func (st *sharingState) keyTags() []string {
 	return out
 }
 
+// prospectiveTags are keyTags plus the guest tag of each shareable app: the guests the
+// next invite could add, which the policy check judges so that it never clears while an
+// invite would still be refused.
+func (st *sharingState) prospectiveTags(cfg Config) []string {
+	out := st.keyTags()
+	for _, app := range cfg.Apps {
+		if app.Shareable {
+			out = append(out, policy.GuestTag(app.Slug))
+		}
+	}
+	return out
+}
+
 // openLinks are the open invites anyone holding the link can join with, several devices
 // each: group links and review invites.
 func (st *sharingState) openLinks() []Invite {

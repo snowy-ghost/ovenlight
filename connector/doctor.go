@@ -761,7 +761,7 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 				Fix:     "ovenlight auth set, with a new API access token if this one expired", Actor: actorPerson, URL: consoleKeys})
 		} else {
 			checks = append(checks, Check{ID: "sharing-credential", Status: statusOK, Message: "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + ")"})
-			checks = append(checks, policyChecks(pol.Body, devices, stateDir)...)
+			checks = append(checks, policyChecks(pol.Body, devices, stateDir, cfg)...)
 		}
 	}
 	if reply == nil {
@@ -793,11 +793,11 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 }
 
 // policyChecks fail a policy that lets guest devices reach more than their apps, as the
-// connector's own check does (see checkPolicy), with the guest records' keys. Records it
-// can't read count none: status says why.
-func policyChecks(body []byte, devices []tsapi.Device, stateDir string) []Check {
+// connector's own check does (see checkPolicy), with the guest records' keys and the
+// guests the next invite could add. Records it can't read count none: status says why.
+func policyChecks(body []byte, devices []tsapi.Device, stateDir string, cfg *Config) []Check {
 	st, _ := loadSharingState(sharingPath(stateDir))
-	risks, err := policy.GuestExposure(body, policyDevices(devices), st.keyTags())
+	risks, err := policy.GuestExposure(body, policyDevices(devices), st.prospectiveTags(*cfg))
 	switch {
 	case err != nil:
 		return []Check{{ID: "sharing-policy", Status: statusWarn, Message: "couldn't check what the tailnet policy lets guest devices reach: " + err.Error()}}

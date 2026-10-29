@@ -377,8 +377,12 @@ func (d *daemon) mintInvite(inv Invite) (shareResult, error) {
 	}
 	// Whoever holds the key could join with a stock client and reach whatever the policy
 	// lets guest devices reach, so no key is made while it lets them reach more than their
-	// apps, or can't be read. The check counts this key, and its answer replaces the sync's.
-	risks, err := d.checkPolicy(ctx, api, nil, []string{policy.GuestTag(app.Slug)})
+	// apps, or can't be read. The check counts this key and the other shareable apps' guests,
+	// and its answer replaces the sync's.
+	d.sh.mu.Lock()
+	tags := d.sh.st.prospectiveTags(cfg)
+	d.sh.mu.Unlock()
+	risks, err := d.checkPolicy(ctx, api, nil, tags)
 	switch {
 	case err != nil:
 		return shareResult{}, fmt.Errorf("no invite made: couldn't check the tailnet policy: %w", withAuthHint(err))
@@ -1227,7 +1231,7 @@ func (d *daemon) syncOnce() string {
 	// anyone holding an invite's key could join with a stock client: checked on the first
 	// sync, then hourly, while a guest device or a key that may still join is in the tailnet.
 	d.sh.mu.Lock()
-	keyTags, due := d.sh.st.keyTags(), d.sh.policyAt.IsZero() || d.sh.now().Sub(d.sh.policyAt) >= policyEvery
+	keyTags, due := d.sh.st.prospectiveTags(cfg), d.sh.policyAt.IsZero() || d.sh.now().Sub(d.sh.policyAt) >= policyEvery
 	d.sh.mu.Unlock()
 	guests := len(keyTags) > 0 || slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return slices.ContainsFunc(dev.Tags, policy.IsGuestTag) })
 	switch {
