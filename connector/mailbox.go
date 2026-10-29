@@ -982,10 +982,14 @@ func (r *boxRound) bodiesSize(app string, targets []*boxTarget) int64 {
 // and starters name the most the relay doesn't hold yet. Revocations stay, and so does
 // what the relay holds, which is within it.
 func (r *boxRound) fit() {
-	held := map[string]bool{}
-	for _, slot := range r.rec.Slots {
-		for _, h := range slot.Bodies {
-			held[h] = true
+	held := map[string]bool{} // the bodies the index names already, as names() keeps them
+	for key, slot := range r.rec.Slots {
+		if r.named(key) {
+			for _, h := range slot.Bodies {
+				if _, ok := r.rec.Bodies[h]; ok {
+					held[h] = true
+				}
+			}
 		}
 	}
 	for {
@@ -996,7 +1000,7 @@ func (r *boxRound) fit() {
 			if t.revocation() {
 				continue
 			}
-			if _, ok := r.rec.Slots[t.key]; !ok {
+			if !r.named(t.key) {
 				more[t.app]++
 				total++
 			}
@@ -1106,7 +1110,7 @@ func (r *boxRound) names() []string {
 	var names []string
 	seen := map[string]bool{}
 	for _, key := range slices.Sorted(maps.Keys(r.rec.Slots)) {
-		if r.drop[key] || r.unname[key] || r.rec.Slots[key].Kind == "" {
+		if !r.named(key) {
 			continue
 		}
 		names = append(names, key)
@@ -1118,6 +1122,12 @@ func (r *boxRound) names() []string {
 		}
 	}
 	return names
+}
+
+// named is whether the index lists the slot: it holds something the relay should keep.
+func (r *boxRound) named(key string) bool {
+	slot, ok := r.rec.Slots[key]
+	return ok && !r.drop[key] && !r.unname[key] && slot.Kind != ""
 }
 
 // lost is the slots the relay lacks, or lacks a body of: not current, whatever they were.
