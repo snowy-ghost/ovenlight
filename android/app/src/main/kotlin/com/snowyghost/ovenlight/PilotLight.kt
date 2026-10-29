@@ -1100,9 +1100,10 @@ object PilotLightCopy {
 
     /** "11 PM" or "6:30 AM", or on a phone set to 24-hour time, "23:00". */
     fun time(time: java.time.LocalTime, is24Hour: Boolean): String {
-        if (is24Hour) return "%02d:%02d".format(time.hour, time.minute)
+        // ROOT keeps the digits Western on a phone set to another script's: the words around them are English.
+        if (is24Hour) return "%02d:%02d".format(Locale.ROOT, time.hour, time.minute)
         val hour = (time.hour + 11) % 12 + 1
-        val minutes = if (time.minute == 0) "" else ":%02d".format(time.minute)
+        val minutes = if (time.minute == 0) "" else ":%02d".format(Locale.ROOT, time.minute)
         return "$hour$minutes ${if (time.hour < 12) "AM" else "PM"}"
     }
 
@@ -1111,7 +1112,7 @@ object PilotLightCopy {
         val sign = if (utcOffset < 0) "-" else "+"
         val hours = kotlin.math.abs(utcOffset) / 60
         val minutes = kotlin.math.abs(utcOffset) % 60
-        val offset = if (utcOffset == 0) "UTC" else "UTC$sign$hours${if (minutes == 0) "" else ":%02d".format(minutes)}"
+        val offset = if (utcOffset == 0) "UTC" else "UTC$sign$hours${if (minutes == 0) "" else ":%02d".format(Locale.ROOT, minutes)}"
         return "In the computer’s own time ($offset)"
     }
 
