@@ -368,22 +368,24 @@ object NavigationPolicy {
     /**
      * [tapped]: a link activated in the main frame. Other apps (mailto, tel...) open only then, never from a script or a frame.
      * [controlHosts]: Tailscale's pages and every control server this phone registers with (NodeManager.controlHosts).
+     * [inStarter]: the page is a starter copy, an invite's signed page while its claim waits, which sends nothing out:
+     * no other site or app opens, whose view would load whatever the page put in the address.
      */
-    fun decide(url: URI, appHost: String, isMainFrame: Boolean, tapped: Boolean, controlHosts: Set<String>): Decision {
+    fun decide(url: URI, appHost: String, isMainFrame: Boolean, tapped: Boolean, controlHosts: Set<String>, inStarter: Boolean): Decision {
         val scheme = url.scheme?.lowercase() ?: ""
         return when (scheme) {
             "http", "https" -> when {
                 !isMainFrame -> Decision.Allow
                 Discovery.normalizedHost(url.host ?: "") == Discovery.normalizedHost(appHost) -> Decision.Allow
                 // Tapped or not, since a script's click counts as a tap: a page never sends the person to the sign-in or to this phone's own network.
-                isSignInOrLocal(url, controlHosts) -> Decision.Refuse
+                inStarter || isSignInOrLocal(url, controlHosts) -> Decision.Refuse
                 else -> Decision.OpenExternally(url)
             }
             // A frame of another site can make one too: the page shows only the app's own.
             "blob" -> if (!isMainFrame || blobHost(url) == Discovery.normalizedHost(appHost)) Decision.Allow else Decision.Refuse
             "about", "data", "javascript" -> Decision.Allow
             // Never Ovenlight's own scheme: a page could hand it an invite of its choosing.
-            else -> if (tapped && isMainFrame && !isOvenlightLink(url) && scheme !in androidRefuses) {
+            else -> if (tapped && isMainFrame && !inStarter && !isOvenlightLink(url) && scheme !in androidRefuses) {
                 Decision.OpenExternally(url)
             } else {
                 Decision.Refuse

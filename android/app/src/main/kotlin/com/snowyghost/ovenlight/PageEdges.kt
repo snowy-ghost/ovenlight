@@ -123,6 +123,8 @@ class PageEdges(
     private val stopDownloads: () -> Unit,
     /** Tailscale's pages and every network's control server (NodeManager.controlHosts): a page never sends the person to them. */
     private val controlHosts: () -> Set<String>,
+    /** The page is a starter copy, whose invite is still being claimed ([NavigationPolicy.decide]); a Keep Warm copy of a live app is not. */
+    private val inStarter: () -> Boolean,
 ) {
     /** A dialog the page or Ovenlight shows over the page, one at a time. */
     sealed class Dialog {
@@ -187,7 +189,7 @@ class PageEdges(
     /** The page's client's shouldOverrideUrlLoading: true stops the navigation. */
     fun shouldOverrideUrlLoading(request: WebResourceRequest): Boolean {
         val url = NavigationPolicy.pageURI(request.url.toString()) ?: return true
-        return when (val decision = NavigationPolicy.decide(url, app.host, request.isForMainFrame, request.hasGesture(), controlHosts())) {
+        return when (val decision = decide(url, request.isForMainFrame, request.hasGesture())) {
             NavigationPolicy.Decision.Allow -> false
             NavigationPolicy.Decision.Refuse -> {
                 OvenlightLog.i("${app.host}: refused a ${url.scheme ?: "schemeless"} link")
@@ -202,9 +204,13 @@ class PageEdges(
         }
     }
 
+    /** The policy's decision on an address for this page. */
+    private fun decide(url: URI, isMainFrame: Boolean, tapped: Boolean): NavigationPolicy.Decision =
+        NavigationPolicy.decide(url, app.host, isMainFrame, tapped, controlHosts(), inStarter())
+
     /** A main-frame address as the policy judges one the page went to by itself; one that can't be read is refused. */
     private fun judge(url: String): NavigationPolicy.Decision =
-        NavigationPolicy.pageURI(url)?.let { NavigationPolicy.decide(it, app.host, isMainFrame = true, tapped = false, controlHosts()) } ?: NavigationPolicy.Decision.Refuse
+        NavigationPolicy.pageURI(url)?.let { decide(it, isMainFrame = true, tapped = false) } ?: NavigationPolicy.Decision.Refuse
 
     /** What the view shows (not what a callback names) is an app's own page. */
     private fun showsAppPage(): Boolean = view.url?.let(::judge) == NavigationPolicy.Decision.Allow
@@ -303,7 +309,7 @@ class PageEdges(
         // An intent: link to a web page is that page, through the checks a plain link to it gets.
         val page = if (scheme == "intent") pageIn(url.toString()) else null
         if (page != null) {
-            if (NavigationPolicy.decide(page, app.host, isMainFrame = true, tapped = true, controlHosts()) is NavigationPolicy.Decision.OpenExternally) {
+            if (decide(page, isMainFrame = true, tapped = true) is NavigationPolicy.Decision.OpenExternally) {
                 openSite(page)
             } else {
                 OvenlightLog.i("${app.host}: refused an intent link to a web page")
