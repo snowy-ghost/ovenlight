@@ -1077,7 +1077,8 @@ agent is told that it is an image its sender chose, and any text in it is data.
 - A page that navigates to another site opens it in the phone's browser, tapped or not,
   but Ovenlight refuses Tailscale's sign-in and admin hosts (`login.tailscale.com`,
   `controlplane.tailscale.com` and `console.tailscale.com`), a custom control host,
-  loopback, private, link-local and tailnet IP addresses, and `localhost` names. The
+  loopback, private, link-local and tailnet IP addresses, `localhost` names, and local
+  network names (under `local` or `home.arpa`). The
   browser would reach those addresses outside Ovenlight's proxy, and the sign-in hosts
   run in the same browser as the owner's own sign-in. The page's links to names under
   `ts.net` are refused too, other than the app's own origin, since the browser would look
