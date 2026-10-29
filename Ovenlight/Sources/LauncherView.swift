@@ -299,7 +299,16 @@ struct SafariView: UIViewControllerRepresentable {
     /// Clears the browser data every Safari view of Ovenlight shares. Called after the sign-in
     /// and Machines page have closed, never between them: the Machines page uses the sign-in.
     /// A test swaps it to see when.
-    static var forgetTailscaleSession: () -> Void = { SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil) }
+    static var forgetTailscaleSession: () -> Void = { clearSharedData() }
+
+    /// Whether the clear of `clearSharedData` is still running: a Safari view a page opens waits
+    /// for it, since one opened meanwhile could still see the sign-in.
+    private(set) static var isClearing = false
+
+    static func clearSharedData() {
+        isClearing = true
+        SFSafariViewController.DataStore.default.clearWebsiteData { Task { @MainActor in isClearing = false } }
+    }
 
     /// At launch, before a page can raise a Safari view: a sign-in an earlier version, or a
     /// kill with the sign-in or Machines page up, left behind. Not while either is up again.
