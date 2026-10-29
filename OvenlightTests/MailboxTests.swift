@@ -560,6 +560,20 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(store.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"))
     }
 
+    /// A wake in a launch whose stamps aren't read yet, as before `warm` is done, still leaves the newer
+    /// direct copy on disk where it is.
+    func testAMailboxCopyDoesntReplaceANewerDirectOneBeforeTheStampsAreRead() async throws {
+        try await commitDirect(made: "2026-10-24T08:00:00Z", into: storeID)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mailbox-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let launched = CopyStore(root: store.root)
+        let wake = Mailbox(relay: relay, session: StubProtocol.session(), store: launched,
+                           ledger: MailboxLedger(file: root.appendingPathComponent("mailbox.json")), staging: root.appendingPathComponent("staged"))
+        let fetched = await wake.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .unchanged)
+        XCTAssertEqual(launched.copy(for: storeID, now: now)?.manifest.made, AdminAPI.parseDate("2026-10-24T08:00:00Z"))
+    }
+
     /// A mailbox copy ages from when the computer made it: one a relay serves at 29 days,
     /// while it withholds a revocation, lasts one more day.
     func testAMailboxCopyAgesFromWhenItWasMade() async throws {
