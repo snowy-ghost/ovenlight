@@ -626,6 +626,7 @@ func TestPilotLightCommandArgs(t *testing.T) {
 		"":                         "",
 		"alerts on":                `{"on":true}`,
 		"alerts off":               `{"on":false}`,
+		"alerts default":           `{"on":null}`,
 		"alerts quiet 23:00-07:00": `{"quiet":{"from":"23:00","to":"07:00"}}`,
 		"alerts quiet off":         `{"quiet":null}`,
 		"alerts quiet":             "usage",
