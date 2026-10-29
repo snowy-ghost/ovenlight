@@ -489,7 +489,7 @@ a laptop does. The connector checks this hourly:
 - **Linux:** any battery that isn't a device's, such as a mouse's, unless systemd is set
   never to suspend: `AllowSuspend=no` in its sleep.conf, as
   [a home server](always-on.md#a-computer-you-have) has it, `suspend.target` masked, or
-  logind not sleeping when the lid closes while plugged in.
+  logind set to ignore the lid, or only lock the screen, while plugged in.
 
 Change the alert in Ovenlight on your phone (Settings, Pilot Light, then this computer's
 Sleep alert), or here:
