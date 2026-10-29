@@ -12,6 +12,8 @@
     <string name="launcher_sign_in_again_title">Sign in again</string>
     <string name="launcher_sign_in_again_body">This phone’s Tailscale sign-in ended. Sign in again to reach your computers.</string>
     <string name="launcher_approve_body">Your Tailscale network asks you to approve each new device once. On the Machines page, find %1$s, open its ••• menu and choose Approve. Ovenlight connects as soon as you do.</string>
+    <!-- TalkBack's reading of the card above: only its "open its ••• menu" differs. -->
+    <string name="launcher_approve_body_spoken">Your Tailscale network asks you to approve each new device once. On the Machines page, find %1$s, open its three-dot menu and choose Approve. Ovenlight connects as soon as you do.</string>
     <string name="launcher_open_machines">Open Machines page</string>
 
     <string name="launcher_connector">Ovenlight connector</string>

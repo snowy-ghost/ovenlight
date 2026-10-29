@@ -362,7 +362,7 @@ private fun NodeActionCard(app: WebApp, action: NodeActionOverlay.Action, device
                 LauncherCard(R.drawable.ic_lan, ConnectionCopy.signIn(toOpen = app.name), null, stringResource(R.string.app_sign_in), card, container, back, connect)
             NodeActionOverlay.Action.OwnerApproval -> LauncherCard(
                 R.drawable.ic_verified_user, stringResource(R.string.approve_this_phone), approveBody(deviceName), stringResource(R.string.launcher_open_machines),
-                card, container, back, connect,
+                card, container, back, connect, spoken = approveSpoken(deviceName),
             )
             is NodeActionOverlay.Action.Failed -> LauncherCard(R.drawable.ic_wifi_off, action.message, null, stringResource(R.string.try_again), card, container, back, retry)
         }
