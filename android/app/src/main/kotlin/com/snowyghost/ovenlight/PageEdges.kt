@@ -467,7 +467,7 @@ class PageEdges(
         stopDownloads()
     }
 
-    /** The app came back on screen (opened again, or unlocked): its page may show dialogs and download again. Try Again and Reload lift the stop through [RendererEnds.startOver]. */
+    /** The app opened again from the launcher: its page may show dialogs and download again. Try Again and Reload lift the stop through [RendererEnds.startOver]. */
     fun allowDialogsAgain() {
         stop.dialogsStopped = false
     }

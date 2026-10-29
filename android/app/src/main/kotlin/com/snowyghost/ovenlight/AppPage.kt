@@ -55,8 +55,6 @@ class AppPage(
     context: Context,
     /** The copy the page this one replaces showed: this one opens it at once as it was, when it has one. */
     private val copyBefore: ShownCopy? = null,
-    /** This page replaces one on screen ([WebViewPool.replace]), whose screen shows it next. */
-    private var replacement: Boolean = false,
 ) {
     /** What a copy on screen knew, for the page that replaces its own (see [WebViewPool.replace]). */
     data class ShownCopy(val looksForLive: Boolean, val returnTo: String?)
@@ -320,8 +318,6 @@ class AppPage(
     }
 
     internal fun onScreen() {
-        // A page replaced on screen comes on under the same screen: no reopen, so a stop stays.
-        if (replacement) replacement = false else edges.allowDialogsAgain()
         missCounted = false
         shown = true
         view.onResume()
@@ -377,10 +373,13 @@ class AppPage(
     }
 
     /**
-     * Reopening an app that couldn't reach its computer, or couldn't load, tries again. One stopped
-     * because its renderer keeps ending stays stopped: only Try Again starts that over.
+     * The app's screen took this page. Reopening an app that couldn't reach its computer, or
+     * couldn't load, tries again. One stopped because its renderer keeps ending stays stopped:
+     * only Try Again starts that over. Opened [fromLauncher], its stopped dialogs come back on
+     * (see [RendererEnds]).
      */
-    fun reopened() {
+    fun reopened(fromLauncher: Boolean) {
+        if (fromLauncher) edges.allowDialogsAgain()
         val stopped = pool.rendererEnds.exhausted(app.id)
         if (retriesOnReopen(loaded.value, mutableGate.value == AppLoadGate.Unreachable, error.value, stopped)) reload()
     }

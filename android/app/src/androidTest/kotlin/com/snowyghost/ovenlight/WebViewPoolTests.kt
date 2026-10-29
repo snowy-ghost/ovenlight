@@ -17,6 +17,7 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -792,6 +793,44 @@ class WebViewPoolTests {
         onMain { model.registry.rename(listed.id, "Family Recipes") }
         composeRule.waitForIdle()
         assertEquals("Family Recipes", onMain { page.app.name })
+        val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
+        runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /**
+     * Dialogs the person stopped come back only as the app opens again from the launcher: not as
+     * it comes back from the lock, whose root keeps what the app's screen saved, nor as its page
+     * is replaced on screen (see [RendererEnds]).
+     */
+    @Test
+    fun testOnlyAReopenFromTheLauncherTurnsStoppedDialogsBackOn() {
+        val model = OvenlightApp.model
+        val listed = onMain { model.registry.add(URI("https://stopped.tail0000.ts.net/")) }
+        var locked by mutableStateOf(false)
+        var appOpen by mutableStateOf(true)
+        composeRule.setContent {
+            OvenlightTheme {
+                // As Root holds the launcher and the open app through the lock.
+                val saved = rememberSaveableStateHolder()
+                if (!locked) saved.SaveableStateProvider("root") { if (appOpen) AppHostView(model, listed, onClose = {}) }
+            }
+        }
+        composeRule.waitForIdle()
+        val page = onMain { model.pool.page(listed) }
+        onMain { page.edges.quietDialogs() }
+        composeRule.runOnIdle { locked = true }
+        composeRule.runOnIdle { locked = false }
+        composeRule.waitForIdle()
+        assertTrue("an unlock keeps the stop", onMain { page.edges.quiet })
+        onMain { model.pool.replace(page) }
+        composeRule.waitForIdle()
+        val replacement = onMain { model.pool.page(listed) }
+        assertNotSame(page, replacement)
+        assertTrue("so does a replacement on screen", onMain { replacement.edges.quiet })
+        composeRule.runOnIdle { appOpen = false }
+        composeRule.runOnIdle { appOpen = true }
+        composeRule.waitForIdle()
+        assertFalse("a reopen from the launcher lifts it", onMain { replacement.edges.quiet })
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }

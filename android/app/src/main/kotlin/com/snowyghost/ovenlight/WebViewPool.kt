@@ -36,9 +36,6 @@ class WebViewPool(
     /** Each app's renderer ends, and whether the person stopped its dialogs ([RendererEnds]). */
     internal val rendererEnds = RendererEnds()
 
-    /** Apps whose page was replaced on screen: the replacement's first appearance is no reopen ([AppPage.onScreen]). */
-    private val replacedOnScreen = mutableSetOf<UUID>()
-
     /** Goes up when a page is replaced, so its app's screen fetches the new one. */
     val revision = MutableStateFlow(0)
 
@@ -53,8 +50,6 @@ class WebViewPool(
         set(value) {
             if (field == value) return
             field?.let { pages[it]?.offScreen() }
-            // One replaced as its app closed opens as any reopen does.
-            field?.let(replacedOnScreen::remove)
             field = value
             value?.let { pages[it]?.onScreen() }
         }
@@ -82,7 +77,7 @@ class WebViewPool(
             page.copyWhenGone?.let { showedCopy[app.id] = it }
         }
         touch(app.id)
-        val page = AppPage(app, nodes.node(app), this, nodes, scope, context, copyBefore = showedCopy.remove(app.id), replacement = replacedOnScreen.remove(app.id))
+        val page = AppPage(app, nodes.node(app), this, nodes, scope, context, copyBefore = showedCopy.remove(app.id))
         pages[app.id] = page
         // A page whose renderer keeps ending stops at an error whose Try Again starts over.
         if (rendererEnds.exhausted(app.id)) page.failRenderer() else page.start()
@@ -151,7 +146,6 @@ class WebViewPool(
         if (pages[page.app.id] !== page) return
         discard(page.app.id)
         if (showedCopy != null) this.showedCopy[page.app.id] = showedCopy
-        if (onScreen == page.app.id) replacedOnScreen += page.app.id
         revision.value += 1
     }
 
@@ -373,8 +367,9 @@ object DownloadPolicy {
  * - The third end, each within 60 seconds of the one before, stops the page with failRenderer's
  *   error and no further replacement.
  * - A finished load doesn't start the count over. Only Try Again or Reload does.
- * - Dialogs the person stopped stay stopped across a renderer end and its replacement. Only Try
- *   Again or Reload turns them back on.
+ * - A reopen from the launcher ([AppHostView]) turns dialogs the person stopped back on, as Try
+ *   Again and Reload do. An unlock doesn't. The count and the stop survive a discard and a
+ *   replacement.
  */
 class RendererEnds(
     /** Milliseconds on a clock that counts while the phone sleeps. */

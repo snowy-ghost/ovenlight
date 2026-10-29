@@ -45,11 +45,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,12 +128,15 @@ fun AppHostView(model: AppModel, app: WebApp, origin: TransformOrigin = Transfor
     // pool hands it the app as listed now.
     val revision by model.pool.revision.collectAsState()
     val page = remember(listed, revision) { model.pool.page(listed) }
-    key(page) { AppPageView(model, page, listed, origin, onClose) }
+    // Opened from the launcher, rather than back from the lock (whose root keeps what this saved)
+    // or showing a replacement page: only then do the page's stopped dialogs come back on.
+    val fromLauncher = rememberSaveable { mutableStateOf(true) }
+    key(page) { AppPageView(model, page, listed, origin, fromLauncher, onClose) }
 }
 
 /** The [page] of [app], as the registry lists it now. */
 @Composable
-private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: TransformOrigin, onClose: () -> Unit) {
+private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: TransformOrigin, fromLauncher: MutableState<Boolean>, onClose: () -> Unit) {
     val activity = LocalContext.current
     val loaded by page.hasLoadedOnce.collectAsState()
     val error by page.loadError.collectAsState()
@@ -149,8 +154,8 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
 
     DisposableEffect(page) {
         model.pool.onScreen = app.id
-        // Reopening an app that couldn't reach its computer, or couldn't load, tries again.
-        page.reopened()
+        page.reopened(fromLauncher.value)
+        fromLauncher.value = false
         onDispose {
             if (model.pool.onScreen == app.id) model.pool.onScreen = null
             (page.view.parent as? ViewGroup)?.removeView(page.view)
