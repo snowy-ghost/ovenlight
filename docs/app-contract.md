@@ -252,7 +252,7 @@ connector makes each person's copy by sending the GET requests their devices mad
 it again, as that person, so each copy is that person's own view. The owner gets one, and
 guests get theirs once the owner allows it ([connector.md](connector.md#keep-warm)).
 With Pilot Light, the connector also makes copies on the mailbox's own schedule, and a
-starter copy for each open invite by name, unless Keep Warm is off, asked for as the person
+starter copy for each open invite by name sent while Pilot Light is on, unless Keep Warm is off, asked for as the person
 invited before they join, even when the app's copies are the owner's alone:
 the start page, and the owner's paths without a query that its answers name, such as
 its scripts and the data they load ([security.md](security.md#in-the-mailbox)).

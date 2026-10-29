@@ -176,7 +176,7 @@ goes in it, and `--keep-warm` says whose phones keep one:
 ovenlight publish --slug recipe-box --keep-warm everyone
 ```
 
-- `owner`: yours, the default. With Pilot Light, a person you invite by name can still
+- `owner`: yours, the default. A person you invite by name while Pilot Light is on can still
   open a starter copy until they join (not through a group link), as [Starter
   copies](security.md#in-the-mailbox) describes.
 - `everyone`: your guests' too, each with their own view. Only a terminal can set it, and
