@@ -994,10 +994,10 @@ object PilotLightCopy {
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"
     const val COPY_LINE = "Copy a line for your agent"
     const val COPIED = "Copied"
+    const val CHANNEL = "Pilot Light"
 
     /** What TalkBack reads for each app's Copy a line button, so the buttons differ. */
     fun copyLineAbout(app: String) = "$COPY_LINE about $app"
-    const val CHANNEL = "Pilot Light"
 
     fun plan(basePlan: String) = when (basePlan) {
         "yearly" -> "Yearly"
