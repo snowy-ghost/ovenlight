@@ -331,7 +331,7 @@ func pilotLine(v *pilotView) string {
 		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer takes the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
 			upperFirst(devices))
 	}
-	return "Pilot Light: off. The owner subscribes in Ovenlight on their phone, under Settings."
+	return "Pilot Light: off. The owner subscribes in Ovenlight on their phone, under Settings. " + upperFirst(alert) + "."
 }
 
 // countLines say, for each app with any, what Pilot Light's counts saw over the last
