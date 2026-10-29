@@ -1981,6 +1981,26 @@ final class AppMenuPlanTests: XCTestCase {
                        "with one app from Riley, Remove App is the way out")
     }
 
+    /// A name a person already has can't go to a new one: Move waits, rather than asking for Face
+    /// ID and then being refused. The words are the invite composer's.
+    func testANewNameThatAPersonHasIsATakenName() {
+        let list = AdminGuestList(guests: [guest("Sam")], invites: [invite("Kim", app: "notes")])
+        XCTAssertEqual(GuestPerson.namesake(of: " sam ", in: list)?.name, "Sam")
+        XCTAssertEqual(GuestPerson.namesake(of: "KIM", in: list)?.name, "Kim", "one with only an invite counts")
+        XCTAssertNil(GuestPerson.namesake(of: "Sam L", in: list))
+        let sam = GuestPerson.everyone(in: list)[0]
+        XCTAssertEqual(SharingCopy.namesakeWarning(sam, listed: true, where: "above"),
+                       "Sam is already in the list above. Choose them there, or use a name that tells them apart, like Sam L.")
+        XCTAssertEqual(SharingCopy.namesakeWarning(sam, listed: false, where: "above"),
+                       "Sam already has an invite. Use a name that tells them apart, like Sam L.")
+    }
+
+    /// Removing a reviewer cancels the review invite too, and says what that means.
+    func testRemovingAReviewerSaysTheReviewNeedsTheInvite() {
+        XCTAssertEqual(SharingCopy.invitesCanceled(review: false), " Their unused invites are canceled too.")
+        XCTAssertTrue(SharingCopy.invitesCanceled(review: true).hasSuffix(" " + SharingCopy.cancelReview))
+    }
+
     func testInviteChoicesLeaveOutAppReview() {
         var review = invite("App Review")
         review.review = true

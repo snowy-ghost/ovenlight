@@ -119,11 +119,13 @@ struct FeedbackSheet: View {
                         .lineLimit(4...10)
                         .focused($focused)
                 } footer: {
-                    // A failure takes the footer's place, where it shows above the keyboard.
-                    if case .failed(let message) = result {
-                        ProblemLabel(message)
-                    } else {
-                        Text(app.sharedBy.map { "Goes to \($0), who runs \(app.name)." } ?? "Goes to your feedback in People & Sharing.")
+                    FormFooter {
+                        // A failure takes the footer's place, where it shows above the keyboard.
+                        if case .failed(let message) = result {
+                            ProblemLabel(message)
+                        } else {
+                            Text(app.sharedBy.map { "Goes to \($0), who runs \(app.name)." } ?? "Goes to your feedback in People & Sharing.")
+                        }
                     }
                 }
                 .ovenlightRows()

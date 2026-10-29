@@ -106,8 +106,10 @@ private struct InviteEntryView: View {
             } header: {
                 Text("Or Type It")
             } footer: {
-                if let error {
-                    ProblemLabel(error)
+                FormFooter {
+                    if let error {
+                        ProblemLabel(error)
+                    }
                 }
             }
             .ovenlightRows()

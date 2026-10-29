@@ -122,11 +122,22 @@ enum SharingCopy {
     }
 
     static let cancelReviewTitle = "Cancel the Review Invite?"
+    /// What a removal adds when the person has unused invites; a review invite is said so, as
+    /// canceling it alone is.
+    static func invitesCanceled(review: Bool) -> String {
+        " Their unused invites are canceled too." + (review ? " " + cancelReview : "")
+    }
     static let cancelReview = "A review under way needs this invite. Once it’s canceled, the reviewer can’t join."
     static let thisIsSomeoneElse = "This Is Someone Else…"
     static let someoneElse = "Someone Else"
     static let someoneYouShareWith = "Someone You Share With"
     static let someoneNew = "Someone New"
+    /// Why a typed name waits: `listed` when the person is among those to choose, `where` the list is.
+    static func namesakeWarning(_ namesake: GuestPerson, listed: Bool, where place: String) -> String {
+        listed
+            ? "\(namesake.name) is already in the list \(place). Choose them there, or use a name that tells them apart, like \(namesake.name) L."
+            : "\(namesake.name) already has an invite. Use a name that tells them apart, like \(namesake.name) L."
+    }
     static let move = "Move"
     /// A guest device as the owner knows it: whose it is, and when it joined when they have
     /// several. Its name in the network is random, and would say nothing.
@@ -262,7 +273,9 @@ struct SharingList: View {
                 } header: {
                     Text(sharing.machines.count > 1 ? machine.adminHost : "Apps")
                 } footer: {
-                    if let problem = machine.problem { ProblemLabel(problem) }
+                    FormFooter {
+                        if let problem = machine.problem { ProblemLabel(problem) }
+                    }
                 }
                 .ovenlightRows()
             }
@@ -289,13 +302,15 @@ struct SharingList: View {
                         }
                     }
                 } footer: {
-                    if let tagged = Self.taggedDevices(sharing.machines) {
-                        // The link opens Tailscale's pricing in a sheet, as Settings opens the privacy policy.
-                        Text(LocalizedStringKey("\(tagged) [Learn More](\(AppLinks.tailscalePricing.absoluteString))"))
-                            .environment(\.openURL, OpenURLAction { _ in
-                                showingPricing = true
-                                return .handled
-                            })
+                    FormFooter {
+                        if let tagged = Self.taggedDevices(sharing.machines) {
+                            // The link opens Tailscale's pricing in a sheet, as Settings opens the privacy policy.
+                            Text(LocalizedStringKey("\(tagged) [Learn More](\(AppLinks.tailscalePricing.absoluteString))"))
+                                .environment(\.openURL, OpenURLAction { _ in
+                                    showingPricing = true
+                                    return .handled
+                                })
+                        }
                     }
                 }
                 .ovenlightRows()
@@ -413,28 +428,30 @@ struct SharingAppView: View {
                         Text("\(app.name) is only for you.")
                     }
                 } footer: {
-                    if app.shareable {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.")
-                            if app.guestsKeepCopies {
-                                Text("Guests’ phones keep a read-only copy of \(app.name), with what each of them opened, for when your computer is asleep.")
-                            } else if app.keepWarm == "owner" {
-                                // Not for off, which the owner chose: the command would turn their own copy back on.
-                                VStack(alignment: .leading, spacing: 4) {
-                                    // A personal invite's starter copy goes out while its computer has Pilot Light (mailbox.go).
-                                    Text("With Pilot Light, a guest you invite by name can open a starter copy of \(app.name) on their phone while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer:")
-                                    Text(verbatim: "ovenlight publish --slug \(app.slug) --keep-warm everyone")
-                                        .font(.footnote.monospaced())
-                                        .textSelection(.enabled)
+                    FormFooter {
+                        if app.shareable {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Each invite is a link that works once, on one phone, for 7 days. Guests reach only this app.")
+                                if app.guestsKeepCopies {
+                                    Text("Guests’ phones keep a read-only copy of \(app.name), with what each of them opened, for when your computer is asleep.")
+                                } else if app.keepWarm == "owner" {
+                                    // Not for off, which the owner chose: the command would turn their own copy back on.
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        // A personal invite's starter copy goes out while its computer has Pilot Light (mailbox.go).
+                                        Text("With Pilot Light, a guest you invite by name can open a starter copy of \(app.name) on their phone while your computer is asleep, until they join. After that, only your phone keeps a copy. To let guests keep one too, run this on its computer:")
+                                        Text(verbatim: "ovenlight publish --slug \(app.slug) --keep-warm everyone")
+                                            .font(.footnote.monospaced())
+                                            .textSelection(.enabled)
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("To share it, run this on its computer:")
-                            Text(verbatim: "ovenlight publish --slug \(app.slug) --shareable")
-                                .font(.footnote.monospaced())
-                                .textSelection(.enabled)
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("To share it, run this on its computer:")
+                                Text(verbatim: "ovenlight publish --slug \(app.slug) --shareable")
+                                    .font(.footnote.monospaced())
+                                    .textSelection(.enabled)
+                            }
                         }
                     }
                 }
@@ -480,7 +497,9 @@ struct SharingAppView: View {
                         } header: {
                             Text("Open Invites")
                         } footer: {
-                            Text("Swipe to cancel an invite no one has used.")
+                            FormFooter {
+                                Text("Swipe to cancel an invite no one has used.")
+                            }
                         }
                         .ovenlightRows()
                     }
@@ -594,20 +613,15 @@ struct InviteComposer: View {
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var groupLabel: String { groupName.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var people: [GuestPerson] { GuestPerson.everyone(in: machine.guests) }
     private var choices: [GuestPerson] { GuestPerson.invitable(in: machine.guests) }
 
     /// Someone already shared with who has the typed name.
-    private var namesake: GuestPerson? {
-        people.first { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
-    }
+    private var namesake: GuestPerson? { GuestPerson.namesake(of: trimmed, in: machine.guests) }
 
     /// Why Create waits, under the name, while an error isn't showing there instead.
     private var namesakeWarning: String? {
         guard let namesake, error == nil else { return nil }
-        return choices.contains { $0.id == namesake.id }
-            ? "\(namesake.name) is already in the list below. Choose them there, or use a name that tells them apart, like \(namesake.name) L."
-            : "\(namesake.name) already has an invite. Use a name that tells them apart, like \(namesake.name) L."
+        return SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "below")
     }
 
     var body: some View {
@@ -620,7 +634,9 @@ struct InviteComposer: View {
                         Section {
                             LabeledContent(person.name, value: person.devices)
                         } footer: {
-                            footer("The invite adds a phone for \(person.name): \(app.name) sees one person on all of them. It works once, on one phone, for 7 days.")
+                            FormFooter {
+                                footer("The invite adds a phone for \(person.name): \(app.name) sees one person on all of them. It works once, on one phone, for 7 days.")
+                            }
                         }
                         .ovenlightRows()
                     } else {
@@ -639,7 +655,9 @@ struct InviteComposer: View {
                             } header: {
                                 Text("Someone You’ve Shared With")
                             } footer: {
-                                Text("Choose someone here and your apps see them as one person, on every device.")
+                                FormFooter {
+                                    Text("Choose someone here and your apps see them as one person, on every device.")
+                                }
                             }
                             .ovenlightRows()
                         }
@@ -690,11 +708,13 @@ struct InviteComposer: View {
         } header: {
             Text("Someone New")
         } footer: {
-            if let namesakeWarning {
-                Label(namesakeWarning, systemImage: "person.2.fill")
-                    .labelStyle(.warning)
-            } else {
-                footer("\(trimmed.isEmpty ? "They see" : "\(trimmed) sees") this name on the invite, and \(app.name) knows them by it. You send the invite yourself next, by message or QR code. It works once, on one phone, for 7 days.")
+            FormFooter {
+                if let namesakeWarning {
+                    Label(namesakeWarning, systemImage: "person.2.fill")
+                        .labelStyle(.warning)
+                } else {
+                    footer("\(trimmed.isEmpty ? "They see" : "\(trimmed) sees") this name on the invite, and \(app.name) knows them by it. You send the invite yourself next, by message or QR code. It works once, on one phone, for 7 days.")
+                }
             }
         }
     }
@@ -708,7 +728,9 @@ struct InviteComposer: View {
                     .submitLabel(.done)
                     .onSubmit { Task { await create(group: true) } }
             } footer: {
-                footer(SharingCopy.groupFooter)
+                FormFooter {
+                    footer(SharingCopy.groupFooter)
+                }
             }
             .ovenlightRows()
         }

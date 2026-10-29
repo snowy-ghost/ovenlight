@@ -86,10 +86,12 @@ struct SharingPeopleList: View {
                 } header: {
                     if groups.count > 1 { Text(group.machine.adminHost) }
                 } footer: {
-                    if group.id == groups.last?.id {
-                        // A connector that doesn't note opens can't order them.
-                        Text((group.machine.guests.openedSince == nil ? "" : "Those who opened your apps most recently come first. ")
-                             + "Removing someone also removes their devices from your Tailscale network.")
+                    FormFooter {
+                        if group.id == groups.last?.id {
+                            // A connector that doesn't note opens can't order them.
+                            Text((group.machine.guests.openedSince == nil ? "" : "Those who opened your apps most recently come first. ")
+                                 + "Removing someone also removes their devices from your Tailscale network.")
+                        }
                     }
                 }
                 .ovenlightRows()
@@ -169,15 +171,17 @@ struct SharingPeopleList: View {
 
     private var removalMessage: String {
         let who = removing.count == 1 ? name(removing[0]) : "They"
-        let invited = removing.contains { ref in
-            sharing.machines.contains { $0.id == ref.machineID && $0.guests.hasOpenInvites(ref.person) }
+        func invited(review: Bool) -> Bool {
+            removing.contains { ref in
+                sharing.machines.contains { $0.id == ref.machineID && $0.guests.hasOpenInvites(ref.person, review: review) }
+            }
         }
         let copies = sharing.machines.contains { machine in
             SharingCopy.keepsCopies(machine.guests.guests.filter { guest in
                 guest.isActive && removing.contains { $0.machineID == machine.id && $0.person == guest.person }
             }, apps: machine.apps)
         }
-        return SharingCopy.removal(who, copies: copies) + (invited ? " Their unused invites are canceled too." : "")
+        return SharingCopy.removal(who, copies: copies) + (invited(review: false) ? SharingCopy.invitesCanceled(review: invited(review: true)) : "")
     }
 
     private func remove(_ refs: [Ref], stopping: Bool = false) async {
@@ -309,7 +313,9 @@ struct SharingPersonView: View {
                     } header: {
                         Text("Devices")
                     } footer: {
-                        Text("Swipe to remove a device they no longer use, such as an old phone. It leaves your Tailscale network.")
+                        FormFooter {
+                            Text("Swipe to remove a device they no longer use, such as an old phone. It leaves your Tailscale network.")
+                        }
                     }
                     .ovenlightRows()
                 }
@@ -388,7 +394,8 @@ struct SharingPersonView: View {
             SharingCopy.removal(deviceOf: name, copies: keepsCopies(person?.guests.filter { $0.deviceId == id }))
         case .everything, nil:
             SharingCopy.removal(name, copies: keepsCopies(person?.guests))
-                + (machine?.guests.hasOpenInvites(personID) == true ? " Their unused invites are canceled too." : "")
+                + (machine?.guests.hasOpenInvites(personID) == true
+                   ? SharingCopy.invitesCanceled(review: machine?.guests.hasOpenInvites(personID, review: true) == true) : "")
         }
     }
 
@@ -453,8 +460,13 @@ struct MoveDeviceSheet: View {
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var choices: [GuestPerson] { GuestPerson.invitable(in: machine.guests).filter { $0.id != person.id } }
 
+    /// Someone already shared with who has the typed name: the connector would refuse the move,
+    /// after Face ID.
+    private var namesake: GuestPerson? { chosen == nil ? GuestPerson.namesake(of: name, in: machine.guests) : nil }
+
     private var target: AdminMoveTarget? {
         if let chosen { return .person(chosen.id) }
+        guard namesake == nil else { return nil }
         return InviteLink.guestName(name).map { .new($0) }
     }
 
@@ -489,11 +501,16 @@ struct MoveDeviceSheet: View {
                 } header: {
                     Text(SharingCopy.someoneNew)
                 } footer: {
-                    if let error {
-                        ProblemLabel(error)
-                    } else {
-                        Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), deviceID: deviceID, of: person,
-                                                    to: chosen, in: machine.guests))
+                    FormFooter {
+                        if let error {
+                            ProblemLabel(error)
+                        } else if let namesake {
+                            Label(SharingCopy.namesakeWarning(namesake, listed: choices.contains { $0.id == namesake.id }, where: "above"), systemImage: "person.2.fill")
+                                .labelStyle(.warning)
+                        } else {
+                            Text(SharingCopy.moveFooter(SharingCopy.device(of: person.name, joined: joined), deviceID: deviceID, of: person,
+                                                        to: chosen, in: machine.guests))
+                        }
                     }
                 }
                 .ovenlightRows()

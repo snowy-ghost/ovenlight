@@ -269,6 +269,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published private(set) var gate: AppLoadGate = .waiting
     /// While the page shows the app's Keep Warm copy: when the copy was made.
     @Published private(set) var copyMade: Date?
+    /// The page is a starter copy: its invite is still being claimed (see `NavigationPolicy.decide`).
+    /// A Keep Warm copy of a live app is not.
+    private var showsStarter: Bool { copyMade != nil && GuestManager.shared.isClaiming(app) }
     /// While Try Again or Reload looks for the computer under a copy (see `lookAgain`).
     @Published private(set) var lookingForLive = false
     /// Changes the copy on screen has turned down, so its label can say so.
@@ -1125,7 +1128,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return
         }
         let decision = NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: isMainFrame, tapped: Self.isTap(action),
-                                                  controlHosts: NodeManager.shared.controlHosts)
+                                                  inStarter: showsStarter, controlHosts: NodeManager.shared.controlHosts)
         // A notification's page, as its live load starts, counts as the person's own.
         let notified = isMainFrame && opening != nil && url == opening
         if isMainFrame { opening = nil }
@@ -1425,7 +1428,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
         switch NavigationPolicy.decide(url: url, appHost: app.host, isMainFrame: true, tapped: Self.isTap(action),
-                                      controlHosts: NodeManager.shared.controlHosts) {
+                                      inStarter: showsStarter, controlHosts: NodeManager.shared.controlHosts) {
         case .allow where Discovery.normalizedHost(url.host ?? "") == Discovery.normalizedHost(app.host):
             // sourceFrame is declared nonnull but can be nil for navigations the app started.
             let origin = (action.sourceFrame as WKFrameInfo?)?.securityOrigin
@@ -1446,7 +1449,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let asking = frame.securityOrigin
         let decision = MediaCapturePolicy.decide(type: type, scheme: asking.protocol, host: asking.host, app: app,
                                                  ownersHosts: NodeManager.shared.ownersHosts,
-                                                 locked: OverlayPresenter.pageWindow == nil, onScreen: isOnScreen,
+                                                 locked: OverlayPresenter.pageWindow == nil, onScreen: isOnTop,
                                                  dialogsStopped: dialogs.stopped)
         // Refused in Settings, the request would fail without a word: say where to allow it.
         if decision != .deny, let device = MediaCapturePolicy.refusedDevice(for: type) {

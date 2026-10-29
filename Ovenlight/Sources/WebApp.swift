@@ -273,8 +273,10 @@ enum NavigationPolicy {
     }
 
     /// `tapped`: a link activated in the main frame. Other apps (mailto, tel...)
-    /// open only then, never from a script or a frame.
-    static func decide(url: URL, appHost: String, isMainFrame: Bool, tapped: Bool,
+    /// open only then, never from a script or a frame. `inStarter`: the page is a starter copy,
+    /// an invite's signed page while its claim waits, which sends nothing out: no other site
+    /// or app opens, whose view would load whatever the page put in the address.
+    static func decide(url: URL, appHost: String, isMainFrame: Bool, tapped: Bool, inStarter: Bool,
                        controlHosts: Set<String>) -> Decision {
         let scheme = url.scheme?.lowercased() ?? ""
         // Chrome refuses an address over 2 MB, so no app needs one, and Ovenlight would otherwise
@@ -286,7 +288,7 @@ enum NavigationPolicy {
             // have the exception for ts.net. Not to Tailscale's sign-in or an address on the
             // phone or the owner's network, whether tapped or not (a script's click counts as a tap).
             if isMainFrame, Discovery.normalizedHost(url.host ?? "") != Discovery.normalizedHost(appHost) {
-                return isUnreachableForSafari(url.host ?? "", controlHosts: controlHosts) ? .refuse : .openExternally(url)
+                return inStarter || isUnreachableForSafari(url.host ?? "", controlHosts: controlHosts) ? .refuse : .openExternally(url)
             }
             return isPlainHTTPToTailnet(url) ? .refuse : .allow
         case "blob":
@@ -296,7 +298,7 @@ enum NavigationPolicy {
             return .allow
         default:
             // Never Ovenlight's own scheme: a page could hand it an invite of its choosing.
-            return tapped && isMainFrame && scheme != InviteLink.scheme ? .openExternally(url) : .refuse
+            return tapped && isMainFrame && !inStarter && scheme != InviteLink.scheme ? .openExternally(url) : .refuse
         }
     }
 

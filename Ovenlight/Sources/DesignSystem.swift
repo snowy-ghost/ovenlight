@@ -341,13 +341,21 @@ extension PrimitiveButtonStyle where Self == OvenlightProminentButtonStyle {
     static var ovenlightProminent: OvenlightProminentButtonStyle { OvenlightProminentButtonStyle() }
 }
 
-/// A warning: the symbol in orange, the words in secondary text, since orange text is too
-/// faint to read on a light background. The secondary label color rather than `.secondary`,
-/// which in a form footer, already secondary, would fade the words a level further.
+/// A section's footer in `Color.footerText`: the system's is 3.2:1 on the warm paper. Not set
+/// on the form, where it would take the row text's color too.
+struct FormFooter<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View { content.foregroundStyle(Color.footerText) }
+}
+
+/// A warning: the symbol in orange, the words in `Color.footerText`, since orange text is too
+/// faint to read on a light background. Not `.secondary`, which in a form footer, already
+/// secondary, would fade the words a level further.
 struct WarningLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         Label {
-            configuration.title.foregroundStyle(Color(.secondaryLabel))
+            configuration.title.foregroundStyle(Color.footerText)
         } icon: {
             configuration.icon.foregroundStyle(.orange)
         }

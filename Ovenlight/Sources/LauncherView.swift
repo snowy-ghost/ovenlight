@@ -296,12 +296,10 @@ struct OwnerApprovalPrompt: View {
 struct SafariView: UIViewControllerRepresentable {
     let url: URL
 
-    /// How the browser data is cleared; a test swaps it to see when.
-    static var clearWebsiteData: () -> Void = { SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil) }
-
     /// Clears the browser data every Safari view of Ovenlight shares. Called after the sign-in
     /// and Machines page have closed, never between them: the Machines page uses the sign-in.
-    static func forgetTailscaleSession() { clearWebsiteData() }
+    /// A test swaps it to see when.
+    static var forgetTailscaleSession: () -> Void = { SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil) }
 
     /// At launch, before a page can raise a Safari view: a sign-in an earlier version, or a
     /// kill with the sign-in or Machines page up, left behind. Not while either is up again.
@@ -431,12 +429,14 @@ struct AddAppView: View {
                             .onChange(of: text) { refused = false }
                             .announcing(isInsecure ? Self.insecureWarning : nil)
                     } footer: {
-                        if isInsecure {
-                            ProblemLabel(Self.insecureWarning)
-                        } else if refused {
-                            ProblemLabel(AppAddress.notYourComputer)
-                        } else {
-                            Text("Ovenlight fetches the app’s name and icon from its web manifest. Each app gets its own private storage.")
+                        FormFooter {
+                            if isInsecure {
+                                ProblemLabel(Self.insecureWarning)
+                            } else if refused {
+                                ProblemLabel(AppAddress.notYourComputer)
+                            } else {
+                                Text("Ovenlight fetches the app’s name and icon from its web manifest. Each app gets its own private storage.")
+                            }
                         }
                     }
                     .ovenlightRows()
@@ -516,10 +516,12 @@ struct SettingsView: View {
                         lockAfterPicker
                     }
                 } footer: {
-                    if lock.noPasscode {
-                        Text("Ovenlight can’t lock until this \(ConnectionCopy.device) has a passcode. Set one in the Settings app.")
-                    } else {
-                        Text("How long Ovenlight can stay in the background before it locks, if at all.")
+                    FormFooter {
+                        if lock.noPasscode {
+                            Text("Ovenlight can’t lock until this \(ConnectionCopy.device) has a passcode. Set one in the Settings app.")
+                        } else {
+                            Text("How long Ovenlight can stay in the background before it locks, if at all.")
+                        }
                     }
                 }
                 .ovenlightRows()
