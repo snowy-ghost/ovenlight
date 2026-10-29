@@ -1281,14 +1281,52 @@ func TestSweepPushDeletedDevice(t *testing.T) {
 	clock.add(time.Since(clock.now()) + time.Hour)
 	register(n, Identity{Login: ownerID.Login, Name: "Alex", DeviceID: "nPixel"}, newDevice(t, "c3").body(true))
 
-	d.syncOnce()
-	var left []string
-	for _, reg := range d.pilot.reg.All() {
-		left = append(left, reg.App+" "+reg.Device)
+	devices := func() []string {
+		var left []string
+		for _, reg := range d.pilot.reg.All() {
+			left = append(left, reg.App+" "+reg.Device)
+		}
+		slices.Sort(left)
+		return left
 	}
-	slices.Sort(left)
-	if want := []string{"coach nPixel", "coach nSam", "notes nMBP"}; !slices.Equal(left, want) {
-		t.Fatalf("registrations after the sync: %v, want %v", left, want)
+	d.syncOnce()
+	if left := devices(); len(left) != 4 {
+		t.Fatalf("registrations after one list: %v", left)
+	}
+	d.syncOnce()
+	if want := []string{"coach nPixel", "coach nSam", "notes nMBP"}; !slices.Equal(devices(), want) {
+		t.Fatalf("registrations after the second list: %v, want %v", devices(), want)
+	}
+}
+
+// One list missing a device may be incomplete, so it drops nothing: a registration goes
+// when the next list lacks its device too, and a device back in between clears the note.
+func TestSweepPushWaitsForASecondList(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	f := tsapitest.New()
+	t.Cleanup(f.Close)
+	if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
+		t.Fatal(err)
+	}
+	coach := tsapi.Device{ID: "c", NodeID: "ncoach", Tags: []string{policy.AppTag("coach")}}
+	phone := tsapi.Device{ID: "1", NodeID: ownerID.DeviceID, User: ownerID.Login, Authorized: true}
+	for i, step := range []struct {
+		list []tsapi.Device
+		kept bool
+	}{
+		{[]tsapi.Device{coach}, true},        // the first list lacking the phone
+		{[]tsapi.Device{coach, phone}, true}, // the phone is back
+		{[]tsapi.Device{coach}, true},        // lacking it again is a first list
+		{[]tsapi.Device{coach}, false},       // and a second in a row drops it
+	} {
+		f.Mu.Lock()
+		f.Devices = step.list
+		f.Mu.Unlock()
+		d.syncOnce()
+		if got := len(d.pilot.reg.All()) == 1; got != step.kept {
+			t.Fatalf("after list %d: registered = %v, want %v", i+1, got, step.kept)
+		}
 	}
 }
 

@@ -1144,7 +1144,10 @@ func (d *daemon) syncOnce() string {
 	d.dropRemovedGuests()
 	// A device the list doesn't hold no longer reaches the apps whose node it holds, as an
 	// owner's lost phone deleted in the admin console: its registrations go, but for one
-	// made since the list came.
+	// made since the list came. As with guests (see missed), one list may be incomplete, so
+	// they go on the second list in a row that lacks the device, and a device that
+	// reappears is kept. The note is its own, not missed: it spans every registered device,
+	// owner phones included, by the apps whose node the list holds.
 	listed := func(id string) bool {
 		return id != "" && slices.ContainsFunc(devices, func(dev tsapi.Device) bool { return dev.NodeID == id })
 	}
@@ -1152,9 +1155,21 @@ func (d *daemon) syncOnce() string {
 	for _, st := range nodes {
 		held[st.Slug] = listed(st.DeviceID)
 	}
+	d.sh.mu.Lock()
+	before := d.sh.pushMissed
+	d.sh.mu.Unlock()
+	missed := map[[2]string]bool{}
 	d.sweepPush(func(reg push.Registration) bool {
-		return !held[reg.App] || listed(reg.Device) || reg.Updated.After(fetched)
+		if !held[reg.App] || listed(reg.Device) || reg.Updated.After(fetched) {
+			return true
+		}
+		key := [2]string{reg.App, reg.Device}
+		missed[key] = true
+		return !before[key]
 	})
+	d.sh.mu.Lock()
+	d.sh.pushMissed = missed
+	d.sh.mu.Unlock()
 	_, _, errs := d.retag(ctx, api, res.Devices)
 	for _, e := range errs {
 		log.Printf("guest sync: %s", e)

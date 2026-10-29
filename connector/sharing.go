@@ -178,7 +178,10 @@ type sharing struct {
 	// a group link can't be asked about names without end. Memory is enough: a restart
 	// lets a few more.
 	nameTaken map[[2]string]int
-	now       func() time.Time // the clock the guest list is read by
+	// pushMissed is the registrations, keyed by app and device, the last sync's list lacked
+	// the device of, kept in memory: a restart waits for one more list.
+	pushMissed map[[2]string]bool
+	now        func() time.Time // the clock the guest list is read by
 }
 
 func sharingPath(stateDir string) string { return filepath.Join(stateDir, sharingFileName) }
