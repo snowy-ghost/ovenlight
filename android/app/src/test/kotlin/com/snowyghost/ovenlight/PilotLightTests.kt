@@ -152,6 +152,8 @@ class PilotLightTests {
     private var clock = 1_000_000L
     private var allowed = true
     private var testsGo = true
+    /** Holds each test notification until it completes. */
+    private var testHeld: CompletableDeferred<Unit>? = null
     private var registeredAgain = 0
     private var wall = Instant.ofEpochSecond(1_800_000_000)
     private var managesOpened = 0
@@ -169,7 +171,7 @@ class PilotLightTests {
             billingsMade++
             FakeBilling(preferences, { owned }, updated, { plansProblem }).also { billing = it }
         },
-        scope = this, sendTest = { tests += it; testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
+        scope = this, sendTest = { tests += it; testHeld?.await(); testsGo }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -626,6 +628,7 @@ class PilotLightTests {
         assertEquals(listOf("a.ts.net" to "play:t1"), computers.puts)
         assertEquals(emptyList<Pair<String, Boolean>>(), billing!!.acknowledged)
         // The test goes once a purchase, however it was found (testTheTestOpensOnlyWithTheSelfKey).
+        runCurrent()
         assertEquals("a restore asks for the test", listOf("play:t1"), tests)
         // Play has none any more: the saved token goes, and nothing is handed on.
         owned = emptyList()
@@ -681,6 +684,7 @@ class PilotLightTests {
         store.restore()
         assertEquals(listOf("t1" to true), billing!!.acknowledged)
         // Each update and restore asks for the test, which goes once a purchase (testTheTestOpensOnlyWithTheSelfKey).
+        runCurrent()
         assertEquals(listOf("play:t1", "play:t1", "play:t1"), tests)
         val again = store(FakeComputers("a.ts.net" to off))
         again.restore()
@@ -1049,6 +1053,23 @@ class PilotLightTests {
         runCurrent()
         assertNull(store.notificationQuestion.value)
         assertEquals("play:t3", tests.last())
+        // A later launch, notifications turned off since: the test went, so a restore that finds
+        // the purchase asks nothing, and the restore doesn't wait for a test that goes.
+        allowed = false
+        preferences.putString(PilotLightTest.SENT_KEY, "play:t3")
+        owned = listOf(purchase("t3", acknowledged = true))
+        val relaunched = store(FakeComputers("a.ts.net" to off))
+        relaunched.restore()
+        runCurrent()
+        assertNull("the test went", relaunched.notificationQuestion.value)
+        allowed = true
+        testHeld = CompletableDeferred()
+        owned = listOf(purchase("t4", acknowledged = true))
+        val restoring = async { relaunched.restore() }
+        runCurrent()
+        assertTrue("the restore didn't wait for the test", restoring.isCompleted)
+        assertEquals("play:t4", tests.last())
+        testHeld?.complete(Unit)
     }
 
     /** The launcher's card shows in one launch only, as the iPhone's tip shows once, and goes when closed. */
