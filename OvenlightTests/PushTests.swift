@@ -106,13 +106,15 @@ final class PushMessageTests: XCTestCase {
                        "a count that would overflow")
     }
 
-    /// The worst case for a real alert: two missed check-ins at 600 s, the relay's deploy
-    /// hold and its late wait. Older, it's one the relay sends again, and interrupts nobody.
-    func testAnAlertIsFreshForFortyFiveMinutes() throws {
+    /// The worst case for a real alert, 47 minutes: two missed five-minute check-ins and a
+    /// minute, the relay's deploy hold, its late wait and the lateness its late check allows,
+    /// with 3 more for delivery. Older, it's one the relay sends again, and interrupts nobody.
+    func testAnAlertIsFreshForFiftyMinutes() throws {
         let sealedAt = Date(timeIntervalSince1970: 1_760_300_000)
         let down = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000}"#)
-        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(44 * 60), seenBefore: false)).quiet)
-        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(46 * 60), seenBefore: false)).quiet)
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(47 * 60), seenBefore: false)).quiet)
+        XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(49 * 60), seenBefore: false)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: sealedAt.addingTimeInterval(51 * 60), seenBefore: false)).quiet)
     }
 
     /// An alert that would have landed in the owner's quiet hours is sealed with their end
@@ -124,10 +126,10 @@ final class PushMessageTests: XCTestCase {
         XCTAssertEqual(down.until, until)
         XCTAssertEqual(down.key, "k")
         XCTAssertFalse(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(22 * 60), seenBefore: false)).quiet)
-        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(46 * 60), seenBefore: false)).quiet)
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(51 * 60), seenBefore: false)).quiet)
         XCTAssertTrue(try XCTUnwrap(PushPresentation.of(down, now: until.addingTimeInterval(60), seenBefore: true)).quiet)
         let early = try message(#"{"v": 1, "kind": "down", "computer": "Mac", "apps": [], "id": "d", "at": 1760300000, "until": 1760290000}"#)
-        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(early, now: sealedAt.addingTimeInterval(46 * 60), seenBefore: false)).quiet,
+        XCTAssertTrue(try XCTUnwrap(PushPresentation.of(early, now: sealedAt.addingTimeInterval(51 * 60), seenBefore: false)).quiet,
                       "counted from the later of the two")
     }
 
@@ -165,6 +167,23 @@ final class PushMessageTests: XCTestCase {
         XCTAssertNil(shown.sound)
         XCTAssertEqual(shown.interruptionLevel, .passive)
         XCTAssertTrue(shown.userInfo.isEmpty)
+    }
+
+    /// Out of time after opening the message, which recorded it as shown, the extension hands
+    /// what it opened: a resend would come quietly, so the quiet form would lose it.
+    func testOutOfTimeTheExtensionHandsWhatItAlreadyOpened() {
+        let arrived = UNMutableNotificationContent()
+        arrived.title = "Notification"
+        arrived.sound = .default
+        var handoff = PushHandoff(arrived: arrived)
+        XCTAssertEqual(handoff.onExpiry.title, "Notification")
+        XCTAssertNil(handoff.onExpiry.sound, "nothing opened yet: what arrived, quietly")
+        let opened = UNMutableNotificationContent()
+        opened.title = "Riley’s Mac is asleep"
+        opened.sound = .default
+        handoff.computed = opened
+        XCTAssertEqual(handoff.onExpiry.title, "Riley’s Mac is asleep")
+        XCTAssertNotNil(handoff.onExpiry.sound)
     }
 
     /// The all-clear (`up`) opens only under one of the owner's own apps' keys, as the

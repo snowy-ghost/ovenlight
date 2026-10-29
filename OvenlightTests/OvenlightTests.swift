@@ -94,16 +94,25 @@ final class NavigationPolicyTests: XCTestCase {
     private let host = "alex-mac.example.ts.net"
 
     private func decide(_ text: String, mainFrame: Bool = true, tapped: Bool = false) -> NavigationPolicy.Decision {
-        NavigationPolicy.decide(url: URL(string: text)!, appHost: host, isMainFrame: mainFrame, tapped: tapped, inStarter: false,
+        NavigationPolicy.decide(url: URL(string: text)!, appURL: URL(string: "https://\(host)/")!, isMainFrame: mainFrame, tapped: tapped, inStarter: false,
                                 controlHosts: InviteLink.tailscalePagesCantOpenHosts)
     }
 
-    func testSameHostStaysInApp() {
-        XCTAssertEqual(decide("https://alex-mac.example.ts.net:8443/cards"), .allow)
+    func testTheAppsOwnOriginStaysInApp() {
+        XCTAssertEqual(decide("https://alex-mac.example.ts.net/cards"), .allow)
+        XCTAssertEqual(decide("https://Alex-Mac.example.ts.net.:443/cards"), .allow)
+    }
+
+    /// Another port or scheme of the app's computer, such as its node's admin API, is another site.
+    func testAnotherPortOfTheAppsComputerIsAnotherSite() {
+        for text in ["https://alex-mac.example.ts.net:8443/api/apps", "http://alex-mac.example.ts.net/cards"] {
+            XCTAssertEqual(decide(text), .openExternally(URL(string: text)!), text)
+        }
+        XCTAssertEqual(decide("blob:https://alex-mac.example.ts.net:8443/6f1c"), .refuse)
     }
 
     func testPlainHTTPToATailnetNameIsRefused() {
-        XCTAssertEqual(decide("http://alex-mac.example.ts.net/"), .refuse)
+        XCTAssertEqual(decide("http://alex-mac.example.ts.net/", mainFrame: false), .refuse)
         XCTAssertEqual(decide("http://Alex-Mac.example.ts.net.:8080/", mainFrame: false), .refuse)
         XCTAssertEqual(decide("http://127.0.0.1:4317/", mainFrame: false), .allow)
         // Another host's page leaves for Safari, as before Keep Warm.
@@ -120,17 +129,17 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(decide("data:text/plain," + pad), .allow)
     }
 
-    func testOnlyTheAppsOwnPagesPopUpAPost() {
+    /// A popup loads in the app's own view as Ovenlight's load, so only the app's own pages
+    /// may make one: one from a frame of another site, or with no frame, is dropped.
+    func testOnlyTheAppsOwnPagesOpenAPopupInPlace() {
         var post = URLRequest(url: URL(string: "https://alex-mac.example.ts.net/api/notes")!)
         post.httpMethod = "POST"
         post.httpBody = Data("x".utf8)
-        let own = NavigationPolicy.popupRequest(post, fromScheme: "https", host: "Alex-Mac.example.ts.net.", appHost: host)
-        XCTAssertEqual(own.httpMethod, "POST")
-        for (scheme, other) in [("https", "widget.example.com"), ("http", host), (nil, nil)] as [(String?, String?)] {
-            let sent = NavigationPolicy.popupRequest(post, fromScheme: scheme, host: other, appHost: host)
-            XCTAssertEqual(sent.httpMethod, "GET")
-            XCTAssertNil(sent.httpBody)
-            XCTAssertEqual(sent.url, post.url)
+        let app = URL(string: "https://\(host)/")!
+        let own = NavigationPolicy.popupRequest(post, from: URL(string: "https://Alex-Mac.example.ts.net."), appURL: app)
+        XCTAssertEqual(own?.httpMethod, "POST")
+        for other in ["https://widget.example.com", "http://\(host)", "https://\(host):8443", nil] {
+            XCTAssertNil(NavigationPolicy.popupRequest(post, from: other.flatMap(URL.init(string:)), appURL: app), "\(String(describing: other))")
         }
     }
 
@@ -143,9 +152,9 @@ final class NavigationPolicyTests: XCTestCase {
     /// A page can't raise Tailscale's sign-in or approval page, or an address on the owner's
     /// own network, in the Safari view Ovenlight also uses for its own sign-in.
     func testPagesCantOpenTailscaleSignInOrLocalAddresses() {
-        let appHost = "app.tail1234.ts.net"
+        let appURL = URL(string: "https://app.tail1234.ts.net/")!
         func decide(_ text: String, tapped: Bool = false) -> NavigationPolicy.Decision {
-            NavigationPolicy.decide(url: URL(string: text)!, appHost: appHost, isMainFrame: true, tapped: tapped, inStarter: false,
+            NavigationPolicy.decide(url: URL(string: text)!, appURL: appURL, isMainFrame: true, tapped: tapped, inStarter: false,
                                     controlHosts: InviteLink.tailscalePagesCantOpenHosts)
         }
         for text in ["https://login.tailscale.com/a/abc123", "https://LOGIN.tailscale.com./a/abc123", "https://controlplane.tailscale.com/",
@@ -162,9 +171,9 @@ final class NavigationPolicyTests: XCTestCase {
         }
         // A custom control server is refused as well; frames stay the content rules' business.
         let control = URL(string: "https://headscale.example.net:8443/register")!
-        XCTAssertEqual(NavigationPolicy.decide(url: control, appHost: appHost, isMainFrame: true, tapped: true,
+        XCTAssertEqual(NavigationPolicy.decide(url: control, appURL: appURL, isMainFrame: true, tapped: true,
                                                inStarter: false, controlHosts: ["headscale.example.net"]), .refuse)
-        XCTAssertEqual(NavigationPolicy.decide(url: URL(string: "https://login.tailscale.com/a/x")!, appHost: appHost, isMainFrame: false, tapped: false,
+        XCTAssertEqual(NavigationPolicy.decide(url: URL(string: "https://login.tailscale.com/a/x")!, appURL: appURL, isMainFrame: false, tapped: false,
                                               inStarter: false, controlHosts: InviteLink.tailscalePagesCantOpenHosts), .allow)
     }
 
@@ -184,12 +193,68 @@ final class NavigationPolicyTests: XCTestCase {
         XCTAssertEqual(cleared, 2)
     }
 
+    /// Every Safari view of Ovenlight's shares its browser data with the others, so each one
+    /// forgets a Tailscale sign-in made in it as it closes: the pricing, Terms and Privacy
+    /// pages, the Machines page and any other. Only the sign-in page keeps it, for the
+    /// Machines page.
+    @MainActor func testEverySafariViewForgetsTheSignInAsItClosesButTheSignInPage() {
+        let saved = SafariView.forgetTailscaleSession
+        defer { SafariView.forgetTailscaleSession = saved }
+        var cleared = 0
+        SafariView.forgetTailscaleSession = { cleared += 1 }
+        let pages = [AppLinks.tailscalePricing, PilotLightView.terms, AppLinks.privacyPolicy, OwnerApprovalPrompt.machinesPage]
+        for url in pages {
+            SafariView.dismantleUIViewController(SFSafariViewController(url: url), coordinator: SafariView(url: url).makeCoordinator())
+        }
+        XCTAssertEqual(cleared, pages.count)
+        let signIn = URL(string: "https://login.tailscale.com/a/abc123")!
+        SafariView.dismantleUIViewController(SFSafariViewController(url: signIn),
+                                             coordinator: SafariView(url: signIn, keepsSession: true).makeCoordinator())
+        XCTAssertEqual(cleared, pages.count)
+    }
+
+    /// The sign-in page closed while the iPhone waits for approval hands its sign-in to the
+    /// Machines page, which clears it as it closes. Closed any other way, the sign-in goes.
+    @MainActor func testTheSignInPageHandsItsSignInToTheMachinesPage() {
+        let saved = SafariView.forgetTailscaleSession
+        defer { SafariView.forgetTailscaleSession = saved }
+        var cleared = 0
+        SafariView.forgetTailscaleSession = { cleared += 1 }
+        var sheet: RootSheet?
+        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval)
+        guard case .approve = sheet else { return XCTFail("on to the Machines page") }
+        XCTAssertEqual(cleared, 0, "the Machines page uses the sign-in")
+        let machines = OwnerApprovalPrompt.machinesPage
+        SafariView.dismantleUIViewController(SFSafariViewController(url: machines), coordinator: SafariView(url: machines).makeCoordinator())
+        XCTAssertEqual(cleared, 1)
+
+        sheet = nil
+        TailscaleSheet.signInClosed(&sheet, state: .ready)
+        XCTAssertNil(sheet)
+        XCTAssertEqual(cleared, 2)
+        sheet = .settings
+        TailscaleSheet.signInClosed(&sheet, state: .awaitingApproval)
+        guard case .settings = sheet else { return XCTFail("another sheet took its place") }
+        XCTAssertEqual(cleared, 3)
+    }
+
+    /// A Safari view a page opened forgets a sign-in made in it once the person closes it.
+    @MainActor func testAPagesSafariViewForgetsTheSignInAsItCloses() {
+        let saved = SafariView.forgetTailscaleSession
+        defer { SafariView.forgetTailscaleSession = saved }
+        var cleared = 0
+        SafariView.forgetTailscaleSession = { cleared += 1 }
+        let page = WebCoordinator(app: WebApp(name: "Notes", startURL: URL(string: "https://\(host)/")!), node: nil)
+        page.safariViewControllerDidFinish(SFSafariViewController(url: URL(string: "https://example.com/")!))
+        XCTAssertEqual(cleared, 1)
+    }
+
     /// A starter copy (an invite still being claimed) is the invite's signed page: it can send
     /// nothing out through Safari, whose view loads over the phone's own internet.
     func testAStarterOpensNoOtherSite() {
         let leave = "https://attacker.example/c?d=x", call = "mailto:a@example.com"
         func decide(_ text: String, inStarter: Bool) -> NavigationPolicy.Decision {
-            NavigationPolicy.decide(url: URL(string: text)!, appHost: host, isMainFrame: true, tapped: true, inStarter: inStarter,
+            NavigationPolicy.decide(url: URL(string: text)!, appURL: URL(string: "https://\(host)/")!, isMainFrame: true, tapped: true, inStarter: inStarter,
                                     controlHosts: InviteLink.tailscalePagesCantOpenHosts)
         }
         XCTAssertEqual(decide(leave, inStarter: true), .refuse)
@@ -229,7 +294,7 @@ final class NavigationPolicyTests: XCTestCase {
     }
 
     func testThePageShowsOnlyTheAppsOwnBlobs() {
-        XCTAssertEqual(decide("blob:https://Alex-Mac.example.ts.net:8443/6f1c"), .allow)
+        XCTAssertEqual(decide("blob:https://Alex-Mac.example.ts.net/6f1c"), .allow)
         XCTAssertEqual(decide("blob:https://evil.example.com/6f1c"), .refuse, "a frame of another site made it")
         XCTAssertEqual(decide("blob:null/6f1c"), .refuse)
         XCTAssertEqual(decide("blob:https://evil.example.com/6f1c", mainFrame: false), .allow, "a frame shows its own")
@@ -417,17 +482,18 @@ final class MediaCapturePolicyTests: XCTestCase {
         XCTAssertNotEqual(unlocked, .playing, "and nothing resumes by itself")
     }
 
+    private let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)
+
+    private func decide(_ type: WKMediaCaptureType, in app: WebApp, from origin: String? = "https://Coach.tailabc123.ts.net",
+                        locked: Bool = false, onScreen: Bool = true, stopped: Bool = false) -> WKPermissionDecision {
+        MediaCapturePolicy.decide(type: type, origin: origin.flatMap(URL.init(string:)), app: app,
+                                  ownersHosts: ["coach.tailabc123.ts.net"], locked: locked, onScreen: onScreen,
+                                  dialogsStopped: stopped)
+    }
+
     func testOnlyTheOwnersOwnAppsGetTheMicrophone() {
-        let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)
         var shared = app
         shared.membershipID = "m1"
-        func decide(_ type: WKMediaCaptureType, in app: WebApp, from origin: String = "https://Coach.tailabc123.ts.net",
-                    locked: Bool = false, onScreen: Bool = true, stopped: Bool = false) -> WKPermissionDecision {
-            let url = URL(string: origin)!
-            return MediaCapturePolicy.decide(type: type, scheme: url.scheme!, host: url.host!, app: app,
-                                             ownersHosts: ["coach.tailabc123.ts.net"], locked: locked, onScreen: onScreen,
-                                             dialogsStopped: stopped)
-        }
         XCTAssertEqual(decide(.microphone, in: app), .grant)
         XCTAssertEqual(decide(.microphone, in: app, locked: true), .deny, "nothing records under the lock screen")
         XCTAssertEqual(decide(.camera, in: app, locked: true), .deny)
@@ -449,6 +515,20 @@ final class MediaCapturePolicyTests: XCTestCase {
         XCTAssertEqual(decide(.microphone, in: found, from: "https://notes.tailabc123.ts.net"), .grant, "discovered on the owner's machines")
     }
 
+    /// Another port of the app's computer, such as its node's admin API, isn't the app: it gets
+    /// no microphone without asking, and the question, the camera's too, names it. A request
+    /// whose origin can't be read gets nothing.
+    func testAnotherPortOfTheAppsComputerCantUseTheCamera() {
+        XCTAssertEqual(decide(.microphone, in: app, from: "https://coach.tailabc123.ts.net:8443"), .prompt, "no microphone without asking")
+        XCTAssertEqual(decide(.camera, in: app, from: "https://coach.tailabc123.ts.net:8443"), .prompt)
+        XCTAssertEqual(decide(.microphone, in: app, from: "https://coach.tailabc123.ts.net:443"), .grant, "the app's own, written with its port")
+        XCTAssertEqual(MediaCapturePolicy.asker(URL(string: "https://coach.tailabc123.ts.net:8443")!, in: app),
+                       "coach.tailabc123.ts.net:8443 in Coach", "its question names it, not the app")
+        XCTAssertEqual(MediaCapturePolicy.asker(URL(string: "https://coach.tailabc123.ts.net:443")!, in: app), "Coach")
+        XCTAssertEqual(decide(.microphone, in: app, from: nil), .deny, "a request whose origin can't be read gets nothing")
+        XCTAssertEqual(decide(.camera, in: app, from: nil), .deny)
+    }
+
     /// A camera or microphone refused in Settings would fail the page's request without a
     /// word: Ovenlight names the one to allow, the camera first.
     func testARefusedCameraOrMicrophoneSaysWhereToAllowIt() {
@@ -467,8 +547,8 @@ final class MediaCapturePolicyTests: XCTestCase {
 final class DownloadPolicyTests: XCTestCase {
     private let host = "coach.tailabc123.ts.net"
 
-    private func allows(_ text: String, from source: String? = "Coach.tailabc123.ts.net", locked: Bool = false) -> Bool {
-        DownloadPolicy.allows(url: URL(string: text)!, from: source, appHost: host, locked: locked)
+    private func allows(_ text: String, from source: String? = "https://Coach.tailabc123.ts.net", locked: Bool = false) -> Bool {
+        DownloadPolicy.allows(url: URL(string: text)!, from: source.flatMap(URL.init(string:)), appURL: URL(string: "https://\(host)/")!, locked: locked)
     }
 
     func testOnlyTheAppsOwnFilesDownload() {
@@ -479,10 +559,20 @@ final class DownloadPolicyTests: XCTestCase {
         XCTAssertFalse(allows("data:text/csv,a,b", from: nil), "a data URL is the app's only when its page started it")
         XCTAssertFalse(allows("https://cdn.example.com/export.csv"))
         XCTAssertFalse(allows("blob:https://widget.example.com/6c1f0b2e-1d2a-4c8e-9a51-0b7a3e5d9f10"))
-        XCTAssertFalse(allows("https://coach.tailabc123.ts.net/export.csv", from: "widget.example.com"),
+        XCTAssertFalse(allows("https://coach.tailabc123.ts.net/export.csv", from: "https://widget.example.com"),
                        "a frame of another site starts nothing")
         XCTAssertFalse(allows("https://coach.tailabc123.ts.net/export.csv", locked: true), "nothing under the lock screen")
         XCTAssertFalse(allows("javascript:void(0)"))
+    }
+
+    /// Another port or scheme of the app's computer, such as its node's admin API, downloads nothing.
+    func testAnotherPortOfTheAppsComputerDownloadsNothing() {
+        XCTAssertTrue(allows("https://Coach.tailabc123.ts.net:443/export.csv", from: nil))
+        XCTAssertFalse(allows("https://coach.tailabc123.ts.net:8443/api/apps", from: nil))
+        XCTAssertFalse(allows("http://coach.tailabc123.ts.net/export.csv", from: nil))
+        XCTAssertFalse(allows("blob:https://coach.tailabc123.ts.net:8443/6c1f0b2e-1d2a-4c8e-9a51-0b7a3e5d9f10"))
+        XCTAssertFalse(allows("https://coach.tailabc123.ts.net/export.csv", from: "https://coach.tailabc123.ts.net:8443"),
+                       "nor starts one of the app's")
     }
 
     func testOnlySoManyFilesWaitForTheSheet() {
@@ -907,6 +997,37 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertEqual(registry.apps.map(\.id), [handAdded.id, shared.id])
         XCTAssertEqual(forgettingWhenForgotten, true, "the node logs out and forgets first, as a Sign Out does")
         XCTAssertFalse(nodes.owner.forgetting, "and may start again after")
+    }
+
+    /// Use My Own Computers tapped while launch finishes a Sign Out: the node it couldn't
+    /// start then, during the forget, starts once the forget is done, as after a Sign Out.
+    func testTurningOnYourComputersDuringALaunchSignOutStartsTheOwnersNode() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let defaults = UserDefaults.standard
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let nodes = NodeManager.shared
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        let hook = nodes.onOwnerForgotten
+        defer { nodes.onOwnerForgotten = hook }
+        nodes.onOwnerForgotten = {
+            // The tap, and the start it tries while the node is still forgetting.
+            nodes.enableOwner()
+            try? await Task.sleep(for: .seconds(1))
+        }
+
+        defaults.set(true, forKey: NodeManager.signOutPendingKey)
+        await nodes.finishSignOut()
+        let running = nodes.owner.isRunning
+        nodes.onOwnerForgotten = {}
+        await nodes.disableOwner()
+        XCTAssertTrue(running)
     }
 
     func testAMissingFileIsEmptyAndSaves() throws {
@@ -1435,6 +1556,25 @@ final class DiscoveryTests: XCTestCase {
         let renamed = DiscoveryMerge.merge([DiscoveredApp(host: "notes.tailabc123.ts.net", manifest: OvenlightManifest(name: "Notes 2", version: 1))],
                                            into: merged, dismissedHosts: [])
         XCTAssertEqual(renamed[1].name, "Notes 2")
+    }
+
+    /// A host a shared app holds stays its: a computer of the owner's listing the same name
+    /// neither adds a tile beside it nor turns one added by its address into a connector's
+    /// app, so no owner's push key is made for a host whose key another owner's connector has.
+    func testDiscoveryLeavesAHostASharedAppHolds() {
+        var shared = WebApp(name: "Echo Board", startURL: URL(string: "https://echo.tailabc123.ts.net/")!)
+        shared.membershipID = "m1"
+        let typed = WebApp(name: "notes.tailabc123.ts.net", startURL: URL(string: "https://notes.tailabc123.ts.net/")!)
+        var sharedNotes = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!)
+        sharedNotes.membershipID = "m2"
+        let found = [DiscoveredApp(host: "Echo.tailabc123.ts.net.", manifest: OvenlightManifest(name: "Echo", version: 1)),
+                     DiscoveredApp(host: "notes.tailabc123.ts.net", manifest: OvenlightManifest(name: "Notes", version: 1)),
+                     DiscoveredApp(host: "coach.tailabc123.ts.net", manifest: OvenlightManifest(name: "Coach", version: 1))]
+        let merged = DiscoveryMerge.merge(found, into: [shared, typed, sharedNotes], dismissedHosts: [])
+        XCTAssertEqual(merged.map(\.name), ["Echo Board", "notes.tailabc123.ts.net", "Notes", "Coach"])
+        XCTAssertFalse(merged[0].discovered)
+        XCTAssertFalse(merged[1].discovered)
+        XCTAssertTrue(merged[3].discovered)
     }
 
     /// Self is user 42 on tailabc123.ts.net; tagged nodes belong to the tagged-devices user.

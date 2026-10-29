@@ -717,13 +717,27 @@ final class OwnerSharing: ObservableObject {
             repeat {
                 again = false
                 await load(latestApps)
-            } while again
+            } while again && !Task.isCancelled
+            // Forgotten meanwhile: `forget` already let go of it.
+            guard !Task.isCancelled else { return }
             loading = nil
             isLoading = false
         }
         loading = task
         isLoading = true
         await task.value
+    }
+
+    /// Sign Out: the account's computers, people, invites and feedback go, with any refresh
+    /// under way, so another account signed in next never sees them.
+    func forget() {
+        loading?.cancel()
+        loading = nil
+        again = false
+        isLoading = false
+        machines = []
+        problem = nil
+        lastRefresh = nil
     }
 
     /// Everything, unless it was read in the last few seconds or is being read: for the
@@ -785,6 +799,7 @@ final class OwnerSharing: ObservableObject {
             }
             round = candidates.filter { !covered.contains($0) && !asked.contains($0) }
         }
+        guard !Task.isCancelled else { return }
         // A computer asleep is listed offline, so it was asked nothing: it couldn't be reached.
         machines = Self.keepingFailed(found, failed: failedHosts, previous: machines, asleep: owners.subtracting(nodes.ownersOnlineHosts))
         // A pass that only failed doesn't count as fresh: the next menu asks again.

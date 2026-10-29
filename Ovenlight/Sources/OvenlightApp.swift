@@ -21,6 +21,7 @@ struct OvenlightApp: App {
             // As access ending closes a guest's app: one open as it goes closes first.
             if let open = router?.openApp, open.discovered, !open.isShared { router?.closeForGood() }
             PilotLightStore.shared.ownerForgotten()
+            OwnerSharing.shared.forget()
             await registry?.removeDiscovered()
         }
         NodeManager.shared.owner.launcherApps = { [weak registry] in registry?.apps ?? [] }
@@ -443,9 +444,6 @@ struct RootView: View {
             // appears; the page it replaces is going, and its files wait for it.
             if !locked, !router.appsChanged(registry.apps) { WebViewPool.shared.presentWaitingDownloads() }
         }
-        .onChange(of: node.state) { _, state in
-            if state.endsSignIn, case .login = router.sheet { router.sheet = nil }
-        }
         // Opening an app, from anywhere, clears its new dot.
         .onChange(of: router.openApp?.id) { _, id in
             if let id { registry.markOpened(id) }
@@ -523,15 +521,9 @@ struct RootView: View {
         case .join(let request):
             JoinFlowView(request: request)
         case .login(let url):
-            SafariView(url: url).ignoresSafeArea()
-                // Closed with the iPhone still waiting: on to the Machines page, in the same
-                // browser, which keeps the sign-in. It stays until Done, for an app waiting too.
-                .onDisappear {
-                    if router.sheet == nil, node.state == .awaitingApproval { router.present(.approve) } else { SafariView.forgetTailscaleSession() }
-                }
+            TailscaleSheet(signIn: url, sheet: $router.sheet)
         case .approve:
-            SafariView(url: OwnerApprovalPrompt.machinesPage).ignoresSafeArea()
-                .onDisappear(perform: SafariView.forgetTailscaleSession)
+            TailscaleSheet(signIn: nil, sheet: $router.sheet)
         case .sharing:
             NavigationStack {
                 SharingList()

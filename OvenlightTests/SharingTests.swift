@@ -97,6 +97,20 @@ final class InviteLinkTests: XCTestCase {
         XCTAssertEqual(error(connectorLink.replacingOccurrences(of: "app=echo-board", with: "app=..%2Fetc")), .invalidField("app"))
     }
 
+    /// A tailnet with Tailnet Lock hands out the auth key wrapped with its signature, about
+    /// 335 characters: a real-length key and the --TL part.
+    func testAnInviteKeyCanBeAsLongAsATailnetLockWrappedKey() throws {
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+        let key = "tskey-auth-kX1abcD3CNTRL-" + String((0..<32).map { alphabet[$0 % alphabet.count] })
+            + "--TL" + String((0..<274).map { alphabet[($0 * 7) % alphabet.count] })
+        XCTAssertEqual(key.count, 335)
+        let link = connectorLink.replacingOccurrences(of: "key=tskey-auth-kX1abc-DEF%2Bghi", with: "key=\(key)")
+        XCTAssertEqual(try parse(link).key, key)
+        let tooLong = connectorLink.replacingOccurrences(of: "key=tskey-auth-kX1abc-DEF%2Bghi",
+                                                         with: "key=" + String(repeating: "k", count: 1025))
+        XCTAssertEqual(error(tooLong), .invalidField("key"))
+    }
+
     func testAnInviteHostCantBeALocalhostName() {
         for host in ["echo.localhost", "app.echo.localhost", "ECHO.LOCALHOST"] {
             XCTAssertEqual(error(connectorLink.replacingOccurrences(of: "echo-board.taildef456.ts.net", with: host)),
@@ -315,7 +329,7 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(first.startURL.absoluteString, "https://echo-board.taildef456.ts.net/")
         let found = DiscoveredApp(host: "echo-board.taildef456.ts.net", manifest: OvenlightManifest(name: "Mine", version: 1))
         await registry.mergeDiscovered([found])
-        XCTAssertEqual(registry.apps.count, 2, "discovery never adopts a shared app's tile")
+        XCTAssertEqual(registry.apps.count, 1, "discovery neither adopts a shared app's tile nor adds one beside it")
         XCTAssertEqual(registry.apps.first { $0.isShared }?.name, "Echo Board")
 
         await registry.remove(first.id)
@@ -1379,6 +1393,16 @@ final class AdminAPITests: XCTestCase {
         shared.membershipID = "riley"
         XCTAssertEqual(Discovery.watchedHosts(hosts, in: status, found: [], apps: [notes, typed, shared], seenBefore: Set(hosts)),
                        ["notes.tailabc123.ts.net"])
+    }
+
+    /// Sign Out forgets the account's people, invites and feedback, so another account
+    /// signed in next never sees them.
+    @MainActor func testSigningOutForgetsTheAccountsPeople() async {
+        let sharing = OwnerSharing.shared
+        sharing.useFixture([OwnerSharing.Machine(adminHost: "notes.tailabc123.ts.net", apps: [])])
+        XCTAssertFalse(sharing.machines.isEmpty)
+        await NodeManager.shared.onOwnerForgotten()
+        XCTAssertTrue(sharing.machines.isEmpty)
     }
 
     func testAsksOnlyOnlineMachines() throws {

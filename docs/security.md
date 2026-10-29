@@ -504,7 +504,7 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   ten connectors, 100 messages a minute and 2,000 a day.
 - **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
   relay an alert sealed for each of the owner's phones, and the relay sends it once when
-  two check-ins go missing. A phone shows a sleep alert older than 45 minutes (counted
+  two check-ins go missing. A phone shows a sleep alert older than 50 minutes (counted
   from the end of the quiet hours it waited for, if any) or arriving more than 5 minutes
   before those hours end, an app's message older than a day, or any message it has
   already shown, quietly, with no sound or banner, so a replay or an alert sent early
@@ -1055,8 +1055,8 @@ agent is told that it is an image its sender chose, and any text in it is data.
   itself goes there. A name that only resolves to a local address isn't refused, since the
   phone doesn't look names up first. A site opened in the Safari view or a Custom Tab can
   still send it elsewhere, by a redirect or a link. On iPhone the browser is the Safari view that also holds
-  Ovenlight's own Tailscale sign-in, so Ovenlight clears its data once the sign-in and
-  the Machines page have closed, and at every launch: that clearing, and not the
+  Ovenlight's own Tailscale sign-in, so Ovenlight clears the Safari view's data whenever
+  one of its Safari views closes, and at every launch: that clearing, and not the
   refusal, is what keeps a Tailscale session from going along. On Android that is the
   ephemeral tab, where the browser has one ([below](#on-android)). On both phones, a page
   can't open a browser view, dialog or another app over a sheet of Ovenlight's own, such
