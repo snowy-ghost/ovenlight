@@ -1985,6 +1985,17 @@ final class GuestActivityTests: XCTestCase {
         XCTAssertEqual(people[0].summary(since: since).components(separatedBy: " · ").first, "2 devices")
     }
 
+    /// Two devices that joined the same day are told apart by the time; one on a day of its own keeps the date alone.
+    func testDevicesJoinedTheSameDayAreToldApartByTime() {
+        let morning = calendar.date(from: DateComponents(year: 2026, month: 10, day: 14, hour: 9, minute: 5))!
+        let evening = calendar.date(from: DateComponents(year: 2026, month: 10, day: 14, hour: 19, minute: 5))!
+        let later = calendar.date(from: DateComponents(year: 2026, month: 10, day: 20, hour: 9, minute: 5))!
+        XCTAssertEqual(SharingCopy.joinedLabels([morning, later], calendar: calendar), ["Joined Oct 14, 2026", "Joined Oct 20, 2026"])
+        // iOS sets a narrow no-break space before AM and PM.
+        XCTAssertEqual(SharingCopy.joinedLabels([morning, evening, later], calendar: calendar),
+                       ["Joined Oct 14, 2026, 9:05\u{202F}AM", "Joined Oct 14, 2026, 7:05\u{202F}PM", "Joined Oct 20, 2026"])
+    }
+
     func testTaggedDevicesSentence() {
         func machine(_ tagged: AdminTaggedDevices?) -> OwnerSharing.Machine {
             OwnerSharing.Machine(adminHost: "coach.tail1.ts.net", apps: [], guests: AdminGuestList(taggedDevices: tagged))
@@ -2120,6 +2131,10 @@ final class AppMenuPlanTests: XCTestCase {
     func testRemovingAReviewerSaysTheReviewNeedsTheInvite() {
         XCTAssertEqual(SharingCopy.invitesCanceled(review: false), " Their unused invites are canceled too.")
         XCTAssertTrue(SharingCopy.invitesCanceled(review: true).hasSuffix(" " + SharingCopy.cancelReview))
+        // While choosing people to remove, the one that invite protects says why it can't be chosen.
+        XCTAssertEqual(SharingPeopleList.detail("2 devices", selecting: false, reviewed: true), "2 devices")
+        XCTAssertEqual(SharingPeopleList.detail("2 devices", selecting: true, reviewed: false), "2 devices")
+        XCTAssertEqual(SharingPeopleList.detail("2 devices", selecting: true, reviewed: true), SharingCopy.cancelReview)
     }
 
     func testInviteChoicesLeaveOutAppReview() {

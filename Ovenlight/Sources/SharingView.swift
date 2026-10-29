@@ -152,6 +152,17 @@ enum SharingCopy {
         let device = "\(person)’s \(titled ? "Device" : "device")"
         return joined.map { "\(device) from \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? device
     }
+    /// "Joined Oct 14, 2026" for each of a person's devices, by when it joined. Two that joined
+    /// the same day would read alike, so those also say the time.
+    static func joinedLabels(_ joined: [Date], calendar: Calendar = .current) -> [String] {
+        let date = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone)
+        let time = Date.FormatStyle(date: .omitted, time: .shortened, locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone)
+        let days = Dictionary(grouping: joined) { $0.formatted(date) }.mapValues(\.count)
+        return joined.map { at in
+            let day = at.formatted(date)
+            return "Joined " + (days[day]! > 1 ? "\(day), \(at.formatted(time))" : day)
+        }
+    }
     static func moveTitle(_ device: String) -> String { "Who Uses \(device)?" }
     /// The move sheet's footer, for moving `deviceID` from `person` to `target` (nil for
     /// someone new). The connector keeps the person when their only device ever, removed
