@@ -2,6 +2,21 @@
 // Safari needs ranges to play a video: its first request asks for bytes 0-1 and expects
 // just those two back. wrangler.jsonc runs this for the videos only, and every other file
 // is served as a plain static asset.
+// Passes through bytes start to stop and ends the stream there, so no more of the file is
+// read than the range asks for.
+function slice(start, stop) {
+  let offset = 0;
+  return new TransformStream({
+    transform(chunk, controller) {
+      const from = Math.max(start - offset, 0);
+      const to = Math.min(stop - offset, chunk.byteLength);
+      if (to > from) controller.enqueue(chunk.subarray(from, to));
+      offset += chunk.byteLength;
+      if (offset >= stop) controller.terminate();
+    },
+  });
+}
+
 export default {
   async fetch(request, env) {
     const asset = await env.ASSETS.fetch(request);
@@ -11,8 +26,9 @@ export default {
     const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("Range") ?? "");
     if (!range || request.method !== "GET") return new Response(asset.body, { headers });
 
-    const body = await asset.arrayBuffer();
-    const size = body.byteLength;
+    // Without a length to check the range against, serve the whole file, which is valid.
+    const size = Number(asset.headers.get("Content-Length"));
+    if (!Number.isSafeInteger(size) || size <= 0) return new Response(asset.body, { headers });
     const [, first, last] = range;
     const start = first === "" ? Math.max(0, size - Number(last)) : Number(first);
     const end = first === "" || last === "" ? size - 1 : Math.min(Number(last), size - 1);
@@ -21,6 +37,6 @@ export default {
     }
     headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
     headers.set("Content-Length", String(end - start + 1));
-    return new Response(body.slice(start, end + 1), { status: 206, headers });
+    return new Response(asset.body.pipeThrough(slice(start, end + 1)), { status: 206, headers });
   },
 };
