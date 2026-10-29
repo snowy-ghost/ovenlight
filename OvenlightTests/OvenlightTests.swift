@@ -183,12 +183,14 @@ final class NavigationPolicyTests: XCTestCase {
                      "https://budget.tail1234.ts.net/", "https://app.tail1234.ts.net:8443/api/apps", "https://Other.Tail9.TS.net./",
                      "https://ts.net/",
                      // NAT64 spellings of loopback, 10.0.0.1, 192.168.1.1 and 100.64.0.1.
-                     "http://[64:ff9b::7f00:1]/", "http://[64:ff9b::a00:1]/", "http://[64:ff9b::c0a8:101]/", "http://[64:ff9b::6440:1]/"] {
+                     "http://[64:ff9b::7f00:1]/", "http://[64:ff9b::a00:1]/", "http://[64:ff9b::c0a8:101]/", "http://[64:ff9b::6440:1]/",
+                     // IPv4-compatible spellings of the same four, then :: and ::2.
+                     "http://[::7f00:1]/", "http://[::a00:1]/", "http://[::c0a8:101]/", "http://[::6440:1]/", "http://[::]/", "http://[::2]/"] {
             XCTAssertEqual(decide(text), .refuse, text)
             XCTAssertEqual(decide(text, tapped: true), .refuse, text + " tapped")
         }
         for text in ["https://example.com/", "https://app.ts.net.example.com/", "https://notts.net/", "http://172.32.0.1/", "http://100.128.0.1/",
-                     "http://[64:ff9b::808:808]/"] {
+                     "http://[64:ff9b::808:808]/", "http://[::808:808]/"] {
             XCTAssertEqual(decide(text), .openExternally(URL(string: text)!), text)
         }
         // A custom control server is refused as well; frames stay the content rules' business.
