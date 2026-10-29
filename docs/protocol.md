@@ -590,7 +590,8 @@ one someone shared, when its host is a `ts.net` name:
   hours, the check-in adds `quietUntil`, their end in Unix seconds, also sealed as
   `until`, and the relay waits two check-ins and a minute past it. The last check-in as
   the connector stops, for a restart or an update, sends a `quietUntil` at least 15
-  minutes on, so a restart that comes back brings no alert. An uninstall stops the watch
+  minutes on, so a restart that comes back brings no alert. An uninstall, a rolled-back
+  update, or a stop with the alert no longer wanted ends the watch
   (`POST /v1/heartbeat/stop`), so none follows. A check-in that watches (one with `down`
   messages) and that the relay takes after it sent the alert answers `alertedAt`, while an
   empty one makes the relay forget the alert. On `alertedAt` the connector sends each phone

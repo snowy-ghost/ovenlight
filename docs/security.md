@@ -515,7 +515,8 @@ the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push serv
   begin. It learns when the connector stops, from a last check-in that holds the alert
   15 minutes for a restart (so the alert of a stop that never comes back arrives about 26
   minutes after it, and after a Stop on Windows, which sends no last check-in, on the
-  usual schedule), and when it's uninstalled, from the stop that ends the watch.
+  usual schedule), and when the watch ends for good (an uninstall, an update rolled back,
+  or a stop with the alert no longer wanted), from the stop that ends it.
   It also learns that it sent this computer's alert, which it keeps for up to 30
   days to answer the check-in after with `alertedAt`. Each computer has a random ID that
   the alert and its all-clear carry in the clear as their collapse key, so the relay and
