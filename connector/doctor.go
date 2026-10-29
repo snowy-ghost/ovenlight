@@ -799,12 +799,14 @@ func ownerChecks(v *pilotView, p *paths) []Check {
 	var checks []Check
 	for _, o := range v.TwoOwners.Others {
 		checks = append(checks, Check{ID: "one-owner", App: o.Slug, Status: statusFail, Actor: actorPerson, URL: consoleMachines,
-			Message: fmt.Sprintf("its node is signed in as %s and the other apps' as %s, two Tailscale accounts, so no one owns this computer: "+
-				"the admin API turns both away, and notifications and the sleep alert reach no phone", o.Login, v.TwoOwners.First),
+			Message: fmt.Sprintf("its node is signed in as %s but another app's as %s, so no one owns this computer: "+
+				"the admin API turns both away, and notifications and the sleep alert reach neither account's phones", o.Login, v.TwoOwners.First),
 			Fix: fmt.Sprintf("In the Tailscale admin console signed in as %s, remove %s (Machines). %s: open it and sign in as %s. "+
-				"Without that account, run `ovenlight unpublish %s`, delete %s, and publish the app again as it was. "+
-				"Unpublishing and publishing again without deleting that folder keeps the login. If %s is the account you meant, do this for the other apps instead",
-				o.Login, o.Slug, restartLoginFix(p), v.TwoOwners.First, o.Slug, nodeDir(p.state, o.Slug), o.Login)})
+				"If you can't sign in as %s, run `ovenlight unpublish %s`, delete %s (publishing again without deleting it keeps the login), "+
+				"publish the app again as it was, and sign in as %s if it asks. "+
+				"If %s is the account you meant, do this instead for the apps signed in as %s, signing them in as %s",
+				o.Login, o.Slug, restartLoginFix(p), v.TwoOwners.First, o.Login, o.Slug, nodeDir(p.state, o.Slug), v.TwoOwners.First,
+				o.Login, v.TwoOwners.First, o.Login)})
 	}
 	return checks
 }
