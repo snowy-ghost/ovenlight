@@ -885,7 +885,7 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertEqual(nodes.discovered, [], "what the node found goes with it, so nothing merges it back")
         // WebKit may still list a store for a moment after removing it.
         var after = await stores()
-        for _ in 0..<20 where after.contains(found.dataStoreID) {
+        for _ in 0..<100 where after.contains(found.dataStoreID) {
             try await Task.sleep(for: .milliseconds(100))
             after = await stores()
         }
