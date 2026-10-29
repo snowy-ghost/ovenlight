@@ -604,10 +604,10 @@ one someone shared, when its host is a `ts.net` name:
   update, or a stop with the alert no longer wanted ends the watch
   (`POST /v1/heartbeat/stop`), so none follows. Unless the connector is being uninstalled,
   an empty check-in or a stop the relay took that ends the watch is followed by one more
-  empty check-in 15 minutes after its answer, or on the connector's first run after that,
-  so an alert the relay was still sending as the first landed is heard of too. A 402 to the stop or
-  that check-in under an older purchase than the stored one ends it there, since the relay
-  sends nothing for a lapsed purchase's watch.
+  empty check-in 15 minutes after its answer, or as soon after that as the connector is
+  running and awake, so an alert the relay was still sending as the first landed is heard
+  of too. A 402 to the stop or that check-in under an older purchase than the stored one
+  ends it there, since the relay sends nothing for a lapsed purchase's watch.
   Once the relay has sent the alert, every
   check-in, empty or not, and every stop it takes answers `alertedAt`, when it sent it in
   Unix seconds, until one sends that `alertedAt` back as the last the connector heard, or
